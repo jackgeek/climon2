@@ -28,6 +28,8 @@ struct Script {
     create_fails: bool,
     submit_fails: bool,
     drain_fails: bool,
+    /// Run returns leaving no terminal evidence.
+    no_terminal: bool,
 }
 
 enum Item {
@@ -176,7 +178,9 @@ extern "C" fn run(instance: *mut Instance, _: *mut RunReport) -> Call {
     while !state.shutdown {
         state = fake.changed.wait(state).unwrap();
     }
-    state.queue.push_back(Item::Terminal);
+    if !fake.script.no_terminal {
+        state.queue.push_back(Item::Terminal);
+    }
     success()
 }
 
@@ -862,6 +866,38 @@ fn a_client_whose_drain_fails_ends_unproven() {
                 },
             })
         ]
+    );
+}
+
+/// A client whose run returns without terminal evidence ends its stream
+/// with a run report that proves nothing of its Leave.
+#[test]
+fn a_client_that_ends_without_evidence_ends_unproven() {
+    let relay = Relay::new(&["2.4.0"]);
+    let mut streams = Streams::new(&relay.embedding);
+    let mut link = Link::default();
+    script(
+        16,
+        Script {
+            no_terminal: true,
+            ..Script::default()
+        },
+    );
+    streams.hear(vec![open(1, 16)], advertised, &mut link);
+    served(&mut streams, &mut link, |_, link| has(link, 1));
+    link.on(1);
+    streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
+    served(&mut streams, &mut link, |streams, link| {
+        streams.idle() && has(link, 1)
+    });
+    let [RelayStream::Ended(ended)] = &link.on(1)[..] else {
+        panic!("Stream ended");
+    };
+    assert_eq!(ended.client_outcome, native::CLIENT_FAILED);
+    assert_eq!(ended.leave, native::LEAVE_INDETERMINATE);
+    assert_eq!(
+        ended.error.message,
+        "the client ended without terminal evidence"
     );
 }
 

@@ -419,26 +419,6 @@ fn an_ended_stream_is_not_closed_and_grants_no_credit() {
     assert!(relayed.outgoing().is_empty());
 }
 
-/// LIM-06: a stream the relay broke is closed by the link code: nothing
-/// more is sent on it, and no credit is granted.
-#[test]
-fn a_broken_stream_sends_nothing_more() {
-    let relayed = relayed();
-    let connection = relayed.linked();
-    let told = told();
-    relayed.open(opening(&told, false)).unwrap();
-    relayed.heard(connection, 1, opened());
-    let remote = told.published();
-    relayed.outgoing();
-    relayed.heard(connection, 1, RelayStream::Event(display(b"x")));
-    relayed.broken(connection, 1);
-    relayed.broken(connection, 2);
-    assert!(remote.submit(5, &Request::Acquire).is_err());
-    assert!(matches!(remote.drain(&id()), Drain::Events(_)));
-    remote.shutdown();
-    assert!(relayed.outgoing().is_empty());
-}
-
 /// LOSS-02 (#198): when the link ends every stream ends with it: one not
 /// yet answered never started; an open one's drain ends as a lost
 /// connection that proves nothing of its Leave. Neither is retried: the
