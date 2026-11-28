@@ -80,7 +80,7 @@ fn at(seconds: u64) -> Cue {
 /// A relay that remembers the hub monitor of the frozen vector and refuses
 /// it with `reason`.
 fn refusing(reason: RelayClose) -> RelayEnd {
-    relay_end(relay_key(), &[hub_key().public()]).refusing(hub_key().public(), reason)
+    relay_end(relay_key(), &[hub_key().public()]).admitting(move |_| Some(reason))
 }
 
 /// A scenario of a link connection between the frozen vector's two ends,
