@@ -148,9 +148,7 @@ impl Admitting {
         load: impl FnOnce() -> Result<Loaded, Refusal>,
     ) -> Result<Loaded, Unadmitted> {
         let holder = Holder::Release(version.clone());
-        if !self.state().qualified.contains(version) {
-            self.hold(&[(holder.clone(), admission::configured(&self.settings))])?;
-        }
+        self.configured(version, &holder)?;
         let loaded = load().map_err(|refusal| {
             if !refusal.opened() {
                 self.state().ledger.free(&holder);
@@ -161,6 +159,15 @@ impl Admitting {
         self.hold(&[(holder, qualified)])?;
         self.state().qualified.insert(version.clone());
         Ok(loaded)
+    }
+
+    /// Reserves `version`'s configured release reservation, as `holder`,
+    /// unless its qualified one is held already.
+    fn configured(&self, version: &VersionName, holder: &Holder<Key>) -> Result<(), Unadmitted> {
+        if self.state().qualified.contains(version) {
+            return Ok(());
+        }
+        self.hold(&[(holder.clone(), admission::configured(&self.settings))])
     }
 
     /// Reserves what the client of `key` needs, made from a release with

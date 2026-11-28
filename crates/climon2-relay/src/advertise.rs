@@ -174,10 +174,9 @@ pub(crate) fn coalesced(
     let mut last = BTreeMap::new();
     let mut complete = Vec::new();
     for advertisement in advertisements {
-        match &advertisement {
-            Advertisement::Session(session) => last.insert(session.id, advertisement),
-            Advertisement::Withdrawn(id) => last.insert(*id, advertisement),
-            Advertisement::SnapshotComplete => {
+        match concerned(&advertisement) {
+            Some(id) => last.insert(id, advertisement),
+            None => {
                 complete.push(advertisement);
                 None
             }
@@ -191,6 +190,15 @@ pub(crate) fn coalesced(
         .filter(told)
         .map(|(_, advertisement)| advertisement);
     changes.chain(complete).collect()
+}
+
+/// The session `advertisement` concerns, if it concerns one.
+pub(crate) fn concerned(advertisement: &Advertisement) -> Option<[u8; 16]> {
+    match advertisement {
+        Advertisement::Session(session) => Some(session.id),
+        Advertisement::Withdrawn(id) => Some(*id),
+        Advertisement::SnapshotComplete => None,
+    }
 }
 
 fn session(metadata: &SessionMetadata) -> Session {
