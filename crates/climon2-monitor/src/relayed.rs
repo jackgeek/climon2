@@ -123,17 +123,24 @@ struct Stream {
     closed: bool,
     /// What there is to drain, in order.
     items: VecDeque<Item>,
-    /// How the stream ended, once it has.
-    ended: Option<Ended>,
+    /// Whether it has ended, and whether its end has been drained.
+    end: End,
+}
+
+/// Where a stream stands with its end.
+enum End {
+    Running,
+    /// It has ended; the drain has not given its end yet.
+    Ended(Ended),
     /// The drain has given its end.
-    over: bool,
+    Drained,
 }
 
 impl Stream {
     /// Whether it still carries requests and credit: Close stream has not
     /// been sent and the relay has not ended it.
     fn live(&self) -> bool {
-        !self.closed && self.ended.is_none()
+        !self.closed && matches!(self.end, End::Running)
     }
 
     /// Its link connection has ended: one that has ended already keeps its
@@ -141,7 +148,7 @@ impl Stream {
     /// other ends as a lost connection. What its owner is told goes into
     /// `told`; whether it stays to be drained.
     fn lose(&mut self, told: &mut Vec<(Tell, Said)>) -> bool {
-        if self.ended.is_some() {
+        if !matches!(self.end, End::Running) {
             return true;
         }
         let tell = || Arc::clone(&self.tell);
@@ -154,18 +161,24 @@ impl Stream {
             return false;
         }
         told.push((tell(), Said::Stopped(Ok(()), Ok(()))));
-        self.ended = Some(Ended::Lost);
+        self.end = End::Ended(Ended::Lost);
         true
     }
 
     /// Its end, once, after everything before it is drained.
-    fn end(&mut self) -> Option<Result<Item, Ended>> {
-        if self.over {
-            return None;
+    fn ended(&mut self) -> Option<Result<Item, Ended>> {
+        match std::mem::replace(&mut self.end, End::Drained) {
+            End::Ended(ended) => Some(Err(ended)),
+            other => {
+                self.end = other;
+                None
+            }
         }
-        let ended = self.ended.take();
-        self.over = ended.is_some();
-        ended.map(Err)
+    }
+
+    /// Whether the drain has something to give.
+    fn waiting(&self) -> bool {
+        !self.items.is_empty() || matches!(self.end, End::Ended(_))
     }
 }
 
@@ -216,8 +229,7 @@ impl Relayed {
             opened: false,
             closed: false,
             items: VecDeque::new(),
-            ended: None,
-            over: false,
+            end: End::Running,
         };
         state.streams.insert((connection, number), stream);
         Ok((connection, number))
@@ -296,7 +308,7 @@ impl Relayed {
     fn ended(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), ended: StreamEnded) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         let workers = Cleanup::of(ended.workers_cleanup).result();
-        live.ended = Some(Ended::Report(ended));
+        live.end = End::Ended(Ended::Report(ended));
         let tell = Arc::clone(&live.tell);
         self.notifier.set(true);
         drop(state);
@@ -342,9 +354,7 @@ impl Relayed {
 
     /// Clears the notifier once no stream has anything to drain.
     fn settle(&self, state: &State) {
-        let waiting =
-            |live: &Stream| !live.items.is_empty() || (live.ended.is_some() && !live.over);
-        if !state.streams.values().any(waiting) {
+        if !state.streams.values().any(Stream::waiting) {
             self.notifier.set(false);
         }
     }
@@ -469,7 +479,7 @@ impl State {
         let current = self.connection == Some(key.0);
         let live = self.streams.get_mut(&key)?;
         let Some(item) = live.items.pop_front() else {
-            return live.end();
+            return live.ended();
         };
         if let (Item::Event(_, amount), true) = (&item, current && live.live()) {
             self.outbox.push_back(HubRecord {
@@ -581,10 +591,10 @@ fn reported(ended: &StreamEnded) -> Stop {
         leave: ended.leave,
         attachment_detached: ended.attachment_detached,
         connection_closed: ended.connection_closed,
-        reserved: [0; 2],
+        reserved: Default::default(),
         error: native::Error {
             origin: ended.error.origin,
-            reserved: 0,
+            reserved: Default::default(),
             code: error(&ended.error.code),
             message: error(&ended.error.message),
         },

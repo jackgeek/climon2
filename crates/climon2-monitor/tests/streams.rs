@@ -251,9 +251,25 @@ fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
     let served = relay.serve(own.public());
     let config = r#"{"monitor": {"limits": {
         "retry": {"initial_ms": 200, "cap_ms": 200},
-        "deadlines": {"start_ms": 300}}}}"#;
+        "deadlines": {"start_ms": 1500}}}}"#;
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
+    let deadline = Instant::now() + WAIT;
+    while opened(&served.heard()).is_empty() {
+        assert!(Instant::now() < deadline, "no stream was opened");
+        round(&mut monitor);
+        thread::sleep(Duration::from_millis(20));
+    }
+    let opened_at = Instant::now();
+    while opened_at.elapsed() < Duration::from_millis(1000) {
+        round(&mut monitor);
+        thread::sleep(Duration::from_millis(20));
+    }
+    let early = served.heard();
+    assert!(
+        !early.iter().any(|record| record.record == HubStream::Close),
+        "closed before the deadline: {early:?}"
+    );
     let deadline = Instant::now() + WAIT;
     while opened(&served.heard()).len() < 2 {
         assert!(Instant::now() < deadline, "{:?}", served.heard());
