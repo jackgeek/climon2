@@ -105,3 +105,48 @@ fn rev_02_pairing_with_an_incompatible_relay_names_the_machine_to_upgrade() {
     relay.finish();
     hub.assert_clean();
 }
+
+/// REV-05 at the Pair layer (V14, R16): relays that state an older, a newer
+/// and a malformed release version in their Hello are linked and listed
+/// exactly as the release under test's own relay would be. The hub
+/// monitor needs none of their releases, and its log records each link
+/// with the release as stated, its control characters removed.
+#[test]
+fn rev_05_relays_of_other_releases_are_listed_alike() {
+    let hub = Package::new();
+    let releases = ["0.0.1", "99.12.7", "not\u{1b}[2J-a-version"];
+    let relays: Vec<_> = releases
+        .iter()
+        .zip(1..)
+        .map(|(release, last)| {
+            let relay = StandInRelay::advertising_as(
+                release,
+                vec![advertised(last, &format!("{last}-copy"))],
+            );
+            paired(&hub, &relay);
+            relay
+        })
+        .collect();
+    rename(&hub, &["older", "newer", "odd"]);
+    let mut monitor = hub_monitor(&hub);
+    lists(
+        &mut monitor,
+        &[
+            &["older", "1-copy"],
+            &["newer", "2-copy"],
+            &["odd", "3-copy"],
+        ],
+    );
+    leave(monitor);
+    relays.into_iter().for_each(StandInRelay::finish);
+    let log = monitor_log(&hub);
+    for (name, release) in [
+        ("older", "0.0.1"),
+        ("newer", "99.12.7"),
+        ("odd", "not[2J-a-version"),
+    ] {
+        let linked = format!("relay linked relay=\"{name}\" release=\"{release}\"");
+        assert_eq!(log.matches(&linked).count(), 1, "{log}");
+    }
+    hub.assert_clean();
+}

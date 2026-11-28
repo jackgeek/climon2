@@ -94,6 +94,11 @@ impl StandInRelay {
     /// `advertised` on each once it is established. Each link stays up
     /// until the hub monitor ends it.
     pub fn advertising(advertised: Vec<Advertisement>) -> Self {
+        Self::advertising_as("0.0.0-stand-in", advertised)
+    }
+
+    /// [`StandInRelay::advertising`], stating `release` in each Hello.
+    pub fn advertising_as(release: &str, advertised: Vec<Advertisement>) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -110,6 +115,7 @@ impl StandInRelay {
             invitations,
             identity: identity.clone(),
             advertised,
+            release: release.to_owned(),
             started,
             finishing: Arc::clone(&finishing),
             refusing: Arc::clone(&refusing),
@@ -168,6 +174,7 @@ struct Advertiser {
     invitations: Invitations,
     identity: StaticKey,
     advertised: Vec<Advertisement>,
+    release: String,
     started: Instant,
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
@@ -192,7 +199,7 @@ impl Advertiser {
             stream.set_nonblocking(false).unwrap();
             let refusing = self.refusing.load(Ordering::Relaxed);
             let revisions = [Revisions::published(), unshared()][usize::from(refusing)].clone();
-            let hello = Hello::new("0.0.0-stand-in", "stand-in", 1_048_576).unwrap();
+            let hello = Hello::new(&self.release, "stand-in", 1_048_576).unwrap();
             let mut link = RelayEnd::new(revisions, self.invitations.clone()).linking(
                 self.identity.clone(),
                 remembered.clone(),
