@@ -159,13 +159,24 @@ fn act(
 /// accept keys act on the links, which ignore them in a state that does
 /// not offer them, and the stop key stops.
 fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
-    match key? {
-        Key::Stop => return Some(Ending::Stopped),
-        Key::Pair => relay.desk.mint(links::now()),
-        Key::Cut => relay.links.cut(),
-        Key::Accept => relay.links.accept(),
+    let key = key?;
+    if key == Key::Stop {
+        return Some(Ending::Stopped);
     }
+    relay.act(key);
     None
+}
+
+impl Relay<'_> {
+    /// What a key other than stop does.
+    fn act(&mut self, key: Key) {
+        match key {
+            Key::Pair => self.desk.mint(links::now()),
+            Key::Cut => self.links.cut(),
+            Key::Accept => self.links.accept(),
+            Key::Stop => {}
+        }
+    }
 }
 
 #[cfg(test)]
