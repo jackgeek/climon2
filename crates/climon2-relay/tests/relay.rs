@@ -687,3 +687,105 @@ fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }
+
+/// A hub monitor stand-in's byte stream: one loopback connection.
+struct Dialled(TcpStream, std::time::Instant);
+
+impl climon2_link::Carrier for Dialled {
+    fn now(&mut self) -> climon2_link::Time {
+        climon2_link::Time::since_start(self.1.elapsed())
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        std::io::Write::write_all(&mut self.0, bytes)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> std::io::Result<usize> {
+        let wait = wait.unwrap_or(TIMEOUT).max(Duration::from_millis(1));
+        self.0.set_read_timeout(Some(wait))?;
+        std::io::Read::read(&mut self.0, buffer).map_err(|error| match error.kind() {
+            std::io::ErrorKind::WouldBlock => std::io::ErrorKind::TimedOut.into(),
+            _ => error,
+        })
+    }
+}
+
+/// No randomness: an opening exchange draws none.
+struct Unused;
+
+impl climon2_link::Randomness for Unused {
+    fn fill(&mut self, _: &mut [u8]) {
+        unreachable!("the opening exchange draws no randomness");
+    }
+}
+
+/// A stand-in hub monitor of link revisions 2 and 3 dials `address` for
+/// `purpose` and is refused as incompatible, with the relay's list; the
+/// address it dialled from.
+fn dial_incompatible(address: SocketAddr, purpose: climon2_link::Purpose) -> SocketAddr {
+    use climon2_link::{HubEnd, Next, Opening, Revisions};
+    let stream = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let from = stream.local_addr().unwrap();
+    let mut hub = HubEnd::new(purpose, Revisions::new(&[2, 3]).unwrap());
+    let mut wire = Dialled(stream, std::time::Instant::now());
+    climon2_link::drive(&mut hub, &mut wire, &mut Unused, |_| Ok(Next::Wait)).unwrap();
+    let theirs = Revisions::published();
+    assert_eq!(hub.opening(), &Opening::Incompatible { theirs });
+    from
+}
+
+/// REV-02 at the Relay layer (V15-18, RT9): a hub monitor that shares no
+/// link revision with the relay, come to pair or to link, turns its
+/// status bar to Incompatible, with where it dialled from marked
+/// unauthenticated, both ends' revisions and the machine to upgrade: this
+/// one, as the hub monitor's newest revision is the newer. The live
+/// invitation stays on screen, untouched. The log records the refusal
+/// once, however often the hub monitor redials.
+#[test]
+fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    terminal.send("p").unwrap();
+    let hint = format!(" Pair with: c2 monitor pair {address}");
+    terminal.wait_for_text(&hint, TIMEOUT).unwrap();
+    let pin = terminal.row(3);
+
+    let from = dial_incompatible(address, climon2_link::Purpose::Pair);
+    let refused = format!(" Could not link: {from}, unauthenticated");
+    let expected = [
+        " Incompatible".to_owned(),
+        format!(" {address}"),
+        refused,
+        " Link revisions: relay 1; hub monitor 2, 3".to_owned(),
+        " Upgrade climon2 on this machine".to_owned(),
+        String::new(),
+        pin.trim_end().to_owned(),
+        hint,
+        String::new(),
+        " p Pair  s Stop".to_owned(),
+    ];
+    let shown = |screen: &str| {
+        screen
+            .lines()
+            .map(str::trim_end)
+            .eq(expected.iter().map(String::as_str))
+    };
+    if terminal.wait_for_screen(TIMEOUT, shown).is_err() {
+        panic!("wanted {expected:#?}\n{}", terminal.screen());
+    }
+    let again = dial_incompatible(address, climon2_link::Purpose::Link);
+    terminal
+        .wait_for_text(
+            &format!(" Could not link: {again}, unauthenticated"),
+            TIMEOUT,
+        )
+        .unwrap();
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    let log = fs::read_to_string(relay_log(&home)).unwrap();
+    let line = "shares no link revision: upgrade climon2 on this machine";
+    assert_eq!(log.matches(line).count(), 1, "{log}");
+    assert!(log.contains(&format!("from={from}")), "{log}");
+    home.assert_clean();
+}
