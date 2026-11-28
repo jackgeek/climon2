@@ -72,6 +72,18 @@ impl StandInRelay {
     /// `advertised` on each once it is established. Each link stays up
     /// until the hub monitor ends it.
     pub fn advertising(advertised: Vec<Advertisement>) -> Self {
+        Self::serving(move || {
+            let mut unsaid = Some(advertised.clone());
+            Box::new(move |end: &mut RelayEnd| advertise(end, &mut unsaid))
+        })
+    }
+
+    /// An exact stand-in that pairs once, then serves link connections from
+    /// the hub monitor it paired with until it finishes, each with a script
+    /// of its own from `script`: between two steps of the link, the script
+    /// sees the relay's end and says what comes next. Each link stays up
+    /// until the hub monitor ends it.
+    pub fn serving(script: impl Fn() -> Script + Send + 'static) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -85,7 +97,7 @@ impl StandInRelay {
             listener,
             invitations,
             identity: identity.clone(),
-            advertised,
+            script: Box::new(script),
             started,
             finishing: Arc::clone(&finishing),
         };
@@ -122,12 +134,15 @@ impl StandInRelay {
     }
 }
 
-/// What an advertising stand-in serves.
+/// What a serving stand-in does between two steps of one link.
+pub type Script = Box<dyn FnMut(&mut RelayEnd) -> Next>;
+
+/// What a serving stand-in serves.
 struct Advertiser {
     listener: TcpListener,
     invitations: Invitations,
     identity: StaticKey,
-    advertised: Vec<Advertisement>,
+    script: Box<dyn Fn() -> Script + Send>,
     started: Instant,
     finishing: Arc<AtomicBool>,
 }
@@ -158,8 +173,8 @@ impl Advertiser {
                 stream,
                 started: self.started,
             };
-            let mut unsaid = Some(self.advertised.clone());
-            let between = |end: &mut RelayEnd| Ok(advertise(end, &mut unsaid));
+            let mut script = (self.script)();
+            let between = |end: &mut RelayEnd| Ok(script(end));
             drive(&mut link, &mut wire, randomness, between).unwrap();
         }
     }
