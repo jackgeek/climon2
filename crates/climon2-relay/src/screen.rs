@@ -24,6 +24,18 @@ pub(crate) struct View {
     pub(crate) address: SocketAddr,
     /// The link invitation.
     pub(crate) invitation: Shown,
+    /// How many live sessions the linked hub monitor is not served, for
+    /// want of room (#412, item 3).
+    pub(crate) unserved: usize,
+}
+
+/// The row that says how many sessions are not served, while any are.
+fn unserved(view: &View) -> Option<String> {
+    match view.unserved {
+        0 => None,
+        1 => Some(" 1 session is not served: at most 128 are".to_owned()),
+        count => Some(format!(" {count} sessions are not served: at most 128 are")),
+    }
 }
 
 /// The rows that show the invitation. A live one gives its PIN and the
@@ -58,6 +70,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
         Line::raw(format!(" {}", view.address)),
         Line::raw(""),
     ];
+    lines.extend(unserved(view).into_iter().map(Line::raw));
     lines.extend(invitation(view).into_iter().map(Line::raw));
     for (offset, line) in (0..above).zip(lines) {
         line.render(row(offset), buffer);
@@ -123,6 +136,7 @@ mod tests {
         View {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             invitation: Shown::Nothing,
+            unserved: 0,
         }
     }
 
@@ -201,6 +215,7 @@ mod tests {
         let view = View {
             address: SocketAddr::from((Ipv6Addr::LOCALHOST, 41000)),
             invitation: Shown::Nothing,
+            unserved: 0,
         };
         assert_eq!(rows(&view, 16, 3)[1], " [::1]:41000    ");
     }

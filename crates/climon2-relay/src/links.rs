@@ -13,7 +13,7 @@
 
 use crate::{
     admit::Connection,
-    advertise::Advertiser,
+    advertise::{Advertiser, coalesced},
     discover::{Discovery, Heard},
     door::{Door, Place},
     streams::{Embedding, Outbox, Streams},
@@ -24,7 +24,7 @@ use climon2_core::{
 };
 use climon2_link::{
     Advertisement, Carrier, Hello, Introduction, Invitations, Link, Next, PairingRun, PublicKey,
-    Randomness, RelayEnd, RelayRecord, Revisions, StaticKey, Time, display_name, drive,
+    Randomness, Refused, RelayEnd, RelayRecord, Revisions, StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
     clock,
@@ -33,10 +33,11 @@ use climon2_platform::{
     randomness,
 };
 use std::{
+    collections::BTreeSet,
     io,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -151,12 +152,16 @@ struct Relay {
 pub(crate) struct Sessions {
     pub(crate) own: Option<SessionId>,
     pub(crate) discover: Box<dyn Fn() -> Discovery + Send + Sync>,
+    /// How many live sessions the established link does not serve for
+    /// want of room, which the relay's screen shows.
+    pub(crate) unserved: Arc<AtomicUsize>,
 }
 
 /// The relay's links: its listener, accepting on a thread of its own until
 /// this is dropped.
 pub(crate) struct Links {
     invitations: Invitations,
+    unserved: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
     acceptor: Option<JoinHandle<()>>,
 }
@@ -177,6 +182,7 @@ impl Links {
         let introduction = Introduction::new(*identity.public().as_bytes(), name)
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
+        let unserved = Arc::clone(&sessions.unserved);
         let relay = Arc::new(Relay {
             identity,
             hello: largest(name, embedding.limits.wire_frame_bytes),
@@ -191,6 +197,7 @@ impl Links {
         let acceptor = thread::spawn(move || accept(&listener, &stop, &relay));
         Self {
             invitations,
+            unserved,
             stopping,
             acceptor: Some(acceptor),
         }
@@ -199,6 +206,12 @@ impl Links {
     /// The relay's link invitation, which its user mints and cancels.
     pub(crate) fn invitations(&self) -> &Invitations {
         &self.invitations
+    }
+
+    /// Where the established link says how many live sessions it does not
+    /// serve for want of room: none without one.
+    pub(crate) fn unserved(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.unserved)
     }
 }
 
@@ -327,26 +340,70 @@ fn keep(end: &RelayEnd, remembered: &Remembered, linked: &mut bool) -> io::Resul
     Ok(())
 }
 
-/// One link's advertisement: its discovery and what it has advertised.
+/// One link's advertisement: its discovery, what it has advertised, and
+/// where it says how many sessions are not served, which it clears when it
+/// ends.
 struct Advertising {
     discovery: Discovery,
     advertiser: Advertiser,
+    unserved: Arc<AtomicUsize>,
+}
+
+impl Drop for Advertising {
+    fn drop(&mut self) {
+        self.unserved.store(0, Ordering::Relaxed);
+    }
 }
 
 impl Advertising {
-    /// Advertises over `end` what discovery found since the last call:
+    /// Advertises over `end` what discovery found since the last call, at
+    /// most one change per session, once stream 0 has sent everything
+    /// queued before; until then what discovery finds waits, so the relay
+    /// keeps at most one pending change per session (ADV-06, W17).
     /// [`Next::Step`] when that queued a record, so it goes out at once.
     fn tell(&mut self, end: &mut RelayEnd) -> Next {
-        let mut next = Next::Wait;
-        for heard in self.discovery.heard() {
-            for advertisement in self.advertisements(heard) {
-                next = Next::Step;
-                if let Err(refused) = end.send(&RelayRecord::Advertisement(advertisement)) {
-                    tracing::warn!(?refused, "relay cannot advertise a session");
+        if end.control_queued() {
+            return Next::Wait;
+        }
+        let held = self.advertiser.held();
+        let heard = self.discovery.heard();
+        let advertisements = heard
+            .into_iter()
+            .flat_map(|heard| self.advertisements(heard));
+        let changes = coalesced(advertisements.collect(), |id| held.contains(&id));
+        let next = [Next::Wait, Next::Step][usize::from(!changes.is_empty())];
+        for advertisement in changes {
+            self.send(end, advertisement, &held);
+        }
+        self.unserved
+            .store(self.advertiser.unserved(), Ordering::Relaxed);
+        next
+    }
+
+    /// Sends `advertisement`. A session longer than the hub monitor
+    /// accepts is not advertised, and one the hub monitor held, as `held`
+    /// says, is withdrawn.
+    fn send(
+        &mut self,
+        end: &mut RelayEnd,
+        advertisement: Advertisement,
+        held: &BTreeSet<[u8; 16]>,
+    ) {
+        let id = match &advertisement {
+            Advertisement::Session(session) => Some(session.id),
+            _ => None,
+        };
+        match (end.send(&RelayRecord::Advertisement(advertisement)), id) {
+            (Err(Refused::TooLong), Some(id)) => {
+                tracing::warn!("a session is too long for the hub monitor to accept");
+                self.advertiser.unsendable(id);
+                if held.contains(&id) {
+                    let _ = end.send(&RelayRecord::Advertisement(Advertisement::Withdrawn(id)));
                 }
             }
+            (Err(refused), _) => tracing::warn!(?refused, "relay cannot advertise a session"),
+            (Ok(()), _) => {}
         }
-        next
     }
 
     fn advertisements(&mut self, heard: Heard) -> Vec<Advertisement> {
@@ -373,6 +430,7 @@ fn advertise(
     let advertising = advertising.get_or_insert_with(|| Advertising {
         discovery: (sessions.discover)(),
         advertiser: Advertiser::new(sessions.own.clone()),
+        unserved: Arc::clone(&sessions.unserved),
     });
     advertising.tell(end)
 }
@@ -449,6 +507,7 @@ mod tests {
             Sessions {
                 own,
                 discover: Box::new(discover),
+                unserved: Arc::default(),
             }
         }
 
@@ -569,31 +628,38 @@ mod tests {
         /// A hub monitor with `own` links and, once the relay's discovery
         /// has started, feeds it `heard`; it closes the link when the
         /// relay's advertisement holds `count` records, and gives them.
+        /// A hub monitor with `own` links, feeds its discovery each of
+        /// `batches` in turn, each once the one before has been advertised,
+        /// and closes the link once each batch's count of advertisements
+        /// has arrived; what it was told.
         fn advertised(
             &self,
             own: StaticKey,
-            heard: Vec<Heard>,
-            count: usize,
+            batches: Vec<(Vec<Heard>, usize)>,
         ) -> Vec<Advertisement> {
             let hello = Hello::new("9.9.9", "laptop", 1_048_576).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
-            let mut heard = Some(heard);
+            let total: usize = batches.iter().map(|(_, count)| count).sum();
+            let mut batches = batches.into_iter();
+            let mut due = 0;
             let mut advertised = Vec::new();
             let before = self.fed.started();
             let mut between = |hub: &mut HubEnd| {
-                if self.fed.started() > before
-                    && let Some(heard) = heard.take()
-                {
-                    heard.into_iter().for_each(|heard| self.fed.feed(heard));
-                }
                 for record in hub.records() {
                     let RelayRecord::Advertisement(advertisement) = record else {
                         panic!("only advertisement: {record:?}");
                     };
                     advertised.push(advertisement);
                 }
-                if advertised.len() < count || !matches!(hub.link(), Link::Established(_)) {
+                if self.fed.started() > before
+                    && advertised.len() >= due
+                    && let Some((heard, count)) = batches.next()
+                {
+                    due += count;
+                    heard.into_iter().for_each(|heard| self.fed.feed(heard));
+                }
+                if advertised.len() < total || !matches!(hub.link(), Link::Established(_)) {
                     return Ok(Next::Wait);
                 }
                 hub.close(HubClose::Disconnected).unwrap();
@@ -734,16 +800,18 @@ mod tests {
     fn adv_01_an_established_link_is_told_what_its_discovery_finds() {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
-        let heard = vec![
+        let first = vec![
             Heard::Found(live(1, "vim")),
             Heard::Found(live(0xee, "c2 relay")),
             Heard::Passed { complete: false },
+        ];
+        let later = vec![
             Heard::Found(live(2, "top")),
             Heard::Found(Found::Uncertain(id(3))),
             Heard::Passed { complete: false },
-            Heard::Found(Found::Stale(id(1))),
         ];
-        let advertised = relay.advertised(own, heard, 4);
+        let stale = vec![Heard::Found(Found::Stale(id(1)))];
+        let advertised = relay.advertised(own, vec![(first, 2), (later, 1), (stale, 1)]);
         assert_eq!(session(&advertised[0]), id(1).bytes());
         assert_eq!(advertised[1], Advertisement::SnapshotComplete);
         assert_eq!(session(&advertised[2]), id(2).bytes());
@@ -766,7 +834,7 @@ mod tests {
         );
 
         let heard = vec![Heard::Found(live(1, "vim"))];
-        relay.advertised(own.clone(), heard, 1);
+        relay.advertised(own.clone(), vec![(heard, 1)]);
         let deadline = std::time::Instant::now() + WAIT;
         while !relay.fed.stopped(0) {
             assert!(
@@ -779,7 +847,7 @@ mod tests {
             Heard::Found(live(1, "vim")),
             Heard::Passed { complete: false },
         ];
-        let advertised = relay.advertised(own, heard, 2);
+        let advertised = relay.advertised(own, vec![(heard, 2)]);
         assert_eq!(session(&advertised[0]), id(1).bytes(), "advertised again");
         assert_eq!(relay.fed.started(), 2);
     }
