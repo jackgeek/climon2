@@ -701,12 +701,7 @@ impl Monitor {
     fn hear(&mut self, now: SystemTime) {
         for heard in self.remote.heard() {
             match heard {
-                Heard::Linked(relay) => {
-                    // Its fresh snapshot starts what it still serves.
-                    for id in self.registry.relinked(relay) {
-                        self.supervisor.forget(id);
-                    }
-                }
+                Heard::Linked(relay) => self.relinked(relay),
                 Heard::Advertised(relay, advertisement) => {
                     self.advertised(relay, advertisement, now);
                 }
@@ -717,6 +712,14 @@ impl Monitor {
                     self.registry.down(relay, &recovery);
                 }
             }
+        }
+    }
+
+    /// A new link connection to `relay`: its fresh snapshot starts what it
+    /// still serves, so nothing retries what it held before.
+    fn relinked(&mut self, relay: PublicKey) {
+        for id in self.registry.relinked(relay) {
+            self.supervisor.forget(id);
         }
     }
 
