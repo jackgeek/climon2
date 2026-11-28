@@ -332,7 +332,7 @@ impl Internal {
     fn of(id: SessionId, signal: Signal<ClientEvent>) -> Self {
         match signal {
             Signal::Published(client, refused) => Self::Published(id, client, refused),
-            Signal::Stopped(ran, workers) => Self::Stopped(id, ran, workers),
+            Signal::Stopped(ran, workers) => Self::Stopped(id, ran, workers.result()),
             Signal::Done(destroyed) => Self::OwnerDone(id, destroyed),
         }
     }
@@ -1391,8 +1391,8 @@ impl State {
         self.admitted
             .free(&Holder::Instance(metadata.session_id.clone()));
         match role {
-            Role::Monitor => self.unstarted(metadata, why, retry),
             Role::KillOnly => self.killed(&metadata.session_id, rejected(why)),
+            Role::Monitor | Role::Relayed => self.unstarted(metadata, why, retry),
         }
     }
 
@@ -2825,6 +2825,7 @@ mod tests {
             load_descriptors: 4,
             reserved: 0,
         },
+        capabilities: &[],
     };
 
     static FAKE: Functions = Functions {
@@ -3570,6 +3571,8 @@ mod tests {
             leave: Leave::Confirmed,
             detached: false,
             closed: true,
+            generation: GENERATION,
+            error: climon2_embed::instance::Error::default(),
         };
         let clean = Evidence {
             current: true,
@@ -3589,7 +3592,12 @@ mod tests {
                     terminal: Some(Departed {
                         failed: Some("timeout: leave lost".into()),
                         leave: Leave::Indeterminate,
-                        ..confirmed
+                        error: climon2_embed::instance::Error {
+                            origin: native::ORIGIN_NONE,
+                            code: "timeout".into(),
+                            message: "leave lost".into(),
+                        },
+                        ..confirmed.clone()
                     }),
                     ..clean.clone()
                 },

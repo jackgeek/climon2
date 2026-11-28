@@ -179,6 +179,8 @@ mod tests {
                 leave,
                 detached: false,
                 closed: true,
+                generation: 1,
+                error: climon2_embed::instance::Error::default(),
             }),
             workers: Some(Ok(())),
             released: true,
