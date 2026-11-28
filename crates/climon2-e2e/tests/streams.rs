@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_test_term::Terminal;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::PathBuf,
