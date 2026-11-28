@@ -166,6 +166,12 @@ impl TestRelay {
 
     /// Accepts the next link connection from `hub` and holds it.
     pub fn serve(&self, hub: PublicKey) -> Served {
+        self.serve_as("9.9.9", hub)
+    }
+
+    /// [`TestRelay::serve`], stating `release` in its Hello.
+    pub fn serve_as(&self, release: &str, hub: PublicKey) -> Served {
+        let release = release.to_owned();
         let listener = Arc::clone(&self.listener);
         let identity = self.identity.clone();
         let (script, scripted) = mpsc::channel();
@@ -175,7 +181,7 @@ impl TestRelay {
         let ended = thread::spawn(move || {
             let stream = listener.accept(WAIT).unwrap();
             let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
-            let hello = Hello::new("9.9.9", "relay", LARGEST_RECORD).unwrap();
+            let hello = Hello::new(&release, "relay", LARGEST_RECORD).unwrap();
             let mut end = RelayEnd::new(Revisions::published(), Invitations::new(introduction))
                 .linking(identity, vec![hub], hello);
             let mut generations = BTreeMap::new();

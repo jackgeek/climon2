@@ -161,6 +161,32 @@ fn rev_02_an_incompatible_relay_says_upgrade_and_is_redialled_slowly() {
     assert_eq!(log.matches(refused).count(), 1, "{log}");
 }
 
+/// REV-05 (V14) and R16 through the library: a relay's release version
+/// changes nothing the monitor does, whether older, newer or malformed.
+/// Each link's establishment is logged with the release the relay
+/// stated, its control characters removed.
+#[test]
+fn rev_05_a_relays_release_is_logged_and_changes_nothing() {
+    for release in ["0.0.1", "99.12.7", "not\u{1b}[2J-a-version"] {
+        let (_directory, root) = home();
+        let relay = TestRelay::new();
+        let (stored, own) = record(&relay, "buildbox");
+        remember(&root, &[stored]);
+        let served = relay.serve_as(release, own.public());
+        let mut monitor = started(&root);
+        served.say(session(1, "vim"));
+        served.say(Advertisement::SnapshotComplete);
+        until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+        leave(&mut monitor);
+        let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+        assert_eq!(served.ended(), stopped);
+        let log = monitor_log(&root);
+        let shown = release.replace('\u{1b}', "");
+        let linked = format!("relay linked relay=\"buildbox\" release=\"{shown}\"");
+        assert_eq!(log.matches(&linked).count(), 1, "{log}");
+    }
+}
+
 /// A monitor whose home has no `links/` folder remembers no relay: it has
 /// no machine column and makes no folder.
 #[test]
