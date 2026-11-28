@@ -304,15 +304,14 @@ impl Relayed {
         }));
     }
 
-    /// `key`'s stream has ended with its client's run report.
+    /// `key`'s stream has ended with its client's run report. Its owner is
+    /// told before the lock is released ([`Relayed::lost`]).
     fn ended(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), ended: StreamEnded) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         let workers = Cleanup::of(ended.workers_cleanup).result();
         live.end = End::Ended(Ended::Report(ended));
-        let tell = Arc::clone(&live.tell);
+        (live.tell)(Said::Stopped(Ok(()), workers));
         self.notifier.set(true);
-        drop(state);
-        tell(Said::Stopped(Ok(()), workers));
     }
 
     /// An Event, or a Request refused, waits on `key`'s stream to be
@@ -334,7 +333,11 @@ impl Relayed {
     }
 
     /// The link connection `connection` has ended, and every stream with
-    /// it, as a lost connection.
+    /// it, as a lost connection. Each owner is told before the lock is
+    /// released: the supervisor hears that a run is over before any drain
+    /// can give its end, as a local owner's Stopped comes before its Done.
+    /// Otherwise the release that drain leads to could tell it the owner
+    /// is done first, and a shutdown would lose the run's report.
     pub(crate) fn lost(&self, connection: u64) {
         let mut state = self.state();
         if state.connection == Some(connection) {
@@ -345,11 +348,10 @@ impl Relayed {
         state
             .streams
             .retain(|(on, _), live| *on != connection || live.lose(&mut told));
-        self.notifier.set(true);
-        drop(state);
         for (tell, said) in told {
             tell(said);
         }
+        self.notifier.set(true);
     }
 
     /// Clears the notifier once no stream has anything to drain.
@@ -1144,6 +1146,45 @@ mod tests {
             panic!("its own report");
         };
         assert_eq!(retry, Retry::None);
+    }
+
+    /// #503: a stream's owner is told its run is over, for Stream ended and
+    /// for a lost link alike, while no drain can give the stream's end yet.
+    /// A drain first would let the supervisor release the client and hear
+    /// its owner done before the run's report, which a shutdown then lacks.
+    #[test]
+    fn the_run_is_over_before_its_end_can_be_drained() {
+        let ends: [fn(&Arc<Relayed>, u64); 2] = [
+            |relayed, connection| {
+                let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
+                relayed.heard(connection, 1, RelayStream::Ended(report));
+            },
+            |relayed, connection| relayed.lost(connection),
+        ];
+        for end in ends {
+            let relayed = relayed();
+            let connection = relayed.linked();
+            let (send, drainable) = mpsc::channel();
+            let watched = Arc::downgrade(&relayed);
+            let send = Mutex::new(send);
+            let tell: Tell = Arc::new(move |said| {
+                if let Said::Stopped(..) = said {
+                    let relayed = watched.upgrade().unwrap();
+                    let state = relayed.state.try_lock();
+                    let waiting =
+                        state.is_ok_and(|state| state.streams.values().any(Stream::waiting));
+                    send.lock().unwrap().send(waiting).unwrap();
+                }
+            });
+            let opening = Opening {
+                tell,
+                ..opening(&told(), false)
+            };
+            relayed.open(opening).unwrap();
+            relayed.heard(connection, 1, opened());
+            end(&relayed, connection);
+            assert_eq!(drainable.try_recv(), Ok(false), "told while drainable");
+        }
     }
 
     /// A remote client's owner is done once its handles are released.

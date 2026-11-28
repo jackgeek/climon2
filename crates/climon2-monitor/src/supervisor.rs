@@ -5632,8 +5632,10 @@ mod tests {
         let why = "not enough file descriptors: 4 needed, 0 available";
         let blocked = ClientEvent::AwaitingResources(why.into());
         assert_eq!(next(supervisor), (id, blocked));
-        assert_eq!(supervisor.reserved(), 1000);
+        // The supervisor thread publishes what it reserves after it tells
+        // the rows, so only its join proves the figure read.
         supervisor.stop();
+        assert_eq!(supervisor.reserved(), 1000);
 
         let id = session(0x71, 2);
         let total = climon2_core::config::Limits::default()
