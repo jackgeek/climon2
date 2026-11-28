@@ -296,9 +296,10 @@ mod hold {
             for record in end.records() {
                 self.record(connection, record);
             }
-            for stream in end.violations() {
-                self.relayed.broken(connection, stream);
-            }
+            // The link code has closed each stream the relay broke a rule of,
+            // and sends nothing more on it; its Stream ended, or Stream
+            // refused, still ends it here.
+            let _ = end.violations();
             self.send(end)
         }
 

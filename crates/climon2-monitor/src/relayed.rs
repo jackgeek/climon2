@@ -321,14 +321,6 @@ impl Relayed {
         self.notifier.set(true);
     }
 
-    /// The relay broke a rule of `stream`: the link code has sent Close
-    /// stream for it.
-    pub(crate) fn broken(&self, connection: u64, stream: u32) {
-        if let Some(live) = self.state().streams.get_mut(&(connection, stream)) {
-            live.closed = true;
-        }
-    }
-
     /// The link connection `connection` has ended, and every stream with
     /// it, as a lost connection.
     pub(crate) fn lost(&self, connection: u64) {
