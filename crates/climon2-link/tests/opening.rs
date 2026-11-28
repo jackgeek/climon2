@@ -353,6 +353,9 @@ fn rev_02_both_ends_name_the_same_machine_to_upgrade() {
         assert_eq!(revisions(hub_list).is_behind(&relays), hub_upgrades);
         assert_eq!(revisions(relay_list).is_behind(&hubs), !hub_upgrades);
     }
+    // Two ends whose newest revision is the same share it, so neither is
+    // ever the one behind.
+    assert!(!revisions(&[1, 2]).is_behind(&revisions(&[2])));
     assert_eq!(revisions(&[1]).to_string(), "1");
     assert_eq!(revisions(&[2, 3, 10]).to_string(), "2, 3, 10");
 }
