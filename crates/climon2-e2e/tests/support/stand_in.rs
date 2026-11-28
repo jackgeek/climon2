@@ -279,21 +279,26 @@ fn serve(
     run(&mut link, listener, started, randomness);
 }
 
-fn run(end: &mut RelayEnd, listener: &TcpListener, started: Instant, randomness: &mut Seeded) {
+pub(crate) fn run(
+    end: &mut RelayEnd,
+    listener: &TcpListener,
+    started: Instant,
+    randomness: &mut Seeded,
+) {
     let (stream, _) = listener.accept().unwrap();
     let mut wire = Wire { stream, started };
     drive(end, &mut wire, randomness, |_| Ok(Next::Wait)).unwrap();
 }
 
-fn key(randomness: &mut Seeded) -> StaticKey {
+pub(crate) fn key(randomness: &mut Seeded) -> StaticKey {
     let mut private = [0; 32];
     randomness.fill(&mut private);
     StaticKey::from_private(private)
 }
 
-struct Wire {
-    stream: TcpStream,
-    started: Instant,
+pub(crate) struct Wire {
+    pub(crate) stream: TcpStream,
+    pub(crate) started: Instant,
 }
 
 impl Carrier for Wire {
@@ -319,10 +324,10 @@ impl Carrier for Wire {
 
 /// Test randomness, seeded from the clock: the SplitMix64 generator, which
 /// is not for secrets.
-struct Seeded(u64);
+pub(crate) struct Seeded(u64);
 
 impl Seeded {
-    fn now() -> Self {
+    pub(crate) fn now() -> Self {
         Self(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

@@ -1271,9 +1271,24 @@ client is the client-instance interface's other adapter.
   each one its fresh snapshot advertises starts again in the next
   generation, on stream 1 of the new connection.
 
+- **Hostile input** (#516; threat model #192, T9). Everything a relay sends
+  is hostile. The link code closes a link that breaks the protocol with
+  "protocol violation", and that link alone ends. Every error text a relay
+  sends on a session stream (a refusal, a run report, a refused request, a
+  response or a diagnostic) is made inert where it enters
+  (`relayed/inert.rs`): each control character is escaped, as a row shows
+  a title, so no log line, row or exit message carries a sequence a
+  terminal would act on or a line break that forges a log line. An Event
+  still uses the credit of the record as it was sent. A title and display
+  bytes are the session's content and pass unchanged, to the registry and
+  the terminal model. A relay's sessions are named by its key, so nothing
+  it sends reaches a session of another machine.
+
 `tests/streams.rs` drives the library against relays that play a client of
 each stream; `tests/common` holds the relays both contract files use. The
-Pair layer is in `climon2-e2e/tests/streams.rs`.
+Pair layer is in `climon2-e2e/tests/streams.rs`, and the Monitor and Fault
+layers of HOS-01, HOS-02 and HOS-04, against a hostile relay, in
+`climon2-e2e/tests/hostile.rs`.
 
 ## Specification mapping
 
