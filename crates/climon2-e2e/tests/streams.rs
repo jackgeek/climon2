@@ -231,6 +231,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     let taken = Instant::now();
     shows(&mut attach, "SIZE 24 80");
     assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+    past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
     received_by(&relay.package, "Alpha", b"from the relay's machine");
 
