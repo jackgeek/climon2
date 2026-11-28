@@ -190,7 +190,8 @@ impl Drop for Remote {
     fn drop(&mut self) {
         self.stop();
         let deadline = Instant::now() + CLOSING;
-        while Instant::now() < deadline && self.threads.iter().any(|link| !link.is_finished()) {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        while !left().is_zero() && self.threads.iter().any(|link| !link.is_finished()) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
