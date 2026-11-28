@@ -131,8 +131,13 @@ session's client runs over a session stream of its relay's link
 ([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
 status that stream reports, Enter selects and acquires it, and Delete offers
 what it offers a local row, its Kill crossing the stream. A row whose stream
-the relay refuses is `Unavailable`. The labels a down relay's rows show, the
-status strip and the links dialog are not built yet. There is no details pane/view, working-directory display, control-elsewhere
+the relay refuses is `Unavailable`. A relay that refuses the link because the
+two share no [link revision](../../../../GLOSSARY.md#monitor-links) has every row without a final outcome say
+`Upgrade` ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 2; implemented by [#508](https://github.com/jackgeek/climon2/issues/508)),
+sorting where Disconnected rows sort, until a link to it is established
+again. The other labels a down relay's rows show, the status strip and the
+links dialog are not built yet. There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
