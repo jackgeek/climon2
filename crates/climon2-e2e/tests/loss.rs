@@ -90,6 +90,30 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
     records.iter().map(key).collect()
 }
 
+/// Escape, then a focus report, which settles the lone Escape at once.
+const ESCAPE: &str = "\x1b\x1b[I";
+
+/// Selects the one row titled `title` in `terminal`'s selector, until its
+/// top row names it. An Enter the selector did not act on is tried again
+/// from a fresh selector, closed with Escape first.
+fn chosen(terminal: &mut Terminal, title: &str) {
+    for _ in 0..5 {
+        if terminal.screen().contains('╟') {
+            terminal.send(ESCAPE).unwrap();
+            hides(terminal, "╟");
+        }
+        enter(terminal, title);
+        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
+            let top = screen.lines().next().unwrap_or_default();
+            top.starts_with(title) && !screen.contains('╟')
+        });
+        if settled.is_ok() {
+            return;
+        }
+    }
+    panic!("{title} never chosen:\n{}", terminal.screen());
+}
+
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
     let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
@@ -134,7 +158,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
         &mut monitor,
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
-    enter(&mut monitor, "Alpha");
+    chosen(&mut monitor, "Alpha");
     shows(&mut monitor, "SIZE 29 120");
     let linked = format!(" Linked with {}", host_name());
     relay.wait_for(&linked);
@@ -145,7 +169,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     monitor.send("in the gap").unwrap();
     relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
     relay.wait_for(&linked);
-    enter(&mut monitor, "Alpha");
+    chosen(&mut monitor, "Alpha");
     hides(&mut monitor, RECONNECTING);
 
     cutting.cut(1, Some(Direction::ToRelay));
@@ -185,7 +209,7 @@ impl Controlled {
         let mut local = local_monitor(&relay.package);
         local.send("\x1ds").unwrap();
         lists(&mut local, &[&["Alpha"], &["Beta"], &["Gamma"], &[RELAYED]]);
-        enter(&mut local, "Beta");
+        chosen(&mut local, "Beta");
         local.send("\x1b\x1b[I").unwrap();
         shows(&mut local, "SIZE 27 110");
         let mut attach = relay.package.command("c2");
@@ -202,7 +226,7 @@ impl Controlled {
     /// The hub monitor takes control of each, from whoever had it.
     fn taken_by(&mut self, monitor: &mut Terminal) {
         for title in ["Alpha", "Beta", "Gamma"] {
-            enter(monitor, title);
+            chosen(monitor, title);
             shows(monitor, "SIZE 29 120");
         }
         shows(&mut self.attach, VIEWED_ELSEWHERE);
@@ -299,7 +323,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &running());
     for title in ["Alpha", "Beta", "Gamma"] {
-        enter(&mut monitor, title);
+        chosen(&mut monitor, title);
         shows(&mut monitor, "SIZE 29 120");
     }
     shows(&mut attach, VIEWED_ELSEWHERE);

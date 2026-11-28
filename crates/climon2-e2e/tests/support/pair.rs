@@ -80,9 +80,10 @@ pub fn rows(screen: &str) -> Vec<String> {
         .lines()
         .skip_while(|line| !line.contains('╟'))
         .skip(1);
+    // A line drawn only in part has one side border, or none.
     let inside = |line: &str| {
-        let (start, end) = (line.find('║')?, line.rfind('║')?);
-        Some(line[start + '║'.len_utf8()..end].trim_end().to_owned())
+        let (start, end) = (line.find('║')? + '║'.len_utf8(), line.rfind('║')?);
+        (start <= end).then(|| line[start..end].trim_end().to_owned())
     };
     below
         .take_while(|line| !line.contains('╚'))
