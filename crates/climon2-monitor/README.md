@@ -1196,8 +1196,13 @@ Unix only, like the link seams.
   not disconnected gets a thread that dials it within 10 seconds, holds
   the link and hands the monitor `Linked` and each advertisement. A link
   that ends is dialled again after `monitor.limits.retry.initial_ms`;
-  backoff, its reset and the slower redial against a refusing relay are
-  #504's. Each dial reads the relay's record afresh, so a changed address
+  backoff and its reset are #504's. A relay that refuses the link because
+  the two share no link revision is heard as `Incompatible` and dialled
+  again at the slow pace, 60 seconds varied by `retry.jitter_percent`
+  (#508); each change into that state is logged once with both lists and
+  the machine to upgrade, and each link's establishment is logged with the
+  release the relay stated. The link threads log to the monitor's own
+  log. Each dial reads the relay's record afresh, so a changed address
   is dialled and a relay forgotten or disconnected meanwhile is not.
   Shutdown closes every link with "hub monitor stopped", once the client
   supervisor has reported, so remote clients leave through their streams.
@@ -1208,7 +1213,10 @@ Unix only, like the link seams.
   shown literally. A row it advertises gets a client through a session
   stream ([below](#driving-remote-sessions-503)), and so does one it
   advertises again after a new link connection; a dismissed one never comes
-  back. A remote row offers Delete as a local one does.
+  back. A remote row offers Delete as a local one does. While its relay is
+  incompatible, every row of it that has no final outcome says `Upgrade`,
+  since the monitor first heard the refusal, until a link is established
+  again.
 - **Machine column.** While the monitor remembers at least one relay, each
   row's `View::machine` is `local` or the relay's name, the selector draws it
   between status and title, as wide as the widest, and search matches the
@@ -1216,7 +1224,9 @@ Unix only, like the link seams.
   has no column, so its selector is unchanged.
 
 `tests/remote.rs` drives the library against relays made from the link code
-on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`.
+on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`, and
+incompatible relays and relays of other releases in
+`climon2-e2e/tests/revisions.rs`.
 
 ## Driving remote sessions (#503)
 
