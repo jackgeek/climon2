@@ -277,6 +277,36 @@ pub enum RelayRecord {
     Stream { stream: u32, record: RelayStream },
 }
 
+impl HubRecord {
+    /// The stream the record crosses on and its bytes, tag included, as
+    /// the link carries it before framing and encryption: what a content
+    /// fixture holds (#518).
+    pub fn plaintext(&self) -> (u32, Vec<u8>) {
+        self.encode()
+    }
+
+    /// The record `bytes` are on `stream`, or none when they break its
+    /// layout or are not one the hub monitor sends there.
+    pub fn from_plaintext(stream: u32, bytes: &[u8]) -> Option<Self> {
+        Self::decode(stream, bytes)
+    }
+}
+
+impl RelayRecord {
+    /// The stream the record crosses on and its bytes, tag included, as
+    /// the link carries it before framing and encryption: what a content
+    /// fixture holds (#518).
+    pub fn plaintext(&self) -> (u32, Vec<u8>) {
+        self.encode()
+    }
+
+    /// The record `bytes` are on `stream`, or none when they break its
+    /// layout or are not one the relay sends there.
+    pub fn from_plaintext(stream: u32, bytes: &[u8]) -> Option<Self> {
+        Self::decode(stream, bytes)
+    }
+}
+
 /// A record one end sends after Hello, as it crosses the link.
 pub(crate) trait Spoken: Sized {
     /// The stream it goes on and the record, tag included.

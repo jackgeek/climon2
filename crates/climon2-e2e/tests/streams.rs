@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_test_term::Terminal;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     fs,
     path::PathBuf,
@@ -25,179 +25,10 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
-    pair::{
-        RelayHome, hub_monitor, hub_monitor_with, leave, links, links_file, lists, pair, rename,
-        rows,
-    },
+    pair::{RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename, rows},
     proxy::{Direction, Proxy},
+    remote::*,
 };
-
-/// The headless session every relay home starts with.
-const RELAYED: &str = "/bin/bash -c until";
-const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The take-control key, Ctrl+T.
-const TAKE_CONTROL: &str = "\x14";
-/// The status clock's time every session here reads: nothing advances it,
-/// so only what an application reports changes its status.
-const T0: u64 = 1_800_000_000_000;
-
-/// A session on `package`'s machine titled `title` that reports `working`,
-/// writes what it receives to `$HOME/<title>.got`, shows its size on its
-/// second row as `SIZE <rows> <cols>`, reports the state written to
-/// `$HOME/<title>.state`, and shows on its third row, once, each text
-/// written to `$HOME/<title>.say`, until `$HOME/finish` exists or two
-/// minutes pass.
-fn watched(package: &Package, title: &str) -> String {
-    let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
-         stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & \
-         p=; w=; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
-         s=$(stty size); if [ \"$s\" != \"$p\" ]; then \
-         printf '\\033[2;1HSIZE %s\\033[K' \"$s\"; p=$s; fi; \
-         r=$(cat \"$HOME/{title}.state\" 2>/dev/null); \
-         if [ -n \"$r\" ] && [ \"$r\" != \"$w\" ]; then \
-         printf '\\033]7501;state=%s\\033\\\\' \"$r\"; w=$r; fi; \
-         if [ -e \"$HOME/{title}.say\" ]; then \
-         printf '\\033[3;1H%s\\033[K' \"$(cat \"$HOME/{title}.say\")\"; \
-         rm \"$HOME/{title}.say\"; fi; \
-         sleep 0.05; done; kill $!"
-    );
-    headless(package, &script)
-}
-
-/// A headless session running `script` in bash on `package`'s machine,
-/// its daemon reading a status clock nothing advances.
-fn headless(package: &Package, script: &str) -> String {
-    let clock = package.isolation.home().join("clock");
-    fs::write(&clock, T0.to_string()).unwrap();
-    let output = support::scripted_with(
-        package,
-        "c2",
-        &["exec", "--headless", "/bin/bash", "-c", script],
-        std::process::Stdio::piped(),
-        &[("CLIMON2_DAEMON_CLOCK", &clock)],
-    );
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
-/// Has the [`watched`] session `title` report `state`.
-fn report_state(package: &Package, title: &str, state: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.state.new"));
-    fs::write(&staged, state).unwrap();
-    fs::rename(staged, home.join(format!("{title}.state"))).unwrap();
-}
-
-/// Proves that `terminal`'s client, just granted control of the
-/// [`watched`] session `title` and showing its restoration, is past it
-/// without typing: keys typed while a client restores are dropped,
-/// and it writes the session's live output only after its restoration. The
-/// session shows `text`, which must be new to it, as live output.
-fn past_restoration(package: &Package, terminal: &mut Terminal, title: &str, text: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.say.new"));
-    fs::write(&staged, text).unwrap();
-    fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
-    shows(terminal, text);
-}
-
-/// Waits until the [`watched`] session `title` has received exactly
-/// `expected`.
-fn received_by(package: &Package, title: &str, expected: &[u8]) {
-    let path = package.isolation.home().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let got = fs::read(&path).unwrap_or_default();
-        if got == expected {
-            return;
-        }
-        assert!(Instant::now() < deadline, "received {got:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Ends every [`watched`] session on `package`'s machine.
-fn finish(package: &Package) {
-    fs::write(package.isolation.home().join("finish"), b"").unwrap();
-}
-
-/// The session metadata files in `package`'s home.
-fn sessions(package: &Package) -> Vec<String> {
-    let sessions = package.isolation.climon2_home().join("sessions");
-    let entries = fs::read_dir(sessions).map(|entries| {
-        entries
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".pty"))
-            .collect()
-    });
-    let mut sessions: Vec<_> = entries.unwrap_or_default();
-    sessions.sort();
-    sessions
-}
-
-/// Waits until `done` holds of `package`'s session metadata.
-fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(package)) {
-        assert!(Instant::now() < deadline, "{:?}", sessions(package));
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Opens the selector, searches for `text` and selects its one row once
-/// it is Running: Enter acquires only a row whose client is connected,
-/// and a row shows its status only then. A title can come before.
-fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1ds").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
-    monitor.send(text).unwrap();
-    lists(monitor, &[&["Running", text]]);
-    monitor.send("\r").unwrap();
-}
-
-/// Waits until `terminal` shows `text`.
-fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
-        panic!("{text:?} never shown:\n{}", terminal.screen());
-    }
-}
-
-/// The contents of every general log `package` wrote whose name starts
-/// with `role`.
-fn logged(package: &Package, role: &str) -> String {
-    let logs = package.logs().into_iter().filter(|path| {
-        let name = path.file_name().unwrap().to_string_lossy();
-        name.starts_with(role)
-    });
-    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
-}
-
-/// The library logs a client of session `id` created in `package`'s home,
-/// by name: one per client instance, each ending in its generation.
-fn library_logs(package: &Package, id: &str) -> Vec<String> {
-    let directory = package.isolation.climon2_home().join("logs").join(id);
-    let mut logs: Vec<_> = fs::read_dir(directory).map_or_else(
-        |_| Vec::new(),
-        |entries| {
-            entries
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with("library-"))
-                .collect()
-        },
-    );
-    logs.sort();
-    logs
-}
-
-/// A relay home with a paired hub and its hub monitor's selector open.
-fn linked(names: &[&str]) -> (Package, RelayHome) {
-    let hub = Package::new();
-    let mut relay = RelayHome::start();
-    pair(&hub, &mut relay);
-    rename(&hub, names);
-    (hub, relay)
-}
 
 /// STR-01 and STR-05 at the Pair layer (U2): on a remote session the hub
 /// monitor takes control, types and resizes, and the session sees each as
@@ -337,26 +168,6 @@ fn client_library(package: &Package) -> PathBuf {
     let version = version.trim();
     home.join(version)
         .join(climon2_core::layout::client_library_name())
-}
-
-/// Writes `relays.json` of `hub` with its first relay at `address`.
-fn readdress(hub: &Package, address: &str) {
-    let mut file = links_file(hub, "relays.json").unwrap();
-    file["relays"][0]["address"] = Value::from(address);
-    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
-}
-
-/// The packaged monitor of `package` in a terminal of its own, without
-/// its key introduction.
-fn local_monitor(package: &Package) -> Terminal {
-    let home = package.isolation.climon2_home();
-    let suppressed = "{\"version\":1,\"suppress_key_introduction\":true}\n";
-    fs::write(home.join("monitor-preferences.json"), suppressed).unwrap();
-    let config = r#"{"monitor": {"show_key_hints": false}}"#;
-    fs::write(home.join("config.jsonc"), config).unwrap();
-    let mut command = package.command("c2");
-    command.arg("monitor");
-    Terminal::spawn(command, 28, 110).unwrap()
 }
 
 /// STR-06 at the Pair and Fault layers (U14, and the standing requirement

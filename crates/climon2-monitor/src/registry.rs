@@ -704,11 +704,28 @@ impl Registry {
         held
     }
 
-    /// `relay` refused its link at `now`, sharing no link revision with
-    /// this monitor: its rows say `Upgrade` until it links again, and keep
-    /// their history (V17).
-    pub(crate) fn incompatible(&mut self, relay: PublicKey, now: SystemTime) {
-        self.incompatible.entry(relay).or_insert(now);
+    /// `relay`'s link is down: each of its rows recovers as `recovery`
+    /// says, while the hub monitor redials or for good (#198, item 8).
+    pub(crate) fn down(&mut self, relay: PublicKey, recovery: &Recovery) {
+        let rows = self.rows.iter_mut();
+        for (_, row) in rows.filter(|(id, _)| id.machine == Machine::Relay(relay)) {
+            row.recover(recovery.clone());
+        }
+    }
+
+    /// Whether `relay` refused its link, sharing no link revision with
+    /// this monitor: since `since`, the first time it was heard to, or
+    /// not at all. While it does its rows say `Upgrade`, and keep their
+    /// history (V17).
+    pub(crate) fn incompatible(&mut self, relay: PublicKey, since: Option<SystemTime>) {
+        match since {
+            Some(now) => {
+                self.incompatible.entry(relay).or_insert(now);
+            }
+            None => {
+                self.incompatible.remove(&relay);
+            }
+        }
     }
 
     /// `relay` advertised `session`, new or changed: its row lists what
@@ -884,7 +901,7 @@ impl Registry {
             .rows
             .iter()
             .map(|(id, row)| {
-                let (group, at, status) = row.standing_while(self.down(id.machine));
+                let (group, at, status) = row.standing_while(self.upgrade_since(id.machine));
                 let view = View {
                     id: id.clone(),
                     status,
@@ -905,8 +922,9 @@ impl Registry {
 }
 
 impl Registry {
-    /// Since when `machine` is a relay whose link is refused, if it is.
-    fn down(&self, machine: Machine) -> Option<SystemTime> {
+    /// Since when `machine` is a relay whose link is refused as
+    /// incompatible, if it is.
+    fn upgrade_since(&self, machine: Machine) -> Option<SystemTime> {
         match machine {
             Machine::Relay(relay) => self.incompatible.get(&relay).copied(),
             Machine::Local => None,
@@ -947,7 +965,7 @@ fn connection(event: ClientEvent) -> Option<Connection> {
 
 /// Session text shown literally: control characters are escaped, so the
 /// host never interprets them.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
             let escaped: Vec<char> = if character.is_control() {
@@ -2003,7 +2021,8 @@ mod upgrade_tests {
     /// first heard it refuse, whatever their connection or current status,
     /// and sort where Disconnected rows sort; a final row keeps its
     /// outcome, and a confirmed Delete still shows. Another relay's rows
-    /// are untouched, and a link established again ends it.
+    /// are untouched, and its link going down for another reason, or a
+    /// link established again, ends it.
     #[test]
     fn an_incompatible_relays_rows_say_upgrade_until_it_links_again() {
         let mut registry = Registry::new(None);
@@ -2042,8 +2061,8 @@ mod upgrade_tests {
         );
         registry.confirm(&remote(FIRST, 4));
 
-        registry.incompatible(FIRST, at(5));
-        registry.incompatible(FIRST, at(9));
+        registry.incompatible(FIRST, Some(at(5)));
+        registry.incompatible(FIRST, Some(at(9)));
         assert_eq!(
             rows(&registry),
             [
@@ -2056,8 +2075,15 @@ mod upgrade_tests {
         );
         assert_eq!(registry.eligible(), Some(remote(SECOND, 1)));
 
+        let upgrading = |registry: &Registry| {
+            let rows = registry.rows().into_iter();
+            rows.filter(|row| row.status == UPGRADE).count()
+        };
+        registry.incompatible(FIRST, None);
+        assert_eq!(upgrading(&registry), 0, "a relay down for another reason");
+        registry.incompatible(FIRST, Some(at(10)));
+        assert_eq!(upgrading(&registry), 2);
         registry.relinked(FIRST);
-        let statuses: Vec<_> = registry.rows().into_iter().map(|row| row.status).collect();
-        assert!(!statuses.contains(&UPGRADE.to_owned()), "{statuses:?}");
+        assert_eq!(upgrading(&registry), 0, "a relay linked again");
     }
 }

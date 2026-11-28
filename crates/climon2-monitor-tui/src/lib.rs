@@ -244,7 +244,10 @@ const _: fn(&library::Action) = |action| match action {
     // A click on the toast.
     | library::Action::Look(Look::Dismiss)
     // Leaving the selector back to the selected session.
-    | library::Action::Look(Look::Acknowledge) => {}
+    | library::Action::Look(Look::Acknowledge)
+    // Reconnect in the links dialog, which comes with #512: until then the
+    // user of this interface does not reach it.
+    | library::Action::Link(library::Linking::Reconnect(_)) => {}
 };
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -293,6 +296,7 @@ impl Interface {
             own: library::own_session(),
             filter,
             dispatch,
+            link_clock: link_clock(),
         })?;
         let mut interface = Self {
             monitor,
@@ -889,6 +893,15 @@ impl Interface {
 
 /// The open Delete confirmation, its row as `rows` show it now and what
 /// `monitor` offers for it now.
+/// The clock the relays' links run on: the system's, or in a test build
+/// the one a packaged scenario moves on (#504).
+fn link_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::link_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
 fn asking<'a>(
     confirmation: Option<&'a Confirmation>,
     monitor: &Monitor,

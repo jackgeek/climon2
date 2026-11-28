@@ -105,6 +105,60 @@ Stop initiating retry during shutdown or a confirmed pending termination/removal
 Recovery needed to learn an indeterminate Kill's outcome remains passive and
 must never replay Kill.
 
+## Remote sessions and link loss
+
+**Implemented ([#504](https://github.com/jackgeek/climon2/issues/504))**
+for the [hub monitor](../../../../GLOSSARY.md#monitor-links), as
+[Define what a lost monitor link means for sessions the hub monitor controls](https://github.com/jackgeek/climon2/issues/198)
+and
+[Define keepalive, dead-link detection and redial backoff for monitor links](https://github.com/jackgeek/climon2/issues/477)
+decided. The [monitor links](../monitor-link/README.md) specifications hold
+the rest.
+
+A hub monitor reaches each
+[remote session](../../../../GLOSSARY.md#monitor-links) through its
+monitor link to a [relay](../../../../GLOSSARY.md#monitor-links). Each end of
+a link sends a keepalive after 5 seconds of sending nothing and declares the
+link lost after 15 seconds of receiving nothing it can authenticate; neither
+number is a setting.
+
+When a link ends, however it ends, the relay leaves every session it holds
+for the hub monitor at once, so no session ends because a link ended and
+control passes by the existing succession: to a local attachment, else to
+a local monitor's passive connection, else the session runs detached. A
+relay that is killed outright leaves nothing, so an ordinary session whose
+only participant it was ends, as it does when a monitor is killed.
+
+On the hub monitor, every remote session of that relay becomes Disconnected
+and keeps its retained history read-only, under exactly `Reconnecting...`
+while the relay is redialled, or under the reason once the ending is final.
+Input typed during the gap is discarded, and a Kill in flight is never
+replayed: its outcome is learned passively after the reconnect.
+
+The hub monitor redials by itself, with no PIN:
+
+- After a lost link, a relay stopping or restarting for an upgrade, or a
+  failed dial, it waits the `retry` backoff of
+  [operational limits](operational-limits.md), kept per relay, with no end.
+  The backoff starts again from its first delay only after a link has stayed
+  up 15 seconds.
+- After the relay refuses it (on hold, cut, busy, replaced, incompatible or
+  a protocol violation) it redials every 60 seconds, varied by the same
+  jitter.
+- After the relay has forgotten it, and after its own user's disconnect, it
+  never dials.
+- A starting monitor dials every relay at once, and Reconnect or an edit of
+  a relay's address dials it at once. A pending redial keeps the wait it had
+  left across a sleep; nothing treats sleep specially. A TCP connect that has
+  not completed in 10 seconds is a failed dial.
+
+The relay never dials. It keeps listening, says on its screen that it waits
+for the hub monitor whose link was lost, and takes that hub monitor's new
+connection in place of an old, half-dead one. A drop sets no hold, lifts
+none and forgets nobody. Automatic re-acquisition of a remote session after
+a reconnect, the one exception to passive recovery, comes with
+[#505](https://github.com/jackgeek/climon2/issues/505).
+
 ## Selector Delete: terminate and remove
 
 **Implemented ([#117](https://github.com/jackgeek/climon2/issues/117))** as

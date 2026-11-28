@@ -574,6 +574,8 @@ mod tests {
     use super::*;
     use climon2_link::client::Open;
 
+    mod content;
+
     const fn counted_text(text: &'static [u8]) -> Bytes {
         Bytes {
             data: text.as_ptr(),

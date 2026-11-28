@@ -1195,15 +1195,9 @@ Unix only, like the link seams.
   if `links/` exists; a damaged store fails the start. Each relay that is
   not disconnected gets a thread that dials it within 10 seconds, holds
   the link and hands the monitor `Linked` and each advertisement. A link
-  that ends is dialled again after `monitor.limits.retry.initial_ms`;
-  backoff and its reset are #504's. A relay that refuses the link because
-  the two share no link revision is heard as `Incompatible` and dialled
-  again at the slow pace, 60 seconds varied by `retry.jitter_percent`
-  (#508); each change into that state is logged once with both lists and
-  the machine to upgrade, and each link's establishment is logged with the
-  release the relay stated. The link threads log to the monitor's own
-  log. Each dial reads the relay's record afresh, so a changed address
-  is dialled and a relay forgotten or disconnected meanwhile is not.
+  that ends is dialled again as [below](#link-loss-and-redial-504) says.
+  Each dial reads the relay's record afresh, so a changed address is
+  dialled and a relay forgotten or disconnected meanwhile is not.
   Shutdown closes every link with "hub monitor stopped", once the client
   supervisor has reported, so remote clients leave through their streams.
 - **Rows** (`registry.rs`). A Session record adds a remote row or replaces
@@ -1271,9 +1265,69 @@ client is the client-instance interface's other adapter.
   each one its fresh snapshot advertises starts again in the next
   generation, on stream 1 of the new connection.
 
+- **Hostile input** (#516; threat model #192, T9). Everything a relay sends
+  is hostile. The link code closes a link that breaks the protocol with
+  "protocol violation", and that link alone ends. Every error text a relay
+  sends on a session stream (a refusal, a run report, a refused request, a
+  response or a diagnostic) is made inert where it enters
+  (`relayed/inert.rs`): each control character is escaped, as a row shows
+  a title, so no log line, row or exit message carries a sequence a
+  terminal would act on or a line break that forges a log line. An Event
+  still uses the credit of the record as it was sent. A title and display
+  bytes are the session's content and pass unchanged, to the registry and
+  the terminal model. A relay's sessions are named by its key, so nothing
+  it sends reaches a session of another machine.
+
 `tests/streams.rs` drives the library against relays that play a client of
 each stream; `tests/common` holds the relays both contract files use. The
-Pair layer is in `climon2-e2e/tests/streams.rs`.
+Pair layer is in `climon2-e2e/tests/streams.rs`, and the Monitor and Fault
+layers of HOS-01, HOS-02 and HOS-04, against a hostile relay, in
+`climon2-e2e/tests/hostile.rs`.
+
+## Link loss and redial (#504)
+
+The hub monitor notices a dead link through the link code's keepalive and
+silence threshold, both fixed by link revision 1, and redials by itself
+(the keepalive resolution of #477; the link loss resolution of #198).
+
+- **The links' clock.** `Inputs::link_clock` is the clock every relay's
+  link runs on: the link code's time, and every wait before a redial. The
+  terminal interface gives the system's; in a test build,
+  `hooks::link_clock` moves it on by the milliseconds the file named by
+  `CLIMON2_MONITOR_LINK_CLOCK` holds, so a packaged scenario can wait out a
+  duration over 15 seconds. A contract test gives a clock it moves by hand.
+- **When to dial again** (`redial.rs`, pure). After link lost, relay
+  stopping, relay restarting for an upgrade, superseded or any failed dial,
+  the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
+  to `cap_ms` with `jitter_percent`, kept per relay, with no end, and
+  starts again from the first only once a link has stayed up 15 seconds.
+  After on hold, cut, busy, replaced, incompatible and protocol violation,
+  60 seconds with the same jitter, with no growth. After "not paired" (the
+  relay forgot this monitor) and the monitor's own disconnect, never.
+- **Dialling sooner.** A starting monitor dials every relay that is not
+  disconnected at once. `Action::Link(Linking::Reconnect)` dials a relay
+  that waits at once, and so does an edit of its address in the store,
+  read every quarter second while it waits; neither resets the backoff.
+  Nothing treats sleep specially: a pending redial keeps the wait it had
+  left on the links' clock.
+- **What is shown.** `Monitor::link_state` gives each dialled relay's
+  `LinkState`: dialling, linked, redialling at a moment for a reason, or
+  over for a reason. While a relay is redialled each of its rows recovers
+  as `Recovery::Retrying`, so a selected one keeps its history read-only
+  under `Reconnecting...`; once its ending is final, as
+  `Recovery::Rejected` with why. Input typed and a Kill sent during the gap
+  are never replayed. A relay that refused the link as incompatible,
+  sharing no link revision, has every row without a final outcome say
+  `Upgrade` until a link is established or its link goes down for another
+  reason (#508). The monitor log records a link established, with the
+  release the relay stated, a link ended and a relay not dialled again,
+  never a failed dial; a refusal is logged when its reason changes, an
+  incompatible one with both link revision lists and the machine to
+  upgrade.
+
+`tests/redial.rs` proves every wait exactly on a hand-moved clock, and
+`tests/streams.rs` a dropped link's rows; the Pair layer is in
+`climon2-e2e/tests/loss.rs`.
 
 ## Specification mapping
 
