@@ -9,9 +9,12 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
-use crate::records;
+use crate::{
+    admit::{Admitting, Key, Unadmitted},
+    records,
+};
 use climon2_core::{
-    SessionId,
+    SessionId, VersionName,
     keys::ControlKey,
     layout::{ExecutableHome, HomeLayout},
     metadata::SessionMetadata,
@@ -19,7 +22,7 @@ use climon2_core::{
 };
 use climon2_embed::{
     instance::{Cleanup, Drain, Instance as _, Local, Retry, Stop, Terminal},
-    load::Load,
+    load::{Load, Loaded},
     owner::{self, Environment, Owner, Role, Signal, Startup},
 };
 use climon2_link::{
@@ -30,7 +33,10 @@ use climon2_link::{
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
 };
 
 /// What every stream's client instance is made from, shared by every
@@ -46,8 +52,8 @@ pub(crate) struct Embedding {
     pub(crate) escape: ControlKey,
     pub(crate) take_control: Option<ControlKey>,
     pub(crate) limits: native::Limits,
-    /// The configured thread stack, which an owner thread gets at least.
-    pub(crate) stack: u64,
+    /// What admission reserves for each client, shared by every link.
+    pub(crate) admitting: Arc<Admitting>,
     /// The library log's filter.
     pub(crate) filter: String,
 }
@@ -69,6 +75,8 @@ type Said = (u32, Signal<Event>);
 /// One link's session streams.
 pub(crate) struct Streams<'a> {
     embedding: &'a Embedding,
+    /// The connection whose streams these are.
+    connection: u64,
     tell: Sender<Said>,
     told: Receiver<Said>,
     live: BTreeMap<u32, Stream>,
@@ -98,10 +106,12 @@ struct Stream {
 }
 
 impl<'a> Streams<'a> {
-    pub(crate) fn new(embedding: &'a Embedding) -> Self {
+    /// The streams of `connection`.
+    pub(crate) fn new(embedding: &'a Embedding, connection: u64) -> Self {
         let (tell, told) = mpsc::channel();
         Self {
             embedding,
+            connection,
             tell,
             told,
             live: BTreeMap::new(),
@@ -176,47 +186,22 @@ impl<'a> Streams<'a> {
         }
     }
 
-    /// Loads the session's release and starts its client's owner thread.
+    /// Admits the session's release and its client, then starts the
+    /// client's owner thread; what admission reserved for the client is
+    /// freed if it cannot start.
     fn start(
         &self,
         stream: u32,
         metadata: &SessionMetadata,
         generation: u64,
     ) -> Result<Stream, StreamRefused> {
-        let embedding = self.embedding;
-        let version = &metadata.climon2_version;
-        let loaded = (embedding.load)(version).map_err(|refusal| {
-            let installed = embedding.executables.as_ref().map(ExecutableHome::path);
-            let present = installed.is_some_and(|home| home.join(version.as_str()).is_dir());
-            let cause = [Cause::VersionMissing, Cause::LibraryFailed][usize::from(present)];
-            refusal_of(cause, refusal.message())
-        })?;
-        let environment = Environment {
-            home: &embedding.home,
-            runtime: &embedding.runtime,
-            escape: embedding.escape,
-            take_control: embedding.take_control,
-            limits: embedding.limits,
-            filter: &embedding.filter,
-        };
-        let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
-        let startup = Startup::new(&environment, metadata, generation).map_err(failed)?;
-        let tell = self.tell.clone();
-        let stack = embedding.stack.max(loaded.requirements.owner_stack_bytes);
+        let (loaded, stack) = self.admit(stream, metadata)?;
+        let spawned = self.spawn(stream, metadata, generation, &loaded, stack);
+        if spawned.is_err() {
+            self.embedding.admitting.free(self.key(stream));
+        }
+        let owner = spawned?;
         let id = metadata.session_id.clone();
-        let told = move |signal| {
-            let _ = tell.send((stream, signal));
-        };
-        let owner = owner::spawn(
-            loaded.functions,
-            stack,
-            startup,
-            id.clone(),
-            Role::Relayed,
-            records::read,
-            told,
-        )
-        .map_err(failed)?;
         tracing::info!(session = %id, stream, "session stream opened");
         Ok(Stream {
             id,
@@ -230,6 +215,88 @@ impl<'a> Streams<'a> {
             stopped: None,
             ended: false,
         })
+    }
+
+    /// The client of `stream` across the relay's connections.
+    fn key(&self, stream: u32) -> Key {
+        (self.connection, stream)
+    }
+
+    /// The session's release, loaded once admission holds its reservation,
+    /// and the stack of a client admission has reserved for, or why the
+    /// stream is refused: out of resources when admission is short.
+    fn admit(
+        &self,
+        stream: u32,
+        metadata: &SessionMetadata,
+    ) -> Result<(Loaded, u64), StreamRefused> {
+        let embedding = self.embedding;
+        let version = &metadata.climon2_version;
+        let admitting = &embedding.admitting;
+        let refused = |unadmitted| self.unadmitted(version, unadmitted);
+        let loaded = admitting
+            .release(version, || (embedding.load)(version))
+            .map_err(refused)?;
+        let stack = admitting
+            .client(self.key(stream), &loaded.requirements, &embedding.limits)
+            .map_err(refused)?;
+        Ok((loaded, stack))
+    }
+
+    /// Why a stream of a session of `version` is refused: out of resources
+    /// when admission is short; a missing version, or a library that
+    /// failed, when its release is refused.
+    fn unadmitted(&self, version: &VersionName, unadmitted: Unadmitted) -> StreamRefused {
+        let refusal = match unadmitted {
+            Unadmitted::Short(why) => return refusal(Cause::OutOfResources, why),
+            Unadmitted::Refused(refusal) => refusal,
+        };
+        let installed = self
+            .embedding
+            .executables
+            .as_ref()
+            .map(ExecutableHome::path);
+        let present = installed.is_some_and(|home| home.join(version.as_str()).is_dir());
+        let cause = [Cause::VersionMissing, Cause::LibraryFailed][usize::from(present)];
+        refusal_of(cause, refusal.message())
+    }
+
+    /// Starts the owner thread of `stream`'s client from `loaded`, on a
+    /// stack of `stack` bytes.
+    fn spawn(
+        &self,
+        stream: u32,
+        metadata: &SessionMetadata,
+        generation: u64,
+        loaded: &Loaded,
+        stack: u64,
+    ) -> Result<Owner, StreamRefused> {
+        let embedding = self.embedding;
+        let environment = Environment {
+            home: &embedding.home,
+            runtime: &embedding.runtime,
+            escape: embedding.escape,
+            take_control: embedding.take_control,
+            limits: embedding.limits,
+            filter: &embedding.filter,
+        };
+        let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
+        let startup = Startup::new(&environment, metadata, generation).map_err(failed)?;
+        let tell = self.tell.clone();
+        let told = move |signal| {
+            let _ = tell.send((stream, signal));
+        };
+        let id = metadata.session_id.clone();
+        owner::spawn(
+            loaded.functions,
+            stack,
+            startup,
+            id,
+            Role::Relayed,
+            records::read,
+            told,
+        )
+        .map_err(failed)
     }
 
     /// Submits a request on `stream` as the hub monitor sent it; a refusal
@@ -307,6 +374,7 @@ impl<'a> Streams<'a> {
             Signal::Stopped(ran, cleanup) => live.ran(stream, ran, cleanup, outbox),
             Signal::Done(_) => {
                 live.joined();
+                self.embedding.admitting.free(self.key(stream));
                 false
             }
         }
@@ -809,6 +877,11 @@ pub(crate) mod tests {
         success()
     }
 
+    /// The fake library's calls.
+    pub(crate) fn functions() -> &'static Functions {
+        &FAKE
+    }
+
     static FAKE: Functions = Functions {
         create,
         run,
@@ -878,7 +951,8 @@ pub(crate) mod tests {
             std::fs::create_dir_all(executables.join(version)).unwrap();
         }
         let home = HomeLayout::at(folder.path()).unwrap();
-        let limits = climon2_core::config::Limits::default();
+        let limits = climon2_core::config::RelayLimits::default();
+        let library = limits.library();
         let embedding = Embedding {
             load: load(),
             executables: Some(ExecutableHome::new(&executables).unwrap()),
@@ -886,8 +960,8 @@ pub(crate) mod tests {
             runtime: folder.path().join("run"),
             escape: ControlKey::from_byte(0x1d).unwrap(),
             take_control: None,
-            limits: limits.library(),
-            stack: limits.admission().stack_bytes,
+            limits: library,
+            admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
             filter: "info".to_owned(),
         };
         (folder, embedding)
@@ -1083,7 +1157,7 @@ pub(crate) mod tests {
     #[test]
     fn str_02_a_stream_is_one_client_from_open_to_its_run_report() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         streams.hear(vec![open(1, 1)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
@@ -1132,7 +1206,7 @@ pub(crate) mod tests {
             })
         };
         let relay = Relay::new(&["2.5.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         let other = |version: &'static str| {
             move |id: &SessionId| {
@@ -1185,13 +1259,61 @@ pub(crate) mod tests {
         );
     }
 
+    /// LIM-03 (LM7): once the relay's admission is exhausted, a stream it
+    /// cannot admit is refused as "relay out of resources", saying what is
+    /// short, while the link and the stream already open carry on; once
+    /// that stream's client is joined, its room admits the next.
+    #[test]
+    fn lim_03_a_stream_past_the_relays_admission_is_refused_out_of_resources() {
+        const CLIENT: u64 = 262_144 + 3 * 1_048_576 + 2 * 2_097_152;
+        let mut relay = Relay::new(&["2.4.0"]);
+        let settings = climon2_core::config::Admission {
+            total_bytes: 64 * 1_048_576 + CLIENT,
+            ..climon2_core::config::RelayLimits::default().admission()
+        };
+        relay.embedding.admitting = Arc::new(Admitting::counting(settings, 1 << 20, || 4096));
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [opened()]);
+        streams.hear(vec![open(2, 2)], advertised, &mut link);
+        let short = format!("not enough memory: {CLIENT} bytes needed, 0 bytes available");
+        assert_eq!(
+            link.on(2),
+            [RelayStream::Refused(StreamRefused {
+                cause: Cause::OutOfResources,
+                error: Error {
+                    origin: native::ORIGIN_LIBRARY,
+                    code: String::new(),
+                    message: short,
+                },
+            })]
+        );
+        let fake = the_fake(1);
+        fake.deliver(vec![display(b"still")]);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [shown(b"still")]);
+
+        streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        streams.hear(vec![open(3, 2)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(3), [opened()]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
     /// A relay that runs from no version folder refuses every stream as a
     /// missing version.
     #[test]
     fn a_relay_outside_an_installation_refuses_streams_as_missing_versions() {
         let mut relay = Relay::new(&[]);
         relay.embedding.executables = None;
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         let older = |id: &SessionId| {
             let mut metadata = metadata(id.bytes()[15], "vim");
@@ -1211,7 +1333,7 @@ pub(crate) mod tests {
     #[test]
     fn a_request_the_library_refuses_is_answered_request_refused() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             6,
@@ -1257,7 +1379,7 @@ pub(crate) mod tests {
     #[test]
     fn lim_04_events_wait_for_credit_and_the_client_is_not_drained_meanwhile() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, event_length(&event(b"one")));
         streams.hear(vec![open(1, 7)], advertised, &mut link);
@@ -1294,7 +1416,7 @@ pub(crate) mod tests {
     #[test]
     fn an_event_too_long_for_the_hub_monitor_is_dropped() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link {
             largest: Some(event_length(&event(b"ok"))),
             ..Link::default()
@@ -1315,7 +1437,7 @@ pub(crate) mod tests {
     #[test]
     fn a_broken_or_early_closed_stream_ends_with_its_reason() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, 0);
         streams.hear(vec![open(1, 9)], advertised, &mut link);
@@ -1347,7 +1469,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_that_ends_by_itself_sends_its_events_then_its_end() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, 0);
         streams.hear(vec![open(1, 11)], advertised, &mut link);
@@ -1377,7 +1499,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_whose_drain_fails_ends_unproven() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             12,
@@ -1419,7 +1541,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_that_ends_without_evidence_ends_unproven() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             16,
@@ -1452,7 +1574,7 @@ pub(crate) mod tests {
     #[test]
     fn every_client_stops_when_the_link_ends() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         streams.hear(vec![open(1, 13), open(2, 14)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));

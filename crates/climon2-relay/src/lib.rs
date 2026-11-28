@@ -8,6 +8,8 @@
 //! start (`windows.rs`).
 
 #[cfg(unix)]
+mod admit;
+#[cfg(unix)]
 mod advertise;
 #[cfg(unix)]
 mod desk;

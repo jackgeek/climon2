@@ -4,6 +4,7 @@
 //! listener. A relay that started
 //! holds the lock and the bound listener until it ends.
 use crate::{
+    admit::Admitting,
     discover::Discovery,
     links::{Links, Remembered, Sessions},
     streams::Embedding,
@@ -28,7 +29,7 @@ use climon2_platform::{
     link_socket::{self, LinkListener},
     private, randomness, runtime, terminal,
 };
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path, sync::Arc};
 
 /// The lock's file in a home's links folder.
 const LOCK: &str = "relay.lock";
@@ -214,6 +215,7 @@ fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
         .ok()
         .map(|layout| layout.home());
     let keys = ClientSettings::default();
+    let library = limits.library();
     Ok(Embedding {
         load: executables.clone().map_or_else(uninstalled, load::loader),
         executables,
@@ -221,8 +223,8 @@ fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
         runtime: runtime.path().to_owned(),
         escape: keys.escape_prefix().expect("the default escape prefix"),
         take_control: keys.take_control_key(),
-        limits: limits.library(),
-        stack: limits.admission().stack_bytes,
+        limits: library,
+        admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
         filter: std::env::var("CLIMON2_LOG").unwrap_or_else(|_| "info".to_owned()),
     })
 }
