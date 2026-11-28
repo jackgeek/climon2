@@ -13,7 +13,7 @@ use climon2_core::{
     config::{ConfigSource, Limits, RelayConfig},
     keys::ClientSettings,
     layout::{HomeLayout, VersionBinary},
-    pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey},
+    pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
     relay::RelayArgs,
     session::enclosing_depth,
 };
@@ -219,13 +219,18 @@ fn uninstalled() -> Load {
 fn keys(home: &HomeLayout) -> io::Result<(StaticKey, Remembered)> {
     let files = KeyStore::open(&home.links())?;
     let identity = pairing::relay_identity_at_start(&files, new_identity)?;
-    let mut remembered = pairing::load_hub_monitors(&files)?;
-    if remembered.hold {
-        remembered.hold = false;
-        pairing::save_hub_monitors(&files, &remembered)?;
-    }
+    let remembered = lifted(&files, pairing::load_hub_monitors(&files)?)?;
     let identity = StaticKey::from_private(*identity.private_key.expose());
     Ok((identity, Remembered::new(files, remembered)))
+}
+
+/// `remembered`, with any hold it records lifted and written to `files`.
+fn lifted(files: &KeyStore, mut remembered: RelayPairings) -> io::Result<RelayPairings> {
+    if remembered.hold {
+        remembered.hold = false;
+        pairing::save_hub_monitors(files, &remembered)?;
+    }
+    Ok(remembered)
 }
 
 /// A new identity keypair, from the operating system's generator.
