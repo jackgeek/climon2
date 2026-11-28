@@ -117,15 +117,15 @@ These branches are gated as follows (owner decisions, 2026-11-27 and
 
 | Branch | On a push | On a manual run |
 | --- | --- | --- |
-| `monitor-links/win-*` | No gate | The Linux gate, then the Windows gate. Each mutates the branch's difference from `feature/monitor-links` |
+| `monitor-links/win-*` | No gate | The Linux gate, then the Windows gate if the Linux gate passed. Each mutates the branch's difference from `feature/monitor-links` |
 | Any other `monitor-links/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-links` |
 | `feature/monitor-links` | No gate | Every gate. Each mutates the branch's difference from `main` |
 
 On a Stack W branch the Windows gate starts only once the Linux gate has
-finished, whether it passed or failed, so the two never share the PC at once
-(see [Sharing the PC](#sharing-the-pc)). The job that runs it,
-`windows-after-linux`, waits for the Linux job and otherwise runs exactly as
-the Windows job does.
+passed, so the two never share the PC at once (see
+[Sharing the PC](#sharing-the-pc)), and a failed Linux gate costs no Windows
+run. The job that runs it, `windows-after-linux`, waits for the Linux job and
+otherwise runs exactly as the Windows job does.
 
 A push runs no gate because a gate per push would mutate again, on every push,
 all the source the feature has changed so far. Instead, one manual run on the

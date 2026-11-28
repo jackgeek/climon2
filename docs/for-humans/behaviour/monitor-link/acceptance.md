@@ -315,10 +315,9 @@ under [Windows](#windows) and wait for Stack W to build them.
 ## Windows
 
 Monitor links were extended to Windows on 2026-11-28, at both ends. **Stack W**
-is the set of tickets that builds them there. The scenario rows in this
-section, and the Windows forms beside the scenarios they replace, were drafted
-from that amendment and await the developer's row-by-row review. None has run
-yet.
+is the set of tickets that builds them there. The developer accepted the
+scenario rows in this section, and the Windows forms beside the scenarios they
+replace, on 2026-11-28. None has run yet.
 
 A scenario whose Windows behaviour differs has a **Windows form**, with the
 same ID and a `-W` suffix, in the same table as the scenario: RLY-02-W,

@@ -3,7 +3,7 @@
 # mutate against (docs/for-humans/quality-runners.md). Prints `sha=`, `gates=`
 # and `windows_after_linux=` lines for $GITHUB_OUTPUT. With
 # `windows_after_linux=true` the Windows gate starts only once the Linux gate
-# has finished; otherwise the gates run at once.
+# has passed; otherwise the gates run at once.
 #
 #   REF     the run's ref (github.ref)
 #   EVENT   the run's event (github.event_name)
@@ -19,7 +19,7 @@ windows_after_linux=false
 # main. Neither is gated on a push: one manual run gates a whole stack of
 # ticket branches from its top (owner decisions, 2026-11-27). A Stack W ticket
 # branch, monitor-links/win-*, adds the Windows gate, which runs only once the
-# Linux gate has finished, never at once (owner decision, 2026-11-28).
+# Linux gate has passed, never at once (owner decisions, 2026-11-28).
 case "$REF" in
   refs/heads/monitor-links/win-*)
     gates=linux,windows
