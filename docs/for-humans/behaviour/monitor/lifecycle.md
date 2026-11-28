@@ -95,7 +95,10 @@ uses the fail-stop policy below, not another retry. Every successfully opened
 library handle remains loaded until process exit, including later-rejected ones.
 
 Recovery is passive: refresh metadata and reconcile retained state, but never
-automatically request takeover or replay indeterminate requests/input. Remove the
+automatically request takeover or replay indeterminate requests/input. The one
+exception, for remote sessions only, is
+[taking control back after a reconnect](#taking-control-back-after-a-reconnect).
+Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive
 succession remains valid under the agreed wire rules, not a monitor takeover
@@ -155,9 +158,36 @@ The hub monitor redials by itself, with no PIN:
 The relay never dials. It keeps listening, says on its screen that it waits
 for the hub monitor whose link was lost, and takes that hub monitor's new
 connection in place of an old, half-dead one. A drop sets no hold, lifts
-none and forgets nobody. Automatic re-acquisition of a remote session after
-a reconnect, the one exception to passive recovery, comes with
-[#505](https://github.com/jackgeek/climon2/issues/505).
+none and forgets nobody.
+
+### Taking control back after a reconnect
+
+**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as
+item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided. This amends passive recovery for remote
+sessions only; local sessions keep the passive rule unchanged.
+
+After a reconnect the hub monitor takes control of a remote session again
+by itself only when all three hold:
+
+1. It was the session's controller when the link ended.
+2. Nobody has controlled the session since. The relay tells it so when it
+   starts the session's new client: its
+   [Stream opened](../../protocol/monitor-link/stream-opened.md) says
+   whether the relay's latest discovery pass found the session with a
+   controller, from the session daemon's own hello reply.
+3. The session is still the hub monitor's selected session, and the
+   selection has not changed in between, even to another row and back.
+
+It then sends one Acquire once the new client is open, as Enter does.
+Otherwise recovery is passive: the session's row reconnects, and while it
+is selected it shows the placeholder until the user takes control.
+
+The relay sees only who controls the session when it looks, so a client
+that took control during the gap and left again before the reconnect leaves
+no trace. The session then has no controller, and the hub monitor takes
+control back. The owner accepted this on 2026-11-28. A stream that ended
+because it fell behind is reopened by the ordinary passive retry, not by a
+reconnect, so control is not taken back then either.
 
 ## Selector Delete: terminate and remove
 
