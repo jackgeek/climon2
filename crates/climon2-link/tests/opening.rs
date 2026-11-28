@@ -322,6 +322,41 @@ fn no_shared_revision_is_refused_with_both_lists_known() {
     }
 }
 
+/// REV-02 (V15): with no shared link revision each end knows both lists,
+/// and both name the same machine to upgrade: the one whose newest
+/// revision is the older, since every release supports every revision
+/// published before it. Each list reads as its revisions, ascending.
+#[test]
+fn rev_02_both_ends_name_the_same_machine_to_upgrade() {
+    for (relay_list, hub_list, hub_upgrades) in [
+        (&[2, 3][..], &[1][..], true),
+        (&[1][..], &[2, 3][..], false),
+        (&[1, 4][..], &[2, 3][..], true),
+        (&[1, 2][..], &[3, 4][..], false),
+        (&[5][..], &[2, 3, 4][..], true),
+    ] {
+        let listener = RelayEnd::new(revisions(relay_list), uninvited());
+        let mut harness = Harness::new(hub(Purpose::Link, hub_list), listener);
+
+        harness.run();
+
+        let Opening::Incompatible { theirs: relays } = harness.hub.opening().clone() else {
+            panic!(
+                "the hub monitor was not refused: {:?}",
+                harness.hub.opening()
+            );
+        };
+        let Opening::Incompatible { theirs: hubs } = harness.relay.opening().clone() else {
+            panic!("the relay did not refuse: {:?}", harness.relay.opening());
+        };
+        assert_eq!(hubs, revisions(hub_list));
+        assert_eq!(revisions(hub_list).is_behind(&relays), hub_upgrades);
+        assert_eq!(revisions(relay_list).is_behind(&hubs), !hub_upgrades);
+    }
+    assert_eq!(revisions(&[1]).to_string(), "1");
+    assert_eq!(revisions(&[2, 3, 10]).to_string(), "2, 3, 10");
+}
+
 /// A hub monitor that comes to pair when the relay can start no pairing run
 /// gets result 3, and the relay closes. A hub monitor that comes to link is
 /// not refused for it.
