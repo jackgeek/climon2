@@ -7,7 +7,7 @@
 //! [`Discovery`], so the relay leaves every session daemon alone.
 
 use crate::advertise::Found;
-use climon2_core::{config::Limits, layout::HomeLayout};
+use climon2_core::{config::DiscoveryLimits, layout::HomeLayout};
 use climon2_discovery::{Continuation, MetadataLimits, Outcome, Progress, Scan};
 use std::{
     num::NonZeroUsize,
@@ -44,13 +44,12 @@ impl Discovery {
         Self { heard, _stop: stop }
     }
 
-    /// Starts passes over `home` on a thread of their own. `relay.limits`
-    /// arrives later (#514); until then they keep `monitor.limits`'
-    /// discovery defaults, as that decision says they will.
-    pub(crate) fn start(home: HomeLayout) -> Self {
+    /// Starts passes over `home` on a thread of their own, within
+    /// `relay.limits`' discovery bounds, `limits`.
+    pub(crate) fn start(home: HomeLayout, limits: &DiscoveryLimits) -> Self {
         let (report, heard) = mpsc::channel();
         let (stop, stopped) = mpsc::channel();
-        let scan = scan();
+        let scan = scan(limits);
         thread::spawn(move || passes(&home, &scan, &report, &stopped));
         Self::new(heard, stop)
     }
@@ -88,9 +87,8 @@ fn found(outcome: Outcome) -> Found {
     }
 }
 
-/// `monitor.limits`' discovery bounds at their defaults.
-fn scan() -> Scan {
-    let limits = Limits::default().discovery();
+/// The passes `limits` bound.
+fn scan(limits: &DiscoveryLimits) -> Scan {
     let positive = |value: u32| NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN);
     Scan {
         limits: MetadataLimits {
@@ -130,19 +128,29 @@ mod tests {
         assert_eq!(found(stale), Found::Stale(id(3)));
     }
 
+    /// The discovery bounds of `relay.limits`' defaults.
+    fn limits() -> DiscoveryLimits {
+        climon2_core::config::RelayLimits::default().discovery()
+    }
+
+    /// LIM-02: passes keep the discovery bounds `relay.limits` sets.
     #[test]
-    fn passes_keep_the_monitors_default_discovery_bounds() {
-        let defaults = Limits::default().discovery();
-        let scan = scan();
-        assert_eq!(scan.limits.file_bytes, Some(defaults.metadata_file_bytes));
-        assert_eq!(
-            scan.limits.json_depth,
-            Some(defaults.metadata_depth as usize)
-        );
-        assert_eq!(scan.probes.get(), defaults.probes as usize);
-        assert_eq!(scan.batch_records.get(), defaults.batch_records as usize);
-        assert_eq!(scan.batch_bytes, defaults.batch_bytes);
-        assert_eq!(scan.pass_time.as_millis(), u128::from(defaults.pass_ms));
+    fn passes_keep_the_discovery_bounds_relay_limits_sets() {
+        let limits = DiscoveryLimits {
+            probes: 3,
+            pass_ms: 700,
+            batch_records: 5,
+            batch_bytes: 6000,
+            metadata_file_bytes: 7000,
+            metadata_depth: 9,
+        };
+        let scan = scan(&limits);
+        assert_eq!(scan.limits.file_bytes, Some(7000));
+        assert_eq!(scan.limits.json_depth, Some(9));
+        assert_eq!(scan.probes.get(), 3);
+        assert_eq!(scan.batch_records.get(), 5);
+        assert_eq!(scan.batch_bytes, 6000);
+        assert_eq!(scan.pass_time.as_millis(), 700);
     }
 
     /// Waits until `discovery` has heard `count` things, at most 10 s.
@@ -175,7 +183,7 @@ mod tests {
         fs::write(path, unjudged.to_json().unwrap()).unwrap();
 
         let started = Instant::now();
-        let discovery = Discovery::start(HomeLayout::at(&root).unwrap());
+        let discovery = Discovery::start(HomeLayout::at(&root).unwrap(), &limits());
         assert_eq!(
             hear(&discovery, 2),
             [
@@ -201,7 +209,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(folder.path()).unwrap();
         let home = HomeLayout::at(&root).unwrap();
-        let passing = thread::spawn(move || passes(&home, &scan(), &report, &stopped));
+        let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
         assert_eq!(heard.recv().unwrap(), Heard::Passed { complete: true });
         drop(stop);
         passing.join().unwrap();
@@ -221,7 +229,7 @@ mod tests {
         let root = fs::canonicalize(folder.path()).unwrap();
         let home = HomeLayout::at(&root).unwrap();
         drop(heard);
-        let passing = thread::spawn(move || passes(&home, &scan(), &report, &stopped));
+        let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
         passing.join().unwrap();
     }
 }

@@ -43,6 +43,7 @@ fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
             listen = %startup.address(),
+            limits = %startup.limits(),
             "relay started"
         );
         serve(startup)

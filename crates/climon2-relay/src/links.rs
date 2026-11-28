@@ -48,9 +48,6 @@ const ACCEPT_REST: Duration = Duration::from_millis(100);
 /// The longest one wait for bytes lasts, so that what discovery found and
 /// what a session's client delivered go out within it.
 const TICK: Duration = Duration::from_millis(10);
-/// The longest record this relay accepts: `relay.limits` arrives later, and
-/// this is the default receive ceiling of `payload.wire_frame_bytes`.
-const LARGEST_RECORD: u32 = 1_048_576;
 
 /// The time now on this process's clock, as the link code takes it.
 pub(crate) fn now() -> Time {
@@ -178,8 +175,7 @@ impl Links {
         let invitations = Invitations::new(introduction);
         let relay = Arc::new(Relay {
             identity,
-            hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
-                .expect("this release's Hello is valid"),
+            hello: largest(name, embedding.limits.wire_frame_bytes),
             invitations: invitations.clone(),
             remembered,
             sessions,
@@ -199,6 +195,12 @@ impl Links {
     pub(crate) fn invitations(&self) -> &Invitations {
         &self.invitations
     }
+}
+
+/// The Hello this relay states, under `name`: the longest record it
+/// accepts is `relay.limits.payload.wire_frame_bytes`, `largest`.
+fn largest(name: &str, largest: u32) -> Hello {
+    Hello::new(env!("CARGO_PKG_VERSION"), name, largest).expect("this release's Hello is valid")
 }
 
 impl Drop for Links {
@@ -529,7 +531,7 @@ mod tests {
         /// A hub monitor with `own` links, suggesting `name`, and closes the
         /// link once it is established; how its link ended.
         fn link(&self, own: StaticKey, name: &str) -> Link<HubClose, RelayClose> {
-            let hello = Hello::new("9.9.9", name, LARGEST_RECORD).unwrap();
+            let hello = Hello::new("9.9.9", name, 1_048_576).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
             let close = |hub: &mut HubEnd| match hub.link() {
@@ -550,7 +552,7 @@ mod tests {
             heard: Vec<Heard>,
             count: usize,
         ) -> Vec<Advertisement> {
-            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+            let hello = Hello::new("9.9.9", "laptop", 1_048_576).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
             let mut heard = Some(heard);
@@ -592,7 +594,7 @@ mod tests {
         /// Once the stream is opened it sends Close stream and ends the link
         /// after Stream ended, when `close`; otherwise it drops the link.
         fn stream(&self, own: StaticKey, session: u8, close: bool) -> Streamed {
-            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+            let hello = Hello::new("9.9.9", "laptop", 1_048_576).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
             let before = self.fed.started();
