@@ -1,0 +1,11 @@
+cleanup: lock dir C:\Users\jack\AppData\Local\Temp\c2lock-12156 removed=True
+cleanup: lock dir C:\Users\jack\AppData\Local\Temp\c2lock-3400 removed=True
+cleanup: replace dir C:\Users\jack\.c2probe-replace-12196 removed=True
+cleanup: replace dir C:\Users\jack\.c2probe-replace-10560 removed=True
+cleanup (forward test): rule c2probe-fwd-test-47199 removed=True; listener 7620 stopped
+cleanup: c2probe removed=True; C:\c2probe-out removed=True
+cleanup: lock dir C:\Users\jack\AppData\Local\Temp\c2lock-14328 removed=True
+cleanup (handoff): c2probe removed=True; C:\c2probe-out removed=True
+cleanup (close-vscode): C:\c2vsc removed=True
+cleanup (firewall prompts): c2probe removed=True
+cleanup (single prompts): c2probe removed=True

@@ -1,0 +1,59 @@
+# TEMPORARY (#545): runs the Windows link probes on the GitHub-hosted
+# windows-2025 image. Removed in the ticket's last commit.
+name: Link probes (#545, temporary)
+
+on:
+  push:
+    branches: [monitor-links/win-545-link-probes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probes:
+    name: Link probes / windows-2025
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: probes/windows-links
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record the image
+        run: |
+          $o = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          [ordered]@{
+            ImageOS = $env:ImageOS; ImageVersion = $env:ImageVersion
+            ProductName = $o.ProductName; DisplayVersion = $o.DisplayVersion; Build = "$($o.CurrentBuild).$($o.UBR)"; EditionID = $o.EditionID
+            Hostname = hostname.exe; Defender = (Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AMProductVersion)
+            Firewall = @(Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction, NotifyOnListen)
+            Profiles = @(Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory)
+            Elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            User = whoami.exe; Session = (Get-Process -Id $PID).SessionId
+          } | ConvertTo-Json -Depth 4 | Tee-Object results/runner-image.json
+      - name: Build the probes
+        run: cargo build --release
+      - name: Host name
+        run: |
+          ./target/release/probe.exe --out results/host.jsonl host
+          "hostname.exe: $(hostname.exe)" | Set-Content results/host-hostname-exe.txt
+          Get-Content results/host.jsonl
+      - name: Home lock
+        run: ./scripts/lock.ps1
+      - name: Replace under sharing and Defender's hold
+        run: |
+          ./scripts/replace.ps1
+          ./scripts/replace.ps1 -SkipDefender -Posix
+      - name: Exclusive listener
+        run: ./scripts/exclusive.ps1
+      - name: Listener handed to a child
+        run: ./scripts/handoff.ps1
+      - name: Close budget (pseudoconsoles only; no desktop for conhost or WT)
+        run: ./scripts/close.ps1 -Hosts inbox-conpty -Runs 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: link-probes-windows-2025
+          path: probes/windows-links/results/
