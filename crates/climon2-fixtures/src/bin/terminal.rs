@@ -18,7 +18,11 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<u8, Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    // Lossily, so a session can be given arguments that are not UTF-8.
+    let args: Vec<_> = env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     if args.is_empty() {
         return Err("expected fixture script".into());
     }
@@ -58,6 +62,16 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
             "print" => {
                 print!("{value}");
                 io::stdout().flush()?;
+            }
+            // Exact bytes, given in hex: output that is not UTF-8.
+            "print-hex" => {
+                let bytes = (0..value.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(value.get(at..at + 2).unwrap_or("?"), 16))
+                    .collect::<Result<Vec<u8>, _>>()?;
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(&bytes)?;
+                stdout.flush()?;
             }
             "await-file" => await_file(value)?,
             "await-input" if raw.is_some() => await_input(value)?,
