@@ -76,7 +76,7 @@ impl Host {
             _raw: raw,
             signals,
             input,
-            buffer: [0; READ_BYTES],
+            buffer: [u8::default(); READ_BYTES],
         };
         write(ENTER)?;
         Ok(host)
