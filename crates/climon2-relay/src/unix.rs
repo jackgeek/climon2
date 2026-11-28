@@ -128,7 +128,10 @@ impl Control for links::Links {
 }
 
 impl Relay<'_> {
-    fn view(&self) -> screen::View {
+    /// What the screen shows now, once how the invitation ended, if it
+    /// just did, is an event line.
+    fn view(&mut self) -> screen::View {
+        self.tell_ending();
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
@@ -159,9 +162,6 @@ fn step(
 ) -> io::Result<Option<Ending>> {
     let event = host.next()?;
     let ending = act(event, screen, relay, shown)?;
-    if let Some(ending) = relay.desk.ending(links::now()) {
-        relay.links.note(ending);
-    }
     let view = relay.view();
     if view != *shown {
         screen.draw(&view)?;
@@ -202,6 +202,14 @@ fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
 }
 
 impl Relay<'_> {
+    /// Records how the invitation ended unused, once, as an event line
+    /// (RT10).
+    fn tell_ending(&mut self) {
+        if let Some(ending) = self.desk.ending(links::now()) {
+            self.links.note(ending);
+        }
+    }
+
     /// Does what `act` asks of the relay, and stops it if it asks that.
     fn act(&mut self, act: Act) -> Option<Ending> {
         match act {
@@ -343,12 +351,25 @@ mod tests {
         assert_eq!(pressed(Some(Key::Cut), &mut relay), None, "the box is open");
         assert_eq!(pressed(Some(Key::Escape), &mut relay), None);
         assert_eq!(relay.view().invitation, None);
-        assert_eq!(
-            relay.desk.ending(links::now()),
-            Some("invitation cancelled")
-        );
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
         assert_eq!(pressed(Some(Key::Stop), &mut relay), Some(Ending::Stopped));
-        assert_eq!(links.asked(), ["minted"]);
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
+    }
+
+    /// RT10: how an invitation ended unused is told as an event line, once,
+    /// when the screen is next drawn.
+    #[test]
+    fn an_invitation_that_ended_is_noted_once() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.tell_ending();
+        assert!(links.asked().is_empty());
+        pressed(Some(Key::Pair), &mut relay);
+        relay.tell_ending();
+        pressed(Some(Key::Escape), &mut relay);
+        relay.tell_ending();
+        relay.tell_ending();
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
     }
 
     /// AUTH-03, STO-03: the cut and accept keys act on the links, and the
