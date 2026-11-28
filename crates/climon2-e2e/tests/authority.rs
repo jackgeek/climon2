@@ -27,8 +27,8 @@ use support::{
 
 /// The headless session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
-const LINKED: &str = " p Pair  c Cut the link  s Stop";
-const HELD: &str = " p Pair  a Accept links  s Stop";
+const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
+const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
 
 /// The contents of every general log `package` wrote whose name starts
 /// with `role`.

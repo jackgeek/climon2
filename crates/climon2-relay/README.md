@@ -49,8 +49,8 @@ later tickets.
   link revisions and the machine to upgrade (#508), until a hub monitor
   links or pairs; a live invitation stays and loses no attempt, and an
   event line records it once per list it offers. Every event line is written to the relay's log too. The key bar is
-  `p Pair  s Stop`, with `c Cut the link` while linked and `a Accept links`
-  in its place on hold.
+  `p Pair  f Forget  s Stop`, with `c Cut the link` while linked and
+  `a Accept links` in its place on hold.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts) and shows
   its PIN and the address to pair with; minting again revokes the last one.
   Once a hub monitor pairs, the screen shows its name and key fingerprint
@@ -74,6 +74,17 @@ later tickets.
   link sets no hold, lifts none and forgets nobody; the relay keeps
   listening and never dials. A stopping relay closes its link as "relay
   stopping".
+- **Forgetting (#507).** `f` opens the forget box: the remembered hub
+  monitors with their name, key fingerprint, pairing date and when each last
+  linked. The arrow keys (or `j` and `k`) move the highlight, Enter chooses,
+  and the box asks "are you sure", saying that the link closes now and that
+  a new PIN is needed to pair again; `y` forgets, `n` or Escape goes back,
+  and Escape on the list closes the box. A forgotten hub monitor leaves
+  `links/hub-monitors.json` at once, its live link closes with "not
+  paired", and every later connection with its key, including one already
+  under way when it was forgotten, gets "not paired" at its Hello. A hub
+  monitor that closes its link as "forgotten by the hub monitor" is deleted
+  the same way. Each forget is an event line. A hold stays.
 - **Advertisement.** Once a link is established, discovery passes run over
   the relay's climon2 home on a thread of their own, one a second after the
   last, with `monitor.limits`' default discovery bounds until `relay.limits`
@@ -115,7 +126,9 @@ for macOS and Linux only.
 | --- | --- |
 | `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
-| `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
+| `links` | The listener's connections, each run over the link code on a thread, each established link's advertisement and its session streams, and forgetting a hub monitor. |
+| `remembered` | The remembered hub monitors and their store, behind one writer. |
+| `forget` | Pure: the forget box, its keys and what the screen shows of it. |
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced and superseded, the closes it orders, and what the screen shows of the links. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |

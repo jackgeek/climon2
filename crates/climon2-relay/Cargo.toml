@@ -15,6 +15,7 @@ climon2-embed = { path = "../climon2-embed" }
 climon2-link = { path = "../climon2-link" }
 climon2-platform = { path = "../climon2-platform" }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+time.workspace = true
 tracing = "0.1.44"
 
 [dev-dependencies]

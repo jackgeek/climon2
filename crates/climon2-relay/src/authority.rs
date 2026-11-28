@@ -37,9 +37,9 @@ pub(crate) struct Authority {
     /// Connections that must close now, and why.
     orders: BTreeMap<u64, RelayClose>,
     stopping: bool,
-    /// The hub monitor whose link was lost, which the relay waits for
-    /// until a link is established or its user acts (U19).
-    lost: Option<String>,
+    /// The hub monitor whose link was lost, by key and name, which the
+    /// relay waits for until a link is established or its user acts (U19).
+    lost: Option<(PublicKey, String)>,
     /// The latest hub monitor that could not link, sharing no link
     /// revision, until a hub monitor links or pairs.
     incompatible: Option<Incompatible>,
@@ -255,7 +255,7 @@ impl Authority {
         };
         let (name, key) = (name(holder), holder.key);
         let line = format!("link to {name} ended: {}", why(link));
-        self.lost = (*link == Link::Ended(Ended::Lost)).then_some(name);
+        self.lost = (*link == Link::Ended(Ended::Lost)).then_some((key, name));
         if let Consent::Accepting { linked, reserved } = &mut self.consent {
             *linked = None;
             *reserved = reserved.filter(|(newly, _)| still_reserved(newly, &key, link));
@@ -320,6 +320,21 @@ impl Authority {
         };
     }
 
+    /// The hub monitor `hub` is forgotten at `wall` (ST8-9), and the event
+    /// line `line` says so: its link, if it holds one, closes at once as
+    /// "not paired", and it is no longer reserved or waited for. A hold
+    /// stays.
+    pub(crate) fn forget(&mut self, hub: &PublicKey, line: &str, wall: u64) {
+        if let Consent::Accepting { linked, reserved } = &mut self.consent {
+            if let Some(holder) = linked.take_if(|holder| holder.key == *hub) {
+                self.orders.insert(holder.connection, RelayClose::NotPaired);
+            }
+            *reserved = reserved.filter(|(newly, _)| newly != hub);
+        }
+        self.lost = self.lost.take().filter(|(key, _)| key != hub);
+        self.event(wall, line);
+    }
+
     /// The relay is stopping: every connection closes as "relay stopping".
     pub(crate) fn stop(&mut self) {
         self.stopping = true;
@@ -356,7 +371,9 @@ impl Authority {
         if let Some(refused) = &self.incompatible {
             return State::Incompatible(refused.clone());
         }
-        self.lost.clone().map_or(State::Listening, State::Lost)
+        self.lost
+            .clone()
+            .map_or(State::Listening, |(_, name)| State::Lost(name))
     }
 
     /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
@@ -732,6 +749,69 @@ mod tests {
                 "13:00:01 accepting links",
             ]
         );
+    }
+
+    /// STO-03 (ST8, W11): forgetting the linked hub monitor closes its
+    /// link at once as "not paired", and the relay is left listening; an
+    /// event line says so. Another hub monitor may link at once.
+    #[test]
+    fn sto_03_forgetting_the_linked_hub_monitor_closes_its_link_as_not_paired() {
+        let mut authority = linked();
+        authority.forget(&hub(0x11), "forgot laptop", NOON + 1);
+        assert_eq!(authority.order(1), Some(RelayClose::NotPaired));
+        assert_eq!(authority.shown().state, State::Listening);
+        authority.ended(1, &ended(RelayClose::NotPaired), NOON + 1);
+        assert_eq!(authority.shown().state, State::Listening);
+        assert_eq!(
+            authority.shown().events.last().unwrap(),
+            "12:00:01 forgot laptop"
+        );
+        assert_eq!(authority.admit(2, hub(0x22), at(1)), None, "not busy");
+    }
+
+    /// ST8: forgetting a hub monitor that holds no link closes nothing and
+    /// keeps the link that is held.
+    #[test]
+    fn forgetting_another_hub_monitor_keeps_the_link() {
+        let mut authority = linked();
+        authority.forget(&hub(0x22), "forgot desktop", NOON);
+        assert_eq!(authority.order(1), None);
+        assert_eq!(
+            authority.shown().state,
+            State::Linked(shown("laptop"), Vec::new())
+        );
+        assert_eq!(authority.admit(2, hub(0x22), at(1)), Some(RelayClose::Busy));
+    }
+
+    /// ST8: a forgotten hub monitor is no longer waited for after its link
+    /// was lost, nor reserved after it paired; one that is not forgotten
+    /// still is.
+    #[test]
+    fn a_forgotten_hub_monitor_is_neither_waited_for_nor_reserved() {
+        let mut lost = linked();
+        lost.ended(1, &Link::Ended(Ended::Lost), NOON);
+        lost.forget(&hub(0x22), "forgot desktop", NOON);
+        assert_eq!(lost.shown().state, State::Lost("laptop".into()));
+        lost.forget(&hub(0x11), "forgot laptop", NOON);
+        assert_eq!(lost.shown().state, State::Listening);
+
+        let mut reserved = Authority::new();
+        reserved.paired(hub(0x33), at(10), NOON);
+        reserved.forget(&hub(0x22), "forgot desktop", NOON);
+        let refused = reserved.admit(1, hub(0x22), at(11));
+        assert_eq!(refused, Some(RelayClose::Replaced), "still reserved");
+        reserved.forget(&hub(0x33), "forgot newcomer", NOON);
+        assert_eq!(reserved.admit(2, hub(0x22), at(12)), None);
+    }
+
+    /// ST8: on hold, a forget keeps the hold.
+    #[test]
+    fn forgetting_on_hold_keeps_the_hold() {
+        let mut authority = linked();
+        authority.cut(NOON);
+        authority.forget(&hub(0x11), "forgot laptop", NOON);
+        assert_eq!(authority.shown().state, State::OnHold);
+        assert_eq!(authority.order(1), Some(RelayClose::Cut));
     }
 
     #[test]

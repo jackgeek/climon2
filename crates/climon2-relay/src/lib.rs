@@ -18,6 +18,8 @@ mod desk;
 #[cfg(unix)]
 mod discover;
 #[cfg(unix)]
+mod forget;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod keys;
@@ -34,6 +36,8 @@ mod native;
 #[cfg(any(unix, test))]
 #[cfg_attr(not(unix), allow(dead_code))]
 mod records;
+#[cfg(unix)]
+mod remembered;
 #[cfg(unix)]
 mod screen;
 #[cfg(unix)]

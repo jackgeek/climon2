@@ -2,11 +2,13 @@
 use crate::{
     Error, authority,
     desk::Desk,
+    forget::{self, Forget, Outcome},
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
 };
-use climon2_core::{cli::UsageError, relay::RelayArgs};
+use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
+use climon2_link::PublicKey;
 use climon2_platform::{home, logging::LogFile};
 use std::{ffi::OsString, io, net::SocketAddr, path::Path};
 
@@ -68,6 +70,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
+        forgetting: None,
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -79,6 +82,8 @@ struct Relay<'a> {
     address: SocketAddr,
     desk: Desk,
     links: &'a dyn Control,
+    /// The forget box, while it is open.
+    forgetting: Option<Forget>,
 }
 
 /// What the relay's user does to its links, and what they show.
@@ -86,6 +91,8 @@ trait Control {
     fn shown(&self) -> authority::Shown;
     fn cut(&self);
     fn accept(&self);
+    fn hub_monitors(&self) -> Vec<HubMonitor>;
+    fn forget(&self, key: &PublicKey);
 }
 
 impl Control for links::Links {
@@ -100,6 +107,14 @@ impl Control for links::Links {
     fn accept(&self) {
         links::Links::accept(self);
     }
+
+    fn hub_monitors(&self) -> Vec<HubMonitor> {
+        links::Links::hub_monitors(self)
+    }
+
+    fn forget(&self, key: &PublicKey) {
+        links::Links::forget(self, key);
+    }
 }
 
 impl Relay<'_> {
@@ -108,6 +123,33 @@ impl Relay<'_> {
             address: self.address,
             invitation: self.desk.shown(links::now()),
             links: self.links.shown(),
+            forgetting: self.forgetting.as_ref().map(Forget::shown),
+        }
+    }
+
+    /// One read of the terminal's input: a box key while the forget box is
+    /// open, otherwise an action key.
+    fn input(&mut self, input: &[u8]) -> Option<Ending> {
+        let Some(forgetting) = self.forgetting.take() else {
+            return pressed(keys::action(input), self);
+        };
+        self.forgetting = match forget::key(input) {
+            Some(key) => self.chose(forgetting.press(key)),
+            None => Some(forgetting),
+        };
+        None
+    }
+
+    /// What the forget box led to: it stays open, it closes, or it closes
+    /// and the hub monitor chosen is forgotten.
+    fn chose(&self, outcome: Outcome) -> Option<Forget> {
+        match outcome {
+            Outcome::Open(forgetting) => Some(forgetting),
+            Outcome::Closed => None,
+            Outcome::Forgotten(key) => {
+                self.links.forget(&key);
+                None
+            }
         }
     }
 }
@@ -150,7 +192,7 @@ fn act(
     match event {
         Event::End(ending) => Ok(Some(ending)),
         Event::Resize(size) => screen.redraw(size, shown).map(|()| None),
-        Event::Input(input) => Ok(pressed(keys::action(input), relay)),
+        Event::Input(input) => Ok(relay.input(input)),
         Event::Idle => Ok(None),
     }
 }
@@ -169,11 +211,13 @@ fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
 }
 
 impl Relay<'_> {
-    /// What a key other than stop does: pair, cut the link or accept links.
+    /// What a key other than stop does: pair, cut the link, accept links
+    /// or open the forget box on the hub monitors remembered now.
     fn act(&mut self, key: Key) {
         match key {
             Key::Pair => self.desk.mint(links::now()),
             Key::Cut => self.links.cut(),
+            Key::Forget => self.forgetting = Some(Forget::open(self.links.hub_monitors())),
             _ => self.links.accept(),
         }
     }
@@ -205,6 +249,20 @@ mod tests {
         fn accept(&self) {
             self.0.borrow_mut().push("accept");
         }
+
+        fn hub_monitors(&self) -> Vec<HubMonitor> {
+            vec![HubMonitor {
+                public_key: climon2_core::pairing::PublicKey::new([5; 32]),
+                name: "laptop".into(),
+                paired_at: 1,
+                last_linked_at: None,
+            }]
+        }
+
+        fn forget(&self, key: &PublicKey) {
+            assert_eq!(*key, PublicKey::from_bytes([5; 32]));
+            self.0.borrow_mut().push("forget");
+        }
     }
 
     fn relay(links: &Asked) -> Relay<'_> {
@@ -213,6 +271,7 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
             links,
+            forgetting: None,
         }
     }
 
@@ -247,5 +306,39 @@ mod tests {
         assert_eq!(pressed(Some(Key::Accept), &mut relay), None);
         assert_eq!(*links.0.borrow(), ["cut", "accept"]);
         assert_eq!(relay.view().invitation, Shown::Nothing);
+    }
+
+    /// RT12 (STO-03): the forget key opens the box on the hub monitors
+    /// remembered now; while it is open, input goes to it and no action
+    /// key acts. Choosing and confirming forgets the hub monitor chosen
+    /// and closes the box.
+    #[test]
+    fn the_forget_key_opens_the_box_that_forgets() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        assert_eq!(relay.view().forgetting, None);
+        assert_eq!(relay.input(b"f"), None);
+        let opened = relay.view().forgetting.expect("the box is open");
+        assert_eq!(opened.highlighted, Some(0));
+        assert_eq!(relay.input(b"s"), None, "stop does not act in the box");
+        assert_eq!(relay.input(b"\r"), None);
+        let asked = relay.view().forgetting.unwrap();
+        assert!(asked.header[0].starts_with(" Forget laptop "), "{asked:?}");
+        assert!(links.0.borrow().is_empty());
+        assert_eq!(relay.input(b"y"), None);
+        assert_eq!(*links.0.borrow(), ["forget"]);
+        assert_eq!(relay.view().forgetting, None);
+        assert_eq!(relay.input(b"s"), Some(Ending::Stopped));
+    }
+
+    /// Escape closes the box, forgetting nobody.
+    #[test]
+    fn escape_closes_the_forget_box() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.input(b"f");
+        relay.input(b"\x1b");
+        assert_eq!(relay.view().forgetting, None);
+        assert!(links.0.borrow().is_empty());
     }
 }
