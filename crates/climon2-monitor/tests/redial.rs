@@ -314,3 +314,87 @@ fn loss_08_a_pending_redial_keeps_the_wait_it_had_left() {
     assert!(dialling.relay.dialled_within(WAIT));
     dialling.leave();
 }
+
+/// A listener on loopback that never accepts, with its queue full, so a
+/// dial to it never completes.
+#[cfg(target_os = "linux")]
+struct Unanswering {
+    fd: i32,
+    address: std::net::SocketAddr,
+    _queued: Vec<std::net::TcpStream>,
+}
+
+#[cfg(target_os = "linux")]
+impl Unanswering {
+    fn new() -> Self {
+        use std::{mem, net::Ipv4Addr};
+        // SAFETY: plain socket calls on a socket this owns, with a zeroed
+        // address of the right length.
+        let (fd, port) = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+            assert!(fd >= 0);
+            let mut address: libc::sockaddr_in = mem::zeroed();
+            address.sin_family = libc::AF_INET as libc::sa_family_t;
+            address.sin_addr.s_addr = u32::from(Ipv4Addr::LOCALHOST).to_be();
+            let length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            let pointer = (&raw mut address).cast::<libc::sockaddr>();
+            assert_eq!(libc::bind(fd, pointer, length), 0);
+            assert_eq!(libc::listen(fd, 0), 0);
+            let mut bound = length;
+            assert_eq!(libc::getsockname(fd, pointer, &raw mut bound), 0);
+            (fd, u16::from_be(address.sin_port))
+        };
+        let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut queued = Vec::new();
+        while let Ok(stream) =
+            std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300))
+        {
+            queued.push(stream);
+            assert!(queued.len() < 16, "the queue never filled");
+        }
+        Self {
+            fd,
+            address,
+            _queued: queued,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Unanswering {
+    fn drop(&mut self) {
+        // SAFETY: the socket is this one's own.
+        unsafe { libc::close(self.fd) };
+    }
+}
+
+/// LOSS-07 (K9): a dial whose TCP connect has not completed in 10 seconds
+/// is a failed dial, after which the backoff's first delay is waited.
+#[cfg(target_os = "linux")]
+#[test]
+fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
+    let unanswering = Unanswering::new();
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (mut stored, _) = record(&relay, "buildbox");
+    stored.address = unanswering.address.to_string();
+    remember(&root, &[stored]);
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
+    let key = relay.identity.public();
+    let started = Instant::now();
+    let next = climon2_monitor::Clock::now(&clock) + SECOND;
+    let failed = LinkState::Redialling {
+        why: "link lost",
+        next,
+    };
+    while monitor.link_state(&key) != Some(failed) {
+        assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
+        assert!(started.elapsed() < Duration::from_secs(13), "never gave up");
+        monitor.step(&climon2_monitor::System, &Fake);
+        thread::sleep(Duration::from_millis(20));
+    }
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(9_900), "{waited:?}");
+    leave(&mut monitor);
+}
