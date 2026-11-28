@@ -97,8 +97,6 @@ struct Stream {
     /// Whether the client controls its session: it was granted control
     /// and has not had it revoked since.
     controls: bool,
-    /// Stream opened, Stream refused or Stream ended has been sent.
-    answered: bool,
     ended: bool,
 }
 
@@ -139,9 +137,17 @@ impl<'a> Streams<'a> {
                 let id = SessionId::from_bytes(open.session);
                 self.open(stream, &open, advertised(&id), outbox);
             }
+            record => self.on_stream(stream, record, outbox),
+        }
+    }
+
+    /// A record on a stream that has begun: a request to submit, or Close
+    /// stream.
+    fn on_stream(&mut self, stream: u32, record: HubStream, outbox: &mut dyn Outbox) {
+        match record {
             HubStream::Request(request) => self.request(stream, &request, outbox),
             HubStream::Close => self.end(stream, EndReason::ClientEnded),
-            HubStream::Credit(_) => {}
+            _ => {}
         }
     }
 
@@ -226,7 +232,6 @@ impl<'a> Streams<'a> {
             terminal: None,
             stopped: None,
             controls: false,
-            answered: false,
             ended: false,
         })
     }
@@ -309,21 +314,12 @@ impl<'a> Streams<'a> {
 
     /// What `stream`'s owner thread said.
     fn signalled(&mut self, stream: u32, signal: Signal<Event>, outbox: &mut dyn Outbox) -> bool {
-        let Some(live) = self.live.get_mut(&stream) else {
-            return false;
-        };
+        // An owner thread signals nothing after Done, and a stream goes
+        // only once Done has joined its owner.
+        let live = self.live.get_mut(&stream).expect("a live stream's owner");
         match signal {
             Signal::Published(client, _) => live.published(stream, client, outbox),
-            Signal::Stopped(Err((why, _)), _) if live.client.is_none() => {
-                live.answered = true;
-                let refused = refusal_of(Cause::ClientFailed, &why);
-                send(outbox, stream, RelayStream::Refused(refused));
-                true
-            }
-            Signal::Stopped(_, cleanup) => {
-                live.stopped = Some(cleanup);
-                false
-            }
+            Signal::Stopped(ran, cleanup) => live.ran(stream, ran, cleanup, outbox),
             Signal::Done(_) => {
                 live.joined();
                 false
@@ -333,11 +329,29 @@ impl<'a> Streams<'a> {
 }
 
 impl Stream {
+    /// Run returned, or create failed: a client that never started refuses
+    /// the stream, and any other's cleanup is kept for its run report.
+    /// Whether that gave the link something to send.
+    fn ran(
+        &mut self,
+        stream: u32,
+        ran: Result<(), (String, Retry)>,
+        cleanup: Cleanup,
+        outbox: &mut dyn Outbox,
+    ) -> bool {
+        let (Err((why, _)), None) = (ran, self.client) else {
+            self.stopped = Some(cleanup);
+            return false;
+        };
+        let refused = refusal_of(Cause::ClientFailed, &why);
+        send(outbox, stream, RelayStream::Refused(refused));
+        true
+    }
+
     /// The client's handles exist: Stream opened goes out with the
     /// library's capabilities, and a stream already ended stops it.
     fn published(&mut self, stream: u32, client: Local<Event>, outbox: &mut dyn Outbox) -> bool {
         self.client = Some(client);
-        self.answered = true;
         let opened = StreamOpened {
             capabilities: self.capabilities.to_vec(),
         };
@@ -407,11 +421,16 @@ impl Stream {
                 self.terminal = Some(Err(format!("cannot drain the client: {error}")));
                 client.shutdown();
             }
-            Stop::Empty if self.stopped.is_some() => {
-                let why = "the client ended without terminal evidence".to_owned();
-                self.terminal = Some(Err(why));
-            }
-            Stop::Empty => {}
+            Stop::Empty => self.empty(),
+        }
+    }
+
+    /// A drain found nothing for now: once run has returned, that is an
+    /// end without evidence.
+    fn empty(&mut self) {
+        if self.stopped.is_some() {
+            let why = "the client ended without terminal evidence".to_owned();
+            self.terminal = Some(Err(why));
         }
     }
 
@@ -548,4 +567,976 @@ fn send(outbox: &mut dyn Outbox, stream: u32, record: RelayStream) {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub(crate) mod tests {
+    //! A link's session streams over a fake client library (#503): what the
+    //! relay sends for each thing its hub monitor and its client instances do.
+    //! Expected records are written from the protocol's record pages and the
+    //! native header, not from the code.
+    use super::*;
+    use crate::advertise::tests::metadata;
+    use climon2_core::native::{
+        Bytes, Call, Communication, Control, Created, Delivery, Drained, Instance, Metrics, Record,
+        RunReport,
+    };
+    use climon2_embed::load::{Loaded, Refusal};
+    use climon2_link::client::{Arguments, Data, Display as Shown, Request};
+    use climon2_platform::library::{Failure, Functions};
+    use std::{
+        collections::BTreeMap,
+        ptr,
+        sync::{Condvar, Mutex, MutexGuard, PoisonError},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const WAIT: Duration = Duration::from_secs(20);
+    const GENERATION: u64 = 3;
+
+    /// How one fake instance behaves.
+    #[derive(Clone, Copy, Default)]
+    struct Script {
+        create_fails: bool,
+        submit_fails: bool,
+        drain_fails: bool,
+        /// Run returns leaving no terminal evidence.
+        no_terminal: bool,
+    }
+
+    enum Item {
+        Delivery(Vec<Record>),
+        Terminal,
+    }
+
+    #[derive(Default)]
+    struct State {
+        calls: Vec<String>,
+        queue: VecDeque<Item>,
+        /// Each delivery's records, kept until the process exits.
+        delivered: Vec<Vec<Record>>,
+        shutdown: bool,
+    }
+
+    pub(crate) struct Fake {
+        script: Script,
+        state: Mutex<State>,
+        changed: Condvar,
+        terminal: native::Terminal,
+    }
+
+    // SAFETY: its records point only at static bytes, and its state is locked.
+    unsafe impl Send for Fake {}
+    // SAFETY: as above.
+    unsafe impl Sync for Fake {}
+
+    impl Fake {
+        fn state(&self) -> MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(crate) fn calls(&self) -> Vec<String> {
+            self.state().calls.clone()
+        }
+
+        pub(crate) fn deliver(&self, records: Vec<Record>) {
+            self.state().queue.push_back(Item::Delivery(records));
+        }
+
+        /// The client ends by itself, as when its session ends.
+        fn end(&self) {
+            self.state().shutdown = true;
+            self.changed.notify_all();
+        }
+    }
+
+    #[derive(Default)]
+    struct World {
+        scripts: BTreeMap<[u8; 16], Script>,
+        fakes: BTreeMap<[u8; 16], &'static Fake>,
+    }
+
+    static WORLD: Mutex<World> = Mutex::new(World {
+        scripts: BTreeMap::new(),
+        fakes: BTreeMap::new(),
+    });
+
+    fn world() -> MutexGuard<'static, World> {
+        WORLD.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn fake<'a, T>(handle: *mut T) -> &'a Fake {
+        // SAFETY: every handle the fake hands out is its leaked `Fake`.
+        unsafe { &*handle.cast::<Fake>() }
+    }
+
+    const fn counted(text: &'static [u8]) -> Bytes {
+        Bytes {
+            data: text.as_ptr(),
+            length: text.len() as u64,
+        }
+    }
+
+    const NONE: Bytes = Bytes {
+        data: ptr::null(),
+        length: 0,
+    };
+
+    fn call(code: u32, name: &'static [u8], message: &'static [u8]) -> Call {
+        let origin = [native::ORIGIN_LIBRARY, native::ORIGIN_NONE][usize::from(code == 0)];
+        Call {
+            code,
+            reserved: 0,
+            error: native::Error {
+                origin,
+                reserved: 0,
+                code: counted(name),
+                message: counted(message),
+            },
+        }
+    }
+
+    fn success() -> Call {
+        call(native::SUCCESS, b"", b"")
+    }
+
+    extern "C" fn create(startup: *const native::Startup, out: *mut Created) -> Call {
+        // SAFETY: the owner passes a complete startup.
+        let startup = unsafe { &*startup };
+        let id = startup.session_id.bytes;
+        let script = world().scripts.get(&id).copied().unwrap_or_default();
+        if script.create_fails {
+            return call(native::RESOURCE_LIMIT, b"resource_limit", b"no room");
+        }
+        let fake: &'static Fake = Box::leak(Box::new(Fake {
+            script,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            terminal: native::Terminal {
+                generation: startup.generation,
+                client_outcome: native::CLIENT_STOPPED,
+                retry: native::RETRY_PASSIVE,
+                leave: native::LEAVE_CONFIRMED,
+                attachment_detached: 1,
+                connection_closed: 1,
+                reserved: [0; 2],
+                error: native::Error {
+                    origin: native::ORIGIN_NONE,
+                    reserved: 0,
+                    code: NONE,
+                    message: NONE,
+                },
+            },
+        }));
+        fake.state()
+            .calls
+            .push(format!("create generation {}", startup.generation));
+        world().fakes.insert(id, fake);
+        let handle = ptr::from_ref(fake).cast_mut();
+        // SAFETY: the owner passes an output struct.
+        unsafe {
+            (*out).instance = handle.cast();
+            (*out).communication = handle.cast();
+            (*out).control = handle.cast();
+        }
+        success()
+    }
+
+    /// Runs until its client is shut down or ends, then leaves its terminal
+    /// evidence to drain.
+    extern "C" fn run(instance: *mut Instance, _: *mut RunReport) -> Call {
+        let fake = fake(instance);
+        let mut state = fake.state();
+        while !state.shutdown {
+            state = fake.changed.wait(state).unwrap();
+        }
+        if !fake.script.no_terminal {
+            state.queue.push_back(Item::Terminal);
+        }
+        success()
+    }
+
+    extern "C" fn destroy(instance: *mut Instance) -> Call {
+        fake(instance).state().calls.push("destroy".into());
+        success()
+    }
+
+    extern "C" fn submit(
+        communication: *mut Communication,
+        request: *const native::Request,
+    ) -> Call {
+        let fake = fake(communication);
+        // SAFETY: the caller passes a complete request for this call.
+        let request = unsafe { &*request };
+        fake.state().calls.push(format!(
+            "submit tag {} id {}",
+            request.tag, request.request_id
+        ));
+        if fake.script.submit_fails {
+            return call(native::FULL, b"full", b"the request queue is full");
+        }
+        success()
+    }
+
+    extern "C" fn drain(communication: *mut Communication, out: *mut Drained) -> Call {
+        let fake = fake(communication);
+        let mut state = fake.state();
+        state.calls.push("drain".into());
+        if fake.script.drain_fails {
+            return call(native::INTERNAL_ERROR, b"internal_error", b"drain failed");
+        }
+        // SAFETY: the caller passes an output struct.
+        let out = unsafe { &mut *out };
+        match state.queue.pop_front() {
+            Some(Item::Delivery(records)) => {
+                state.delivered.push(records);
+                let records = state.delivered.last().unwrap();
+                out.kind = native::DELIVERY;
+                out.delivery = ptr::from_ref(fake).cast_mut().cast();
+                out.records = records.as_ptr();
+                out.count = records.len() as u64;
+            }
+            Some(Item::Terminal) => {
+                out.kind = native::TERMINAL;
+                out.terminal = &fake.terminal;
+            }
+            None => out.kind = native::EMPTY,
+        }
+        success()
+    }
+
+    extern "C" fn release_delivery(_: *mut Delivery) -> Call {
+        success()
+    }
+
+    extern "C" fn shutdown(control: *mut Control) -> Call {
+        let fake = fake(control);
+        fake.state().calls.push("shutdown".into());
+        fake.end();
+        success()
+    }
+
+    extern "C" fn release_communication(communication: *mut Communication) -> Call {
+        fake(communication)
+            .state()
+            .calls
+            .push("release_communication".into());
+        success()
+    }
+
+    extern "C" fn release_control(control: *mut Control) -> Call {
+        fake(control).state().calls.push("release_control".into());
+        success()
+    }
+
+    extern "C" fn notification(_: *mut Communication, out: *mut i32) -> Call {
+        // SAFETY: the caller passes an output integer.
+        unsafe { *out = 41 };
+        success()
+    }
+
+    extern "C" fn snapshot(_: *mut Communication, _: *mut Metrics) -> Call {
+        success()
+    }
+
+    static FAKE: Functions = Functions {
+        create,
+        run,
+        destroy,
+        submit,
+        drain,
+        release_delivery,
+        shutdown,
+        release_communication,
+        release_control,
+        notification,
+        snapshot,
+    };
+
+    /// A capability list that lives as long as a loaded library's.
+    fn capabilities() -> &'static [String] {
+        Box::leak(Box::new(["monitor-v1".to_owned(), "status-v1".to_owned()]))
+    }
+
+    /// The fake library for release 2.4.0, the one the test sessions run;
+    /// any other release is refused as missing.
+    fn load() -> Load {
+        let capabilities = capabilities();
+        Box::new(move |version| {
+            if version.as_str() != "2.4.0" {
+                let message = format!("no library for {version}");
+                return Err(Refusal::Library(Failure::MissingLibrary, message));
+            }
+            Ok(Loaded {
+                functions: &FAKE,
+                requirements: native::Requirements {
+                    release_bytes: 1,
+                    instance_bytes: 1,
+                    owner_stack_bytes: 1 << 20,
+                    worker_stack_bytes: 1,
+                    workers: 1,
+                    instance_descriptors: 1,
+                    load_descriptors: 1,
+                    reserved: 0,
+                },
+                capabilities,
+            })
+        })
+    }
+
+    /// What a relay's streams are made from, in a climon2 home of its own
+    /// whose executable home installs only `installed`.
+    pub(crate) struct Relay {
+        pub(crate) folder: tempfile::TempDir,
+        pub(crate) embedding: Embedding,
+    }
+
+    impl Relay {
+        pub(crate) fn new(installed: &[&str]) -> Self {
+            let (folder, embedding) = embedding(installed);
+            Self { folder, embedding }
+        }
+    }
+
+    /// What a relay's streams are made from over the fake library, in a
+    /// climon2 home of its own whose executable home installs only
+    /// `installed`, and the folder that holds both.
+    pub(crate) fn embedding(installed: &[&str]) -> (tempfile::TempDir, Embedding) {
+        let folder = tempfile::tempdir().unwrap();
+        let executables = folder.path().join("executables");
+        for version in installed {
+            std::fs::create_dir_all(executables.join(version)).unwrap();
+        }
+        let home = HomeLayout::at(folder.path()).unwrap();
+        let limits = climon2_core::config::Limits::default();
+        let embedding = Embedding {
+            load: load(),
+            executables: Some(ExecutableHome::new(&executables).unwrap()),
+            home,
+            runtime: folder.path().join("run"),
+            escape: ControlKey::from_byte(0x1d).unwrap(),
+            take_control: None,
+            limits: limits.library(),
+            stack: limits.admission().stack_bytes,
+            filter: "info".to_owned(),
+        };
+        (folder, embedding)
+    }
+
+    /// The relay's end of the link as the streams see it: what they sent, and
+    /// the credit each stream holds for Events.
+    #[derive(Default)]
+    struct Link {
+        sent: Vec<RelayRecord>,
+        credit: BTreeMap<u32, usize>,
+        /// The longest record the hub monitor accepts.
+        largest: Option<usize>,
+        linked_off: bool,
+    }
+
+    impl Outbox for Link {
+        fn send(&mut self, record: &RelayRecord) -> Result<(), Refused> {
+            if self.linked_off {
+                return Err(Refused::NotLinked);
+            }
+            if let RelayRecord::Stream {
+                stream,
+                record: RelayStream::Event(event),
+            } = record
+            {
+                let length = event_length(event);
+                if self.largest.is_some_and(|largest| length > largest) {
+                    return Err(Refused::TooLong);
+                }
+                let credit = self.credit.entry(*stream).or_insert(usize::MAX);
+                *credit = credit.checked_sub(length).ok_or(Refused::Credit)?;
+            }
+            self.sent.push(record.clone());
+            Ok(())
+        }
+    }
+
+    /// A display event's length as a record: its tag, generation, barrier and
+    /// counted bytes.
+    fn event_length(event: &Event) -> usize {
+        match &event.data {
+            Data::Display(display) => 1 + 8 + 16 + 4 + display.bytes.len(),
+            _ => 64,
+        }
+    }
+
+    impl Link {
+        /// What was sent on `stream` since the last call.
+        fn on(&mut self, stream: u32) -> Vec<RelayStream> {
+            let (on, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sent).into_iter().partition(
+                |record| matches!(record, RelayRecord::Stream { stream: on, .. } if *on == stream),
+            );
+            self.sent = rest;
+            on.into_iter()
+                .map(|record| match record {
+                    RelayRecord::Stream { record, .. } => record,
+                    RelayRecord::Advertisement(_) => unreachable!(),
+                })
+                .collect()
+        }
+    }
+
+    fn open(stream: u32, last: u8) -> HubRecord {
+        HubRecord {
+            stream,
+            record: HubStream::Open(OpenStream {
+                session: crate::advertise::tests::id(last).bytes(),
+                generation: GENERATION,
+                credit: 1 << 20,
+            }),
+        }
+    }
+
+    fn on(stream: u32, record: HubStream) -> HubRecord {
+        HubRecord { stream, record }
+    }
+
+    fn monitor_open() -> HubStream {
+        HubStream::Request(Request {
+            id: 1,
+            arguments: Arguments::TakeControl(GENERATION),
+        })
+    }
+
+    /// Every session is advertised but session 0x0f.
+    fn advertised(id: &SessionId) -> Option<SessionMetadata> {
+        let last = id.bytes()[15];
+        (last != 0x0f).then(|| metadata(last, "vim"))
+    }
+
+    pub(crate) fn the_fake(last: u8) -> &'static Fake {
+        let id = crate::advertise::tests::id(last).bytes();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(fake) = world().fakes.get(&id) {
+                return fake;
+            }
+            assert!(Instant::now() < deadline, "no instance was created");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn script(last: u8, script: Script) {
+        let id = crate::advertise::tests::id(last).bytes();
+        world().scripts.insert(id, script);
+    }
+
+    /// Serves `streams` until `done` says the link has what it waits for.
+    fn served(
+        streams: &mut Streams<'_>,
+        link: &mut Link,
+        mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
+    ) {
+        let deadline = Instant::now() + WAIT;
+        while !done(streams, link) {
+            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+            streams.serve(link);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The requests submitted to `fake`, in order.
+    fn submits(fake: &Fake) -> Vec<String> {
+        let calls = fake.calls();
+        let submits = calls.into_iter().filter(|call| call.starts_with("submit"));
+        submits.collect()
+    }
+
+    fn has(link: &Link, count: usize) -> bool {
+        link.sent.len() >= count
+    }
+
+    pub(crate) fn display(bytes: &'static [u8]) -> Record {
+        // SAFETY: an all-zero record is a valid plain value.
+        let mut record: Record = unsafe { std::mem::zeroed() };
+        record.tag = native::DISPLAY;
+        record.generation = GENERATION;
+        record.data.display = native::Display {
+            authority: native::Barrier {
+                period: 1,
+                restoration_id: 2,
+            },
+            bytes: counted(bytes),
+        };
+        record
+    }
+
+    fn shown(bytes: &[u8]) -> RelayStream {
+        RelayStream::Event(Event {
+            generation: GENERATION,
+            data: Data::Display(Shown {
+                authority: climon2_link::client::Barrier {
+                    period: 1,
+                    restoration_id: 2,
+                },
+                bytes: bytes.to_vec(),
+            }),
+        })
+    }
+
+    /// The Stream ended of a client the fake stopped, for `reason`.
+    fn stopped(reason: EndReason) -> RelayStream {
+        RelayStream::Ended(StreamEnded {
+            reason,
+            workers_cleanup: native::CLEANUP_COMPLETE,
+            generation: GENERATION,
+            client_outcome: native::CLIENT_STOPPED,
+            retry: native::RETRY_PASSIVE,
+            leave: native::LEAVE_CONFIRMED,
+            attachment_detached: 1,
+            connection_closed: 1,
+            error: Error {
+                origin: native::ORIGIN_NONE,
+                code: String::new(),
+                message: String::new(),
+            },
+        })
+    }
+
+    fn opened() -> RelayStream {
+        RelayStream::Opened(StreamOpened {
+            capabilities: vec!["monitor-v1".into(), "status-v1".into()],
+        })
+    }
+
+    /// STR-02: opening a stream creates one client instance in the hub
+    /// monitor's generation, which submits nothing until the hub monitor's
+    /// requests arrive; Stream opened passes the library's capabilities on.
+    /// Its events go out in order, and Close stream shuts it down, releases its
+    /// handles and ends the stream with its run report as the stream's last
+    /// record. Nothing is retried.
+    #[test]
+    fn str_02_a_stream_is_one_client_from_open_to_its_run_report() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [opened()]);
+        let fake = the_fake(1);
+        assert_eq!(fake.calls()[0], format!("create generation {GENERATION}"));
+        assert_eq!(submits(fake), Vec::<String>::new());
+
+        streams.hear(vec![on(1, monitor_open())], advertised, &mut link);
+        assert_eq!(submits(fake), ["submit tag 4 id 1"]);
+        fake.deliver(vec![display(b"one"), display(b"two")]);
+        fake.deliver(vec![display(b"three")]);
+        served(&mut streams, &mut link, |_, link| has(link, 3));
+        assert_eq!(link.on(1), [shown(b"one"), shown(b"two"), shown(b"three")]);
+
+        streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        let calls = fake.calls();
+        let tail = &calls[calls.len() - 3..];
+        assert_eq!(
+            tail,
+            ["release_communication", "release_control", "destroy"]
+        );
+        streams.serve(&mut link);
+        assert!(link.sent.is_empty(), "{:?}", link.sent);
+        drop(relay.folder);
+    }
+
+    /// STR-04 and REV-06: a session that is not advertised, one whose
+    /// release has no version folder, one whose library fails to load and one
+    /// whose client cannot be created each refuse the stream with that cause
+    /// and the loader's or library's words, and the link carries on.
+    #[test]
+    fn str_04_a_stream_that_cannot_start_is_refused_with_its_cause() {
+        let refused = |cause, origin, message: &str| {
+            RelayStream::Refused(StreamRefused {
+                cause,
+                error: Error {
+                    origin,
+                    code: String::new(),
+                    message: message.to_owned(),
+                },
+            })
+        };
+        let relay = Relay::new(&["2.5.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        let other = |version: &'static str| {
+            move |id: &SessionId| {
+                let mut metadata = metadata(id.bytes()[15], "vim");
+                metadata.climon2_version = version.parse().unwrap();
+                Some(metadata)
+            }
+        };
+        streams.hear(vec![open(1, 0x0f)], advertised, &mut link);
+        streams.hear(vec![open(2, 2)], other("2.6.0"), &mut link);
+        streams.hear(vec![open(3, 3)], other("2.5.0"), &mut link);
+        script(
+            4,
+            Script {
+                create_fails: true,
+                ..Script::default()
+            },
+        );
+        streams.hear(vec![open(4, 4)], advertised, &mut link);
+        assert_eq!(
+            link.on(1),
+            [refused(Cause::NotAdvertised, native::ORIGIN_NONE, "")]
+        );
+        assert_eq!(
+            link.on(2),
+            [refused(
+                Cause::VersionMissing,
+                native::ORIGIN_LIBRARY,
+                "no library for 2.6.0"
+            )]
+        );
+        assert_eq!(
+            link.on(3),
+            [refused(
+                Cause::LibraryFailed,
+                native::ORIGIN_LIBRARY,
+                "no library for 2.5.0"
+            )]
+        );
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        assert_eq!(
+            link.on(4),
+            [refused(
+                Cause::ClientFailed,
+                native::ORIGIN_LIBRARY,
+                "resource_limit: no room"
+            )]
+        );
+    }
+
+    /// A relay that runs from no version folder refuses every stream as a
+    /// missing version.
+    #[test]
+    fn a_relay_outside_an_installation_refuses_streams_as_missing_versions() {
+        let mut relay = Relay::new(&[]);
+        relay.embedding.executables = None;
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        let older = |id: &SessionId| {
+            let mut metadata = metadata(id.bytes()[15], "vim");
+            metadata.climon2_version = "1.0.0".parse().unwrap();
+            Some(metadata)
+        };
+        streams.hear(vec![open(1, 5)], older, &mut link);
+        let [RelayStream::Refused(refused)] = &link.on(1)[..] else {
+            panic!("refused");
+        };
+        assert_eq!(refused.cause, Cause::VersionMissing);
+    }
+
+    /// A request the library does not accept goes back as Request refused,
+    /// with its ID, the library's result code and its error; the stream
+    /// carries on.
+    #[test]
+    fn a_request_the_library_refuses_is_answered_request_refused() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        script(
+            6,
+            Script {
+                submit_fails: true,
+                ..Script::default()
+            },
+        );
+        streams.hear(vec![open(1, 6)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        let request = Request {
+            id: 7,
+            arguments: Arguments::Kill(Vec::new()),
+        };
+        streams.hear(
+            vec![on(1, HubStream::Request(request))],
+            advertised,
+            &mut link,
+        );
+        assert_eq!(
+            link.on(1),
+            [RelayStream::RequestRefused(RequestRefused {
+                request_id: 7,
+                code: native::FULL,
+                error: Error {
+                    origin: native::ORIGIN_LIBRARY,
+                    code: "full".into(),
+                    message: "the request queue is full".into(),
+                },
+            })]
+        );
+        assert_eq!(submits(the_fake(6)), ["submit tag 9 id 7"]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// LIM-04 (#412 item 10): an Event goes out only when its stream's
+    /// credit covers all of it, and the relay drains no more of that client
+    /// while one waits; once credit arrives the rest follow in order. A
+    /// request on a stream that has not opened, or another session's
+    /// requests, never reach it.
+    #[test]
+    fn lim_04_events_wait_for_credit_and_the_client_is_not_drained_meanwhile() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        link.credit.insert(1, event_length(&event(b"one")));
+        streams.hear(vec![open(1, 7)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        let fake = the_fake(7);
+        fake.deliver(vec![display(b"one"), display(b"two")]);
+        fake.deliver(vec![display(b"three")]);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [shown(b"one")]);
+        let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
+        let before = drains(fake);
+        for _ in 0..20 {
+            streams.serve(&mut link);
+        }
+        assert_eq!(drains(fake), before, "drained while an event waited");
+        assert!(link.sent.is_empty());
+        link.credit.insert(1, usize::MAX);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        assert_eq!(link.on(1), [shown(b"two"), shown(b"three")]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    fn event(bytes: &'static [u8]) -> Event {
+        let RelayStream::Event(event) = shown(bytes) else {
+            unreachable!()
+        };
+        event
+    }
+
+    /// An event longer than the hub monitor accepts is dropped and the next
+    /// one goes out.
+    #[test]
+    fn an_event_too_long_for_the_hub_monitor_is_dropped() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link {
+            largest: Some(event_length(&event(b"ok"))),
+            ..Link::default()
+        };
+        streams.hear(vec![open(1, 8)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        the_fake(8).deliver(vec![display(b"far too long"), display(b"ok")]);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [shown(b"ok")]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// LIM-06: a stream the hub monitor broke ends as a stream violation,
+    /// dropping its unsent events; a Close for a stream whose client is not
+    /// published yet stops it once it is, after Stream opened.
+    #[test]
+    fn a_broken_or_early_closed_stream_ends_with_its_reason() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        link.credit.insert(1, 0);
+        streams.hear(vec![open(1, 9)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        the_fake(9).deliver(vec![display(b"unsent")]);
+        for _ in 0..5 {
+            streams.serve(&mut link);
+        }
+        streams.broken(vec![1]);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        assert_eq!(link.on(1), [stopped(EndReason::StreamViolation)]);
+
+        streams.hear(
+            vec![open(2, 10), on(2, HubStream::Close)],
+            advertised,
+            &mut link,
+        );
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 2)
+        });
+        assert_eq!(link.on(2), [opened(), stopped(EndReason::ClientEnded)]);
+    }
+
+    /// A client that ends by itself, as when its session ends, has its
+    /// events out before Stream ended.
+    #[test]
+    fn a_client_that_ends_by_itself_sends_its_events_then_its_end() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        link.credit.insert(1, 0);
+        streams.hear(vec![open(1, 11)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        let fake = the_fake(11);
+        fake.deliver(vec![display(b"last words")]);
+        fake.end();
+        for _ in 0..20 {
+            streams.serve(&mut link);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(link.sent.is_empty(), "{:?}", link.sent);
+        assert!(!streams.idle());
+        link.credit.insert(1, usize::MAX);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 2)
+        });
+        assert_eq!(
+            link.on(1),
+            [shown(b"last words"), stopped(EndReason::ClientEnded)]
+        );
+    }
+
+    /// A client whose drain fails is stopped, and its stream ends with a run
+    /// report that proves nothing of its Leave and asks for a passive retry.
+    #[test]
+    fn a_client_whose_drain_fails_ends_unproven() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        script(
+            12,
+            Script {
+                drain_fails: true,
+                ..Script::default()
+            },
+        );
+        streams.hear(vec![open(1, 12)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 2)
+        });
+        let why = "cannot drain the client: internal_error: drain failed";
+        assert_eq!(
+            link.on(1),
+            [
+                opened(),
+                RelayStream::Ended(StreamEnded {
+                    reason: EndReason::ClientEnded,
+                    workers_cleanup: native::CLEANUP_COMPLETE,
+                    generation: GENERATION,
+                    client_outcome: native::CLIENT_FAILED,
+                    retry: native::RETRY_PASSIVE,
+                    leave: native::LEAVE_INDETERMINATE,
+                    attachment_detached: 0,
+                    connection_closed: 0,
+                    error: Error {
+                        origin: native::ORIGIN_LIBRARY,
+                        code: String::new(),
+                        message: why.into(),
+                    },
+                })
+            ]
+        );
+    }
+
+    /// A client whose run returns without terminal evidence ends its stream
+    /// with a run report that proves nothing of its Leave.
+    #[test]
+    fn a_client_that_ends_without_evidence_ends_unproven() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        script(
+            16,
+            Script {
+                no_terminal: true,
+                ..Script::default()
+            },
+        );
+        streams.hear(vec![open(1, 16)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.on(1);
+        streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        let [RelayStream::Ended(ended)] = &link.on(1)[..] else {
+            panic!("Stream ended");
+        };
+        assert_eq!(ended.client_outcome, native::CLIENT_FAILED);
+        assert_eq!(ended.leave, native::LEAVE_INDETERMINATE);
+        assert_eq!(
+            ended.error.message,
+            "the client ended without terminal evidence"
+        );
+    }
+
+    /// LOSS-02 (#198, item 1): when the link ends, every client is asked to
+    /// stop at once and each is cleaned up and joined; what cannot be sent
+    /// any more is dropped.
+    #[test]
+    fn every_client_stops_when_the_link_ends() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 13), open(2, 14)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        the_fake(13).deliver(vec![display(b"lost")]);
+        link.linked_off = true;
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+        for last in [13, 14] {
+            assert!(the_fake(last).calls().contains(&"destroy".to_owned()));
+        }
+        assert!(link.sent.is_empty());
+    }
+
+    /// A record of `tag` in the hub monitor's generation, its data all zero.
+    fn plain(tag: u32) -> Record {
+        // SAFETY: an all-zero record is a valid plain value.
+        let mut record: Record = unsafe { std::mem::zeroed() };
+        record.tag = tag;
+        record.generation = GENERATION;
+        record
+    }
+
+    /// U13, AUTH-06: the relay knows which sessions its hub monitor has a
+    /// stream open to, and which of them its client controls, from the
+    /// control its client is granted and has revoked; a stream that has ended
+    /// is open no more.
+    #[test]
+    fn auth_06_the_streams_say_which_sessions_are_open_and_controlled() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        assert_eq!(streams.sessions(), []);
+        streams.hear(vec![open(1, 17), open(2, 18)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        let id = |last| crate::advertise::tests::id(last);
+        let open = |last, controls| crate::authority::Open {
+            id: id(last),
+            controls,
+        };
+        assert_eq!(streams.sessions(), [open(17, false), open(18, false)]);
+
+        the_fake(17).deliver(vec![plain(native::GRANTED)]);
+        served(&mut streams, &mut link, |_, link| has(link, 3));
+        assert_eq!(streams.sessions(), [open(17, true), open(18, false)]);
+        the_fake(17).deliver(vec![plain(native::REVOKED), display(b"after")]);
+        served(&mut streams, &mut link, |_, link| has(link, 5));
+        assert_eq!(streams.sessions(), [open(17, false), open(18, false)]);
+
+        streams.hear(vec![on(2, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, _| {
+            streams.sessions().len() == 1
+        });
+        assert_eq!(streams.sessions(), [open(17, false)]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+        assert_eq!(streams.sessions(), []);
+    }
+}
