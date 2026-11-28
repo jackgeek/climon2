@@ -55,6 +55,9 @@ fn a_second_taker_is_told_what_the_holder_noted() {
     // A shorter note replaces a longer one whole.
     first.note("pid 41").unwrap();
     assert_eq!(busy(home_lock::take(&path)), "pid 41");
+    // An empty note leaves nothing of the one it replaces.
+    first.note("").unwrap();
+    assert_eq!(busy(home_lock::take(&path)), "");
 }
 
 #[test]
