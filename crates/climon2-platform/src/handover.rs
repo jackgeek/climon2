@@ -65,12 +65,7 @@ impl Handover {
     /// value that names anything else is an error, and leaves every
     /// descriptor it named open and untouched.
     pub fn take(value: &OsStr, lock: &Path) -> io::Result<Self> {
-        let (listener, held) = descriptors(value).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{VARIABLE} does not name two descriptors: {value:?}"),
-            )
-        })?;
+        let (listener, held) = named(value)?;
         // SAFETY: the relay that restarted gave both descriptors up, by
         // `pass`, to this process. Each stays unowned, so open, until both
         // have proved to be what they are named as.
@@ -82,11 +77,19 @@ impl Handover {
         };
         LinkListener::check_handed(&socket)?;
         Held::check_handed(&file, lock)?;
-        let listener = LinkListener::from_handed(ManuallyDrop::into_inner(socket))?;
-        let lock = Held::from_handed(ManuallyDrop::into_inner(file));
-        for descriptor in [listener.descriptor(), lock.descriptor()] {
-            close_on_exec(descriptor, true)?;
-        }
+        Self::owned(
+            ManuallyDrop::into_inner(socket),
+            ManuallyDrop::into_inner(file),
+        )
+    }
+
+    /// The hand-over of `socket` and `file`, once both have proved to be
+    /// what they were named as: neither stays open across a later exec.
+    fn owned(socket: TcpListener, file: File) -> io::Result<Self> {
+        let listener = LinkListener::from_handed(socket)?;
+        let lock = Held::from_handed(file);
+        close_on_exec(listener.descriptor(), true)?;
+        close_on_exec(lock.descriptor(), true)?;
         Ok(Self { listener, lock })
     }
 }
@@ -102,6 +105,17 @@ fn close_on_exec(descriptor: RawFd, close: bool) -> io::Result<()> {
     let flags = [0, libc::FD_CLOEXEC][usize::from(close)];
     // SAFETY: F_SETFD only sets the descriptor's flags.
     crate::syscall::checked(unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags) }).map(|_| ())
+}
+
+/// The listener's and the lock's descriptors `value` names; a value that
+/// names no two is invalid input.
+fn named(value: &OsStr) -> io::Result<(RawFd, RawFd)> {
+    descriptors(value).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{VARIABLE} does not name two descriptors: {value:?}"),
+        )
+    })
 }
 
 /// The listener's and the lock's descriptors in `value`: two numbers above

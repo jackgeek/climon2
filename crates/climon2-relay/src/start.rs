@@ -95,16 +95,8 @@ impl Startup {
     ) -> io::Result<Self> {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
-        let config = configuration(&home)?;
-        let address = arguments.listen(&config);
-        let start = Start { arguments, own };
-        match handed(environment) {
-            None => start.locked(lock(&home)?, home, || listen(address)),
-            Some(value) => {
-                let (listener, lock) = take_over(value, &home)?.into_parts();
-                start.locked(lock, home, || bound(listener))
-            }
-        }
+        let address = arguments.listen(&configuration(&home)?);
+        Start { arguments, own }.claimed(home, address, handed(environment))
     }
 }
 
@@ -115,6 +107,27 @@ struct Start {
 }
 
 impl Start {
+    /// The start once it has claimed the home and a listener: the lock and
+    /// a listener on `address`, or the ones `handed` hands over from the
+    /// relay this one replaces.
+    fn claimed(
+        self,
+        home: HomeLayout,
+        address: SocketAddr,
+        handed: Option<&OsString>,
+    ) -> io::Result<Startup> {
+        match handed {
+            None => self.locked(lock(&home)?, home, || listen(address)),
+            Some(value) => self.taken_over(value, home),
+        }
+    }
+
+    /// The start that takes over what `value` hands over.
+    fn taken_over(self, value: &OsString, home: HomeLayout) -> io::Result<Startup> {
+        let (listener, lock) = take_over(value, &home)?.into_parts();
+        self.locked(lock, home, || bound(listener))
+    }
+
     /// The start once the home is this relay's: it reads the pairing store
     /// and gets its listener from `listen`.
     fn locked(
