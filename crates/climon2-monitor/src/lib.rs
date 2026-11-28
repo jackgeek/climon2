@@ -27,11 +27,15 @@ mod machine;
 mod monitor;
 mod pressure;
 mod registry;
+// Only macOS and Linux hold links, so on Windows no stream is opened.
+#[cfg_attr(not(unix), allow(dead_code))]
+mod relayed;
 mod remote;
 pub mod search;
 mod session;
 mod shutdown;
 mod startup;
+mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;

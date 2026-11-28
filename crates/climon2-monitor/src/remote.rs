@@ -5,11 +5,13 @@
 //! after `monitor.limits.retry.initial_ms`; the redial backoff, its reset
 //! and the slower redial against a refusing relay come with #504. Each dial
 //! reads the relay's record afresh, so a changed address is dialled and a
-//! relay that was forgotten or disconnected is not. The bytes are the link
-//! code's (`climon2-link`).
+//! relay that was forgotten or disconnected is not. Each relay's link also
+//! carries the session streams the client supervisor opens to its sessions
+//! (#503, `relayed.rs`). The bytes are the link code's (`climon2-link`).
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
+use crate::relayed::Relays;
 use climon2_core::{layout::HomeLayout, pairing::Relay};
 use climon2_link::{Advertisement, PublicKey};
 use std::{
@@ -47,6 +49,8 @@ pub(crate) struct Remote {
     heard: Receiver<Heard>,
     /// Every remembered relay's key and the name the user knows it by.
     relays: Vec<(PublicKey, String)>,
+    /// The session streams of each relay that is dialled.
+    streams: Relays,
     stopping: Arc<AtomicBool>,
 }
 
@@ -59,14 +63,16 @@ impl Remote {
         let stopping = Arc::new(AtomicBool::new(false));
         let relays = remembered.iter().map(named).collect();
         #[cfg(unix)]
-        for relay in remembered.iter().filter(|relay| !relay.disconnected) {
-            hold::start(home, relay, dialling, &report, &stopping)?;
-        }
+        let streams = hold::all(home, &remembered, dialling, &report, &stopping)?;
         #[cfg(not(unix))]
-        let _ = (dialling, report);
+        let streams = {
+            let _ = (dialling, report);
+            std::collections::BTreeMap::new()
+        };
         Ok(Self {
             heard,
             relays,
+            streams: Relays::new(streams),
             stopping,
         })
     }
@@ -74,6 +80,12 @@ impl Remote {
     /// Every remembered relay, by key, with its name.
     pub(crate) fn relays(&self) -> &[(PublicKey, String)] {
         &self.relays
+    }
+
+    /// The session streams of every relay that is dialled, for the client
+    /// supervisor to open.
+    pub(crate) fn streams(&self) -> Relays {
+        self.streams.clone()
     }
 
     /// What the links heard since the last call.
@@ -121,6 +133,7 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 mod hold {
     //! One relay's link, held on a thread of its own.
     use super::{Dialling, Heard};
+    use crate::relayed::Relayed;
     use climon2_core::{
         layout::HomeLayout,
         pairing::{self, Relay},
@@ -136,6 +149,7 @@ mod hold {
         randomness,
     };
     use std::{
+        collections::BTreeMap,
         io,
         sync::{
             Arc,
@@ -148,17 +162,37 @@ mod hold {
 
     /// How long a dial may take to connect (spec #488, Link lifecycle).
     const CONNECT_WAIT: Duration = Duration::from_secs(10);
-    /// The longest one wait lasts, so that a stopping monitor is noticed.
-    const TICK: Duration = Duration::from_millis(50);
+    /// The longest one wait lasts, so that a stopping monitor is noticed
+    /// and what the client supervisor queued goes out within it.
+    const TICK: Duration = Duration::from_millis(10);
+
+    /// Holds the link of each of `remembered` that is not disconnected,
+    /// each on a thread of its own; their session streams, by relay.
+    pub(super) fn all(
+        home: &HomeLayout,
+        remembered: &[Relay],
+        dialling: Dialling,
+        report: &Sender<Heard>,
+        stopping: &Arc<AtomicBool>,
+    ) -> io::Result<BTreeMap<PublicKey, Arc<Relayed>>> {
+        let mut streams = BTreeMap::new();
+        for relay in remembered.iter().filter(|relay| !relay.disconnected) {
+            let relayed = Arc::new(Relayed::new()?);
+            start(home, relay, dialling, report, stopping, &relayed)?;
+            streams.insert(super::named(relay).0, relayed);
+        }
+        Ok(streams)
+    }
 
     /// Holds `relay`'s link on a thread of its own, reporting on `report`
     /// until `stopping`.
-    pub(super) fn start(
+    fn start(
         home: &HomeLayout,
         relay: &Relay,
         dialling: Dialling,
         report: &Sender<Heard>,
         stopping: &Arc<AtomicBool>,
+        relayed: &Arc<Relayed>,
     ) -> io::Result<()> {
         let held = Held {
             store: KeyStore::open(&home.links())?,
@@ -166,6 +200,7 @@ mod hold {
             dialling,
             report: report.clone(),
             stopping: Arc::clone(stopping),
+            relayed: Arc::clone(relayed),
         };
         thread::Builder::new()
             .name("relay link".into())
@@ -180,6 +215,8 @@ mod hold {
         dialling: Dialling,
         report: Sender<Heard>,
         stopping: Arc<AtomicBool>,
+        /// Its session streams.
+        relayed: Arc<Relayed>,
     }
 
     impl Held {
@@ -221,18 +258,22 @@ mod hold {
             let hello = Hello::new(env!("CARGO_PKG_VERSION"), &name, largest)
                 .expect("this release's Hello is valid");
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
-            let mut linked = false;
+            let mut linked = None;
             let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked));
-            drive(&mut end, &mut Wire(stream), &mut System, between)
+            let driven = drive(&mut end, &mut Wire(stream), &mut System, between);
+            if let Some(connection) = linked {
+                self.relayed.lost(connection);
+            }
+            driven
         }
 
         /// Between two steps of the link: its establishment and what the
-        /// relay advertised go to the monitor, and a stopping monitor
-        /// closes it.
-        fn between(&self, end: &mut HubEnd, linked: &mut bool) -> Next {
-            self.heard(end, linked);
+        /// relay advertised go to the monitor, the session streams' records
+        /// both ways, and a stopping monitor closes it.
+        fn between(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> Next {
+            let sent = self.heard(end, linked);
             if !self.stopping() {
-                return Next::Wait;
+                return [Next::Wait, Next::Step][usize::from(sent)];
             }
             match end.close(HubClose::Stopped) {
                 Ok(()) => Next::Step,
@@ -241,20 +282,49 @@ mod hold {
         }
 
         /// The link's establishment, once, and what the relay advertised
-        /// since the last step go to the monitor. Session streams come with
-        /// #503.
-        fn heard(&self, end: &mut HubEnd, linked: &mut bool) {
-            if !*linked && matches!(end.link(), Link::Established(_)) {
-                *linked = true;
+        /// since the last step go to the monitor; what the relay sent on
+        /// session streams goes to them, and what they have to send goes
+        /// out. Whether anything was given to send.
+        fn heard(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> bool {
+            if linked.is_none() && matches!(end.link(), Link::Established(_)) {
+                *linked = Some(self.relayed.linked());
                 let _ = self.report.send(Heard::Linked(self.relay));
             }
+            let Some(connection) = *linked else {
+                return false;
+            };
             for record in end.records() {
-                if let RelayRecord::Advertisement(advertisement) = record {
-                    let _ = self
-                        .report
-                        .send(Heard::Advertised(self.relay, advertisement));
+                match record {
+                    RelayRecord::Advertisement(advertisement) => {
+                        let _ = self
+                            .report
+                            .send(Heard::Advertised(self.relay, advertisement));
+                    }
+                    RelayRecord::Stream { stream, record } => {
+                        self.relayed.heard(connection, stream, record);
+                    }
                 }
             }
+            for stream in end.violations() {
+                self.relayed.broken(connection, stream);
+            }
+            self.send(end)
+        }
+
+        /// Sends what the session streams have to send; whether there was
+        /// anything.
+        fn send(&self, end: &mut HubEnd) -> bool {
+            let outgoing = self.relayed.outgoing();
+            for record in &outgoing {
+                if let Err(refused) = end.send(record) {
+                    tracing::warn!(
+                        ?refused,
+                        stream = record.stream,
+                        "session stream record not sent"
+                    );
+                }
+            }
+            !outgoing.is_empty()
         }
 
         /// Waits before the next dial, or until the monitor stops.

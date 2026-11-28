@@ -16,9 +16,11 @@ use crate::{
     machine::SessionAt,
     pressure,
     registry::{self, ClientEvent, Kind, Offer, Registry, Report, View},
+    relayed::Relays,
     remote::{Dialling, Heard, Remote},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
+    subject::Subject,
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Paste, Presentation, Request, Terminal},
     toast::Toasts,
@@ -150,7 +152,7 @@ pub struct Monitor {
     bell: bool,
     /// Client reports waiting to be applied, in fair turns within the work
     /// quanta (#119).
-    work: cadence::Work<SessionId, ClientEvent>,
+    work: cadence::Work<SessionAt, ClientEvent>,
     /// The memory budgets history is kept within (#119).
     memory: MemoryLimits,
     /// When each session was last inspected: painted selected.
@@ -187,7 +189,7 @@ struct Leaving {
     /// The one deadline nothing restarts.
     deadline: Instant,
     /// The sessions the supervisor last said it waits for.
-    waiting: Vec<SessionId>,
+    waiting: Vec<SessionAt>,
     report: Option<shutdown::Report>,
 }
 
@@ -205,13 +207,14 @@ impl Monitor {
         let prefix = config.escape_prefix();
         let hints = config.settings().show_key_hints;
         let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
-        let supervisor = Supervisor::start(context(&home, load, &config, filter)?, dispatch)?;
         let limits = &config.settings().limits;
         let dialling = Dialling {
             largest_record: limits.library().wire_frame_bytes,
             redial: Duration::from_millis(limits.retry().initial_ms.into()),
         };
         let remote = Remote::start(&home, dialling)?;
+        let context = context(&home, load, &config, filter, remote.streams())?;
+        let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
         let model = limits.model();
@@ -368,7 +371,7 @@ impl Monitor {
         let viewed = self.viewed(consumer).cloned();
         for (id, terminal) in &mut self.terminals {
             if let Some(request) = terminal.viewing(viewed.as_ref() == Some(id)) {
-                self.supervisor.route(id, request);
+                self.supervisor.request(id, request);
             }
         }
         let reported = viewed.and_then(|id| self.terminals.get(&id));
@@ -434,7 +437,8 @@ impl Monitor {
         match deferred.next(&self.attended(viewing, consumer)) {
             Next::Wait(deferred) => self.acknowledging = Some(deferred),
             Next::Submit(id, authority) => {
-                self.supervisor.route(&id, Request::Acknowledge(authority));
+                self.supervisor
+                    .request(&id, Request::Acknowledge(authority));
             }
             Next::Cancel => {}
         }
@@ -472,7 +476,7 @@ impl Monitor {
             let desired = focused && self.selected.as_ref() == Some(id);
             let owed = terminal.paste_end();
             for request in owed.into_iter().chain(terminal.focus(desired)) {
-                self.supervisor.route(id, request);
+                self.supervisor.request(id, request);
             }
         }
     }
@@ -500,7 +504,7 @@ impl Monitor {
     /// Submits `request` through `id`'s client, if there is one.
     fn request(&self, id: &SessionAt, request: Option<Request>) {
         if let Some(request) = request {
-            self.supervisor.route(id, request);
+            self.supervisor.request(id, request);
         }
     }
 
@@ -599,10 +603,8 @@ impl Monitor {
     fn present(&mut self, id: &SessionAt, presentation: Presentation, consumer: &dyn Consumer) {
         let terminal = terminal(&mut self.terminals, self.model, id);
         let ready = terminal.present(&mut self.parser, presentation);
-        if let Some(why) = terminal.take_rejection()
-            && let Some(local) = id.local_id()
-        {
-            self.supervisor.drop_client(local.clone(), why);
+        if let Some(why) = terminal.take_rejection() {
+            self.supervisor.drop_client(id.clone(), why);
         }
         self.request(id, ready);
         self.resize(consumer);
@@ -656,7 +658,7 @@ impl Monitor {
         self.work.begin(clock.now());
         while let Some((id, event)) = self.work.next(clock.now()) {
             let bytes = supervisor::footprint(&id, &event);
-            self.report(&SessionAt::local(id.clone()), event, now, consumer);
+            self.report(&id, event, now, consumer);
             self.supervisor.processed(&id, bytes);
         }
         self.initialise(clock.now(), consumer);
@@ -677,12 +679,18 @@ impl Monitor {
     }
 
     /// What the relays' links heard since the last step: a new link
-    /// connection discards what its relay advertised before, and each
-    /// advertisement adds, replaces or withdraws a remote row.
+    /// connection discards what its relay advertised before, and nothing
+    /// retries those sessions' clients; each advertisement adds, replaces
+    /// or withdraws a remote row.
     fn hear(&mut self, now: SystemTime) {
         for heard in self.remote.heard() {
             match heard {
-                Heard::Linked(relay) => self.registry.relinked(relay),
+                Heard::Linked(relay) => {
+                    // Its fresh snapshot starts what it still serves.
+                    for id in self.registry.relinked(relay) {
+                        self.supervisor.forget(id);
+                    }
+                }
                 Heard::Advertised(relay, advertisement) => {
                     self.advertised(relay, advertisement, now);
                 }
@@ -690,12 +698,22 @@ impl Monitor {
         }
     }
 
-    /// Applies one advertisement from `relay`. Until a relay's snapshot
+    /// Applies one advertisement from `relay`: a session that needs a
+    /// client gets one through a session stream (#503), and one withdrawn
+    /// is proven gone, so nothing retries it. Until a relay's snapshot
     /// completes its list may be incomplete; nothing shows that yet (#511).
     fn advertised(&mut self, relay: PublicKey, advertisement: Advertisement, now: SystemTime) {
         match advertisement {
-            Advertisement::Session(session) => self.registry.advertised(relay, session, now),
-            Advertisement::Withdrawn(id) => self.registry.withdrawn(relay, id),
+            Advertisement::Session(session) => {
+                if let Some(subject) = self.registry.advertised(relay, session, now) {
+                    self.supervisor.start_client(subject);
+                }
+            }
+            Advertisement::Withdrawn(id) => {
+                self.registry.withdrawn(relay, id);
+                let id = SessionAt::remote(relay, SessionId::from_bytes(id));
+                self.supervisor.forget(id);
+            }
             Advertisement::SnapshotComplete => {}
         }
     }
@@ -774,14 +792,15 @@ impl Monitor {
                 (metadata, registry::Found::Uncertain)
             }
             Outcome::Stale(metadata, _) => {
-                self.supervisor.forget(metadata.session_id.clone());
+                self.supervisor
+                    .forget(SessionAt::local(metadata.session_id.clone()));
                 (metadata, registry::Found::Stale)
             }
         };
         if let Some(metadata) = self.registry.discovered(metadata, found, now) {
             let id = SessionAt::local(metadata.session_id.clone());
             self.initial.started(id, clock.now());
-            self.supervisor.start_client(metadata);
+            self.supervisor.start_client(Subject::Local(metadata));
         }
     }
 
@@ -813,7 +832,7 @@ impl Monitor {
                 ends,
             };
             self.supervisor
-                .route(&target.0, Request::Paste(target.1, part));
+                .request(&target.0, Request::Paste(target.1, part));
         }
         self.pasting = self.pasting.take().filter(|_| !ends);
     }
@@ -909,9 +928,9 @@ impl Monitor {
     /// A confirmed Delete submits what the row offers now, its row showing
     /// the Delete under way; a row that offers nothing sends nothing.
     fn delete(&mut self, id: &SessionAt) {
-        if let Some((metadata, offer)) = self.registry.confirm(id) {
+        if let Some((subject, offer)) = self.registry.confirm(id) {
             let kill = offer == Offer::TerminateAndRemove;
-            self.supervisor.remove(metadata, kill);
+            self.supervisor.remove(subject, kill);
         }
     }
 
@@ -992,11 +1011,12 @@ impl Monitor {
 
     /// Begins the coordinated shutdown (#118): acquisition, discovery and
     /// retries stop at once, and the supervisor shuts every client down
-    /// concurrently, until one deadline that nothing restarts.
+    /// concurrently, until one deadline that nothing restarts. The relays'
+    /// links stay up until the supervisor has reported, so a remote client
+    /// leaves through its session stream as a local one does (#503).
     pub fn shut_down(&mut self) {
         let deadline = self.supervisor.shut_down();
         self.discovery.stop();
-        self.remote.stop();
         self.leaving = Some(Leaving {
             deadline,
             waiting: Vec::new(),
@@ -1026,12 +1046,16 @@ impl Monitor {
             && leaving.report.is_none()
         {
             leaving.report = self.supervisor.report();
+            if leaving.report.is_some() {
+                self.remote.stop();
+            }
         }
     }
 
     /// What the shutdown proved, discovery's end included, logged: a
     /// monitor that never began one proved nothing of its clients.
     pub fn left(&mut self) -> Verdict {
+        self.remote.stop();
         let leaving = self.leaving.take();
         let (waiting, report) = leaving.map_or_else(Default::default, |leaving| {
             (leaving.waiting, leaving.report)
@@ -1093,7 +1117,7 @@ fn waits(deadline: Instant, reported: bool, discovered: bool, now: Instant) -> b
 
 /// What shutdown knows when the supervisor itself never finished: nothing
 /// is confirmed of the sessions it last waited for.
-fn unfinished(waiting: Vec<SessionId>) -> shutdown::Report {
+fn unfinished(waiting: Vec<SessionAt>) -> shutdown::Report {
     let evidence = shutdown::Evidence::default;
     shutdown::Report {
         instances: waiting.into_iter().map(|id| (id, evidence())).collect(),
@@ -1107,6 +1131,7 @@ fn context(
     load: Load,
     config: &MonitorConfig,
     filter: String,
+    relays: Relays,
 ) -> io::Result<Context> {
     let limits = &config.settings().limits;
     let runtime = climon2_platform::runtime::RuntimeDirectory::prepare(home.root())?;
@@ -1125,6 +1150,7 @@ fn context(
         first: first_identifiers(),
         admission: limits.admission(),
         outside: Parser::BYTES as u64,
+        relays,
     })
 }
 
@@ -1164,7 +1190,7 @@ fn within(budget: u64) -> usize {
 }
 
 /// Client work in fair turns within the `ui` quanta.
-fn work(cadence: climon2_core::config::Cadence) -> cadence::Work<SessionId, ClientEvent> {
+fn work(cadence: climon2_core::config::Cadence) -> cadence::Work<SessionAt, ClientEvent> {
     let millis = |quantum: u32| Duration::from_millis(quantum.into());
     cadence::Work::new(
         millis(cadence.client_quantum_ms),

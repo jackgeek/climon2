@@ -14,13 +14,13 @@ use climon2_core::{
     protocol::TerminalSize,
 };
 use climon2_link::{
-    Advertisement, Carrier, Ended, Hello, HubClose, Introduction, Invitations, Link, Next,
-    PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord, Revisions, Session, StaticKey, Time,
-    drive,
+    Advertisement, Carrier, Cause, Ended, Hello, HubClose, HubStream, Introduction, Invitations,
+    Link, Next, PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord, RelayStream, Revisions,
+    Session, StaticKey, StreamRefused, Time, client, drive,
 };
 use climon2_monitor::{
-    Action, Canvas, Choice, Consumer, Event, Inputs, LOCAL, Monitor, SessionAt, System as Clock,
-    load, toast::Toast,
+    Action, Canvas, Choice, Consumer, Event, Inputs, LOCAL, Monitor, Offer, SessionAt,
+    System as Clock, load, toast::Toast,
 };
 use climon2_platform::{
     clock,
@@ -163,11 +163,31 @@ impl TestRelay {
     }
 }
 
-/// Between two steps of a test relay's link: once it is established, what
-/// the test scripted is sent, or the connection dropped.
+/// Between two steps of a test relay's link: once it is established, every
+/// session stream the hub monitor opens is refused, as a relay that cannot
+/// start a client refuses it (#503), and what the test scripted is sent, or
+/// the connection dropped.
 fn follow(end: &mut RelayEnd, scripted: &Receiver<Script>) -> Next {
     if !matches!(end.link(), Link::Established(_)) {
         return Next::Wait;
+    }
+    for record in end.records() {
+        if let HubStream::Open(_) = record.record {
+            let refused = StreamRefused {
+                cause: Cause::ClientFailed,
+                error: client::Error {
+                    origin: 1,
+                    code: String::new(),
+                    message: "no client here".into(),
+                },
+            };
+            let refused = RelayStream::Refused(refused);
+            let refused = RelayRecord::Stream {
+                stream: record.stream,
+                record: refused,
+            };
+            end.send(&refused).unwrap();
+        }
     }
     match scripted.try_recv() {
         Ok(Script::Say(advertisement)) => {
@@ -224,6 +244,17 @@ fn remember(home: &Path, relays: &[Relay]) {
         pairings.insert(relay.clone()).unwrap();
     }
     pairing::save_relays(&store, &pairings).unwrap();
+}
+
+/// Shuts `monitor` down, a round at a time, and gives its verdict: the
+/// relays' links close once its supervisor has reported.
+fn leave(monitor: &mut Monitor) -> climon2_monitor::Verdict {
+    monitor.shut_down();
+    while monitor.waiting(Instant::now()).is_some() {
+        thread::sleep(Duration::from_millis(10));
+        monitor.waited();
+    }
+    monitor.left()
 }
 
 /// A consumer with room for 80 by 24 that covers nothing.
@@ -320,9 +351,9 @@ fn uncertain(home: &Path, id: &SessionId, command: &str) {
 
 /// ADV-05 and SEL-01 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
-/// machine, `local` or the relay's name. A remote row is selected without
-/// acquiring, offers no Delete and shows no content until its session
-/// stream exists (#503).
+/// machine, `local` or the relay's name. A remote row whose relay
+/// refuses its session stream is selected without acquiring and shows no
+/// content, and offers Delete as a local row does (#503).
 #[test]
 fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     let (_directory, root) = home();
@@ -365,13 +396,13 @@ fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     let selected = monitor.session(&rows).unwrap();
     assert!(matches!(
         selected.canvas,
-        Canvas::NoContent("Unavailable", None)
+        Canvas::NoContent("Unavailable" | "Starting", _)
     ));
-    assert_eq!(monitor.offer(&remote), None);
+    assert_eq!(monitor.offer(&remote), Some(Offer::TerminateAndRemove));
     assert!(monitor.offer(&SessionAt::local(id(1))).is_some());
     assert_eq!(LOCAL, "local");
 
-    monitor.shut_down();
+    leave(&mut monitor);
     let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
     assert_eq!(
         on_first.ended(),
@@ -428,7 +459,7 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     remember(&root, std::slice::from_ref(&stored));
     again.drop_link();
     assert!(!moved.dialled_within(Duration::from_secs(1)));
-    monitor.shut_down();
+    leave(&mut monitor);
 }
 
 /// A monitor whose home has no `links/` folder remembers no relay: it has
@@ -440,7 +471,7 @@ fn no_store_means_no_machine_column_and_no_links_folder() {
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|-|top"]);
     assert!(!root.join("links").exists());
-    monitor.shut_down();
+    leave(&mut monitor);
 }
 
 /// A relay the user disconnected is never dialled, though the monitor
@@ -456,5 +487,5 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|local|top"]);
     assert!(!relay.dialled_within(Duration::from_secs(1)));
-    monitor.shut_down();
+    leave(&mut monitor);
 }

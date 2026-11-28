@@ -22,9 +22,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-/// Monitor Open's families: required, then requested as optional.
-const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-const OPTIONAL: [&str; 5] = [
+/// Monitor Open's families: required, then requested as optional. A hub
+/// monitor asks for the same across a link (#503).
+pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
+pub const OPTIONAL: [&str; 5] = [
     "title-v1",
     "status-v1",
     "notification-v1",
