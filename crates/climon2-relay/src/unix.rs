@@ -64,6 +64,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
     let mut relay = Relay {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
+        refused: serving.links.refused().clone(),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -74,6 +75,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
 struct Relay {
     address: SocketAddr,
     desk: Desk,
+    refused: links::Refused,
 }
 
 impl Relay {
@@ -81,6 +83,7 @@ impl Relay {
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
+            incompatible: self.refused.latest(),
         }
     }
 }
@@ -152,6 +155,7 @@ mod tests {
         Relay {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
+            refused: links::Refused::default(),
         }
     }
 
@@ -161,6 +165,7 @@ mod tests {
         let view = relay.view();
         assert_eq!(view.address, relay.address);
         assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.incompatible, None);
     }
 
     #[test]

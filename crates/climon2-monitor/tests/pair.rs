@@ -370,8 +370,10 @@ fn a_suggested_name_keeps_no_control_character() {
     assert_eq!(relays(&home)[0].name, "build[2Jbox");
 }
 
-/// V15-16: a relay that shares no link revision is named as incompatible,
-/// with both lists.
+/// REV-02 and V15-16: a relay that shares no link revision is named as
+/// incompatible, with both lists and the machine to upgrade: this one, as
+/// the relay's newest revision is the newer. Nothing is remembered, and
+/// the invitation keeps all its attempts, since no PIN was tested (V18).
 #[test]
 fn a_relay_sharing_no_link_revision_is_named_as_incompatible() {
     let (_directory, home) = home();
@@ -385,9 +387,13 @@ fn a_relay_sharing_no_link_revision_is_named_as_incompatible() {
         refused.to_string(),
         format!(
             "pairing with the relay at {address} failed: it shares no link revision \
-             with this monitor (relay [2, 3], monitor [1])"
+             with this monitor (relay 2, 3; monitor 1): upgrade climon2 on this machine"
         )
     );
     relay.seen();
     assert!(relays(&home).is_empty());
+    let Invitation::Live { attempts_left, .. } = relay.invitations.invitation(now()) else {
+        panic!("the invitation is untouched");
+    };
+    assert_eq!(attempts_left, 3);
 }
