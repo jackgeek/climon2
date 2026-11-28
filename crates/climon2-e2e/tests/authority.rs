@@ -154,8 +154,11 @@ fn clocked(hub: &Package) -> (Terminal, PathBuf) {
 
 /// Moves a waiting hub monitor's links' clock past its 60-second redial
 /// against a refusing relay, so it dials again now. Only a hub monitor that
-/// is not linked is moved on, so no link of its own looks silent.
+/// is not linked is moved on, so no link of its own looks silent. It is
+/// moved only once its link's end, already logged, has had time to set the
+/// wait: a clock moved before then sets a wait from the moved time.
 fn hurry(hook: &Path) {
+    thread::sleep(Duration::from_millis(500));
     let moved: u64 = fs::read_to_string(hook).unwrap().trim().parse().unwrap();
     fs::write(hook, (moved + 120_000).to_string()).unwrap();
 }
@@ -177,8 +180,10 @@ fn why(reason: &str) -> String {
 fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
     let mut relay = RelayHome::start();
     let (first, second) = (Package::new(), Package::new());
-    pair(&first, &mut relay);
+    // The relay stays reserved for the hub monitor paired last until its
+    // own monitor links, so that one is the first to link (PAIR-08).
     pair(&second, &mut relay);
+    pair(&first, &mut relay);
     let (mut one, one_clock) = clocked(&first);
     lists(&mut one, &[&[RELAYED]]);
     relay.wait_for(LINKED);
@@ -261,8 +266,10 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
 /// PAIR-08 at the Pair layer (U10-12): minting while a hub monitor is
 /// linked, and a pairing that fails, change nothing: the link stays. A
 /// successful pairing closes the link as "replaced by a newly paired hub
-/// monitor", the newly paired hub monitor links, and the displaced one,
-/// still remembered, is refused as busy.
+/// monitor". Until the newly paired hub monitor's own monitor links, the
+/// displaced one is refused as replaced, though the pairing command's first
+/// link has come and gone; once it is linked, the displaced one, still
+/// remembered, is refused as busy.
 #[test]
 fn pair_08_only_a_successful_pairing_replaces_the_link() {
     let mut relay = RelayHome::start();
@@ -282,6 +289,12 @@ fn pair_08_only_a_successful_pairing_replaces_the_link() {
 
     pair(&second, &mut relay);
     says(&first, "monitor", &why("replaced"), 1);
+    hurry(&one_clock);
+    // Its pairing command's own first link has come and gone, but the new
+    // hub monitor's monitor has not linked yet, so the relay is still
+    // reserved for it (owner decision on #506).
+    says(&first, "monitor", "relay link refused", 1);
+    says(&first, "monitor", &why("replaced"), 2);
     let mut two = hub_monitor(&second);
     lists(&mut two, &[&[RELAYED]]);
     relay.wait_for(&format!(" {} from ", hub_fingerprint(&second)));

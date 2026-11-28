@@ -5,8 +5,10 @@
 //! and the same one's new connection supersedes its old one. Cutting the
 //! link puts the relay on hold, refusing everyone until its user accepts
 //! links again. A new pairing lifts a hold, replaces the current link and
-//! admits only the newly paired hub monitor until it links or the
-//! handshake deadline passes.
+//! admits only the newly paired hub monitor, refusing the rest as
+//! replaced, until its own monitor has linked or the 30-second handshake
+//! deadline passes. The pairing command's own first link, which it closes
+//! as "hub monitor disconnected", does not end that reservation.
 //!
 //! Each connection is known by its number. A connection that must close
 //! is given the reason by [`Authority::order`], which it asks between two
@@ -133,21 +135,13 @@ impl Authority {
         let Consent::Accepting { linked, reserved } = &mut self.consent else {
             return Some(RelayClose::OnHold);
         };
-        if let Some((newly, until)) = *reserved
-            && newly != hub
-            && now < until
-        {
-            return Some(RelayClose::Replaced);
+        if let Some(reason) = refusal(linked.as_ref(), *reserved, &hub, now) {
+            return Some(reason);
         }
         if let Some(holder) = linked.take() {
-            if holder.key != hub {
-                *linked = Some(holder);
-                return Some(RelayClose::Busy);
-            }
             self.orders
                 .insert(holder.connection, RelayClose::Superseded);
         }
-        *reserved = None;
         self.lost = None;
         *linked = Some(Holder {
             connection,
@@ -213,10 +207,13 @@ impl Authority {
             }
             return;
         };
-        let name = name(holder);
+        let (name, key) = (name(holder), holder.key);
         let line = format!("link to {name} ended: {}", why(link));
         self.lost = (*link == Link::Ended(Ended::Lost)).then_some(name);
-        self.consent = Consent::OPEN;
+        if let Consent::Accepting { linked, reserved } = &mut self.consent {
+            *linked = None;
+            *reserved = reserved.filter(|(newly, _)| still_reserved(newly, &key, link));
+        }
         self.event(wall, &line);
     }
 
@@ -314,6 +311,32 @@ impl Authority {
         }
         self.events.push_back(format!("{} {line}", clock(wall)));
     }
+}
+
+/// Why the remembered hub monitor `hub` is refused at `now`, if it is:
+/// busy while another hub monitor holds the link, and replaced while the
+/// relay is reserved for a newly paired one.
+fn refusal(
+    linked: Option<&Holder>,
+    reserved: Option<(PublicKey, Time)>,
+    hub: &PublicKey,
+    now: Time,
+) -> Option<RelayClose> {
+    if linked.is_some_and(|holder| holder.key != *hub) {
+        return Some(RelayClose::Busy);
+    }
+    let (newly, until) = reserved?;
+    (newly != *hub && now < until).then_some(RelayClose::Replaced)
+}
+
+/// Whether the relay stays reserved for the newly paired hub monitor
+/// `newly` once a link of the hub monitor `key` ended as `link`: unless it
+/// was `newly`'s own and ended other than as "hub monitor disconnected",
+/// which is how `c2 monitor pair` closes its first link. So the pairing
+/// command's link does not end the reservation; the new hub monitor's own
+/// monitor linking, then ending its link, does (owner decision on #506).
+fn still_reserved(newly: &PublicKey, key: &PublicKey, link: &Link<RelayClose, HubClose>) -> bool {
+    newly != key || *link == Link::Ended(Ended::Closed(HubClose::Disconnected))
 }
 
 /// The name the holder's Hello gave, or its key's fingerprint before that.
@@ -552,6 +575,38 @@ mod tests {
             "30 seconds passed"
         );
         assert_eq!(lapsed.admit(2, hub(0x33), at(41)), Some(RelayClose::Busy));
+    }
+
+    /// PAIR-08 (U11, owner decision on #506): the pairing command's first
+    /// link, which it closes as "hub monitor disconnected", does not end
+    /// the reservation: the displaced hub monitor is still refused as
+    /// replaced until the newly paired one's own monitor links and that
+    /// link ends otherwise, or 30 seconds pass.
+    #[test]
+    fn pair_08_the_pairing_commands_first_link_keeps_the_relay_reserved() {
+        let mut authority = linked();
+        authority.paired(hub(0x33), at(10), NOON);
+        authority.ended(1, &ended(RelayClose::Replaced), NOON);
+        assert_eq!(
+            authority.admit(2, hub(0x33), at(11)),
+            None,
+            "the first link"
+        );
+        let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
+        authority.ended(2, &disconnected, NOON);
+        let refused = authority.admit(3, hub(0x11), at(12));
+        assert_eq!(refused, Some(RelayClose::Replaced), "still reserved");
+
+        assert_eq!(authority.admit(4, hub(0x33), at(13)), None, "its monitor");
+        authority.ended(4, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.admit(5, hub(0x11), at(14)), None, "it linked");
+
+        let mut other = linked();
+        other.paired(hub(0x33), at(10), NOON);
+        other.admit(2, hub(0x22), at(11));
+        other.ended(2, &Link::Ended(Ended::Lost), NOON);
+        let refused = other.admit(3, hub(0x11), at(12));
+        assert_eq!(refused, Some(RelayClose::Replaced), "another's end");
     }
 
     /// X8, AUTH-04: a stopping relay closes every connection as "relay

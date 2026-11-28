@@ -873,13 +873,13 @@ mod tests {
     /// links with no prompt and is shown by its name, fingerprint and
     /// source address; while it is linked another remembered one is
     /// refused as busy and the link stays; once it disconnects, the relay
-    /// shows why, and the other links.
+    /// shows why. It paired last, so the relay stays reserved for it, and
+    /// the other is refused as replaced (PAIR-08).
     #[test]
     fn auth_02_one_hub_monitor_is_linked_at_a_time() {
         let relay = running();
-        let (first, _) = relay.pair(relay.mint(), "laptop");
         let (second, _) = relay.pair(relay.mint(), "desktop");
-        relay.link(second.clone(), "desktop");
+        let (first, _) = relay.pair(relay.mint(), "laptop");
         let holding = relay.hold(first.clone(), "laptop");
         assert!(holding.linked());
         let shown = relay.shows(|state| matches!(state, State::Linked(..)));
@@ -908,7 +908,8 @@ mod tests {
         );
         assert_eq!(
             relay.link(second, "desktop"),
-            Link::Ended(Ended::Left(HubClose::Disconnected))
+            closed(RelayClose::Replaced),
+            "a disconnect keeps the relay reserved for the newly paired laptop"
         );
     }
 
