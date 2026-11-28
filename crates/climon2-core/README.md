@@ -261,9 +261,11 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     `{"public_key":<key>,"name":<string>,"paired_at":<seconds>,"last_linked_at":<seconds or null>}`.
   - `relays.json` (`RELAYS_FILE`), a hub monitor's record per relay:
     `{"version":1,"relays":[...]}`, each relay
-    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>}`.
+    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>}`.
     `public_key` and `private_key` are the hub monitor's keypair for that
-    pairing.
+    pairing. `forgotten_by_relay` is true once the relay answered "not
+    paired": the relay is shown as `Pair again` and never dialled until a new
+    pairing replaces the record (#507).
 
   A key is 64 lowercase hexadecimal digits (32 bytes). A time is whole
   seconds since the Unix epoch, and `last_linked_at` is `null` until the first
