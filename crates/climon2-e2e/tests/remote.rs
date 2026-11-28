@@ -2,7 +2,8 @@
 //! SEL-01. Packaged relays, each in its own climon2 home with real session
 //! daemons, advertise their sessions to a packaged hub monitor over
 //! loopback, and the hub monitor lists them in its selector beside its
-//! local sessions, with a machine column. Link peer stand-ins play relays
+//! local sessions, with a machine column, each with the status its session
+//! stream reports (#503). Link peer stand-ins play relays
 //! whose sessions share an ID with a local one. Expectations come from the
 //! advertisement (#195), selector (#199) and limits (#412) resolutions.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -118,8 +119,10 @@ fn leave(mut terminal: Terminal) {
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
 /// its local session, with a machine column between status and title:
-/// `local`, or the name it knows each relay by. A session started on a
-/// relay's machine after the link appears, and one ended there goes.
+/// `local`, or the name it knows each relay by, and each remote session's
+/// status as its own session stream reports it (#503). A session started
+/// on a relay's machine after the link appears, and one ended there stays
+/// with its outcome, as a local session that was connected does.
 /// Searching a relay's name lists only its sessions.
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
@@ -136,8 +139,8 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         &mut monitor,
         &[
             &["local", "/bin/sleep 120"],
-            &["Unavailable", "zebra", RELAYED],
-            &["Unavailable", "yak", RELAYED],
+            &["Idle", "zebra", RELAYED],
+            &["Idle", "yak", RELAYED],
         ],
     );
     assert!(!monitor.screen().contains("relay --listen"), "own session");
@@ -159,13 +162,17 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
             &["local", "/bin/sleep 120"],
             &["zebra", RELAYED],
             &["yak", RELAYED],
+            &["Failed", "yak", "/bin/sleep 121"],
         ],
     );
 
     monitor.send("zebra").unwrap();
     lists(&mut monitor, &[&["zebra", RELAYED]]);
     monitor.send("\x7f\x7f\x7f\x7f\x7fyak").unwrap();
-    lists(&mut monitor, &[&["yak", RELAYED]]);
+    lists(
+        &mut monitor,
+        &[&["yak", RELAYED], &["Failed", "yak", "/bin/sleep 121"]],
+    );
 
     leave(monitor);
     kill_session(&hub, &local);
@@ -186,10 +193,11 @@ fn daemon(package: &Package, id: &str) -> Pid {
 }
 
 /// ADV-04 at the Pair layer: a session whose daemon stops answering is not
-/// withdrawn, and goes once discovery proves it stale; the row was never
-/// connected, so it is dropped. After the relay restarts, the hub monitor
-/// redials, discards what the relay held and takes its fresh snapshot, so
-/// a session ended while the link was down is gone.
+/// withdrawn; once it ends its row, which was connected through its
+/// session stream (#503), stays with its outcome. After the relay
+/// restarts, the hub monitor redials and takes its fresh snapshot: a
+/// session ended while the link was down is not advertised again, and its
+/// connected row stays Disconnected with its history.
 #[test]
 fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot() {
     let hub = Package::new();
@@ -212,13 +220,21 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
     lists(&mut monitor, &all);
     kill(paused, Signal::SIGCONT).unwrap();
     kill_session(&relay.package, &stopped);
+    let failed: &[&str] = &["Failed", "yak", "/bin/sleep 121"];
     lists(
         &mut monitor,
-        &[&["yak", RELAYED], &["yak", "/bin/sleep 122"]],
+        &[&["yak", RELAYED], failed, &["yak", "/bin/sleep 122"]],
     );
 
     relay.restart(|package| kill_session(package, &ended));
-    lists(&mut monitor, &[&["yak", RELAYED]]);
+    lists(
+        &mut monitor,
+        &[
+            &["Idle", "yak", RELAYED],
+            failed,
+            &["Disconnected", "yak", "/bin/sleep 122"],
+        ],
+    );
 
     leave(monitor);
     relay.stop();

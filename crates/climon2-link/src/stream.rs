@@ -244,6 +244,15 @@ tagged! {
     }
 }
 
+impl RelayStream {
+    /// The record's length, tag included: what an Event uses of its
+    /// stream's credit, and so what a hub monitor grants back once it has
+    /// drained it (#503).
+    pub fn length(&self) -> usize {
+        layout::record(self).len()
+    }
+}
+
 /// One record a hub monitor sends: every one is on a session stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubRecord {

@@ -225,6 +225,16 @@ impl Cleanup {
         }
     }
 
+    /// What a run report's `workers_cleanup` code says; an unknown code
+    /// confirms nothing.
+    pub fn of(code: u32) -> Self {
+        match code {
+            native::CLEANUP_COMPLETE => Self::Complete,
+            native::CLEANUP_INCOMPLETE => Self::Incomplete,
+            _ => Self::Unknown,
+        }
+    }
+
     /// The run report's `workers_cleanup` code for it.
     pub fn code(self) -> u32 {
         match self {
@@ -276,12 +286,9 @@ impl<E> Instance for Local<E> {
         match drained.kind {
             native::DELIVERY => Drain::Events(self.delivery(id, &drained)),
             native::TERMINAL => {
-                // SAFETY: terminal evidence lives until destroy.
-                let terminal = unsafe { *drained.terminal };
-                let retry = Retry::of(terminal.retry);
-                // SAFETY: its error's bytes live as long.
-                let message = unsafe { text(terminal.error.message) };
-                Drain::Stop(Stop::Terminal(message, retry, evidence(&terminal)))
+                // SAFETY: terminal evidence, and its error's bytes, live
+                // until destroy.
+                Drain::Stop(unsafe { terminal(&*drained.terminal) })
             }
             _ => Drain::Stop(Stop::Empty),
         }
@@ -431,6 +438,19 @@ pub(crate) fn checked(call: Call) -> Result<(), String> {
         return Ok(());
     }
     Err(error(&call.error))
+}
+
+/// What `terminal` evidence stops a drain with: its error message, its
+/// retry and what it proves. A hub monitor reads a relayed run report the
+/// same way (#503).
+///
+/// # Safety
+/// The evidence's error texts are null or count readable bytes.
+pub unsafe fn terminal(terminal: &native::Terminal) -> Stop {
+    let retry = Retry::of(terminal.retry);
+    // SAFETY: as the caller promises.
+    let message = unsafe { text(terminal.error.message) };
+    Stop::Terminal(message, retry, evidence(terminal))
 }
 
 /// What terminal evidence proves: its client outcome (failed with its
@@ -712,7 +732,9 @@ mod tests {
         for (cleanup, result, code) in results {
             assert_eq!(cleanup.result(), result.map_err(str::to_owned));
             assert_eq!(cleanup.code(), code);
+            assert_eq!(Cleanup::of(code), cleanup);
         }
+        assert_eq!(Cleanup::of(0), Cleanup::Unknown);
     }
 
     /// REC-01 (pure supplement): create's refusal of invalid arguments or
