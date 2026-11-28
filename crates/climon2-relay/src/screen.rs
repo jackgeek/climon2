@@ -2,8 +2,9 @@
 //! the link invitation under that, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
 //! bound, how to pair and how to stop.
-use crate::{desk::Shown, keys};
+use crate::{desk::Shown, keys, links::Incompatible};
 use climon2_core::protocol::TerminalSize;
+use climon2_link::Revisions;
 use ratatui::{
     Terminal, TerminalOptions, Viewport,
     backend::CrosstermBackend,
@@ -16,6 +17,7 @@ use ratatui::{
 use std::{fs::File, io, net::SocketAddr};
 
 const LISTENING: &str = " Listening";
+const INCOMPATIBLE: &str = " Incompatible";
 
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +26,30 @@ pub(crate) struct View {
     pub(crate) address: SocketAddr,
     /// The link invitation.
     pub(crate) invitation: Shown,
+    /// The latest hub monitor that could not link, sharing no link
+    /// revision with this relay, until a link or a pairing succeeds.
+    pub(crate) incompatible: Option<Incompatible>,
+}
+
+/// The rows under the address that say why a hub monitor could not link
+/// (RT9): where it dialled from, which only it claims, both ends' link
+/// revisions and the machine to upgrade.
+fn incompatible(ours: &Revisions, refused: &Incompatible) -> [String; 3] {
+    [
+        format!(" Could not link: {}, unauthenticated", refused.from),
+        format!(
+            " Link revisions: relay {ours}; hub monitor {}",
+            refused.theirs
+        ),
+        format!(" Upgrade climon2 on {}", refused.upgrade(ours)),
+    ]
+}
+
+/// The status bar's text and colour: Incompatible while a hub monitor
+/// could not link, otherwise Listening.
+fn status(view: &View) -> (&'static str, Color) {
+    [(LISTENING, Color::Green), (INCOMPATIBLE, Color::Yellow)]
+        [usize::from(view.incompatible.is_some())]
 }
 
 /// The rows that show the invitation. A live one gives its PIN and the
@@ -48,16 +74,23 @@ fn invitation(view: &View) -> Vec<String> {
 /// the invitation from the top, and the key bar on the last row, which the
 /// rows above never cover. A terminal of one row shows the status bar.
 pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
-    let bar = Style::new().fg(Color::Black).bg(Color::Green);
+    let (state, colour) = status(view);
+    let bar = Style::new().fg(Color::Black).bg(colour);
     let keyed = area.height > 1;
     let above = area.height - u16::from(keyed);
     let row = |offset: u16| Rect::new(area.x, area.y + offset, area.width, 1);
     buffer.set_style(row(0).intersection(area), bar);
     let mut lines = vec![
-        Line::styled(LISTENING, bar),
+        Line::styled(state, bar),
         Line::raw(format!(" {}", view.address)),
-        Line::raw(""),
     ];
+    let ours = Revisions::published();
+    let refused = view
+        .incompatible
+        .iter()
+        .flat_map(|refused| incompatible(&ours, refused));
+    lines.extend(refused.map(Line::raw));
+    lines.push(Line::raw(""));
     lines.extend(invitation(view).into_iter().map(Line::raw));
     for (offset, line) in (0..above).zip(lines) {
         line.render(row(offset), buffer);
@@ -123,7 +156,70 @@ mod tests {
         View {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             invitation: Shown::Nothing,
+            incompatible: None,
         }
+    }
+
+    fn refused(theirs: &[u16]) -> Option<Incompatible> {
+        Some(Incompatible {
+            from: SocketAddr::from((Ipv4Addr::new(192, 168, 1, 9), 50_123)),
+            theirs: Revisions::new(theirs).unwrap(),
+        })
+    }
+
+    /// REV-02 and RT9: a hub monitor that shares no link revision turns the
+    /// status bar to Incompatible. The rows under it name where the dial
+    /// came from, marked unauthenticated, both ends' link revisions and
+    /// the machine to upgrade; a live invitation still shows below them.
+    #[test]
+    fn an_incompatible_hub_monitor_is_named_with_both_lists_and_the_machine_to_upgrade() {
+        let view = View {
+            incompatible: refused(&[2, 3]),
+            invitation: Shown::Live {
+                pin: "1234-5678".into(),
+            },
+            ..loopback()
+        };
+        assert_eq!(
+            rows(&view, 60, 10)
+                .iter()
+                .map(|row| row.trim_end())
+                .collect::<Vec<_>>(),
+            [
+                " Incompatible",
+                " 127.0.0.1:7222",
+                " Could not link: 192.168.1.9:50123, unauthenticated",
+                " Link revisions: relay 1; hub monitor 2, 3",
+                " Upgrade climon2 on this machine",
+                "",
+                " PIN 1234-5678",
+                " Pair with: c2 monitor pair 127.0.0.1:7222",
+                "",
+                " p Pair  s Stop",
+            ]
+        );
+    }
+
+    /// The machine to upgrade is the hub monitor's when its newest
+    /// revision is the older.
+    #[test]
+    fn a_hub_monitor_behind_the_relay_is_the_machine_to_upgrade() {
+        let lines = incompatible(&Revisions::new(&[2]).unwrap(), &refused(&[1]).unwrap());
+        assert_eq!(lines[1], " Link revisions: relay 2; hub monitor 1");
+        assert_eq!(lines[2], " Upgrade climon2 on the hub monitor's machine");
+    }
+
+    #[test]
+    fn the_incompatible_status_bar_is_yellow() {
+        let view = View {
+            incompatible: refused(&[2]),
+            ..loopback()
+        };
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(0, 0)].bg, Color::Yellow);
+        assert_eq!(buffer[(11, 0)].fg, Color::Black);
     }
 
     fn showing(invitation: Shown) -> View {
@@ -200,7 +296,7 @@ mod tests {
     fn an_ipv6_address_is_shown_in_brackets_with_its_port() {
         let view = View {
             address: SocketAddr::from((Ipv6Addr::LOCALHOST, 41000)),
-            invitation: Shown::Nothing,
+            ..loopback()
         };
         assert_eq!(rows(&view, 16, 3)[1], " [::1]:41000    ");
     }
