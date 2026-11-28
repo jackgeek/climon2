@@ -1,13 +1,20 @@
 //! The key storage seam's contract suite (ONE-03): every platform's key
 //! storage passes these by itself, with no link code and no second machine.
 //! Key files are owner-only, writes are atomic and a damaged file is an
-//! error.
-#![cfg(unix)]
+//! error. "Owner-only" is a file mode on Unix and the private descriptor on
+//! Windows; `support/key_files.rs` sets each up, and every expectation here
+//! is the same on every platform.
+
+#[path = "support/key_files.rs"]
+mod key_files;
 
 use climon2_platform::key_storage::KeyStore;
+use key_files::{
+    LOOSE, access, assert_owner_only_file, assert_owner_only_folder, expose_folder, exposures,
+    file_link, make_unreadable, owner_only_file, owner_only_folder,
+};
 use std::{
     fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -19,8 +26,7 @@ const IDENTITY: &str = "relay-identity.json";
 /// files as permissively as a umask allows: every suite in this file must
 /// hold whatever the umask.
 fn links() -> (tempfile::TempDir, KeyStore) {
-    // SAFETY: umask only swaps the process's file mode mask.
-    unsafe { libc::umask(0) };
+    key_files::permissive();
     let home = tempfile::tempdir().expect("a climon2 home");
     let store = KeyStore::open(&home.path().join("links")).expect("the links folder opens");
     (home, store)
@@ -28,14 +34,6 @@ fn links() -> (tempfile::TempDir, KeyStore) {
 
 fn folder(home: &tempfile::TempDir) -> std::path::PathBuf {
     home.path().join("links")
-}
-
-fn mode(path: &Path) -> u32 {
-    fs::symlink_metadata(path)
-        .expect("the path exists")
-        .permissions()
-        .mode()
-        & 0o7777
 }
 
 fn names(folder: &Path) -> Vec<String> {
@@ -64,20 +62,21 @@ fn opening_creates_an_owner_only_folder() {
     let (home, _store) = links();
 
     assert!(folder(&home).is_dir());
-    assert_eq!(mode(&folder(&home)), 0o700);
+    assert_owner_only_folder(&folder(&home));
 }
 
 #[test]
 fn opening_refuses_a_folder_others_can_reach_and_leaves_it_alone() {
     let home = tempfile::tempdir().expect("a climon2 home");
     let links = home.path().join("links");
-    fs::create_dir(&links).expect("a folder made by hand");
-    fs::set_permissions(&links, fs::Permissions::from_mode(0o750)).expect("group access");
+    owner_only_folder(&links);
+    expose_folder(&links);
+    let before = access(&links);
 
     let error = KeyStore::open(&links).expect_err("the folder is refused");
 
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-    assert_eq!(mode(&links), 0o750);
+    assert_eq!(access(&links), before);
 }
 
 #[test]
@@ -92,7 +91,7 @@ fn stored_contents_load_back_from_an_owner_only_file() {
         store.load(IDENTITY).expect("the key loads"),
         Some(b"secret key".to_vec())
     );
-    assert_eq!(mode(&folder(&home).join(IDENTITY)), 0o600);
+    assert_owner_only_file(&folder(&home).join(IDENTITY));
     assert_eq!(names(&folder(&home)), [IDENTITY]);
 }
 
@@ -141,14 +140,15 @@ fn storing_again_replaces_the_contents_and_leaves_nothing_else_behind() {
 fn storing_replaces_a_file_others_could_read_with_an_owner_only_one() {
     let (home, store) = links();
     let path = folder(&home).join(IDENTITY);
-    fs::write(&path, b"exposed").expect("a file made by hand");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("world readable");
+    owner_only_file(&path, b"exposed");
+    let (_, expose) = exposures()[0];
+    expose(&path);
 
     store
         .store(IDENTITY, b"secret key")
         .expect("the key stores");
 
-    assert_eq!(mode(&path), 0o600);
+    assert_owner_only_file(&path);
     assert_eq!(
         store.load(IDENTITY).expect("the key loads"),
         Some(b"secret key".to_vec())
@@ -160,7 +160,7 @@ fn storing_replaces_a_link_and_never_writes_through_it() {
     let (home, store) = links();
     let elsewhere = home.path().join("elsewhere");
     fs::write(&elsewhere, b"untouched").expect("a file outside the folder");
-    symlink(&elsewhere, folder(&home).join(IDENTITY)).expect("a link at the key's name");
+    file_link(&elsewhere, &folder(&home).join(IDENTITY));
 
     store
         .store(IDENTITY, b"secret key")
@@ -254,8 +254,7 @@ fn empty_contents_are_refused_and_the_stored_value_stays() {
 fn an_empty_file_is_damaged() {
     let (home, store) = links();
     let path = folder(&home).join(IDENTITY);
-    fs::write(&path, b"").expect("a truncated file");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("owner only");
+    owner_only_file(&path, b"");
 
     let message = damage(store.load(IDENTITY));
 
@@ -265,18 +264,16 @@ fn an_empty_file_is_damaged() {
 
 #[test]
 fn a_file_others_can_reach_is_damaged() {
-    for loose in [0o640, 0o604, 0o620, 0o602, 0o610, 0o601] {
+    for (how, expose) in exposures() {
         let (home, store) = links();
         let path = folder(&home).join(IDENTITY);
-        fs::write(&path, b"secret key").expect("a file made by hand");
-        fs::set_permissions(&path, fs::Permissions::from_mode(loose)).expect("loose permissions");
+        owner_only_file(&path, b"secret key");
+        expose(&path);
 
         let message = damage(store.load(IDENTITY));
 
-        assert!(
-            message.contains("group or other permissions"),
-            "{loose:o}: {message}"
-        );
+        assert!(message.contains(LOOSE), "{how}: {message}");
+        assert!(message.contains(IDENTITY), "{how}: {message}");
     }
 }
 
@@ -284,9 +281,8 @@ fn a_file_others_can_reach_is_damaged() {
 fn a_link_where_a_key_file_belongs_is_damaged() {
     let (home, store) = links();
     let elsewhere = home.path().join("elsewhere");
-    fs::write(&elsewhere, b"secret key").expect("a file outside the folder");
-    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o600)).expect("owner only");
-    symlink(&elsewhere, folder(&home).join(IDENTITY)).expect("a link at the key's name");
+    owner_only_file(&elsewhere, b"secret key");
+    file_link(&elsewhere, &folder(&home).join(IDENTITY));
 
     damage(store.load(IDENTITY));
 }
@@ -294,7 +290,7 @@ fn a_link_where_a_key_file_belongs_is_damaged() {
 #[test]
 fn a_dangling_link_where_a_key_file_belongs_is_damaged_not_absent() {
     let (home, store) = links();
-    symlink(home.path().join("nowhere"), folder(&home).join(IDENTITY)).expect("a dangling link");
+    file_link(&home.path().join("nowhere"), &folder(&home).join(IDENTITY));
 
     damage(store.load(IDENTITY));
 }
@@ -302,12 +298,7 @@ fn a_dangling_link_where_a_key_file_belongs_is_damaged_not_absent() {
 #[test]
 fn a_folder_where_a_key_file_belongs_is_damaged() {
     let (home, store) = links();
-    fs::create_dir(folder(&home).join(IDENTITY)).expect("a folder at the key's name");
-    fs::set_permissions(
-        folder(&home).join(IDENTITY),
-        fs::Permissions::from_mode(0o700),
-    )
-    .expect("owner only");
+    owner_only_folder(&folder(&home).join(IDENTITY));
 
     let message = damage(store.load(IDENTITY));
 
@@ -316,15 +307,13 @@ fn a_folder_where_a_key_file_belongs_is_damaged() {
 
 #[test]
 fn a_file_that_cannot_be_read_is_damaged() {
-    // SAFETY: geteuid only reads the process's identity.
-    if unsafe { libc::geteuid() } == 0 {
-        // Root reads any file, so the permission cannot make this one unreadable.
-        return;
-    }
     let (home, store) = links();
     let path = folder(&home).join(IDENTITY);
-    fs::write(&path, b"secret key").expect("a file made by hand");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("no access");
+    owner_only_file(&path, b"secret key");
+    if !make_unreadable(&path) {
+        // Root reads any file, so no permission makes this one unreadable.
+        return;
+    }
 
     damage(store.load(IDENTITY));
 }

@@ -3,37 +3,31 @@
 //! are proven in `climon2-core`; this proves what only a real `links/`
 //! folder shows: the files are plain owner-only files, a file the seam
 //! distrusts is damage to the store, and a killed writer's leftover is
-//! never read as a record.
-#![cfg(unix)]
+//! never read as a record. `support/key_files.rs` says what owner-only means
+//! on each platform; every expectation here is the same on all of them.
+
+#[path = "support/key_files.rs"]
+mod key_files;
 
 use climon2_core::pairing::{
     self, HUB_MONITORS_FILE, HubMonitor, Keypair, Pairings, PrivateKey, PublicKey,
     RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings,
 };
 use climon2_platform::key_storage::KeyStore;
+use key_files::{assert_owner_only_file, assert_owner_only_folder, exposures, file_link};
 use std::{
     fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
 };
 
 /// A links folder inside a fresh climon2 home, with the process creating
 /// files as permissively as a umask allows.
 fn links() -> (tempfile::TempDir, PathBuf, KeyStore) {
-    // SAFETY: umask only swaps the process's file mode mask.
-    unsafe { libc::umask(0) };
+    key_files::permissive();
     let home = tempfile::tempdir().expect("a climon2 home");
     let folder = home.path().join("links");
     let store = KeyStore::open(&folder).expect("the links folder opens");
     (home, folder, store)
-}
-
-fn mode(path: &Path) -> u32 {
-    fs::symlink_metadata(path)
-        .expect("the path exists")
-        .permissions()
-        .mode()
-        & 0o7777
 }
 
 fn names(folder: &Path) -> Vec<String> {
@@ -126,10 +120,10 @@ fn sto01_links_holds_the_three_files_as_plain_owner_only_files() {
         names(&folder),
         ["hub-monitors.json", "relay-identity.json", "relays.json"]
     );
-    assert_eq!(mode(&folder), 0o700);
+    assert_owner_only_folder(&folder);
     for name in FILES {
         let path = folder.join(name);
-        assert_eq!(mode(&path), 0o600, "{name}");
+        assert_owner_only_file(&path);
         assert!(fs::symlink_metadata(&path).unwrap().is_file(), "{name}");
     }
     let one = "01".repeat(32);
@@ -240,13 +234,11 @@ fn sto02_each_damaged_store_file_is_an_error() {
             fs::write(path, "{\"version\":1").unwrap()
         }),
         ("truncated to nothing", |path| fs::write(path, "").unwrap()),
-        ("readable by others", |path| {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
-        }),
+        ("readable by others", |path| (exposures()[0].1)(path)),
         ("a link", |path| {
             let target = path.with_extension("real");
             fs::rename(path, &target).unwrap();
-            symlink(&target, path).unwrap();
+            file_link(&target, path);
         }),
         ("a folder", |path| {
             fs::remove_file(path).unwrap();
@@ -292,7 +284,7 @@ fn sto02_a_removed_identity_is_made_again_only_at_a_relays_start() {
     })
     .unwrap();
     assert_eq!(made.public_key, PublicKey::new([7; 32]));
-    assert_eq!(mode(&folder.join(RELAY_IDENTITY_FILE)), 0o600);
+    assert_owner_only_file(&folder.join(RELAY_IDENTITY_FILE));
     let kept = pairing::relay_identity_at_start(&store, no_new_identity).unwrap();
     assert_eq!(kept.public_key, PublicKey::new([7; 32]));
     assert_eq!(kept.private_key.expose(), &[8; 32]);
