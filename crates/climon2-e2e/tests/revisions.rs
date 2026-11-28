@@ -1,6 +1,7 @@
-//! #508 (spec #488): the Monitor and Pair layers of REV-02 and REV-05. Link
-//! peer stand-ins play relays that share no link revision with the packaged
-//! hub monitor, and relays that report other release versions. Expectations
+//! #508 (spec #488): the Monitor and Pair layers of REV-02, REV-05 and
+//! REV-06. Link peer stand-ins play relays that share no link revision with
+//! the packaged hub monitor, and relays that report other release versions;
+//! a packaged relay serves sessions of two installed releases. Expectations
 //! come from the version compatibility (#196), selector (#199) and redial
 //! (#477) resolutions.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -8,11 +9,17 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_link::{Advertisement, Session};
-use std::{fs, thread, time::Duration};
+use std::{
+    fs, thread,
+    time::{Duration, Instant},
+};
 use support::{
-    Package,
-    pair::{hub_monitor, leave, links_file, lists, pair_piped, rename},
+    Package, TIMEOUT,
+    library::install_second_release,
+    pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename},
+    scripted,
     stand_in::{Defect, StandInRelay},
 };
 
@@ -148,5 +155,77 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
         let linked = format!("relay linked relay=\"{name}\" release=\"{release}\"");
         assert_eq!(log.matches(&linked).count(), 1, "{log}");
     }
+    hub.assert_clean();
+}
+
+/// The headless session every relay home starts with.
+const RELAYED: &str = "/bin/bash -c until";
+
+/// A headless session of the second-release fixture on `package`'s
+/// machine, made by that release's CLI and served by its daemon, whose
+/// title names the daemon's release for two minutes; its ID.
+fn second_release_session(package: &Package) -> String {
+    let script = r#": second; until [ "$SECONDS" -ge 120 ]; do
+printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"; sleep 0.5; done"#;
+    let cli = format!("{SECOND}/climon2-cli");
+    let output = scripted(
+        package,
+        &cli,
+        &["exec", "--headless", "/bin/bash", "-c", script],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Waits until `package`'s monitor log holds `text`.
+fn monitor_logged(package: &Package, text: &str) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !monitor_log(package).contains(text) {
+        assert!(Instant::now() < deadline, "{}", monitor_log(package));
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// REV-06 at the Pair layer (V11-13): the relay's machine runs a session of
+/// the release under test and one of the second-release fixture, 0.0.97,
+/// which the hub monitor's machine does not have. The hub monitor drives
+/// both through the relay, which runs each through its own release's
+/// client library: the fixture's session shows the title its own daemon
+/// gives it. Once that session's version folder is gone, the session is
+/// still advertised and opening it is a failed start naming the cause.
+#[test]
+fn rev_06_the_relay_serves_each_session_through_its_own_release() {
+    let hub = Package::new();
+    let mut relay = RelayHome::start_private();
+    let executables = relay.package.executable_home();
+    let current = fs::read(executables.join("current")).unwrap();
+    install_second_release(&relay.package);
+    fs::write(executables.join("current"), &current).unwrap();
+    let second = second_release_session(&relay.package);
+    assert!(!hub.executable_home().join(SECOND).exists());
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+
+    let mut monitor = hub_monitor(&hub);
+    let second_row = format!("daemon:{SECOND}");
+    lists(&mut monitor, &[&["yak", RELAYED], &["yak", &second_row]]);
+    leave(monitor);
+
+    let folder = executables.join(SECOND);
+    let hidden = executables.join(format!("{SECOND}.hidden"));
+    relay.restart(|_| fs::rename(&folder, &hidden).unwrap());
+    let mut monitor = hub_monitor(&hub);
+    lists(
+        &mut monitor,
+        &[&["yak", RELAYED], &["Unavailable", "yak", "-c : second"]],
+    );
+    monitor_logged(&hub, "the session's release is not installed on the relay");
+    leave(monitor);
+
+    fs::rename(&hidden, &folder).unwrap();
+    let cli = format!("{SECOND}/climon2-cli");
+    let killed = scripted(&relay.package, &cli, &["kill", &second]);
+    assert_eq!(killed.status.code(), Some(0), "{killed:?}");
+    relay.stop();
     hub.assert_clean();
 }
