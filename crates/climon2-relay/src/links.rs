@@ -6,7 +6,8 @@
 //! advertises its home's sessions over it (#502), and each session stream
 //! its hub monitor opens runs a client instance (#503). When a link ends,
 //! every stream's client is stopped, cleaned up and joined before its
-//! connection's thread ends.
+//! connection's thread ends: each attempts a deliberate Leave, so no
+//! session ends because a link ended (#198).
 //!
 //! The remembered hub monitors have one writer at a time: [`Remembered`]
 //! holds them behind one lock, with the store they are written to. So does
@@ -211,7 +212,6 @@ impl Links {
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
         let authority = Consent(Arc::new(Mutex::new(Authority::new())));
-        let log = tracing::dispatcher::get_default(tracing::Dispatch::clone);
         let relay = Arc::new(Relay {
             identity,
             hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
@@ -225,7 +225,7 @@ impl Links {
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let acceptor = thread::spawn(move || logged(log, || accept(&listener, &stop, &relay)));
+        let acceptor = thread::spawn(move || accept(&listener, &stop, &relay));
         Self {
             invitations,
             remembered,
@@ -303,10 +303,7 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
     match accepted {
         Ok(stream) => {
             let relay = Arc::clone(relay);
-            let log = tracing::dispatcher::get_default(tracing::Dispatch::clone);
-            Some(thread::spawn(move || {
-                logged(log, || connection(stream, &relay))
-            }))
+            Some(thread::spawn(move || connection(stream, &relay)))
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
@@ -316,12 +313,6 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
             None
         }
     }
-}
-
-/// Runs `work` on a thread of the relay's own, writing to `log`, the
-/// relay's log where the thread was started.
-fn logged(log: tracing::Dispatch, work: impl FnOnce()) {
-    tracing::dispatcher::with_default(&log, work);
 }
 
 /// How long to rest after a failed accept: not at all when nothing arrived
@@ -1151,6 +1142,43 @@ mod tests {
         let link = relay.link(key(), "stranger");
         assert_eq!(link, Link::Ended(Ended::Closed(RelayClose::NotPaired)));
         assert_eq!(relay.remembered()[0].last_linked_at, None);
+    }
+
+    /// LOSS-09 (U7, U19-20): while a hub monitor's link is established, a
+    /// new link from the same hub monitor takes its place: the old one is
+    /// closed as "superseded by your own new connection". The screen named
+    /// the linked hub monitor, and nobody is forgotten.
+    #[test]
+    fn loss_09_a_new_link_from_the_same_hub_monitor_supersedes_its_old_one() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let (linked, established) = mpsc::channel();
+        let mut wire = relay.dial();
+        let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+        let mut hub = HubEnd::dialling(
+            Revisions::published(),
+            own.clone(),
+            relay.identity.public(),
+            hello,
+        );
+        let old = thread::spawn(move || {
+            let between = |hub: &mut HubEnd| {
+                if matches!(hub.link(), Link::Established(_)) {
+                    let _ = linked.send(());
+                }
+                Ok(Next::Wait)
+            };
+            drive(&mut hub, &mut wire, &mut System, between).unwrap();
+            hub.link().clone()
+        });
+        established.recv_timeout(WAIT).unwrap();
+        relay.shows(|state| matches!(state, State::Linked(linked, _) if linked.name == "laptop"));
+
+        let new = relay.link(own, "laptop");
+        assert_eq!(new, Link::Ended(Ended::Left(HubClose::Disconnected)));
+        let old = old.join().unwrap();
+        assert_eq!(old, Link::Ended(Ended::Closed(RelayClose::Superseded)));
+        assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
     }
 
     /// X8: a stopped relay listens no more.

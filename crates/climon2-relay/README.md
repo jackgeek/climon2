@@ -12,9 +12,11 @@ So far it binds its listener, shows a minimal screen and stops cleanly
 (#499). Its pair key mints a link invitation, a hub monitor pairs with it,
 and it accepts links from the hub monitors it remembers (#501). While a link
 is established it advertises the live sessions of its home (#502), and it
-runs a client for each session stream its hub monitor opens (#503). The
-dashboard's panes, `relay.limits` and the upgrade restart come with later
-tickets.
+runs a client for each session stream its hub monitor opens (#503). It
+links one hub monitor at a time, and its user can cut the link and hold;
+every deliberate close carries its reason (#506). The dashboard's panes,
+`relay.limits`, forgetting on the relay and the upgrade restart come with
+later tickets.
 
 ## What it does
 
@@ -33,17 +35,39 @@ tickets.
   once. Each failure is a
   start failure: status 125, with the reason and the log's name on stderr. A
   second relay in the same home is refused and names the running one.
-- **Screen.** A green status bar reading `Listening`, the bound address on
-  the row under it, the link invitation under that, and a key bar on the
-  last row: `p Pair  s Stop`.
+- **Screen.** A coloured status bar naming the state, a detail row under
+  it, the link invitation, the sessions a linked hub monitor has open, the
+  newest timestamped event lines, and a key bar on the last row. Listening
+  (green) shows the bound address. `Linked with <name>` (cyan) shows the
+  hub monitor's key fingerprint, its source address marked unauthenticated
+  and since when it is linked, then each session it has open by session ID,
+  marking those its client controls; it never shows session content.
+  `Link lost, waiting for <name>` (red) shows the address it listens on.
+  `On hold` (yellow) says every hub monitor is refused and every pairing
+  kept. Every event line is written to the relay's log too. The key bar is
+  `p Pair  s Stop`, with `c Cut the link` while linked and `a Accept links`
+  in its place on hold.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts) and shows
   its PIN and the address to pair with; minting again revokes the last one.
   Once a hub monitor pairs, the screen shows its name and key fingerprint
   instead, and the relay remembers it in `links/hub-monitors.json` before it
   sends its confirmation. An expired or used-up invitation says so.
 - **Links.** Every connection gets a thread running the link code's relay
-  end. A remembered hub monitor links, and the relay records when, under
-  the name its Hello suggests; any other key gets Close "not paired".
+  end. A remembered hub monitor links with no prompt, and the relay records
+  when, under the name its Hello suggests; any other key gets Close "not
+  paired". Who may link is decided in one place (`authority.rs`), when a
+  remembered hub monitor's Hello arrives: while another is linked it is
+  refused as busy; on hold, as on hold; for 30 seconds after a new pairing,
+  or until the newly paired one links, every other is refused as replaced.
+  A new link from the hub monitor already linked supersedes its old one,
+  which closes as "superseded by your own new connection", so a half-dead
+  link never locks it out. `c` cuts the link, closing it as cut, and holds
+  the relay; `a` accepts links again. A new pairing lifts a hold and closes
+  the current link as replaced. The hold is recorded in
+  `links/hub-monitors.json`, and a relay its user starts lifts it. A lost
+  link sets no hold, lifts none and forgets nobody; the relay keeps
+  listening and never dials. A stopping relay closes its link as "relay
+  stopping".
 - **Advertisement.** Once a link is established, discovery passes run over
   the relay's climon2 home on a thread of their own, one a second after the
   last, with `monitor.limits`' default discovery bounds until `relay.limits`
@@ -67,8 +91,11 @@ tickets.
   client is not drained while one waits. Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its
-  run report. Nothing is retried. When a link ends, its connection's thread
-  waits until every stream's client is cleaned up and joined.
+  run report. Nothing is retried. However a link ends, every stream's
+  client is shut down at once, which sends the daemon a deliberate Leave
+  and waits at most `deadlines.leave_ms` for it, so no session ends because
+  a link ended; its connection's thread waits until every stream's client
+  is cleaned up and joined.
 - **Stop.** `s` stops it with status 0, SIGTERM with 143, and a closing
   terminal (SIGHUP, or its input closing) with 129. Each stop restores the
   terminal and names no log. The listener and the lock go with the process.
@@ -83,6 +110,7 @@ for macOS and Linux only.
 | `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
+| `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced and superseded, the closes it orders, and what the screen shows of the links. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
 | `discover` | Discovery passes for one link, on a thread of their own, reporting each outcome and each pass's end. |
@@ -106,14 +134,18 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
 - `tests/relay.rs` runs the executable in a real terminal with no CLI in
   front of it: what it binds and shows, each start failure and each stop.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `desk.rs`,
-  `unix.rs`, `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs` and
-  `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
+  `unix.rs`, `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`,
+  `authority.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
-  what it advertises, and opens and closes a session stream. `streams.rs`
-  runs streams over a fake client library (`streams/tests.rs`); `records.rs`
+  what it advertises, opens and closes a session stream, supersedes one
+  hub monitor's old link with its new one, refuses a second as busy, cuts,
+  holds and accepts links, and replaces the link on a new pairing. `streams.rs`
+  runs streams over a fake client library; `records.rs`
   checks every record kind and request against the protocol's layouts.
 - The Pair layer's advertisement scenarios are in
-  `climon2-e2e/tests/remote.rs`, and its session-stream scenarios in
-  `climon2-e2e/tests/streams.rs`.
+  `climon2-e2e/tests/remote.rs`, its session-stream scenarios in
+  `climon2-e2e/tests/streams.rs`, its link loss scenarios in
+  `climon2-e2e/tests/loss.rs`, and its authority scenarios in
+  `climon2-e2e/tests/authority.rs`.
 - `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.

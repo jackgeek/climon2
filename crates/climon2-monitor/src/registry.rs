@@ -687,6 +687,15 @@ impl Registry {
         held
     }
 
+    /// `relay`'s link is down: each of its rows recovers as `recovery`
+    /// says, while the hub monitor redials or for good (#198, item 8).
+    pub(crate) fn down(&mut self, relay: PublicKey, recovery: &Recovery) {
+        let rows = self.rows.iter_mut();
+        for (_, row) in rows.filter(|(id, _)| id.machine == Machine::Relay(relay)) {
+            row.recover(recovery.clone());
+        }
+    }
+
     /// `relay` advertised `session`, new or changed: its row lists what
     /// was advertised last. Returns what its client is started for when
     /// it now needs one: a new row, or one without a client (#503). A

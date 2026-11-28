@@ -4,7 +4,9 @@
 //! through its tamper before it is sent on, so a test can drop, delay,
 //! reorder, replay, edit or inject bytes; it uses no operating-system
 //! network tooling. It records every connection's bytes in each direction
-//! as it sent them on.
+//! as it sent them on, and when it accepted each. A holding proxy keeps
+//! the relay's side of a connection open after the hub monitor closes its
+//! side, as a half-dead path does.
 
 use std::{
     io::{ErrorKind, Read, Write},
@@ -14,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Which way a chunk is going.
@@ -55,8 +57,21 @@ impl Carried {
 pub struct Proxy {
     address: SocketAddr,
     carried: Arc<Mutex<Vec<Carried>>>,
+    accepted: Arc<Mutex<Vec<Instant>>>,
     stopping: Arc<AtomicBool>,
     acceptor: Option<JoinHandle<()>>,
+}
+
+/// What every connection of one proxy shares.
+#[derive(Clone)]
+struct Shared {
+    relay: SocketAddr,
+    carried: Arc<Mutex<Vec<Carried>>>,
+    accepted: Arc<Mutex<Vec<Instant>>>,
+    tamper: Arc<Mutex<Box<Tamper>>>,
+    /// The relay's side of each connection whose hub monitor side closed,
+    /// when the proxy holds them open.
+    held: Option<Arc<Mutex<Vec<TcpStream>>>>,
 }
 
 impl Proxy {
@@ -70,22 +85,51 @@ impl Proxy {
         relay: SocketAddr,
         tamper: impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static,
     ) -> Self {
+        Self::started(relay, Box::new(tamper), None)
+    }
+
+    /// As [`Proxy::tampering`], but once a hub monitor closes its side of
+    /// a connection the proxy holds the relay's side open, sending it
+    /// nothing more, until the proxy is dropped.
+    pub fn holding(
+        relay: SocketAddr,
+        tamper: impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static,
+    ) -> Self {
+        Self::started(relay, Box::new(tamper), Some(Arc::default()))
+    }
+
+    fn started(
+        relay: SocketAddr,
+        tamper: Box<Tamper>,
+        held: Option<Arc<Mutex<Vec<TcpStream>>>>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        let carried = Arc::new(Mutex::new(Vec::new()));
+        let shared = Shared {
+            relay,
+            carried: Arc::default(),
+            accepted: Arc::default(),
+            tamper: Arc::new(Mutex::new(tamper)),
+            held,
+        };
         let stopping = Arc::new(AtomicBool::new(false));
-        let tamper: Arc<Mutex<Box<Tamper>>> = Arc::new(Mutex::new(Box::new(tamper)));
         let acceptor = {
-            let (carried, stopping) = (Arc::clone(&carried), Arc::clone(&stopping));
-            thread::spawn(move || accept(&listener, relay, &carried, &stopping, &tamper))
+            let (shared, stopping) = (shared.clone(), Arc::clone(&stopping));
+            thread::spawn(move || accept(&listener, &shared, &stopping))
         };
         Self {
             address,
-            carried,
+            carried: shared.carried,
+            accepted: shared.accepted,
             stopping,
             acceptor: Some(acceptor),
         }
+    }
+
+    /// When the proxy accepted each connection, in order.
+    pub fn accepted(&self) -> Vec<Instant> {
+        self.accepted.lock().unwrap().clone()
     }
 
     /// Where a hub monitor dials the proxy.
@@ -108,13 +152,7 @@ impl Drop for Proxy {
     }
 }
 
-fn accept(
-    listener: &TcpListener,
-    relay: SocketAddr,
-    carried: &Arc<Mutex<Vec<Carried>>>,
-    stopping: &AtomicBool,
-    tamper: &Arc<Mutex<Box<Tamper>>>,
-) {
+fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
     while !stopping.load(Ordering::Relaxed) {
         let hub = match listener.accept() {
             Ok((hub, _)) => hub,
@@ -124,13 +162,14 @@ fn accept(
             }
             Err(error) => panic!("the proxy cannot accept: {error}"),
         };
+        shared.accepted.lock().unwrap().push(Instant::now());
         hub.set_nonblocking(false).unwrap();
         let connection = {
-            let mut carried = carried.lock().unwrap();
+            let mut carried = shared.carried.lock().unwrap();
             carried.push(Carried::default());
             carried.len() - 1
         };
-        let Ok(to_relay) = TcpStream::connect(relay) else {
+        let Ok(to_relay) = TcpStream::connect(shared.relay) else {
             continue;
         };
         for (from, to, direction) in [
@@ -141,21 +180,21 @@ fn accept(
             ),
             (to_relay, hub, Direction::ToHub),
         ] {
-            let (carried, tamper) = (Arc::clone(carried), Arc::clone(tamper));
-            thread::spawn(move || pump(from, to, connection, direction, &carried, &tamper));
+            let shared = shared.clone();
+            thread::spawn(move || pump(from, to, connection, direction, &shared));
         }
     }
 }
 
 /// Carries one direction of one connection until its sender closes, then
-/// closes that direction on the other side.
+/// closes that direction on the other side, unless the proxy holds the
+/// relay's side open.
 fn pump(
     mut from: TcpStream,
     mut to: TcpStream,
     connection: usize,
     direction: Direction,
-    carried: &Mutex<Vec<Carried>>,
-    tamper: &Mutex<Box<Tamper>>,
+    shared: &Shared,
 ) {
     let mut buffer = [0; 16_384];
     let mut offset = 0;
@@ -166,13 +205,18 @@ fn pump(
             offset,
         };
         offset += count;
-        let bytes = (tamper.lock().unwrap())(chunk, &buffer[..count]);
-        carried.lock().unwrap()[connection]
+        let bytes = (shared.tamper.lock().unwrap())(chunk, &buffer[..count]);
+        shared.carried.lock().unwrap()[connection]
             .side(direction)
             .extend(&bytes);
         if to.write_all(&bytes).is_err() {
             break;
         }
     }
-    let _ = to.shutdown(Shutdown::Write);
+    match (&shared.held, direction) {
+        (Some(held), Direction::ToRelay) => held.lock().unwrap().push(to),
+        _ => {
+            let _ = to.shutdown(Shutdown::Write);
+        }
+    }
 }
