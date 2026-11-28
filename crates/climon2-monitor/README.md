@@ -1232,8 +1232,10 @@ client is the client-instance interface's other adapter.
   and reserves its stream's request and event queues and one wire frame
   (`admission::stream`), with no library instance, thread or descriptor, in
   the one ledger every client shares, so remote and local sessions fill
-  `monitor.limits` together. Instances, retries and reports are keyed by
-  `SessionAt`.
+  `monitor.limits` together. Each link held to a relay holds two
+  descriptors, its socket and its streams' notifier, and its buffers, one
+  read and its largest record (`admission::link`), beside them. Instances,
+  retries and reports are keyed by `SessionAt`.
 - **The remote client** (`relayed.rs`). Each remembered relay that is dialled
   has one `Relayed`, shared by its link thread and the supervisor, with one
   notifier raised while any of its streams has something to drain. The

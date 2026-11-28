@@ -422,19 +422,23 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
 const PARSER: u64 = 2_097_152;
 const EVENTS: u64 = 16_777_216;
 const STREAM: u64 = 262_144 + EVENTS + 1_048_576;
+/// What one link holds: one read of 16,384 bytes and its largest record,
+/// `wire_frame_bytes`.
+const LINK: u64 = 16_384 + 1_048_576;
 
 /// LIM-01 at the Pair layer (LM1-2): remote sessions count against
 /// `monitor.limits` as local ones do, with no budget of their own: each
 /// stream reserves its queues and one frame and nothing for a client
-/// library, so with room for the parser and two streams, the third remote
-/// session waits as `Awaiting resources`, saying what is short.
+/// library, and the link holds its buffers beside them, so with room for
+/// the parser, the link and two streams, the third remote session waits as
+/// `Awaiting resources`, saying what is short.
 #[test]
 fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
     let (hub, relay) = linked(&["yak"]);
     watched(&relay.package, "Alpha");
     watched(&relay.package, "Beta");
     let memory = json!({
-        "total_bytes": PARSER + 3 * STREAM - 1,
+        "total_bytes": PARSER + LINK + 3 * STREAM - 1,
         "client_bytes": 41_943_040,
         "history_bytes_total": 16_777_216,
         "history_bytes_per_session": 16_777_216,

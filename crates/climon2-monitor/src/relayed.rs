@@ -60,6 +60,11 @@ impl Relays {
         Self(relays)
     }
 
+    /// How many links are held.
+    pub(crate) fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
     /// Opens a stream to one of `relay`'s sessions, as `opening` says; or
     /// why it cannot open now.
     /// Its owner: what the supervisor releases, or abandons unanswered.

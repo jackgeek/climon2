@@ -246,6 +246,10 @@ pub(crate) struct Context {
     pub(crate) outside: u64,
     /// The remembered relays' session streams (#503).
     pub(crate) relays: Relays,
+    /// What the links to them hold, beside every admitted reservation:
+    /// their descriptors and buffers count against the same limits
+    /// (resolution #412, item 2).
+    pub(crate) links: Amount,
 }
 
 enum Command {
@@ -325,7 +329,8 @@ impl Supervisor {
     }
 
     /// The bytes of `memory.total_bytes` that admitted reservations hold:
-    /// releases, load threads and instances (#120).
+    /// releases, load threads and instances (#120), and the links held to
+    /// relays (#503).
     pub(crate) fn reserved(&self) -> u64 {
         self.reserved.load(Ordering::Relaxed)
     }
@@ -1171,7 +1176,10 @@ impl State {
         self.starts(now);
         self.slow(now);
         self.conditions();
-        let reserved = self.admitted.bytes();
+        let reserved = self
+            .admitted
+            .bytes()
+            .saturating_add(self.context.links.bytes);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1270,10 +1278,12 @@ impl State {
     /// descriptor limit, read afresh, less `resources.descriptor_headroom`.
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
+        let links = self.context.links;
+        let outside = self.context.outside.saturating_add(links.bytes);
+        let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
-            bytes: admission.total_bytes.saturating_sub(self.context.outside),
-            descriptors: process::descriptor_limit()
-                .saturating_sub(admission.descriptor_headroom.into()),
+            bytes: admission.total_bytes.saturating_sub(outside),
+            descriptors: process::descriptor_limit().saturating_sub(headroom),
         }
     }
 
@@ -3198,6 +3208,7 @@ mod tests {
             admission: climon2_core::config::Limits::default().admission(),
             outside: 0,
             relays: Relays::default(),
+            links: Amount::default(),
         };
         let mut context = context;
         adjust(&mut context);
@@ -5601,6 +5612,48 @@ mod tests {
         let why = "not enough file descriptors: 4 needed, 0 available";
         let blocked = ClientEvent::AwaitingResources(why.into());
         assert_eq!(next(supervisor), (id, blocked));
+        supervisor.stop();
+    }
+
+    /// LIM-01 (#503; resolution #412, item 2): the links held to relays
+    /// count against the same limits as every client: their descriptors
+    /// and their bytes leave the rest, and their bytes are reserved.
+    #[test]
+    fn the_links_held_count_against_admission() {
+        let id = session(0x71, 1);
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.links = Amount {
+                bytes: 1000,
+                descriptors: u64::MAX,
+            };
+        });
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let why = "not enough file descriptors: 4 needed, 0 available";
+        let blocked = ClientEvent::AwaitingResources(why.into());
+        assert_eq!(next(supervisor), (id, blocked));
+        assert_eq!(supervisor.reserved(), 1000);
+        supervisor.stop();
+
+        let id = session(0x71, 2);
+        let total = climon2_core::config::Limits::default()
+            .admission()
+            .total_bytes;
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.outside = 1;
+            context.links = Amount {
+                bytes: total - 1,
+                descriptors: 0,
+            };
+        });
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let (blocked, event) = next(supervisor);
+        assert_eq!(blocked, id);
+        let ClientEvent::AwaitingResources(why) = event else {
+            panic!("{event:?}");
+        };
+        assert!(why.ends_with(", 0 bytes available"), "{why}");
         supervisor.stop();
     }
 
