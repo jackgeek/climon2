@@ -75,16 +75,21 @@ impl RelayEnd {
         }
     }
 
-    /// This end, refusing the remembered hub monitor `hub`: once the
-    /// handshake is done it answers that hub monitor's Hello with a Close
-    /// that gives `reason`, in place of its own Hello. A later refusal of
-    /// the same key replaces an earlier one. The protocol's refusals are
-    /// "not paired", "on hold", "busy" and "replaced". A hub monitor the
-    /// relay does not remember gets "not paired" whatever is refused, and
-    /// an end that cannot link refuses nothing.
-    pub fn refusing(self, hub: PublicKey, reason: RelayClose) -> Self {
+    /// This end, asking `admission` whether to refuse a remembered hub
+    /// monitor, and why. It is asked once, of that hub monitor's key, when
+    /// its Hello arrives: the moment the relay would first treat it as
+    /// linked, since a handshake alone can be replayed. A reason it gives
+    /// answers the Hello with a Close alone, in place of the relay's own
+    /// Hello; the protocol's refusals are "on hold", "busy" and "replaced".
+    /// A hub monitor the relay does not remember gets "not paired" and
+    /// the admission is never asked of it. Without an admission every
+    /// remembered hub monitor is admitted.
+    pub fn admitting(
+        self,
+        admission: impl FnMut(&PublicKey) -> Option<RelayClose> + Send + 'static,
+    ) -> Self {
         Self {
-            link: self.link.map(|link| link.refusing(hub, reason)),
+            link: self.link.map(|link| link.admitting(Box::new(admission))),
             ..self
         }
     }

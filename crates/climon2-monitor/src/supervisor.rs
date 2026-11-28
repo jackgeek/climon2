@@ -186,6 +186,14 @@ impl Owner {
             owner.abandon(why, retry);
         }
     }
+
+    /// Gives up, at the shutdown deadline, an instance whose relay has not
+    /// ended its stream: a local one's run is its library's to end.
+    fn give_up(&self) {
+        if let Self::Remote(owner) = self {
+            owner.give_up();
+        }
+    }
 }
 
 /// Whether a waiting instance may start now.
@@ -2067,6 +2075,7 @@ impl State {
             self.tell_waiting();
             self.ask_shutdown();
         }
+        self.give_up_remote();
         if !self.instances.is_empty() {
             tracing::error!(
                 clients = self.instances.len(),
@@ -2090,6 +2099,18 @@ impl State {
                     .abandon("the monitor is stopping", Retry::None);
             }
         }
+    }
+
+    /// At the shutdown deadline, gives up each remote instance whose relay
+    /// has not ended its stream, and takes what that tells at once: each
+    /// ends unanswered, its Leave unconfirmed, and its handles are released
+    /// and its owner done, for the monitor holds nothing of the session's
+    /// (owner decision on #516). Local instances are left as they are.
+    fn give_up_remote(&mut self) {
+        for instance in self.instances.values() {
+            instance.owner.give_up();
+        }
+        self.internals();
     }
 
     /// Gives up each instance still waiting for its relay's answer after

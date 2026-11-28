@@ -11,6 +11,7 @@ use climon2_link::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::{Harness, Seeded};
 use wire::{
@@ -321,12 +322,12 @@ fn answer_to(mut relay: RelayEnd, byte: u8) -> (RelayEnd, Vec<Vec<u8>>, bool) {
 }
 
 /// AUTH-04, the Link layer: a relay refuses a hub monitor it remembers with
-/// the reason its caller gives, a Close alone in answer to the hub
+/// the reason its admission gives, a Close alone in answer to the hub
 /// monitor's Hello, while another remembered hub monitor still links. A key
-/// the relay does not remember still gets "not paired", so it learns
-/// nothing of the refusal.
+/// the relay does not remember still gets "not paired", and its admission
+/// is never asked, so it learns nothing of the refusal.
 #[test]
-fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
+fn auth_04_a_remembered_key_is_refused_with_the_admissions_reason() {
     let reasons = [
         (RelayClose::OnHold, 5),
         (RelayClose::Busy, 6),
@@ -335,7 +336,9 @@ fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
     let remembered = [key(0x55).public(), key(0x66).public()];
     for (reason, code) in reasons {
         let refusing = |remembered: &[_]| {
-            relay_end(relay_key(), remembered).refusing(key(0x55).public(), reason)
+            let refused = key(0x55).public();
+            relay_end(relay_key(), remembered)
+                .admitting(move |hub| (*hub == refused).then_some(reason))
         };
 
         let (relay, units, closed) = answer_to(refusing(&remembered), 0x55);
@@ -350,12 +353,38 @@ fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
         let (_, units, _) = answer_to(refusing(&remembered[1..]), 0x55);
         assert_eq!(units, [close_unit(4)], "{reason:?}");
     }
+}
 
-    let twice = relay_end(relay_key(), &remembered)
-        .refusing(key(0x55).public(), RelayClose::Busy)
-        .refusing(key(0x55).public(), RelayClose::OnHold);
-    let (_, units, _) = answer_to(twice, 0x55);
-    assert_eq!(units, [close_unit(5)], "the later refusal");
+/// U6, W3: a relay decides whether to admit a remembered hub monitor when
+/// its Hello arrives, the moment the relay first treats it as linked, and
+/// not at the handshake, which anyone who recorded one can replay. It asks
+/// once, of that hub monitor's key, and never for a key it does not
+/// remember.
+#[test]
+fn the_admission_is_asked_once_when_the_hello_arrives() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let refusal = Arc::new(Mutex::new(None));
+    let admitting = |remembered: &[_]| {
+        let (asked, refusal) = (Arc::clone(&asked), Arc::clone(&refusal));
+        relay_end(relay_key(), remembered).admitting(move |hub| {
+            asked.lock().unwrap().push(*hub);
+            *refusal.lock().unwrap()
+        })
+    };
+
+    let mut relay = admitting(&[key(0x55).public()]);
+    let mut stand_in = StandIn::dial(&mut relay, [0x55; 32], relay_key().public());
+    assert!(asked.lock().unwrap().is_empty(), "asked at the handshake");
+    *refusal.lock().unwrap() = Some(RelayClose::Busy);
+    let hello = stand_in.record(&wire::HELLO);
+    let output = step(&mut relay, SECOND, Input::Bytes(&hello));
+    assert_eq!(stand_in.open(&output.bytes), [close_unit(6)]);
+    assert_eq!(*asked.lock().unwrap(), [key(0x55).public()]);
+
+    asked.lock().unwrap().clear();
+    let (_, units, _) = answer_to(admitting(&[key(0x66).public()]), 0x55);
+    assert_eq!(units, [close_unit(4)]);
+    assert!(asked.lock().unwrap().is_empty(), "asked of an unknown key");
 }
 
 /// SEC-04: a stand-in relay that holds the wrong identity key receives the

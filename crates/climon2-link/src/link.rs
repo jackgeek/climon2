@@ -13,7 +13,6 @@ use crate::rules::{Rules, Verdict};
 use crate::stream::{HubRecord, RelayRecord, Spoken, Voice};
 use crate::unit::{Allowed, CONTROL, Fault, Received, Units};
 use crate::{Input, Output, Randomness, Time};
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// The size of a handshake initiation behind its length.
@@ -98,9 +97,16 @@ enum Role<Ours> {
     /// Close answers it.
     Hub,
     /// The relay: it answers the hub monitor's Hello with its own Hello,
-    /// or with a Close alone that gives `refusal`.
-    Relay { refusal: Option<Ours> },
+    /// or with a Close alone that gives the reason `admit` refuses it by.
+    Relay { admit: Box<Decide<Ours>> },
 }
+
+/// Whether the relay refuses the hub monitor with this key, and why.
+type Decide<Ours> = dyn FnMut(&PublicKey) -> Option<Ours> + Send;
+
+/// The relay's admission: asked once, when a remembered hub monitor's Hello
+/// arrives, whether the relay refuses it and why.
+pub(crate) type Admission = Box<Decide<RelayClose>>;
 
 /// A link connection from the end of its handshake on.
 struct Conversation<Ours: Voice, Theirs> {
@@ -373,12 +379,11 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
     /// Answers the other end's valid Hello and establishes the link, or
     /// refuses it with Close.
     fn answer(&mut self, hello: Hello) {
-        match self.role {
-            Role::Relay {
-                refusal: Some(reason),
-            } => return self.leave(reason),
-            Role::Relay { refusal: None } => self.say(self.own.encode()),
-            Role::Hub => {}
+        if let Role::Relay { admit } = &mut self.role {
+            if let Some(reason) = admit(&self.key) {
+                return self.leave(reason);
+            }
+            self.say(self.own.encode());
         }
         self.link = Link::Established(Peer {
             key: self.key,
@@ -711,12 +716,13 @@ impl Run for HubRun {
 }
 
 /// What a relay needs to link: its identity key, the keys of the hub
-/// monitors it remembers, those of them it refuses and its own Hello.
+/// monitors it remembers, its admission of them and its own Hello.
 pub(crate) struct RelayRun {
     identity: StaticKey,
     remembered: Vec<PublicKey>,
-    /// The reason each refused hub monitor is given in place of a Hello.
-    refusals: BTreeMap<PublicKey, RelayClose>,
+    /// Asked whether a remembered hub monitor is refused, until the
+    /// handshake hands it to the conversation.
+    admission: Option<Admission>,
     hello: Hello,
     stage: RelayStage,
     /// The last moment at which the hub monitor's Hello is in time.
@@ -739,7 +745,7 @@ impl RelayRun {
         Self {
             identity,
             remembered,
-            refusals: BTreeMap::new(),
+            admission: None,
             hello,
             stage: RelayStage::Opening,
             deadline: Time::since_start(Duration::ZERO),
@@ -747,21 +753,23 @@ impl RelayRun {
         }
     }
 
-    /// This run, answering the Hello of the hub monitor `hub` with a Close
-    /// that gives `reason`.
-    pub(crate) fn refusing(mut self, hub: PublicKey, reason: RelayClose) -> Self {
-        self.refusals.insert(hub, reason);
-        self
+    /// This run, asking `admission` whether to refuse a remembered hub
+    /// monitor once its Hello arrives.
+    pub(crate) fn admitting(self, admission: Admission) -> Self {
+        Self {
+            admission: Some(admission),
+            ..self
+        }
     }
 
-    /// The reason that answers the Hello of the hub monitor `hub` in place
-    /// of the relay's Hello, if any: "not paired" for a key the relay does
-    /// not remember, whatever else it refuses.
-    fn refusal(&self, hub: &PublicKey) -> Option<RelayClose> {
+    /// What answers the Hello of the hub monitor `hub`: "not paired" for a
+    /// key the relay does not remember, whatever its admission says, and
+    /// otherwise its admission, which admits everyone unless it was given.
+    fn admit(&mut self, hub: &PublicKey) -> Admission {
         if !self.remembered.contains(hub) {
-            return Some(RelayClose::NotPaired);
+            return Box::new(|_| Some(RelayClose::NotPaired));
         }
-        self.refusals.get(hub).copied()
+        self.admission.take().unwrap_or_else(|| Box::new(|_| None))
     }
 
     pub(crate) fn link(&self) -> &RelayLink {
@@ -870,7 +878,7 @@ impl RelayRun {
             return self.fail();
         };
         let role = Role::Relay {
-            refusal: self.refusal(&answered.hub),
+            admit: self.admit(&answered.hub),
         };
         self.stage = RelayStage::Talking(Box::new(Conversation::new(
             answered.transport,

@@ -37,6 +37,9 @@ use std::{
 
 /// Why a stream with no Stream ended is over: its link ended first.
 const LOST: &str = "the link to the relay ended";
+/// Why a stream is over that the relay had not ended by the shutdown
+/// deadline.
+const UNANSWERED: &str = "the relay did not end the session's stream";
 /// Why a stream cannot open.
 const UNLINKED: &str = "the relay is not linked";
 
@@ -203,6 +206,8 @@ enum Item {
 enum Ended {
     Report(StreamEnded),
     Lost,
+    /// Given up at the shutdown deadline with no Stream ended (#516).
+    Unanswered,
 }
 
 impl Relayed {
@@ -603,6 +608,7 @@ impl Remote {
         match ended {
             Ended::Report(report) => reported(report),
             Ended::Lost => lost(self.generation),
+            Ended::Unanswered => unanswered(self.generation),
         }
     }
 }
@@ -668,6 +674,26 @@ fn lost(generation: u64) -> Stop {
     Stop::Terminal(LOST.to_owned(), Retry::None, terminal)
 }
 
+/// A stream given up at the shutdown deadline because its relay never
+/// answered Close stream with Stream ended. The hub monitor closed the
+/// stream itself and holds nothing of the session's, so only its Leave is
+/// unknown (owner decision on #516).
+fn unanswered(generation: u64) -> Stop {
+    let terminal = instance::Terminal {
+        failed: None,
+        leave: instance::Leave::Indeterminate,
+        detached: false,
+        closed: true,
+        generation,
+        error: instance::Error {
+            origin: native::ORIGIN_TRANSPORT,
+            code: String::new(),
+            message: UNANSWERED.to_owned(),
+        },
+    };
+    Stop::Terminal(UNANSWERED.to_owned(), Retry::None, terminal)
+}
+
 /// The owner of a remote client: releasing it tells the supervisor it is
 /// done, as a local owner's destroy does.
 pub(crate) struct Owner {
@@ -679,6 +705,21 @@ pub(crate) struct Owner {
 impl Owner {
     pub(crate) fn release(&self) {
         (self.tell)(Said::Done);
+    }
+
+    /// Gives up, at the shutdown deadline, a stream the relay answered but
+    /// has not ended: its run is over, unanswered, and its owner is told
+    /// so, as a lost link's streams are. Nothing changes for a stream the
+    /// relay has ended or not yet answered ([`Owner::abandon`]).
+    pub(crate) fn give_up(&self) {
+        let mut state = self.relayed.state();
+        let running = |live: &&mut Stream| live.opened && matches!(live.end, End::Running);
+        let Some(live) = state.streams.get_mut(&self.key).filter(running) else {
+            return;
+        };
+        live.end = End::Ended(Ended::Unanswered);
+        (live.tell)(Said::Stopped(Ok(()), Ok(())));
+        self.relayed.notifier.set(true);
     }
 
     /// Gives up a stream the relay has not answered: Close stream goes out
@@ -1245,6 +1286,56 @@ mod tests {
     /// relay's next advertisement opens the next stream. A stream already ended keeps its report, and
     /// another connection's end changes nothing. Nothing is sent once the
     /// link is gone.
+    /// At the shutdown deadline (#516) a stream the relay answered and
+    /// never ended is given up once: its owner hears its run is over, and
+    /// its drain proves a closed stream whose Leave is unconfirmed and
+    /// nothing failed. A stream the relay ended, and one it never answered,
+    /// are left as they were.
+    #[test]
+    fn a_stream_never_ended_is_given_up_with_its_leave_unconfirmed() {
+        let relayed = relayed();
+        let relay = PublicKey::from_bytes([1; 32]);
+        let relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
+        let connection = relayed.linked();
+        let (open, over, waiting) = (told(), told(), told());
+        let owners =
+            [&open, &over, &waiting].map(|told| relays.open(&relay, opening(told, false)).unwrap());
+        relayed.heard(connection, 1, opened());
+        relayed.heard(connection, 2, opened());
+        let remote = open.published();
+        let ended_first = over.published();
+        let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
+        relayed.heard(connection, 2, RelayStream::Ended(report));
+        assert_eq!(over.next(), Heard::Stopped(Ok(()), Ok(())));
+        relayed.outgoing();
+        let drained = ended_first.drain(&id());
+        assert!(matches!(drained, Drain::Stop(Stop::Terminal(..))));
+        assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
+        assert!(!raised(&relayed));
+
+        owners.iter().for_each(Owner::give_up);
+        owners[0].give_up();
+        assert_eq!(open.next(), Heard::Stopped(Ok(()), Ok(())));
+        assert!(open.quiet() && over.quiet() && waiting.quiet());
+        assert!(raised(&relayed));
+        let Drain::Stop(Stop::Terminal(message, retry, terminal)) = remote.drain(&id()) else {
+            panic!("a stream given up");
+        };
+        assert_eq!((message.as_str(), retry), (UNANSWERED, Retry::None));
+        assert_eq!(terminal.failed, None);
+        assert_eq!(terminal.leave, instance::Leave::Indeterminate);
+        assert!(terminal.closed && !terminal.detached);
+        assert_eq!(terminal.generation, 3);
+        assert_eq!(terminal.error.origin, native::ORIGIN_TRANSPORT);
+        assert_eq!(terminal.error.message, UNANSWERED);
+        assert_eq!(
+            relayed.state().streams.len(),
+            3,
+            "each waits for its release"
+        );
+        assert!(relayed.outgoing().is_empty());
+    }
+
     #[test]
     fn every_stream_ends_with_its_link() {
         let relayed = relayed();
