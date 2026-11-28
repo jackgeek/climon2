@@ -221,7 +221,7 @@ impl Monitor {
             largest_record: limits.library().wire_frame_bytes,
             retry: limits.retry(),
         };
-        let remote = Remote::start(&home, dialling, link_clock)?;
+        let remote = Remote::start(&home, dialling, link_clock, &dispatch)?;
         let context = context(&home, load, &config, filter, remote.streams())?;
         let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);

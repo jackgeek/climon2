@@ -89,11 +89,13 @@ impl Remote {
     /// Starts a link to each relay remembered in `home` that is not
     /// disconnected. A store that cannot be read is an error.
     /// Starts a link to each relay remembered in `home` that is not
-    /// disconnected, on `clock`. A store that cannot be read is an error.
+    /// disconnected, on `clock`, each thread logging to `dispatch`. A store
+    /// that cannot be read is an error.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
         clock: LinkClock,
+        dispatch: &tracing::Dispatch,
     ) -> io::Result<Self> {
         let remembered = remembered(home)?;
         let (report, heard) = mpsc::channel();
@@ -102,6 +104,7 @@ impl Remote {
         let shared = Shared {
             dialling,
             clock,
+            dispatch: dispatch.clone(),
             report,
             stopping: Arc::clone(&stopping),
         };
@@ -197,6 +200,8 @@ fn state(heard: &Heard) -> Option<(PublicKey, LinkState)> {
 struct Shared {
     dialling: Dialling,
     clock: LinkClock,
+    /// Where each link's thread logs.
+    dispatch: tracing::Dispatch,
     report: mpsc::Sender<Heard>,
     stopping: Arc<AtomicBool>,
 }
@@ -311,9 +316,10 @@ mod hold {
             base: clock.now(),
             clock,
         };
+        let dispatch = shared.dispatch.clone();
         thread::Builder::new()
             .name("relay link".into())
-            .spawn(move || held.hold())?;
+            .spawn(move || tracing::dispatcher::with_default(&dispatch, || held.hold()))?;
         Ok(())
     }
 
@@ -507,14 +513,21 @@ mod hold {
         /// record gone from the store. A stopping monitor ends the wait.
         fn rest(&self, next: Instant, relay: &Relay) {
             for waited in 1.. {
-                if self.stopping() || self.clock.now() >= next || self.woken() {
-                    return;
-                }
-                if waited % STORE_EVERY == 0 && self.changed(relay) {
+                if self.rested(next, relay, waited) {
                     return;
                 }
                 thread::sleep(TICK);
             }
+        }
+
+        /// Whether the wait for `next` is over after `waited` waits: the
+        /// monitor stops, the moment has come, Reconnect was asked for, or,
+        /// at every `STORE_EVERY`th wait, the store's record changed.
+        fn rested(&self, next: Instant, relay: &Relay, waited: u32) -> bool {
+            self.stopping()
+                || self.clock.now() >= next
+                || self.woken()
+                || (waited % STORE_EVERY == 0 && self.changed(relay))
         }
 
         /// Whether Reconnect asked for a dial at once.

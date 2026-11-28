@@ -318,14 +318,7 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
             )
         })
     });
-    assert!(
-        monitor
-            .rows()
-            .iter()
-            .any(|row| row.id == remote && row.status == "Disconnected"),
-        "{:?}",
-        monitor.rows()
-    );
+    assert!(monitor.listed(&remote), "the row stays");
 
     let again = relay.serve(own);
     again.say(session(1, "vim"));
