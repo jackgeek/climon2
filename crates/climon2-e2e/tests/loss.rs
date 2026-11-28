@@ -1,11 +1,13 @@
-//! #504 (spec #488): the Pair and Fault layers of LOSS-01, LOSS-02,
-//! LOSS-04, LOSS-05, LOSS-07 and LOSS-09. A packaged hub monitor and a
+//! #504 and #505 (spec #488): the Pair and Fault layers of LOSS-01,
+//! LOSS-02, LOSS-04, LOSS-05, LOSS-06, LOSS-07 and LOSS-09. A packaged hub monitor and a
 //! packaged relay, real session daemons behind it, lose their link in each
 //! way the on-path proxy, a stand-in relay or a kill can make: both ends
 //! notice within 15 seconds, the relay leaves every session so none ends,
 //! the hub monitor keeps its rows' history and redials by itself, and the
 //! relay takes the hub monitor's new connection in place of a half-dead
-//! one. Expectations come from the link loss (#198), authority (#197) and
+//! one, and the hub monitor takes control back by itself only of the
+//! selected session it controlled that nobody controls since.
+//! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -25,7 +27,8 @@ use support::{
     Package, TIMEOUT,
     library::archive,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_in, leave, links_file, lists, pair_piped,
+        RelayHome, host_name, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
+        lists, pair_piped,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -480,6 +483,182 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
     assert!(!relay.screen().contains("Link lost"), "{}", relay.screen());
 
     leave(monitor);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// The hub monitor's start of a non-controller placeholder: what a
+/// selected session it does not control shows.
+const PLACEHOLDER: &str = "This session is ";
+
+/// A hub monitor that waits 5 seconds before each redial, so the gap is
+/// long enough for what a test does in it.
+fn gapped(hub: &support::Package) -> Terminal {
+    let retry = json!({"limits": {"retry":
+        {"initial_ms": 5000, "cap_ms": 5000, "jitter_percent": 0}}});
+    hub_monitor_with(hub, retry)
+}
+
+/// Whether `c2 list` on `package`'s machine says session `id` has a
+/// controller.
+fn controlled(package: &support::Package, id: &str) -> bool {
+    let sessions = package.list();
+    let session = sessions
+        .iter()
+        .find(|session| session["session_id"] == id)
+        .unwrap_or_else(|| panic!("{id} is listed: {sessions:?}"));
+    session["state"]["controlled"] == true
+}
+
+/// Waits until session `id` on `package`'s machine has a controller, or
+/// has none, as `wanted` says.
+fn controlled_until(package: &support::Package, id: &str, wanted: bool) {
+    let deadline = Instant::now() + TIMEOUT;
+    while controlled(package, id) != wanted {
+        assert!(Instant::now() < deadline, "{id} controlled is not {wanted}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The link through `cutting`'s connection `connection` goes silent to
+/// the hub monitor, which loses it and closes it; the relay leaves every
+/// session at once, and `during` runs in the gap, given the relay's
+/// machine, before the hub monitor's redial links again.
+fn gap(
+    relay: &mut RelayHome,
+    monitor: &mut Terminal,
+    cutting: &Cutting,
+    connection: usize,
+    during: impl FnOnce(&support::Package),
+) {
+    cutting.cut(connection, Some(Direction::ToHub));
+    shows(monitor, RECONNECTING);
+    relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
+    during(&relay.package);
+    relay.wait_for(&format!(" Linked with {}", host_name()));
+    hides(monitor, RECONNECTING);
+}
+
+/// Waits two seconds, so whatever the hub monitor would do by itself
+/// after the reconnect has been done.
+fn settle() {
+    thread::sleep(Duration::from_secs(2));
+}
+
+fn rows() -> [&'static [&'static str]; 3] {
+    [
+        &["Running", "yak", "Alpha"],
+        &["Running", "yak", "Beta"],
+        &["Idle", "yak", RELAYED],
+    ]
+}
+
+/// LOSS-06 at the Pair and Fault layers (L9): the hub monitor controls
+/// Beta, then Alpha, which stays selected. The link drops; the relay
+/// leaves both, so neither has a controller. Once the link is back the
+/// hub monitor takes control of Alpha again by itself, and not of Beta,
+/// which was not selected. Then the link drops again and a local client
+/// takes control of Alpha during the gap: after the reconnect the hub
+/// monitor shows the placeholder, and the local client keeps control.
+#[test]
+fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+    let (hub, mut relay) = linked(&["yak"]);
+    let alpha = watched(&relay.package, "Alpha");
+    let beta = watched(&relay.package, "Beta");
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = gapped(&hub);
+    lists(&mut monitor, &rows());
+    for title in ["Beta", "Alpha"] {
+        chosen(&mut monitor, title);
+        shows(&mut monitor, "SIZE 29 120");
+    }
+    controlled_until(&relay.package, &alpha, true);
+    controlled_until(&relay.package, &beta, true);
+
+    gap(&mut relay, &mut monitor, &cutting, 0, |machine| {
+        controlled_until(machine, &alpha, false);
+        assert!(!controlled(machine, &beta));
+    });
+    controlled_until(&relay.package, &alpha, true);
+    settle();
+    assert!(!controlled(&relay.package, &beta), "Beta was not selected");
+    assert!(
+        !monitor.screen().contains(PLACEHOLDER),
+        "{}",
+        monitor.screen()
+    );
+
+    let mut attach = None;
+    gap(&mut relay, &mut monitor, &cutting, 1, |machine| {
+        controlled_until(machine, &alpha, false);
+        let mut command = machine.command("c2");
+        command.args(["attach", &alpha]);
+        let mut local = Terminal::spawn(command, 24, 80).unwrap();
+        shows(&mut local, "SIZE 24 80");
+        attach = Some(local);
+    });
+    let mut attach = attach.unwrap();
+    shows(&mut monitor, PLACEHOLDER);
+    settle();
+    assert!(
+        monitor.screen().contains(PLACEHOLDER),
+        "{}",
+        monitor.screen()
+    );
+    assert!(
+        !attach.screen().contains(VIEWED_ELSEWHERE),
+        "{}",
+        attach.screen()
+    );
+    assert!(controlled(&relay.package, &alpha), "the local client's");
+
+    leave(monitor);
+    finish(&relay.package);
+    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// LOSS-06 at the Pair and Fault layers: a local client takes control of
+/// Alpha from the hub monitor and holds it through the drop, then
+/// detaches during the gap, so nobody controls Alpha at the reconnect.
+/// The hub monitor, which was not its controller at the drop, shows the
+/// placeholder and takes nothing.
+#[test]
+fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
+    let (hub, mut relay) = linked(&["yak"]);
+    let alpha = watched(&relay.package, "Alpha");
+    watched(&relay.package, "Beta");
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = gapped(&hub);
+    lists(&mut monitor, &rows());
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, "SIZE 29 120");
+    let mut command = relay.package.command("c2");
+    command.args(["attach", &alpha]);
+    let mut local = Terminal::spawn(command, 24, 80).unwrap();
+    shows(&mut local, "SIZE 24 80");
+    shows(&mut monitor, PLACEHOLDER);
+
+    gap(&mut relay, &mut monitor, &cutting, 0, |machine| {
+        support::detach(&mut local, &alpha);
+        controlled_until(machine, &alpha, false);
+    });
+    shows(&mut monitor, PLACEHOLDER);
+    settle();
+    assert!(
+        monitor.screen().contains(PLACEHOLDER),
+        "{}",
+        monitor.screen()
+    );
+    assert!(!controlled(&relay.package, &alpha));
+
+    leave(monitor);
+    finish(&relay.package);
     drop(cutting);
     relay.stop();
     hub.assert_clean();
