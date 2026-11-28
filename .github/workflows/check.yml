@@ -239,13 +239,14 @@ jobs:
       # Also builds the monitor binary, which the CLI's monitor tests start.
       - name: Test the monitor and client embedding on Windows
         run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed
-      # ONE-04: the whole Link layer and every protocol transcript, with no
-      # Windows-specific expectation. Monitor links themselves are macOS and
-      # Linux only.
+      # ONE-04: the whole Link layer, every protocol transcript and every
+      # content fixture, with no Windows-specific expectation. Monitor links
+      # themselves are macOS and Linux only.
       - name: Test the link code
         run: cargo test --locked -p climon2-link
       # Monitor links are macOS and Linux only: the relay refuses on Windows.
-      - name: Test the relay's Windows refusal
+      # Its reader still replays every content fixture's events here (#518).
+      - name: Test the relay's Windows refusal and its fixture replay
         run: cargo test --locked -p climon2-relay
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
