@@ -10,49 +10,44 @@
 use crate::registry::literal;
 use climon2_link::{
     RelayStream,
-    client::{Data, Error, Event},
+    client::{Data, Error},
 };
 
 /// `record` with each error text it carries made inert.
-pub(super) fn record(record: RelayStream) -> RelayStream {
-    match record {
-        RelayStream::Refused(mut refused) => {
-            refused.error = error(refused.error);
-            RelayStream::Refused(refused)
-        }
-        RelayStream::Ended(mut ended) => {
-            ended.error = error(ended.error);
-            RelayStream::Ended(ended)
-        }
-        RelayStream::RequestRefused(mut refused) => {
-            refused.error = error(refused.error);
-            RelayStream::RequestRefused(refused)
-        }
-        RelayStream::Event(event) => RelayStream::Event(self::event(event)),
-        opened => opened,
-    }
-}
-
-/// `event` with its response's error, or its diagnostic, made inert.
-fn event(event: Event) -> Event {
-    let data = match event.data {
-        Data::Response(mut response) => {
-            response.error = error(response.error);
-            Data::Response(response)
-        }
-        Data::Diagnostic(diagnostic) => Data::Diagnostic(error(diagnostic)),
-        content => content,
+pub(super) fn record(mut record: RelayStream) -> RelayStream {
+    let error = match &mut record {
+        RelayStream::Event(event) => carried(&mut event.data),
+        report => reported(report),
     };
-    Event { data, ..event }
+    if let Some(error) = error {
+        inert(error);
+    }
+    record
 }
 
-/// `error` with its code and message shown literally.
-fn error(error: Error) -> Error {
-    Error {
-        code: literal(&error.code),
-        message: literal(&error.message),
-        ..error
+/// The error a refused stream, a run report or a refused request carries.
+fn reported(record: &mut RelayStream) -> Option<&mut Error> {
+    match record {
+        RelayStream::Refused(refused) => Some(&mut refused.error),
+        RelayStream::Ended(ended) => Some(&mut ended.error),
+        RelayStream::RequestRefused(refused) => Some(&mut refused.error),
+        _ => None,
     }
+}
+
+/// The error an Event carries: its response's, or its diagnostic.
+fn carried(data: &mut Data) -> Option<&mut Error> {
+    match data {
+        Data::Response(response) => Some(&mut response.error),
+        Data::Diagnostic(diagnostic) => Some(diagnostic),
+        _ => None,
+    }
+}
+
+/// Shows `error`'s code and message literally.
+fn inert(error: &mut Error) {
+    error.code = literal(&error.code);
+    error.message = literal(&error.message);
 }
 
 #[cfg(test)]
@@ -63,7 +58,7 @@ mod tests {
     use climon2_core::native;
     use climon2_link::{
         Cause, EndReason, RequestRefused, StreamEnded, StreamOpened, StreamRefused,
-        client::{Answer, Barrier, Display, Response, Title},
+        client::{Answer, Barrier, Display, Event, Response, Title},
     };
 
     /// A code and a message that set the host's title, ring its bell and
