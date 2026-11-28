@@ -276,9 +276,10 @@ mod hold {
     /// The longest one wait lasts, so that a stopping monitor is noticed
     /// and what the client supervisor queued goes out within it.
     const TICK: Duration = Duration::from_millis(10);
-    /// How many waits pass between two reads of the store while a relay
-    /// waits to be dialled again, so an edited address is dialled at once.
-    const STORE_EVERY: u32 = 25;
+    /// How long one wait lasts while a relay waits to be dialled again;
+    /// after each the store is read, so an edited address is dialled at
+    /// once.
+    const REST: Duration = Duration::from_millis(250);
 
     /// Holds the link of each of `remembered` that is not disconnected,
     /// each on a thread of its own; what the monitor keeps of each, by
@@ -292,7 +293,7 @@ mod hold {
         for relay in remembered.iter().filter(|relay| !relay.disconnected) {
             let kept = Held {
                 relayed: Arc::new(Relayed::new()?),
-                wake: Arc::new(AtomicBool::new(false)),
+                wake: Arc::default(),
             };
             start(home, relay, shared, &kept)?;
             held.push((super::named(relay).0, kept));
@@ -512,22 +513,16 @@ mod hold {
         /// to be dialled at once: Reconnect, an edit of its address, or its
         /// record gone from the store. A stopping monitor ends the wait.
         fn rest(&self, next: Instant, relay: &Relay) {
-            for waited in 1.. {
-                if self.rested(next, relay, waited) {
-                    return;
-                }
-                thread::sleep(TICK);
+            while !self.rested(next, relay) {
+                thread::sleep(REST);
             }
         }
 
-        /// Whether the wait for `next` is over after `waited` waits: the
-        /// monitor stops, the moment has come, Reconnect was asked for, or,
-        /// at every `STORE_EVERY`th wait, the store's record changed.
-        fn rested(&self, next: Instant, relay: &Relay, waited: u32) -> bool {
-            self.stopping()
-                || self.clock.now() >= next
-                || self.woken()
-                || (waited.is_multiple_of(STORE_EVERY) && self.changed(relay))
+        /// Whether the wait for `next` is over: the monitor stops, the
+        /// moment has come, Reconnect was asked for, or the store's record
+        /// changed.
+        fn rested(&self, next: Instant, relay: &Relay) -> bool {
+            self.stopping() || self.clock.now() >= next || self.woken() || self.changed(relay)
         }
 
         /// Whether Reconnect asked for a dial at once.
