@@ -344,18 +344,24 @@ fn connection(stream: LinkStream, relay: &Relay) {
     if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
-    let wall = clock::wall().as_secs();
-    let mut authority = relay.authority.lock();
-    authority.ended(number, end.link(), wall);
-    if let (Opening::Incompatible { theirs }, Some(from)) = (end.opening(), address) {
-        let theirs = theirs.clone();
-        authority.incompatible(Incompatible { from, theirs }, wall);
-    }
-    drop(authority);
+    over(&end, &relay.authority, number, address);
     streams.close();
     while !streams.idle() {
         streams.serve(&mut Over);
         thread::sleep(TICK);
+    }
+}
+
+/// Connection `number` from `address` is over as `end` says: the relay's
+/// consent learns how its link ended, and of a hub monitor that could not
+/// link, sharing no link revision.
+fn over(end: &RelayEnd, authority: &Consent, number: u64, address: Option<SocketAddr>) {
+    let wall = clock::wall().as_secs();
+    let mut authority = authority.lock();
+    authority.ended(number, end.link(), wall);
+    if let (Opening::Incompatible { theirs }, Some(from)) = (end.opening(), address) {
+        let theirs = theirs.clone();
+        authority.incompatible(Incompatible { from, theirs }, wall);
     }
 }
 
