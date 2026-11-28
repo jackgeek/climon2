@@ -16,6 +16,8 @@ mod desk;
 #[cfg(unix)]
 mod discover;
 #[cfg(unix)]
+mod door;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod keys;

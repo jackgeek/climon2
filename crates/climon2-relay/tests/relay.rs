@@ -637,3 +637,53 @@ fn lim_02_invalid_relay_limits_are_a_start_failure() {
         assert!(!home.climon2_home().join("links").exists());
     }
 }
+
+/// Whether the relay closed `stream` within `wait`, sending nothing.
+fn closed_within(stream: &mut TcpStream, wait: Duration) -> bool {
+    use std::io::Read;
+    stream.set_read_timeout(Some(wait)).unwrap();
+    matches!(stream.read(&mut [0; 1]), Ok(0))
+}
+
+/// SEC-05 at the Relay layer (T5, LM8): the packaged relay holds eight
+/// connections that have not authenticated and closes a ninth at once,
+/// with nothing sent. A held connection that never sends its opening
+/// request is closed at the request's 10-second deadline, with nothing
+/// sent, and then a new connection is held again. The relay keeps running
+/// throughout.
+#[test]
+fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    let dial = || TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let opened = std::time::Instant::now();
+    let mut ninth = dial();
+    assert!(
+        closed_within(&mut ninth, Duration::from_secs(2)),
+        "the ninth was held"
+    );
+    assert!(opened.elapsed() < Duration::from_secs(2));
+    for stream in &mut held {
+        assert!(
+            !closed_within(stream, Duration::from_millis(20)),
+            "one of eight closed"
+        );
+    }
+    for stream in &mut held {
+        assert!(
+            closed_within(stream, Duration::from_secs(12)),
+            "held past 10 s"
+        );
+    }
+    let mut next = dial();
+    assert!(
+        !closed_within(&mut next, Duration::from_millis(300)),
+        "the next was refused"
+    );
+    drop(next);
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+}

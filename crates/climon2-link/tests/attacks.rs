@@ -460,3 +460,29 @@ fn the_hellos_are_due_30_seconds_after_the_connection_began() {
     assert!(output.close && output.bytes.is_empty());
     assert_eq!(hub.link(), &Link::Ended(Ended::Failed));
 }
+
+/// SEC-05 (V19): an on-path forger answers a hub monitor's dial with an
+/// opening refusal the relay never sent, here "no shared revision" naming
+/// revision 2 only. The refusal is unauthenticated, so the hub monitor
+/// believes it: that dial ends incompatible, with nothing sent after the
+/// request. It costs that dial and nothing else: the same pairing's next
+/// dial, unforged, links, because every connection negotiates afresh.
+#[test]
+fn sec_05_a_forged_refusal_costs_one_dial_and_nothing_else() {
+    let forged = [
+        0x02, 0x00, 0x00, 0x01, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let (mut hub, _) = paired();
+    assert_eq!(step(&mut hub, Duration::ZERO, Input::Tick).bytes, REQUEST);
+    let output = step(&mut hub, SECOND, Input::Bytes(&forged));
+    assert!(output.close && output.bytes.is_empty(), "{output:?}");
+    assert!(
+        matches!(hub.opening(), climon2_link::Opening::Incompatible { .. }),
+        "{:?}",
+        hub.opening()
+    );
+    assert!(matches!(hub.link(), Link::Pending | Link::Ended(_)));
+
+    let next = linked();
+    assert!(matches!(next.relay.end.link(), Link::Established(_)));
+}
