@@ -739,8 +739,9 @@ fn dial_incompatible(address: SocketAddr, purpose: climon2_link::Purpose) -> Soc
 /// status bar to Incompatible, with where it dialled from marked
 /// unauthenticated, both ends' revisions and the machine to upgrade: this
 /// one, as the hub monitor's newest revision is the newer. The live
-/// invitation stays on screen, untouched. The log records the refusal
-/// once, however often the hub monitor redials.
+/// invitation stays on screen, untouched. An event line, on screen and in
+/// the log, records the refusal once, however often the hub monitor
+/// redials.
 #[test]
 fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let home = Isolation::new();
@@ -752,24 +753,26 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let pin = terminal.row(3);
 
     let from = dial_incompatible(address, climon2_link::Purpose::Pair);
-    let refused = format!(" Could not link: {from}, unauthenticated");
     let expected = [
         " Incompatible".to_owned(),
-        format!(" {address}"),
-        refused,
+        format!(" Could not link: {from}, unauthenticated"),
         " Link revisions: relay 1; hub monitor 2, 3".to_owned(),
         " Upgrade climon2 on this machine".to_owned(),
         String::new(),
         pin.trim_end().to_owned(),
         hint,
         String::new(),
-        " p Pair  s Stop".to_owned(),
     ];
+    let event = format!(
+        "hub monitor at {from} (unauthenticated) shares no link revision \
+         (relay 1; hub monitor 2, 3): upgrade climon2 on this machine"
+    );
+    // The event line, after its time of day, as much of it as fits.
     let shown = |screen: &str| {
-        screen
-            .lines()
-            .map(str::trim_end)
-            .eq(expected.iter().map(String::as_str))
+        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+        let line = rows[8].get(" 00:00:00 ".len()..).unwrap_or_default();
+        let event = !line.is_empty() && event.starts_with(line);
+        rows[..8] == expected && event && rows[9] == " p Pair  s Stop"
     };
     if terminal.wait_for_screen(TIMEOUT, shown).is_err() {
         panic!("wanted {expected:#?}\n{}", terminal.screen());
@@ -784,8 +787,9 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
     let log = fs::read_to_string(relay_log(&home)).unwrap();
-    let line = "shares no link revision: upgrade climon2 on this machine";
+    let line =
+        "shares no link revision (relay 1; hub monitor 2, 3): upgrade climon2 on this machine";
     assert_eq!(log.matches(line).count(), 1, "{log}");
-    assert!(log.contains(&format!("from={from}")), "{log}");
+    assert!(log.contains(&format!("hub monitor at {from} ")), "{log}");
     home.assert_clean();
 }

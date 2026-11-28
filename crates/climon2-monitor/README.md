@@ -1259,6 +1259,15 @@ client is the client-instance interface's other adapter.
   A stream the relay has not answered within `deadlines.start_ms` is closed
   and retried passively, and every unanswered one is given up at shutdown,
   so a slow or silent relay holds no start slot and not the exit.
+- **Exit.** Shutdown sends each remote stream one Close stream, and the
+  relay's Stream ended is its run report. A stream the relay has not ended
+  by `deadlines.shutdown_ms` is given up then (owner decision on #516): it
+  ends with its connection closed by the hub monitor and its Leave
+  unconfirmed, and its handles are released at once, for the monitor holds
+  nothing of the session's. The exit fails with the climon2 error code,
+  naming `Leave unconfirmed` for that session and no unreleased handle,
+  unreturned run or unjoined thread, so a relay that withholds its answer
+  delays the exit by the deadline at most and never makes it a fail-stop.
 - **Link loss.** When a link connection ends, every stream of it ends as a
   lost connection that proves nothing of its Leave, and is not retried. A
   new link connection stops the supervisor retrying that relay's sessions;
@@ -1282,7 +1291,8 @@ client is the client-instance interface's other adapter.
 each stream; `tests/common` holds the relays both contract files use. The
 Pair layer is in `climon2-e2e/tests/streams.rs`, and the Monitor and Fault
 layers of HOS-01, HOS-02 and HOS-04, against a hostile relay, in
-`climon2-e2e/tests/hostile.rs`.
+`climon2-e2e/tests/hostile.rs`, with the exit a relay that never ends a
+stream leads to.
 
 ## Link loss and redial (#504)
 

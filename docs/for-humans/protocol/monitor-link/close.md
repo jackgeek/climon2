@@ -1,6 +1,6 @@
 # Close — `0x02`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its codes and "not paired" for a key the relay does not remember; no released program speaks it yet, and nothing yet acts on a reason or sends Leave.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its codes and "not paired" for a key the relay does not remember. The relay sends "cut", "relay stopping", "on hold", "busy", "replaced" and "superseded", and the hub monitor sends "hub monitor disconnected" and "hub monitor stopped" (#506). The hub monitor redials at the pace each reason gives (#504). No released program speaks it yet, and nothing yet sends "relay restarting for an upgrade" or "forgotten by the hub monitor", or sends "not paired" on a live link.**
 Either end ends or refuses a [monitor link](../../../../GLOSSARY.md#monitor-links)
 deliberately, giving the reason. See the [overview](../README.md),
 [glossary](../../../../GLOSSARY.md), [terms](../TERMS.md) and the
