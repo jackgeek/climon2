@@ -364,23 +364,29 @@ def processes():
 
 
 def linux_processes():
-    table = {}
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdigit():
-            continue
-        try:
-            fields = Path(entry.path, "stat").read_text().rsplit(")", 1)[1].split()
-        except OSError:
-            continue
-        state, parent = fields[:2]
-        if state == "Z":
-            continue
-        try:
-            executable = os.readlink(Path(entry.path, "exe"))
-        except OSError:
-            executable = None
-        table[int(entry.name)] = Process(int(parent), executable, None)
-    return table
+    found = (
+        (int(entry.name), linux_process(entry.path))
+        for entry in os.scandir("/proc")
+        if entry.name.isdigit()
+    )
+    return {pid: process for pid, process in found if process is not None}
+
+
+def linux_process(folder):
+    """The process whose /proc folder is `folder`, or None for a zombie or a process gone."""
+    try:
+        # The name before the last ")" is whatever bytes the executable's name held.
+        fields = Path(folder, "stat").read_bytes().rsplit(b")", 1)[1].split()
+    except OSError:
+        return None
+    state, parent = fields[:2]
+    if state == b"Z":
+        return None
+    try:
+        executable = os.readlink(Path(folder, "exe"))
+    except OSError:
+        executable = None
+    return Process(int(parent), executable, None)
 
 
 def ps_processes():
