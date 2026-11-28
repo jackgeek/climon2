@@ -282,6 +282,29 @@ impl RelayHome {
         }
     }
 
+    /// Forgets, from the relay's forget box, the hub monitor whose key
+    /// fingerprint starts with `print`: opens the box, moves the highlight
+    /// down to it, chooses it and confirms.
+    pub fn forget(&mut self, print: &str) {
+        self.press("f");
+        self.wait_for(" Forget which hub monitor?");
+        let highlighted = |screen: &str| {
+            screen
+                .lines()
+                .any(|line| line.starts_with('>') && line.contains(print))
+        };
+        let deadline = Instant::now() + TIMEOUT;
+        while !highlighted(&self.screen()) {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            self.press("\x1b[B");
+            thread::sleep(Duration::from_millis(300));
+        }
+        self.press("\r");
+        self.wait_for(" Its link closes now, and it needs a new PIN to pair again.");
+        self.press("y");
+        self.wait_for(" f Forget  s Stop");
+    }
+
     /// Types `keys` at the relay's terminal.
     pub fn press(&mut self, keys: &str) {
         self.terminal.send(keys).unwrap();
@@ -372,11 +395,45 @@ fn finished(mut command: Command, stdin: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// `c2 monitor forget <relay>` in `hub`'s home.
+pub fn forget(hub: &Package, relay: &str) -> Output {
+    scripted(hub, "c2", &["monitor", "forget", relay])
+}
+
 /// `c2 m p <address>` in `hub`'s home, in a terminal of its own.
 pub fn pair_in_terminal(hub: &Package, address: &str) -> Terminal {
     let mut command = hub.command("c2");
     command.args(["m", "p", address]);
     Terminal::spawn(command, ROWS, COLS).unwrap()
+}
+
+/// The contents of every general log `package` wrote whose name starts
+/// with `role`.
+pub fn logged(package: &Package, role: &str) -> String {
+    let logs = package.logs().into_iter().filter(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        name.starts_with(role)
+    });
+    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
+}
+
+/// How many times `package`'s `role` logs say `text`.
+pub fn times(package: &Package, role: &str, text: &str) -> usize {
+    logged(package, role).matches(text).count()
+}
+
+/// Waits until `package`'s `role` logs say `text` `count` times.
+pub fn says(package: &Package, role: &str, text: &str, count: usize) {
+    let deadline = Instant::now() + TIMEOUT;
+    while times(package, role, text) < count {
+        assert!(
+            Instant::now() < deadline,
+            "{text:?} logged {} times, not {count}:\n{}",
+            times(package, role, text),
+            logged(package, role)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The file `name` of `package`'s `links/` folder, parsed, if it exists.
