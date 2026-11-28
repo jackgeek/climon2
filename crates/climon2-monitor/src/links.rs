@@ -19,7 +19,11 @@ use climon2_platform::{
     link_socket::{self, LinkStream},
     randomness,
 };
-use std::{fmt, io, time::Duration};
+use std::{
+    fmt, io,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 /// The PIN a user types for a relay's link invitation.
 pub use climon2_link::Pin;
@@ -165,6 +169,7 @@ fn remember(
         paired_at: now,
         last_linked_at: Some(now),
         disconnected: false,
+        forgotten_by_relay: false,
     };
     let paired = Paired {
         name: record.name.clone(),
@@ -173,6 +178,26 @@ fn remember(
     relays.insert(record).map_err(|_| full())?;
     pairing::save_relays(store, &relays)?;
     Ok(paired)
+}
+
+/// Held while this process changes `relays.json`, so that no two of its
+/// threads lose each other's change.
+static RELAYS: Mutex<()> = Mutex::new(());
+
+/// Reads the relays `store` keeps, applies `change` and writes them back:
+/// one change at a time in this process. A change that fails writes
+/// nothing.
+pub(crate) fn change_relays<T>(
+    store: &KeyStore,
+    change: impl FnOnce(&mut Pairings<Relay>) -> io::Result<T>,
+) -> io::Result<T> {
+    // Nothing is written until the change is whole, so a panic elsewhere
+    // leaves nothing half-done.
+    let _one = RELAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut relays = pairing::load_relays(store)?;
+    let changed = change(&mut relays)?;
+    pairing::save_relays(store, &relays)?;
+    Ok(changed)
 }
 
 fn full() -> io::Error {

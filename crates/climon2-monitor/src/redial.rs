@@ -48,6 +48,11 @@ pub(crate) const LOST: Ending = ending(Pace::Backoff, "link lost");
 pub(crate) const DISCONNECTED: Ending = ending(Pace::Never, "disconnected");
 /// The relay shares no link revision with this monitor (#508).
 pub(crate) const INCOMPATIBLE: Ending = ending(Pace::Slow, "incompatible");
+/// The relay forgot this hub monitor: it answered "not paired" (#507).
+pub(crate) const NOT_PAIRED: Ending =
+    ending(Pace::Never, "the relay no longer remembers this monitor");
+/// The hub monitor's user forgot the relay (#507).
+pub(crate) const FORGOTTEN: Ending = ending(Pace::Never, "forgotten");
 
 /// How the relay's Close goes on.
 const RELAY_CLOSES: [(RelayClose, Ending); 9] = [
@@ -57,10 +62,7 @@ const RELAY_CLOSES: [(RelayClose, Ending); 9] = [
         ending(Pace::Backoff, "relay stopping"),
     ),
     (RelayClose::Restarting, ending(Pace::Backoff, "upgrade")),
-    (
-        RelayClose::NotPaired,
-        ending(Pace::Never, "the relay no longer remembers this monitor"),
-    ),
+    (RelayClose::NotPaired, NOT_PAIRED),
     (RelayClose::OnHold, ending(Pace::Slow, "on hold")),
     (RelayClose::Busy, ending(Pace::Slow, "busy")),
     (RelayClose::Replaced, ending(Pace::Slow, "replaced")),
@@ -78,7 +80,7 @@ const HUB_CLOSES: [(HubClose, Ending); 4] = [
         ending(Pace::Slow, "protocol violation"),
     ),
     (HubClose::Disconnected, DISCONNECTED),
-    (HubClose::Forgotten, ending(Pace::Never, "forgotten")),
+    (HubClose::Forgotten, FORGOTTEN),
     (
         HubClose::Stopped,
         ending(Pace::Never, "the monitor stopped"),
