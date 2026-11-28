@@ -113,6 +113,8 @@ enum Played {
     /// As `Titled`, and grants itself control at once, unasked, and
     /// restores [`HIJACKED`].
     Hijacking(&'static [u8]),
+    /// As `Titled`, but never answers Close stream with Stream ended.
+    Withholding(&'static [u8]),
     /// Refuses its stream with [`REFUSAL`].
     Refused,
 }
@@ -129,7 +131,7 @@ fn answering(played: BTreeMap<[u8; 16], Played>) -> support::hostile::Answer {
             let how = played[&open.session];
             streams.insert(record.stream, (how, open.generation));
             match how {
-                Played::Titled(_) | Played::Hijacking(_) => {
+                Played::Titled(_) | Played::Hijacking(_) | Played::Withholding(_) => {
                     vec![RelayStream::Opened(StreamOpened {
                         capabilities: vec!["status-v1".into()],
                     })]
@@ -151,10 +153,10 @@ fn answering(played: BTreeMap<[u8; 16], Played>) -> support::hostile::Answer {
                 .map(|data| RelayStream::Event(Event { generation, data }))
                 .collect()
         }
-        HubStream::Close => {
-            let (_, generation) = streams[&record.stream];
-            vec![RelayStream::Ended(left(generation))]
-        }
+        HubStream::Close => match streams[&record.stream] {
+            (Played::Withholding(_), _) => Vec::new(),
+            (_, generation) => vec![RelayStream::Ended(left(generation))],
+        },
         _ => Vec::new(),
     })
 }
@@ -180,6 +182,7 @@ fn played_request(how: Played, request: &client::Request) -> Vec<Data> {
     let (title, hijacking) = match how {
         Played::Titled(title) => (title, false),
         Played::Hijacking(title) => (title, true),
+        Played::Withholding(title) => (title, false),
         Played::Refused => return Vec::new(),
     };
     let mut delivered = answered(title, request);
@@ -587,5 +590,57 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     relay.finish();
     yak.stop();
     kill_session(&hub, &local);
+    hub.assert_clean();
+}
+
+/// A hostile relay that never answers Close stream with Stream ended
+/// holds the hub monitor's exit until `deadlines.shutdown_ms` and no
+/// longer. Its stream is then given up: the exit fails with the climon2
+/// error code, naming that session's Leave as unconfirmed and nothing
+/// else, with no claim of unreleased handles or unjoined threads, for the
+/// monitor holds nothing of the session's (owner decision on #516).
+#[test]
+fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
+    let hub = Package::new();
+    let withheld = id(1);
+    let played = BTreeMap::from([(withheld, Played::Withholding(b"withheld"))]);
+    let relay = HostileRelay::start(
+        "evil",
+        vec![Plan::Held {
+            advertised: vec![advertised(withheld, b"withheld-cmd", &[], b"/")],
+            answer: answering(played),
+        }],
+    );
+    paired(&hub, &relay);
+    let limits = serde_json::json!({"limits": {
+        "retry": {"initial_ms": 200},
+        "deadlines": {"shutdown_ms": 2000}
+    }});
+    let mut monitor = hub_monitor_with(&hub, limits);
+    lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
+
+    monitor.send("\x1dx").unwrap();
+    let asked = std::time::Instant::now();
+    assert_eq!(monitor.wait_exit(TIMEOUT).unwrap(), 125);
+    let took = asked.elapsed();
+    assert!(took >= std::time::Duration::from_secs(2), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    let shown: String = monitor.screen().lines().collect();
+    let session = "session 0d5c0000-0000-4000-8000-000000000001 on ";
+    assert!(
+        shown.contains("climon2: error: monitor shutdown unconfirmed: "),
+        "{shown}"
+    );
+    assert!(shown.contains(session), "{shown}");
+    assert!(shown.contains(": Leave unconfirmed (logs: "), "{shown}");
+    for claim in [
+        "no terminal evidence",
+        "not released",
+        "not destroyed",
+        "not joined",
+    ] {
+        assert!(!shown.contains(claim), "{claim}: {shown}");
+    }
+    relay.finish();
     hub.assert_clean();
 }

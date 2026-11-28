@@ -15,7 +15,7 @@ use climon2_core::{
     config::{ConfigSource, Limits, RelayConfig},
     keys::ClientSettings,
     layout::{ExecutableHome, HomeLayout, VersionBinary},
-    pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey},
+    pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
     relay::RelayArgs,
     session::enclosing_depth,
 };
@@ -96,14 +96,21 @@ impl Startup {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let address = arguments.listen(&configuration(&home)?);
-        Start { arguments, own }.claimed(home, address, handed(environment))
+        let start = Start {
+            arguments,
+            own,
+            restarted: false,
+        };
+        start.claimed(home, address, handed(environment))
     }
 }
 
-/// What a start is told: its arguments, and the session it runs in.
+/// What a start is told: its arguments, the session it runs in, and
+/// whether a relay restarting for an upgrade started it.
 struct Start {
     arguments: RelayArgs,
     own: Option<SessionId>,
+    restarted: bool,
 }
 
 impl Start {
@@ -125,7 +132,11 @@ impl Start {
     /// The start that takes over what `value` hands over.
     fn taken_over(self, value: &OsString, home: HomeLayout) -> io::Result<Startup> {
         let (listener, lock) = take_over(value, &home)?.into_parts();
-        self.locked(lock, home, || bound(listener))
+        let restarted = Self {
+            restarted: true,
+            ..self
+        };
+        restarted.locked(lock, home, || bound(listener))
     }
 
     /// The start once the home is this relay's: it reads the pairing store
@@ -136,7 +147,7 @@ impl Start {
         home: HomeLayout,
         listen: impl FnOnce() -> io::Result<(LinkListener, SocketAddr)>,
     ) -> io::Result<Startup> {
-        let (identity, remembered) = keys(&home)?;
+        let (identity, remembered) = keys(&home, self.restarted)?;
         let embedding = embedding(&home)?;
         let (listener, address) = listen()?;
         Startup {
@@ -266,13 +277,31 @@ fn uninstalled() -> Load {
 }
 
 /// The relay's identity, made on its first start (ST5), and the hub
-/// monitors it remembers. A damaged store refuses the start.
-fn keys(home: &HomeLayout) -> io::Result<(StaticKey, Remembered)> {
+/// monitors it remembers. A relay its user starts always accepts links, so
+/// a recorded hold is lifted (U9, RT14); only the upgrade restart, which
+/// `restarted` says this start is, keeps one (#509). A damaged store
+/// refuses the start.
+fn keys(home: &HomeLayout, restarted: bool) -> io::Result<(StaticKey, Remembered)> {
     let files = KeyStore::open(&home.links())?;
     let identity = pairing::relay_identity_at_start(&files, new_identity)?;
     let remembered = pairing::load_hub_monitors(&files)?;
+    let remembered = lifted(&files, remembered, restarted)?;
     let identity = StaticKey::from_private(*identity.private_key.expose());
     Ok((identity, Remembered::new(files, remembered)))
+}
+
+/// `remembered`, with any hold it records lifted and written to `files`,
+/// unless the relay `restarted` for an upgrade.
+fn lifted(
+    files: &KeyStore,
+    mut remembered: RelayPairings,
+    restarted: bool,
+) -> io::Result<RelayPairings> {
+    if remembered.hold && !restarted {
+        remembered.hold = false;
+        pairing::save_hub_monitors(files, &remembered)?;
+    }
+    Ok(remembered)
 }
 
 /// A new identity keypair, from the operating system's generator.
@@ -611,6 +640,29 @@ mod tests {
              CLIMON2_RELAY_HANDOVER does not name two descriptors: \"3\""
         );
         Startup::in_home(any_port(), home.path(), &[]).expect("nothing was locked");
+    }
+
+    /// AUTH-03 (U9, RT14): a relay its user starts lifts a recorded hold
+    /// and keeps every pairing.
+    #[test]
+    fn a_started_relay_lifts_a_recorded_hold() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let files = KeyStore::open(&home.path().join("links")).unwrap();
+        let mut remembered = pairing::load_hub_monitors(&files).unwrap();
+        remembered.hold = true;
+        let hub = pairing::HubMonitor {
+            public_key: StoredKey::new([5; 32]),
+            name: "laptop".into(),
+            paired_at: 1,
+            last_linked_at: None,
+        };
+        remembered.hub_monitors.insert(hub.clone()).unwrap();
+        pairing::save_hub_monitors(&files, &remembered).unwrap();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let remembered = pairing::load_hub_monitors(&files).unwrap();
+        assert!(!remembered.hold);
+        assert_eq!(remembered.hub_monitors.records(), [hub]);
     }
 
     /// The test harness runs with no terminal on its standard input.
