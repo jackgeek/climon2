@@ -30,6 +30,9 @@ struct Script {
     drain_fails: bool,
     /// Run returns leaving no terminal evidence.
     no_terminal: bool,
+    /// Run returns this long after shutdown: a daemon slow to accept the
+    /// Leave, which the library waits for up to `deadlines.leave_ms`.
+    leave_takes: Option<Duration>,
 }
 
 enum Item {
@@ -177,6 +180,11 @@ extern "C" fn run(instance: *mut Instance, _: *mut RunReport) -> Call {
     let mut state = fake.state();
     while !state.shutdown {
         state = fake.changed.wait(state).unwrap();
+    }
+    if let Some(takes) = fake.script.leave_takes {
+        drop(state);
+        thread::sleep(takes);
+        state = fake.state();
     }
     if !fake.script.no_terminal {
         state.queue.push_back(Item::Terminal);
@@ -920,4 +928,36 @@ fn every_client_stops_when_the_link_ends() {
         assert!(the_fake(last).calls().contains(&"destroy".to_owned()));
     }
     assert!(link.sent.is_empty());
+}
+
+/// LOSS-03 (#198, item 5): when the link ends every client is asked to
+/// leave at once, so a daemon slow to accept its Leave delays no other:
+/// the other client is cleaned up and destroyed while the slow one still
+/// waits.
+#[test]
+fn loss_03_a_slow_leave_delays_no_other() {
+    let relay = Relay::new(&["2.4.0"]);
+    let mut streams = Streams::new(&relay.embedding);
+    let mut link = Link::default();
+    let slow = Duration::from_secs(3);
+    script(
+        17,
+        Script {
+            leave_takes: Some(slow),
+            ..Script::default()
+        },
+    );
+    streams.hear(vec![open(1, 17), open(2, 18)], advertised, &mut link);
+    served(&mut streams, &mut link, |_, link| has(link, 2));
+    link.linked_off = true;
+    let ended = Instant::now();
+    streams.close();
+    let destroyed = |last| the_fake(last).calls().contains(&"destroy".to_owned());
+    served(&mut streams, &mut link, |_, _| destroyed(18));
+    assert!(ended.elapsed() < slow, "the other client waited");
+    assert!(!destroyed(17), "the slow one is still leaving");
+    let calls = the_fake(17).calls();
+    assert!(calls.contains(&"shutdown".to_owned()), "{calls:?}");
+    served(&mut streams, &mut link, |streams, _| streams.idle());
+    assert!(destroyed(17));
 }
