@@ -43,8 +43,10 @@ const T0: u64 = 1_800_000_000_000;
 
 /// A session on `package`'s machine titled `title` that reports `working`,
 /// writes what it receives to `$HOME/<title>.got`, shows its size on its
-/// second row as `SIZE <rows> <cols>`, and reports the state written to
-/// `$HOME/<title>.state`, until `$HOME/finish` exists or two minutes pass.
+/// second row as `SIZE <rows> <cols>`, reports the state written to
+/// `$HOME/<title>.state`, and shows on its third row, once, each text
+/// written to `$HOME/<title>.say`, until `$HOME/finish` exists or two
+/// minutes pass.
 fn watched(package: &Package, title: &str) -> String {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
@@ -55,6 +57,9 @@ fn watched(package: &Package, title: &str) -> String {
          r=$(cat \"$HOME/{title}.state\" 2>/dev/null); \
          if [ -n \"$r\" ] && [ \"$r\" != \"$w\" ]; then \
          printf '\\033]7501;state=%s\\033\\\\' \"$r\"; w=$r; fi; \
+         if [ -e \"$HOME/{title}.say\" ]; then \
+         printf '\\033[3;1H%s\\033[K' \"$(cat \"$HOME/{title}.say\")\"; \
+         rm \"$HOME/{title}.say\"; fi; \
          sleep 0.05; done; kill $!"
     );
     headless(package, &script)
@@ -82,6 +87,19 @@ fn report_state(package: &Package, title: &str, state: &str) {
     let staged = home.join(format!("{title}.state.new"));
     fs::write(&staged, state).unwrap();
     fs::rename(staged, home.join(format!("{title}.state"))).unwrap();
+}
+
+/// Proves that `terminal`'s client, just granted control of the
+/// [`watched`] session `title` and showing its restoration, is past it
+/// without typing: keys typed while a client restores are dropped,
+/// and it writes the session's live output only after its restoration. The
+/// session shows `text`, which must be new to it, as live output.
+fn past_restoration(package: &Package, terminal: &mut Terminal, title: &str, text: &str) {
+    let home = package.isolation.home();
+    let staged = home.join(format!("{title}.say.new"));
+    fs::write(&staged, text).unwrap();
+    fs::rename(staged, home.join(format!("{title}.say"))).unwrap();
+    shows(terminal, text);
 }
 
 /// Waits until the [`watched`] session `title` has received exactly
@@ -127,12 +145,14 @@ fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
     }
 }
 
-/// Opens the selector, searches for `text` and selects its one row.
+/// Opens the selector, searches for `text` and selects its one row once
+/// it is Running: Enter acquires only a row whose client is connected,
+/// and a row shows its status only then. A title can come before.
 fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1ds").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(text).unwrap();
-    lists(monitor, &[&[text]]);
+    lists(monitor, &[&["Running", text]]);
     monitor.send("\r").unwrap();
 }
 
@@ -400,6 +420,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     let taken = Instant::now();
     shows(&mut attach, "SIZE 24 80");
     assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+    past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
     received_by(&relay.package, "Alpha", b"from the relay's machine");
 
