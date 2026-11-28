@@ -2,8 +2,10 @@
 //! ADR 0011): one thread per relay that is not disconnected dials it,
 //! holds the link and hands what the relay advertises to the monitor,
 //! which applies it on its own thread. A link that ends is dialled again
-//! after `monitor.limits.retry.initial_ms`; the redial backoff, its reset
-//! and the slower redial against a refusing relay come with #504. Each dial
+//! after `monitor.limits.retry.initial_ms`; the redial backoff and its
+//! reset come with #504. A relay that refuses the link as incompatible,
+//! sharing no link revision, is dialled again at the slow pace, once a
+//! minute varied by `retry.jitter_percent` (K8, #508). Each dial
 //! reads the relay's record afresh, so a changed address is dialled and a
 //! relay that was forgotten or disconnected is not. Each relay's link also
 //! carries the session streams the client supervisor opens to its sessions
@@ -11,8 +13,8 @@
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
-use crate::relayed::Relays;
-use climon2_core::{layout::HomeLayout, pairing::Relay};
+use crate::{relayed::Relays, supervisor::backoff};
+use climon2_core::{config::Backoff, layout::HomeLayout, pairing::Relay};
 use climon2_link::{Advertisement, PublicKey};
 use std::{
     io,
@@ -33,15 +35,39 @@ pub(crate) enum Heard {
     Linked(PublicKey),
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
+    /// The relay refused the link: it shares no link revision with this
+    /// monitor. Heard once each time it starts refusing.
+    Incompatible(PublicKey),
 }
 
-/// How the hub monitor links: the ceiling its Hello states, and how long
-/// it waits before dialling a relay again.
+/// How long the hub monitor waits, before jitter, to dial again a relay
+/// that refused its link as incompatible: a release constant (K8).
+const SLOW_PACE_MS: u32 = 60_000;
+
+/// How the hub monitor links: the ceiling its Hello states, how long it
+/// waits before dialling a relay again, and how much the slow pace varies.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Dialling {
     pub(crate) largest_record: u32,
     pub(crate) redial: Duration,
+    pub(crate) jitter_percent: u32,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl Dialling {
+    /// How long to wait before the next dial of a relay, by `random`, a
+    /// uniformly random value: the slow pace when it refused the link as
+    /// `incompatible`, 60 seconds varied either way by the jitter and
+    /// never growing, otherwise the ordinary wait.
+    fn wait(&self, incompatible: bool, random: u64) -> Duration {
+        let slow = Backoff {
+            initial_ms: SLOW_PACE_MS,
+            cap_ms: u32::MAX,
+            jitter_percent: self.jitter_percent,
+        };
+        [self.redial, backoff::delay(slow, 0, random)][usize::from(incompatible)]
+    }
 }
 
 /// The links to every remembered relay, held until [`Remote::stop`].
@@ -56,17 +82,22 @@ pub(crate) struct Remote {
 
 impl Remote {
     /// Starts a link to each relay remembered in `home` that is not
-    /// disconnected. A store that cannot be read is an error.
-    pub(crate) fn start(home: &HomeLayout, dialling: Dialling) -> io::Result<Self> {
+    /// disconnected, each logging to `dispatch`. A store that cannot be
+    /// read is an error.
+    pub(crate) fn start(
+        home: &HomeLayout,
+        dialling: Dialling,
+        dispatch: &tracing::Dispatch,
+    ) -> io::Result<Self> {
         let remembered = remembered(home)?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let relays = remembered.iter().map(named).collect();
         #[cfg(unix)]
-        let streams = hold::all(home, &remembered, dialling, &report, &stopping)?;
+        let streams = hold::all(home, &remembered, (dialling, dispatch), &report, &stopping)?;
         #[cfg(not(unix))]
         let streams = {
-            let _ = (dialling, report);
+            let _ = (dialling, dispatch, report);
             std::collections::BTreeMap::new()
         };
         Ok(Self {
@@ -139,7 +170,7 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Hello, HubClose, HubEnd, Link, Next, PublicKey, Randomness, RelayRecord,
+        Carrier, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness, RelayRecord,
         Revisions, StaticKey, Time, display_name, drive,
     };
     use climon2_platform::{
@@ -167,11 +198,12 @@ mod hold {
     const TICK: Duration = Duration::from_millis(10);
 
     /// Holds the link of each of `remembered` that is not disconnected,
-    /// each on a thread of its own; their session streams, by relay.
+    /// each on a thread of its own that logs to the dispatch `dialling`
+    /// names; their session streams, by relay.
     pub(super) fn all(
         home: &HomeLayout,
         remembered: &[Relay],
-        dialling: Dialling,
+        dialling: (Dialling, &tracing::Dispatch),
         report: &Sender<Heard>,
         stopping: &Arc<AtomicBool>,
     ) -> io::Result<BTreeMap<PublicKey, Arc<Relayed>>> {
@@ -189,11 +221,12 @@ mod hold {
     fn start(
         home: &HomeLayout,
         relay: &Relay,
-        dialling: Dialling,
+        (dialling, dispatch): (Dialling, &tracing::Dispatch),
         report: &Sender<Heard>,
         stopping: &Arc<AtomicBool>,
         relayed: &Arc<Relayed>,
     ) -> io::Result<()> {
+        let dispatch = dispatch.clone();
         let held = Held {
             store: KeyStore::open(&home.links())?,
             relay: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()),
@@ -204,7 +237,7 @@ mod hold {
         };
         thread::Builder::new()
             .name("relay link".into())
-            .spawn(move || held.hold())?;
+            .spawn(move || tracing::dispatcher::with_default(&dispatch, || held.hold()))?;
         Ok(())
     }
 
@@ -223,15 +256,46 @@ mod hold {
         /// Dials and holds the link, then dials again after the wait,
         /// while the relay is still remembered and not disconnected.
         fn hold(&self) {
+            let mut refused = None;
             while !self.stopping() {
                 let Some(relay) = self.current() else {
                     return;
                 };
-                if let Err(error) = self.link(&relay) {
-                    tracing::info!(%error, relay = relay.name, "relay link ended");
-                }
-                self.rest();
+                let ended = self.link(&relay);
+                let incompatible = self.judge(&relay, ended, &mut refused);
+                self.rest(self.dialling.wait(incompatible, super::backoff::random()));
             }
+        }
+
+        /// How a link connection to `relay` ended: whether the relay
+        /// refused it as incompatible. One that starts refusing, or
+        /// refuses with another list than it `refused` with last, is
+        /// logged with both lists and the machine to upgrade, and heard by
+        /// the monitor: a change of link state, not every dial.
+        fn judge(
+            &self,
+            relay: &Relay,
+            ended: io::Result<Option<Revisions>>,
+            refused: &mut Option<Revisions>,
+        ) -> bool {
+            let theirs = ended
+                // Every failed dial ends here, so it is not a change of
+                // link state for the log (R, spec #488 story 112).
+                .inspect_err(
+                    |error| tracing::debug!(%error, relay = relay.name, "relay link ended"),
+                )
+                .unwrap_or_default();
+            if let Some(revisions) = theirs
+                .as_ref()
+                .filter(|theirs| Some(*theirs) != refused.as_ref())
+            {
+                let why = crate::links::incompatible(&Revisions::published(), revisions);
+                tracing::warn!(relay = relay.name, "relay link refused: {why}");
+                let _ = self.report.send(Heard::Incompatible(self.relay));
+            }
+            let incompatible = theirs.is_some();
+            *refused = theirs;
+            incompatible
         }
 
         fn stopping(&self) -> bool {
@@ -249,8 +313,10 @@ mod hold {
             (!relay.disconnected).then(|| relay.clone())
         }
 
-        /// One link connection to `relay`, driven until it ends.
-        fn link(&self, relay: &Relay) -> io::Result<()> {
+        /// One link connection to `relay`, driven until it ends: the
+        /// relay's link revisions when it refused the link as
+        /// incompatible.
+        fn link(&self, relay: &Relay) -> io::Result<Option<Revisions>> {
             let stream = link_socket::dial_named(&relay.address, CONNECT_WAIT)?;
             let own = StaticKey::from_private(*relay.private_key.expose());
             let name = display_name(&host_name::get().unwrap_or_default());
@@ -259,19 +325,22 @@ mod hold {
                 .expect("this release's Hello is valid");
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
             let mut linked = None;
-            let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked));
+            let between = |end: &mut HubEnd| Ok(self.between(end, &relay.name, &mut linked));
             let driven = drive(&mut end, &mut Wire(stream), &mut System, between);
             if let Some(connection) = linked {
                 self.relayed.lost(connection);
             }
-            driven
+            driven.map(|()| match end.opening() {
+                Opening::Incompatible { theirs } => Some(theirs.clone()),
+                _ => None,
+            })
         }
 
         /// Between two steps of the link: its establishment and what the
         /// relay advertised go to the monitor, the session streams' records
         /// both ways, and a stopping monitor closes it.
-        fn between(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> Next {
-            let sent = self.heard(end, linked);
+        fn between(&self, end: &mut HubEnd, name: &str, linked: &mut Option<u64>) -> Next {
+            let sent = self.heard(end, name, linked);
             if !self.stopping() {
                 return [Next::Wait, Next::Step][usize::from(sent)];
             }
@@ -285,11 +354,8 @@ mod hold {
         /// since the last step go to the monitor; what the relay sent on
         /// session streams goes to them, and what they have to send goes
         /// out. Whether anything was given to send.
-        fn heard(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> bool {
-            if linked.is_none() && matches!(end.link(), Link::Established(_)) {
-                *linked = Some(self.relayed.linked());
-                let _ = self.report.send(Heard::Linked(self.relay));
-            }
+        fn heard(&self, end: &mut HubEnd, name: &str, linked: &mut Option<u64>) -> bool {
+            self.established(end, name, linked);
             let Some(connection) = *linked else {
                 return false;
             };
@@ -301,6 +367,19 @@ mod hold {
             // refused, still ends it here.
             let _ = end.violations();
             self.send(end)
+        }
+
+        /// The link to the relay the user calls `name` is established,
+        /// once: the monitor hears of it, and the log records it with the
+        /// release the relay stated, as hostile text (V14, R16).
+        fn established(&self, end: &HubEnd, name: &str, linked: &mut Option<u64>) {
+            let (None, Link::Established(peer)) = (*linked, end.link()) else {
+                return;
+            };
+            *linked = Some(self.relayed.linked());
+            let release = display_name(peer.hello.release());
+            tracing::info!(relay = name, release, "relay linked");
+            let _ = self.report.send(Heard::Linked(self.relay));
         }
 
         /// What the relay sent goes to the monitor, or to its stream.
@@ -333,9 +412,9 @@ mod hold {
             !outgoing.is_empty()
         }
 
-        /// Waits before the next dial, or until the monitor stops.
-        fn rest(&self) {
-            let until = Instant::now() + self.dialling.redial;
+        /// Waits `wait` before the next dial, or until the monitor stops.
+        fn rest(&self, wait: Duration) {
+            let until = Instant::now() + wait;
             while !self.stopping() {
                 let Some(left) = until.checked_duration_since(Instant::now()) else {
                     return;
@@ -372,5 +451,33 @@ mod hold {
         fn fill(&mut self, bytes: &mut [u8]) {
             randomness::fill(bytes).expect("the operating system's generator gives bytes");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// K8 and REV-02 (pure supplement): a relay that refused its link as
+    /// incompatible is dialled again at the slow pace, 60 seconds varied
+    /// either way by `retry.jitter_percent` and never growing past it;
+    /// any other ending waits the ordinary redial.
+    #[test]
+    fn an_incompatible_relay_waits_the_slow_pace() {
+        let dialling = Dialling {
+            largest_record: 4_096,
+            redial: Duration::from_millis(200),
+            jitter_percent: 20,
+        };
+        let millis = |incompatible, random| dialling.wait(incompatible, random).as_millis();
+        assert_eq!(millis(false, 7), 200);
+        assert_eq!(millis(true, 0), 48_000);
+        assert_eq!(millis(true, 12_000), 60_000);
+        assert_eq!(millis(true, 24_000), 72_000);
+        let steady = Dialling {
+            jitter_percent: 0,
+            ..dialling
+        };
+        assert_eq!(steady.wait(true, 5).as_millis(), 60_000);
     }
 }

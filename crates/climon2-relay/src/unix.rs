@@ -75,6 +75,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
         unserved: serving.links.unserved(),
+        refused: serving.links.refused().clone(),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -87,6 +88,7 @@ struct Relay {
     desk: Desk,
     /// How many live sessions the established link does not serve.
     unserved: Arc<AtomicUsize>,
+    refused: links::Refused,
 }
 
 impl Relay {
@@ -95,6 +97,7 @@ impl Relay {
             address: self.address,
             invitation: self.desk.shown(links::now()),
             unserved: self.unserved.load(Ordering::Relaxed),
+            incompatible: self.refused.latest(),
         }
     }
 }
@@ -167,6 +170,7 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
             unserved: Arc::default(),
+            refused: links::Refused::default(),
         }
     }
 
@@ -176,6 +180,7 @@ mod tests {
         let view = relay.view();
         assert_eq!(view.address, relay.address);
         assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.incompatible, None);
     }
 
     #[test]
