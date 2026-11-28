@@ -2,7 +2,7 @@
 //! the link invitation under that, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
 //! bound, how to pair and how to stop.
-use crate::{desk::Shown, keys, links::Incompatible};
+use crate::{current, desk::Shown, keys, links::Incompatible};
 use climon2_core::protocol::TerminalSize;
 use climon2_link::Revisions;
 use ratatui::{
@@ -26,9 +26,21 @@ pub(crate) struct View {
     pub(crate) address: SocketAddr,
     /// The link invitation.
     pub(crate) invitation: Shown,
+    /// The relay's current link (#504).
+    pub(crate) link: current::Shown,
     /// The latest hub monitor that could not link, sharing no link
     /// revision with this relay, until a link or a pairing succeeds.
     pub(crate) incompatible: Option<Incompatible>,
+}
+
+/// The row under the invitation that names the relay's link, if it has
+/// one to name (U19).
+fn link(view: &View) -> Option<String> {
+    match &view.link {
+        current::Shown::Nothing => None,
+        current::Shown::Linked(name) => Some(format!(" Linked with {name}")),
+        current::Shown::Lost(name) => Some(format!(" Link lost, waiting for {name}")),
+    }
 }
 
 /// The rows under the address that say why a hub monitor could not link
@@ -92,6 +104,9 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     lines.extend(refused.map(Line::raw));
     lines.push(Line::raw(""));
     lines.extend(invitation(view).into_iter().map(Line::raw));
+    if let Some(link) = link(view) {
+        lines.extend([Line::raw(""), Line::raw(link)]);
+    }
     for (offset, line) in (0..above).zip(lines) {
         line.render(row(offset), buffer);
     }
@@ -156,6 +171,7 @@ mod tests {
         View {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             invitation: Shown::Nothing,
+            link: current::Shown::Nothing,
             incompatible: None,
         }
     }
@@ -290,6 +306,36 @@ mod tests {
         let rows = trimmed(&showing(Shown::Ended("The invitation expired")));
         assert_eq!(rows[3], " The invitation expired");
         assert_eq!(rows[4], "");
+    }
+
+    /// LOSS-09 (U19): under the invitation the screen names the linked
+    /// hub monitor, or says it waits for the one whose link was lost.
+    #[test]
+    fn loss_09_the_screen_names_the_link_and_waits_for_a_lost_one() {
+        let linked = View {
+            link: current::Shown::Linked("laptop".into()),
+            ..showing(Shown::Live {
+                pin: "1234-5678".into(),
+            })
+        };
+        assert_eq!(
+            trimmed(&linked),
+            [
+                " Listening",
+                " 127.0.0.1:7222",
+                "",
+                " PIN 1234-5678",
+                " Pair with: c2 monitor pair 127.0.0.1:7222",
+                "",
+                " Linked with laptop",
+                " p Pair  s Stop",
+            ]
+        );
+        let lost = View {
+            link: current::Shown::Lost("laptop".into()),
+            ..loopback()
+        };
+        assert_eq!(trimmed(&lost)[3..5], ["", " Link lost, waiting for laptop"]);
     }
 
     #[test]
