@@ -344,17 +344,24 @@ fn connection(stream: LinkStream, relay: &Relay) {
     if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    over(&end, relay, seat, from);
+    streams.close();
+    while !streams.idle() {
+        streams.serve(&mut Over);
+        thread::sleep(TICK);
+    }
+}
+
+/// A connection from `from` is over as `end` says: the current link, if
+/// it held one as `seat`, learns whether it was lost, and a hub monitor
+/// that could not link, sharing no link revision, is shown.
+fn over(end: &RelayEnd, relay: &Relay, seat: Option<Seat>, from: io::Result<SocketAddr>) {
     if let Some(seat) = seat {
         seat.ended(end.link() == &Link::Ended(Ended::Lost));
     }
     if let (Opening::Incompatible { theirs }, Ok(from)) = (end.opening(), from) {
         let theirs = theirs.clone();
         relay.refused.refused(Incompatible { from, theirs });
-    }
-    streams.close();
-    while !streams.idle() {
-        streams.serve(&mut Over);
-        thread::sleep(TICK);
     }
 }
 
