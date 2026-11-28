@@ -18,6 +18,8 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 tracing = "0.1.44"
 
 [dev-dependencies]
+# Only to read the content fixtures' events (#518).
+serde_json.workspace = true
 tempfile = "3.27.0"
 
 # The relay runs on macOS and Linux, and so does the terminal that drives it.

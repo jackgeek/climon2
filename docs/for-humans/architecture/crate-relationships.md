@@ -160,6 +160,7 @@ flowchart TB
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
     e2e -.->|"dev"| core
+    e2e -.->|"dev"| embed
     e2e -.->|"dev"| fixtures
     e2e -.->|"dev"| install
     e2e -.->|"dev"| link
@@ -281,7 +282,9 @@ advertised sessions into its rows (#502), and the relay holds its own side. The 
 interface and the CLI reach the link code only through them. The test-only
 `climon2-e2e` consumes it as a dev-dependency for the
 [link peer stand-in](../../../GLOSSARY.md#testing), which speaks the link's
-bytes itself.
+bytes itself. It also consumes `climon2-embed` as a dev-dependency, for the
+monitor Open families the content capture asks for as a hub monitor does
+(#518).
 
 **Current (#75):** the [client library](../../../GLOSSARY.md#sessions)'s `cdylib`,
 `libclimon2_client.dylib` on macOS and `libclimon2_client.so` on Linux, is an
