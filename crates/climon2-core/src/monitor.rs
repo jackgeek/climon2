@@ -6,6 +6,8 @@ use std::ffi::OsString;
 
 const PAIR: &str = "pair";
 const PAIR_SHORTCUT: &str = "p";
+const FORGET: &str = "forget";
+const FORGET_SHORTCUT: &str = "f";
 
 /// The arguments of `c2 monitor`, and of the monitor executable the CLI
 /// hands them to.
@@ -13,20 +15,29 @@ const PAIR_SHORTCUT: &str = "p";
 pub enum MonitorArgs {
     /// Bare `c2 monitor`: the monitor itself.
     Start,
-    /// `c2 monitor pair <host:port>`: pair with the relay at `address`, as
-    /// the user typed it. The PIN is read from the terminal or stdin, never
-    /// from an argument (P13, CM10).
-    Pair { address: String },
+    /// `c2 monitor pair <host:port>`, or `c2 monitor pair <relay>` to pair
+    /// again: pair with the relay `relay` names, as the user typed it, a
+    /// remembered relay or an address. The PIN is read from the terminal or
+    /// stdin, never from an argument (P13, CM10, CM13).
+    Pair { relay: String },
+    /// `c2 monitor forget <relay>`: forget the remembered relay `relay`
+    /// names (CM16-17).
+    Forget { relay: String },
 }
 
 impl MonitorArgs {
-    /// Nothing, or `pair` (or `p`) and one nonempty address. Anything else
-    /// is a usage error.
+    /// Nothing, or `pair` (or `p`) or `forget` (or `f`) and one relay.
+    /// Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
         match arguments.as_slice() {
             [] => Ok(Self::Start),
-            [verb, address] if verb == PAIR || verb == PAIR_SHORTCUT => pair(address),
+            [verb, relay] if verb == PAIR || verb == PAIR_SHORTCUT => {
+                named(relay).map(|relay| Self::Pair { relay })
+            }
+            [verb, relay] if verb == FORGET || verb == FORGET_SHORTCUT => {
+                named(relay).map(|relay| Self::Forget { relay })
+            }
             _ => Err(UsageError),
         }
     }
@@ -35,19 +46,18 @@ impl MonitorArgs {
     pub fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::Start => Vec::new(),
-            Self::Pair { address } => vec![PAIR.into(), address.into()],
+            Self::Pair { relay } => vec![PAIR.into(), relay.into()],
+            Self::Forget { relay } => vec![FORGET.into(), relay.into()],
         }
     }
 }
 
-/// `pair`'s address: Unicode, not empty and not a flag, so that no flag is
+/// A verb's relay: Unicode, not empty and not a flag, so that no flag is
 /// ever taken for one.
-fn pair(address: &OsString) -> Result<MonitorArgs, UsageError> {
-    address
+fn named(relay: &OsString) -> Result<String, UsageError> {
+    relay
         .to_str()
-        .filter(|address| !address.is_empty() && !address.starts_with('-'))
-        .map(|address| MonitorArgs::Pair {
-            address: address.to_owned(),
-        })
+        .filter(|relay| !relay.is_empty() && !relay.starts_with('-'))
+        .map(str::to_owned)
         .ok_or(UsageError)
 }
