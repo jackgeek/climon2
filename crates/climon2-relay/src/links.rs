@@ -1203,17 +1203,46 @@ mod tests {
     }
 
     /// A connection that has not linked when the relay restarts just ends,
-    /// with nothing sent: it is closed, not left waiting.
+    /// with nothing more sent: a pairing run that has begun is closed, not
+    /// left waiting.
     #[test]
     fn a_restart_ends_a_connection_with_no_link() {
         let relay = running();
-        let mut early = relay.dial();
+        let pin = relay.mint();
+        let introduction = Introduction::new([9; 32], "laptop").unwrap();
+        let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
+        let mut wire = relay.dial();
+        let opening =
+            climon2_link::End::step(&mut hub, now(), climon2_link::Input::Tick, &mut System);
+        wire.send(&opening.bytes).unwrap();
+        let mut buffer = [0; 64];
+        assert_ne!(
+            wire.receive(&mut buffer, Some(WAIT)).unwrap(),
+            0,
+            "accepted"
+        );
+
+        let restarting = std::time::Instant::now();
         drop(relay.links.restart().unwrap());
-        let mut buffer = [0; 1];
-        match early.receive(&mut buffer, Some(WAIT)) {
-            Ok(received) => assert_eq!(received, 0),
-            Err(error) => assert_ne!(error.kind(), io::ErrorKind::TimedOut),
+        assert!(
+            restarting.elapsed() < Duration::from_secs(10),
+            "the pairing run ended at once, not at its 30-second deadline"
+        );
+        let mut rest = Vec::new();
+        loop {
+            match wire.receive(&mut buffer, Some(WAIT)) {
+                Ok(0) => break,
+                Ok(received) => rest.extend_from_slice(&buffer[..received]),
+                Err(error) => {
+                    assert_ne!(error.kind(), io::ErrorKind::TimedOut);
+                    break;
+                }
+            }
         }
+        assert!(
+            rest.len() < 20,
+            "nothing more than the opening's reply: {rest:?}"
+        );
     }
 
     /// X8: a stopped relay listens no more.
