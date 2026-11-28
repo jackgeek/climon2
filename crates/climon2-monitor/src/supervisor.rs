@@ -636,6 +636,9 @@ struct State {
     /// Sessions waiting for a Kill-only instance, from when it may be
     /// admitted: started ahead of every waiting client.
     killing: BTreeMap<SessionAt, Instant>,
+    /// Starts asked for while an earlier instance of the session was still
+    /// ending: each waits until that one is joined (#503).
+    owed: BTreeMap<SessionAt, Subject>,
     /// The most requests one instance's pending ledger holds: every request
     /// its library may have accepted, queued or under way.
     ledger: usize,
@@ -683,6 +686,7 @@ impl State {
             forgotten: BTreeSet::new(),
             removing: BTreeMap::new(),
             killing: BTreeMap::new(),
+            owed: BTreeMap::new(),
             loads: Vec::new(),
             ended: Vec::new(),
             waits,
@@ -1022,20 +1026,24 @@ impl State {
         self.spawn_owner(spawn, subject, Role::KillOnly);
     }
 
-    /// `subject`'s session waits for its first start. A session that
-    /// already has an instance, a start waiting or a Delete under way
-    /// needs no other; one waiting out a retry's backoff starts again now,
-    /// since a relay that advertises it again has just linked again (#503).
-    /// Asking proves it is not gone.
+    /// `subject`'s session waits for its first start. A session with a
+    /// start waiting or a Delete under way needs no other; one whose
+    /// earlier instance is still ending starts once that one is joined;
+    /// one waiting out a retry's backoff starts again now, since a relay
+    /// that advertises it again has just linked again (#503). Asking
+    /// proves it is not gone.
     fn wait(&mut self, subject: Subject) {
         let id = subject.at();
         self.forgotten.remove(&id);
         if self.retrying.remove(&id).is_some() {
             return self.restart(subject);
         }
+        if self.instances.contains_key(&id) {
+            self.owed.insert(id, subject);
+            return;
+        }
         let queued = self.queue.entries().any(|entry| entry.subject.at() == id);
-        let held = self.instances.contains_key(&id) || self.removing.contains_key(&id);
-        if !(queued || held) {
+        if !(queued || self.removing.contains_key(&id)) {
             self.queue.push(subject, Lane::First);
         }
     }
@@ -1907,6 +1915,9 @@ impl State {
             return self.cleaned(id, cleaned);
         }
         self.retry_cleaned(id, instance.retry, instance.subject, cleaned);
+        if let Some(subject) = self.owed.remove(id) {
+            self.wait(subject);
+        }
     }
 
     /// A joined instance the monitor retries passively is retried after
