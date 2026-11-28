@@ -65,7 +65,7 @@ pub fn drive<E: End>(
     randomness: &mut dyn Randomness,
     mut between: impl FnMut(&mut E) -> io::Result<Next>,
 ) -> io::Result<()> {
-    let mut buffer = vec![0; READ_SIZE];
+    let mut buffer = vec![u8::default(); READ_SIZE];
     let mut arrived = Arrived::Tick;
     loop {
         let now = carrier.now();
