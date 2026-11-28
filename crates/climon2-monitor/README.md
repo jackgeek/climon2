@@ -49,7 +49,7 @@ monitor on a home of their own with no terminal.
 
 | Crate | Modules |
 | --- | --- |
-| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remote` (its links to the relays it remembers, #502), `machine` (a session by its machine and session ID, #502) |
+| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remote` (its links to the relays it remembers, #502), `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503) |
 | [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
@@ -1199,15 +1199,16 @@ Unix only, like the link seams.
   backoff, its reset and the slower redial against a refusing relay are
   #504's. Each dial reads the relay's record afresh, so a changed address
   is dialled and a relay forgotten or disconnected meanwhile is not.
-  Shutdown closes every link with "hub monitor stopped".
+  Shutdown closes every link with "hub monitor stopped", once the client
+  supervisor has reported, so remote clients leave through their streams.
 - **Rows** (`registry.rs`). A Session record adds a remote row or replaces
   what it lists; Withdrawn applies the local rule (a row never connected is
   dropped, one that was stays Disconnected); a new link connection discards
   what the relay held before its fresh snapshot. Every advertised field is
-  shown literally. A remote row waits as `Unavailable` with no content until
-  its session stream exists (#503): Enter selects it without acquiring, and
-  it offers no Delete. `Supervisor::route` sends a request to a local
-  session's client only.
+  shown literally. A row it advertises gets a client through a session
+  stream ([below](#driving-remote-sessions-503)), and so does one it
+  advertises again after a new link connection; a dismissed one never comes
+  back. A remote row offers Delete as a local one does.
 - **Machine column.** While the monitor remembers at least one relay, each
   row's `View::machine` is `local` or the relay's name, the selector draws it
   between status and title, as wide as the widest, and search matches the
@@ -1216,6 +1217,53 @@ Unix only, like the link seams.
 
 `tests/remote.rs` drives the library against relays made from the link code
 on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`.
+
+## Driving remote sessions (#503)
+
+A hub monitor drives a remote session through the same client supervisor,
+registry, terminal and control logic as a local one
+([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md); the
+advertisement resolution of #195; the limits resolution of #412). The remote
+client is the client-instance interface's other adapter.
+
+- **What a client is for** (`subject.rs`). The supervisor schedules, admits
+  and retries a `Subject`: a local session's metadata, or a relay's key and
+  what it advertised. A remote session needs no release of this machine's
+  and reserves its stream's request and event queues and one wire frame
+  (`admission::stream`), with no library instance, thread or descriptor, in
+  the one ledger every client shares, so remote and local sessions fill
+  `monitor.limits` together. Each link held to a relay holds two
+  descriptors, its socket and its streams' notifier, and its buffers, one
+  read and its largest record (`admission::link`), beside them. Instances,
+  retries and reports are keyed by `SessionAt`.
+- **The remote client** (`relayed.rs`). Each remembered relay that is dialled
+  has one `Relayed`, shared by its link thread and the supervisor, with one
+  notifier raised while any of its streams has something to drain. The
+  supervisor opens a stream with Open stream, credited the session's whole
+  event queue (`queues.event_bytes`). Stream opened publishes the client and
+  sends monitor Open, or a Kill-only client's Kill, as request 1 or 2, with
+  the families a local monitor asks for; Stream refused is a create that
+  failed, retried passively unless the revision is unsupported; Stream ended
+  is the run report, read as a local client's terminal evidence is. `Remote`
+  implements `Instance`: requests and Kills go out as Requests, shutdown as
+  one Close stream, and each drain reads one Event as the native record it
+  carries (`relayed/record.rs`), with the supervisor's own reader, and grants
+  its length back as credit. Request refused answers its request as refused,
+  and monitor Open's makes the client unavailable.
+- **Starts.** A start for a session that already has an instance waits until
+  that instance is joined; one waiting out a retry's backoff starts at once.
+  A stream the relay has not answered within `deadlines.start_ms` is closed
+  and retried passively, and every unanswered one is given up at shutdown,
+  so a slow or silent relay holds no start slot and not the exit.
+- **Link loss.** When a link connection ends, every stream of it ends as a
+  lost connection that proves nothing of its Leave, and is not retried. A
+  new link connection stops the supervisor retrying that relay's sessions;
+  each one its fresh snapshot advertises starts again in the next
+  generation, on stream 1 of the new connection.
+
+`tests/streams.rs` drives the library against relays that play a client of
+each stream; `tests/common` holds the relays both contract files use. The
+Pair layer is in `climon2-e2e/tests/streams.rs`.
 
 ## Specification mapping
 
