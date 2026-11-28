@@ -1,13 +1,15 @@
 //! The relay on macOS and Linux: its start, its screen and how it stops.
 use crate::{
     Error, authority,
+    dashboard::{self, Act, Change, Context, Invite, Over},
     desk::Desk,
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
 };
-use climon2_core::{cli::UsageError, relay::RelayArgs};
-use climon2_platform::{home, logging::LogFile};
+use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
+use climon2_link::PublicKey;
+use climon2_platform::{clock, home, logging::LogFile};
 use std::{ffi::OsString, io, net::SocketAddr, path::Path};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
@@ -68,6 +70,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
+        over: Over::Nothing,
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -79,18 +82,28 @@ struct Relay<'a> {
     address: SocketAddr,
     desk: Desk,
     links: &'a dyn Control,
+    /// The box open over the panes, besides the pair box.
+    over: Over,
 }
 
 /// What the relay's user does to its links, and what they show.
 trait Control {
     fn shown(&self) -> authority::Shown;
+    fn remembered(&self) -> Vec<HubMonitor>;
     fn cut(&self);
     fn accept(&self);
+    fn forget(&self, hub: &PublicKey);
+    fn minted(&self);
+    fn note(&self, line: &str);
 }
 
 impl Control for links::Links {
     fn shown(&self) -> authority::Shown {
         links::Links::shown(self)
+    }
+
+    fn remembered(&self) -> Vec<HubMonitor> {
+        links::Links::remembered(self)
     }
 
     fn cut(&self) {
@@ -100,6 +113,18 @@ impl Control for links::Links {
     fn accept(&self) {
         links::Links::accept(self);
     }
+
+    fn forget(&self, hub: &PublicKey) {
+        links::Links::forget(self, hub);
+    }
+
+    fn minted(&self) {
+        links::Links::minted(self);
+    }
+
+    fn note(&self, line: &str) {
+        links::Links::note(self, line);
+    }
 }
 
 impl Relay<'_> {
@@ -108,6 +133,9 @@ impl Relay<'_> {
             address: self.address,
             invitation: self.desk.shown(links::now()),
             links: self.links.shown(),
+            remembered: self.links.remembered(),
+            over: self.over.clone(),
+            wall: clock::wall().as_secs(),
         }
     }
 }
@@ -131,6 +159,9 @@ fn step(
 ) -> io::Result<Option<Ending>> {
     let event = host.next()?;
     let ending = act(event, screen, relay, shown)?;
+    if let Some(ending) = relay.desk.ending(links::now()) {
+        relay.links.note(ending);
+    }
     let view = relay.view();
     if view != *shown {
         screen.draw(&view)?;
@@ -155,26 +186,48 @@ fn act(
     }
 }
 
-/// What an action key does: the pair key mints an invitation, the cut and
-/// accept keys act on the links, which ignore them in a state that does
-/// not offer them, and the stop key stops.
+/// What a key does on the dashboard, as [`dashboard::press`] decides it
+/// from the box open and what the screen shows: the links ignore a cut or
+/// an accept in a state that does not offer it. Stop ends the relay.
 fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
-    match key? {
-        Key::Stop => Some(Ending::Stopped),
-        key => {
-            relay.act(key);
-            None
-        }
-    }
+    let view = relay.view();
+    let context = Context {
+        pairing: view.invitation.is_some(),
+        linked: matches!(view.links.state, authority::State::Linked(..)),
+        remembered: &view.remembered,
+    };
+    let (over, act) = dashboard::press(&relay.over, key?, &context);
+    relay.over = over;
+    relay.act(act)
 }
 
 impl Relay<'_> {
-    /// What a key other than stop does: pair, cut the link or accept links.
-    fn act(&mut self, key: Key) {
-        match key {
-            Key::Pair => self.desk.mint(links::now()),
-            Key::Cut => self.links.cut(),
-            _ => self.links.accept(),
+    /// Does what `act` asks of the relay, and stops it if it asks that.
+    fn act(&mut self, act: Act) -> Option<Ending> {
+        match act {
+            Act::Invitation(invite) => self.invite(invite),
+            Act::Links(change) => self.change(change),
+            Act::Stop => return Some(Ending::Stopped),
+            Act::Nothing => {}
+        }
+        None
+    }
+
+    /// Mints an invitation, which no attempt has failed yet, or cancels it.
+    fn invite(&mut self, invite: Invite) {
+        if invite == Invite::Cancel {
+            return self.desk.cancel();
+        }
+        self.desk.mint(links::now());
+        self.links.minted();
+    }
+
+    /// Cuts the link, accepts links or forgets a hub monitor.
+    fn change(&self, change: Change) {
+        match change {
+            Change::Cut => self.links.cut(),
+            Change::Accept => self.links.accept(),
+            Change::Forget(hub) => self.links.forget(&hub),
         }
     }
 }
@@ -182,28 +235,72 @@ impl Relay<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{authority::State, desk::Shown};
+    use crate::authority::{Linked, Sessions, State};
+    use climon2_core::pairing::PublicKey as StoredKey;
     use climon2_link::{Introduction, Invitations};
     use std::{cell::RefCell, net::Ipv4Addr};
 
-    /// Links that record what was asked of them.
+    /// Links that record what was asked of them, linked or listening.
     #[derive(Default)]
-    struct Asked(RefCell<Vec<&'static str>>);
+    struct Asked {
+        linked: bool,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Asked {
+        fn ask(&self, what: &str) {
+            self.asked.borrow_mut().push(what.to_owned());
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.borrow().clone()
+        }
+    }
 
     impl Control for Asked {
         fn shown(&self) -> authority::Shown {
+            let linked = Linked {
+                name: "laptop".into(),
+                fingerprint: String::new(),
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+                since: 0,
+                release: "0.0.97".into(),
+            };
+            let states = [State::Listening, State::Linked(linked, Sessions::default())];
             authority::Shown {
-                state: State::OnHold,
+                state: states[usize::from(self.linked)].clone(),
                 events: vec!["held".into()],
+                failed: None,
             }
         }
 
+        fn remembered(&self) -> Vec<HubMonitor> {
+            vec![HubMonitor {
+                public_key: StoredKey::new([5; 32]),
+                name: "desk".into(),
+                paired_at: 0,
+                last_linked_at: None,
+            }]
+        }
+
         fn cut(&self) {
-            self.0.borrow_mut().push("cut");
+            self.ask("cut");
         }
 
         fn accept(&self) {
-            self.0.borrow_mut().push("accept");
+            self.ask("accept");
+        }
+
+        fn forget(&self, hub: &PublicKey) {
+            self.ask(&format!("forget {}", hub.fingerprint()));
+        }
+
+        fn minted(&self) {
+            self.ask("minted");
+        }
+
+        fn note(&self, line: &str) {
+            self.ask(line);
         }
     }
 
@@ -213,39 +310,79 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
             links,
+            over: Over::Nothing,
         }
     }
 
     #[test]
-    fn the_view_shows_the_address_the_invitation_and_the_links() {
+    fn the_view_shows_the_address_the_links_and_who_is_remembered() {
         let links = Asked::default();
-        let relay = relay(&links);
+        let mut relay = relay(&links);
+        relay.over = Over::Forget { chosen: 0 };
         let view = relay.view();
         assert_eq!(view.address, relay.address);
-        assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.invitation, None);
         assert_eq!(view.links, links.shown());
+        assert_eq!(view.remembered, links.remembered());
+        assert_eq!(view.over, Over::Forget { chosen: 0 });
+        assert!(view.wall > 1_700_000_000, "the wall clock: {}", view.wall);
     }
 
+    /// RLY-05, PAIR-02: the pair key mints, which clears the latest failed
+    /// attempt; in the pair box Escape cancels and the cut key does
+    /// nothing; with nobody linked the stop key stops at once.
     #[test]
-    fn the_pair_key_mints_and_the_stop_key_stops() {
+    fn rly_05_the_pair_key_mints_escape_cancels_and_stop_stops() {
         let links = Asked::default();
         let mut relay = relay(&links);
         assert_eq!(pressed(None, &mut relay), None);
-        assert_eq!(relay.view().invitation, Shown::Nothing);
+        assert_eq!(relay.view().invitation, None);
         assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
-        assert!(matches!(relay.view().invitation, Shown::Live { .. }));
+        assert!(relay.view().invitation.is_some());
+        assert_eq!(links.asked(), ["minted"]);
+        assert_eq!(pressed(Some(Key::Cut), &mut relay), None, "the box is open");
+        assert_eq!(pressed(Some(Key::Escape), &mut relay), None);
+        assert_eq!(relay.view().invitation, None);
+        assert_eq!(
+            relay.desk.ending(links::now()),
+            Some("invitation cancelled")
+        );
         assert_eq!(pressed(Some(Key::Stop), &mut relay), Some(Ending::Stopped));
-        assert!(links.0.borrow().is_empty());
+        assert_eq!(links.asked(), ["minted"]);
     }
 
-    /// AUTH-03: the cut and accept keys act on the links.
+    /// AUTH-03, STO-03: the cut and accept keys act on the links, and the
+    /// forget box forgets the hub monitor chosen once the user is sure.
     #[test]
-    fn the_cut_and_accept_keys_act_on_the_links() {
+    fn the_cut_accept_and_forget_keys_act_on_the_links() {
         let links = Asked::default();
         let mut relay = relay(&links);
-        assert_eq!(pressed(Some(Key::Cut), &mut relay), None);
-        assert_eq!(pressed(Some(Key::Accept), &mut relay), None);
-        assert_eq!(*links.0.borrow(), ["cut", "accept"]);
-        assert_eq!(relay.view().invitation, Shown::Nothing);
+        for key in [Key::Cut, Key::Accept, Key::Forget, Key::Enter, Key::Left] {
+            assert_eq!(pressed(Some(key), &mut relay), None, "{key:?}");
+        }
+        assert_eq!(links.asked(), ["cut", "accept"]);
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        let desk = PublicKey::from_bytes([5; 32]).fingerprint();
+        assert_eq!(links.asked(), ["cut", "accept", &format!("forget {desk}")]);
+        assert_eq!(relay.over, Over::Nothing);
+    }
+
+    /// RLY-05 (RT13): while a hub monitor is linked the stop key asks,
+    /// defaulting to Cancel, and stops only with Stop chosen.
+    #[test]
+    fn rly_05_while_linked_stop_asks_first() {
+        let links = Asked {
+            linked: true,
+            ..Asked::default()
+        };
+        let mut relay = relay(&links);
+        assert_eq!(pressed(Some(Key::Stop), &mut relay), None);
+        assert_eq!(relay.over, Over::Stop { stop: false });
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        assert_eq!(relay.over, Over::Nothing);
+        for key in [Key::Stop, Key::Right] {
+            assert_eq!(pressed(Some(key), &mut relay), None);
+        }
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), Some(Ending::Stopped));
     }
 }

@@ -14,6 +14,10 @@ mod advertise;
 #[cfg(unix)]
 mod authority;
 #[cfg(unix)]
+mod boxes;
+#[cfg(unix)]
+mod dashboard;
+#[cfg(unix)]
 mod desk;
 #[cfg(unix)]
 mod discover;
@@ -24,11 +28,15 @@ mod keys;
 #[cfg(unix)]
 mod links;
 #[cfg(unix)]
+mod moments;
+#[cfg(unix)]
 #[path = "unix.rs"]
 mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
+#[cfg(unix)]
+mod panes;
 // Built on every platform's tests too, which replay the content fixtures
 // through it (#518).
 #[cfg(any(unix, test))]

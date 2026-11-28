@@ -106,8 +106,9 @@ fn pair_01_c2_monitor_pair_pairs_and_then_links() {
         "the first link succeeded"
     );
     let hub_key = record["public_key"].as_str().unwrap();
-    relay.wait_for(&format!(" Key fingerprint {}", fingerprint(hub_key)));
-    assert_eq!(relay.row(3), format!(" Paired with {}", host_name()));
+    let print = fingerprint(hub_key);
+    relay.wait_for(&format!(" paired with {} {print}", host_name()));
+    relay.wait_for(&format!("│  {print}"));
     assert!(!relay.screen().contains(&pin), "the invitation is consumed");
     let remembered = hub_monitors(&relay);
     assert_eq!(remembered.len(), 1);
@@ -259,7 +260,7 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "no prompt on a pipe: {output:?}");
     assert_eq!(relay_record(&hub)["address"], typed.as_str());
-    relay.wait_for(" Paired with ");
+    relay.wait_for(" paired with ");
     relay.stop();
     hub.assert_clean();
 }
