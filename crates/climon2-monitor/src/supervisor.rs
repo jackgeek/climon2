@@ -5887,7 +5887,8 @@ mod tests {
     /// While the only slot is held by a client still opening, a Delete of a
     /// session waiting for its start sends nothing; once that client opens
     /// and frees the slot, the Kill-only instance starts, sends its Kill and
-    /// its session is removed.
+    /// its session is removed. A start asked for during the Delete starts
+    /// nothing (#503).
     #[test]
     fn a_kill_only_instance_waits_for_a_start_slot() {
         let [opening, waiting] = [session(51, 1), session(51, 2)];
@@ -5908,6 +5909,7 @@ mod tests {
         until(|world| world.looked_up.contains(&published));
         supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
         supervisor.remove(metadata(&waiting, "2026-11-16T10:00:01.000Z"), true);
+        supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
         // Ten ticks: a Kill-only instance started meanwhile would have sent
         // its Kill.
         thread::sleep(Duration::from_millis(200));
@@ -5917,6 +5919,8 @@ mod tests {
         assert_eq!(reports, [killed_by(9), ClientEvent::Removed]);
         assert!(cleaned);
         assert_eq!(kills(&waiting), [2]);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(opens(&waiting), 0, "no monitoring client after the Delete");
         supervisor.stop();
     }
 

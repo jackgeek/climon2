@@ -393,6 +393,14 @@ fn str_02_close_stream_then_stream_ended_is_the_run_report() {
     assert_eq!(terminal.generation, 3);
     assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
     assert!(!raised(&relayed));
+    remote.shutdown();
+    assert!(relayed.outgoing().is_empty(), "a drained end is not closed");
+    assert_eq!(
+        remote.submit(8, &Request::Acquire),
+        Err(NOT_CONNECTED.to_owned())
+    );
+    relayed.lost(connection);
+    assert!(told.quiet(), "a drained end is not lost again");
     remote.clone().release(&id()).unwrap();
     assert!(relayed.state().streams.is_empty());
     assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
@@ -444,6 +452,12 @@ fn every_stream_ends_with_its_link() {
     assert!(waiting.quiet());
     assert!(!relayed.outgoing().is_empty(), "still linked");
     relayed.lost(connection);
+    assert!(raised(&relayed), "a lost stream's end waits to be drained");
+    assert_eq!(
+        relayed.state().streams.len(),
+        2,
+        "the unanswered one is gone"
+    );
     let lost = Heard::Stopped(Err((LOST.into(), Retry::None)), Ok(()));
     assert_eq!(waiting.next(), lost);
     assert_eq!(waiting.next(), Heard::Done);
