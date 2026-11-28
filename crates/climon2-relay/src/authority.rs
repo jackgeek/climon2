@@ -288,8 +288,10 @@ impl Authority {
         }
     }
 
-    /// Records `line` at `wall`, keeping the newest [`EVENTS`].
+    /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
+    /// it to the relay's log as well (story 109).
     fn event(&mut self, wall: u64, line: &str) {
+        tracing::info!(event = line, "relay link event");
         if self.events.len() == EVENTS {
             self.events.pop_front();
         }
