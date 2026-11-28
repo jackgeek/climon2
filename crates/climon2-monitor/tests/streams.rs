@@ -342,6 +342,45 @@ fn adv_06_advertised_listings_count_in_the_memory_total() {
     assert_eq!(settled(exact - 1), ["Awaiting resources", "Running"]);
 }
 
+/// LIM-05 through the library (L4): a stream the relay ends as fallen
+/// behind, its client's Leave confirmed and a passive retry in its run
+/// report, is retried as a local client's passive end is: the monitor opens
+/// a new stream for the session in the next generation and the row runs
+/// again.
+#[test]
+fn lim_05_a_stream_fallen_behind_is_reopened_by_the_passive_retry() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay: _relay,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, running);
+    let first = opened(&served.heard());
+    assert_eq!(first.len(), 1);
+    let generation = first[0].1.generation;
+    served.send(
+        first[0].0,
+        climon2_link::RelayStream::Ended(climon2_link::StreamEnded {
+            reason: climon2_link::EndReason::FellBehind,
+            workers_cleanup: climon2_core::native::CLEANUP_COMPLETE,
+            generation,
+            client_outcome: climon2_core::native::CLIENT_STOPPED,
+            retry: climon2_core::native::RETRY_PASSIVE,
+            leave: climon2_core::native::LEAVE_CONFIRMED,
+            attachment_detached: 1,
+            connection_closed: 1,
+            error: no_error(),
+        }),
+    );
+    let heard = served.heard_until(|heard| opened(heard).len() >= 2);
+    let again = opened(&heard);
+    assert_eq!(again[1].1.generation, generation + 1, "{again:?}");
+    until(&mut monitor, running);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// A relay that never answers Open stream holds neither a start slot nor
 /// the monitor's exit: after `deadlines.start_ms` the stream is closed and
 /// retried, and a monitor that stops gives up the one waiting.
