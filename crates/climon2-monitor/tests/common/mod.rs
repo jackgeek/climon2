@@ -230,7 +230,7 @@ impl TestRelay {
                 hello,
             );
             if let Some(reason) = refusal {
-                end = end.refusing(hub, reason);
+                end = end.admitting(move |_| Some(reason));
             }
             let mut generations = BTreeMap::new();
             let between = |end: &mut RelayEnd| {
