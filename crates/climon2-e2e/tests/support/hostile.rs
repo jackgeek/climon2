@@ -33,8 +33,9 @@ const WAIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(10);
 /// The opening reply page's first example: revision 1 chosen.
 const REPLY: [u8; 20] = *b"\x01\x00\x01\x01\x00\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-/// The release a hostile relay's Hello states.
-const RELEASE: &str = "0.0.0-stand-in";
+/// The release a hostile relay's Hello states: it sets the host's title
+/// and breaks a log line.
+const RELEASE: &str = "\x1b]2;PWNED-RELEASE\x07\r\n0.0.0";
 
 /// What a held connection answers to each record the hub monitor sends on
 /// a session stream.
