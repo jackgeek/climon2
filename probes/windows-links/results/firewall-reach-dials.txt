@@ -1,0 +1,25 @@
+# Dials from the Linux host 172.18.0.1 to the VM through the container's forwarding (172.18.0.2), about 18:55 GMT 2026-11-28, run by the coordinator session. Exact output.
+$ echo | nc -v -w 3 172.18.0.2 47201
+nc: connect to 172.18.0.2 port 47201 (tcp) timed out: Operation now in progress
+(exit 1)
+$ echo | nc -v -w 3 172.18.0.2 47202
+Connection to 172.18.0.2 47202 port [tcp/*] succeeded!
+{"acceptor_pid":9748,"tag":"admin-elevated:0.0.0.0:47202"}
+(exit 0)
+$ echo | nc -v -w 3 172.18.0.2 47203
+nc: connect to 172.18.0.2 port 47203 (tcp) timed out: Operation now in progress
+(exit 1)
+$ echo | nc -v -w 3 172.18.0.2 47204
+Connection to 172.18.0.2 47204 port [tcp/*] succeeded!
+{"acceptor_pid":3204,"tag":"admin-elevated:0.0.0.0:47204"}
+(exit 0)
+$ echo | nc -v -w 3 172.18.0.2 47205
+nc: connect to 172.18.0.2 port 47205 (tcp) timed out: Operation now in progress
+(exit 1)
+$ echo | nc -v -w 3 172.18.0.2 47206
+Connection to 172.18.0.2 47206 port [tcp/*] succeeded!
+{"acceptor_pid":14136,"tag":"admin-elevated:172.30.0.2:47206"}
+(exit 0)
+$ echo | nc -v -w 3 172.18.0.2 47207
+nc: connect to 172.18.0.2 port 47207 (tcp) timed out: Operation now in progress
+(exit 1)
