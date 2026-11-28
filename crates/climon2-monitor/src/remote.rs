@@ -210,20 +210,32 @@ impl Remote {
         if self.relays.is_empty() {
             return None;
         }
-        let down = highlighted.and_then(|relay| match self.states.get(relay)? {
-            Standing::Down { ending, next } => Some((self.name(relay), *ending, *next)),
-            _ => None,
-        });
-        Some(match down {
-            Some((name, ending, next)) => {
-                crate::down::explained(&name, ending, next, self.clock.now())
-            }
-            None => {
-                let names: Vec<_> = self.relays.iter().map(|(key, _)| self.name(key)).collect();
-                let linked = self.relays.iter().map(|(key, _)| self.linked(key));
-                crate::down::summary(names.iter().map(String::as_str).zip(linked))
-            }
-        })
+        let explained = highlighted.and_then(|relay| self.explained(relay));
+        Some(explained.unwrap_or_else(|| self.summary()))
+    }
+
+    /// The strip over a row of `relay`, while its link is down.
+    fn explained(&self, relay: &PublicKey) -> Option<String> {
+        let Standing::Down { ending, next } = self.states.get(relay)? else {
+            return None;
+        };
+        let now = self.clock.now();
+        Some(crate::down::explained(
+            &self.name(relay),
+            *ending,
+            *next,
+            now,
+        ))
+    }
+
+    /// The strip's state mark for every remembered relay.
+    fn summary(&self) -> String {
+        let marked = self
+            .relays
+            .iter()
+            .map(|(key, _)| (self.name(key), self.linked(key)));
+        let marked: Vec<_> = marked.collect();
+        crate::down::summary(marked.iter().map(|(name, linked)| (name.as_str(), *linked)))
     }
 
     /// The name the user knows `relay` by, shown literally.
