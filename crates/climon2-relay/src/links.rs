@@ -9,10 +9,14 @@
 //! connection's thread ends.
 //!
 //! The remembered hub monitors have one writer at a time: [`Remembered`]
-//! holds them behind one lock, with the store they are written to.
+//! holds them behind one lock, with the store they are written to. So does
+//! the relay's consent: one [`Authority`] decides, for every connection,
+//! whether a hub monitor is admitted when its Hello arrives and when a link
+//! must close, and why (#506).
 
 use crate::{
     advertise::Advertiser,
+    authority::{Authority, Linked, Open, Shown},
     discover::{Discovery, Heard},
     streams::{Embedding, Outbox, Streams},
 };
@@ -32,9 +36,10 @@ use climon2_platform::{
 };
 use std::{
     io,
+    net::SocketAddr,
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -96,7 +101,19 @@ impl Remembered {
             paired_at: now,
             last_linked_at: None,
         };
-        self.change(|pairings| pairings.hub_monitors.insert(record).map_err(|_| full()))
+        self.change(|pairings| {
+            pairings.hold = false;
+            pairings.hub_monitors.insert(record).map_err(|_| full())
+        })
+    }
+
+    /// Records whether the relay is on hold, which only its upgrade restart
+    /// keeps (#509).
+    fn hold(&self, hold: bool) -> io::Result<()> {
+        self.change(|pairings| {
+            pairings.hold = hold;
+            Ok(())
+        })
     }
 
     /// Records that the hub monitor with `key` linked at `now`, under the
@@ -140,8 +157,23 @@ struct Relay {
     hello: Hello,
     invitations: Invitations,
     remembered: Remembered,
+    authority: Consent,
+    /// The number the next connection is known by.
+    connections: AtomicU64,
     sessions: Sessions,
     embedding: Embedding,
+}
+
+/// The relay's one [`Authority`], shared by its connections and its
+/// screen.
+#[derive(Clone)]
+struct Consent(Arc<Mutex<Authority>>);
+
+impl Consent {
+    fn lock(&self) -> MutexGuard<'_, Authority> {
+        // Each decision is whole before the lock is let go.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The sessions an established link is told of: discovery of the relay's
@@ -156,6 +188,8 @@ pub(crate) struct Sessions {
 /// this is dropped.
 pub(crate) struct Links {
     invitations: Invitations,
+    remembered: Remembered,
+    authority: Consent,
     stopping: Arc<AtomicBool>,
     acceptor: Option<JoinHandle<()>>,
 }
@@ -176,12 +210,15 @@ impl Links {
         let introduction = Introduction::new(*identity.public().as_bytes(), name)
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
+        let authority = Consent(Arc::new(Mutex::new(Authority::new())));
         let relay = Arc::new(Relay {
             identity,
             hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
                 .expect("this release's Hello is valid"),
             invitations: invitations.clone(),
-            remembered,
+            remembered: remembered.clone(),
+            authority: authority.clone(),
+            connections: AtomicU64::new(1),
             sessions,
             embedding,
         });
@@ -190,6 +227,8 @@ impl Links {
         let acceptor = thread::spawn(move || accept(&listener, &stop, &relay));
         Self {
             invitations,
+            remembered,
+            authority,
             stopping,
             acceptor: Some(acceptor),
         }
@@ -199,11 +238,44 @@ impl Links {
     pub(crate) fn invitations(&self) -> &Invitations {
         &self.invitations
     }
+
+    /// What the screen shows of the relay's links.
+    pub(crate) fn shown(&self) -> Shown {
+        self.authority.lock().shown()
+    }
+
+    /// The relay's user cuts the link, and the relay goes on hold (U8):
+    /// nothing happens while no hub monitor is linked.
+    pub(crate) fn cut(&self) {
+        let cut = self.authority.lock().cut(clock::wall().as_secs());
+        if cut {
+            self.held(true);
+        }
+    }
+
+    /// The relay's user accepts links again (U9): nothing happens while the
+    /// relay is not on hold.
+    pub(crate) fn accept(&self) {
+        let accepted = self.authority.lock().accept(clock::wall().as_secs());
+        if accepted {
+            self.held(false);
+        }
+    }
+
+    /// Records the hold, for the upgrade restart to keep (#509).
+    fn held(&self, hold: bool) {
+        if let Err(error) = self.remembered.hold(hold) {
+            tracing::error!(%error, hold, "relay cannot record its hold");
+        }
+    }
 }
 
 impl Drop for Links {
-    /// The listener closes once the acceptor has seen the relay stop.
+    /// Every link closes as "relay stopping", and the listener closes once
+    /// the acceptor has seen the relay stop and every connection's thread
+    /// has ended.
     fn drop(&mut self) {
+        self.authority.lock().stop();
         self.stopping.store(true, Ordering::Relaxed);
         if let Some(acceptor) = self.acceptor.take() {
             let _ = acceptor.join();
@@ -211,26 +283,33 @@ impl Drop for Links {
     }
 }
 
-/// Accepts until the relay stops, giving each connection a thread.
+/// Accepts until the relay stops, giving each connection a thread, then
+/// waits for every connection's thread to end.
 fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
+    let mut connections = Vec::new();
     while !stopping.load(Ordering::Relaxed) {
-        accepted(listener.accept(ACCEPT_TICK), relay);
+        connections.extend(accepted(listener.accept(ACCEPT_TICK), relay));
+        connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
+    }
+    for connection in connections {
+        let _ = connection.join();
     }
 }
 
 /// Gives an accepted connection its thread, and rests after the listener
 /// failed.
-fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) {
+fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     match accepted {
         Ok(stream) => {
             let relay = Arc::clone(relay);
-            thread::spawn(move || connection(stream, &relay));
+            Some(thread::spawn(move || connection(stream, &relay)))
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
                 tracing::warn!(%error, "relay cannot accept a connection");
                 thread::sleep(rest);
             }
+            None
         }
     }
 }
@@ -244,26 +323,44 @@ fn rest(error: &io::Error) -> Option<Duration> {
 /// Runs the relay's end of one connection to its end, then stops every
 /// session stream's client and waits until each is cleaned up and joined.
 fn connection(stream: LinkStream, relay: &Relay) {
+    let number = relay.connections.fetch_add(1, Ordering::Relaxed);
+    let address = stream.peer_address().ok();
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
-    let mut end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
-    let mut kept = Kept::default();
+    let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
+    let authority = relay.authority.clone();
+    let mut end = end.admitting(move |hub| authority.lock().admit(number, *hub, now()));
+    let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding);
     let between = |end: &mut RelayEnd| {
-        keep(end, &relay.remembered, &mut kept)?;
+        keep(end, relay, &mut held)?;
         let next = advertise(end, &relay.sessions, &mut advertising);
         let sent = stream_sessions(end, &mut streams, advertising.as_ref());
-        Ok([next, Next::Step][usize::from(sent)])
+        held.sessions(&relay.authority, streams.sessions());
+        Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
     if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    let wall = clock::wall().as_secs();
+    relay.authority.lock().ended(number, end.link(), wall);
     streams.close();
     while !streams.idle() {
         streams.serve(&mut Over);
         thread::sleep(TICK);
     }
+}
+
+/// Between two steps of a connection: a link the relay's consent says
+/// must close is closed with its reason, and the next step sends the
+/// Close; a connection with no link yet just stops.
+fn ordered(end: &mut RelayEnd, authority: &Consent, connection: u64) -> Option<Next> {
+    let reason = authority.lock().order(connection)?;
+    Some(match end.close(reason) {
+        Ok(()) => Next::Step,
+        Err(_) => Next::Stop,
+    })
 }
 
 /// The link once it has ended: nothing more is sent.
@@ -293,25 +390,62 @@ fn stream_sessions(
     streams.serve(end)
 }
 
-/// What a connection has written to the store so far.
-#[derive(Default)]
-struct Kept {
+/// What one connection has made known so far: to the store, that its hub
+/// monitor paired and linked, and to the relay's consent, how it is shown
+/// and the sessions it has open.
+struct Held {
+    connection: u64,
+    /// Where it comes from, unauthenticated.
+    address: Option<SocketAddr>,
     pinned: bool,
     linked: bool,
+    sessions: Vec<Open>,
+}
+
+impl Held {
+    fn new(connection: u64, address: Option<SocketAddr>) -> Self {
+        Self {
+            connection,
+            address,
+            pinned: false,
+            linked: false,
+            sessions: Vec::new(),
+        }
+    }
+
+    /// The relay's consent learns the sessions open now, when they change.
+    fn sessions(&mut self, authority: &Consent, sessions: Vec<Open>) {
+        if sessions != self.sessions {
+            self.sessions.clone_from(&sessions);
+            authority.lock().sessions(self.connection, sessions);
+        }
+    }
 }
 
 /// Between two steps of a connection: a hub monitor that has just paired
-/// is remembered before the relay's confirmation is sent, and the first
-/// moment a link is established is recorded.
-fn keep(end: &RelayEnd, remembered: &Remembered, kept: &mut Kept) -> io::Result<()> {
+/// is remembered before the relay's confirmation is sent, and replaces any
+/// current link (U11); the first moment a link is established is recorded
+/// and shown (U13, U15).
+fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
-    if let (PairingRun::Paired(hub), false) = (end.pairing(), kept.pinned) {
-        remembered.pin(hub, wall)?;
-        kept.pinned = true;
+    if let (PairingRun::Paired(hub), false) = (end.pairing(), held.pinned) {
+        relay.remembered.pin(hub, wall)?;
+        let key = PublicKey::from_bytes(*hub.key());
+        relay.authority.lock().paired(key, now(), wall);
+        held.pinned = true;
     }
-    if let (Link::Established(peer), false) = (end.link(), kept.linked) {
-        remembered.linked(&peer.key, peer.hello.name(), wall)?;
-        kept.linked = true;
+    if let (Link::Established(peer), false) = (end.link(), held.linked) {
+        relay
+            .remembered
+            .linked(&peer.key, peer.hello.name(), wall)?;
+        let linked = Linked {
+            name: display_name(peer.hello.name()),
+            fingerprint: peer.key.fingerprint(),
+            address: held.address.unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0))),
+            since: wall,
+        };
+        relay.authority.lock().linked(held.connection, linked, wall);
+        held.linked = true;
     }
     Ok(())
 }
@@ -401,6 +535,7 @@ mod tests {
         Found,
         tests::{id, live},
     };
+    use crate::authority::State;
     use climon2_link::{
         Ended, HubClose, HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayClose,
         RelayStream,
@@ -649,6 +784,191 @@ mod tests {
                 link: hub.link().clone(),
             }
         }
+    }
+
+    /// A hub monitor's link, held open on a thread of its own until the
+    /// test lets it go.
+    struct Holding {
+        established: Receiver<()>,
+        letting_go: Arc<AtomicBool>,
+        held: JoinHandle<Link<HubClose, RelayClose>>,
+    }
+
+    impl Holding {
+        /// Waits until the link is established; false if it ended first.
+        fn linked(&self) -> bool {
+            self.established.recv_timeout(WAIT).is_ok()
+        }
+
+        /// How the link ended, once the relay ended it.
+        fn ended(self) -> Link<HubClose, RelayClose> {
+            self.held.join().unwrap()
+        }
+
+        /// How the link ended, once let go as "hub monitor disconnected".
+        fn let_go(self) -> Link<HubClose, RelayClose> {
+            self.letting_go.store(true, Ordering::Relaxed);
+            self.ended()
+        }
+    }
+
+    impl Running {
+        /// A hub monitor with `own` links, suggesting `name`, and holds the
+        /// link until it is let go or the relay ends it.
+        fn hold(&self, own: StaticKey, name: &str) -> Holding {
+            let hello = Hello::new("9.9.9", name, LARGEST_RECORD).unwrap();
+            let mut hub =
+                HubEnd::dialling(Revisions::published(), own, self.identity.public(), hello);
+            let mut wire = self.dial();
+            let (linked, established) = mpsc::channel();
+            let letting_go = Arc::new(AtomicBool::new(false));
+            let go = Arc::clone(&letting_go);
+            let held = thread::spawn(move || {
+                let between = |hub: &mut HubEnd| {
+                    hub.records();
+                    if !matches!(hub.link(), Link::Established(_)) {
+                        return Ok(Next::Wait);
+                    }
+                    let _ = linked.send(());
+                    if !go.load(Ordering::Relaxed) {
+                        return Ok(Next::Wait);
+                    }
+                    hub.close(HubClose::Disconnected).unwrap();
+                    Ok(Next::Step)
+                };
+                drive(&mut hub, &mut wire, &mut System, between).unwrap();
+                hub.link().clone()
+            });
+            Holding {
+                established,
+                letting_go,
+                held,
+            }
+        }
+
+        fn hold_recorded(&self) -> bool {
+            pairing::load_hub_monitors(&self.files).unwrap().hold
+        }
+
+        /// Waits until the relay's screen would show `state`.
+        fn shows(&self, wanted: impl Fn(&State) -> bool) -> crate::authority::Shown {
+            let deadline = std::time::Instant::now() + WAIT;
+            loop {
+                let shown = self.links.shown();
+                if wanted(&shown.state) {
+                    return shown;
+                }
+                assert!(std::time::Instant::now() < deadline, "{shown:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    fn closed(reason: RelayClose) -> Link<HubClose, RelayClose> {
+        Link::Ended(Ended::Closed(reason))
+    }
+
+    /// AUTH-01, AUTH-02, AUTH-06 over real links: a remembered hub monitor
+    /// links with no prompt and is shown by its name, fingerprint and
+    /// source address; while it is linked another remembered one is
+    /// refused as busy and the link stays; once it disconnects, the relay
+    /// shows why, and the other links.
+    #[test]
+    fn auth_02_one_hub_monitor_is_linked_at_a_time() {
+        let relay = running();
+        let (first, _) = relay.pair(relay.mint(), "laptop");
+        let (second, _) = relay.pair(relay.mint(), "desktop");
+        relay.link(second.clone(), "desktop");
+        let holding = relay.hold(first.clone(), "laptop");
+        assert!(holding.linked());
+        let shown = relay.shows(|state| matches!(state, State::Linked(..)));
+        let State::Linked(linked, open) = shown.state else {
+            unreachable!()
+        };
+        assert_eq!(linked.name, "laptop");
+        assert_eq!(linked.fingerprint, first.public().fingerprint());
+        assert_eq!(linked.address.ip(), std::net::Ipv4Addr::LOCALHOST);
+        assert!(open.is_empty());
+
+        assert_eq!(
+            relay.link(second.clone(), "desktop"),
+            closed(RelayClose::Busy)
+        );
+        assert!(matches!(relay.links.shown().state, State::Linked(..)));
+        assert_eq!(
+            holding.let_go(),
+            Link::Ended(Ended::Left(HubClose::Disconnected))
+        );
+        let events = relay.shows(|state| *state == State::Listening).events;
+        let last = events.last().unwrap();
+        assert!(
+            last.ends_with("link to laptop ended: hub monitor disconnected by its user"),
+            "{events:?}"
+        );
+        assert_eq!(
+            relay.link(second, "desktop"),
+            Link::Ended(Ended::Left(HubClose::Disconnected))
+        );
+    }
+
+    /// AUTH-03 over real links: a cut closes the link as cut and holds the
+    /// relay, recorded in the store; every remembered hub monitor is
+    /// refused as on hold until the relay's user accepts links.
+    #[test]
+    fn auth_03_a_cut_link_holds_the_relay_until_it_accepts_links() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        relay.links.cut();
+        assert!(!relay.hold_recorded(), "an idle relay is not held");
+        let holding = relay.hold(own.clone(), "laptop");
+        assert!(holding.linked());
+        relay.shows(|state| matches!(state, State::Linked(..)));
+        relay.links.cut();
+        assert_eq!(holding.ended(), closed(RelayClose::Cut));
+        assert_eq!(relay.links.shown().state, State::OnHold);
+        assert!(relay.hold_recorded());
+        assert_eq!(
+            relay.link(own.clone(), "laptop"),
+            closed(RelayClose::OnHold)
+        );
+        relay.links.accept();
+        assert!(!relay.hold_recorded());
+        assert_eq!(
+            relay.link(own, "laptop"),
+            Link::Ended(Ended::Left(HubClose::Disconnected))
+        );
+    }
+
+    /// PAIR-08 over real links: minting changes nothing; a new pairing
+    /// closes the current link as replaced, and until the new hub monitor
+    /// links the displaced one is refused as replaced.
+    #[test]
+    fn pair_08_a_new_pairing_replaces_the_current_link() {
+        let relay = running();
+        let (first, _) = relay.pair(relay.mint(), "laptop");
+        let holding = relay.hold(first.clone(), "laptop");
+        assert!(holding.linked());
+        relay.mint();
+        relay.links.invitations().cancel();
+        relay.shows(|state| matches!(state, State::Linked(..)));
+        let (second, _) = relay.pair(relay.mint(), "desktop");
+        assert_eq!(holding.ended(), closed(RelayClose::Replaced));
+        assert_eq!(relay.link(first, "laptop"), closed(RelayClose::Replaced));
+        assert_eq!(
+            relay.link(second, "desktop"),
+            Link::Ended(Ended::Left(HubClose::Disconnected))
+        );
+    }
+
+    /// AUTH-04, X8: a relay that stops closes its link as "relay stopping".
+    #[test]
+    fn a_stopping_relay_closes_its_link_as_stopping() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let holding = relay.hold(own, "laptop");
+        assert!(holding.linked());
+        drop(relay.links);
+        assert_eq!(holding.ended(), closed(RelayClose::Stopping));
     }
 
     /// STR-02 over a real link: a stream the hub monitor opens for an

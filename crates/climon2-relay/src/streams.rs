@@ -9,7 +9,7 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
-use crate::records;
+use crate::{authority::Open, records};
 use climon2_core::{
     SessionId,
     keys::ControlKey,
@@ -25,7 +25,7 @@ use climon2_embed::{
 use climon2_link::{
     Cause, EndReason, HubRecord, HubStream, OpenStream, Refused, RelayRecord, RelayStream,
     RequestRefused, StreamEnded, StreamOpened, StreamRefused,
-    client::{Error, Event},
+    client::{Data, Error, Event},
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -94,6 +94,9 @@ struct Stream {
     terminal: Option<Result<(Terminal, Retry), String>>,
     /// Run returned, with what its report says of its workers.
     stopped: Option<Cleanup>,
+    /// Whether the client controls its session: it was granted control
+    /// and has not had it revoked since.
+    controls: bool,
     /// Stream opened, Stream refused or Stream ended has been sent.
     answered: bool,
     ended: bool,
@@ -222,6 +225,7 @@ impl<'a> Streams<'a> {
             reason: None,
             terminal: None,
             stopped: None,
+            controls: false,
             answered: false,
             ended: false,
         })
@@ -270,6 +274,17 @@ impl<'a> Streams<'a> {
             live.reason.get_or_insert(EndReason::ClientEnded);
             live.shut_down();
         }
+    }
+
+    /// The sessions the hub monitor has a stream open to now, in stream
+    /// order, and whether its client controls each.
+    pub(crate) fn sessions(&self) -> Vec<Open> {
+        let open = self.live.values().filter(|live| live.client.is_some());
+        let shown = |live: &Stream| Open {
+            id: live.id.clone(),
+            controls: live.controls,
+        };
+        open.map(shown).collect()
     }
 
     /// Whether every stream's owner thread has been joined.
@@ -364,8 +379,21 @@ impl Stream {
     /// Takes one delivery, or the client's end.
     fn drain(&mut self, client: Local<Event>) {
         match client.drain(&self.id) {
-            Drain::Events(events) => self.pending.extend(events),
+            Drain::Events(events) => {
+                events.iter().for_each(|event| self.heard(event));
+                self.pending.extend(events);
+            }
             Drain::Stop(stop) => self.stop(stop, client),
+        }
+    }
+
+    /// Control granted or revoked changes whether the client controls its
+    /// session.
+    fn heard(&mut self, event: &Event) {
+        match event.data {
+            Data::Granted(_) => self.controls = true,
+            Data::Revoked(_) => self.controls = false,
+            _ => {}
         }
     }
 

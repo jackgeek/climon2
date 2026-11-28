@@ -1,6 +1,6 @@
 //! The relay on macOS and Linux: its start, its screen and how it stops.
 use crate::{
-    Error,
+    Error, authority,
     desk::Desk,
     host::{Ending, Event, Host},
     keys::{self, Key},
@@ -64,23 +64,47 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
     let mut relay = Relay {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
+        links: &serving.links,
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
     until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))
 }
 
-/// What the screen is drawn from.
-struct Relay {
+/// What the screen is drawn from, and what its keys act on.
+struct Relay<'a> {
     address: SocketAddr,
     desk: Desk,
+    links: &'a dyn Control,
 }
 
-impl Relay {
+/// What the relay's user does to its links, and what they show.
+trait Control {
+    fn shown(&self) -> authority::Shown;
+    fn cut(&self);
+    fn accept(&self);
+}
+
+impl Control for links::Links {
+    fn shown(&self) -> authority::Shown {
+        links::Links::shown(self)
+    }
+
+    fn cut(&self) {
+        links::Links::cut(self);
+    }
+
+    fn accept(&self) {
+        links::Links::accept(self);
+    }
+}
+
+impl Relay<'_> {
     fn view(&self) -> screen::View {
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
+            links: self.links.shown(),
         }
     }
 }
@@ -112,8 +136,8 @@ fn step(
     Ok(ending)
 }
 
-/// An ending ends the relay, a resize draws the screen again, the pair key
-/// mints an invitation and the stop key stops.
+/// An ending ends the relay, a resize draws the screen again, and an action
+/// key acts.
 fn act(
     event: Event<'_>,
     screen: &mut screen::Screen,
@@ -128,48 +152,86 @@ fn act(
     }
 }
 
-/// What an action key does.
+/// What an action key does: the pair key mints an invitation, the cut and
+/// accept keys act on the links, which ignore them in a state that does
+/// not offer them, and the stop key stops.
 fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
-    match key {
-        Some(Key::Stop) => Some(Ending::Stopped),
-        Some(Key::Pair) => {
-            relay.desk.mint(links::now());
-            None
-        }
-        None => None,
+    match key? {
+        Key::Stop => return Some(Ending::Stopped),
+        Key::Pair => relay.desk.mint(links::now()),
+        Key::Cut => relay.links.cut(),
+        Key::Accept => relay.links.accept(),
     }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk::Shown;
+    use crate::{authority::State, desk::Shown};
     use climon2_link::{Introduction, Invitations};
-    use std::net::Ipv4Addr;
+    use std::{cell::RefCell, net::Ipv4Addr};
 
-    fn relay() -> Relay {
+    /// Links that record what was asked of them.
+    #[derive(Default)]
+    struct Asked(RefCell<Vec<&'static str>>);
+
+    impl Control for Asked {
+        fn shown(&self) -> authority::Shown {
+            authority::Shown {
+                state: State::OnHold,
+                events: vec!["held".into()],
+            }
+        }
+
+        fn cut(&self) {
+            self.0.borrow_mut().push("cut");
+        }
+
+        fn accept(&self) {
+            self.0.borrow_mut().push("accept");
+        }
+    }
+
+    fn relay(links: &Asked) -> Relay<'_> {
         let introduction = Introduction::new([7; 32], "buildbox").unwrap();
         Relay {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
+            links,
         }
     }
 
     #[test]
-    fn the_view_shows_the_address_and_the_invitation() {
-        let relay = relay();
+    fn the_view_shows_the_address_the_invitation_and_the_links() {
+        let links = Asked::default();
+        let relay = relay(&links);
         let view = relay.view();
         assert_eq!(view.address, relay.address);
         assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.links, links.shown());
     }
 
     #[test]
     fn the_pair_key_mints_and_the_stop_key_stops() {
-        let mut relay = relay();
+        let links = Asked::default();
+        let mut relay = relay(&links);
         assert_eq!(pressed(None, &mut relay), None);
         assert_eq!(relay.view().invitation, Shown::Nothing);
         assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
         assert!(matches!(relay.view().invitation, Shown::Live { .. }));
         assert_eq!(pressed(Some(Key::Stop), &mut relay), Some(Ending::Stopped));
+        assert!(links.0.borrow().is_empty());
+    }
+
+    /// AUTH-03: the cut and accept keys act on the links.
+    #[test]
+    fn the_cut_and_accept_keys_act_on_the_links() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        assert_eq!(pressed(Some(Key::Cut), &mut relay), None);
+        assert_eq!(pressed(Some(Key::Accept), &mut relay), None);
+        assert_eq!(*links.0.borrow(), ["cut", "accept"]);
+        assert_eq!(relay.view().invitation, Shown::Nothing);
     }
 }

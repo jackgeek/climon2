@@ -1,8 +1,14 @@
 //! The relay's screen: a status bar naming its state, a detail row under it,
-//! the link invitation under that, and a key bar on the last row. The
+//! the link invitation under that, the sessions a linked hub monitor has
+//! open, the newest event lines, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
-//! bound, how to pair and how to stop.
-use crate::{desk::Shown, keys};
+//! bound, who is linked and what they have open (U13), how to pair, cut
+//! and stop. It never shows session content.
+use crate::{
+    authority::{self, Linked, Open, State},
+    desk::Shown,
+    keys,
+};
 use climon2_core::protocol::TerminalSize;
 use ratatui::{
     Terminal, TerminalOptions, Viewport,
@@ -15,8 +21,6 @@ use ratatui::{
 };
 use std::{fs::File, io, net::SocketAddr};
 
-const LISTENING: &str = " Listening";
-
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct View {
@@ -24,6 +28,55 @@ pub(crate) struct View {
     pub(crate) address: SocketAddr,
     /// The link invitation.
     pub(crate) invitation: Shown,
+    /// The relay's links.
+    pub(crate) links: authority::Shown,
+}
+
+/// The status bar's text and colour, and the detail row, for `view`.
+fn status(view: &View) -> (String, Color, String) {
+    match &view.links.state {
+        State::Listening => (
+            " Listening".into(),
+            Color::Green,
+            format!(" {}", view.address),
+        ),
+        State::Linked(linked, _) => (
+            format!(" Linked to {}", linked.name),
+            Color::Cyan,
+            detail(linked),
+        ),
+        State::OnHold => (
+            " On hold".into(),
+            Color::Yellow,
+            " Refusing every hub monitor; every pairing is kept".into(),
+        ),
+    }
+}
+
+/// The linked hub monitor's key fingerprint, where its connection comes
+/// from, which nothing authenticates, and since when it has been linked.
+fn detail(linked: &Linked) -> String {
+    format!(
+        " {} from {} (unauthenticated), linked since {} UTC",
+        linked.fingerprint,
+        linked.address,
+        authority::clock(linked.since)
+    )
+}
+
+/// The rows that list the sessions a linked hub monitor has open, marking
+/// those it controls: by session ID, never their content.
+fn sessions(state: &State) -> Vec<String> {
+    let State::Linked(_, open) = state else {
+        return Vec::new();
+    };
+    let row = |open: &Open| {
+        let controls = [" open", " open, controlled"][usize::from(open.controls)];
+        format!(" {}{controls}", open.id)
+    };
+    let mut rows = vec![format!(" Sessions open: {}", open.len())];
+    rows.extend(open.iter().map(row));
+    rows
 }
 
 /// The rows that show the invitation. A live one gives its PIN and the
@@ -44,26 +97,33 @@ fn invitation(view: &View) -> Vec<String> {
     }
 }
 
-/// Draws `view` over the whole of `area`: the status bar, the address and
-/// the invitation from the top, and the key bar on the last row, which the
-/// rows above never cover. A terminal of one row shows the status bar.
+/// Draws `view` over the whole of `area`: the status bar, the detail, the
+/// invitation and the sessions from the top, then as many of the newest
+/// event lines as fit, and the key bar on the last row, which the rows
+/// above never cover. A terminal of one row shows the status bar.
 pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
-    let bar = Style::new().fg(Color::Black).bg(Color::Green);
+    let (state, colour, detail) = status(view);
+    let bar = Style::new().fg(Color::Black).bg(colour);
     let keyed = area.height > 1;
-    let above = area.height - u16::from(keyed);
+    let above = usize::from(area.height - u16::from(keyed));
     let row = |offset: u16| Rect::new(area.x, area.y + offset, area.width, 1);
     buffer.set_style(row(0).intersection(area), bar);
-    let mut lines = vec![
-        Line::styled(LISTENING, bar),
-        Line::raw(format!(" {}", view.address)),
-        Line::raw(""),
-    ];
+    let mut lines = vec![Line::styled(state, bar), Line::raw(detail), Line::raw("")];
     lines.extend(invitation(view).into_iter().map(Line::raw));
-    for (offset, line) in (0..above).zip(lines) {
+    lines.extend(sessions(&view.links.state).into_iter().map(Line::raw));
+    let events = &view.links.events;
+    let room = above.saturating_sub(lines.len() + 1);
+    if room > 0 && !events.is_empty() {
+        lines.push(Line::raw(""));
+        let newest = &events[events.len().saturating_sub(room)..];
+        lines.extend(newest.iter().map(|event| Line::raw(format!(" {event}"))));
+    }
+    for (offset, line) in (0..).zip(lines.into_iter().take(above)) {
         line.render(row(offset), buffer);
     }
     if keyed {
-        Line::raw(keys::BAR).render(row(area.height - 1), buffer);
+        let keys = keys::bar(&view.links.state);
+        Line::raw(keys).render(row(area.height - 1), buffer);
     }
 }
 
@@ -123,6 +183,10 @@ mod tests {
         View {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             invitation: Shown::Nothing,
+            links: authority::Shown {
+                state: State::Listening,
+                events: Vec::new(),
+            },
         }
     }
 
@@ -200,7 +264,7 @@ mod tests {
     fn an_ipv6_address_is_shown_in_brackets_with_its_port() {
         let view = View {
             address: SocketAddr::from((Ipv6Addr::LOCALHOST, 41000)),
-            invitation: Shown::Nothing,
+            ..loopback()
         };
         assert_eq!(rows(&view, 16, 3)[1], " [::1]:41000    ");
     }
@@ -222,6 +286,112 @@ mod tests {
     #[test]
     fn a_terminal_too_short_for_every_row_keeps_the_status_bar() {
         assert_eq!(rows(&loopback(), 12, 1), [" Listening  "]);
+    }
+
+    fn linked(open: Vec<Open>, events: &[&str]) -> View {
+        let linked = Linked {
+            name: "laptop".into(),
+            fingerprint: "630d:cd29".into(),
+            address: SocketAddr::from((Ipv4Addr::new(10, 0, 0, 7), 50123)),
+            since: 3600 + 120 + 3,
+        };
+        View {
+            links: authority::Shown {
+                state: State::Linked(linked, open),
+                events: events.iter().map(|event| (*event).to_owned()).collect(),
+            },
+            ..loopback()
+        }
+    }
+
+    fn session(last: u8, controls: bool) -> Open {
+        let id = format!("0d5c0000-0000-4000-8000-0000000000{last:02x}");
+        Open {
+            id: id.parse().unwrap(),
+            controls,
+        }
+    }
+
+    /// AUTH-06 (U13, RT6): a linked hub monitor is named on the status bar,
+    /// with its fingerprint, its source address marked unauthenticated and
+    /// since when it is linked under it, then the sessions it has open,
+    /// marking those it controls, and the newest event lines. The key bar
+    /// offers the cut.
+    #[test]
+    fn auth_06_a_linked_hub_monitor_is_shown_with_what_it_has_open() {
+        let view = linked(
+            vec![session(1, true), session(2, false)],
+            &["01:02:03 linked to laptop 630d:cd29 from 10.0.0.7:50123"],
+        );
+        assert_eq!(
+            rows(&view, 80, 10)
+                .iter()
+                .map(|row| row.trim_end())
+                .collect::<Vec<_>>(),
+            [
+                " Linked to laptop",
+                " 630d:cd29 from 10.0.0.7:50123 (unauthenticated), linked since 01:02:03 UTC",
+                "",
+                " Sessions open: 2",
+                " 0d5c0000-0000-4000-8000-000000000001 open, controlled",
+                " 0d5c0000-0000-4000-8000-000000000002 open",
+                "",
+                " 01:02:03 linked to laptop 630d:cd29 from 10.0.0.7:50123",
+                "",
+                " p Pair  c Cut the link  s Stop",
+            ]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Cyan);
+    }
+
+    /// AUTH-03 (RT8, RT11): on hold the status bar says so, and the key bar
+    /// offers accept links.
+    #[test]
+    fn auth_03_on_hold_the_screen_says_so_and_offers_accept_links() {
+        let view = View {
+            links: authority::Shown {
+                state: State::OnHold,
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows = trimmed(&view);
+        assert_eq!(rows[0], " On hold");
+        assert_eq!(
+            rows[1],
+            " Refusing every hub monitor; every pairing is kept"
+        );
+        assert_eq!(rows[7], " p Pair  a Accept links  s Stop");
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Yellow);
+    }
+
+    /// U15: the newest event lines that fit are shown, oldest first, under
+    /// a blank row; a screen with no room for one shows none.
+    #[test]
+    fn the_newest_event_lines_that_fit_are_shown() {
+        let view = View {
+            links: authority::Shown {
+                state: State::Listening,
+                events: vec!["one".into(), "two".into(), "three".into()],
+            },
+            ..loopback()
+        };
+        assert_eq!(
+            rows(&view, 8, 7),
+            [
+                " Listeni", " 127.0.0", "        ", "        ", " two    ", " three  ", " p Pair ",
+            ]
+        );
+        assert_eq!(rows(&view, 8, 4)[3], " p Pair ");
+        assert_eq!(rows(&view, 8, 4)[2], "        ");
+        let full = rows(&view, 8, 8);
+        assert_eq!(full[4], " one    ");
     }
 
     #[test]

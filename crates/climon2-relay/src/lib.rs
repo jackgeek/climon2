@@ -10,6 +10,8 @@
 #[cfg(unix)]
 mod advertise;
 #[cfg(unix)]
+mod authority;
+#[cfg(unix)]
 mod desk;
 #[cfg(unix)]
 mod discover;

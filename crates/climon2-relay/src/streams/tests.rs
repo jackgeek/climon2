@@ -921,3 +921,48 @@ fn every_client_stops_when_the_link_ends() {
     }
     assert!(link.sent.is_empty());
 }
+
+/// A record of `tag` in the hub monitor's generation, its data all zero.
+fn plain(tag: u32) -> Record {
+    // SAFETY: an all-zero record is a valid plain value.
+    let mut record: Record = unsafe { std::mem::zeroed() };
+    record.tag = tag;
+    record.generation = GENERATION;
+    record
+}
+
+/// U13, AUTH-06: the relay knows which sessions its hub monitor has a
+/// stream open to, and which of them its client controls, from the
+/// control its client is granted and has revoked; a stream that has ended
+/// is open no more.
+#[test]
+fn auth_06_the_streams_say_which_sessions_are_open_and_controlled() {
+    let relay = Relay::new(&["2.4.0"]);
+    let mut streams = Streams::new(&relay.embedding);
+    let mut link = Link::default();
+    assert_eq!(streams.sessions(), []);
+    streams.hear(vec![open(1, 17), open(2, 18)], advertised, &mut link);
+    served(&mut streams, &mut link, |_, link| has(link, 2));
+    let id = |last| crate::advertise::tests::id(last);
+    let open = |last, controls| crate::authority::Open {
+        id: id(last),
+        controls,
+    };
+    assert_eq!(streams.sessions(), [open(17, false), open(18, false)]);
+
+    the_fake(17).deliver(vec![plain(native::GRANTED)]);
+    served(&mut streams, &mut link, |_, link| has(link, 3));
+    assert_eq!(streams.sessions(), [open(17, true), open(18, false)]);
+    the_fake(17).deliver(vec![plain(native::REVOKED), display(b"after")]);
+    served(&mut streams, &mut link, |_, link| has(link, 5));
+    assert_eq!(streams.sessions(), [open(17, false), open(18, false)]);
+
+    streams.hear(vec![on(2, HubStream::Close)], advertised, &mut link);
+    served(&mut streams, &mut link, |streams, _| {
+        streams.sessions().len() == 1
+    });
+    assert_eq!(streams.sessions(), [open(17, false)]);
+    streams.close();
+    served(&mut streams, &mut link, |streams, _| streams.idle());
+    assert_eq!(streams.sessions(), []);
+}
