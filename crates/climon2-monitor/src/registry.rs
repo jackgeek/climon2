@@ -913,7 +913,7 @@ fn connection(event: ClientEvent) -> Option<Connection> {
 
 /// Session text shown literally: control characters are escaped, so the
 /// host never interprets them.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
             let escaped: Vec<char> = if character.is_control() {
