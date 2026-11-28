@@ -305,6 +305,9 @@ mod hold {
     /// How many waits pass between two reads of the store while a relay
     /// waits to be dialled again, so an edited address is dialled at once.
     const STORE_EVERY: u32 = 25;
+    /// How long a relay its user disconnected waits before its record is
+    /// read again.
+    const IDLE: Duration = Duration::from_millis(200);
 
     /// What the monitor keeps of every relay's link thread, by relay, and
     /// the threads.
@@ -400,23 +403,21 @@ mod hold {
             }
         }
 
-        /// One turn of holding `relay`'s link: a disconnect is waited
-        /// out, or the relay is dialled, its link held, and the next dial
-        /// waited for. Whether to go on: not once the monitor stops, nor
-        /// once the relay is never to be dialled again, unless that is its
-        /// user's disconnect, which a reconnect ends.
+        /// One turn of holding `relay`'s link: a disconnected relay waits a
+        /// moment, or the relay is dialled, its link held, and the next dial
+        /// waited for. Whether to go on: not once the relay is never to be
+        /// dialled again, unless that is its user's disconnect, which a
+        /// reconnect ends.
         fn turn(&mut self, relay: &Relay) -> bool {
             if relay.disconnected {
-                self.idle();
+                // Its user's reconnect is read from the store next turn.
+                thread::sleep(IDLE);
                 return true;
             }
             let (ending, up) = self.dial(relay);
             // A Reconnect while a dial or a link was under way asks for
             // nothing: only one while it waits dials at once.
             self.wake.store(false, Ordering::Relaxed);
-            if self.stopping() {
-                return false;
-            }
             let next = self.next(ending, up);
             let _ = self.report.send(Heard::Down {
                 relay: self.relay,
@@ -458,19 +459,6 @@ mod hold {
         /// Whether the store says the relay's user disconnected it.
         fn disconnected(&self) -> bool {
             self.current().is_some_and(|relay| relay.disconnected)
-        }
-
-        /// Waits while the relay's user has it disconnected, reading the
-        /// store every `STORE_EVERY` waits, until the monitor stops or the
-        /// record says otherwise.
-        fn idle(&self) {
-            for waited in 1u32.. {
-                let read = waited.is_multiple_of(STORE_EVERY);
-                if self.stopping() || (read && !self.disconnected()) {
-                    return;
-                }
-                thread::sleep(TICK);
-            }
         }
 
         /// One dial of `relay`: how it ended, and how long it was linked.
@@ -669,5 +657,58 @@ mod hold {
         fn fill(&mut self, bytes: &mut [u8]) {
             randomness::fill(bytes).expect("the operating system's generator gives bytes");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread, time::Duration};
+
+    /// A Remote holding only `threads`, each told to stop by its flag.
+    fn holding(threads: Vec<thread::JoinHandle<()>>, stopping: Arc<AtomicBool>) -> Remote {
+        let (_, heard) = mpsc::channel();
+        Remote {
+            heard,
+            relays: Vec::new(),
+            streams: Relays::default(),
+            states: BTreeMap::new(),
+            wakes: BTreeMap::new(),
+            stopping,
+            threads,
+        }
+    }
+
+    /// AUTH-04 ("hub monitor stopped"): a dropped Remote waits for its
+    /// link threads to send their Close and end, but no longer than
+    /// [`CLOSING`], and not at all once they have.
+    #[test]
+    fn a_dropped_remote_waits_for_its_links_to_close_for_at_most_two_seconds() {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&stopping);
+        let closing = thread::spawn(move || {
+            while !seen.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(300));
+        });
+        let dropped = Instant::now();
+        drop(holding(vec![closing], stopping));
+        let waited = dropped.elapsed();
+        assert!(waited >= Duration::from_millis(300), "{waited:?}");
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+
+        let stuck = thread::spawn(|| thread::sleep(Duration::from_secs(5)));
+        let dropped = Instant::now();
+        drop(holding(vec![stuck], Arc::new(AtomicBool::new(false))));
+        let waited = dropped.elapsed();
+        assert!(waited >= CLOSING, "{waited:?}");
+        assert!(waited < CLOSING + Duration::from_secs(1), "{waited:?}");
+
+        let done = thread::spawn(|| {});
+        thread::sleep(Duration::from_millis(50));
+        let dropped = Instant::now();
+        drop(holding(vec![done], Arc::new(AtomicBool::new(false))));
+        assert!(dropped.elapsed() < Duration::from_millis(100));
     }
 }
