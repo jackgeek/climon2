@@ -387,14 +387,18 @@ fn first(kill_only: bool) -> client::Request {
 }
 
 /// Why a refused stream's client never started, and whether that is
-/// retried: an unsupported revision never is, anything else passively.
+/// retried: an unsupported revision never is, a relay out of resources at
+/// the admission rate (#514), anything else passively.
 fn unstarted(refused: &StreamRefused) -> (String, Retry) {
     let (_, cause) = CAUSES
         .iter()
         .find(|(cause, _)| *cause == refused.cause)
         .expect("every cause is named");
-    let retry = [Retry::Passive, Retry::Permanent]
-        [usize::from(refused.cause == Cause::UnsupportedRevision)];
+    let retry = match refused.cause {
+        Cause::UnsupportedRevision => Retry::Permanent,
+        Cause::OutOfResources => Retry::Admission,
+        _ => Retry::Passive,
+    };
     let message = &refused.error.message;
     let why = [format!("{cause}: {message}"), (*cause).to_owned()];
     (why[usize::from(message.is_empty())].clone(), retry)
@@ -917,7 +921,7 @@ mod tests {
                 Cause::OutOfResources,
                 "",
                 "relay out of resources",
-                Retry::Passive,
+                Retry::Admission,
             ),
             (
                 Cause::ClientFailed,
