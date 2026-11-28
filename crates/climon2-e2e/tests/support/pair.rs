@@ -156,6 +156,16 @@ impl RelayHome {
         Self::started(&["exec", "c2", "relay", "--listen", "127.0.0.1:0"])
     }
 
+    /// As [`RelayHome::start`], with `config` as the relay home's
+    /// `config.jsonc`, written before anything runs there.
+    pub fn start_configured(config: &str) -> Self {
+        let package = Package::new();
+        let home = package.isolation.climon2_home();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("config.jsonc"), config).unwrap();
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+    }
+
     /// As [`RelayHome::start`], in an installation of its own, which the
     /// test may break without disturbing any other.
     pub fn start_private() -> Self {
@@ -166,8 +176,21 @@ impl RelayHome {
         Self::started_in(Package::new(), args)
     }
 
+    /// As [`RelayHome::start`], but its home's session runs for `seconds`.
+    pub fn start_lasting(seconds: u32) -> Self {
+        Self::lasting(
+            Package::new(),
+            &["relay", "--listen", "127.0.0.1:0"],
+            seconds,
+        )
+    }
+
     fn started_in(package: Package, args: &[&str]) -> Self {
-        let session = headless_session(&package);
+        Self::lasting(package, args, 120)
+    }
+
+    fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
+        let session = headless_session(&package, seconds);
         let mut relay = package.command("c2");
         relay.args(args);
         let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
@@ -246,10 +269,11 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal.row(1).trim().parse().unwrap()
 }
 
-/// A headless session that runs for at most two minutes: a real session
+/// A headless session that runs for at most `seconds`: a real session
 /// daemon in `package`'s home.
-fn headless_session(package: &Package) -> String {
-    let script = r#"until [ "$SECONDS" -ge 120 ]; do sleep 0.1; done"#;
+fn headless_session(package: &Package, seconds: u32) -> String {
+    let script = format!(r#"until [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#);
+    let script = script.as_str();
     headless(package, &["/bin/bash", "-c", script])
 }
 
