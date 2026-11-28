@@ -120,6 +120,14 @@ enum Deleting {
 }
 
 impl Deleting {
+    /// The Delete under way once `offer` is confirmed.
+    fn of(offer: Offer) -> Self {
+        match offer {
+            Offer::TerminateAndRemove => Deleting::Terminating,
+            Offer::Remove => Deleting::Removing,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Terminating => "Terminating",
@@ -785,8 +793,7 @@ impl Registry {
         let row = self.rows.get_mut(id)?;
         let offer = row.offer()?;
         let subject = row.listing.subject(id.machine);
-        let deleting = [Deleting::Terminating, Deleting::Removing];
-        row.deleting = Some(deleting[usize::from(offer == Offer::Remove)]);
+        row.deleting = Some(Deleting::of(offer));
         row.kill_error = None;
         Some((subject, offer))
     }
