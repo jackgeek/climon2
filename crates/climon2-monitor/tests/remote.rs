@@ -152,3 +152,55 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     assert!(!relay.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
 }
+
+/// AUTH-05 through the library (U17, ST10): disconnecting a relay in the
+/// store closes its live link at once as "hub monitor disconnected", and
+/// nothing dials it, across a restart of the monitor, until it is
+/// reconnected; then it is dialled at once, with no wait for a backoff.
+#[test]
+fn auth_05_a_disconnect_closes_the_link_and_lasts_until_reconnected() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (mut stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+
+    stored.disconnected = true;
+    remember(&root, std::slice::from_ref(&stored));
+    let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
+    assert_eq!(served.ended(), disconnected);
+    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    leave(&mut monitor);
+    drop(monitor);
+
+    let mut monitor = started(&root);
+    assert!(!relay.dialled_within(Duration::from_secs(1)), "restarted");
+    stored.disconnected = false;
+    remember(&root, std::slice::from_ref(&stored));
+    let again = relay.serve(own.public());
+    again.say(session(2, "top"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|top"]);
+    leave(&mut monitor);
+    let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+    assert_eq!(again.ended(), stopped);
+}
+
+/// A monitor that is dropped without leaving still closes its links as
+/// "hub monitor stopped" before it is gone.
+#[test]
+fn a_dropped_monitor_closes_its_links_as_stopped() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+    drop(monitor);
+    let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+    assert_eq!(served.ended(), stopped);
+}
