@@ -4,3 +4,5 @@
 # Protocol transcripts are frozen bytes written as hex text; keep them byte-identical
 # on every checkout.
 crates/climon2-link/tests/transcripts/** text eol=lf
+# Content fixtures are recorded once and replayed byte for byte on every platform.
+crates/climon2-link/tests/content/** text eol=lf

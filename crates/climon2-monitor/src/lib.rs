@@ -26,17 +26,24 @@ pub mod links;
 mod machine;
 mod monitor;
 mod pressure;
+// Only macOS and Linux hold links, so on Windows nothing is redialled.
+#[cfg_attr(not(unix), allow(dead_code))]
+mod redial;
 mod registry;
+// Only macOS and Linux hold links, so on Windows no stream is opened.
+#[cfg_attr(not(unix), allow(dead_code))]
+mod relayed;
 mod remote;
 pub mod search;
 mod session;
 mod shutdown;
 mod startup;
+mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
 
-pub use action::{Action, Choice, Drive, Look, Paste};
+pub use action::{Action, Choice, Drive, Linking, Look, Paste};
 pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
@@ -51,6 +58,7 @@ pub use delete::fallback;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{Clock, Event, Inputs, Monitor, System, TICK, Taking, Target};
 pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
+pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
 pub use shutdown::Verdict;
 pub use startup::{Startup, baseline, own_session};
