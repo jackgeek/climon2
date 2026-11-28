@@ -37,6 +37,7 @@ use std::{
         Arc,
         mpsc::{self, Receiver, Sender},
     },
+    time::{Duration, Instant},
 };
 
 /// What every stream's client instance is made from, shared by every
@@ -93,6 +94,8 @@ struct Stream {
     client: Option<Local<Event>>,
     /// Events drained and not yet sent for want of credit.
     pending: VecDeque<Event>,
+    /// Since when the next of them has waited for credit.
+    starved: Option<Instant>,
     /// Why the stream ends, once something other than the client ended
     /// it: Close stream or a stream violation. Its unsent events are
     /// dropped.
@@ -210,6 +213,7 @@ impl<'a> Streams<'a> {
             owner: Some(owner),
             client: None,
             pending: VecDeque::new(),
+            starved: None,
             reason: None,
             terminal: None,
             stopped: None,
@@ -352,13 +356,17 @@ impl<'a> Streams<'a> {
     /// Between two steps of the link: what the owner threads said, then
     /// each client's events within its credit, and each stream that is
     /// over ended. Whether that gave the link something to send.
-    pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox) -> bool {
+    /// A stream whose events have waited for credit for three quarters of
+    /// `deadlines.delivery_stall_ms` by `now` falls behind (#514; L4, LM11).
+    pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox, now: Instant) -> bool {
         let mut sent = false;
         while let Ok((stream, signal)) = self.told.try_recv() {
             sent |= self.signalled(stream, signal, outbox);
         }
+        let behind = behind(self.embedding.limits.delivery_stall_ms);
         for (stream, live) in &mut self.live {
-            sent |= live.serve(*stream, outbox);
+            sent |= live.serve(*stream, outbox, now);
+            live.fall_behind(*stream, now, behind);
         }
         self.live.retain(|_, live| live.owner.is_some());
         sent
@@ -432,15 +440,29 @@ impl Stream {
 
     /// Drains the client while nothing waits for credit, sends what
     /// credit allows, and ends the stream once its client is over.
-    fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox) -> bool {
+    fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
         let Some(client) = self.client.filter(|_| !self.ended) else {
             return false;
         };
         if self.pending.is_empty() && self.terminal.is_none() {
             self.drain(client);
         }
-        let sent = self.flush(stream, outbox);
+        let sent = self.flush(stream, outbox, now);
         sent | self.finish(stream, client, outbox)
+    }
+
+    /// Leaves a stream whose events have waited for credit for `behind`
+    /// by `now`: its client is shut down, which attempts a deliberate
+    /// Leave, and the stream ends as fallen behind, its session running.
+    fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
+        let waited = self
+            .starved
+            .map(|since| now.saturating_duration_since(since));
+        if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
+            tracing::warn!(session = %self.id, stream, "session stream fell behind");
+            self.reason = Some(EndReason::FellBehind);
+            self.shut_down();
+        }
     }
 
     /// Takes one delivery, or the client's end.
@@ -477,7 +499,10 @@ impl Stream {
     /// Sends the events waiting, in order, while the stream's credit
     /// covers each; one longer than the hub monitor accepts is dropped.
     /// A stream ended for another reason than its client drops them all.
-    fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox) -> bool {
+    /// The first event the link will not take for want of credit marks,
+    /// at `now`, since when the stream has waited; any event taken ends
+    /// the wait.
+    fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
         if self.reason.is_some() {
             self.pending.clear();
         }
@@ -488,8 +513,10 @@ impl Stream {
                 record: RelayStream::Event(event.clone()),
             };
             let Some(taken) = self.taken(outbox.send(&record), stream) else {
+                self.starved.get_or_insert(now);
                 return sent;
             };
+            self.starved = None;
             sent |= taken;
             self.pending.pop_front();
         }
@@ -579,6 +606,14 @@ fn ended(
             message: terminal.error.message,
         },
     }
+}
+
+/// The release constant fraction of the relay's own
+/// `deadlines.delivery_stall_ms` a stream may wait for credit before it
+/// is left (resolution #412, item 11): three quarters, so the relay leaves
+/// before the session daemon's own stall deadline would drop its client.
+fn behind(delivery_stall_ms: u32) -> Duration {
+    Duration::from_millis(u64::from(delivery_stall_ms) * 3 / 4)
 }
 
 fn refusal(cause: Cause, message: String) -> StreamRefused {
@@ -1079,7 +1114,7 @@ pub(crate) mod tests {
         let deadline = Instant::now() + WAIT;
         while !done(streams, link) {
             assert!(Instant::now() < deadline, "sent {:?}", link.sent);
-            streams.serve(link);
+            streams.serve(link, Instant::now());
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1184,7 +1219,7 @@ pub(crate) mod tests {
             tail,
             ["release_communication", "release_control", "destroy"]
         );
-        streams.serve(&mut link);
+        streams.serve(&mut link, Instant::now());
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         drop(relay.folder);
     }
@@ -1307,6 +1342,70 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
+    /// Serves `streams` at the moment `now` until `done` says the link has
+    /// what it waits for.
+    fn served_at(
+        streams: &mut Streams<'_>,
+        link: &mut Link,
+        now: Instant,
+        mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
+    ) {
+        let deadline = Instant::now() + WAIT;
+        while !done(streams, link) {
+            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+            streams.serve(link, now);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn shut_down(fake: &Fake) -> bool {
+        fake.calls().iter().any(|call| call == "shutdown")
+    }
+
+    /// LIM-05 (L4, LM11): a busy stream left with no credit for three
+    /// quarters of `deadlines.delivery_stall_ms` is left deliberately, its
+    /// client shut down, and ends as fallen behind with its run report;
+    /// not a moment before. Credit that arrives in time times it afresh,
+    /// and another stream carries on throughout.
+    #[test]
+    fn lim_05_a_stream_without_credit_for_most_of_the_stall_deadline_is_left() {
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x31), open(2, 0x32)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        link.credit.insert(1, EVENT);
+        let busy = the_fake(0x31);
+        busy.deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        streams.serve(&mut link, start);
+        assert_eq!(link.on(1), [shown(b"one")]);
+        streams.serve(&mut link, at(2999));
+        assert!(!shut_down(busy), "left early");
+        *link.credit.get_mut(&1).unwrap() += EVENT;
+        streams.serve(&mut link, at(2999));
+        assert_eq!(link.on(1), [shown(b"two")]);
+        streams.serve(&mut link, at(5998));
+        assert!(!shut_down(busy), "credit timed it afresh");
+
+        the_fake(0x32).deliver(vec![display(b"other")]);
+        streams.serve(&mut link, at(5998));
+        assert_eq!(link.on(2), [shown(b"other")]);
+        streams.serve(&mut link, at(5999));
+        assert!(shut_down(busy));
+        served_at(&mut streams, &mut link, at(5999), |_, link| has(link, 1));
+        assert_eq!(link.on(1), [stopped(EndReason::FellBehind)]);
+        assert!(!shut_down(the_fake(0x32)), "the other stream carries on");
+        streams.close();
+        served_at(&mut streams, &mut link, at(6000), |streams, _| {
+            streams.idle()
+        });
+    }
+
     /// A relay that runs from no version folder refuses every stream as a
     /// missing version.
     #[test]
@@ -1393,7 +1492,7 @@ pub(crate) mod tests {
         let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
         let before = drains(fake);
         for _ in 0..20 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
         }
         assert_eq!(drains(fake), before, "drained while an event waited");
         assert!(link.sent.is_empty());
@@ -1445,7 +1544,7 @@ pub(crate) mod tests {
         link.on(1);
         the_fake(9).deliver(vec![display(b"unsent")]);
         for _ in 0..5 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
         }
         streams.broken(vec![1]);
         served(&mut streams, &mut link, |streams, link| {
@@ -1479,7 +1578,7 @@ pub(crate) mod tests {
         fake.deliver(vec![display(b"last words")]);
         fake.end();
         for _ in 0..20 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
             thread::sleep(Duration::from_millis(2));
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);

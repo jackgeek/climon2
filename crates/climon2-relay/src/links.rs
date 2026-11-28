@@ -38,7 +38,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the acceptor waits for a connection before it checks whether
@@ -266,7 +266,7 @@ fn connection(stream: LinkStream, relay: &Relay, held: &Connection) {
     }
     streams.close();
     while !streams.idle() {
-        streams.serve(&mut Over);
+        streams.serve(&mut Over, Instant::now());
         thread::sleep(TICK);
     }
 }
@@ -295,7 +295,7 @@ fn stream_sessions(
     let records = end.records();
     streams.hear(records, advertised, end);
     streams.broken(end.violations());
-    streams.serve(end)
+    streams.serve(end, Instant::now())
 }
 
 /// Between two steps of a connection: a hub monitor that has just paired
