@@ -456,3 +456,75 @@ fn a_relay_reached_to_pair_starts_no_handshake() {
     assert_eq!(relay.link(), &Link::Pending);
     assert_eq!(relay.pairing(), &PairingRun::Failed { counted: false });
 }
+
+/// What one link run with these Hellos shows: what each end learnt of the
+/// other's release, whether the link is up at both ends, and the records
+/// each end received. The release travels only inside the encrypted link:
+/// neither release's bytes cross the wire in the clear.
+fn run_with_releases(hub_release: &str, relay_release: &str) -> (String, String, Vec<String>) {
+    let hub_hello = climon2_link::Hello::new(hub_release, "atlas", 1_048_576).unwrap();
+    let relay_hello = climon2_link::Hello::new(relay_release, "forge", 4_096).unwrap();
+    let hub = HubEnd::dialling(revision_1(), hub_key(), relay_key().public(), hub_hello);
+    let relay = RelayEnd::new(revision_1(), uninvited()).linking(
+        relay_key(),
+        vec![hub_key().public()],
+        relay_hello,
+    );
+    let mut harness = Harness::new(hub, relay);
+    harness.run();
+    let open = samples::from_hub(1, samples::open_stream());
+    harness.hub.send(&open).expect("sent");
+    let snapshot = samples::advertise(climon2_link::Advertisement::SnapshotComplete);
+    harness.relay.send(&snapshot).expect("sent");
+    harness.run();
+    for (sent, release) in [
+        (harness.sent_by_hub(), hub_release),
+        (harness.sent_by_relay(), relay_release),
+    ] {
+        let clear = sent.windows(release.len()).any(|w| w == release.as_bytes());
+        assert!(!clear, "{release:?} crossed in the clear");
+    }
+    let up = !harness.hub_closed() && !harness.relay_closed();
+    let heard = vec![
+        format!("{:?}", harness.relay.records()),
+        format!("{:?}", harness.hub.records()),
+        format!("up {up}"),
+    ];
+    (
+        release(harness.relay.link()),
+        release(harness.hub.link()),
+        heard,
+    )
+}
+
+/// The release the other end stated in its Hello, once linked.
+fn release<O: std::fmt::Debug, T: std::fmt::Debug>(link: &Link<O, T>) -> String {
+    match link {
+        Link::Established(Peer { hello, .. }) => hello.release().to_owned(),
+        other => panic!("not linked: {other:?}"),
+    }
+}
+
+/// REV-05 (V14): stand-ins on either end that report an older, a newer and
+/// a malformed release version link exactly as two ends of one release
+/// do. Each end learns the other's release verbatim, from its Hello and
+/// nowhere else, and nothing else differs between the runs.
+#[test]
+fn rev_05_no_behaviour_depends_on_the_other_ends_release() {
+    let baseline = run_with_releases("2.4.0", "2.4.0");
+    assert_eq!(baseline.0, "2.4.0");
+    for reported in [
+        "0.0.1",
+        "99.12.7",
+        "not-a-version",
+        "2.4\u{1b}[2J",
+        "v?.?.?-\u{1f6a7}",
+    ] {
+        let (heard_by_relay, _, stand_in_hub) = run_with_releases(reported, "2.4.0");
+        assert_eq!(heard_by_relay, reported);
+        assert_eq!(stand_in_hub, baseline.2, "a hub monitor of {reported:?}");
+        let (_, heard_by_hub, stand_in_relay) = run_with_releases("2.4.0", reported);
+        assert_eq!(heard_by_hub, reported);
+        assert_eq!(stand_in_relay, baseline.2, "a relay of {reported:?}");
+    }
+}
