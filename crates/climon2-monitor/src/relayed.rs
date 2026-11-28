@@ -844,9 +844,9 @@ mod tests {
             let connection = relayed.linked();
             relayed.open(opening(&told, false)).unwrap();
             relayed.heard(connection, 1, opened_found(controlled));
+            assert!(raised(&relayed), "its word waits to be drained");
             let remote = told.published();
             relayed.heard(connection, 1, RelayStream::Event(display(b"x")));
-            assert!(raised(&relayed));
             let Drain::Events(first) = remote.drain(&id()) else {
                 panic!("drained");
             };
