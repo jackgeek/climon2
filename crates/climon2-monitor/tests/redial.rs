@@ -1,0 +1,316 @@
+//! #504 (LOSS-07, LOSS-08): when the hub monitor dials a relay again,
+//! through the monitor library's own interface. Each monitor here runs its
+//! links on a clock the test moves by hand, so every wait is proven
+//! exactly however long it is; relays made from the link code listen on
+//! loopback, link, refuse or merely accept, as each test says.
+#![cfg(unix)]
+
+mod common;
+
+use climon2_link::{PublicKey, RelayClose};
+use climon2_monitor::{Action, LinkState, Linking, Monitor};
+use common::*;
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// No jitter, a first delay of 1 second and a cap of 8.
+const STEADY: &str = r#"{"monitor": {"limits": {"retry":
+    {"initial_ms": 1000, "cap_ms": 8000, "jitter_percent": 0}}}}"#;
+/// How long a test waits to be sure no dial comes.
+const QUIET: Duration = Duration::from_millis(300);
+const SECOND: Duration = Duration::from_secs(1);
+const MILLISECOND: Duration = Duration::from_millis(1);
+
+/// A monitor that remembers one relay, on a clock the test moves.
+struct Dialling {
+    _directory: tempfile::TempDir,
+    root: std::path::PathBuf,
+    monitor: Monitor,
+    clock: Manual,
+    relay: TestRelay,
+    stored: climon2_core::pairing::Relay,
+    /// The monitor's key for the relay.
+    own: PublicKey,
+}
+
+impl Dialling {
+    fn new(config: &str) -> Self {
+        let (directory, root) = home();
+        let relay = TestRelay::new();
+        let (stored, own) = record(&relay, "buildbox");
+        remember(&root, std::slice::from_ref(&stored));
+        let clock = Manual::new();
+        let monitor = started_on(&root, config, Arc::new(clock.clone()));
+        Self {
+            _directory: directory,
+            root,
+            monitor,
+            clock,
+            relay,
+            stored,
+            own: own.public(),
+        }
+    }
+
+    fn key(&self) -> PublicKey {
+        self.relay.identity.public()
+    }
+
+    /// Steps the monitor until its link to the relay is `state`.
+    fn until(&mut self, state: LinkState) {
+        let deadline = Instant::now() + WAIT;
+        let key = self.key();
+        while self.monitor.link_state(&key) != Some(state) {
+            assert!(
+                Instant::now() < deadline,
+                "{:?}",
+                self.monitor.link_state(&key)
+            );
+            self.monitor.step(&climon2_monitor::System, &Fake);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Steps the monitor until the relay is to be dialled again `wait`
+    /// from now on the links' clock, after `why`.
+    fn redials_in(&mut self, wait: Duration, why: &'static str) {
+        let next = climon2_monitor::Clock::now(&self.clock) + wait;
+        self.until(LinkState::Redialling { why, next });
+    }
+
+    /// The relay is dialled once the clock reaches `wait` from now, and
+    /// not a millisecond before; that dial fails.
+    fn dialled_after(&mut self, wait: Duration) {
+        self.redials_in(wait, "link lost");
+        self.clock.advance(wait - MILLISECOND);
+        assert!(!self.relay.dialled_within(QUIET), "no dial before {wait:?}");
+        self.clock.advance(MILLISECOND);
+        assert!(self.relay.dialled_within(WAIT), "a dial at {wait:?}");
+    }
+
+    fn leave(mut self) {
+        leave(&mut self.monitor);
+    }
+}
+
+/// LOSS-07 (K5-6): a lost link, then every redial refused: the delay
+/// doubles from `retry.initial_ms` to `retry.cap_ms` and stays there, with
+/// no end. A starting monitor dials at once.
+#[test]
+fn loss_07_redials_back_off_from_the_first_delay_to_the_cap_without_end() {
+    let mut dialling = Dialling::new(STEADY);
+    let served = dialling.relay.serve(dialling.own);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    for wait in [1, 2, 4, 8, 8, 8] {
+        dialling.dialled_after(wait * SECOND);
+    }
+    dialling.leave();
+}
+
+/// LOSS-07 (K7): a link that connects and dies at once keeps the delay
+/// climbing, and so does one up for just under 15 seconds; the delay
+/// starts again from the first only after a link has stayed up 15
+/// seconds. That one is lost to silence: the relay here hears the
+/// monitor's keepalives, but the monitor's clock alone moved.
+#[test]
+fn loss_07_the_backoff_starts_again_only_after_a_link_stays_up_15_seconds() {
+    let mut dialling = Dialling::new(STEADY);
+    let served = dialling.relay.serve(dialling.own);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    dialling.redials_in(SECOND, "link lost");
+
+    let served = dialling.relay.serve(dialling.own);
+    dialling.clock.advance(SECOND);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    dialling.redials_in(2 * SECOND, "link lost");
+
+    let served = dialling.relay.serve(dialling.own);
+    dialling.clock.advance(2 * SECOND);
+    dialling.until(LinkState::Linked);
+    dialling.clock.advance(15 * SECOND - MILLISECOND);
+    served.drop_link();
+    dialling.redials_in(4 * SECOND, "link lost");
+
+    let served = dialling.relay.serve(dialling.own);
+    dialling.clock.advance(4 * SECOND);
+    dialling.until(LinkState::Linked);
+    dialling.clock.advance(15 * SECOND);
+    dialling.redials_in(SECOND, "link lost");
+    drop(served);
+    dialling.leave();
+}
+
+/// LOSS-07 (K8): after on hold, cut, busy, replaced, incompatible and
+/// protocol violation the monitor dials every 60 seconds, not a
+/// millisecond sooner and with no growth. After the relay stopping or
+/// restarting for an upgrade it backs off as after a lost link.
+#[test]
+fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
+    let mut dialling = Dialling::new(STEADY);
+    let own = dialling.own;
+    let refusals = [
+        (RelayClose::OnHold, "on hold"),
+        (RelayClose::Busy, "busy"),
+        (RelayClose::Replaced, "replaced"),
+    ];
+    let mut first = true;
+    for (reason, why) in refusals {
+        if !first {
+            dialling.clock.advance(60 * SECOND);
+        }
+        first = false;
+        dialling.relay.refuse(own, reason);
+        dialling.redials_in(60 * SECOND, why);
+    }
+    dialling.clock.advance(60 * SECOND);
+    dialling.relay.incompatible(own);
+    dialling.redials_in(60 * SECOND, "incompatible");
+    dialling.clock.advance(60 * SECOND - MILLISECOND);
+    assert!(!dialling.relay.dialled_within(QUIET), "not before 60 s");
+    dialling.clock.advance(MILLISECOND);
+
+    for (reason, why) in [
+        (RelayClose::Cut, "cut"),
+        (RelayClose::ProtocolViolation, "protocol violation"),
+    ] {
+        let served = dialling.relay.serve(own);
+        dialling.until(LinkState::Linked);
+        served.close(reason);
+        dialling.redials_in(60 * SECOND, why);
+        dialling.clock.advance(60 * SECOND);
+    }
+
+    let served = dialling.relay.serve(own);
+    dialling.until(LinkState::Linked);
+    served.close(RelayClose::Stopping);
+    dialling.redials_in(SECOND, "relay stopping");
+    let served = dialling.relay.serve(own);
+    dialling.clock.advance(SECOND);
+    dialling.until(LinkState::Linked);
+    served.close(RelayClose::Restarting);
+    dialling.redials_in(2 * SECOND, "upgrade");
+    dialling.leave();
+}
+
+/// LOSS-07 (K10): a relay that no longer remembers this monitor is never
+/// dialled again, and neither is one its user disconnects while it waits.
+#[test]
+fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
+    let mut forgotten = Dialling::new(STEADY);
+    forgotten.relay.refuse(forgotten.own, RelayClose::NotPaired);
+    forgotten.until(LinkState::Over(
+        "the relay no longer remembers this monitor",
+    ));
+    forgotten.clock.advance(3600 * SECOND);
+    assert!(!forgotten.relay.dialled_within(QUIET));
+    forgotten.leave();
+
+    let mut disconnected = Dialling::new(STEADY);
+    disconnected
+        .relay
+        .refuse(disconnected.own, RelayClose::Busy);
+    disconnected.redials_in(60 * SECOND, "busy");
+    disconnected.stored.disconnected = true;
+    remember(
+        &disconnected.root,
+        std::slice::from_ref(&disconnected.stored),
+    );
+    disconnected.clock.advance(3600 * SECOND);
+    assert!(!disconnected.relay.dialled_within(Duration::from_secs(1)));
+    disconnected.leave();
+}
+
+/// LOSS-08 (K11): while the relay waits to be dialled again, Reconnect
+/// dials it at once, and so does an edit of its address, which is dialled.
+/// Neither resets the backoff, and Reconnect while linked dials nothing
+/// more.
+#[test]
+fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
+    let mut dialling = Dialling::new(STEADY);
+    let key = dialling.key();
+    let own = dialling.own;
+    dialling.relay.refuse(own, RelayClose::Busy);
+    dialling.redials_in(60 * SECOND, "busy");
+    let reconnect = Action::Link(Linking::Reconnect(key));
+    dialling
+        .monitor
+        .act(reconnect.clone(), Instant::now(), &Fake);
+    let served = dialling.relay.serve(own);
+    dialling.until(LinkState::Linked);
+    dialling.monitor.act(reconnect, Instant::now(), &Fake);
+    served.drop_link();
+    dialling.redials_in(SECOND, "link lost");
+    assert!(
+        !dialling.relay.dialled_within(QUIET),
+        "a Reconnect while linked"
+    );
+
+    let moved = dialling.relay.moved();
+    dialling.stored.address = moved.address.to_string();
+    remember(&dialling.root, std::slice::from_ref(&dialling.stored));
+    let served = moved.serve(own);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    dialling.redials_in(2 * SECOND, "link lost");
+    dialling.leave();
+}
+
+/// LOSS-08 (K12): a starting monitor dials every relay it was not told to
+/// disconnect at once; one that refuses goes back to the 60-second pace
+/// after that one dial.
+#[test]
+fn loss_08_a_starting_monitor_dials_every_relay_at_once() {
+    let (_directory, root) = home();
+    let (refusing, linking) = (TestRelay::new(), TestRelay::new());
+    let (refusing_record, refusing_own) = record(&refusing, "busybox");
+    let (linking_record, linking_own) = record(&linking, "laptop");
+    remember(&root, &[refusing_record, linking_record]);
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
+    let served = linking.serve(linking_own.public());
+    refusing.refuse(refusing_own.public(), RelayClose::OnHold);
+    let next = climon2_monitor::Clock::now(&clock) + 60 * SECOND;
+    let refused = LinkState::Redialling {
+        why: "on hold",
+        next,
+    };
+    let deadline = Instant::now() + WAIT;
+    let states = |monitor: &Monitor| {
+        [
+            monitor.link_state(&refusing.identity.public()),
+            monitor.link_state(&linking.identity.public()),
+        ]
+    };
+    while states(&monitor) != [Some(refused), Some(LinkState::Linked)] {
+        assert!(Instant::now() < deadline, "{:?}", states(&monitor));
+        monitor.step(&climon2_monitor::System, &Fake);
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(served);
+    leave(&mut monitor);
+}
+
+/// LOSS-08 (K13): a pending redial keeps the wait it had left while the
+/// links' clock stands still, however long that lasts, as across a sleep;
+/// nothing treats it specially.
+#[test]
+fn loss_08_a_pending_redial_keeps_the_wait_it_had_left() {
+    let mut dialling = Dialling::new(STEADY);
+    let served = dialling.relay.serve(dialling.own);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    dialling.redials_in(SECOND, "link lost");
+    dialling.clock.advance(SECOND / 2);
+    assert!(!dialling.relay.dialled_within(Duration::from_secs(2)));
+    dialling.clock.advance(SECOND / 2 - MILLISECOND);
+    assert!(!dialling.relay.dialled_within(QUIET));
+    dialling.clock.advance(MILLISECOND);
+    assert!(dialling.relay.dialled_within(WAIT));
+    dialling.leave();
+}
