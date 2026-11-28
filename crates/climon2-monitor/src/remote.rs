@@ -87,8 +87,6 @@ pub(crate) struct Remote {
 
 impl Remote {
     /// Starts a link to each relay remembered in `home` that is not
-    /// disconnected. A store that cannot be read is an error.
-    /// Starts a link to each relay remembered in `home` that is not
     /// disconnected, on `clock`, each thread logging to `dispatch`. A store
     /// that cannot be read is an error.
     pub(crate) fn start(
@@ -251,7 +249,7 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Hello, HubClose, HubEnd, Link, Next, PublicKey, Randomness, RelayRecord,
+        Carrier, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness, RelayRecord,
         Revisions, StaticKey, Time, display_name, drive,
     };
     use climon2_platform::{
@@ -261,6 +259,7 @@ mod hold {
         randomness,
     };
     use std::{
+        cell::Cell,
         io,
         sync::{
             Arc,
@@ -314,6 +313,7 @@ mod hold {
             stopping: Arc::clone(&shared.stopping),
             relayed: Arc::clone(&kept.relayed),
             wake: Arc::clone(&kept.wake),
+            refused: Cell::new(None),
             base: clock.now(),
             clock,
         };
@@ -336,6 +336,9 @@ mod hold {
         relayed: Arc<Relayed>,
         /// Raised to dial at once.
         wake: Arc<AtomicBool>,
+        /// Why the relay last refused a link, as last logged: a refusal is
+        /// logged only when its reason changes.
+        refused: Cell<Option<&'static str>>,
         /// The links' clock, and the moment its times count from.
         clock: super::LinkClock,
         base: Instant,
@@ -421,17 +424,25 @@ mod hold {
                 .expect("this release's Hello is valid");
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
             let mut linked = None;
-            let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked));
+            let between = |end: &mut HubEnd| Ok(self.between(end, &relay.name, &mut linked));
             let mut wire = Wire {
                 stream,
                 clock: &*self.clock,
                 base: self.base,
             };
             let _ = drive(&mut end, &mut wire, &mut System, between);
+            self.ended(relay, &end, linked)
+        }
+
+        /// The link connection to `relay` that `end` held is over, linked
+        /// as `linked` says: how it ended, and how long it was linked.
+        fn ended(&self, relay: &Relay, end: &HubEnd, linked: Option<Linked>) -> (Ending, Duration) {
             let ending = redial::ended(end.opening(), end.link());
             let Some(linked) = linked else {
+                self.refusal(relay, ending.why, end.opening());
                 return (ending, Duration::ZERO);
             };
+            self.refused.set(None);
             self.relayed.lost(linked.connection);
             tracing::info!(relay = relay.name, why = ending.why, "relay link ended");
             (
@@ -440,11 +451,29 @@ mod hold {
             )
         }
 
+        /// A link that never linked ended for `why`, its opening exchange
+        /// ending as `opening`: logged when the reason changes, so a relay
+        /// refusing every minute logs once. An incompatible relay's
+        /// refusal names both link revision lists and the machine to
+        /// upgrade (V15).
+        fn refusal(&self, relay: &Relay, why: &'static str, opening: &Opening) {
+            if self.refused.replace(Some(why)) == Some(why) {
+                return;
+            }
+            match opening {
+                Opening::Incompatible { theirs } => {
+                    let detail = crate::links::incompatible(&Revisions::published(), theirs);
+                    tracing::warn!(relay = relay.name, why, "relay link refused: {detail}");
+                }
+                _ => tracing::info!(relay = relay.name, why, "relay link refused"),
+            }
+        }
+
         /// Between two steps of the link: its establishment and what the
         /// relay advertised go to the monitor, the session streams' records
         /// both ways, and a stopping monitor closes it.
-        fn between(&self, end: &mut HubEnd, linked: &mut Option<Linked>) -> Next {
-            let sent = self.heard(end, linked);
+        fn between(&self, end: &mut HubEnd, name: &str, linked: &mut Option<Linked>) -> Next {
+            let sent = self.heard(end, name, linked);
             if !self.stopping() {
                 return [Next::Wait, Next::Step][usize::from(sent)];
             }
@@ -458,15 +487,8 @@ mod hold {
         /// since the last step go to the monitor; what the relay sent on
         /// session streams goes to them, and what they have to send goes
         /// out. Whether anything was given to send.
-        fn heard(&self, end: &mut HubEnd, linked: &mut Option<Linked>) -> bool {
-            if linked.is_none() && matches!(end.link(), Link::Established(_)) {
-                *linked = Some(Linked {
-                    connection: self.relayed.linked(),
-                    at: self.clock.now(),
-                });
-                tracing::info!(relay = %self.relay.fingerprint(), "relay linked");
-                let _ = self.report.send(Heard::Linked(self.relay));
-            }
+        fn heard(&self, end: &mut HubEnd, name: &str, linked: &mut Option<Linked>) -> bool {
+            self.established(end, name, linked);
             let Some(Linked { connection, .. }) = *linked else {
                 return false;
             };
@@ -478,6 +500,22 @@ mod hold {
             // refused, still ends it here.
             let _ = end.violations();
             self.send(end)
+        }
+
+        /// The link to the relay the user calls `name` is established,
+        /// once: the monitor hears of it, and the log records it with the
+        /// release the relay stated, as hostile text (V14, R16).
+        fn established(&self, end: &HubEnd, name: &str, linked: &mut Option<Linked>) {
+            let (None, Link::Established(peer)) = (*linked, end.link()) else {
+                return;
+            };
+            *linked = Some(Linked {
+                connection: self.relayed.linked(),
+                at: self.clock.now(),
+            });
+            let release = display_name(peer.hello.release());
+            tracing::info!(relay = name, release, "relay linked");
+            let _ = self.report.send(Heard::Linked(self.relay));
         }
 
         /// What the relay sent goes to the monitor, or to its stream.

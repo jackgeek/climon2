@@ -69,6 +69,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
         current: serving.links.current().clone(),
+        refused: serving.links.refused().clone(),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -80,6 +81,7 @@ struct Relay {
     address: SocketAddr,
     desk: Desk,
     current: Current,
+    refused: links::Refused,
 }
 
 impl Relay {
@@ -88,6 +90,7 @@ impl Relay {
             address: self.address,
             invitation: self.desk.shown(links::now()),
             link: self.current.shown(),
+            incompatible: self.refused.latest(),
         }
     }
 }
@@ -160,6 +163,7 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
             current: Current::default(),
+            refused: links::Refused::default(),
         }
     }
 
@@ -177,6 +181,7 @@ mod tests {
             relay.view().link,
             crate::current::Shown::Linked("laptop".into())
         );
+        assert_eq!(view.incompatible, None);
     }
 
     #[test]

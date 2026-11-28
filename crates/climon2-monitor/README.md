@@ -1207,7 +1207,10 @@ Unix only, like the link seams.
   shown literally. A row it advertises gets a client through a session
   stream ([below](#driving-remote-sessions-503)), and so does one it
   advertises again after a new link connection; a dismissed one never comes
-  back. A remote row offers Delete as a local one does.
+  back. A remote row offers Delete as a local one does. While its relay is
+  incompatible, every row of it that has no final outcome says `Upgrade`,
+  since the monitor first heard the refusal, until a link is established
+  again.
 - **Machine column.** While the monitor remembers at least one relay, each
   row's `View::machine` is `local` or the relay's name, the selector draws it
   between status and title, as wide as the widest, and search matches the
@@ -1215,7 +1218,9 @@ Unix only, like the link seams.
   has no column, so its selector is unchanged.
 
 `tests/remote.rs` drives the library against relays made from the link code
-on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`.
+on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`, and
+incompatible relays and relays of other releases in
+`climon2-e2e/tests/revisions.rs`.
 
 ## Driving remote sessions (#503)
 
@@ -1296,8 +1301,14 @@ silence threshold, both fixed by link revision 1, and redials by itself
   as `Recovery::Retrying`, so a selected one keeps its history read-only
   under `Reconnecting...`; once its ending is final, as
   `Recovery::Rejected` with why. Input typed and a Kill sent during the gap
-  are never replayed. The monitor log records a link established, a link
-  ended and a relay not dialled again, never a failed dial.
+  are never replayed. A relay that refused the link as incompatible,
+  sharing no link revision, has every row without a final outcome say
+  `Upgrade` until a link is established or its link goes down for another
+  reason (#508). The monitor log records a link established, with the
+  release the relay stated, a link ended and a relay not dialled again,
+  never a failed dial; a refusal is logged when its reason changes, an
+  incompatible one with both link revision lists and the machine to
+  upgrade.
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in

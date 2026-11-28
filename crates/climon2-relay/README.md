@@ -35,14 +35,20 @@ tickets.
   second relay in the same home is refused and names the running one.
 - **Screen.** A green status bar reading `Listening`, the bound address on
   the row under it, the link invitation under that, and a key bar on the
-  last row: `p Pair  s Stop`.
+  last row: `p Pair  s Stop`. When a hub monitor dials, to pair or to link,
+  sharing no link revision with the relay, the bar turns yellow and reads
+  `Incompatible`, and three rows under the address name the address it
+  dialled from, marked unauthenticated, both ends' link revisions and the
+  machine to upgrade (#508). That lasts until a pairing or a link
+  succeeds, and is logged once per change of the hub monitor's list. A
+  live invitation stays on screen and loses no attempt.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts) and shows
   its PIN and the address to pair with; minting again revokes the last one.
   Once a hub monitor pairs, the screen shows its name and key fingerprint
   instead, and the relay remembers it in `links/hub-monitors.json` before it
   sends its confirmation. An expired or used-up invitation says so.
 - **Links.** Every connection gets a thread running the link code's relay
-  end. A remembered hub monitor links, and the relay records when, under
+  end, logging to the relay's general log as the main thread does. A remembered hub monitor links, and the relay records when, under
   the name its Hello suggests; any other key gets Close "not paired".
 - **Advertisement.** Once a link is established, discovery passes run over
   the relay's climon2 home on a thread of their own, one a second after the
