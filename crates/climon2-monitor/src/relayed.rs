@@ -13,6 +13,7 @@
 //! streams and drains them. Its one notifier is raised while any of its
 //! streams has something to drain, so a relay's streams cost the monitor
 //! no descriptor of their own (resolution #412, item 2).
+mod inert;
 mod record;
 
 use crate::registry::ClientEvent;
@@ -252,17 +253,22 @@ impl Relayed {
         self.state().outbox.drain(..).collect()
     }
 
-    /// The relay sent `record` on `stream` of `connection`.
+    /// The relay sent `record` on `stream` of `connection`. Its error
+    /// texts are made inert here, where they enter (#516); an Event uses
+    /// the credit of the record as it was sent.
     pub(crate) fn heard(self: &Arc<Self>, connection: u64, stream: u32, record: RelayStream) {
         let key = (connection, stream);
         let state = self.state();
         if !state.streams.contains_key(&key) {
             return;
         }
-        match record {
-            RelayStream::Opened(_) | RelayStream::Refused(_) => self.answered(state, key, record),
+        let length = client_length(&record);
+        match inert::record(record) {
+            record @ (RelayStream::Opened(_) | RelayStream::Refused(_)) => {
+                self.answered(state, key, record);
+            }
             RelayStream::Ended(ended) => self.ended(state, key, ended),
-            queued => self.queue(state, key, queued),
+            queued => self.queue(state, key, queued, length),
         }
     }
 
@@ -314,14 +320,17 @@ impl Relayed {
         self.notifier.set(true);
     }
 
-    /// An Event, or a Request refused, waits on `key`'s stream to be
-    /// drained.
-    fn queue(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), record: RelayStream) {
+    /// An Event `length` bytes long, or a Request refused, waits on
+    /// `key`'s stream to be drained.
+    fn queue(
+        &self,
+        mut state: MutexGuard<'_, State>,
+        key: (u64, u32),
+        record: RelayStream,
+        length: u32,
+    ) {
         let item = match record {
-            RelayStream::Event(event) => {
-                let length = client_length(&event);
-                Item::Event(event, length)
-            }
+            RelayStream::Event(event) => Item::Event(event, length),
             RelayStream::RequestRefused(refused) => {
                 Item::Refused(refused.request_id, refused_why(&refused.error))
             }
@@ -431,10 +440,10 @@ fn refused_why(error: &client::Error) -> String {
     format!("{}: {}", error.code, error.message)
 }
 
-/// The credit an Event uses: its length as a record, tag included.
-fn client_length(event: &Event) -> u32 {
-    let length = RelayStream::Event(event.clone()).length();
-    u32::try_from(length).unwrap_or(u32::MAX)
+/// The credit `record` uses if it is an Event: its length as a record,
+/// tag included.
+fn client_length(record: &RelayStream) -> u32 {
+    u32::try_from(record.length()).unwrap_or(u32::MAX)
 }
 
 /// A remote session's client: one stream of its relay's link.
@@ -725,6 +734,17 @@ mod tests {
         vec![ClientEvent::Unavailable(record.tag.to_string())]
     }
 
+    /// What the supervisor's reader makes of a diagnostic, here: its code
+    /// and message.
+    fn words(_: &SessionId, record: &native::Record) -> Vec<ClientEvent> {
+        // SAFETY: the test sends only diagnostics on its stream, and their
+        // texts live while the record is read.
+        let error = unsafe { record.data.diagnostic };
+        let text = |bytes| unsafe { instance::text(bytes) };
+        let words = format!("{} {}", text(error.code), text(error.message));
+        vec![ClientEvent::Unavailable(words)]
+    }
+
     const SESSION: [u8; 16] = [9; 16];
 
     fn opening(told: &Told, kill_only: bool) -> Opening {
@@ -946,6 +966,56 @@ mod tests {
             assert_eq!(told.next(), Heard::Done);
             assert!(relayed.state().streams.is_empty());
         }
+    }
+
+    /// HOS-01 (#516): a relay's words in a refusal reach the supervisor
+    /// inert, and so do an Event's: a diagnostic whose code is an escape
+    /// and whose message a line break is read escaped, and grants back the
+    /// 23 bytes of credit the relay's record used: its tag, generation,
+    /// origin and two lengths, and one byte of each text.
+    #[test]
+    fn hos_01_a_relays_words_are_drained_inert_and_credited_as_sent() {
+        let relayed = relayed();
+        let connection = relayed.linked();
+        let told = told();
+        relayed.open(opening(&told, false)).unwrap();
+        let refused = StreamRefused {
+            cause: Cause::ClientFailed,
+            error: Error {
+                message: "\x1b]2;x\x07".into(),
+                ..no_error()
+            },
+        };
+        relayed.heard(connection, 1, RelayStream::Refused(refused));
+        let why = "the relay cannot start the session's client: \\u{1b}]2;x\\u{7}";
+        let stopped = Heard::Stopped(Err((why.into(), Retry::Passive)), Ok(()));
+        assert_eq!(told.next(), stopped);
+        assert_eq!(told.next(), Heard::Done);
+
+        relayed
+            .open(Opening {
+                read: words,
+                ..opening(&told, false)
+            })
+            .unwrap();
+        relayed.heard(connection, 2, opened());
+        let remote = told.published();
+        relayed.outgoing();
+        let diagnostic = Data::Diagnostic(Error {
+            origin: 1,
+            code: "\x1b".into(),
+            message: "\n".into(),
+        });
+        let event = Event {
+            generation: 3,
+            data: diagnostic,
+        };
+        relayed.heard(connection, 2, RelayStream::Event(event));
+        let Drain::Events(events) = remote.drain(&id()) else {
+            panic!("a diagnostic");
+        };
+        assert_eq!(events, [ClientEvent::Unavailable("\\u{1b} \\n".into())]);
+        assert_eq!(relayed.outgoing(), [record(2, HubStream::Credit(23))]);
     }
 
     /// LIM-04 (#412, item 10): each Event drained is read as its record and
