@@ -44,6 +44,16 @@ pub fn rename(hub: &Package, names: &[&str]) {
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
 }
 
+/// Marks the relay `hub` remembers at `index`, in the order they were
+/// paired, disconnected or not, as the links dialog and `c2 monitor
+/// disconnect` and `reconnect` will (#512, #513): the store is where that
+/// decision lives, and a running monitor acts on it.
+pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    file["relays"][index]["disconnected"] = Value::from(disconnected);
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
 /// The packaged hub monitor in a terminal of its own, without its key
 /// introduction or key hints, with its selector open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
@@ -183,11 +193,20 @@ impl RelayHome {
         self.listen
     }
 
-    /// Presses the pair key and gives the PIN the screen shows.
+    /// Presses the pair key and gives the PIN the screen shows: a new one,
+    /// as minting again revokes the PIN shown before.
     pub fn mint(&mut self) -> String {
+        let before = self.row(3);
         self.terminal.send("p").unwrap();
         let hint = format!(" Pair with: c2 monitor pair {}", self.listen);
-        self.terminal.wait_for_text(&hint, TIMEOUT).unwrap();
+        let minted = |screen: &str| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            rows.get(4) == Some(&hint.as_str())
+                && rows
+                    .get(3)
+                    .is_some_and(|row| row.starts_with(" PIN ") && *row != before)
+        };
+        self.terminal.wait_for_screen(TIMEOUT, minted).unwrap();
         let pin = self.row(3);
         pin.trim().strip_prefix("PIN ").unwrap().to_owned()
     }
@@ -198,7 +217,19 @@ impl RelayHome {
     }
 
     pub fn wait_for(&mut self, text: &str) {
-        self.terminal.wait_for_text(text, TIMEOUT).unwrap();
+        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+            panic!("{text:?} never shown:\n{}", self.terminal.screen());
+        }
+    }
+
+    /// Types `keys` at the relay's terminal.
+    pub fn press(&mut self, keys: &str) {
+        self.terminal.send(keys).unwrap();
+    }
+
+    /// The last `bytes` bytes the relay wrote to its terminal.
+    pub fn written(&self, bytes: usize) -> Vec<u8> {
+        self.terminal.received_tail(bytes)
     }
 
     pub fn screen(&self) -> String {
