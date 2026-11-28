@@ -29,6 +29,7 @@ pub mod links;
 mod machine;
 mod monitor;
 mod pressure;
+mod reacquire;
 // Only macOS and Linux hold links, so on Windows nothing is redialled.
 #[cfg_attr(not(unix), allow(dead_code))]
 mod redial;

@@ -188,6 +188,9 @@ impl Stream {
 
 /// One thing to drain.
 enum Item {
+    /// What Stream opened said: the relay found the session with a
+    /// controller, or not (#505).
+    Controlled(bool),
     Event(Event, u32),
     /// A request the relay's library did not accept: its ID and why.
     Refused(u64, String),
@@ -285,8 +288,10 @@ impl Relayed {
         key: (u64, u32),
         record: RelayStream,
     ) {
-        let RelayStream::Refused(refused) = record else {
-            return self.opened(state, key);
+        let refused = match record {
+            RelayStream::Opened(opened) => return self.opened(state, key, opened.controlled),
+            RelayStream::Refused(refused) => refused,
+            other => unreachable!("{other:?} does not answer a stream"),
         };
         let live = state.streams.remove(&key).expect("a live stream");
         drop(state);
@@ -294,11 +299,19 @@ impl Relayed {
         (live.tell)(Said::Done);
     }
 
-    /// The relay answered `key`'s stream Stream opened: its first request
-    /// goes out, and its client is published.
-    fn opened(self: &Arc<Self>, mut state: MutexGuard<'_, State>, key: (u64, u32)) {
+    /// The relay answered `key`'s stream Stream opened, saying whether it
+    /// found the session `controlled`: that is the first thing drained,
+    /// its first request goes out, and its client is published.
+    fn opened(
+        self: &Arc<Self>,
+        mut state: MutexGuard<'_, State>,
+        key: (u64, u32),
+        controlled: bool,
+    ) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.opened = true;
+        live.items.push_back(Item::Controlled(controlled));
+        self.notifier.set(true);
         let request = first(live.kill_only);
         let (generation, read) = (live.generation, live.read);
         let tell = Arc::clone(&live.tell);
@@ -563,6 +576,7 @@ impl Remote {
     /// carries, or a refused request's answer.
     fn events(&self, id: &SessionId, item: Item) -> Vec<ClientEvent> {
         match item {
+            Item::Controlled(controlled) => vec![ClientEvent::Controlled(controlled)],
             Item::Event(event, _) => record::read(&event, |record| (self.read)(id, record)),
             Item::Refused(request_id, why) => vec![refusal(request_id, why)],
         }
@@ -851,9 +865,52 @@ mod tests {
     }
 
     fn opened() -> RelayStream {
+        opened_found(false)
+    }
+
+    fn opened_found(controlled: bool) -> RelayStream {
         RelayStream::Opened(StreamOpened {
             capabilities: vec!["status-v1".into()],
+            controlled,
         })
+    }
+
+    /// LOSS-06 (#505): what Stream opened says of the session's controller
+    /// is the first thing its client drains, before any event.
+    #[test]
+    fn stream_opened_says_first_whether_the_session_had_a_controller() {
+        for controlled in [false, true] {
+            let relayed = relayed();
+            let told = told();
+            let connection = relayed.linked();
+            relayed.open(opening(&told, false)).unwrap();
+            relayed.heard(connection, 1, opened_found(controlled));
+            assert!(raised(&relayed), "its word waits to be drained");
+            let remote = told.published();
+            relayed.heard(connection, 1, RelayStream::Event(display(b"x")));
+            let Drain::Events(first) = remote.drain(&id()) else {
+                panic!("drained");
+            };
+            assert_eq!(first, [ClientEvent::Controlled(controlled)]);
+            let Drain::Events(next) = remote.drain(&id()) else {
+                panic!("drained");
+            };
+            assert_eq!(
+                next,
+                [ClientEvent::Unavailable(native::DISPLAY.to_string())]
+            );
+        }
+    }
+
+    /// The client `told` publishes, once it has drained Stream opened's
+    /// word that the session had no controller.
+    fn answered(told: &Told) -> Remote {
+        let remote = told.published();
+        let Drain::Events(first) = remote.drain(&id()) else {
+            panic!("Stream opened's word");
+        };
+        assert_eq!(first, [ClientEvent::Controlled(false)]);
+        remote
     }
 
     const NOT_CONNECTED: &str = "the session's client is not connected";
@@ -1040,7 +1097,7 @@ mod tests {
             })
             .unwrap();
         relayed.heard(connection, 2, opened());
-        let remote = told.published();
+        let remote = answered(&told);
         relayed.outgoing();
         let diagnostic = Data::Diagnostic(Error {
             origin: 1,
@@ -1071,7 +1128,7 @@ mod tests {
         let told = told();
         relayed.open(opening(&told, false)).unwrap();
         relayed.heard(connection, 1, opened());
-        let remote = told.published();
+        let remote = answered(&told);
         relayed.outgoing();
         assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
         assert!(!raised(&relayed));
@@ -1126,7 +1183,7 @@ mod tests {
         let told = told();
         relayed.open(opening(&told, false)).unwrap();
         relayed.heard(connection, 1, opened());
-        let remote = told.published();
+        let remote = answered(&told);
         relayed.outgoing();
         remote.submit(5, &Request::Acquire).unwrap();
         remote.kill(6).unwrap();
@@ -1228,8 +1285,8 @@ mod tests {
             [&open, &over, &waiting].map(|told| relays.open(&relay, opening(told, false)).unwrap());
         relayed.heard(connection, 1, opened());
         relayed.heard(connection, 2, opened());
-        let remote = open.published();
-        let ended_first = over.published();
+        let remote = answered(&open);
+        let ended_first = answered(&over);
         let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
         relayed.heard(connection, 2, RelayStream::Ended(report));
         assert_eq!(over.next(), Heard::Stopped(Ok(()), Ok(())));
@@ -1272,8 +1329,8 @@ mod tests {
         relayed.open(opening(&over, false)).unwrap();
         relayed.heard(connection, 2, opened());
         relayed.heard(connection, 3, opened());
-        let remote = open.published();
-        let ended_first = over.published();
+        let remote = answered(&open);
+        let ended_first = answered(&over);
         let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
         relayed.heard(connection, 3, RelayStream::Ended(report));
         assert_eq!(over.next(), Heard::Stopped(Ok(()), Ok(())));
