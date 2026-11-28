@@ -49,6 +49,7 @@ flowchart TB
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
         cli -.->|"web: execs own version; planned"| web
         cli -->|"relay / r: execs own version"| relay
+        relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
         web -.->|"hello probes for discovery; planned"| daemon
         web -.->|"loads session-version library, as the monitor does; planned"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
@@ -431,6 +432,15 @@ each session's own version's client library through the shared loader to run
 a client for each session stream its hub monitor opens. The Windows release does not ship it: monitor links are specified for
 macOS and Linux only, and a Windows build of `climon2-relay` refuses to
 start.
+
+**Current (#509):** a relay restarts itself when its installation's
+`current` file names a new version. On macOS and Linux it closes its links,
+gives its terminal back, and execs the launcher with `relay` and its original
+arguments, so the launcher and the new version's CLI start the new version's
+relay in the same process and terminal. The listening socket and the home's
+relay lock stay open across the exec and the new relay takes them over, so the
+port never closes. The Windows form of the restart comes with
+[#551](https://github.com/jackgeek/climon2/issues/551).
 
 **Current (#501):** `c2 monitor pair <host:port>`, or `c2 m p`, reaches the
 current version's monitor executable as bare `c2 monitor` does, with the verb

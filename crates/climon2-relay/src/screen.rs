@@ -2,7 +2,7 @@
 //! the link invitation under that, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
 //! bound, how to pair and how to stop.
-use crate::{current, desk::Shown, keys, links::Incompatible};
+use crate::{current, desk::Shown, keys, links::Incompatible, upgrade};
 use climon2_core::protocol::TerminalSize;
 use climon2_link::Revisions;
 use ratatui::{
@@ -18,6 +18,7 @@ use std::{fs::File, io, net::SocketAddr};
 
 const LISTENING: &str = " Listening";
 const INCOMPATIBLE: &str = " Incompatible";
+const RESTARTING: &str = " Restarting";
 
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +32,15 @@ pub(crate) struct View {
     /// The latest hub monitor that could not link, sharing no link
     /// revision with this relay, until a link or a pairing succeeds.
     pub(crate) incompatible: Option<Incompatible>,
+    /// The upgrade restart that is coming, if one is (#509).
+    pub(crate) upgrade: Option<upgrade::Shown>,
+}
+
+/// The row under the address that names the version the relay restarts
+/// into (RT9), and whether it waits for the live invitation to end.
+fn restarting(upgrade: &upgrade::Shown) -> String {
+    let wait = ["", " once the invitation ends"][usize::from(upgrade.waiting)];
+    format!(" Restarting into climon2 {}{wait}", upgrade.into)
 }
 
 /// The row under the invitation that names the relay's link, if it has
@@ -57,9 +67,13 @@ fn incompatible(ours: &Revisions, refused: &Incompatible) -> [String; 3] {
     ]
 }
 
-/// The status bar's text and colour: Incompatible while a hub monitor
-/// could not link, otherwise Listening.
+/// The status bar's text and colour: Restarting while an upgrade restart
+/// is coming, else Incompatible while a hub monitor could not link,
+/// otherwise Listening.
 fn status(view: &View) -> (&'static str, Color) {
+    if view.upgrade.is_some() {
+        return (RESTARTING, Color::Cyan);
+    }
     [(LISTENING, Color::Green), (INCOMPATIBLE, Color::Yellow)]
         [usize::from(view.incompatible.is_some())]
 }
@@ -96,6 +110,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
         Line::styled(state, bar),
         Line::raw(format!(" {}", view.address)),
     ];
+    lines.extend(view.upgrade.iter().map(restarting).map(Line::raw));
     let ours = Revisions::published();
     let refused = view
         .incompatible
@@ -173,6 +188,7 @@ mod tests {
             invitation: Shown::Nothing,
             link: current::Shown::Nothing,
             incompatible: None,
+            upgrade: None,
         }
     }
 
@@ -223,6 +239,58 @@ mod tests {
         let lines = incompatible(&Revisions::new(&[2]).unwrap(), &refused(&[1]).unwrap());
         assert_eq!(lines[1], " Link revisions: relay 2; hub monitor 1");
         assert_eq!(lines[2], " Upgrade climon2 on the hub monitor's machine");
+    }
+
+    fn upgrading(into: &str, waiting: bool) -> Option<upgrade::Shown> {
+        Some(upgrade::Shown {
+            into: into.to_owned(),
+            waiting,
+        })
+    }
+
+    /// REV-08 and RT9: while an upgrade restart is coming the status bar
+    /// reads Restarting, in cyan, over whatever else it would say, and the
+    /// row under the address names the version the relay restarts into,
+    /// saying when it waits for the live invitation to end.
+    #[test]
+    fn rev_08_a_coming_restart_names_the_version_it_is_into() {
+        let view = View {
+            upgrade: upgrading("0.0.97", true),
+            incompatible: refused(&[2]),
+            invitation: Shown::Live {
+                pin: "1234-5678".into(),
+            },
+            ..loopback()
+        };
+        let rows = rows(&view, 60, 12);
+        let rows: Vec<_> = rows.iter().map(|row| row.trim_end()).collect();
+        assert_eq!(
+            rows[..4],
+            [
+                " Restarting",
+                " 127.0.0.1:7222",
+                " Restarting into climon2 0.0.97 once the invitation ends",
+                " Could not link: 192.168.1.9:50123, unauthenticated",
+            ]
+        );
+        assert_eq!(rows[7], " PIN 1234-5678");
+        let now = View {
+            upgrade: upgrading("0.0.97", false),
+            ..loopback()
+        };
+        assert_eq!(
+            trimmed(&now)[..3],
+            [
+                " Restarting",
+                " 127.0.0.1:7222",
+                " Restarting into climon2 0.0.97"
+            ]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&now, area, &mut buffer);
+        assert_eq!(buffer[(0, 0)].bg, Color::Cyan);
+        assert_eq!(buffer[(11, 0)].fg, Color::Black);
     }
 
     #[test]
