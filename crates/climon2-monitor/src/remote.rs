@@ -527,7 +527,7 @@ mod hold {
             self.stopping()
                 || self.clock.now() >= next
                 || self.woken()
-                || (waited % STORE_EVERY == 0 && self.changed(relay))
+                || (waited.is_multiple_of(STORE_EVERY) && self.changed(relay))
         }
 
         /// Whether Reconnect asked for a dial at once.
