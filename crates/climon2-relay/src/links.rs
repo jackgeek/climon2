@@ -12,6 +12,7 @@
 //! holds them behind one lock, with the store they are written to.
 
 use crate::{
+    admit::Connection,
     advertise::Advertiser,
     discover::{Discovery, Heard},
     streams::{Embedding, Outbox, Streams},
@@ -226,7 +227,8 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) {
     match accepted {
         Ok(stream) => {
             let relay = Arc::clone(relay);
-            thread::spawn(move || connection(stream, &relay));
+            let held = relay.embedding.admitting.connection();
+            thread::spawn(move || connection(stream, &relay, &held));
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
@@ -245,13 +247,14 @@ fn rest(error: &io::Error) -> Option<Duration> {
 
 /// Runs the relay's end of one connection to its end, then stops every
 /// session stream's client and waits until each is cleaned up and joined.
-fn connection(stream: LinkStream, relay: &Relay) {
+/// `held` holds the connection's socket and buffers in admission.
+fn connection(stream: LinkStream, relay: &Relay, held: &Connection) {
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let mut end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let mut kept = Kept::default();
     let mut advertising = None;
-    let mut streams = Streams::new(&relay.embedding);
+    let mut streams = Streams::new(&relay.embedding, held.id());
     let between = |end: &mut RelayEnd| {
         keep(end, &relay.remembered, &mut kept)?;
         let next = advertise(end, &relay.sessions, &mut advertising);
