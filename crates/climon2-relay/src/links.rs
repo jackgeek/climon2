@@ -211,6 +211,7 @@ impl Links {
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
         let authority = Consent(Arc::new(Mutex::new(Authority::new())));
+        let log = tracing::dispatcher::get_default(tracing::Dispatch::clone);
         let relay = Arc::new(Relay {
             identity,
             hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
@@ -224,7 +225,7 @@ impl Links {
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let acceptor = thread::spawn(move || accept(&listener, &stop, &relay));
+        let acceptor = thread::spawn(move || logged(log, || accept(&listener, &stop, &relay)));
         Self {
             invitations,
             remembered,
@@ -302,7 +303,10 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
     match accepted {
         Ok(stream) => {
             let relay = Arc::clone(relay);
-            Some(thread::spawn(move || connection(stream, &relay)))
+            let log = tracing::dispatcher::get_default(tracing::Dispatch::clone);
+            Some(thread::spawn(move || {
+                logged(log, || connection(stream, &relay))
+            }))
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
@@ -312,6 +316,12 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
             None
         }
     }
+}
+
+/// Runs `work` on a thread of the relay's own, writing to `log`, the
+/// relay's log where the thread was started.
+fn logged(log: tracing::Dispatch, work: impl FnOnce()) {
+    tracing::dispatcher::with_default(&log, work);
 }
 
 /// How long to rest after a failed accept: not at all when nothing arrived

@@ -41,13 +41,15 @@ pub(crate) enum Heard {
     Advertised(PublicKey, Advertisement),
 }
 
-/// How the hub monitor links: the ceiling its Hello states, and how long
-/// it waits before dialling a relay again.
-#[derive(Clone, Copy, Debug)]
+/// How the hub monitor links: the ceiling its Hello states, how long it
+/// waits before dialling a relay again, and the monitor log each link's
+/// thread writes to.
+#[derive(Clone, Debug)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Dialling {
     pub(crate) largest_record: u32,
     pub(crate) redial: Duration,
+    pub(crate) log: tracing::Dispatch,
 }
 
 /// The links to every remembered relay, held until [`Remote::stop`].
@@ -204,6 +206,7 @@ mod hold {
         let mut threads = Vec::new();
         for relay in remembered {
             let relayed = Arc::new(Relayed::new()?);
+            let dialling = dialling.clone();
             threads.push(start(home, relay, dialling, report, stopping, &relayed)?);
             streams.insert(super::named(relay).0, relayed);
         }
@@ -230,7 +233,10 @@ mod hold {
         };
         thread::Builder::new()
             .name("relay link".into())
-            .spawn(move || held.hold())
+            .spawn(move || {
+                let log = held.dialling.log.clone();
+                tracing::dispatcher::with_default(&log, || held.hold());
+            })
     }
 
     /// One relay's link and what it needs.

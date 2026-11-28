@@ -214,6 +214,7 @@ impl Monitor {
         let dialling = Dialling {
             largest_record: limits.library().wire_frame_bytes,
             redial: Duration::from_millis(limits.retry().initial_ms.into()),
+            log: dispatch.clone(),
         };
         let remote = Remote::start(&home, dialling)?;
         let context = context(&home, load, &config, filter, remote.streams())?;
