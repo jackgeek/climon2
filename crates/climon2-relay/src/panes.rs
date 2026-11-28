@@ -1,0 +1,331 @@
+//! The dashboard's three panes, always visible (RT2): the sessions the
+//! relay serves, marking those the hub monitor has open and those it
+//! controls, with a legend, and never their content; the remembered hub
+//! monitors, each with its name, key fingerprint and state; and the newest
+//! timestamped event lines. Sessions and remembered hub monitors share the
+//! upper half, side by side, and the events take the lower.
+use crate::{
+    authority::{Open, Sessions, State},
+    moments,
+    screen::View,
+};
+use climon2_core::pairing::HubMonitor;
+use climon2_link::PublicKey;
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::Line,
+    widgets::{Block, Widget},
+};
+
+/// Draws the three panes over `area`.
+pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
+    let upper = area.height - area.height / 2;
+    let left = area.width / 2;
+    let sessions_area = Rect::new(area.x, area.y, left, upper);
+    let remembered_area = Rect::new(area.x + left, area.y, area.width - left, upper);
+    let events_area = Rect::new(area.x, area.y + upper, area.width, area.height - upper);
+    let inner = pane(" Sessions ", sessions_area, buffer);
+    write(&sessions(&view.links.state), inner, buffer);
+    let inner = pane(" Remembered hub monitors ", remembered_area, buffer);
+    write(&remembered(view), inner, buffer);
+    let inner = pane(" Events ", events_area, buffer);
+    let events = &view.links.events;
+    let newest = &events[events.len().saturating_sub(usize::from(inner.height))..];
+    write(newest, inner, buffer);
+}
+
+/// Draws a bordered pane titled `title` over `area`, and gives the area
+/// inside its border.
+fn pane(title: &str, area: Rect, buffer: &mut Buffer) -> Rect {
+    let block = Block::bordered().title(title);
+    let inner = block.inner(area);
+    block.render(area, buffer);
+    inner
+}
+
+/// Writes `lines` from the top of `area`, one to a row, as many as fit.
+fn write(lines: &[String], area: Rect, buffer: &mut Buffer) {
+    for (offset, line) in (0..area.height).zip(lines) {
+        let row = Rect::new(area.x, area.y + offset, area.width, 1);
+        Line::raw(line.as_str()).render(row, buffer);
+    }
+}
+
+/// The sessions pane's lines in `state`: unlinked, that the relay is not
+/// looking at sessions; linked, a count with the legend, then each session
+/// served by its ID and its program, marked when open or controlled.
+fn sessions(state: &State) -> Vec<String> {
+    let State::Linked(_, sessions) = state else {
+        return vec![
+            "Not looking at sessions".to_owned(),
+            "while no hub monitor is linked".to_owned(),
+        ];
+    };
+    let Sessions { served, open } = sessions;
+    let controls = open.iter().filter(|open| open.controls).count();
+    let mut lines = vec![format!(
+        "{} served · ◇ {} open · ◆ {controls} controlled",
+        served.len(),
+        open.len() - controls
+    )];
+    let row = |served: &crate::authority::Served| {
+        let open = open.iter().find(|open| open.id == served.id);
+        format!("{} {} {}", mark(open), served.id, served.command)
+    };
+    lines.extend(served.iter().map(row));
+    lines
+}
+
+/// How a session the hub monitor has `open`, or not, is marked.
+fn mark(open: Option<&Open>) -> &'static str {
+    open.map_or(" ", |open| ["◇", "◆"][usize::from(open.controls)])
+}
+
+/// The remembered hub monitors pane's lines: each one's name and state,
+/// with its key fingerprint under it.
+fn remembered(view: &View) -> Vec<String> {
+    if view.remembered.is_empty() {
+        return vec!["None yet: p pairs a hub monitor".to_owned()];
+    }
+    let rows = view.remembered.iter().flat_map(|hub| {
+        let fingerprint = fingerprint(hub);
+        let state = standing(hub, &fingerprint, &view.links.state);
+        [
+            format!("{} · {state}", hub.name),
+            format!("  {fingerprint}"),
+        ]
+    });
+    rows.collect()
+}
+
+/// The key fingerprint of the remembered hub monitor `hub`.
+pub(crate) fn fingerprint(hub: &HubMonitor) -> String {
+    PublicKey::from_bytes(*hub.public_key.as_bytes()).fingerprint()
+}
+
+/// How the remembered hub monitor `hub`, whose key has `fingerprint`,
+/// stands in `state`: linked, waiting for its lost link, or when it last
+/// linked.
+fn standing(hub: &HubMonitor, fingerprint: &str, state: &State) -> String {
+    match state {
+        State::Linked(linked, _) if linked.fingerprint == fingerprint => "linked".to_owned(),
+        State::Lost(lost) if lost.fingerprint == fingerprint => "waiting".to_owned(),
+        _ => last_linked(hub),
+    }
+}
+
+/// When `hub` last linked, as a day in UTC, or that it never has.
+pub(crate) fn last_linked(hub: &HubMonitor) -> String {
+    hub.last_linked_at.map_or_else(
+        || "never linked".to_owned(),
+        |at| format!("last linked {}", moments::date(at)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authority::{Linked, Lost, Served, Shown};
+    use crate::dashboard::Over;
+    use climon2_core::pairing::PublicKey as StoredKey;
+    use std::net::Ipv4Addr;
+
+    /// 2026-11-28 12:00:00 UTC.
+    const NOON: u64 = 20_785 * 86_400 + 12 * 3600;
+
+    fn hub(byte: u8, name: &str, last_linked_at: Option<u64>) -> HubMonitor {
+        HubMonitor {
+            public_key: StoredKey::new([byte; 32]),
+            name: name.to_owned(),
+            paired_at: NOON,
+            last_linked_at,
+        }
+    }
+
+    fn print(byte: u8) -> String {
+        PublicKey::from_bytes([byte; 32]).fingerprint()
+    }
+
+    fn view(state: State, remembered: Vec<HubMonitor>, events: &[&str]) -> View {
+        View {
+            address: (Ipv4Addr::LOCALHOST, 7222).into(),
+            invitation: None,
+            links: Shown {
+                state,
+                events: events.iter().map(|event| (*event).to_owned()).collect(),
+                failed: None,
+            },
+            remembered,
+            over: Over::Nothing,
+            wall: NOON,
+        }
+    }
+
+    fn rows(view: &View, cols: u16, rows: u16) -> Vec<String> {
+        let area = Rect::new(0, 0, cols, rows);
+        let mut buffer = Buffer::empty(area);
+        render(view, area, &mut buffer);
+        (0..rows)
+            .map(|row| {
+                let row: String = (0..cols).map(|col| buffer[(col, row)].symbol()).collect();
+                row.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    fn id(last: u8) -> climon2_core::SessionId {
+        format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
+            .parse()
+            .unwrap()
+    }
+
+    fn linked(byte: u8) -> Linked {
+        Linked {
+            name: "laptop".into(),
+            fingerprint: print(byte),
+            address: (Ipv4Addr::new(10, 0, 0, 7), 50_123).into(),
+            since: NOON,
+            release: "0.0.97".into(),
+        }
+    }
+
+    /// RLY-04 (RT2): unlinked, the three panes are drawn with their
+    /// titles, the sessions pane says the relay is not looking at
+    /// sessions, the remembered pane says how to pair, and the events pane
+    /// shows the newest lines that fit, oldest first.
+    #[test]
+    fn rly_04_unlinked_the_three_panes_say_what_they_hold() {
+        let events = ["12:00:01 one", "12:00:02 two", "12:00:03 three"];
+        let view = view(State::Listening, Vec::new(), &events);
+        assert_eq!(
+            rows(&view, 80, 8),
+            [
+                "┌ Sessions ────────────────────────────┐┌ Remembered hub monitors ─────────────┐",
+                "│Not looking at sessions               ││None yet: p pairs a hub monitor       │",
+                "│while no hub monitor is linked        ││                                      │",
+                "└──────────────────────────────────────┘└──────────────────────────────────────┘",
+                "┌ Events ──────────────────────────────────────────────────────────────────────┐",
+                "│12:00:02 two                                                                  │",
+                "│12:00:03 three                                                                │",
+                "└──────────────────────────────────────────────────────────────────────────────┘",
+            ]
+        );
+        let tall = rows(&view, 40, 12);
+        assert_eq!(tall[7], "│12:00:01 one                          │");
+        assert_eq!(tall[9], "│12:00:03 three                        │");
+    }
+
+    /// RLY-04, AUTH-06 (RT2, U13): linked, every session served is listed
+    /// by its ID and its program, marking those open and controlled under a
+    /// legend that counts them.
+    #[test]
+    fn rly_04_linked_the_sessions_served_are_marked_open_or_controlled() {
+        let served = |last, command: &str| Served {
+            id: id(last),
+            command: command.into(),
+        };
+        let sessions = Sessions {
+            served: vec![served(1, "/bin/bash"), served(2, "vim"), served(3, "make")],
+            open: vec![
+                Open {
+                    id: id(1),
+                    controls: true,
+                },
+                Open {
+                    id: id(3),
+                    controls: false,
+                },
+            ],
+        };
+        let lines = super::sessions(&State::Linked(linked(1), sessions));
+        assert_eq!(
+            lines,
+            [
+                "3 served · ◇ 1 open · ◆ 1 controlled",
+                "◆ 0d5c0000-0000-4000-8000-000000000001 /bin/bash",
+                "  0d5c0000-0000-4000-8000-000000000002 vim",
+                "◇ 0d5c0000-0000-4000-8000-000000000003 make",
+            ]
+        );
+    }
+
+    /// RLY-04, STO-07 (RT2): each remembered hub monitor is shown by the
+    /// name it suggested and its fingerprint, as linked, waiting for its
+    /// lost link, or by the day it last linked.
+    #[test]
+    fn rly_04_each_remembered_hub_monitor_shows_its_name_print_and_state() {
+        let remembered = vec![
+            hub(1, "laptop", Some(NOON)),
+            hub(2, "desk", Some(NOON - 86_400)),
+            hub(3, "tablet", None),
+        ];
+        let linked_view = view(
+            State::Linked(linked(1), Sessions::default()),
+            remembered,
+            &[],
+        );
+        assert_eq!(
+            remembered_lines(&linked_view),
+            [
+                "laptop · linked".to_owned(),
+                format!("  {}", print(1)),
+                "desk · last linked 2026-11-27".to_owned(),
+                format!("  {}", print(2)),
+                "tablet · never linked".to_owned(),
+                format!("  {}", print(3)),
+            ]
+        );
+        let lost = Lost {
+            name: "desk".into(),
+            fingerprint: print(2),
+            since: NOON,
+        };
+        let lost_view = View {
+            links: Shown {
+                state: State::Lost(lost),
+                ..linked_view.links.clone()
+            },
+            ..linked_view
+        };
+        let lines = remembered_lines(&lost_view);
+        assert_eq!(lines[0], "laptop · last linked 2026-11-28");
+        assert_eq!(lines[2], "desk · waiting");
+    }
+
+    fn remembered_lines(view: &View) -> Vec<String> {
+        super::remembered(view)
+    }
+
+    /// A lost link of a hub monitor no longer remembered marks nobody
+    /// waiting, and another's link marks nobody linked.
+    #[test]
+    fn only_the_hub_monitor_whose_key_matches_is_linked_or_waiting() {
+        let remembered = vec![hub(1, "laptop", None)];
+        let other = view(
+            State::Linked(linked(2), Sessions::default()),
+            remembered,
+            &[],
+        );
+        assert_eq!(remembered_lines(&other)[0], "laptop · never linked");
+    }
+
+    #[test]
+    fn a_pane_too_small_for_its_lines_shows_what_fits() {
+        let view = view(
+            State::Listening,
+            vec![hub(1, "laptop", None)],
+            &["12:00:01 one"],
+        );
+        assert_eq!(
+            rows(&view, 20, 5),
+            [
+                "┌ Session┐┌ Remembe┐",
+                "│Not look││laptop ·│",
+                "└────────┘└────────┘",
+                "┌ Events ──────────┐",
+                "└──────────────────┘",
+            ]
+        );
+    }
+}
