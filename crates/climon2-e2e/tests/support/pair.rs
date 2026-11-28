@@ -74,22 +74,40 @@ pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -
 }
 
 /// The selector's rows on `screen`: what lies between the side borders of
-/// each line below its separator.
+/// each line below its separator; none while the selector is half drawn.
 pub fn rows(screen: &str) -> Vec<String> {
+    drawn(screen).unwrap_or_default()
+}
+
+/// The selector's rows on `screen` once it is drawn whole: a line between
+/// its separator and its bottom border with one side border only, or no
+/// bottom border yet, is a frame the terminal has only begun to receive.
+fn drawn(screen: &str) -> Option<Vec<String>> {
     let below = screen
         .lines()
         .skip_while(|line| !line.contains('╟'))
         .skip(1);
-    // A line drawn only in part has one side border, or none.
-    let inside = |line: &str| {
-        let (start, end) = (line.find('║')? + '║'.len_utf8(), line.rfind('║')?);
-        (start <= end).then(|| line[start..end].trim_end().to_owned())
+    let mut rows = Vec::new();
+    for line in below {
+        if line.contains('╚') {
+            return Some(rows);
+        }
+        if let Some(row) = inside(line)?.filter(|row| !row.is_empty()) {
+            rows.push(row);
+        }
+    }
+    None
+}
+
+/// What lies between `line`'s side borders, if it has any; none once it
+/// has one only.
+fn inside(line: &str) -> Option<Option<String>> {
+    let Some(start) = line.find('║') else {
+        return Some(None);
     };
-    below
-        .take_while(|line| !line.contains('╚'))
-        .filter_map(inside)
-        .filter(|row| !row.is_empty())
-        .collect()
+    let start = start + '║'.len_utf8();
+    let end = line[start..].rfind('║')? + start;
+    Some(Some(line[start..end].trim_end().to_owned()))
 }
 
 /// Waits until the selector lists exactly one row with each of `wanted`'s
@@ -106,11 +124,12 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     let listed = |screen: &str| {
-        let rows = rows(screen);
-        rows.len() == wanted.len()
-            && wanted
-                .iter()
-                .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
+        drawn(screen).is_some_and(|rows| {
+            rows.len() == wanted.len()
+                && wanted
+                    .iter()
+                    .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
+        })
     };
     if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
         panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
