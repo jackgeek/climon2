@@ -302,12 +302,11 @@ mod hold {
     /// The longest one wait lasts, so that a stopping monitor is noticed
     /// and what the client supervisor queued goes out within it.
     const TICK: Duration = Duration::from_millis(10);
-    /// How many waits pass between two reads of the store while a relay
-    /// waits to be dialled again, so an edited address is dialled at once.
-    const STORE_EVERY: u32 = 25;
-    /// How long a relay its user disconnected waits before its record is
-    /// read again.
-    const IDLE: Duration = Duration::from_millis(200);
+    /// How long one wait lasts while a relay waits to be dialled again, is
+    /// disconnected, or is linked; after each the store is read, so an
+    /// edited address is dialled at once and a disconnect or a reconnect
+    /// acts at once.
+    const REST: Duration = Duration::from_millis(250);
 
     /// What the monitor keeps of every relay's link thread, by relay, and
     /// the threads.
@@ -324,7 +323,7 @@ mod hold {
         for relay in remembered {
             let kept = Held {
                 relayed: Arc::new(Relayed::new()?),
-                wake: Arc::new(AtomicBool::new(false)),
+                wake: Arc::default(),
             };
             threads.push(start(home, relay, shared, &kept)?);
             held.push((super::named(relay).0, kept));
@@ -411,7 +410,7 @@ mod hold {
         fn turn(&mut self, relay: &Relay) -> bool {
             if relay.disconnected {
                 // Its user's reconnect is read from the store next turn.
-                thread::sleep(IDLE);
+                thread::sleep(REST);
                 return true;
             }
             let (ending, up) = self.dial(relay);
@@ -449,11 +448,7 @@ mod hold {
         /// The relay's record as the store holds it now, while it is
         /// remembered.
         fn current(&self) -> Option<Relay> {
-            let relays = pairing::load_relays(&self.store)
-                .inspect_err(|error| tracing::warn!(%error, "relay store unreadable"))
-                .ok()?;
-            let key = |relay: &&Relay| relay.relay_public_key.as_bytes() == self.relay.as_bytes();
-            relays.records().iter().find(key).cloned()
+            record(&self.store, &self.relay)
         }
 
         /// Whether the store says the relay's user disconnected it.
@@ -479,14 +474,25 @@ mod hold {
                 .expect("this release's Hello is valid");
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
             let mut linked = None;
-            let mut steps = 0;
-            let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked, &mut steps));
+            let (over, disconnected) = (AtomicBool::new(false), AtomicBool::new(false));
             let mut wire = Wire {
                 stream,
                 clock: &*self.clock,
                 base: self.base,
             };
-            let _ = drive(&mut end, &mut wire, &mut System, between);
+            let watched = (&self.store, &self.relay);
+            thread::scope(|scope| {
+                scope.spawn(|| watch(watched, &over, &disconnected));
+                let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked, &disconnected));
+                let _ = drive(&mut end, &mut wire, &mut System, between);
+                over.store(true, Ordering::Relaxed);
+                self.ended(relay, &end, linked)
+            })
+        }
+
+        /// The link connection to `relay` that `end` held is over, linked
+        /// as `linked` says: how it ended, and how long it was linked.
+        fn ended(&self, relay: &Relay, end: &HubEnd, linked: Option<Linked>) -> (Ending, Duration) {
             let ending = redial::ended(end.opening(), end.link());
             let Some(linked) = linked else {
                 self.refusal(relay, ending.why);
@@ -513,9 +519,14 @@ mod hold {
         /// relay advertised go to the monitor, the session streams' records
         /// both ways, and a stopping monitor, or the user's disconnect,
         /// closes it.
-        fn between(&self, end: &mut HubEnd, linked: &mut Option<Linked>, steps: &mut u32) -> Next {
+        fn between(
+            &self,
+            end: &mut HubEnd,
+            linked: &mut Option<Linked>,
+            disconnected: &AtomicBool,
+        ) -> Next {
             let sent = self.heard(end, linked);
-            let Some(reason) = self.closing(steps) else {
+            let Some(reason) = self.closing(disconnected) else {
                 return [Next::Wait, Next::Step][usize::from(sent)];
             };
             match end.close(reason) {
@@ -525,15 +536,14 @@ mod hold {
         }
 
         /// Why the link must close now, if it must: the monitor is
-        /// stopping, or, read again every `STORE_EVERY` steps, the relay's
-        /// record says its user disconnected it.
-        fn closing(&self, steps: &mut u32) -> Option<HubClose> {
+        /// stopping, or the relay's record says its user disconnected it.
+        fn closing(&self, disconnected: &AtomicBool) -> Option<HubClose> {
             if self.stopping() {
                 return Some(HubClose::Stopped);
             }
-            *steps += 1;
-            let disconnected = steps.is_multiple_of(STORE_EVERY) && self.disconnected();
-            disconnected.then_some(HubClose::Disconnected)
+            disconnected
+                .load(Ordering::Relaxed)
+                .then_some(HubClose::Disconnected)
         }
 
         /// The link's establishment, once, and what the relay advertised
@@ -595,22 +605,16 @@ mod hold {
         /// to be dialled at once: Reconnect, an edit of its address, or its
         /// record gone from the store. A stopping monitor ends the wait.
         fn rest(&self, next: Instant, relay: &Relay) {
-            for waited in 1.. {
-                if self.rested(next, relay, waited) {
-                    return;
-                }
-                thread::sleep(TICK);
+            while !self.rested(next, relay) {
+                thread::sleep(REST);
             }
         }
 
-        /// Whether the wait for `next` is over after `waited` waits: the
-        /// monitor stops, the moment has come, Reconnect was asked for, or,
-        /// at every `STORE_EVERY`th wait, the store's record changed.
-        fn rested(&self, next: Instant, relay: &Relay, waited: u32) -> bool {
-            self.stopping()
-                || self.clock.now() >= next
-                || self.woken()
-                || (waited.is_multiple_of(STORE_EVERY) && self.changed(relay))
+        /// Whether the wait for `next` is over: the monitor stops, the
+        /// moment has come, Reconnect was asked for, or the store's record
+        /// changed.
+        fn rested(&self, next: Instant, relay: &Relay) -> bool {
+            self.stopping() || self.clock.now() >= next || self.woken() || self.changed(relay)
         }
 
         /// Whether Reconnect asked for a dial at once.
@@ -623,6 +627,32 @@ mod hold {
         fn changed(&self, relay: &Relay) -> bool {
             self.current()
                 .is_none_or(|current| current.disconnected || current.address != relay.address)
+        }
+    }
+
+    /// The record of the relay with key `relay` that `store` holds now,
+    /// while it is remembered.
+    fn record(store: &KeyStore, relay: &PublicKey) -> Option<Relay> {
+        let relays = pairing::load_relays(store)
+            .inspect_err(|error| tracing::warn!(%error, "relay store unreadable"))
+            .ok()?;
+        let key = |record: &&Relay| record.relay_public_key.as_bytes() == relay.as_bytes();
+        relays.records().iter().find(key).cloned()
+    }
+
+    /// While a connection lasts, until `over`, reads the relay's record in
+    /// `store` after each [`REST`] and raises `disconnected` once it says
+    /// its user disconnected it.
+    fn watch(
+        (store, relay): (&KeyStore, &PublicKey),
+        over: &AtomicBool,
+        disconnected: &AtomicBool,
+    ) {
+        while !over.load(Ordering::Relaxed) {
+            thread::sleep(REST);
+            if record(store, relay).is_some_and(|record| record.disconnected) {
+                disconnected.store(true, Ordering::Relaxed);
+            }
         }
     }
 
