@@ -689,18 +689,26 @@ impl Monitor {
     /// incompatible has its rows say so.
     fn hear(&mut self, now: SystemTime) {
         for heard in self.remote.heard() {
-            match heard {
-                Heard::Linked(relay) => {
-                    // Its fresh snapshot starts what it still serves.
-                    for id in self.registry.relinked(relay) {
-                        self.supervisor.forget(id);
-                    }
-                }
-                Heard::Advertised(relay, advertisement) => {
-                    self.advertised(relay, advertisement, now);
-                }
-                Heard::Incompatible(relay) => self.registry.incompatible(relay, now),
+            self.heard(heard, now);
+        }
+    }
+
+    /// Applies one thing a relay's link heard at `now`.
+    fn heard(&mut self, heard: Heard, now: SystemTime) {
+        match heard {
+            Heard::Linked(relay) => self.relinked(relay),
+            Heard::Advertised(relay, advertisement) => {
+                self.advertised(relay, advertisement, now);
             }
+            Heard::Incompatible(relay) => self.registry.incompatible(relay, now),
+        }
+    }
+
+    /// A new link connection to `relay`: nothing retries the clients of
+    /// what it held, and its fresh snapshot starts what it still serves.
+    fn relinked(&mut self, relay: PublicKey) {
+        for id in self.registry.relinked(relay) {
+            self.supervisor.forget(id);
         }
     }
 
