@@ -18,7 +18,9 @@ in milliseconds.
 
 ## Surprises
 
-Each item contradicts an expectation in the #545 draft of ADR 0013.
+Each item contradicts an expectation in the #545 draft of ADR 0013. After items
+1 and 2, the owner re-decided the home lock and the replace on 2026-11-28
+(ADR 0013, decisions 4 and 5).
 
 1. **The home lock cannot be handed on (decision 5).** A `LockFileEx` lock
    belongs to the process that took it, not to the handle. A child that

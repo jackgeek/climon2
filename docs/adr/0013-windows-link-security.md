@@ -17,10 +17,10 @@ decisions on 2026-11-28. The measurements are in
 [Windows link probes](../research/windows-link-probes.md)
 ([#545](https://github.com/jackgeek/climon2/issues/545)).
 
-**Two decisions are open.** The measurements contradicted the replace of a
-key file (4) and the hand-on of the home lock (5). Each is written below as
-agreed, with what was measured and the options. The owner re-decides them
-before this ADR is accepted.
+The measurements contradicted two of the decisions first agreed: replacing
+a key file with `MoveFileExW` (4) and handing a `LockFileEx` home lock to the
+restarted relay (5). The owner re-decided both on 2026-11-28, as written
+below, and the rejected forms are under Considered options.
 
 #### What protects `links/` on Windows
 
@@ -44,77 +44,63 @@ before this ADR is accepted.
    the Windows reading of the Unix rule "a link, a folder or other special
    file, a file another user owns or can reach, and an empty file are
    damage".
-4. **Replacing a key file (open).** As agreed: the contents go to a new
-   private temporary file beside it (`.<name>.<random>.tmp`), which is flushed
-   (`FlushFileBuffers`) and moved over the old name with
-   `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. A reader
-   or a crash finds the old contents or the new ones. Windows cannot flush a
-   directory, so write-through on the move stands in for the Unix folder
-   `fsync`; the owner accepted this on 2026-11-28. climon2's own readers open
-   key files with read, write and delete sharing, so they never block a
-   replace. A replace that fails with a sharing violation or access denied is
-   retried for up to one second, then fails with the error naming the file.
-   The temporary file is removed on every failure.
+4. **Replacing a key file.** The contents go to a new private temporary
+   file beside it (`.<name>.<random>.tmp`), created with `DELETE` access
+   as well as write, then flushed (`FlushFileBuffers`). It is moved over the
+   old name with `SetFileInformationByHandle(FileRenameInfoEx,
+   FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS)`
+   on that handle. Only when the file system refuses that call (FAT32, some
+   network shares) does the replace fall back to
+   `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. A
+   reader or a crash finds the old contents or the new ones. climon2's own
+   readers open key files with read, write and delete sharing, so they never
+   block the POSIX rename. A reader that has the file open keeps reading
+   the old contents. A replace that fails with a sharing violation or access
+   denied, as one can while an antivirus scanner, an indexer or a backup
+   tool has the file open without delete sharing, is retried for up to one
+   second. Then it fails with the error naming the file. The temporary file
+   is removed on every failure.
 
-   **Measured:** `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING` fails with
-   access denied (5) whenever any other process has the target open, **even
-   when that process shares delete**. It failed for a full second of retries
-   in every run, with or without write-through. So climon2's own readers
-   would block a replace, and a relay reading its identity key while
-   `c2 relay` rotates it would fail the rotation. What does work under a
-   reader that shares delete is `SetFileInformationByHandle(FileRenameInfoEx,
-   FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS)` on
-   a handle to the temporary file opened with `DELETE` access. It replaced
-   the file at once, and the reader kept reading the old contents. Under a
-   reader without delete sharing it fails with a sharing violation (32).
-   `FileRenameInfoEx` has no write-through flag, and NTFS does not
-   document how durable a rename is. Defender never held a freshly written
-   key file (0 of 220 tries), so the one-second retry is enough for it. Other
-   scanners were not tested. The options are:
+   Windows cannot flush a directory, and `FileRenameInfoEx` has no
+   write-through flag, so the rename itself is not forced to disk. The
+   contents are, before the rename. The owner accepted this on 2026-11-28,
+   as the earlier write-through on the move was accepted in place of the
+   Unix folder `fsync`. What survives a power cut is not tested.
 
-   - **(a) POSIX rename** in place of `MoveFileExW`. Readers keep delete
-     sharing and never block a replace. The temporary file is flushed
-     before the rename, but there is no write-through on the rename itself.
-   - **(b) Keep `MoveFileExW`**, and make every climon2 reader of a key file
-     close it before any replace can run: read the file whole and close it
-     at once, and retry the replace for the second already agreed. Any
-     concurrent reader still blocks it.
-   - **(c) POSIX rename, then `MoveFileExW` as the fallback** where the
-     file system refuses `FileRenameInfoEx` (FAT32, some network shares).
+   Measured: `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING` fails with
+   access denied (5) whenever any other process has the target open, even
+   when that process shares delete. So it cannot be the main path: a relay
+   reading its identity key would block its own rotation. The POSIX rename
+   replaced the file at once under a reader that shares delete, and failed
+   with a sharing violation (32) under one that does not. Defender never
+   held a freshly written key file (0 of 220 tries on the VM), so one second
+   of retries is enough for it.
 
-5. **The home locks (open).** As agreed: the relay's lock and the hub
-   monitor's link lock are private files in `links/`, held with
-   `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)`. Windows
-   releases the lock when the process ends, however it ends, so no stale
-   lock survives a crash. No child inherits the lock's handle, with one
-   exception: the relay's upgrade restart hands its lock and its open
-   listening socket to the new version's relay, through a handle list that
-   names only those, so the port never closes and no second relay can start
-   in the home during the restart.
+5. **The home locks.** The relay's lock and the hub monitor's link lock are
+   private files in `links/`. Each lock is an open of its file with share
+   mode 0: while one process holds that handle, every other open of the file
+   fails with a sharing violation (32), which means the home is taken.
+   `LockFileEx` is not used. The creation helper makes the lock file the
+   first time. After that it is opened with `FILE_FLAG_OPEN_REPARSE_POINT`
+   and checked as a key file is. Windows closes the handle when the process
+   ends, however it ends, so no stale lock survives a crash. Every climon2
+   process takes a home lock this same way. No child inherits the lock's
+   handle, with one exception: the relay's upgrade restart hands its lock
+   and its open listening socket to the new version's relay, through a
+   handle list that names only those. The old relay then closes its copies,
+   so the port never closes and no second relay can start in the home during
+   the restart.
 
-   **Measured:** the release holds. A lock was free 0.02 ms after a normal
-   exit and about 1 ms after `TerminateProcess`. **The hand-on does not
-   hold.** A `LockFileEx` lock belongs to the process that took it, not to
-   the handle. While the old relay holds it, the new relay cannot use the
-   range or take the lock through the inherited handle (33). As soon as the
-   old relay closes its copy, Windows releases the lock, although the new
-   relay still has the handle. A third process then won it in every case. The
-   new relay can lock again only after that release, so there is always a gap
-   in which a second `c2 relay` can take the home. The options are:
+   Sharing is checked only when a file is opened, so the lock excludes
+   processes that open the file after it is taken. A program that opened the
+   lock file before the holder did is not refused. Only a same-user program
+   could do that, because the file is in the private `links/`, and a
+   same-user program is outside what this ADR protects against.
 
-   - **(a) The lock is an open with no sharing.** The lock file is opened
-     with share mode 0, and that open is the lock; there is no
-     `LockFileEx`. Sharing belongs to the file object, so the handle carries
-     it to the new relay. Measured: a third process's open was refused (32)
-     while the child held the handle, whether the old relay waited or
-     exited. It was won 0.2–0.35 ms after the holder ended normally and 1–4
-     ms after `TerminateProcess`. The lock file can no longer be read
-     while it is held, which nothing needs.
-   - **(b) Keep `LockFileEx` and accept the gap:** the old relay closes, the
-     new one locks at once, and a second `c2 relay` that wins in between
-     owns the home while the restarted relay fails to start.
-   - **(c) Release and rebind**, which the owner already rejected for the
-     port (see Considered options).
+   Measured: the share-mode lock stayed exclusive (32) after the hand-on,
+   whether the old relay then waited for the new one or exited. It was free
+   0.17–0.35 ms after its holder ended normally and 1–4 ms after
+   `TerminateProcess`, on the VM and on the runner.
 
 6. **The listener.** The relay sets `SO_EXCLUSIVEADDRUSE` on its listening
    socket before it binds. Measured on the owner's VM:
@@ -203,6 +189,16 @@ before this ADR is accepted.
 - **`links/` under `%LOCALAPPDATA%`, which never roams:** rejected by the
   owner on 2026-11-28. `links/` belongs to the climon2 home; moving it splits
   a home in two places and changes what `CLIMON2_HOME` means.
+- **`MoveFileExW` as the only replace, with every climon2 reader closing a
+  key file at once:** rejected by the owner on 2026-11-28, after the probes.
+  `MoveFileExW` fails while any process has the file open, so a replace
+  would depend on timing, and a relay rotating its identity key while
+  another climon2 process read it would fail.
+- **`LockFileEx` for the home locks:** rejected by the owner on 2026-11-28,
+  after the probes. The lock belongs to the process that took it, so it
+  cannot be handed to the restarted relay. The old relay's close releases
+  it, and a second `c2 relay` can take the home before the new relay locks
+  again.
 - **Releasing the port and the lock for the upgrade restart and binding
   again:** rejected by the owner on 2026-11-28. A dial in the gap would be
   refused, a second `c2 relay` could start, and with `SO_EXCLUSIVEADDRUSE`
@@ -218,10 +214,11 @@ before this ADR is accepted.
   `BUILTIN\Administrators`, or replaced by a junction is refused and left
   alone; a key file that is a reparse point, a folder, foreign-owned, has an
   extra ACE or is empty is damaged; a replace while another climon2 process
-  reads the file succeeds; a replace while an outside handle without delete
-  sharing is open fails after its retry and leaves the old file; a second
-  socket cannot bind the relay's port; the lock and the socket a restart
-  hands on still exclude every other process.
+  reads the file succeeds, and the reader keeps the old contents; a replace
+  while an outside handle without delete sharing is open fails after its
+  retry and leaves the old file; a second socket cannot bind the relay's
+  port; the lock and the socket a restart hands on still exclude every
+  other process after the old relay has closed its copies or exited.
 - The cross-account test (`cross_account_windows.rs`) gains `links/`, each
   file in it, the relay's log and the links status file: a second,
   non-administrator account is denied every one (SEC-07's Windows form).
