@@ -134,9 +134,17 @@ impl<'a> Streams<'a> {
                 let id = SessionId::from_bytes(open.session);
                 self.open(stream, &open, advertised(&id), outbox);
             }
+            record => self.on_stream(stream, record, outbox),
+        }
+    }
+
+    /// A record on a stream that has begun: a request to submit, or Close
+    /// stream.
+    fn on_stream(&mut self, stream: u32, record: HubStream, outbox: &mut dyn Outbox) {
+        match record {
             HubStream::Request(request) => self.request(stream, &request, outbox),
             HubStream::Close => self.end(stream, EndReason::ClientEnded),
-            HubStream::Credit(_) => {}
+            _ => {}
         }
     }
 
@@ -296,15 +304,7 @@ impl<'a> Streams<'a> {
         let live = self.live.get_mut(&stream).expect("a live stream's owner");
         match signal {
             Signal::Published(client, _) => live.published(stream, client, outbox),
-            Signal::Stopped(Err((why, _)), _) if live.client.is_none() => {
-                let refused = refusal_of(Cause::ClientFailed, &why);
-                send(outbox, stream, RelayStream::Refused(refused));
-                true
-            }
-            Signal::Stopped(_, cleanup) => {
-                live.stopped = Some(cleanup);
-                false
-            }
+            Signal::Stopped(ran, cleanup) => live.ran(stream, ran, cleanup, outbox),
             Signal::Done(_) => {
                 live.joined();
                 false
@@ -314,6 +314,25 @@ impl<'a> Streams<'a> {
 }
 
 impl Stream {
+    /// Run returned, or create failed: a client that never started refuses
+    /// the stream, and any other's cleanup is kept for its run report.
+    /// Whether that gave the link something to send.
+    fn ran(
+        &mut self,
+        stream: u32,
+        ran: Result<(), (String, Retry)>,
+        cleanup: Cleanup,
+        outbox: &mut dyn Outbox,
+    ) -> bool {
+        let (Err((why, _)), None) = (ran, self.client) else {
+            self.stopped = Some(cleanup);
+            return false;
+        };
+        let refused = refusal_of(Cause::ClientFailed, &why);
+        send(outbox, stream, RelayStream::Refused(refused));
+        true
+    }
+
     /// The client's handles exist: Stream opened goes out with the
     /// library's capabilities, and a stream already ended stops it.
     fn published(&mut self, stream: u32, client: Local<Event>, outbox: &mut dyn Outbox) -> bool {
@@ -374,11 +393,16 @@ impl Stream {
                 self.terminal = Some(Err(format!("cannot drain the client: {error}")));
                 client.shutdown();
             }
-            Stop::Empty if self.stopped.is_some() => {
-                let why = "the client ended without terminal evidence".to_owned();
-                self.terminal = Some(Err(why));
-            }
-            Stop::Empty => {}
+            Stop::Empty => self.empty(),
+        }
+    }
+
+    /// A drain found nothing for now: once run has returned, that is an
+    /// end without evidence.
+    fn empty(&mut self) {
+        if self.stopped.is_some() {
+            let why = "the client ended without terminal evidence".to_owned();
+            self.terminal = Some(Err(why));
         }
     }
 
