@@ -10,7 +10,7 @@ use climon2_link::{
     Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next, PublicKey,
     Randomness, RelayEnd, RelayLink, Revisions, StaticKey, Time, drive,
 };
-use climon2_monitor::links::{self, Paired, Pin, Refusal, Unpaired};
+use climon2_monitor::links::{self, Paired, Pin, Refusal, Unnamed, Unpaired};
 use climon2_platform::{
     clock, host_name,
     key_storage::KeyStore,
@@ -20,6 +20,7 @@ use climon2_platform::{
 use std::{
     io,
     net::SocketAddr,
+    sync::Arc,
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -76,7 +77,9 @@ struct TestRelay {
     address: SocketAddr,
     identity: StaticKey,
     invitations: Invitations,
-    listener: Option<LinkListener>,
+    /// Kept across serves, so a relay can be paired with again where it
+    /// listens.
+    listener: Arc<LinkListener>,
     served: Option<JoinHandle<Seen>>,
 }
 
@@ -93,7 +96,7 @@ impl TestRelay {
             address: listener.local_address().unwrap(),
             identity,
             invitations: Invitations::new(introduction),
-            listener: Some(listener),
+            listener: Arc::new(listener),
             served: None,
         }
     }
@@ -103,7 +106,7 @@ impl TestRelay {
     }
 
     fn serve_revisions(&mut self, link_identity: StaticKey, revisions: Revisions) {
-        let listener = self.listener.take().unwrap();
+        let listener = Arc::clone(&self.listener);
         let invitations = self.invitations.clone();
         let name = self.name.clone();
         self.served = Some(thread::spawn(move || {
@@ -396,4 +399,175 @@ fn a_relay_sharing_no_link_revision_is_named_as_incompatible() {
         panic!("the invitation is untouched");
     };
     assert_eq!(attempts_left, 3);
+}
+
+/// Pairs `home` with `relay` by its address, and gives the record kept.
+fn paired_with(home: &HomeLayout, relay: &mut TestRelay) -> pairing::Relay {
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    pair(home, &relay.address.to_string(), &pin).unwrap();
+    relay.seen();
+    let kept = relays(home);
+    let key = relay.identity.public();
+    let ours = |record: &&pairing::Relay| record.relay_public_key.as_bytes() == key.as_bytes();
+    kept.iter().find(ours).unwrap().clone()
+}
+
+/// Renames the relays `home` remembers, in the order they were paired, as
+/// the user's own names, and marks the first forgotten by its relay.
+fn rename(home: &HomeLayout, names: &[&str]) {
+    let store = KeyStore::open(&home.links()).unwrap();
+    let mut kept = pairing::load_relays(&store).unwrap();
+    for (record, name) in relays(home).into_iter().zip(names) {
+        let mut record = record;
+        record.name = (*name).to_owned();
+        kept.insert(record).unwrap();
+    }
+    let mut first = kept.records()[0].clone();
+    first.forgotten_by_relay = true;
+    kept.insert(first).unwrap();
+    pairing::save_relays(&store, &kept).unwrap();
+}
+
+/// PAIR-09 (CM8, CM13, ST8): `pair <relay>` pairs again with a remembered
+/// relay, by its exact name or by the start of its key fingerprint (case
+/// and separators ignored), with only a PIN: it dials the remembered
+/// address and keeps the user's name, with a fresh keypair and no mark
+/// that the relay forgot it.
+#[test]
+fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
+    let (_directory, home) = home();
+    let mut relay = TestRelay::named("buildbox");
+    let before = paired_with(&home, &mut relay);
+    rename(&home, &["yak"]);
+    let print = relay.identity.public().fingerprint();
+    let typed = print[..9].to_uppercase().replace(':', "-");
+    for named in ["yak", typed.as_str()] {
+        let identity = relay.identity.clone();
+        relay.serve(identity);
+        let pin = relay.invitations.mint(now(), &mut System);
+        let paired = pair(&home, named, &pin).unwrap();
+        assert_eq!(
+            paired,
+            Paired {
+                name: "yak".to_owned(),
+                fingerprint: print.clone(),
+            },
+            "{named}"
+        );
+        relay.seen();
+        let [again] = relays(&home).try_into().unwrap();
+        assert_eq!(again.name, "yak");
+        assert_eq!(again.address, before.address);
+        assert_eq!(again.relay_public_key, before.relay_public_key);
+        assert_ne!(again.public_key, before.public_key, "a fresh keypair");
+        assert!(!again.forgotten_by_relay);
+        assert!(!again.disconnected);
+        rename(&home, &["yak"]);
+    }
+}
+
+/// PAIR-09 (CM14): pairing by address with a relay already remembered
+/// replaces its record and keeps the user's name; the address is the one
+/// that reached it.
+#[test]
+fn pair_09_pairing_by_address_with_a_known_relay_keeps_the_users_name() {
+    let (_directory, home) = home();
+    let mut relay = TestRelay::named("buildbox");
+    paired_with(&home, &mut relay);
+    rename(&home, &["yak"]);
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    let typed = format!("localhost:{}", relay.address.port());
+    assert_eq!(pair(&home, &typed, &pin).unwrap().name, "yak");
+    relay.seen();
+    let [again] = relays(&home).try_into().unwrap();
+    assert_eq!(
+        (again.name.as_str(), again.address.as_str()),
+        ("yak", typed.as_str())
+    );
+    assert!(!again.forgotten_by_relay);
+}
+
+/// CM8: an argument that is one relay's name and another's fingerprint
+/// prefix names the first; one that names two relays names neither, fails
+/// before anything is dialled and lists both.
+#[test]
+fn a_name_wins_and_an_ambiguous_prefix_names_nobody() {
+    let (_directory, home) = home();
+    let (mut first, mut second) = (TestRelay::named("one"), TestRelay::named("two"));
+    paired_with(&home, &mut first);
+    paired_with(&home, &mut second);
+    let print = second.identity.public().fingerprint();
+    rename(&home, &[&print[..4], "two"]);
+    let identity = first.identity.clone();
+    first.serve(identity);
+    let pin = first.invitations.mint(now(), &mut System);
+    let paired = pair(&home, &print[..4], &pin).unwrap();
+    assert_eq!(paired.fingerprint, first.identity.public().fingerprint());
+    first.seen();
+
+    rename(&home, &["box", "box"]);
+    let unpaired = pair(&home, "box", &pin).unwrap_err();
+    assert!(
+        matches!(unpaired, Unpaired::Named(Unnamed::Several(..))),
+        "{unpaired:?}"
+    );
+    assert_eq!(
+        unpaired.to_string(),
+        format!(
+            "box names more than one relay: box ({}), box ({print})",
+            first.identity.public().fingerprint()
+        )
+    );
+    let unnamed = links::forget(&home, "box").unwrap_err();
+    assert_eq!(unnamed.to_string(), unpaired.to_string());
+    assert_eq!(relays(&home).len(), 2, "nothing is forgotten");
+}
+
+/// CM16-17, STO-04 (ST9): `forget <relay>` deletes the record of the relay
+/// it names, with its keypair, and keeps every other; it dials nothing.
+#[test]
+fn sto_04_forgetting_a_relay_deletes_its_record_and_keypair() {
+    let (_directory, home) = home();
+    let (mut first, mut second) = (TestRelay::named("one"), TestRelay::named("two"));
+    paired_with(&home, &mut first);
+    let kept = paired_with(&home, &mut second);
+    links::forget(&home, "one").unwrap();
+    let [left] = relays(&home).try_into().unwrap();
+    assert_eq!(left.public_key, kept.public_key);
+    let print = second.identity.public().fingerprint();
+    links::forget(&home, &print.replace(':', "")).unwrap();
+    assert!(relays(&home).is_empty());
+}
+
+/// CM8, CM20: forgetting a relay nobody names, or one an ambiguous
+/// argument names, fails and changes nothing; so does a damaged store.
+#[test]
+fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
+    let (_directory, home) = home();
+    let mut relay = TestRelay::named("buildbox");
+    paired_with(&home, &mut relay);
+    let unnamed = links::forget(&home, "laptop").unwrap_err();
+    assert!(matches!(unnamed, Unnamed::None(_)), "{unnamed:?}");
+    assert_eq!(
+        unnamed.to_string(),
+        "no remembered relay is named laptop or has a key fingerprint starting with it"
+    );
+    let unnamed = links::forget(&home, "zz").unwrap_err();
+    assert!(matches!(unnamed, Unnamed::None(_)), "{unnamed:?}");
+    assert_eq!(relays(&home).len(), 1);
+    KeyStore::open(&home.links())
+        .unwrap()
+        .store("relays.json", b"{broken")
+        .unwrap();
+    let unnamed = links::forget(&home, "buildbox").unwrap_err();
+    assert!(matches!(unnamed, Unnamed::Store(_)), "{unnamed:?}");
+    assert!(
+        unnamed
+            .to_string()
+            .starts_with("damaged pairing file relays.json")
+    );
 }
