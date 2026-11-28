@@ -168,6 +168,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "monitor_windows",
         "--test",
         "packaged_windows",
+        "--test",
+        "relay_windows",
     ],
 ];
 
