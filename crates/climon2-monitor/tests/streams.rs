@@ -292,6 +292,37 @@ fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
+/// A relay that never answers Close stream with Stream ended holds the
+/// exit only until `deadlines.shutdown_ms`: then its stream is given up,
+/// as an unanswered Open is, and the exit fails naming that session's
+/// Leave as unconfirmed, and nothing else (owner decision on #516). The
+/// monitor has nothing of the session's to clean up, so it is no
+/// fail-stop.
+#[test]
+fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::Withhold);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let config = r#"{"monitor": {"limits": {
+        "retry": {"initial_ms": 200},
+        "deadlines": {"shutdown_ms": 1500}}}}"#;
+    let mut monitor = started_with(&root, config);
+    served.say(session(1, "vim"));
+    until(&mut monitor, running);
+    let remote = SessionAt::remote(relay.identity.public(), id(1));
+    let started = Instant::now();
+    let verdict = leave(&mut monitor);
+    let took = started.elapsed();
+    let why = format!("monitor shutdown unconfirmed: session {remote}: Leave unconfirmed");
+    assert_eq!(verdict, Verdict::Failed(why));
+    assert!(took >= Duration::from_millis(1500), "{took:?}");
+    assert!(took < Duration::from_millis(2500), "{took:?}");
+    let heard = served.heard();
+    assert!(heard.iter().any(|record| record.record == HubStream::Close));
+}
+
 /// LOSS-05 through the library (L8): when the link drops while the
 /// monitor shows a remote session it controls, the row becomes
 /// Disconnected and keeps its history read-only under the overlay of a

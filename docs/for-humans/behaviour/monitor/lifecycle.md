@@ -289,6 +289,15 @@ then terminate the entire monitor process with failure. Never kill an individual
 thread, unload running code or claim a stalled thread joined. Whole-process
 termination is the bounded fail-stop boundary, not a clean detach.
 
+A [remote session](../../../../GLOSSARY.md#monitor-links)'s client runs on
+its [relay](../../../../GLOSSARY.md#monitor-links), not in the hub monitor,
+so only its Leave can stay unconfirmed. A remote session whose relay has not
+reported its client's end by the shutdown deadline is given up at the
+deadline (owner decision on
+[#516](https://github.com/jackgeek/climon2/issues/516)): the hub monitor
+has closed its stream and holds nothing of it, so the exit fails naming
+that session's Leave as unconfirmed, and it is never a fail-stop.
+
 When output is broken, restoration/attention clear and diagnostics are
 best-effort through available channels. Return failure and never promise the host
 was restored. Native crash, abort and uncatchable signals have no cleanup promise.

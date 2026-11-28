@@ -44,6 +44,8 @@ const fn ending(pace: Pace, why: &'static str) -> Ending {
 /// A dial that reached nothing, or an established link that ended with no
 /// Close.
 pub(crate) const LOST: Ending = ending(Pace::Backoff, "link lost");
+/// The hub monitor's user disconnected the relay.
+pub(crate) const DISCONNECTED: Ending = ending(Pace::Never, "disconnected");
 /// The relay shares no link revision with this monitor (#508).
 pub(crate) const INCOMPATIBLE: Ending = ending(Pace::Slow, "incompatible");
 
@@ -75,7 +77,7 @@ const HUB_CLOSES: [(HubClose, Ending); 4] = [
         HubClose::ProtocolViolation,
         ending(Pace::Slow, "protocol violation"),
     ),
-    (HubClose::Disconnected, ending(Pace::Never, "disconnected")),
+    (HubClose::Disconnected, DISCONNECTED),
     (HubClose::Forgotten, ending(Pace::Never, "forgotten")),
     (
         HubClose::Stopped,
