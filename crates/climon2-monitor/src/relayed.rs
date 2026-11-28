@@ -62,9 +62,16 @@ impl Relays {
 
     /// Opens a stream to one of `relay`'s sessions, as `opening` says; or
     /// why it cannot open now.
-    pub(crate) fn open(&self, relay: &PublicKey, opening: Opening) -> Result<(), String> {
+    /// Its owner: what the supervisor releases, or abandons unanswered.
+    pub(crate) fn open(&self, relay: &PublicKey, opening: Opening) -> Result<Owner, String> {
         let relayed = self.0.get(relay).ok_or_else(|| UNLINKED.to_owned())?;
-        relayed.open(opening)
+        let tell = Arc::clone(&opening.tell);
+        let key = relayed.open(opening)?;
+        Ok(Owner {
+            tell,
+            relayed: Arc::clone(relayed),
+            key,
+        })
     }
 }
 
@@ -141,7 +148,7 @@ impl Relayed {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn open(self: &Arc<Self>, opening: Opening) -> Result<(), String> {
+    fn open(&self, opening: Opening) -> Result<(u64, u32), String> {
         let mut state = self.state();
         let connection = state.connection.ok_or_else(|| UNLINKED.to_owned())?;
         let number = state.next;
@@ -168,7 +175,7 @@ impl Relayed {
             over: false,
         };
         state.streams.insert((connection, number), stream);
-        Ok(())
+        Ok((connection, number))
     }
 
     /// The link thread's link connection is established: streams number
@@ -527,15 +534,41 @@ fn lost(generation: u64) -> Stop {
 
 /// The owner of a remote client: releasing it tells the supervisor it is
 /// done, as a local owner's destroy does.
-pub(crate) struct Owner(Tell);
+pub(crate) struct Owner {
+    tell: Tell,
+    relayed: Arc<Relayed>,
+    key: (u64, u32),
+}
 
 impl Owner {
-    pub(crate) fn new(tell: Tell) -> Self {
-        Self(tell)
+    pub(crate) fn release(&self) {
+        (self.tell)(Said::Done);
     }
 
-    pub(crate) fn release(&self) {
-        (self.0)(Said::Done);
+    /// Gives up a stream the relay has not answered: Close stream goes out
+    /// while its connection lasts, and its client never started, with
+    /// `why`, retried as `retry`. Nothing changes once the relay has
+    /// answered. However slowly a relay answers, it never holds a start
+    /// slot or the monitor's exit (#503).
+    pub(crate) fn abandon(&self, why: &str, retry: Retry) {
+        let mut state = self.relayed.state();
+        let unanswered = state
+            .streams
+            .get(&self.key)
+            .is_some_and(|live| !live.opened);
+        if !unanswered {
+            return;
+        }
+        state.streams.remove(&self.key);
+        if state.connection == Some(self.key.0) {
+            state.outbox.push_back(HubRecord {
+                stream: self.key.1,
+                record: HubStream::Close,
+            });
+        }
+        drop(state);
+        (self.tell)(Said::Stopped(Err((why.to_owned(), retry)), Ok(())));
+        (self.tell)(Said::Done);
     }
 }
 

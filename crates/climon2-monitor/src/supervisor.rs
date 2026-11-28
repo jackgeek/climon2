@@ -178,6 +178,14 @@ impl Owner {
             owner.join();
         }
     }
+
+    /// Gives up an instance that has not started, when only its relay's
+    /// answer is awaited: a local one's create is its library's to bound.
+    fn abandon(&self, why: &str, retry: Retry) {
+        if let Self::Remote(owner) = self {
+            owner.abandon(why, retry);
+        }
+    }
 }
 
 /// Whether a waiting instance may start now.
@@ -587,6 +595,8 @@ struct Instance {
     /// Its owner thread, told once its handles are released, so it may
     /// destroy.
     owner: Owner,
+    /// When it started.
+    started: Instant,
     /// What is known of its end, each kind of evidence on its own (#118).
     evidence: Evidence,
 }
@@ -1144,6 +1154,7 @@ impl State {
     fn schedule(&mut self) {
         let now = Instant::now();
         self.due();
+        self.unanswered_starts(now);
         for version in self.versions() {
             self.release(&version, now);
         }
@@ -1468,6 +1479,7 @@ impl State {
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
                     owner,
+                    started: Instant::now(),
                     evidence: Evidence::default(),
                 };
                 self.instances.insert(id.clone(), instance);
@@ -1519,8 +1531,7 @@ impl State {
             read: client::read,
             tell: Arc::clone(&tell),
         };
-        self.context.relays.open(&relay, opening)?;
-        Ok(relayed::Owner::new(tell))
+        self.context.relays.open(&relay, opening)
     }
 
     /// A Kill-only instance's Kill is its first and only request, pending
@@ -2015,6 +2026,27 @@ impl State {
         let live = self.instances.values();
         live.filter_map(|instance| instance.phase.live())
             .for_each(|live| live.client.shutdown());
+        for instance in self.instances.values() {
+            if matches!(instance.phase, Phase::Creating) {
+                instance
+                    .owner
+                    .abandon("the monitor is stopping", Retry::None);
+            }
+        }
+    }
+
+    /// Gives up each instance still waiting for its relay's answer after
+    /// `deadlines.start_ms`, as a local client gives up a start that takes
+    /// longer: retried passively (#503).
+    fn unanswered_starts(&self, now: Instant) {
+        let start = Duration::from_millis(self.context.limits.start_ms.into());
+        let why = format!("the relay did not answer within {} ms", start.as_millis());
+        for instance in self.instances.values() {
+            let late = passed(instance.started + start, now);
+            if late && matches!(instance.phase, Phase::Creating) {
+                instance.owner.abandon(&why, Retry::Passive);
+            }
+        }
     }
 
     /// Tells the UI thread which sessions shutdown still waits for, on an

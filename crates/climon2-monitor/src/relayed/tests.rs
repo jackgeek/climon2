@@ -149,12 +149,12 @@ fn str_02_streams_open_on_a_link_and_number_from_one_on_each_connection() {
     let relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
     let told = told();
     let unknown = PublicKey::from_bytes([2; 32]);
-    let unlinked = Err(UNLINKED.to_owned());
-    assert_eq!(relays.open(&unknown, opening(&told, false)), unlinked);
-    assert_eq!(relays.open(&relay, opening(&told, false)), unlinked);
+    let unlinked = Some(UNLINKED.to_owned());
+    assert_eq!(relays.open(&unknown, opening(&told, false)).err(), unlinked);
+    assert_eq!(relays.open(&relay, opening(&told, false)).err(), unlinked);
     let first = relayed.linked();
-    assert_eq!(relays.open(&relay, opening(&told, false)), Ok(()));
-    assert_eq!(relays.open(&relay, opening(&told, true)), Ok(()));
+    relays.open(&relay, opening(&told, false)).unwrap();
+    relays.open(&relay, opening(&told, true)).unwrap();
     let open = |number| {
         record(
             number,
@@ -487,10 +487,45 @@ fn every_stream_ends_with_its_link() {
 }
 
 /// A remote client's owner is done once its handles are released.
+/// Abandoning a stream the relay has not answered sends Close stream on
+/// its connection and ends it as a start that failed, with why and its
+/// retry; once answered, or on a connection that has ended, nothing more
+/// is sent, and an answer that comes after is ignored.
 #[test]
-fn releasing_a_remote_owner_says_it_is_done() {
+fn an_unanswered_stream_can_be_abandoned_and_a_released_one_is_done() {
+    let relayed = relayed();
+    let relay = PublicKey::from_bytes([1; 32]);
+    let relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
+    let connection = relayed.linked();
     let told = told();
-    Owner::new(Arc::clone(&told.tell)).release();
+    let owner = relays.open(&relay, opening(&told, false)).unwrap();
+    relayed.outgoing();
+    owner.abandon("too slow", Retry::Passive);
+    assert_eq!(relayed.outgoing(), [record(1, HubStream::Close)]);
+    let gave_up = Heard::Stopped(Err(("too slow".into(), Retry::Passive)), Ok(()));
+    assert_eq!(told.next(), gave_up);
     assert_eq!(told.next(), Heard::Done);
+    owner.abandon("again", Retry::None);
+    relayed.heard(connection, 1, opened());
     assert!(told.quiet());
+    assert!(relayed.outgoing().is_empty());
+
+    let answered = relays.open(&relay, opening(&told, false)).unwrap();
+    relayed.heard(connection, 2, opened());
+    told.published();
+    answered.abandon("too late", Retry::None);
+    assert!(told.quiet());
+    answered.release();
+    assert_eq!(told.next(), Heard::Done);
+
+    let stranded = relays.open(&relay, opening(&told, false)).unwrap();
+    relayed.lost(connection + 1);
+    let _ = relayed.linked();
+    relayed.outgoing();
+    stranded.abandon("stopping", Retry::None);
+    assert!(relayed.outgoing().is_empty(), "its connection is gone");
+    assert_eq!(
+        told.next(),
+        Heard::Stopped(Err(("stopping".into(), Retry::None)), Ok(()))
+    );
 }
