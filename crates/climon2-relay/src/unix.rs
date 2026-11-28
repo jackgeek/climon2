@@ -26,12 +26,15 @@ fn usage(error: UsageError) -> Error {
     Error::new(error.exit_code(), error)
 }
 
-/// Runs `work` with `log` as the default subscriber and the `CLIMON2_LOG`
-/// filter. A failure names the log.
+/// Runs `work` with `log` as the subscriber of every thread, with the
+/// `CLIMON2_LOG` filter: what each link's thread records reaches the log
+/// too (#504). A failure names the log.
 fn logged(log: &LogFile, work: impl FnOnce() -> io::Result<u32>) -> Result<u32, Error> {
     let failed = |error: io::Error| Error::from(error).logged(log.path());
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = log.dispatch(filter.as_deref()).map_err(failed)?;
+    // One relay runs in a process, so nothing else has set it.
+    let _ = tracing::dispatcher::set_global_default(dispatch.clone());
     tracing::dispatcher::with_default(&dispatch, work).map_err(failed)
 }
 

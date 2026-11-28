@@ -33,6 +33,9 @@ pub(crate) struct Authority {
     /// Connections that must close now, and why.
     orders: BTreeMap<u64, RelayClose>,
     stopping: bool,
+    /// The hub monitor whose link was lost, which the relay waits for
+    /// until a link is established or its user acts (U19).
+    lost: Option<String>,
     events: VecDeque<String>,
 }
 
@@ -91,6 +94,9 @@ pub(crate) enum State {
     Listening,
     /// A hub monitor is linked, with the sessions it has open.
     Linked(Linked, Vec<Open>),
+    /// The link with the hub monitor of this name was lost, and the relay
+    /// waits for it, listening; it never dials (U19).
+    Lost(String),
     /// The relay refuses every hub monitor.
     OnHold,
 }
@@ -110,6 +116,7 @@ impl Authority {
             consent: Consent::OPEN,
             orders: BTreeMap::new(),
             stopping: false,
+            lost: None,
             events: VecDeque::new(),
         }
     }
@@ -141,6 +148,7 @@ impl Authority {
                 .insert(holder.connection, RelayClose::Superseded);
         }
         *reserved = None;
+        self.lost = None;
         *linked = Some(Holder {
             connection,
             key: hub,
@@ -192,14 +200,22 @@ impl Authority {
     }
 
     /// The link on `connection` ended as `link` says, at `wall`. If it held
-    /// the link, nobody does now and an event line says why. A drop sets
-    /// no hold and lifts none (U20).
+    /// the link, nobody does now and an event line says why; one a newer
+    /// link superseded says so. A drop sets no hold and lifts none (U20).
     pub(crate) fn ended(&mut self, connection: u64, link: &Link<RelayClose, HubClose>, wall: u64) {
-        self.orders.remove(&connection);
+        let order = self.orders.remove(&connection);
         let Some(holder) = self.holder(connection) else {
+            if order == Some(RelayClose::Superseded) {
+                self.event(
+                    wall,
+                    "hub monitor's link superseded by its own new connection",
+                );
+            }
             return;
         };
-        let line = format!("link to {} ended: {}", name(holder), why(link));
+        let name = name(holder);
+        let line = format!("link to {name} ended: {}", why(link));
+        self.lost = (*link == Link::Ended(Ended::Lost)).then_some(name);
         self.consent = Consent::OPEN;
         self.event(wall, &line);
     }
@@ -253,6 +269,7 @@ impl Authority {
     pub(crate) fn paired(&mut self, hub: PublicKey, now: Time, wall: u64) {
         self.release(RelayClose::Replaced, wall);
         let until = Time::since_start(now.elapsed() + RESERVED);
+        self.lost = None;
         self.consent = Consent::Accepting {
             linked: None,
             reserved: Some((hub, until)),
@@ -284,7 +301,7 @@ impl Authority {
                     }),
                 ..
             } => State::Linked(shown.clone(), sessions.clone()),
-            Consent::Accepting { .. } => State::Listening,
+            Consent::Accepting { .. } => self.lost.clone().map_or(State::Listening, State::Lost),
         }
     }
 
@@ -399,7 +416,7 @@ mod tests {
         assert!(matches!(authority.shown().state, State::Linked(..)));
 
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
-        assert_eq!(authority.shown().state, State::Listening);
+        assert_eq!(authority.shown().state, State::Lost("laptop".into()));
         assert_eq!(authority.admit(3, hub(0x22), at(2)), None);
     }
 
@@ -414,6 +431,11 @@ mod tests {
         assert_eq!(authority.order(2), None);
         authority.linked(2, shown("laptop-2"), NOON);
         authority.ended(1, &ended(RelayClose::Superseded), NOON);
+        let events = authority.shown().events;
+        assert_eq!(
+            events.last().unwrap(),
+            "12:00:00 hub monitor's link superseded by its own new connection"
+        );
         assert_eq!(authority.order(1), None, "an ended connection's order goes");
         assert_eq!(
             authority.shown().state,
@@ -455,6 +477,26 @@ mod tests {
         assert_ne!(authority.shown().state, State::OnHold);
         assert_eq!(authority.shown().state, State::Listening);
         assert_eq!(authority.admit(4, hub(0x22), at(2)), None);
+    }
+
+    /// LOSS-09 (U19): once the linked hub monitor's link is lost the relay
+    /// shows that it waits for it, until a link is established; a link
+    /// that closes leaves nothing to wait for, and a new pairing ends the
+    /// wait.
+    #[test]
+    fn loss_09_a_lost_link_is_waited_for_until_a_link_is_established() {
+        let mut authority = linked();
+        authority.ended(1, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.shown().state, State::Lost("laptop".into()));
+        authority.admit(2, hub(0x22), at(1));
+        assert_eq!(authority.shown().state, State::Listening, "not named yet");
+        authority.ended(2, &Link::Ended(Ended::Closed(HubClose::Stopped)), NOON);
+        assert_eq!(authority.shown().state, State::Listening);
+
+        let mut paired = linked();
+        paired.ended(1, &Link::Ended(Ended::Lost), NOON);
+        paired.paired(hub(0x33), at(2), NOON);
+        assert_eq!(paired.shown().state, State::Listening);
     }
 
     /// U20: a lost link neither sets a hold nor lifts one.

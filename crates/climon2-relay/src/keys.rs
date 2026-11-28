@@ -18,7 +18,7 @@ pub(crate) enum Key {
 /// while a hub monitor is linked, and accept links in its place on hold.
 pub(crate) fn bar(state: &State) -> &'static str {
     match state {
-        State::Listening => " p Pair  s Stop",
+        State::Listening | State::Lost(_) => " p Pair  s Stop",
         State::Linked(..) => " p Pair  c Cut the link  s Stop",
         State::OnHold => " p Pair  a Accept links  s Stop",
     }
@@ -74,6 +74,7 @@ mod tests {
             since: 0,
         };
         assert_eq!(bar(&State::Listening), " p Pair  s Stop");
+        assert_eq!(bar(&State::Lost("laptop".into())), " p Pair  s Stop");
         assert_eq!(
             bar(&State::Linked(linked, Vec::new())),
             " p Pair  c Cut the link  s Stop"

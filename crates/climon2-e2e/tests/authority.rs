@@ -12,15 +12,18 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_test_term::Terminal;
 use serde_json::json;
 use std::{
-    fs, thread,
+    fs,
+    path::{Path, PathBuf},
+    thread,
     time::{Duration, Instant},
 };
 use support::{
     Package, TIMEOUT,
     pair::{
-        RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, hub_monitor_with,
+        RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, hub_monitor_in,
         leave, links_file, lists, pair, pair_piped, rename,
     },
 };
@@ -59,11 +62,6 @@ fn says(package: &Package, role: &str, text: &str, count: usize) {
     }
 }
 
-/// How the monitor log says a link to a relay ended, with `reason`.
-fn ended(reason: &str) -> String {
-    format!("ended={reason}")
-}
-
 /// The key fingerprint of the hub monitor's key for its first pairing.
 fn hub_fingerprint(hub: &Package) -> String {
     let relays = links_file(hub, "relays.json").unwrap();
@@ -72,7 +70,7 @@ fn hub_fingerprint(hub: &Package) -> String {
 
 /// Takes control of the session `monitor` shows, with the take-control
 /// key whenever it shows it is not controlling.
-fn take_control(monitor: &mut climon2_test_term::Terminal) {
+fn take_control(monitor: &mut Terminal) {
     let deadline = Instant::now() + TIMEOUT;
     while !monitor.screen().contains("Controlling") {
         assert!(Instant::now() < deadline, "{}", monitor.screen());
@@ -109,7 +107,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         &mut monitor,
         &[&["yak", "sleep 0.1"], &["yak", "printf 'SECRET"]],
     );
-    relay.wait_for(&format!(" Linked to {}", host_name()));
+    relay.wait_for(&format!(" Linked with {}", host_name()));
     relay.wait_for(LINKED);
     let detail = relay.row(1);
     let print = hub_fingerprint(&hub);
@@ -145,10 +143,26 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     hub.assert_clean();
 }
 
-/// The monitor configuration that redials a refusing relay quickly, until
-/// the slower redial arrives (#504).
-fn quick() -> serde_json::Value {
-    json!({ "limits": { "retry": { "initial_ms": 200, "cap_ms": 200 } } })
+/// A hub monitor whose links run on the test build's clock hook (#504),
+/// and the file that moves that clock on.
+fn clocked(hub: &Package) -> (Terminal, PathBuf) {
+    let hook = hub.isolation.home().join("link-clock");
+    fs::write(&hook, "0").unwrap();
+    let hooked = [("CLIMON2_MONITOR_LINK_CLOCK", hook.to_str().unwrap())];
+    (hub_monitor_in(hub, json!({}), &hooked), hook)
+}
+
+/// Moves a waiting hub monitor's links' clock past its 60-second redial
+/// against a refusing relay, so it dials again now. Only a hub monitor that
+/// is not linked is moved on, so no link of its own looks silent.
+fn hurry(hook: &Path) {
+    let moved: u64 = fs::read_to_string(hook).unwrap().trim().parse().unwrap();
+    fs::write(hook, (moved + 120_000).to_string()).unwrap();
+}
+
+/// How the monitor log says a link to a relay ended, or was refused.
+fn why(reason: &str) -> String {
+    format!("why=\"{reason}\"")
 }
 
 /// AUTH-02, AUTH-03 and AUTH-04 at the Pair layer (U6, U8-9, U16, RT11):
@@ -165,45 +179,48 @@ fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
     let (first, second) = (Package::new(), Package::new());
     pair(&first, &mut relay);
     pair(&second, &mut relay);
-    let mut one = hub_monitor_with(&first, quick());
+    let (mut one, one_clock) = clocked(&first);
     lists(&mut one, &[&[RELAYED]]);
     relay.wait_for(LINKED);
-    let two = hub_monitor_with(&second, quick());
-    says(
-        &second,
-        "monitor",
-        &ended("busy with another hub monitor"),
-        2,
-    );
+    let (two, two_clock) = clocked(&second);
+    says(&second, "monitor", &why("busy"), 1);
     assert_eq!(times(&first, "monitor", "relay link ended"), 0, "linked");
 
     relay.press("c");
     relay.wait_for(" On hold");
     relay.wait_for(HELD);
     relay.wait_for(" Refusing every hub monitor; every pairing is kept");
-    says(&first, "monitor", &ended("cut by the relay's user"), 1);
-    says(&first, "monitor", &ended("on hold"), 2);
-    says(&second, "monitor", &ended("on hold"), 2);
+    says(&first, "monitor", &why("cut"), 1);
+    hurry(&one_clock);
+    hurry(&two_clock);
+    says(&first, "monitor", &why("on hold"), 1);
+    says(&second, "monitor", &why("on hold"), 1);
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hold"], true);
     assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 2);
 
+    let busy = [&first, &second].map(|hub| times(hub, "monitor", &why("busy")));
     relay.press("a");
-    relay.wait_for(LINKED);
+    relay.wait_for(" accepting links");
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hold"], false);
+    hurry(&one_clock);
+    hurry(&two_clock);
+    relay.wait_for(LINKED);
     let linked_first = relay.row(1).contains(&hub_fingerprint(&first));
-    let (linked, waiting) = if linked_first {
-        (one, (two, &second))
+    let (linked, waiting, before) = if linked_first {
+        (one, (two, &second, two_clock), busy[1])
     } else {
-        (two, (one, &first))
+        (two, (one, &first, one_clock), busy[0])
     };
+    says(waiting.1, "monitor", &why("busy"), before + 1);
     leave(linked);
     relay.wait_for(" ended: hub monitor stopped");
+    hurry(&waiting.2);
     let waiting_print = hub_fingerprint(waiting.1);
     relay.wait_for(&format!(" {waiting_print} from "));
     relay.stop();
-    says(waiting.1, "monitor", &ended("relay stopping"), 1);
+    says(waiting.1, "monitor", &why("relay stopping"), 1);
     leave(waiting.0);
     first.assert_clean();
     second.assert_clean();
@@ -225,12 +242,7 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     disconnect(&hub, 0, true);
     says(&relay.package, "relay", "disconnected by its user", 2);
     relay.wait_for(" Listening");
-    says(
-        &hub,
-        "monitor",
-        &ended("hub monitor disconnected by its user"),
-        1,
-    );
+    says(&hub, "monitor", &why("disconnected"), 1);
     leave(monitor);
     let mut monitor = hub_monitor(&hub);
     thread::sleep(Duration::from_secs(2));
@@ -256,8 +268,7 @@ fn pair_08_only_a_successful_pairing_replaces_the_link() {
     let mut relay = RelayHome::start();
     let (first, second) = (Package::new(), Package::new());
     pair(&first, &mut relay);
-    let slow = json!({ "limits": { "retry": { "initial_ms": 5000, "cap_ms": 5000 } } });
-    let mut one = hub_monitor_with(&first, slow);
+    let (mut one, one_clock) = clocked(&first);
     lists(&mut one, &[&[RELAYED]]);
     relay.wait_for(LINKED);
 
@@ -270,21 +281,12 @@ fn pair_08_only_a_successful_pairing_replaces_the_link() {
     assert_eq!(times(&first, "monitor", "relay link ended"), 0);
 
     pair(&second, &mut relay);
-    says(
-        &first,
-        "monitor",
-        &ended("replaced by a newly paired hub monitor"),
-        1,
-    );
+    says(&first, "monitor", &why("replaced"), 1);
     let mut two = hub_monitor(&second);
     lists(&mut two, &[&[RELAYED]]);
     relay.wait_for(&format!(" {} from ", hub_fingerprint(&second)));
-    says(
-        &first,
-        "monitor",
-        &ended("busy with another hub monitor"),
-        1,
-    );
+    hurry(&one_clock);
+    says(&first, "monitor", &why("busy"), 1);
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 2);
 

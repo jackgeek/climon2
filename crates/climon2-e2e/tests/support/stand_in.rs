@@ -6,7 +6,7 @@
 
 use climon2_link::{
     Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, PublicKey,
-    Randomness, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
+    Randomness, RelayClose, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
 };
 use std::{
     io::{self, ErrorKind, Read, Write},
@@ -72,6 +72,17 @@ impl StandInRelay {
     /// `advertised` on each once it is established. Each link stays up
     /// until the hub monitor ends it.
     pub fn advertising(advertised: Vec<Advertisement>) -> Self {
+        Self::serving(advertised, None)
+    }
+
+    /// An exact stand-in that pairs once and takes the first link after
+    /// it, then refuses every later link connection with `reason`, as a
+    /// relay on hold or busy with another hub monitor does.
+    pub fn refusing(reason: RelayClose) -> Self {
+        Self::serving(Vec::new(), Some(reason))
+    }
+
+    fn serving(advertised: Vec<Advertisement>, refusal: Option<RelayClose>) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -86,6 +97,7 @@ impl StandInRelay {
             invitations,
             identity: identity.clone(),
             advertised,
+            refusal,
             started,
             finishing: Arc::clone(&finishing),
         };
@@ -128,6 +140,8 @@ struct Advertiser {
     invitations: Invitations,
     identity: StaticKey,
     advertised: Vec<Advertisement>,
+    /// What every link after the first is refused with, if anything.
+    refusal: Option<RelayClose>,
     started: Instant,
     finishing: Arc<AtomicBool>,
 }
@@ -142,6 +156,7 @@ impl Advertiser {
         };
         let remembered = vec![PublicKey::from_bytes(*hub.key())];
         self.listener.set_nonblocking(true).unwrap();
+        let mut linked = false;
         while !self.finishing.load(Ordering::Relaxed) {
             let Ok((stream, _)) = self.listener.accept() else {
                 thread::sleep(Duration::from_millis(10));
@@ -154,6 +169,10 @@ impl Advertiser {
                 remembered.clone(),
                 hello,
             );
+            if let (Some(reason), true) = (self.refusal, linked) {
+                link = link.admitting(move |_| Some(reason));
+            }
+            linked = true;
             let mut wire = Wire {
                 stream,
                 started: self.started,

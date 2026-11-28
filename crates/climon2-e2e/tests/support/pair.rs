@@ -61,7 +61,12 @@ pub fn hub_monitor(hub: &Package) -> Terminal {
 }
 
 /// [`hub_monitor`] with the `monitor` section `monitor` adds.
-pub fn hub_monitor_with(hub: &Package, mut monitor: Value) -> Terminal {
+pub fn hub_monitor_with(hub: &Package, monitor: Value) -> Terminal {
+    hub_monitor_in(hub, monitor, &[])
+}
+
+/// [`hub_monitor_with`], its process given the environment `env` adds.
+pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
     let home = hub.isolation.climon2_home();
     fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
     monitor["show_key_hints"] = Value::from(false);
@@ -69,6 +74,9 @@ pub fn hub_monitor_with(hub: &Package, mut monitor: Value) -> Terminal {
     fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
+    for (name, value) in env {
+        command.env(name, value);
+    }
     let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
     terminal.send("\x1ds").unwrap();
     terminal.wait_for_text("╟", TIMEOUT).unwrap();
@@ -188,6 +196,27 @@ impl RelayHome {
         assert_eq!(listening(&mut self.terminal), self.listen);
     }
 
+    /// Kills the relay outright, as a crash or a power loss ends it: it
+    /// leaves nothing and closes nothing deliberately.
+    pub fn kill(&mut self) {
+        let relay = self.package.pid_of("climon2-relay");
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(relay),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .unwrap();
+        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 137);
+    }
+
+    /// Starts the relay again on the address it listened on, after it was
+    /// killed.
+    pub fn start_again(&mut self) {
+        let mut relay = self.package.command("c2");
+        relay.args(["relay", "--listen", &self.listen.to_string()]);
+        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        assert_eq!(listening(&mut self.terminal), self.listen);
+    }
+
     /// The address the relay listens on, as its screen shows it.
     pub fn listen(&self) -> SocketAddr {
         self.listen
@@ -207,7 +236,18 @@ impl RelayHome {
                     .is_some_and(|row| row.starts_with(" PIN ") && *row != before)
         };
         self.terminal.wait_for_screen(TIMEOUT, minted).unwrap();
-        let pin = self.row(3);
+        // The screen redraws only the cells that change, so a row read
+        // while it is drawn can hold a PIN half old, half new: it is read
+        // until two reads apart agree.
+        let mut pin = self.row(3);
+        loop {
+            thread::sleep(Duration::from_millis(100));
+            let again = self.row(3);
+            if again == pin {
+                break;
+            }
+            pin = again;
+        }
         pin.trim().strip_prefix("PIN ").unwrap().to_owned()
     }
 

@@ -41,9 +41,14 @@ fn status(view: &View) -> (String, Color, String) {
             format!(" {}", view.address),
         ),
         State::Linked(linked, _) => (
-            format!(" Linked to {}", linked.name),
+            format!(" Linked with {}", linked.name),
             Color::Cyan,
             detail(linked),
+        ),
+        State::Lost(name) => (
+            format!(" Link lost, waiting for {name}"),
+            Color::Red,
+            format!(" {}", view.address),
         ),
         State::OnHold => (
             " On hold".into(),
@@ -329,7 +334,7 @@ mod tests {
                 .map(|row| row.trim_end())
                 .collect::<Vec<_>>(),
             [
-                " Linked to laptop",
+                " Linked with laptop",
                 " 630d:cd29 from 10.0.0.7:50123 (unauthenticated), since 01:02:03 UTC",
                 "",
                 " Sessions open: 2",
@@ -369,6 +374,27 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         render(&view, area, &mut buffer);
         assert_eq!(buffer[(11, 0)].bg, Color::Yellow);
+    }
+
+    /// LOSS-09 (U19, RT7): once the link is lost the status bar says the
+    /// relay waits for its hub monitor, over the address it listens on.
+    #[test]
+    fn loss_09_a_lost_link_says_the_relay_waits_for_its_hub_monitor() {
+        let view = View {
+            links: authority::Shown {
+                state: State::Lost("laptop".into()),
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows = trimmed(&view);
+        assert_eq!(rows[0], " Link lost, waiting for laptop");
+        assert_eq!(rows[1], " 127.0.0.1:7222");
+        assert_eq!(rows[7], " p Pair  s Stop");
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Red);
     }
 
     /// U15: the newest event lines that fit are shown, oldest first, under

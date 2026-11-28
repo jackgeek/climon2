@@ -10,7 +10,7 @@ mod common;
 
 use climon2_link::{Cause, HubRecord, HubStream, OpenStream, client};
 use climon2_monitor::{
-    Action, Canvas, Choice, Drive, Event, Monitor, SessionAt, System as Clock, Verdict,
+    Action, Canvas, Choice, Drive, Event, Monitor, Recovery, SessionAt, System as Clock, Verdict,
 };
 use common::*;
 use std::{
@@ -284,4 +284,57 @@ fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
     let started = Instant::now();
     assert_eq!(leave(&mut monitor), Verdict::Clean);
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// LOSS-05 through the library (L8): when the link drops while the
+/// monitor shows a remote session it controls, the row becomes
+/// Disconnected and keeps its history read-only under the overlay of a
+/// retry while the relay is redialled. Input typed and a Delete's Kill
+/// sent as it drops are never replayed: the new stream of the next link
+/// hears neither.
+#[test]
+fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay,
+        own,
+        served,
+        remote,
+    } = playing();
+    until(&mut monitor, taking);
+    served.drop_link();
+    let typed = Action::Drive(Drive::Input(b"in the gap\r".to_vec()));
+    monitor.act(typed, Instant::now(), &Fake);
+    let delete = Action::Choose(Choice::Delete(remote.clone()));
+    monitor.act(delete, Instant::now(), &Fake);
+    until(&mut monitor, |monitor| {
+        let rows = monitor.rows();
+        let shown = monitor.session(&rows);
+        shown.is_some_and(|session| {
+            matches!(
+                session.canvas,
+                Canvas::Retained(_, Some(Recovery::Retrying(why))) if why == "link lost"
+            )
+        })
+    });
+    assert!(monitor.listed(&remote), "the row stays");
+
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    until(&mut monitor, running);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        round(&mut monitor);
+        thread::sleep(Duration::from_millis(20));
+    }
+    for request in requests(&again.heard()) {
+        let replayed = match &request.arguments {
+            client::Arguments::Input(input) => input.bytes == b"in the gap\r",
+            client::Arguments::Kill(_) => true,
+            _ => false,
+        };
+        assert!(!replayed, "{request:?}");
+    }
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
