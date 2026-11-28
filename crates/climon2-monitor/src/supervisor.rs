@@ -4866,6 +4866,78 @@ mod tests {
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
     }
 
+    /// Waits until `id`'s connection generations are `expected`.
+    fn generations_become(id: &SessionAt, expected: &[u64]) {
+        let deadline = Instant::now() + WAIT;
+        while generations(id) != expected {
+            assert!(Instant::now() < deadline, "{:?}", generations(id));
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// STR-02 and ADV-04 (#503): asking again for a session's client never
+    /// makes a second instance. A start already waiting, or an instance
+    /// still live, is enough; a retry waiting out its backoff starts at
+    /// once, as a relay that advertises a session again has just linked
+    /// again; and a start asked for while an instance is ending is owed, and
+    /// made once that instance is joined. Asking again also undoes a proof
+    /// that the session is gone.
+    #[test]
+    fn asking_again_never_makes_a_second_instance_and_restarts_a_waiting_retry() {
+        let failing = session(0x70, 1);
+        let live = session(0x70, 2);
+        let refused = Script {
+            ends_unopened: Some(b"transport io_error: refused"),
+            retry: native::RETRY_PASSIVE,
+            ..Script::default()
+        };
+        script(&failing, refused);
+        let slow = Backoff {
+            initial_ms: 60_000,
+            cap_ms: 60_000,
+            jitter_percent: 0,
+        };
+        let limits = climon2_core::config::Limits::default().library();
+        let mut supervised = retrying(2, 20_000, fake_library(), (limits, slow));
+        let created = "2026-11-13T10:00:00.000Z";
+        let supervisor = &supervised.supervisor;
+        supervisor.start_client(metadata(&failing, created));
+        let deadline = Instant::now() + WAIT;
+        while scheduled(&supervised.log(), &failing).is_empty() {
+            assert!(Instant::now() < deadline, "no retry was scheduled");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let supervisor = &supervised.supervisor;
+        supervisor.forget(failing.clone());
+        supervisor.start_client(metadata(&failing, created));
+        generations_become(&failing, &[1, 2]);
+        let deadline = Instant::now() + WAIT;
+        while scheduled(&supervised.log(), &failing).len() < 2 {
+            assert!(Instant::now() < deadline, "forgetting was not undone");
+            thread::sleep(Duration::from_millis(5));
+        }
+        supervisor.start_client(metadata(&failing, created));
+        generations_become(&failing, &[1, 2, 3]);
+
+        let supervisor = &supervised.supervisor;
+        supervisor.start_client(metadata(&live, created));
+        supervisor.start_client(metadata(&live, created));
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let (id, event) = next(supervisor);
+            if id == live && event == (ClientEvent::Opened { status: false }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        supervisor.start_client(metadata(&live, created));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(generations(&live), [1], "one instance while one lives");
+        supervisor.drop_client(live.clone(), "dropped".into());
+        generations_become(&live, &[1, 2]);
+        supervised.supervisor.stop();
+    }
+
     /// LIM-03 (Monitor, Fault: rejected updates; owner decision on #119,
     /// 2026-11-16): a session whose model refused an update has its client
     /// dropped, reported Unavailable with the model's error, and retried
