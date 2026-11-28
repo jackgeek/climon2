@@ -80,7 +80,6 @@ impl Startup {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
-        receivable(&config.limits)?;
         let address = arguments.listen(&config);
         Self::locked(lock(&home)?, home, address, own, config.limits)
     }
@@ -180,9 +179,10 @@ fn own_session(environment: &[(OsString, OsString)]) -> Option<SessionId> {
 /// The one configuration snapshot: the `relay` section. Nothing reads the
 /// file again.
 fn configuration(home: &HomeLayout) -> io::Result<RelayConfig> {
-    ConfigSource::read(home)
+    let config = ConfigSource::read(home)
         .and_then(|source| source.relay())
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+    receivable(&config.limits).map(|()| config)
 }
 
 /// Refuses `limits` whose `payload.wire_frame_bytes`, the longest record

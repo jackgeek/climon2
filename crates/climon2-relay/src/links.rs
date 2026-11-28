@@ -15,7 +15,7 @@
 
 use crate::{
     admit::Connection,
-    advertise::{Advertiser, coalesced},
+    advertise::{Advertiser, coalesced, concerned},
     current::{Current, Seat},
     discover::{Discovery, Heard},
     door::{Door, Place},
@@ -508,20 +508,31 @@ impl Advertising {
         advertisement: Advertisement,
         held: &BTreeSet<[u8; 16]>,
     ) {
-        let id = match &advertisement {
-            Advertisement::Session(session) => Some(session.id),
-            _ => None,
+        let session = concerned(&advertisement);
+        match end.send(&RelayRecord::Advertisement(advertisement)) {
+            Ok(()) => {}
+            Err(climon2_link::Refused::TooLong) => self.too_long(end, session, held),
+            Err(refused) => tracing::warn!(?refused, "relay cannot advertise a session"),
+        }
+    }
+
+    /// The link would not take the advertisement of `session`, if it
+    /// concerns one, as longer than the hub monitor accepts: it is not
+    /// advertised, and withdrawn if the hub monitor held it, as `held`
+    /// says. Only a Session record can be that long.
+    fn too_long(
+        &mut self,
+        end: &mut RelayEnd,
+        session: Option<[u8; 16]>,
+        held: &BTreeSet<[u8; 16]>,
+    ) {
+        let Some(id) = session else {
+            return;
         };
-        match (end.send(&RelayRecord::Advertisement(advertisement)), id) {
-            (Err(climon2_link::Refused::TooLong), Some(id)) => {
-                tracing::warn!("a session is too long for the hub monitor to accept");
-                self.advertiser.unsendable(id);
-                if held.contains(&id) {
-                    let _ = end.send(&RelayRecord::Advertisement(Advertisement::Withdrawn(id)));
-                }
-            }
-            (Err(refused), _) => tracing::warn!(?refused, "relay cannot advertise a session"),
-            (Ok(()), _) => {}
+        tracing::warn!("a session is too long for the hub monitor to accept");
+        self.advertiser.unsendable(id);
+        if held.contains(&id) {
+            let _ = end.send(&RelayRecord::Advertisement(Advertisement::Withdrawn(id)));
         }
     }
 
@@ -756,7 +767,18 @@ mod tests {
             own: StaticKey,
             batches: Vec<(Vec<Heard>, usize)>,
         ) -> Vec<Advertisement> {
-            let hello = Hello::new("9.9.9", "laptop", 1_048_576).unwrap();
+            self.advertised_within(own, 1_048_576, batches)
+        }
+
+        /// As [`Running::advertised`], by a hub monitor that accepts
+        /// records of at most `largest` bytes.
+        fn advertised_within(
+            &self,
+            own: StaticKey,
+            largest: u32,
+            batches: Vec<(Vec<Heard>, usize)>,
+        ) -> Vec<Advertisement> {
+            let hello = Hello::new("9.9.9", "laptop", largest).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
             let total: usize = batches.iter().map(|(_, count)| count).sum();
@@ -989,6 +1011,30 @@ mod tests {
         assert_eq!(session(&advertised[2]), id(2).bytes());
         assert_eq!(advertised[3], Advertisement::Withdrawn(id(1).bytes()));
         assert_eq!(relay.fed.started(), 1, "one discovery for the link");
+    }
+
+    /// ADV-06 (W13): a session longer than the hub monitor's stated
+    /// ceiling is not advertised, and one the hub monitor held that grows
+    /// past it is withdrawn, while one that fits is still advertised.
+    #[test]
+    fn adv_06_a_session_too_long_for_the_hub_monitor_is_not_advertised() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let long = "x".repeat(5000);
+        let first = vec![
+            Heard::Found(live(1, "vim")),
+            Heard::Passed { complete: false },
+        ];
+        let grown = vec![
+            Heard::Found(live(1, &long)),
+            Heard::Found(live(2, &long)),
+            Heard::Found(live(3, "top")),
+        ];
+        let advertised = relay.advertised_within(own, 4096, vec![(first, 2), (grown, 2)]);
+        assert_eq!(session(&advertised[0]), id(1).bytes());
+        assert_eq!(advertised[1], Advertisement::SnapshotComplete);
+        assert_eq!(advertised[2], Advertisement::Withdrawn(id(1).bytes()));
+        assert_eq!(session(&advertised[3]), id(3).bytes());
     }
 
     /// X12: a connection that never links starts no discovery, so it
