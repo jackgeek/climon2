@@ -411,8 +411,32 @@ were removed earlier.
 | Registry `Tcpip\Parameters\Hostname`, `ComputerName\ComputerName` | `WIN-A751F7IN4JA` |
 
 This VM's name is upper case in both its DNS and its NetBIOS form, so this
-run cannot show whether the calls differ in case. The DNS host name keeps
-the case it was set with, and NetBIOS is always upper case. The
-`windows-2025` run (below) is a second sample.
+run cannot show whether the calls differ in case. On the `windows-2025`
+runner (below), every call gave the lower-case `runnervmop6rv`, NetBIOS
+included, so none of them changes the case.
 
-<!-- RUNNER -->
+## The `windows-2025` runner
+
+The temporary workflow `link-probes-545.yml` ran the same scripts on a
+GitHub-hosted runner:
+[run 46179494379](https://github.com/jackgeek/climon2/actions/runs/46179494379).
+Its results are in `results/windows-2025/`.
+
+| Item | Value |
+| --- | --- |
+| Image | `win25-vs2026`, version 20261123.321.1 |
+| OS | Windows Server 2025 Datacenter, 24H2, build 26100.33828 |
+| Host | `runnervmop6rv`, account `runneradmin` (elevated), session 2 |
+| Defender | 4.18.26100.4, **real-time protection off** |
+| Firewall | on for every profile, `NotifyOnListen` off; the network is Public |
+
+| Probe | Result on the runner |
+| --- | --- |
+| 2, exclusive listener | All 84 cases gave the same result as on the VM (the LAN address mapped to the runner's own). |
+| 2, handed-on listener | Same as the VM: 8 of 8 dials reached the child, and only the wildcard binds without the option succeeded beside the 127.0.0.1 listener. The second account's process reported itself as `c2probe`. |
+| 3, replace | Same as the VM in every cell: `MoveFileExW` 5 under any holder; the POSIX rename ok under delete sharing, 32 without it. |
+| 3, Defender | 0 of 220 held, but real-time protection is off on this image, so this says nothing about Defender. |
+| 4, home lock | Same as the VM: free 0.02 ms after an exit and 1.6 ms after `TerminateProcess`; the handed-on `LockFileEx` lock was free to a third process in every case; the share-mode lock stayed exclusive (32) after the hand-on. |
+| 5, close budget | Inbox ConPTY only (no desktop for conhost or Windows Terminal), 3 runs: the same 5 s per process, newest first, ending at 4.99, 9.98 and 15.0 s. |
+| 6, host name | Every API and `hostname.exe` gave `runnervmop6rv`, in lower case, including `ComputerNameNetBIOS`. |
+| 1, firewall | Not measured: the runner has no interactive desktop, `NotifyOnListen` is off so there is no prompt, and nothing outside it can dial in. |
