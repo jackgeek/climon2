@@ -244,6 +244,14 @@ tagged! {
     }
 }
 
+impl Advertisement {
+    /// The record's length, tag included: what a hub monitor holds of an
+    /// advertised session's listing (#514).
+    pub fn length(&self) -> usize {
+        layout::record(self).len()
+    }
+}
+
 impl RelayStream {
     /// The record's length, tag included: what an Event uses of its
     /// stream's credit, and so what a hub monitor grants back once it has

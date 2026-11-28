@@ -1179,10 +1179,13 @@ impl State {
         self.starts(now);
         self.slow(now);
         self.conditions();
-        let reserved = self
-            .admitted
-            .bytes()
-            .saturating_add(self.context.links.bytes);
+        let reserved = [
+            self.admitted.bytes(),
+            self.context.links.bytes,
+            self.context.relays.listings(),
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1282,7 +1285,10 @@ impl State {
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
         let links = self.context.links;
-        let outside = self.context.outside.saturating_add(links.bytes);
+        let listings = self.context.relays.listings();
+        let outside = [self.context.outside, links.bytes, listings]
+            .into_iter()
+            .fold(0, u64::saturating_add);
         let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
             bytes: admission.total_bytes.saturating_sub(outside),
