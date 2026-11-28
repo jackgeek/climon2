@@ -414,8 +414,11 @@ mod hold {
         /// Waits `wait` before the next dial, or until the monitor stops.
         fn rest(&self, wait: Duration) {
             let until = Instant::now() + wait;
-            while !self.stopping() && Instant::now() < until {
-                thread::sleep(TICK);
+            while !self.stopping() {
+                let Some(left) = until.checked_duration_since(Instant::now()) else {
+                    return;
+                };
+                thread::sleep(left.min(TICK));
             }
         }
     }

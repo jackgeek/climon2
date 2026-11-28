@@ -315,6 +315,18 @@ mod tests {
         }
     }
 
+    /// The rows above never cover the key bar: on a terminal too short for
+    /// the invitation, the last row shows the keys and nothing else.
+    #[test]
+    fn the_key_bar_keeps_the_last_row_whatever_would_fall_on_it() {
+        let view = showing(Shown::Live {
+            pin: "1234-5678".into(),
+        });
+        let rows = rows(&view, 60, 5);
+        assert_eq!(rows[3].trim_end(), " PIN 1234-5678");
+        assert_eq!(rows[4].trim_end(), " p Pair  s Stop");
+    }
+
     #[test]
     fn a_terminal_too_short_for_every_row_keeps_the_status_bar() {
         assert_eq!(rows(&loopback(), 12, 1), [" Listening  "]);
