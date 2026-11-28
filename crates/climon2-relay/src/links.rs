@@ -247,11 +247,11 @@ fn connection(stream: LinkStream, relay: &Relay) {
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let mut end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
-    let mut kept = Kept::default();
+    let mut linked = false;
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding);
     let between = |end: &mut RelayEnd| {
-        keep(end, &relay.remembered, &mut kept)?;
+        keep(end, &relay.remembered, &mut linked)?;
         let next = advertise(end, &relay.sessions, &mut advertising);
         let sent = stream_sessions(end, &mut streams, advertising.as_ref());
         Ok([next, Next::Step][usize::from(sent)])
@@ -293,25 +293,19 @@ fn stream_sessions(
     streams.serve(end)
 }
 
-/// What a connection has written to the store so far.
-#[derive(Default)]
-struct Kept {
-    pinned: bool,
-    linked: bool,
-}
-
 /// Between two steps of a connection: a hub monitor that has just paired
 /// is remembered before the relay's confirmation is sent, and the first
-/// moment a link is established is recorded.
-fn keep(end: &RelayEnd, remembered: &Remembered, kept: &mut Kept) -> io::Result<()> {
+/// moment a link is established is recorded; `linked` is whether it has
+/// been. The step that pairs also closes the connection, so no later step
+/// sees it paired.
+fn keep(end: &RelayEnd, remembered: &Remembered, linked: &mut bool) -> io::Result<()> {
     let wall = clock::wall().as_secs();
-    if let (PairingRun::Paired(hub), false) = (end.pairing(), kept.pinned) {
+    if let PairingRun::Paired(hub) = end.pairing() {
         remembered.pin(hub, wall)?;
-        kept.pinned = true;
     }
-    if let (Link::Established(peer), false) = (end.link(), kept.linked) {
+    if let (Link::Established(peer), false) = (end.link(), *linked) {
         remembered.linked(&peer.key, peer.hello.name(), wall)?;
-        kept.linked = true;
+        *linked = true;
     }
     Ok(())
 }
@@ -529,11 +523,25 @@ mod tests {
         /// A hub monitor with `own` links, suggesting `name`, and closes the
         /// link once it is established; how its link ended.
         fn link(&self, own: StaticKey, name: &str) -> Link<HubClose, RelayClose> {
+            self.link_until(own, name, || true)
+        }
+
+        /// A hub monitor with `own` links, suggesting `name`, and closes the
+        /// link at the first step after it is established that `done` says
+        /// so; how its link ended.
+        fn link_until(
+            &self,
+            own: StaticKey,
+            name: &str,
+            mut done: impl FnMut() -> bool,
+        ) -> Link<HubClose, RelayClose> {
             let hello = Hello::new("9.9.9", name, LARGEST_RECORD).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
-            let close = |hub: &mut HubEnd| match hub.link() {
-                Link::Established(_) => hub.close(HubClose::Disconnected).map(|()| Next::Step),
+            let mut close = |hub: &mut HubEnd| match hub.link() {
+                Link::Established(_) if done() => {
+                    hub.close(HubClose::Disconnected).map(|()| Next::Step)
+                }
                 _ => Ok(Next::Wait),
             };
             let close = |hub: &mut HubEnd| close(hub).map_err(|_| io::Error::other("refused"));
@@ -811,6 +819,31 @@ mod tests {
         assert_eq!(hub.name, "laptop-2");
         let linked = hub.last_linked_at.expect("the link is recorded");
         assert!(linked.abs_diff(clock::wall().as_secs()) < 60);
+    }
+
+    /// ST2: the relay records the moment a link is established, not the
+    /// later moments it lasts: a link held into a later second keeps the
+    /// second it began.
+    #[test]
+    fn a_link_is_recorded_as_of_its_establishment() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let (mut first, mut past) = (None, None);
+        let held = || {
+            first = first.or(relay.remembered()[0].last_linked_at);
+            let Some(at) = first else {
+                return false;
+            };
+            if clock::wall().as_secs() <= at {
+                return false;
+            }
+            let since = *past.get_or_insert_with(std::time::Instant::now);
+            since.elapsed() >= Duration::from_millis(300)
+        };
+        relay.link_until(own, "laptop", held);
+        let [hub] = relay.remembered().try_into().unwrap();
+        assert!(first.is_some(), "the link is recorded");
+        assert_eq!(hub.last_linked_at, first);
     }
 
     /// SEC-04: a key the relay does not remember gets "not paired".
