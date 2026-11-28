@@ -326,7 +326,8 @@ fn controls(text: &str) -> Vec<char> {
 
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
-/// working directories, a refusal and a diagnostic. `c2 monitor pair`
+/// working directories, the release its Hello states, a refusal and a
+/// diagnostic. `c2 monitor pair`
 /// reports its name without them. The selector lists its sessions with
 /// each control character shown as text, and a toast announces one by
 /// that text. The host terminal acts on none of them: its title is never
@@ -390,6 +391,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     for inert in [
         "\\u{1b}]2;PWNED-REFUSAL\\u{7}\\r\\nforged refusal line",
         "\\u{1b}]2;PWNED-DIAGNOSTIC\\u{7}\\r\\nforged diagnostic line",
+        "release=\"]2;PWNED-RELEASE0.0.0\"",
     ] {
         assert!(logged.contains(inert), "{inert} not logged:\n{logged}");
     }
