@@ -12,7 +12,6 @@
 mod support;
 
 use climon2_link::{Advertisement, Session};
-use climon2_test_term::Terminal;
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -20,100 +19,13 @@ use nix::{
 use serde_json::Value;
 use std::{fs, thread, time::Duration};
 use support::{
-    Package, TIMEOUT, kill_session,
-    pair::{RelayHome, headless, links, links_file, pair_piped},
+    Package, kill_session,
+    pair::{RelayHome, headless, hub_monitor, leave, lists, pair, pair_piped, rename},
     stand_in::StandInRelay,
 };
 
-const ROWS: u16 = 30;
-const COLS: u16 = 120;
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
 /// The headless session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
-
-/// Pairs `hub` with `relay`, as `c2 monitor pair` does.
-fn pair(hub: &Package, relay: &mut RelayHome) {
-    let pin = relay.mint();
-    let output = pair_piped(hub, &relay.listen().to_string(), &format!("{pin}\n"), &[]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-}
-
-/// Renames the relays `hub` remembers, in the order they were paired: the
-/// name a hub monitor's user chose for each.
-fn rename(hub: &Package, names: &[&str]) {
-    let mut file = links_file(hub, "relays.json").unwrap();
-    let relays = file["relays"].as_array_mut().unwrap();
-    assert_eq!(relays.len(), names.len());
-    for (relay, name) in relays.iter_mut().zip(names) {
-        relay["name"] = Value::from(*name);
-    }
-    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
-}
-
-/// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, with its selector open.
-fn hub_monitor(hub: &Package) -> Terminal {
-    let home = hub.isolation.climon2_home();
-    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
-    let config = r#"{"monitor": {"show_key_hints": false}}"#;
-    fs::write(home.join("config.jsonc"), config).unwrap();
-    let mut command = hub.command("c2");
-    command.arg("monitor");
-    let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
-    terminal.send("\x1ds").unwrap();
-    terminal.wait_for_text("╟", TIMEOUT).unwrap();
-    terminal
-}
-
-/// The selector's rows on `screen`: what lies between the side borders of
-/// each line below its separator.
-fn rows(screen: &str) -> Vec<String> {
-    let below = screen
-        .lines()
-        .skip_while(|line| !line.contains('╟'))
-        .skip(1);
-    let inside = |line: &str| {
-        let (start, end) = (line.find('║')?, line.rfind('║')?);
-        Some(line[start + '║'.len_utf8()..end].trim_end().to_owned())
-    };
-    below
-        .take_while(|line| !line.contains('╚'))
-        .filter_map(inside)
-        .filter(|row| !row.is_empty())
-        .collect()
-}
-
-/// Waits until the selector lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
-    let matches = |row: &str, texts: &[&str]| {
-        let mut rest = row;
-        texts.iter().all(|text| match rest.find(text) {
-            Some(at) => {
-                rest = &rest[at + text.len()..];
-                true
-            }
-            None => false,
-        })
-    };
-    let listed = |screen: &str| {
-        let rows = rows(screen);
-        rows.len() == wanted.len()
-            && wanted
-                .iter()
-                .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
-    };
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
-    }
-}
-
-/// Leaves the hub monitor with prefix+x.
-fn leave(mut terminal: Terminal) {
-    terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
-}
 
 /// ADV-01, ADV-03 and SEL-01 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in

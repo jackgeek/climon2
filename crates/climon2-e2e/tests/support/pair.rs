@@ -19,6 +19,100 @@ use std::{
 
 const ROWS: u16 = 12;
 const COLS: u16 = 100;
+/// A hub monitor's terminal.
+pub const HUB_ROWS: u16 = 30;
+pub const HUB_COLS: u16 = 120;
+/// The preference file a release writes once Don't show again is checked.
+const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+
+/// Pairs `hub` with `relay`, as `c2 monitor pair` does.
+pub fn pair(hub: &Package, relay: &mut RelayHome) {
+    let pin = relay.mint();
+    let output = pair_piped(hub, &relay.listen().to_string(), &format!("{pin}\n"), &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// Renames the relays `hub` remembers, in the order they were paired: the
+/// name a hub monitor's user chose for each.
+pub fn rename(hub: &Package, names: &[&str]) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    let relays = file["relays"].as_array_mut().unwrap();
+    assert_eq!(relays.len(), names.len());
+    for (relay, name) in relays.iter_mut().zip(names) {
+        relay["name"] = Value::from(*name);
+    }
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
+/// The packaged hub monitor in a terminal of its own, without its key
+/// introduction or key hints, with its selector open.
+pub fn hub_monitor(hub: &Package) -> Terminal {
+    hub_monitor_with(hub, serde_json::json!({}))
+}
+
+/// [`hub_monitor`] with the `monitor` section `monitor` adds.
+pub fn hub_monitor_with(hub: &Package, mut monitor: Value) -> Terminal {
+    let home = hub.isolation.climon2_home();
+    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
+    monitor["show_key_hints"] = Value::from(false);
+    let config = serde_json::json!({ "monitor": monitor });
+    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    let mut command = hub.command("c2");
+    command.arg("monitor");
+    let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    terminal.send("\x1ds").unwrap();
+    terminal.wait_for_text("╟", TIMEOUT).unwrap();
+    terminal
+}
+
+/// The selector's rows on `screen`: what lies between the side borders of
+/// each line below its separator.
+pub fn rows(screen: &str) -> Vec<String> {
+    let below = screen
+        .lines()
+        .skip_while(|line| !line.contains('╟'))
+        .skip(1);
+    let inside = |line: &str| {
+        let (start, end) = (line.find('║')?, line.rfind('║')?);
+        Some(line[start + '║'.len_utf8()..end].trim_end().to_owned())
+    };
+    below
+        .take_while(|line| !line.contains('╚'))
+        .filter_map(inside)
+        .filter(|row| !row.is_empty())
+        .collect()
+}
+
+/// Waits until the selector lists exactly one row with each of `wanted`'s
+/// texts, each row's texts in order, and no other row.
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+    let matches = |row: &str, texts: &[&str]| {
+        let mut rest = row;
+        texts.iter().all(|text| match rest.find(text) {
+            Some(at) => {
+                rest = &rest[at + text.len()..];
+                true
+            }
+            None => false,
+        })
+    };
+    let listed = |screen: &str| {
+        let rows = rows(screen);
+        rows.len() == wanted.len()
+            && wanted
+                .iter()
+                .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
+    };
+    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
+    }
+}
+
+/// Leaves the hub monitor with prefix+x.
+pub fn leave(mut terminal: Terminal) {
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+}
 
 /// A relay running in a terminal of its own, in a home of its own that has
 /// one live session.
@@ -42,8 +136,17 @@ impl RelayHome {
         Self::started(&["exec", "c2", "relay", "--listen", "127.0.0.1:0"])
     }
 
+    /// As [`RelayHome::start`], in an installation of its own, which the
+    /// test may break without disturbing any other.
+    pub fn start_private() -> Self {
+        Self::started_in(Package::private(), &["relay", "--listen", "127.0.0.1:0"])
+    }
+
     fn started(args: &[&str]) -> Self {
-        let package = Package::new();
+        Self::started_in(Package::new(), args)
+    }
+
+    fn started_in(package: Package, args: &[&str]) -> Self {
         let session = headless_session(&package);
         let mut relay = package.command("c2");
         relay.args(args);
