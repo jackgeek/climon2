@@ -1,6 +1,7 @@
 //! The relay on macOS and Linux: its start, its screen and how it stops.
 use crate::{
     Error,
+    current::Current,
     desk::Desk,
     host::{Ending, Event, Host},
     keys::{self, Key},
@@ -64,6 +65,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
     let mut relay = Relay {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
+        current: serving.links.current().clone(),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -74,6 +76,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
 struct Relay {
     address: SocketAddr,
     desk: Desk,
+    current: Current,
 }
 
 impl Relay {
@@ -81,6 +84,7 @@ impl Relay {
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
+            link: self.current.shown(),
         }
     }
 }
@@ -152,15 +156,24 @@ mod tests {
         Relay {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
+            current: Current::default(),
         }
     }
 
     #[test]
-    fn the_view_shows_the_address_and_the_invitation() {
+    fn the_view_shows_the_address_the_invitation_and_the_link() {
         let relay = relay();
         let view = relay.view();
         assert_eq!(view.address, relay.address);
         assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.link, crate::current::Shown::Nothing);
+        let _seat = relay
+            .current
+            .linked(climon2_link::PublicKey::from_bytes([1; 32]), "laptop");
+        assert_eq!(
+            relay.view().link,
+            crate::current::Shown::Linked("laptop".into())
+        );
     }
 
     #[test]
