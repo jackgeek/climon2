@@ -94,7 +94,8 @@ struct Stream {
     client: Option<Local<Event>>,
     /// Events drained and not yet sent for want of credit.
     pending: VecDeque<Event>,
-    /// Since when the next of them has waited for credit.
+    /// Since when they have waited for credit: since then the client has
+    /// not been drained, so its own delivery stall deadline runs from then.
     starved: Option<Instant>,
     /// Why the stream ends, once something other than the client ended
     /// it: Close stream or a stream violation. Its unsent events are
@@ -500,8 +501,9 @@ impl Stream {
     /// covers each; one longer than the hub monitor accepts is dropped.
     /// A stream ended for another reason than its client drops them all.
     /// The first event the link will not take for want of credit marks,
-    /// at `now`, since when the stream has waited; any event taken ends
-    /// the wait.
+    /// at `now`, since when the stream has waited; the wait ends only once
+    /// every event drained has gone, as the client is drained again only
+    /// then.
     fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
         if self.reason.is_some() {
             self.pending.clear();
@@ -516,10 +518,10 @@ impl Stream {
                 self.starved.get_or_insert(now);
                 return sent;
             };
-            self.starved = None;
             sent |= taken;
             self.pending.pop_front();
         }
+        self.starved = None;
         sent
     }
 
@@ -1362,11 +1364,13 @@ pub(crate) mod tests {
         fake.calls().iter().any(|call| call == "shutdown")
     }
 
-    /// LIM-05 (L4, LM11): a busy stream left with no credit for three
-    /// quarters of `deadlines.delivery_stall_ms` is left deliberately, its
-    /// client shut down, and ends as fallen behind with its run report;
-    /// not a moment before. Credit that arrives in time times it afresh,
-    /// and another stream carries on throughout.
+    /// LIM-05 (L4, LM11): a busy stream whose drained events have waited
+    /// for credit for three quarters of `deadlines.delivery_stall_ms`, so
+    /// that its client has not been drained for that long, is left
+    /// deliberately, its client shut down, and ends as fallen behind with
+    /// its run report; not a moment before. Credit that lets every event
+    /// go times it afresh, credit for only some of them does not, and
+    /// another stream carries on throughout.
     #[test]
     fn lim_05_a_stream_without_credit_for_most_of_the_stall_deadline_is_left() {
         const EVENT: usize = 1 + 8 + 16 + 4 + 3;
@@ -1384,20 +1388,26 @@ pub(crate) mod tests {
         let at = |millis| start + Duration::from_millis(millis);
         streams.serve(&mut link, start);
         assert_eq!(link.on(1), [shown(b"one")]);
-        streams.serve(&mut link, at(2999));
+        streams.serve(&mut link, at(2000));
         assert!(!shut_down(busy), "left early");
+        *link.credit.get_mut(&1).unwrap() += 2 * EVENT;
+        streams.serve(&mut link, at(2000));
+        assert_eq!(link.on(1), [shown(b"two"), shown(b"six")]);
+        busy.deliver(vec![display(b"ten"), display(b"won")]);
+        streams.serve(&mut link, at(2001));
+        assert_eq!(link.on(1), [], "the credit is spent");
+        streams.serve(&mut link, at(5000));
+        assert!(!shut_down(busy), "the wait began again once all had gone");
         *link.credit.get_mut(&1).unwrap() += EVENT;
-        streams.serve(&mut link, at(2999));
-        assert_eq!(link.on(1), [shown(b"two")]);
-        streams.serve(&mut link, at(5998));
-        assert!(!shut_down(busy), "credit timed it afresh");
+        streams.serve(&mut link, at(5000));
+        assert_eq!(link.on(1), [shown(b"ten")]);
 
         the_fake(0x32).deliver(vec![display(b"other")]);
-        streams.serve(&mut link, at(5998));
+        streams.serve(&mut link, at(5000));
         assert_eq!(link.on(2), [shown(b"other")]);
-        streams.serve(&mut link, at(5999));
-        assert!(shut_down(busy));
-        served_at(&mut streams, &mut link, at(5999), |_, link| has(link, 1));
+        streams.serve(&mut link, at(5001));
+        assert!(shut_down(busy), "one event out ends no wait");
+        served_at(&mut streams, &mut link, at(5001), |_, link| has(link, 1));
         assert_eq!(link.on(1), [stopped(EndReason::FellBehind)]);
         assert!(!shut_down(the_fake(0x32)), "the other stream carries on");
         streams.close();
