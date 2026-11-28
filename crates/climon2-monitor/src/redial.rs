@@ -44,7 +44,8 @@ const fn ending(pace: Pace, why: &'static str) -> Ending {
 /// A dial that reached nothing, or an established link that ended with no
 /// Close.
 pub(crate) const LOST: Ending = ending(Pace::Backoff, "link lost");
-const INCOMPATIBLE: Ending = ending(Pace::Slow, "incompatible");
+/// The relay shares no link revision with this monitor (#508).
+pub(crate) const INCOMPATIBLE: Ending = ending(Pace::Slow, "incompatible");
 
 /// How the relay's Close goes on.
 const RELAY_CLOSES: [(RelayClose, Ending); 9] = [
@@ -285,5 +286,26 @@ mod tests {
 
     fn ending_of(pace: Pace, why: &'static str) -> Ending {
         Ending { pace, why }
+    }
+
+    /// REV-02 and K8 (#508): a relay that shares no link revision with
+    /// this monitor is redialled every 60 seconds, varied either way by
+    /// `retry.jitter_percent`, however short the ordinary redial and
+    /// however often it refuses.
+    #[test]
+    fn rev_02_an_incompatible_relay_is_redialled_every_60_seconds() {
+        let theirs = Revisions::new(&[2, 3]).unwrap();
+        let ending = ended(&Opening::Incompatible { theirs }, &Link::Pending);
+        assert_eq!(ending, INCOMPATIBLE);
+        let quick = Backoff {
+            initial_ms: 200,
+            cap_ms: 30_000,
+            jitter_percent: 20,
+        };
+        let mut redial = Redial::new(quick);
+        for (random, seconds) in [(0, 48), (12_000, 60), (24_000, 72), (12_000, 60)] {
+            let wait = redial.after(ending, Duration::ZERO, random);
+            assert_eq!(wait, Some(seconds * SECOND), "random {random}");
+        }
     }
 }
