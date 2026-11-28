@@ -102,6 +102,12 @@ later tickets.
   and waits at most `deadlines.leave_ms` for it, so no session ends because
   a link ended; its connection's thread waits until every stream's client
   is cleaned up and joined.
+- **Whether a session has a controller** (#505). Each discovery pass keeps,
+  for every advertised session, whether its daemon's hello reply says it
+  has a controller; one that states no session state counts as
+  controlled. A stream's Stream opened carries what the latest pass found
+  when the stream was opened, so a hub monitor takes control back after a
+  reconnect only of a session nobody controls.
 - **Stop.** `s` stops it with status 0, SIGTERM with 143, and a closing
   terminal (SIGHUP, or its input closing) with 129. Each stop restores the
   terminal and names no log. The listener and the lock go with the process.
