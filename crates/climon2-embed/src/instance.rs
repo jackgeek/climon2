@@ -148,6 +148,69 @@ pub struct Terminal {
     pub detached: bool,
     /// Every connection the instance owned is closed.
     pub closed: bool,
+    /// The connection generation it ended in.
+    pub generation: u64,
+    /// Its final error as the library gave it: absent is origin 0 with
+    /// both texts empty.
+    pub error: Error,
+}
+
+/// A library error, copied: where it came from, its code and its message.
+/// A relay passes it on as it came (#503).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Error {
+    pub origin: u32,
+    pub code: String,
+    pub message: String,
+}
+
+impl Error {
+    /// `error`, copied before any other call.
+    fn of(error: &native::Error) -> Self {
+        // SAFETY (both): counted library bytes valid until the next call.
+        let (code, message) = unsafe { (text(error.code), text(error.message)) };
+        Self {
+            origin: error.origin,
+            code,
+            message,
+        }
+    }
+}
+
+/// A call the library refused: its result code and its error.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refused {
+    pub code: u32,
+    pub error: Error,
+}
+
+/// Whether an instance's workers were cleaned up, from its run's result
+/// and report (#118): a relay passes the report's word on (#503).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cleanup {
+    Complete,
+    Incomplete,
+    Unknown,
+}
+
+impl Cleanup {
+    /// Anything but complete cleanup is unconfirmed.
+    pub fn result(self) -> Result<(), String> {
+        match self {
+            Self::Complete => Ok(()),
+            Self::Incomplete => Err("worker cleanup incomplete".to_owned()),
+            Self::Unknown => Err("worker cleanup unknown".to_owned()),
+        }
+    }
+
+    /// The run report's `workers_cleanup` code for it.
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Complete => native::CLEANUP_COMPLETE,
+            Self::Incomplete => native::CLEANUP_INCOMPLETE,
+            Self::Unknown => native::CLEANUP_UNKNOWN,
+        }
+    }
 }
 
 impl<E> Instance for Local<E> {
@@ -219,6 +282,26 @@ impl<E> Instance for Local<E> {
 }
 
 impl<E> Local<E> {
+    /// Submits `request` as it stands, under whatever generation it names:
+    /// a relay passes on what its hub monitor asked (#503). The library's
+    /// refusal comes back with its result code.
+    ///
+    /// # Safety
+    /// Every buffer and token `request` points at is readable for the
+    /// call, which copies them.
+    pub unsafe fn submit_native(&self, request: &native::Request) -> Result<(), Refused> {
+        // SAFETY: a live communication handle and a request whose buffers
+        // outlive the call, as the caller promises.
+        let call = unsafe { (self.functions.submit)(self.communication, request) };
+        if call.code == native::SUCCESS {
+            return Ok(());
+        }
+        Err(Refused {
+            code: call.code,
+            error: Error::of(&call.error),
+        })
+    }
+
     fn delivery(&self, id: &SessionId, drained: &Drained) -> Vec<E> {
         // SAFETY: a delivery's records live until its release.
         let records = unsafe { slice(drained.records, drained.count) };
@@ -337,6 +420,8 @@ fn evidence(terminal: &native::Terminal) -> Terminal {
         leave: Leave::of(terminal.leave),
         detached: terminal.attachment_detached != 0,
         closed: terminal.connection_closed != 0,
+        generation: terminal.generation,
+        error: Error::of(&terminal.error),
     }
 }
 
@@ -348,13 +433,12 @@ fn error(error: &native::Error) -> String {
 }
 
 /// What run's report says of its workers: cleaned up after a successful
-/// run, or as the report says after a failed one (#118). Anything but
-/// complete cleanup is unconfirmed.
-pub(crate) fn workers(ran: &Result<(), String>, report: &native::RunReport) -> Result<(), String> {
+/// run, or as the report says after a failed one (#118).
+pub(crate) fn workers(ran: &Result<(), String>, report: &native::RunReport) -> Cleanup {
     match (ran, report.workers_cleanup) {
-        (Ok(()), _) | (Err(_), native::CLEANUP_COMPLETE) => Ok(()),
-        (Err(_), native::CLEANUP_INCOMPLETE) => Err("worker cleanup incomplete".to_owned()),
-        (Err(_), _) => Err("worker cleanup unknown".to_owned()),
+        (Ok(()), _) | (Err(_), native::CLEANUP_COMPLETE) => Cleanup::Complete,
+        (Err(_), native::CLEANUP_INCOMPLETE) => Cleanup::Incomplete,
+        (Err(_), _) => Cleanup::Unknown,
     }
 }
 
@@ -534,6 +618,11 @@ mod tests {
                 message: bytes(b"no answer"),
             },
         };
+        let error = Error {
+            origin: native::ORIGIN_DAEMON,
+            code: "timeout".into(),
+            message: "no answer".into(),
+        };
         let stopped = terminal(native::CLIENT_STOPPED, native::LEAVE_CONFIRMED, 1, 1);
         assert_eq!(
             evidence(&stopped),
@@ -542,6 +631,8 @@ mod tests {
                 leave: Leave::Confirmed,
                 detached: true,
                 closed: true,
+                generation: 1,
+                error: error.clone(),
             }
         );
         let failed = terminal(native::CLIENT_FAILED, native::LEAVE_INDETERMINATE, 0, 0);
@@ -552,6 +643,8 @@ mod tests {
                 leave: Leave::Indeterminate,
                 detached: false,
                 closed: false,
+                generation: 1,
+                error,
             }
         );
     }
@@ -568,23 +661,31 @@ mod tests {
         };
         let failed = Err("internal_error: run failed".to_owned());
         let cases = [
-            (Ok(()), 0, Ok(())),
-            (failed.clone(), native::CLEANUP_COMPLETE, Ok(())),
-            (
-                failed.clone(),
-                native::CLEANUP_INCOMPLETE,
-                Err("worker cleanup incomplete"),
-            ),
-            (
-                failed.clone(),
-                native::CLEANUP_UNKNOWN,
-                Err("worker cleanup unknown"),
-            ),
-            (failed, 0, Err("worker cleanup unknown")),
+            (Ok(()), 0, Cleanup::Complete),
+            (failed.clone(), native::CLEANUP_COMPLETE, Cleanup::Complete),
+            (failed.clone(), native::CLEANUP_INCOMPLETE, Cleanup::Incomplete),
+            (failed.clone(), native::CLEANUP_UNKNOWN, Cleanup::Unknown),
+            (failed, 0, Cleanup::Unknown),
         ];
         for (ran, code, expected) in cases {
-            let expected = expected.map_err(str::to_owned);
             assert_eq!(workers(&ran, &report(code)), expected, "{code}");
+        }
+        let results = [
+            (Cleanup::Complete, Ok(()), native::CLEANUP_COMPLETE),
+            (
+                Cleanup::Incomplete,
+                Err("worker cleanup incomplete"),
+                native::CLEANUP_INCOMPLETE,
+            ),
+            (
+                Cleanup::Unknown,
+                Err("worker cleanup unknown"),
+                native::CLEANUP_UNKNOWN,
+            ),
+        ];
+        for (cleanup, result, code) in results {
+            assert_eq!(cleanup.result(), result.map_err(str::to_owned));
+            assert_eq!(cleanup.code(), code);
         }
     }
 
