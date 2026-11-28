@@ -83,6 +83,16 @@ pub enum Retry {
 }
 
 impl Retry {
+    /// The terminal evidence's retry code for this class: what a relay
+    /// passes on (#503).
+    pub fn code(self) -> u32 {
+        match self {
+            Self::None => native::RETRY_NONE,
+            Self::Passive => native::RETRY_PASSIVE,
+            Self::Permanent => native::RETRY_PERMANENT,
+        }
+    }
+
     /// The terminal evidence's retry class; anything but passive or
     /// permanent retries nothing.
     fn of(evidence: u32) -> Self {
@@ -135,6 +145,18 @@ impl Leave {
         ];
         let known = CODES.into_iter().find(|(known, _)| *known == code);
         known.map_or(Self::Indeterminate, |(_, leave)| leave)
+    }
+
+    /// The native Leave code that means this: what a relay passes on
+    /// (#503).
+    pub fn code(self) -> u32 {
+        match self {
+            Self::NotRequired => native::LEAVE_NOT_REQUIRED,
+            Self::Confirmed => native::LEAVE_CONFIRMED,
+            Self::Rejected => native::LEAVE_REJECTED,
+            Self::Failed => native::LEAVE_FAILED,
+            Self::Indeterminate => native::LEAVE_INDETERMINATE,
+        }
     }
 }
 
@@ -663,7 +685,11 @@ mod tests {
         let cases = [
             (Ok(()), 0, Cleanup::Complete),
             (failed.clone(), native::CLEANUP_COMPLETE, Cleanup::Complete),
-            (failed.clone(), native::CLEANUP_INCOMPLETE, Cleanup::Incomplete),
+            (
+                failed.clone(),
+                native::CLEANUP_INCOMPLETE,
+                Cleanup::Incomplete,
+            ),
             (failed.clone(), native::CLEANUP_UNKNOWN, Cleanup::Unknown),
             (failed, 0, Cleanup::Unknown),
         ];
@@ -739,6 +765,9 @@ mod tests {
         for (retry, expected) in evidence {
             assert_eq!(Retry::of(retry), expected);
         }
+        for (code, retry) in evidence.into_iter().take(3) {
+            assert_eq!(retry.code(), code);
+        }
     }
 
     /// Native contract (pure supplement): each terminal evidence Leave code
@@ -756,6 +785,9 @@ mod tests {
         ];
         for (code, leave) in codes {
             assert_eq!(Leave::of(code), leave, "{code}");
+        }
+        for (code, leave) in codes.into_iter().take(5) {
+            assert_eq!(leave.code(), code, "{leave:?}");
         }
     }
 

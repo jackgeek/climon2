@@ -26,9 +26,13 @@ mod native;
 #[path = "windows.rs"]
 mod native;
 #[cfg(unix)]
+mod records;
+#[cfg(unix)]
 mod screen;
 #[cfg(unix)]
 mod start;
+#[cfg(unix)]
+mod streams;
 
 /// A one-line diagnostic that the thin main prints, after the terminal is
 /// restored, with its exit status.

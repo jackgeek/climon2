@@ -33,7 +33,9 @@ pub(crate) enum Found {
 pub(crate) struct Advertiser {
     /// The session the relay runs in, never advertised.
     own: Option<SessionId>,
-    advertised: BTreeMap<SessionId, Session>,
+    /// Each session as it was last advertised, with the metadata it was
+    /// found with: what a session stream for it starts from (#503).
+    advertised: BTreeMap<SessionId, (Session, SessionMetadata)>,
     /// The sessions the pass under way has listed so far.
     listed: BTreeSet<SessionId>,
     complete: bool,
@@ -70,13 +72,19 @@ impl Advertiser {
     fn live(&mut self, metadata: &SessionMetadata) -> Option<Advertisement> {
         let id = &metadata.session_id;
         let session = session(metadata);
-        let held = self.advertised.get(id);
+        let held = self.advertised.get(id).map(|(held, _)| held);
         let room = held.is_some() || self.advertised.len() < SESSIONS_MOST;
         let fresh = held != Some(&session) && room && self.own.as_ref() != Some(id);
         fresh.then(|| {
-            self.advertised.insert(id.clone(), session.clone());
+            let advertised = (session.clone(), metadata.clone());
+            self.advertised.insert(id.clone(), advertised);
             Advertisement::Session(session)
         })
+    }
+
+    /// The metadata of the advertised session `id`, if it is advertised.
+    pub(crate) fn metadata(&self, id: &SessionId) -> Option<&SessionMetadata> {
+        self.advertised.get(id).map(|(_, metadata)| metadata)
     }
 
     fn stale(&mut self, id: &SessionId) -> Option<Advertisement> {
@@ -208,6 +216,24 @@ pub(crate) mod tests {
             b"nvim"
         );
         assert_eq!(advertised(advertiser.found(live(2, "top"))).command, b"top");
+    }
+
+    /// STR-04 (#503): a session stream starts from the metadata of an
+    /// advertised session, its latest; a session never advertised, the
+    /// relay's own, one left unadvertised for want of room, and one
+    /// withdrawn have none.
+    #[test]
+    fn only_an_advertised_session_has_metadata_to_open() {
+        let mut advertiser = Advertiser::new(Some(id(9)));
+        assert_eq!(advertiser.metadata(&id(1)), None);
+        advertiser.found(live(1, "vim"));
+        advertiser.found(live(1, "nvim"));
+        let held = advertiser.metadata(&id(1)).unwrap();
+        assert_eq!(held, &metadata(1, "nvim"));
+        advertiser.found(live(9, "c2 relay"));
+        assert_eq!(advertiser.metadata(&id(9)), None);
+        advertiser.found(Found::Stale(id(1)));
+        assert_eq!(advertiser.metadata(&id(1)), None);
     }
 
     /// ADV-04: only proof of staleness withdraws a session, and only one
