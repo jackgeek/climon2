@@ -115,6 +115,10 @@ pub struct Relay {
     pub last_linked_at: Option<u64>,
     /// Whether the user disconnected it; it stays so across restarts.
     pub disconnected: bool,
+    /// Whether the relay answered "not paired": it forgot this hub monitor,
+    /// which shows it as `Pair again` and never dials it until a new
+    /// pairing replaces this record.
+    pub forgotten_by_relay: bool,
 }
 
 /// A record of one pairing, known by the other side's public key.
