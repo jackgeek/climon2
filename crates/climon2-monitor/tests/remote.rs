@@ -12,6 +12,10 @@ use climon2_monitor::{Action, Canvas, Choice, Event, LOCAL, Offer, SessionAt, Sy
 use common::*;
 use std::time::{Duration, Instant};
 
+/// A redial wait long enough that a dial made without waiting is told
+/// apart from one made after it.
+const SLOW_REDIAL: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
+
 /// ADV-05 and SEL-01 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
 /// machine, `local` or the relay's name. A remote row whose relay
@@ -213,4 +217,22 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     until_rows(&mut monitor, &["Unavailable|local|top"]);
     assert!(!relay.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
+}
+
+/// A link that ends is dialled again only once the redial wait,
+/// `monitor.limits.retry.initial_ms`, has passed.
+#[test]
+fn a_link_that_ended_is_dialled_again_after_the_redial_wait() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let mut monitor = started_with(&root, SLOW_REDIAL);
+    let ended = Instant::now();
+    served.drop_link();
+    assert!(relay.dialled_within(WAIT), "the relay is dialled again");
+    let waited = ended.elapsed();
+    assert!(waited >= Duration::from_secs(1), "dialled after {waited:?}");
+    monitor.shut_down();
 }

@@ -184,7 +184,7 @@ fn full() -> io::Error {
 
 /// A new static keypair, and its private key as the store keeps it.
 fn fresh_key() -> (StaticKey, PrivateKey) {
-    let mut private = [0; 32];
+    let mut private = <[u8; 32]>::default();
     System.fill(&mut private);
     (StaticKey::from_private(private), PrivateKey::new(private))
 }
