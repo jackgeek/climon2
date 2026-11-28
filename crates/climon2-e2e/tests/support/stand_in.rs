@@ -99,6 +99,23 @@ impl StandInRelay {
 
     /// [`StandInRelay::advertising`], stating `release` in each Hello.
     pub fn advertising_as(release: &str, advertised: Vec<Advertisement>) -> Self {
+        Self::serving_as(release, move || {
+            let mut unsaid = Some(advertised.clone());
+            Box::new(move |end: &mut RelayEnd| advertise(end, &mut unsaid))
+        })
+    }
+
+    /// An exact stand-in that pairs once, then serves link connections from
+    /// the hub monitor it paired with until it finishes, each with a script
+    /// of its own from `script`: between two steps of the link, the script
+    /// sees the relay's end and says what comes next. Each link stays up
+    /// until the hub monitor ends it.
+    pub fn serving(script: impl Fn() -> Script + Send + 'static) -> Self {
+        Self::serving_as("0.0.0-stand-in", script)
+    }
+
+    /// [`StandInRelay::serving`], stating `release` in each Hello.
+    fn serving_as(release: &str, script: impl Fn() -> Script + Send + 'static) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -114,7 +131,7 @@ impl StandInRelay {
             listener,
             invitations,
             identity: identity.clone(),
-            advertised,
+            script: Box::new(script),
             release: release.to_owned(),
             started,
             finishing: Arc::clone(&finishing),
@@ -168,12 +185,15 @@ impl StandInRelay {
     }
 }
 
-/// What an advertising stand-in serves.
+/// What a serving stand-in does between two steps of one link.
+pub type Script = Box<dyn FnMut(&mut RelayEnd) -> Next>;
+
+/// What a serving stand-in serves.
 struct Advertiser {
     listener: TcpListener,
     invitations: Invitations,
     identity: StaticKey,
-    advertised: Vec<Advertisement>,
+    script: Box<dyn Fn() -> Script + Send>,
     release: String,
     started: Instant,
     finishing: Arc<AtomicBool>,
@@ -209,12 +229,12 @@ impl Advertiser {
                 stream,
                 started: self.started,
             };
-            let mut unsaid = Some(self.advertised.clone());
+            let mut script = (self.script)();
             // A link up when the stand-in starts refusing is dropped; a
             // connection it refuses runs until the opening closes it.
             let between = |end: &mut RelayEnd| {
                 let dropped = !refusing && self.refusing.load(Ordering::Relaxed);
-                Ok([advertise(end, &mut unsaid), Next::Stop][usize::from(dropped)])
+                Ok([script(end), Next::Stop][usize::from(dropped)])
             };
             drive(&mut link, &mut wire, randomness, between).unwrap();
             if refusing {

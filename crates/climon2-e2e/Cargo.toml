@@ -10,6 +10,8 @@ workspace = true
 
 [dev-dependencies]
 climon2-core = { path = "../climon2-core" }
+# Only for monitor Open's families, which the content capture asks for (#518).
+climon2-embed = { path = "../climon2-embed" }
 climon2-fixtures = { path = "../climon2-fixtures" }
 climon2-install = { path = "../climon2-install" }
 # Only for the link peer stand-in, which speaks the link's bytes (#501).

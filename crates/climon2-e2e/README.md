@@ -180,6 +180,26 @@ both at the same time. Releases ship no private dependencies, so
 release-relative private-dependency resolution (LIB-01) is not exercised.
 The Fault case returns early in archive mode.
 
+## Content fixtures
+
+`examples/capture_content` is the capture command for the monitor link's
+[content fixtures](../../GLOSSARY.md#testing) (#518). After `cargo build
+--workspace`, `cargo run -p climon2-e2e --example capture_content` records,
+for each script this operating system has no file for, a real session (the
+generic terminal fixture, whose `print-hex` action writes bytes that are not
+UTF-8, or the TUI fixture) behind a packaged relay, driven by a link peer
+stand-in hub monitor that sends what a packaged hub monitor of 120 by 30
+cells sends. It writes `crates/climon2-link/tests/content/<platform>/` and
+never rewrites a file. It is an example, not a test, so no test run records
+anything.
+
+`tests/content.rs` replays every recording to a packaged hub monitor through
+a link peer stand-in relay (`tests/support/replay.rs`) and checks its
+terminal against expectations written by hand from each script. The
+stand-in answers each request the recording holds next with what followed it
+in the recording, under the hub monitor's own request ID, and any other
+request with the plain answer of its kind.
+
 ## Session continuity scenarios
 
 Detach and reattach, takeover and hand-back, the placeholder, kill, listing

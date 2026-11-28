@@ -12,6 +12,9 @@ pub mod pair;
 pub mod passive;
 #[allow(dead_code)]
 pub mod proxy;
+/// Only the content fixtures' hub-side replay uses it (#518).
+#[allow(dead_code)]
+pub mod replay;
 #[allow(dead_code)]
 pub mod stand_in;
 /// Only the status, viewing and acknowledgement suites use it (#95).
