@@ -97,6 +97,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) introduction: &'a KeyIntroduction,
     pub(crate) rows: &'a [View],
     pub(crate) selector: &'a Selector,
+    /// A hub monitor's status strip for the selector's highlight (#511).
+    pub(crate) strip: Option<String>,
     /// The open Delete confirmation, over the selector (#117).
     pub(crate) asking: Option<crate::delete::Asking<'a>>,
     /// Why the latest discovery pass was incomplete, if it was.
@@ -337,7 +339,10 @@ impl Screen {
                 None
             }
         };
-        let search = scene.selector.render(scene.rows, self.menu(), &mut buffer);
+        let strip = scene.strip.as_deref();
+        let search = scene
+            .selector
+            .render(scene.rows, strip, self.menu(), &mut buffer);
         if let Some(asking) = &scene.asking {
             asking.render(below, &mut buffer);
         }
@@ -1274,6 +1279,7 @@ mod tests {
             introduction: &key_introduction,
             rows: &[],
             selector: &list,
+            strip: None,
             asking: None,
             incomplete: None,
             progress: None,
