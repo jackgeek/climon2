@@ -181,7 +181,7 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
 }
 
 /// STR-02 and ADV-04 through the library: when the link drops, the stream
-/// ends with it and the row is Disconnected; once the relay links again
+/// ends with it and the row says `Link lost` (#511); once the relay links again
 /// and advertises the session afresh, a new stream, again stream 1 of the
 /// new connection, opens in the next generation.
 #[test]
@@ -197,10 +197,7 @@ fn str_02_a_dropped_link_ends_its_streams_and_a_new_link_opens_new_ones() {
     until(&mut monitor, running);
     served.drop_link();
     until(&mut monitor, |monitor| {
-        monitor
-            .rows()
-            .iter()
-            .any(|row| row.status == "Disconnected")
+        monitor.rows().iter().any(|row| row.status == "Link lost")
     });
     let again = relay.serve(own);
     again.say(session(1, "vim"));
@@ -318,8 +315,8 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
 }
 
 /// LOSS-05 through the library (L8): when the link drops while the
-/// monitor shows a remote session it controls, the row becomes
-/// Disconnected and keeps its history read-only under the overlay of a
+/// monitor shows a remote session it controls, the row says `Link lost`
+/// (#511) and keeps its history read-only under the overlay of a
 /// retry while the relay is redialled. Input typed and a Delete's Kill
 /// sent as it drops are never replayed: the new stream of the next link
 /// hears neither.
@@ -345,7 +342,7 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
         shown.is_some_and(|session| {
             matches!(
                 session.canvas,
-                Canvas::Retained(_, Some(Recovery::Retrying(why))) if why == "link lost"
+                Canvas::Retained(_, Some(Recovery::Retrying(why))) if why == "buildbox: link lost"
             )
         })
     });
