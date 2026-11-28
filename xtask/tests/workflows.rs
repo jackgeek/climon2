@@ -701,10 +701,11 @@ fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
 }
 
 /// #544 (owner decision, 2026-11-28): a manual run on a Stack W ticket branch
-/// runs the Windows gate strictly after the Linux gate has finished, never at
+/// runs the Windows gate only after the Linux gate has passed, never at
 /// once, when the scope script says so (xtask/tests/quality_scope.rs). The
 /// Windows job then stands aside for one that needs the Linux job and starts
-/// whatever its result, on the same machine with the same settings and steps.
+/// only when it passed (owner decision on #554, 2026-11-28), on the same
+/// machine with the same settings and steps.
 #[test]
 fn stack_w_runs_the_windows_gate_after_the_linux_gate() {
     let quality = workflow("quality.yml");
@@ -736,7 +737,8 @@ fn stack_w_runs_the_windows_gate_after_the_linux_gate() {
          && contains(needs.base.outputs.gates, 'windows') \
          && contains(vars.CLIMON2_OWN_RUNNERS, 'windows') \
          && needs.prior.outputs.run == '' \
-         && needs.base.outputs.windows_after_linux == 'true'"
+         && needs.base.outputs.windows_after_linux == 'true' \
+         && needs.linux.result == 'success'"
     );
 }
 

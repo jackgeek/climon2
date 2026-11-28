@@ -128,8 +128,9 @@ branch of Stack W, the feature's Windows work, whose branches are named
 [The switch](#the-switch)). Then Test and Archive run whatever the switch
 says. Otherwise it runs Linux only. Quality never runs on such a pull request.
 Instead a manual run of `quality.yml` on the top of a stack of Stack W
-branches runs the Linux gate and then the native-only gate on the owner's
-Windows machine, never both at once, each against `origin/feature/monitor-links`.
+branches runs the Linux gate and then, if it passed, the native-only gate on
+the owner's Windows machine, never both at once, each against
+`origin/feature/monitor-links`.
 Every Windows job runs on the pull request that merges the feature branch into
 `main` (see
 [Quality runners](../quality-runners.md#the-monitor-links-features-branches)).

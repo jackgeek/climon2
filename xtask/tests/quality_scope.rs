@@ -5,8 +5,8 @@
 //! runs the Linux gate alone against the feature branch; a manual run on the
 //! feature branch runs every gate against main (owner decisions, 2026-11-27).
 //! A manual run on a Stack W ticket branch (`monitor-links/win-*`) runs the
-//! Linux gate and then, once it has finished, the Windows gate, both against
-//! the feature branch (owner decision, 2026-11-28).
+//! Linux gate and then, once it has passed, the Windows gate, both against
+//! the feature branch (owner decisions, 2026-11-28).
 #![cfg(unix)]
 
 use std::{fs, path::Path, process::Command};
