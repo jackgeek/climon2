@@ -325,7 +325,7 @@ mod hold {
                 .expect("this release's Hello is valid");
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
             let mut linked = None;
-            let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked));
+            let between = |end: &mut HubEnd| Ok(self.between(end, &relay.name, &mut linked));
             let driven = drive(&mut end, &mut Wire(stream), &mut System, between);
             if let Some(connection) = linked {
                 self.relayed.lost(connection);
@@ -339,8 +339,8 @@ mod hold {
         /// Between two steps of the link: its establishment and what the
         /// relay advertised go to the monitor, the session streams' records
         /// both ways, and a stopping monitor closes it.
-        fn between(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> Next {
-            let sent = self.heard(end, linked);
+        fn between(&self, end: &mut HubEnd, name: &str, linked: &mut Option<u64>) -> Next {
+            let sent = self.heard(end, name, linked);
             if !self.stopping() {
                 return [Next::Wait, Next::Step][usize::from(sent)];
             }
@@ -354,11 +354,8 @@ mod hold {
         /// since the last step go to the monitor; what the relay sent on
         /// session streams goes to them, and what they have to send goes
         /// out. Whether anything was given to send.
-        fn heard(&self, end: &mut HubEnd, linked: &mut Option<u64>) -> bool {
-            if linked.is_none() && matches!(end.link(), Link::Established(_)) {
-                *linked = Some(self.relayed.linked());
-                let _ = self.report.send(Heard::Linked(self.relay));
-            }
+        fn heard(&self, end: &mut HubEnd, name: &str, linked: &mut Option<u64>) -> bool {
+            self.established(end, name, linked);
             let Some(connection) = *linked else {
                 return false;
             };
@@ -370,6 +367,19 @@ mod hold {
             // refused, still ends it here.
             let _ = end.violations();
             self.send(end)
+        }
+
+        /// The link to the relay the user calls `name` is established,
+        /// once: the monitor hears of it, and the log records it with the
+        /// release the relay stated, as hostile text (V14, R16).
+        fn established(&self, end: &HubEnd, name: &str, linked: &mut Option<u64>) {
+            let (None, Link::Established(peer)) = (*linked, end.link()) else {
+                return;
+            };
+            *linked = Some(self.relayed.linked());
+            let release = display_name(peer.hello.release());
+            tracing::info!(relay = name, release, "relay linked");
+            let _ = self.report.send(Heard::Linked(self.relay));
         }
 
         /// What the relay sent goes to the monitor, or to its stream.
