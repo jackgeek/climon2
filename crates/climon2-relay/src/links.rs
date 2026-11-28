@@ -9,6 +9,9 @@
 //! connection's thread ends: each attempts a deliberate Leave, so no
 //! session ends because a link ended (#198). A new link from the hub
 //! monitor already linked supersedes its old one (#504, `current.rs`).
+//! When the relay restarts for an upgrade, every link closes as
+//! "restarting for an upgrade" and every connection's thread ends, its
+//! clients left, before the listener is handed back (#509).
 //!
 //! The remembered hub monitors have one writer at a time: [`Remembered`]
 //! holds them behind one lock, with the store they are written to.
@@ -206,6 +209,8 @@ struct Relay {
     sessions: Sessions,
     embedding: Embedding,
     current: Current,
+    /// Whether the relay is restarting for an upgrade.
+    restarting: Arc<AtomicBool>,
 }
 
 /// The sessions an established link is told of: discovery of the relay's
@@ -223,7 +228,9 @@ pub(crate) struct Links {
     current: Current,
     refused: Refused,
     stopping: Arc<AtomicBool>,
-    acceptor: Option<JoinHandle<()>>,
+    restarting: Arc<AtomicBool>,
+    /// Gives the listener back once it has stopped accepting.
+    acceptor: Option<JoinHandle<LinkListener>>,
 }
 
 impl Links {
@@ -244,6 +251,7 @@ impl Links {
         let invitations = Invitations::new(introduction);
         let current = Current::default();
         let refused = Refused::default();
+        let restarting = Arc::new(AtomicBool::new(false));
         let relay = Arc::new(Relay {
             identity,
             hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
@@ -254,17 +262,38 @@ impl Links {
             sessions,
             embedding,
             current: current.clone(),
+            restarting: Arc::clone(&restarting),
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let acceptor = thread::spawn(move || accept(&listener, &stop, &relay));
+        let acceptor = thread::spawn(move || {
+            accept(&listener, &stop, &relay);
+            listener
+        });
         Self {
             invitations,
             current,
             refused,
             stopping,
+            restarting,
             acceptor: Some(acceptor),
         }
+    }
+
+    /// The relay restarts for an upgrade (#509): every link closes as
+    /// "restarting for an upgrade", a connection with no link yet just
+    /// ends, and once every connection's thread has ended, each stream's
+    /// client left, the listener comes back, still bound. A dial made
+    /// meanwhile waits in its queue.
+    pub(crate) fn restart(mut self) -> io::Result<LinkListener> {
+        self.restarting.store(true, Ordering::Relaxed);
+        let acceptor = self
+            .acceptor
+            .take()
+            .expect("the acceptor runs until stopped");
+        acceptor
+            .join()
+            .map_err(|_| io::Error::other("the relay's acceptor failed"))
     }
 
     /// The latest hub monitor that could not link, for the status bar.
@@ -293,26 +322,36 @@ impl Drop for Links {
     }
 }
 
-/// Accepts until the relay stops, giving each connection a thread.
+/// Accepts until the relay stops or restarts, giving each connection a
+/// thread. A restart waits for every connection's thread to end.
 fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
-    while !stopping.load(Ordering::Relaxed) {
-        accepted(listener.accept(ACCEPT_TICK), relay);
+    let mut connections = Vec::new();
+    let restarting = || relay.restarting.load(Ordering::Relaxed);
+    while !stopping.load(Ordering::Relaxed) && !restarting() {
+        connections.extend(accepted(listener.accept(ACCEPT_TICK), relay));
+        connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
+    }
+    if restarting() {
+        connections.into_iter().for_each(|connection| {
+            let _ = connection.join();
+        });
     }
 }
 
 /// Gives an accepted connection its thread, and rests after the listener
 /// failed.
-fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) {
+fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     match accepted {
         Ok(stream) => {
             let relay = Arc::clone(relay);
-            thread::spawn(move || connection(stream, &relay));
+            Some(thread::spawn(move || connection(stream, &relay)))
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
                 tracing::warn!(%error, "relay cannot accept a connection");
                 thread::sleep(rest);
             }
+            None
         }
     }
 }
@@ -339,7 +378,8 @@ fn connection(stream: LinkStream, relay: &Relay) {
         seated(end, &relay.current, &mut seat);
         let next = advertise(end, &relay.sessions, &mut advertising);
         let sent = stream_sessions(end, &mut streams, advertising.as_ref());
-        Ok([next, Next::Step][usize::from(sent)])
+        let next = [next, Next::Step][usize::from(sent)];
+        Ok(restarting(end, &relay.restarting).unwrap_or(next))
     };
     if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
@@ -378,6 +418,20 @@ fn seated(end: &mut RelayEnd, current: &Current, seat: &mut Option<Seat>) {
         end.close(RelayClose::Superseded)
             .expect("an established link closes");
     }
+}
+
+/// Between two steps of a connection, once the relay is restarting for an
+/// upgrade: an established link is closed with that reason, and the next
+/// step sends the Close; a connection with no link, or whose Close has
+/// gone, stops.
+fn restarting(end: &mut RelayEnd, restarting: &AtomicBool) -> Option<Next> {
+    if !restarting.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(match end.close(RelayClose::Restarting) {
+        Ok(()) => Next::Step,
+        Err(_) => Next::Stop,
+    })
 }
 
 /// The link once it has ended: nothing more is sent.
@@ -1068,6 +1122,98 @@ mod tests {
         let old = old.join().unwrap();
         assert_eq!(old, Link::Ended(Ended::Closed(RelayClose::Superseded)));
         assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
+    }
+
+    /// A hub monitor with `own` links, opens a stream on session `session`
+    /// once it is advertised, says so on `opened` once the stream is, and
+    /// drives the link until the relay ends it; how the link ended.
+    fn held_open(relay: &Running, own: StaticKey, session: u8, opened: Sender<()>) -> HubDriver {
+        let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+        let mut hub = HubEnd::dialling(Revisions::published(), own, relay.identity.public(), hello);
+        let mut wire = relay.dial();
+        let fed = relay.fed.clone();
+        thread::spawn(move || {
+            let mut feeding = true;
+            let between = |hub: &mut HubEnd| {
+                if feeding && fed.started() > 0 {
+                    fed.feed(Heard::Found(live(session, "vim")));
+                    feeding = false;
+                }
+                let mut next = Next::Wait;
+                for record in hub.records() {
+                    match record {
+                        RelayRecord::Advertisement(Advertisement::Session(_)) => {
+                            let open = OpenStream {
+                                session: id(session).bytes(),
+                                generation: 5,
+                                credit: 1 << 20,
+                            };
+                            let stream = HubStream::Open(open);
+                            hub.send(&HubRecord {
+                                stream: 1,
+                                record: stream,
+                            })
+                            .unwrap();
+                            next = Next::Step;
+                        }
+                        RelayRecord::Stream {
+                            record: RelayStream::Opened(_),
+                            ..
+                        } => opened.send(()).unwrap(),
+                        _ => {}
+                    }
+                }
+                Ok(next)
+            };
+            drive(&mut hub, &mut wire, &mut System, between).unwrap();
+            hub.link().clone()
+        })
+    }
+
+    type HubDriver = JoinHandle<Link<HubClose, RelayClose>>;
+
+    /// REV-08, LOSS-02 and AUTH-04 (X16, L1): a restart for an upgrade
+    /// closes the link as "restarting for an upgrade", and has left every
+    /// stream's client by the time it gives the listener back. The
+    /// listener is still bound: a dial made after the restart began is
+    /// accepted from it.
+    #[test]
+    fn rev_08_a_restart_closes_the_link_leaves_every_client_and_keeps_the_listener() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let (opened, stream_opened) = mpsc::channel();
+        let hub = held_open(&relay, own, 0x23, opened);
+        stream_opened.recv_timeout(WAIT).unwrap();
+        let fake = crate::streams::tests::the_fake(0x23);
+        assert!(!fake.calls().contains(&"destroy".to_owned()));
+
+        let listener = relay.links.restart().unwrap();
+        let calls = fake.calls();
+        assert!(calls.contains(&"shutdown".to_owned()), "{calls:?}");
+        assert!(calls.contains(&"destroy".to_owned()), "{calls:?}");
+        assert_eq!(
+            hub.join().unwrap(),
+            Link::Ended(Ended::Closed(RelayClose::Restarting))
+        );
+        assert_eq!(listener.local_address().unwrap(), relay.address);
+        let _queued = link_socket::dial(relay.address, WAIT).unwrap();
+        listener
+            .accept(WAIT)
+            .expect("a dial during the restart waits for it");
+    }
+
+    /// A connection that has not linked when the relay restarts just ends,
+    /// with nothing sent: it is closed, not left waiting.
+    #[test]
+    fn a_restart_ends_a_connection_with_no_link() {
+        let relay = running();
+        let mut early = relay.dial();
+        drop(relay.links.restart().unwrap());
+        let mut buffer = [0; 1];
+        match early.receive(&mut buffer, Some(WAIT)) {
+            Ok(received) => assert_eq!(received, 0),
+            Err(error) => assert_ne!(error.kind(), io::ErrorKind::TimedOut),
+        }
     }
 
     /// X8: a stopped relay listens no more.
