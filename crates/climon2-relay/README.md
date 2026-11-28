@@ -12,9 +12,9 @@ So far it binds its listener, shows a minimal screen and stops cleanly
 (#499). Its pair key mints a link invitation, a hub monitor pairs with it,
 and it accepts links from the hub monitors it remembers (#501). While a link
 is established it advertises the live sessions of its home (#502), and it
-runs a client for each session stream its hub monitor opens (#503). The
-dashboard's panes, `relay.limits` and the upgrade restart come with later
-tickets.
+runs a client for each session stream its hub monitor opens (#503), all
+within `relay.limits` (#514). The dashboard's panes and the upgrade restart
+come with later tickets.
 
 ## What it does
 
@@ -26,7 +26,8 @@ tickets.
 - **Start.** In order, before the terminal changes: a usage error exits 2
   without touching the climon2 home. Then the relay opens its general log
   (`logs/general/relay-*.log`), needs a terminal, refuses to start inside a
-  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration,
+  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration
+  (`relay.listen` and `relay.limits`, logged on the "relay started" line),
   takes the home's relay lock (`links/relay.lock`, owner-only, in the
   owner-only `links/` folder), reads its pairing store (making its identity
   in `links/relay-identity.json` on its first start) and binds its listener
@@ -35,20 +36,25 @@ tickets.
   second relay in the same home is refused and names the running one.
 - **Screen.** A green status bar reading `Listening`, the bound address on
   the row under it, the link invitation under that, and a key bar on the
-  last row: `p Pair  s Stop`.
+  last row: `p Pair  s Stop`. While a link's home holds more live sessions
+  than it may advertise, a row says how many are not served.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts) and shows
   its PIN and the address to pair with; minting again revokes the last one.
   Once a hub monitor pairs, the screen shows its name and key fingerprint
   instead, and the relay remembers it in `links/hub-monitors.json` before it
   sends its confirmation. An expired or used-up invitation says so.
 - **Links.** Every connection gets a thread running the link code's relay
-  end. A remembered hub monitor links, and the relay records when, under
+  end, logging to the relay's log, while fewer than 8 connections have yet
+  to authenticate (`door.rs`); any further one is closed at once, sending
+  nothing. A remembered hub monitor links, and the relay records when, under
   the name its Hello suggests; any other key gets Close "not paired".
 - **Advertisement.** Once a link is established, discovery passes run over
   the relay's climon2 home on a thread of their own, one a second after the
-  last, with `monitor.limits`' default discovery bounds until `relay.limits`
-  arrives. The first pass's live sessions are advertised, then Snapshot
-  complete, then each session that appears or changes. A session is
+  last, within `relay.limits`' discovery bounds. The first pass's live
+  sessions are advertised, then Snapshot complete, then each session that
+  appears or changes, at most one change per session while stream 0 still
+  has records to send. A session longer than the hub monitor accepts is not
+  advertised until it changes. A session is
   withdrawn once a probe proves it stale, or once a complete pass no longer
   lists it because its metadata went when it ended; an uncertain one is
   not. The relay's own session (`CLIMON2_SESSION_ID`) is never advertised,
@@ -57,14 +63,18 @@ tickets.
 - **Session streams.** Open stream for an advertised session loads that
   session's own release's client library, once per release, from the
   installation the relay runs from, and starts one client instance in the
-  hub monitor's generation; its startup limits are `monitor.limits`'
-  defaults until `relay.limits` arrives (#514). Stream opened passes the
+  hub monitor's generation, with its startup limits from `relay.limits`.
+  First admission (`admit.rs`) reserves the release and the client within
+  `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
+  refused as out of resources. Stream opened passes the
   library's capabilities on. A session that is not advertised, a missing
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.
   Events go out in order while the stream's credit covers each, and the
-  client is not drained while one waits. Close stream, a stream violation
+  client is not drained while one waits. A stream that has waited for
+  three quarters of `deadlines.delivery_stall_ms` ends as fallen behind.
+  Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its
   run report. Nothing is retried. When a link ends, its connection's thread

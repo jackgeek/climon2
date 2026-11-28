@@ -1,7 +1,8 @@
 # Monitor operational limits
 
 **Status: agreed specification, implemented only as follows:
-the monitor and `exec` validate the `monitor.limits` configuration and the
+the relay applies `relay.limits` as [The relay's limits](#the-relays-limits)
+says ([#514](https://github.com/jackgeek/climon2/issues/514)); the monitor and `exec` validate the `monitor.limits` configuration and the
 monitor reports its effective values
 ([#82](https://github.com/jackgeek/climon2/issues/82)). At startup the monitor
 alone also refuses limits that cannot hold one session's mandatory current
@@ -601,6 +602,90 @@ byte or block daemon connection handling during comparison.
 Preserve hardcoded 10,000 ms inactivity, fresh random 500-1500 ms sampling clamped
 to the remaining running deadline, and all other agreed detector timing.
 Budgeting does not invent plugin configuration or alter the detector machines.
+
+## The relay's limits
+
+A [relay](../../../../GLOSSARY.md#monitor-links) is the program `c2 relay`
+runs so that a hub monitor on another machine can reach this machine's
+sessions; the [monitor link behaviour](../monitor-link/README.md) describes
+it. It reads its own `relay.limits` section of the same `config.jsonc`
+([#514](https://github.com/jackgeek/climon2/issues/514); resolution
+[#412](https://github.com/jackgeek/climon2/issues/412), items 5 to 8). Each
+machine governs its own resources: neither end sends the other a limit, and
+the one number a link states is the largest record each end accepts, its own
+`payload.wire_frame_bytes`.
+
+`relay.limits` uses the field names, defaults and validation of
+`monitor.limits` wherever a field applies, and nothing else:
+
+| Group | Fields | Difference from `monitor.limits` |
+|---|---|---|
+| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). |
+| `resources` | every field | None. |
+| `queues` | every field | None. |
+| `transfer` | every field | None. |
+| `payload` | every field | `wire_frame_bytes` must be at least 4096, the least record ceiling a link allows. |
+| `scheduling` | every field | None. |
+| `discovery` | every field | None. |
+| `deadlines` | every field | None. |
+
+The relay has no terminal models, history or interface of the monitor's
+kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,
+`memory.history_bytes_total`, `history`, `retry` and `ui` do not exist for
+it; like any unknown field they are ignored, whatever they hold. A refusal
+names the setting by its `relay.limits` path. The rules between settings are
+the monitor's where both settings exist: the queue total and every other
+byte budget fit `memory.total_bytes`, each client's queues fit
+`memory.queue_bytes_total`, and the rules between queues, transfers and
+payloads hold; the client library's share (its queues, one wire frame and
+its 1,048,576-byte instance allocation) fits `memory.total_bytes`, as the
+relay has no client budget.
+
+The relay reads the section once, at its start, with `relay.listen`, and logs
+the effective values on its "relay started" line. A changed file takes effect
+at the next start; an invalid one refuses that start with status 125.
+
+What the relay does within these limits:
+
+- **Client instances.** Each client instance the relay creates for a session
+  stream takes its startup limits from `relay.limits`, with the library's
+  share as its `client_bytes`.
+- **Admission.** Before a stream's client is made, the relay reserves what it
+  needs as the monitor's admission does: a release's configured
+  `resources.release_bytes` and `resources.descriptors_per_load` before it
+  loads, the greater qualified amount once it has, kept while its handle is
+  open; and for each client its library's share, owner and worker stacks and
+  `resources.descriptors_per_client`, until its owner thread is joined.
+  Memory is reserved within `memory.total_bytes` less each open
+  connection's buffers (one 16,384-byte read and its largest record), and
+  descriptors within the operating system's limit less
+  `resources.descriptor_headroom`, the listener and each connection's
+  socket. A stream the relay cannot admit is refused with "relay out of
+  resources", naming what is short; the hub monitor shows its row
+  `Awaiting resources` and retries at its own `retry.admission_ms`. The
+  relay never waits for room itself, and only open streams consume its
+  admission.
+- **Falling behind.** A stream whose drained events have waited for credit,
+  so that its client has not been drained, for three quarters of
+  `deadlines.delivery_stall_ms`, a release-constant fraction, is left
+  deliberately and ends as fallen behind, before the client library's own
+  stall deadline could fail it. The session keeps running, and the hub
+  monitor's passive retry reopens the stream.
+- **Leaving.** A session daemon that does not accept a Leave is given up on
+  after `deadlines.leave_ms`.
+- **Discovery.** The relay's discovery passes keep `scheduling.probes` and
+  the `discovery` group.
+
+Release constants bound the rest: at most 128 advertised sessions per relay,
+the first 128 a pass finds, with the relay's screen saying how many more are
+not served; at most 64 remembered pairings on each side; at most 8
+connections at once that have not completed pairing or the handshake, each
+closed by the link's 30-second deadline and any further one closed at once;
+and a stream-0 queue of 1,048,576 bytes and 1,024 records, which an honest
+relay stays far below by keeping at most one pending advertisement change
+per session. A session too large for the hub monitor's stated ceiling is not
+advertised. On the hub monitor every advertised session's listing counts in
+`monitor.limits.memory.total_bytes`.
 
 ## Counters and explicit results
 

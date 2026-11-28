@@ -15,7 +15,9 @@ record and queue limits and stream violations are implemented in the
 first link over it. A running hub monitor links to each relay it remembers,
 and the relay advertises its sessions over that link (#502). The hub
 monitor opens a session stream for each remote session it starts a client
-for, and the relay runs that session's client for it (#503).** No climon2 release
+for, and the relay runs that session's client for it (#503), within
+`relay.limits`, holding at most 8 connections that have not authenticated
+(#514).** No climon2 release
 contains a relay or speaks any part of this protocol. The
 [acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
 automated evidence shows the protocol is met.
