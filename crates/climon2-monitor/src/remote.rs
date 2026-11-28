@@ -394,36 +394,45 @@ mod hold {
                 let Some(relay) = self.current() else {
                     return;
                 };
-                if relay.disconnected {
-                    self.idle();
-                    continue;
-                }
-                let (ending, up) = self.dial(&relay);
-                // A Reconnect while a dial or a link was under way asks for
-                // nothing: only one while it waits dials at once.
-                self.wake.store(false, Ordering::Relaxed);
-                if self.stopping() {
+                if !self.turn(&relay) {
                     return;
                 }
-                let next = self.next(ending, up);
-                let _ = self.report.send(Heard::Down {
-                    relay: self.relay,
-                    why: ending.why,
-                    next,
-                });
-                let Some(next) = next else {
-                    tracing::info!(
-                        relay = relay.name,
-                        why = ending.why,
-                        "relay not dialled again"
-                    );
-                    if self.disconnected() {
-                        continue;
-                    }
-                    return;
-                };
-                self.rest(next, &relay);
             }
+        }
+
+        /// One turn of holding `relay`'s link: a disconnect is waited
+        /// out, or the relay is dialled, its link held, and the next dial
+        /// waited for. Whether to go on: not once the monitor stops, nor
+        /// once the relay is never to be dialled again, unless that is its
+        /// user's disconnect, which a reconnect ends.
+        fn turn(&mut self, relay: &Relay) -> bool {
+            if relay.disconnected {
+                self.idle();
+                return true;
+            }
+            let (ending, up) = self.dial(relay);
+            // A Reconnect while a dial or a link was under way asks for
+            // nothing: only one while it waits dials at once.
+            self.wake.store(false, Ordering::Relaxed);
+            if self.stopping() {
+                return false;
+            }
+            let next = self.next(ending, up);
+            let _ = self.report.send(Heard::Down {
+                relay: self.relay,
+                why: ending.why,
+                next,
+            });
+            let Some(next) = next else {
+                tracing::info!(
+                    relay = relay.name,
+                    why = ending.why,
+                    "relay not dialled again"
+                );
+                return self.disconnected();
+            };
+            self.rest(next, relay);
+            true
         }
 
         /// When to dial again after `ending`, having been linked for `up`.
