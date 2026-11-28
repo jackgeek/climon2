@@ -1,6 +1,7 @@
 //! The relay on macOS and Linux: its start, its screen and how it stops.
 use crate::{
     Error,
+    current::Current,
     desk::Desk,
     host::{Ending, Event, Host},
     keys::{self, Key},
@@ -35,12 +36,15 @@ fn usage(error: UsageError) -> Error {
     Error::new(error.exit_code(), error)
 }
 
-/// Runs `work` with `log` as the default subscriber and the `CLIMON2_LOG`
-/// filter. A failure names the log.
+/// Runs `work` with `log` as the subscriber of every thread, with the
+/// `CLIMON2_LOG` filter: what each link's thread records reaches the log
+/// too (#504). A failure names the log.
 fn logged(log: &LogFile, work: impl FnOnce() -> io::Result<u32>) -> Result<u32, Error> {
     let failed = |error: io::Error| Error::from(error).logged(log.path());
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = log.dispatch(filter.as_deref()).map_err(failed)?;
+    // One relay runs in a process, so nothing else has set it.
+    let _ = tracing::dispatcher::set_global_default(dispatch.clone());
     tracing::dispatcher::with_default(&dispatch, work).map_err(failed)
 }
 
@@ -75,6 +79,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
         unserved: serving.links.unserved(),
+        current: serving.links.current().clone(),
         refused: serving.links.refused().clone(),
     };
     let mut shown = relay.view();
@@ -88,6 +93,7 @@ struct Relay {
     desk: Desk,
     /// How many live sessions the established link does not serve.
     unserved: Arc<AtomicUsize>,
+    current: Current,
     refused: links::Refused,
 }
 
@@ -97,6 +103,7 @@ impl Relay {
             address: self.address,
             invitation: self.desk.shown(links::now()),
             unserved: self.unserved.load(Ordering::Relaxed),
+            link: self.current.shown(),
             incompatible: self.refused.latest(),
         }
     }
@@ -170,16 +177,25 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
             unserved: Arc::default(),
+            current: Current::default(),
             refused: links::Refused::default(),
         }
     }
 
     #[test]
-    fn the_view_shows_the_address_and_the_invitation() {
+    fn the_view_shows_the_address_the_invitation_and_the_link() {
         let relay = relay();
         let view = relay.view();
         assert_eq!(view.address, relay.address);
         assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.link, crate::current::Shown::Nothing);
+        let _seat = relay
+            .current
+            .linked(climon2_link::PublicKey::from_bytes([1; 32]), "laptop");
+        assert_eq!(
+            relay.view().link,
+            crate::current::Shown::Linked("laptop".into())
+        );
         assert_eq!(view.incompatible, None);
     }
 

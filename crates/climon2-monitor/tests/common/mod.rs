@@ -15,8 +15,9 @@ use climon2_core::{
 };
 use climon2_link::{
     Advertisement, Carrier, Cause, EndReason, Hello, HubRecord, HubStream, Introduction,
-    Invitations, Link, Next, Opening, PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord,
-    RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened, StreamRefused, Time,
+    Invitations, Link, Next, Opening, PublicKey, Randomness, RelayClose, RelayEnd, RelayLink,
+    RelayRecord, RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened,
+    StreamRefused, Time,
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
 };
@@ -105,6 +106,8 @@ enum Script {
     Send(u32, RelayStream),
     /// End the connection by closing its byte stream.
     Drop,
+    /// End the link with a Close that gives this reason.
+    Close(RelayClose),
 }
 
 /// How a test relay answers the session streams the monitor opens.
@@ -166,11 +169,47 @@ impl TestRelay {
 
     /// Accepts the next link connection from `hub` and holds it.
     pub fn serve(&self, hub: PublicKey) -> Served {
-        self.serve_as("9.9.9", hub)
+        self.serve_as(hub, Revisions::published(), None)
     }
 
     /// [`TestRelay::serve`], stating `release` in its Hello.
-    pub fn serve_as(&self, release: &str, hub: PublicKey) -> Served {
+    pub fn serve_release(&self, release: &str, hub: PublicKey) -> Served {
+        self.serving(release, hub, Revisions::published(), None)
+    }
+
+    /// Accepts the next link connection from `hub` and refuses it with
+    /// `reason` in place of its Hello; how the link ended.
+    pub fn refuse(&self, hub: PublicKey, reason: RelayClose) -> RelayLink {
+        self.serve_as(hub, Revisions::published(), Some(reason))
+            .ended()
+    }
+
+    /// Accepts the next link connection from `hub` as a relay that shares
+    /// no link revision with it; how the link ended.
+    pub fn incompatible(&self, hub: PublicKey) -> RelayLink {
+        let revisions = Revisions::new(&[2]).unwrap();
+        self.serve_as(hub, revisions, None).ended()
+    }
+
+    /// Accepts the next link connection from `hub` as a relay of
+    /// `revisions`, refusing it with `refusal` if one is given.
+    fn serve_as(
+        &self,
+        hub: PublicKey,
+        revisions: Revisions,
+        refusal: Option<RelayClose>,
+    ) -> Served {
+        self.serving("9.9.9", hub, revisions, refusal)
+    }
+
+    /// [`TestRelay::serve_as`], stating `release` in its Hello.
+    fn serving(
+        &self,
+        release: &str,
+        hub: PublicKey,
+        revisions: Revisions,
+        refusal: Option<RelayClose>,
+    ) -> Served {
         let release = release.to_owned();
         let listener = Arc::clone(&self.listener);
         let identity = self.identity.clone();
@@ -182,8 +221,14 @@ impl TestRelay {
             let stream = listener.accept(WAIT).unwrap();
             let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
             let hello = Hello::new(&release, "relay", LARGEST_RECORD).unwrap();
-            let mut end = RelayEnd::new(Revisions::published(), Invitations::new(introduction))
-                .linking(identity, vec![hub], hello);
+            let mut end = RelayEnd::new(revisions, Invitations::new(introduction)).linking(
+                identity,
+                vec![hub],
+                hello,
+            );
+            if let Some(reason) = refusal {
+                end = end.refusing(hub, reason);
+            }
             let mut generations = BTreeMap::new();
             let between = |end: &mut RelayEnd| {
                 let answered = answer(end, streams, &book, &mut generations);
@@ -202,7 +247,7 @@ impl TestRelay {
     /// Accepts the next connection as a relay of `revisions` would, and
     /// gives how its opening ended: refused, when it shares none with the
     /// hub monitor.
-    pub fn refuse(&self, revisions: Revisions) -> JoinHandle<Opening> {
+    pub fn refuse_opening(&self, revisions: Revisions) -> JoinHandle<Opening> {
         let listener = Arc::clone(&self.listener);
         let identity = self.identity.clone();
         thread::spawn(move || {
@@ -459,6 +504,10 @@ fn follow(end: &mut RelayEnd, scripted: &Receiver<Script>, answered: bool) -> Ne
             Next::Step
         }
         Ok(Script::Drop) => Next::Stop,
+        Ok(Script::Close(reason)) => {
+            end.close(reason).unwrap();
+            Next::Step
+        }
         Err(_) => next,
     }
 }
@@ -490,6 +539,13 @@ impl Served {
             assert!(Instant::now() < deadline, "heard {heard:?}");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Ends the link with a Close that gives `reason`, and waits until its
+    /// thread has.
+    pub fn close(self, reason: RelayClose) {
+        self.script.send(Script::Close(reason)).unwrap();
+        self.ended.join().unwrap();
     }
 
     /// Drops the connection and waits until its thread has.
@@ -600,8 +656,43 @@ pub fn started(root: &Path) -> Monitor {
     started_with(root, CONFIG)
 }
 
+/// A clock the test moves by hand: it stands still until advanced.
+#[derive(Clone)]
+pub struct Manual(Arc<(Instant, Mutex<Duration>)>);
+
+impl Manual {
+    pub fn new() -> Self {
+        Self(Arc::new((Instant::now(), Mutex::new(Duration::ZERO))))
+    }
+
+    /// Moves the clock on by `by`.
+    pub fn advance(&self, by: Duration) {
+        *self.0.1.lock().unwrap() += by;
+    }
+}
+
+impl climon2_monitor::Clock for Manual {
+    fn now(&self) -> Instant {
+        self.0.0 + *self.0.1.lock().unwrap()
+    }
+
+    fn wall(&self) -> std::time::SystemTime {
+        std::time::SystemTime::now()
+    }
+}
+
 /// A monitor in `root`, configured with `config`.
 pub fn started_with(root: &Path, config: &str) -> Monitor {
+    started_on(root, config, Arc::new(Clock))
+}
+
+/// A monitor in `root`, configured with `config`, whose links run on
+/// `clock`.
+pub fn started_on(
+    root: &Path,
+    config: &str,
+    clock: Arc<dyn climon2_monitor::Clock + Send + Sync>,
+) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -614,6 +705,7 @@ pub fn started_with(root: &Path, config: &str) -> Monitor {
         own: None,
         filter: "info".to_owned(),
         dispatch: log.dispatch(Some("info")).unwrap(),
+        link_clock: clock,
     })
     .unwrap()
 }
