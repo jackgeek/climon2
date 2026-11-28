@@ -57,7 +57,7 @@ fn status(view: &View) -> (String, Color, String) {
 /// from, which nothing authenticates, and since when it has been linked.
 fn detail(linked: &Linked) -> String {
     format!(
-        " {} from {} (unauthenticated), linked since {} UTC",
+        " {} from {} (unauthenticated), since {} UTC",
         linked.fingerprint,
         linked.address,
         authority::clock(linked.since)
@@ -330,7 +330,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 " Linked to laptop",
-                " 630d:cd29 from 10.0.0.7:50123 (unauthenticated), linked since 01:02:03 UTC",
+                " 630d:cd29 from 10.0.0.7:50123 (unauthenticated), since 01:02:03 UTC",
                 "",
                 " Sessions open: 2",
                 " 0d5c0000-0000-4000-8000-000000000001 open, controlled",
