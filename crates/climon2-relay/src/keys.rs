@@ -24,6 +24,13 @@ pub(crate) fn bar(state: &State) -> &'static str {
     }
 }
 const ESCAPE: u8 = 0x1b;
+/// Each action's letter.
+const KEYS: [(u8, Key); 4] = [
+    (b'p', Key::Pair),
+    (b's', Key::Stop),
+    (b'c', Key::Cut),
+    (b'a', Key::Accept),
+];
 
 /// The first action key in `input`, one read from the terminal, typed
 /// before any escape sequence starts. What follows an escape in the same
@@ -32,13 +39,8 @@ pub(crate) fn action(input: &[u8]) -> Option<Key> {
     input
         .iter()
         .take_while(|byte| **byte != ESCAPE)
-        .find_map(|byte| match byte {
-            b'p' => Some(Key::Pair),
-            b's' => Some(Key::Stop),
-            b'c' => Some(Key::Cut),
-            b'a' => Some(Key::Accept),
-            _ => None,
-        })
+        .find_map(|byte| KEYS.iter().find(|(letter, _)| letter == byte))
+        .map(|(_, key)| *key)
 }
 
 #[cfg(test)]

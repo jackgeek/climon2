@@ -174,20 +174,23 @@ impl Reason for RelayClose {
     }
 }
 
+/// How each relay reason reads, as the Close page names it, by code from 1.
+const RELAY_NAMES: [&str; 9] = [
+    "cut by the relay's user",
+    "relay stopping",
+    "relay restarting for an upgrade",
+    "not paired",
+    "on hold",
+    "busy with another hub monitor",
+    "replaced by a newly paired hub monitor",
+    VIOLATION,
+    "superseded by its own new connection",
+];
+
 /// The reason as the Close page names it.
 impl fmt::Display for RelayClose {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Cut => "cut by the relay's user",
-            Self::Stopping => "relay stopping",
-            Self::Restarting => "relay restarting for an upgrade",
-            Self::NotPaired => "not paired",
-            Self::OnHold => "on hold",
-            Self::Busy => "busy with another hub monitor",
-            Self::Replaced => "replaced by a newly paired hub monitor",
-            Self::ProtocolViolation => VIOLATION,
-            Self::Superseded => "superseded by its own new connection",
-        })
+        formatter.write_str(RELAY_NAMES[usize::from(self.code()) - 1])
     }
 }
 
