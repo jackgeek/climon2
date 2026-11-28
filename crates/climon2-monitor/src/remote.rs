@@ -483,10 +483,11 @@ mod hold {
             };
             let watched = (&self.store, &self.relay);
             thread::scope(|scope| {
-                scope.spawn(|| watch(watched, &over, &disconnected));
+                let watcher = scope.spawn(|| watch(watched, &over, &disconnected));
                 let between = |end: &mut HubEnd| Ok(self.between(end, &mut linked, &disconnected));
                 let _ = drive(&mut end, &mut wire, &mut System, between);
                 over.store(true, Ordering::Relaxed);
+                watcher.thread().unpark();
                 self.ended(relay, &end, linked)
             })
         }
@@ -643,14 +644,15 @@ mod hold {
 
     /// While a connection lasts, until `over`, reads the relay's record in
     /// `store` after each [`REST`] and raises `disconnected` once it says
-    /// its user disconnected it.
+    /// its user disconnected it. The connection's end unparks it, so the
+    /// redial waits for no REST.
     fn watch(
         (store, relay): (&KeyStore, &PublicKey),
         over: &AtomicBool,
         disconnected: &AtomicBool,
     ) {
         while !over.load(Ordering::Relaxed) {
-            thread::sleep(REST);
+            thread::park_timeout(REST);
             if record(store, relay).is_some_and(|record| record.disconnected) {
                 disconnected.store(true, Ordering::Relaxed);
             }

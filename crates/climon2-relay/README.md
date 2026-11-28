@@ -57,8 +57,10 @@ later tickets.
   when, under the name its Hello suggests; any other key gets Close "not
   paired". Who may link is decided in one place (`authority.rs`), when a
   remembered hub monitor's Hello arrives: while another is linked it is
-  refused as busy; on hold, as on hold; for 30 seconds after a new pairing,
-  or until the newly paired one links, every other is refused as replaced.
+  refused as busy; on hold, as on hold; after a new pairing, every other
+  is refused as replaced until the newly paired one's own monitor has
+  linked or 30 seconds pass. The pairing command's first link, which it
+  closes as "hub monitor disconnected", does not end that.
   A new link from the hub monitor already linked supersedes its old one,
   which closes as "superseded by your own new connection", so a half-dead
   link never locks it out. `c` cuts the link, closing it as cut, and holds
