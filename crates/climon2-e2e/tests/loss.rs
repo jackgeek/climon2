@@ -23,6 +23,7 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
+    library::archive,
     pair::{
         RelayHome, host_name, hub_monitor, hub_monitor_in, leave, links_file, lists, pair_piped,
     },
@@ -392,7 +393,10 @@ fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
 
 /// LOSS-07 at the Pair and Fault layers (K8), on the test build's clock
 /// hook: a relay that refuses every link as busy is dialled every 60
-/// seconds, never sooner and with no growth.
+/// seconds, never sooner and with no growth. A release archive has no
+/// hook, so there the scenario waits only in real time, within its 15
+/// seconds: after the refusal the monitor does not redial on the backoff,
+/// whose first delays are 1 and 2 seconds.
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
@@ -416,6 +420,15 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     // The pairing, its first link and the monitor's first dial, which was
     // refused at about `refused` on the links' clock.
     dialled(3);
+    if archive() {
+        thread::sleep(Duration::from_secs(4));
+        assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
+        leave(monitor);
+        drop(proxy);
+        stand_in.finish();
+        hub.assert_clean();
+        return;
+    }
     let refused = proxy.accepted()[2];
     // Moves the links' clock to `at` milliseconds after the refusal.
     let set = |at: u64| {
