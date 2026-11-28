@@ -676,8 +676,8 @@ impl Interface {
         let (idle, area) = (self.gestures.idle(), self.device.screen.overlay());
         let shown = self.monitor.toasts().shown();
         let taken = toast::take(shown, mouse, idle, area);
-        if taken == toast::Taken::Dismissing {
-            self.ask(library::Action::Look(Look::Dismiss));
+        if let Some(look) = taken.asks() {
+            self.ask(library::Action::Look(look));
         }
         taken.taken()
     }
