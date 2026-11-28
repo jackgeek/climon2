@@ -166,6 +166,31 @@ mod tests {
         );
     }
 
+    /// ADV-06 (LM3, RT2): while the linked hub monitor is not served every
+    /// live session, the screen says how many are not, above the
+    /// invitation; with every session served it says nothing of it.
+    #[test]
+    fn adv_06_the_screen_says_how_many_sessions_are_not_served() {
+        let view = |unserved| View {
+            unserved,
+            ..showing(Shown::Live {
+                pin: "1234-5678".into(),
+            })
+        };
+        assert_eq!(
+            trimmed(&view(3))[3..5],
+            [
+                " 3 sessions are not served: at most 128 are",
+                " PIN 1234-5678"
+            ]
+        );
+        assert_eq!(
+            trimmed(&view(1))[3],
+            " 1 session is not served: at most 128 are"
+        );
+        assert_eq!(trimmed(&view(0))[3], " PIN 1234-5678");
+    }
+
     /// P4-5, X6: a live invitation shows its PIN and the listen address.
     #[test]
     fn a_live_invitation_shows_its_pin_and_the_address_to_pair_with() {

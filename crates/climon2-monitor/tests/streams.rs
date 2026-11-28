@@ -275,6 +275,73 @@ fn lim_03_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
+/// What the monitor holds outside admission (its parser), one link (a read
+/// and its largest record) and one stream (its queues and one frame) with
+/// `queues.event_bytes` of 16 MiB, as LIM-01 counts them.
+const PARSER: u64 = 2_097_152;
+const LINK: u64 = 16_384 + 1_048_576;
+const STREAM: u64 = 262_144 + 16_777_216 + 1_048_576;
+/// One Session record of a 1,000-byte command with no arguments in
+/// `/home/sam` from release 9.9.9, tag included, as the Session page lays
+/// it out: tag, ID, encoding, command, argument count, working directory,
+/// depth, creation time and release.
+const LISTING: u64 = 1 + 16 + 4 + (4 + 1000) + 4 + (4 + 9) + 4 + 24 + (4 + 5);
+
+/// The rows' statuses once both remote sessions have settled, with
+/// `total_bytes` as the memory total.
+fn settled(total_bytes: u64) -> Vec<String> {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::Play);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let config = serde_json::json!({"monitor": {"limits": {
+        "memory": {
+            "total_bytes": total_bytes,
+            "client_bytes": 36_200_000,
+            "history_bytes_total": 16_777_216,
+            "history_bytes_per_session": 16_777_216,
+            "queue_bytes_total": 33_554_432,
+        },
+        "queues": {"event_bytes": 16_777_216},
+        "resources": {"release_bytes": 1_048_576},
+        "retry": {"admission_ms": 100},
+    }}});
+    let mut monitor = started_with(&root, &config.to_string());
+    served.say(session(1, &"a".repeat(1000)));
+    served.say(session(2, &"b".repeat(1000)));
+    let statuses = |monitor: &Monitor| -> Vec<String> {
+        let mut statuses: Vec<_> = monitor
+            .rows()
+            .iter()
+            .map(|row| row.status.clone())
+            .collect();
+        statuses.sort();
+        statuses
+    };
+    let settled = |statuses: &[String]| {
+        statuses.len() == 2
+            && statuses
+                .iter()
+                .all(|status| status == "Running" || status == "Awaiting resources")
+    };
+    until(&mut monitor, |monitor| settled(&statuses(monitor)));
+    let settled = statuses(&monitor);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    settled
+}
+
+/// ADV-06 through the library (LM3): each advertised session's listing
+/// data counts against the monitor's memory total. With room for the
+/// parser, the link, two streams and both sessions' listings, both run;
+/// with a byte less, the second waits as `Awaiting resources`.
+#[test]
+fn adv_06_advertised_listings_count_in_the_memory_total() {
+    let exact = PARSER + LINK + 2 * STREAM + 2 * LISTING;
+    assert_eq!(settled(exact), ["Running", "Running"]);
+    assert_eq!(settled(exact - 1), ["Awaiting resources", "Running"]);
+}
+
 /// A relay that never answers Open stream holds neither a start slot nor
 /// the monitor's exit: after `deadlines.start_ms` the stream is closed and
 /// retried, and a monitor that stops gives up the one waiting.
