@@ -410,10 +410,22 @@ const RELAYED: &str = "/bin/bash -c until";
 const LOCAL: &str = "LOCAL-CONTENT";
 const LOCAL_COMMAND: &str = "/bin/sh -c stty -echo; echo LOCAL-CONTENT; exec cat";
 
-/// A local session of `hub`'s that shows [`LOCAL`] and writes back input.
+/// A local session of `hub`'s that shows [`LOCAL`] and writes back input,
+/// its daemon reading a status clock nothing advances: only what an
+/// application reports changes its status, and this one reports nothing.
 fn local_session(hub: &Package) -> String {
+    let clock = hub.isolation.home().join("clock");
+    fs::write(&clock, "1800000000000").unwrap();
     let script = "stty -echo; echo LOCAL-CONTENT; exec cat";
-    headless(hub, &["/bin/sh", "-c", script])
+    let output = support::scripted_with(
+        hub,
+        "c2",
+        &["exec", "--headless", "/bin/sh", "-c", script],
+        std::process::Stdio::piped(),
+        &[("CLIMON2_DAEMON_CLOCK", &clock)],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// Types `mark` into the local session, which the hub monitor controls,
