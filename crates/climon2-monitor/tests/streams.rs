@@ -239,6 +239,42 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
     }
 }
 
+/// LIM-03 through the library (LM7): a stream the relay refuses as out of
+/// resources leaves the row `Awaiting resources`, saying why, and is
+/// opened again at the monitor's admission rate (`retry.admission_ms`),
+/// not after a passive retry's backoff.
+#[test]
+fn lim_03_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::Refuse(Cause::OutOfResources));
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let config = r#"{"monitor": {"limits": {
+        "retry": {"initial_ms": 30000, "cap_ms": 30000, "admission_ms": 200}}}}"#;
+    let mut monitor = started_with(&root, config);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
+    let since = Instant::now();
+    let deadline = since + WAIT;
+    while opened(&served.heard()).len() < 4 {
+        assert!(Instant::now() < deadline, "{:?}", monitor.rows());
+        round(&mut monitor);
+        assert!(
+            !monitor.rows().iter().any(|row| row.status == "Unavailable"),
+            "{:?}",
+            monitor.rows()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        since.elapsed() >= Duration::from_millis(400),
+        "{:?}",
+        since.elapsed()
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// A relay that never answers Open stream holds neither a start slot nor
 /// the monitor's exit: after `deadlines.start_ms` the stream is closed and
 /// retried, and a monitor that stops gives up the one waiting.
