@@ -198,6 +198,18 @@ fn issue84_executable_home_is_absolute_and_names_each_versions_client_library() 
     assert!(ExecutableHome::new(&root.join("..")).is_err());
 }
 
+/// ADR 0002, #509: an executable home's launcher and its `current` file sit
+/// at its top, where the launcher reads `current` and the relay's upgrade
+/// restart finds both.
+#[test]
+fn issue509_an_executable_home_names_its_launcher_and_current() {
+    let root = std::env::current_dir().unwrap().join("install");
+    let home = ExecutableHome::new(&root).unwrap();
+    assert_eq!(home.current(), root.join("current"));
+    let launcher = if cfg!(windows) { "c2.exe" } else { "c2" };
+    assert_eq!(home.launcher(), root.join(launcher));
+}
+
 /// #155: a climon2 home an invocation already resolved and canonicalized is its
 /// own layout, whatever the user's home; a relative or empty root is refused.
 #[test]
