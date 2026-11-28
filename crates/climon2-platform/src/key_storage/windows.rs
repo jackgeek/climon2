@@ -95,10 +95,15 @@ pub(super) fn sync_folder(_directory: &Path) -> io::Result<()> {
 fn retry(deadline: Instant, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     loop {
         match attempt() {
-            Err(error) if held(&error) && Instant::now() < deadline => thread::sleep(RETRY_EVERY),
+            Err(error) if held(&error) && before(deadline) => thread::sleep(RETRY_EVERY),
             outcome => return outcome,
         }
     }
+}
+
+/// Whether deadline has not passed yet.
+fn before(deadline: Instant) -> bool {
+    deadline.checked_duration_since(Instant::now()).is_some()
 }
 
 /// A sharing violation or access denied: what a scanner, an indexer or a
