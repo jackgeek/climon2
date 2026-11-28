@@ -3,13 +3,16 @@
 //! open, the newest event lines, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
 //! bound, who is linked and what they have open (U13), how to pair, cut
-//! and stop. It never shows session content.
+//! and stop. It never shows session content. A hub monitor that could not
+//! link, sharing no link revision, is named with both ends' revisions and
+//! the machine to upgrade (#508, RT9).
 use crate::{
-    authority::{self, Linked, Open, State},
+    authority::{self, Incompatible, Linked, Open, State},
     desk::Shown,
     keys,
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_link::Revisions;
 use ratatui::{
     Terminal, TerminalOptions, Viewport,
     backend::CrosstermBackend,
@@ -55,7 +58,26 @@ fn status(view: &View) -> (String, Color, String) {
             Color::Yellow,
             " Refusing every hub monitor; every pairing is kept".into(),
         ),
+        State::Incompatible(refused) => (
+            " Incompatible".into(),
+            Color::Yellow,
+            format!(" Could not link: {}, unauthenticated", refused.from),
+        ),
     }
+}
+
+/// The rows under the detail that say why a hub monitor could not link
+/// (RT9): both ends' link revisions, this relay's being `ours`, and the
+/// machine to upgrade.
+fn incompatible(state: &State, ours: &Revisions) -> Vec<String> {
+    let State::Incompatible(refused) = state else {
+        return Vec::new();
+    };
+    let Incompatible { theirs, .. } = refused;
+    vec![
+        format!(" Link revisions: relay {ours}; hub monitor {theirs}"),
+        format!(" Upgrade climon2 on {}", refused.upgrade(ours)),
+    ]
 }
 
 /// The linked hub monitor's key fingerprint, where its connection comes
@@ -113,7 +135,10 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let above = usize::from(area.height - u16::from(keyed));
     let row = |offset: u16| Rect::new(area.x, area.y + offset, area.width, 1);
     buffer.set_style(row(0).intersection(area), bar);
-    let mut lines = vec![Line::styled(state, bar), Line::raw(detail), Line::raw("")];
+    let mut lines = vec![Line::styled(state, bar), Line::raw(detail)];
+    let refused = incompatible(&view.links.state, &Revisions::published());
+    lines.extend(refused.into_iter().map(Line::raw));
+    lines.push(Line::raw(""));
     lines.extend(invitation(view).into_iter().map(Line::raw));
     lines.extend(sessions(&view.links.state).into_iter().map(Line::raw));
     let events = &view.links.events;
@@ -397,6 +422,71 @@ mod tests {
         assert_eq!(buffer[(11, 0)].bg, Color::Red);
     }
 
+    fn refused(theirs: &[u16]) -> Incompatible {
+        Incompatible {
+            from: SocketAddr::from((Ipv4Addr::new(192, 168, 1, 9), 50_123)),
+            theirs: Revisions::new(theirs).unwrap(),
+        }
+    }
+
+    /// REV-02 and RT9: a hub monitor that shares no link revision turns the
+    /// status bar to a yellow Incompatible. The detail row names where the
+    /// dial came from, marked unauthenticated, and the rows under it both
+    /// ends' link revisions and the machine to upgrade; a live invitation
+    /// still shows below them, and the key bar offers no cut.
+    #[test]
+    fn rev_02_an_incompatible_hub_monitor_is_named_with_both_lists_and_the_machine() {
+        let view = View {
+            invitation: Shown::Live {
+                pin: "1234-5678".into(),
+            },
+            links: authority::Shown {
+                state: State::Incompatible(refused(&[2, 3])),
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows: Vec<_> = rows(&view, 60, 9)
+            .iter()
+            .map(|row| row.trim_end().to_owned())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                " Incompatible",
+                " Could not link: 192.168.1.9:50123, unauthenticated",
+                " Link revisions: relay 1; hub monitor 2, 3",
+                " Upgrade climon2 on this machine",
+                "",
+                " PIN 1234-5678",
+                " Pair with: c2 monitor pair 127.0.0.1:7222",
+                "",
+                " p Pair  s Stop",
+            ]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Yellow);
+        assert_eq!(buffer[(0, 1)].bg, Color::Reset);
+    }
+
+    /// The machine to upgrade is the hub monitor's when its newest
+    /// revision is the older, and no other state has these rows.
+    #[test]
+    fn a_hub_monitor_behind_the_relay_is_the_machine_to_upgrade() {
+        let state = State::Incompatible(refused(&[1]));
+        let lines = incompatible(&state, &Revisions::new(&[2]).unwrap());
+        assert_eq!(
+            lines,
+            [
+                " Link revisions: relay 2; hub monitor 1",
+                " Upgrade climon2 on the hub monitor's machine",
+            ]
+        );
+        assert!(incompatible(&State::OnHold, &Revisions::published()).is_empty());
+    }
+
     /// U15: the newest event lines that fit are shown, oldest first, under
     /// a blank row; a screen with no room for one shows none.
     #[test]
@@ -424,5 +514,17 @@ mod tests {
     fn a_screen_covers_its_whole_terminal() {
         let size = TerminalSize { cols: 80, rows: 24 };
         assert_eq!(area(size), Rect::new(0, 0, 80, 24));
+    }
+
+    /// The rows above never cover the key bar: on a terminal too short for
+    /// the invitation, the last row shows the keys and nothing else.
+    #[test]
+    fn the_key_bar_keeps_the_last_row_whatever_would_fall_on_it() {
+        let view = showing(Shown::Live {
+            pin: "1234-5678".into(),
+        });
+        let rows = rows(&view, 60, 5);
+        assert_eq!(rows[3].trim_end(), " PIN 1234-5678");
+        assert_eq!(rows[4].trim_end(), " p Pair  s Stop");
     }
 }

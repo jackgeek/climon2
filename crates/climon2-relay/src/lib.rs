@@ -29,7 +29,10 @@ mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
-#[cfg(unix)]
+// Built on every platform's tests too, which replay the content fixtures
+// through it (#518).
+#[cfg(any(unix, test))]
+#[cfg_attr(not(unix), allow(dead_code))]
 mod records;
 #[cfg(unix)]
 mod screen;

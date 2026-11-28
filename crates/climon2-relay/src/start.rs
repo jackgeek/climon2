@@ -235,7 +235,7 @@ fn lifted(files: &KeyStore, mut remembered: RelayPairings) -> io::Result<RelayPa
 
 /// A new identity keypair, from the operating system's generator.
 fn new_identity() -> io::Result<Keypair> {
-    let mut private = [0; 32];
+    let mut private = <[u8; 32]>::default();
     randomness::fill(&mut private)?;
     let public = StaticKey::from_private(private).public();
     Ok(Keypair {

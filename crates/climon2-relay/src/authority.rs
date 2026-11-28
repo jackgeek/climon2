@@ -13,10 +13,12 @@
 //! Each connection is known by its number. A connection that must close
 //! is given the reason by [`Authority::order`], which it asks between two
 //! steps. The screen reads [`Authority::shown`]: what is linked and the
-//! timestamped event lines (U13, U15).
+//! timestamped event lines (U13, U15). A hub monitor that dials sharing no
+//! link revision with the relay is shown as incompatible until a hub
+//! monitor links or pairs (#508, RT9).
 
 use climon2_core::SessionId;
-use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose, Time};
+use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose, Revisions, Time};
 use std::{
     collections::{BTreeMap, VecDeque},
     net::SocketAddr,
@@ -38,6 +40,9 @@ pub(crate) struct Authority {
     /// The hub monitor whose link was lost, which the relay waits for
     /// until a link is established or its user acts (U19).
     lost: Option<String>,
+    /// The latest hub monitor that could not link, sharing no link
+    /// revision, until a hub monitor links or pairs.
+    incompatible: Option<Incompatible>,
     events: VecDeque<String>,
 }
 
@@ -81,6 +86,23 @@ pub(crate) struct Linked {
     pub(crate) since: u64,
 }
 
+/// A hub monitor that could not link, sharing no link revision with this
+/// relay: where it dialled from, which nothing authenticates, and the
+/// link revisions it supports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Incompatible {
+    pub(crate) from: SocketAddr,
+    pub(crate) theirs: Revisions,
+}
+
+impl Incompatible {
+    /// The machine to upgrade, as this relay, supporting `ours`, names it
+    /// (V15).
+    pub(crate) fn upgrade(&self, ours: &Revisions) -> &'static str {
+        ["the hub monitor's machine", "this machine"][usize::from(ours.is_behind(&self.theirs))]
+    }
+}
+
 /// A session the linked hub monitor has a session stream open to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Open {
@@ -101,6 +123,8 @@ pub(crate) enum State {
     Lost(String),
     /// The relay refuses every hub monitor.
     OnHold,
+    /// A hub monitor could not link, sharing no link revision (RT9).
+    Incompatible(Incompatible),
 }
 
 /// What the screen shows of the relay's links.
@@ -119,6 +143,7 @@ impl Authority {
             orders: BTreeMap::new(),
             stopping: false,
             lost: None,
+            incompatible: None,
             events: VecDeque::new(),
         }
     }
@@ -164,7 +189,28 @@ impl Authority {
             return;
         };
         holder.shown = Some(linked);
+        self.incompatible = None;
         self.event(wall, &line);
+    }
+
+    /// The hub monitor `refused` could not link at `wall`, sharing no link
+    /// revision: the screen shows it, and an event line, with both lists
+    /// and the machine to upgrade, records it when its list differs from
+    /// the one shown, so one that redials every minute is recorded once.
+    pub(crate) fn incompatible(&mut self, refused: Incompatible, wall: u64) {
+        let shown = self.incompatible.as_ref().map(|shown| &shown.theirs);
+        if shown != Some(&refused.theirs) {
+            let ours = Revisions::published();
+            let line = format!(
+                "hub monitor at {} (unauthenticated) shares no link revision \
+                 (relay {ours}; hub monitor {}): upgrade climon2 on {}",
+                refused.from,
+                refused.theirs,
+                refused.upgrade(&ours)
+            );
+            self.event(wall, &line);
+        }
+        self.incompatible = Some(refused);
     }
 
     /// The sessions the hub monitor on `connection` has open now.
@@ -267,6 +313,7 @@ impl Authority {
         self.release(RelayClose::Replaced, wall);
         let until = Time::since_start(now.elapsed() + RESERVED);
         self.lost = None;
+        self.incompatible = None;
         self.consent = Consent::Accepting {
             linked: None,
             reserved: Some((hub, until)),
@@ -298,8 +345,18 @@ impl Authority {
                     }),
                 ..
             } => State::Linked(shown.clone(), sessions.clone()),
-            Consent::Accepting { .. } => self.lost.clone().map_or(State::Listening, State::Lost),
+            Consent::Accepting { .. } => self.idle(),
         }
+    }
+
+    /// What a relay accepting links shows with nobody linked: a hub monitor
+    /// that could not link, then the one whose link was lost, otherwise
+    /// listening.
+    fn idle(&self) -> State {
+        if let Some(refused) = &self.incompatible {
+            return State::Incompatible(refused.clone());
+        }
+        self.lost.clone().map_or(State::Listening, State::Lost)
     }
 
     /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
