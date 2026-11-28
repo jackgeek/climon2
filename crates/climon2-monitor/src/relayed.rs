@@ -124,6 +124,46 @@ struct Stream {
     over: bool,
 }
 
+impl Stream {
+    /// Whether it still carries requests and credit: Close stream has not
+    /// been sent and the relay has not ended it.
+    fn live(&self) -> bool {
+        !self.closed && self.ended.is_none()
+    }
+
+    /// Its link connection has ended: one that has ended already keeps its
+    /// report, one not yet answered never started and is gone, and any
+    /// other ends as a lost connection. What its owner is told goes into
+    /// `told`; whether it stays to be drained.
+    fn lose(&mut self, told: &mut Vec<(Tell, Said)>) -> bool {
+        if self.ended.is_some() {
+            return true;
+        }
+        let tell = || Arc::clone(&self.tell);
+        if !self.opened {
+            told.push((
+                tell(),
+                Said::Stopped(Err((LOST.into(), Retry::None)), Ok(())),
+            ));
+            told.push((tell(), Said::Done));
+            return false;
+        }
+        told.push((tell(), Said::Stopped(Ok(()), Ok(()))));
+        self.ended = Some(Ended::Lost);
+        true
+    }
+
+    /// Its end, once, after everything before it is drained.
+    fn end(&mut self) -> Option<Result<Item, Ended>> {
+        if self.over {
+            return None;
+        }
+        let ended = self.ended.take();
+        self.over = ended.is_some();
+        ended.map(Err)
+    }
+}
+
 /// One thing to drain.
 enum Item {
     Event(Event, u32),
@@ -197,54 +237,83 @@ impl Relayed {
 
     /// The relay sent `record` on `stream` of `connection`.
     pub(crate) fn heard(self: &Arc<Self>, connection: u64, stream: u32, record: RelayStream) {
-        let mut state = self.state();
         let key = (connection, stream);
-        let Some(live) = state.streams.get_mut(&key) else {
+        let state = self.state();
+        if !state.streams.contains_key(&key) {
             return;
-        };
+        }
         match record {
-            RelayStream::Opened(_) => {
-                live.opened = true;
-                let first = first(live.kill_only);
-                let (generation, read) = (live.generation, live.read);
-                let tell = Arc::clone(&live.tell);
-                state.outbox.push_back(HubRecord {
-                    stream,
-                    record: HubStream::Request(first),
-                });
-                drop(state);
-                tell(Said::Published(Remote {
-                    relayed: Arc::clone(self),
-                    key,
-                    generation,
-                    read,
-                }));
-            }
-            RelayStream::Refused(refused) => {
-                let live = state.streams.remove(&key).expect("a live stream");
-                drop(state);
-                (live.tell)(Said::Stopped(Err(unstarted(&refused)), Ok(())));
-                (live.tell)(Said::Done);
-            }
+            RelayStream::Opened(_) | RelayStream::Refused(_) => self.answered(state, key, record),
+            RelayStream::Ended(ended) => self.ended(state, key, ended),
+            queued => self.queue(state, key, queued),
+        }
+    }
+
+    /// The relay answered `key`'s stream: Stream opened publishes its
+    /// client, and Stream refused is a client that never started.
+    fn answered(
+        self: &Arc<Self>,
+        mut state: MutexGuard<'_, State>,
+        key: (u64, u32),
+        record: RelayStream,
+    ) {
+        let RelayStream::Refused(refused) = record else {
+            return self.opened(state, key);
+        };
+        let live = state.streams.remove(&key).expect("a live stream");
+        drop(state);
+        (live.tell)(Said::Stopped(Err(unstarted(&refused)), Ok(())));
+        (live.tell)(Said::Done);
+    }
+
+    /// The relay answered `key`'s stream Stream opened: its first request
+    /// goes out, and its client is published.
+    fn opened(self: &Arc<Self>, mut state: MutexGuard<'_, State>, key: (u64, u32)) {
+        let live = state.streams.get_mut(&key).expect("a live stream");
+        live.opened = true;
+        let request = first(live.kill_only);
+        let (generation, read) = (live.generation, live.read);
+        let tell = Arc::clone(&live.tell);
+        state.outbox.push_back(HubRecord {
+            stream: key.1,
+            record: HubStream::Request(request),
+        });
+        drop(state);
+        tell(Said::Published(Remote {
+            relayed: Arc::clone(self),
+            key,
+            generation,
+            read,
+        }));
+    }
+
+    /// `key`'s stream has ended with its client's run report.
+    fn ended(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), ended: StreamEnded) {
+        let live = state.streams.get_mut(&key).expect("a live stream");
+        let workers = Cleanup::of(ended.workers_cleanup).result();
+        live.ended = Some(Ended::Report(ended));
+        let tell = Arc::clone(&live.tell);
+        self.notifier.set(true);
+        drop(state);
+        tell(Said::Stopped(Ok(()), workers));
+    }
+
+    /// An Event, or a Request refused, waits on `key`'s stream to be
+    /// drained.
+    fn queue(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), record: RelayStream) {
+        let item = match record {
             RelayStream::Event(event) => {
                 let length = client_length(&event);
-                live.items.push_back(Item::Event(event, length));
-                self.notifier.set(true);
+                Item::Event(event, length)
             }
             RelayStream::RequestRefused(refused) => {
-                let why = refused_why(&refused.error);
-                live.items.push_back(Item::Refused(refused.request_id, why));
-                self.notifier.set(true);
+                Item::Refused(refused.request_id, refused_why(&refused.error))
             }
-            RelayStream::Ended(ended) => {
-                let workers = Cleanup::of(ended.workers_cleanup).result();
-                live.ended = Some(Ended::Report(ended));
-                let tell = Arc::clone(&live.tell);
-                self.notifier.set(true);
-                drop(state);
-                tell(Said::Stopped(Ok(()), workers));
-            }
-        }
+            other => unreachable!("{other:?} is not drained"),
+        };
+        let live = state.streams.get_mut(&key).expect("a live stream");
+        live.items.push_back(item);
+        self.notifier.set(true);
     }
 
     /// The relay broke a rule of `stream`: the link code has sent Close
@@ -264,20 +333,9 @@ impl Relayed {
             state.outbox.clear();
         }
         let mut told = Vec::new();
-        state.streams.retain(|(on, _), live| {
-            if *on != connection || live.ended.is_some() {
-                return true;
-            }
-            let tell = Arc::clone(&live.tell);
-            if !live.opened {
-                told.push((tell, Said::Stopped(Err((LOST.into(), Retry::None)), Ok(()))));
-                told.push((Arc::clone(&live.tell), Said::Done));
-                return false;
-            }
-            live.ended = Some(Ended::Lost);
-            told.push((tell, Said::Stopped(Ok(()), Ok(()))));
-            true
-        });
+        state
+            .streams
+            .retain(|(on, _), live| *on != connection || live.lose(&mut told));
         self.notifier.set(true);
         drop(state);
         for (tell, said) in told {
@@ -322,24 +380,41 @@ fn first(kill_only: bool) -> client::Request {
 /// Why a refused stream's client never started, and whether that is
 /// retried: an unsupported revision never is, anything else passively.
 fn unstarted(refused: &StreamRefused) -> (String, Retry) {
-    let cause = match refused.cause {
-        Cause::NotAdvertised => "the relay does not advertise the session",
-        Cause::VersionMissing => "the session's release is not installed on the relay",
-        Cause::LibraryFailed => "the relay cannot load the session's client library",
-        Cause::UnsupportedRevision => "the relay does not support its client interface",
-        Cause::OutOfResources => "relay out of resources",
-        Cause::ClientFailed => "the relay cannot start the session's client",
-    };
+    let (_, cause) = CAUSES
+        .iter()
+        .find(|(cause, _)| *cause == refused.cause)
+        .expect("every cause is named");
     let retry = [Retry::Passive, Retry::Permanent]
         [usize::from(refused.cause == Cause::UnsupportedRevision)];
     let message = &refused.error.message;
-    let why = if message.is_empty() {
-        cause.to_owned()
-    } else {
-        format!("{cause}: {message}")
-    };
-    (why, retry)
+    let why = [format!("{cause}: {message}"), (*cause).to_owned()];
+    (why[usize::from(message.is_empty())].clone(), retry)
 }
+
+/// What each cause of a refusal says.
+const CAUSES: [(Cause, &str); 6] = [
+    (
+        Cause::NotAdvertised,
+        "the relay does not advertise the session",
+    ),
+    (
+        Cause::VersionMissing,
+        "the session's release is not installed on the relay",
+    ),
+    (
+        Cause::LibraryFailed,
+        "the relay cannot load the session's client library",
+    ),
+    (
+        Cause::UnsupportedRevision,
+        "the relay does not support its client interface",
+    ),
+    (Cause::OutOfResources, "relay out of resources"),
+    (
+        Cause::ClientFailed,
+        "the relay cannot start the session's client",
+    ),
+];
 
 /// A refused request's why, as a local refusal is worded: its code, then
 /// its message.
@@ -368,8 +443,7 @@ impl Remote {
     fn send(&self, request: client::Request) -> Result<(), String> {
         let mut state = self.relayed.state();
         let current = state.connection == Some(self.key.0);
-        let live = state.streams.get(&self.key);
-        let open = live.is_some_and(|live| !live.closed && live.ended.is_none());
+        let open = state.streams.get(&self.key).is_some_and(Stream::live);
         if !(current && open) {
             return Err("the session's client is not connected".to_owned());
         }
@@ -384,33 +458,29 @@ impl Remote {
     /// back while the stream lives.
     fn take(&self) -> Option<Result<Item, Ended>> {
         let mut state = self.relayed.state();
-        let current = state.connection == Some(self.key.0);
-        let live = state.streams.get_mut(&self.key)?;
-        let taken = match live.items.pop_front() {
-            Some(item) => {
-                let grant = match &item {
-                    Item::Event(_, length) if current && !live.closed && live.ended.is_none() => {
-                        Some(*length)
-                    }
-                    _ => None,
-                };
-                if let Some(amount) = grant {
-                    state.outbox.push_back(HubRecord {
-                        stream: self.key.1,
-                        record: HubStream::Credit(amount),
-                    });
-                }
-                Some(Ok(item))
-            }
-            None if !live.over => {
-                let ended = live.ended.take();
-                live.over = ended.is_some();
-                ended.map(Err)
-            }
-            None => None,
-        };
+        let taken = state.take(self.key);
         self.relayed.settle(&state);
         taken
+    }
+}
+
+impl State {
+    /// The next thing to drain on `key`'s stream, granting the credit an
+    /// Event used back while the stream lives on the established
+    /// connection.
+    fn take(&mut self, key: (u64, u32)) -> Option<Result<Item, Ended>> {
+        let current = self.connection == Some(key.0);
+        let live = self.streams.get_mut(&key)?;
+        let Some(item) = live.items.pop_front() else {
+            return live.end();
+        };
+        if let (Item::Event(_, amount), true) = (&item, current && live.live()) {
+            self.outbox.push_back(HubRecord {
+                stream: key.1,
+                record: HubStream::Credit(*amount),
+            });
+        }
+        Some(Ok(item))
     }
 }
 
@@ -426,10 +496,10 @@ impl Instance for Remote {
     fn shutdown(&self) {
         let mut state = self.relayed.state();
         let current = state.connection == Some(self.key.0);
-        let Some(live) = state.streams.get_mut(&self.key) else {
+        let Some(live) = state.streams.get_mut(&self.key).filter(|live| live.live()) else {
             return;
         };
-        if !current || live.closed || live.ended.is_some() {
+        if !current {
             return;
         }
         live.closed = true;
@@ -452,14 +522,8 @@ impl Instance for Remote {
 
     fn drain(&self, id: &SessionId) -> Drain<ClientEvent> {
         match self.take() {
-            Some(Ok(Item::Event(event, _))) => {
-                Drain::Events(record::read(&event, |record| (self.read)(id, record)))
-            }
-            Some(Ok(Item::Refused(request_id, why))) => {
-                Drain::Events(vec![refusal(request_id, why)])
-            }
-            Some(Err(Ended::Report(ended))) => Drain::Stop(reported(&ended)),
-            Some(Err(Ended::Lost)) => Drain::Stop(lost(self.generation)),
+            Some(Ok(item)) => Drain::Events(self.events(id, item)),
+            Some(Err(ended)) => Drain::Stop(self.stop(&ended)),
             None => Drain::Stop(Stop::Empty),
         }
     }
@@ -468,6 +532,25 @@ impl Instance for Remote {
     fn release(self, _: &SessionId) -> Result<(), String> {
         self.relayed.state().streams.remove(&self.key);
         Ok(())
+    }
+}
+
+impl Remote {
+    /// What one thing drained reports: an Event, read as the record it
+    /// carries, or a refused request's answer.
+    fn events(&self, id: &SessionId, item: Item) -> Vec<ClientEvent> {
+        match item {
+            Item::Event(event, _) => record::read(&event, |record| (self.read)(id, record)),
+            Item::Refused(request_id, why) => vec![refusal(request_id, why)],
+        }
+    }
+
+    /// What the stream's end proves: its run report, or a lost connection.
+    fn stop(&self, ended: &Ended) -> Stop {
+        match ended {
+            Ended::Report(report) => reported(report),
+            Ended::Lost => lost(self.generation),
+        }
     }
 }
 

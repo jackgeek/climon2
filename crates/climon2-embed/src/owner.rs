@@ -135,11 +135,7 @@ fn owner<E>(
         generation: startup.generation,
         read,
     };
-    let first = match role {
-        Role::Monitor => submit_open(&client),
-        Role::KillOnly => client.kill(KILL_ID),
-        Role::Relayed => Ok(()),
-    };
+    let first = first(&client, role);
     if let Err(error) = &first {
         tracing::warn!(session = %id, %error, ?role, "first request not accepted");
         // Run then ends with terminal evidence.
@@ -164,6 +160,16 @@ fn owner<E>(
             destroyed
         });
     tell(Signal::Done(destroyed));
+}
+
+/// The first request `role`'s instance submits, if any: monitor Open, a
+/// Kill-only instance's Kill, or nothing for a relay's (#503).
+fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
+    match role {
+        Role::Monitor => submit_open(client),
+        Role::KillOnly => client.kill(KILL_ID),
+        Role::Relayed => Ok(()),
+    }
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`

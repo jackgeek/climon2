@@ -137,28 +137,25 @@ pub enum Leave {
 impl Leave {
     /// The native Leave code's meaning; an unknown code proves nothing.
     pub fn of(code: u32) -> Self {
-        const CODES: [(u32, Leave); 4] = [
-            (native::LEAVE_NOT_REQUIRED, Leave::NotRequired),
-            (native::LEAVE_CONFIRMED, Leave::Confirmed),
-            (native::LEAVE_REJECTED, Leave::Rejected),
-            (native::LEAVE_FAILED, Leave::Failed),
-        ];
-        let known = CODES.into_iter().find(|(known, _)| *known == code);
+        let known = LEAVES.into_iter().find(|(known, _)| *known == code);
         known.map_or(Self::Indeterminate, |(_, leave)| leave)
     }
 
     /// The native Leave code that means this: what a relay passes on
     /// (#503).
     pub fn code(self) -> u32 {
-        match self {
-            Self::NotRequired => native::LEAVE_NOT_REQUIRED,
-            Self::Confirmed => native::LEAVE_CONFIRMED,
-            Self::Rejected => native::LEAVE_REJECTED,
-            Self::Failed => native::LEAVE_FAILED,
-            Self::Indeterminate => native::LEAVE_INDETERMINATE,
-        }
+        let known = LEAVES.into_iter().find(|(_, leave)| *leave == self);
+        known.map_or(native::LEAVE_INDETERMINATE, |(code, _)| code)
     }
 }
+
+/// Each Leave code that proves something, and what.
+const LEAVES: [(u32, Leave); 4] = [
+    (native::LEAVE_NOT_REQUIRED, Leave::NotRequired),
+    (native::LEAVE_CONFIRMED, Leave::Confirmed),
+    (native::LEAVE_REJECTED, Leave::Rejected),
+    (native::LEAVE_FAILED, Leave::Failed),
+];
 
 /// What an instance's terminal evidence proves of its departure.
 #[derive(Clone, Debug, Eq, PartialEq)]

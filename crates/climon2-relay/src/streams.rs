@@ -118,16 +118,27 @@ impl<'a> Streams<'a> {
         advertised: impl Fn(&SessionId) -> Option<SessionMetadata>,
         outbox: &mut dyn Outbox,
     ) {
-        for HubRecord { stream, record } in records {
-            match record {
-                HubStream::Open(open) => {
-                    let id = SessionId::from_bytes(open.session);
-                    self.open(stream, &open, advertised(&id), outbox);
-                }
-                HubStream::Request(request) => self.request(stream, &request, outbox),
-                HubStream::Close => self.end(stream, EndReason::ClientEnded),
-                HubStream::Credit(_) => {}
+        for record in records {
+            self.heard(record, &advertised, outbox);
+        }
+    }
+
+    /// Acts on one record the hub monitor sent on a session stream. Credit
+    /// is the link code's.
+    fn heard(
+        &mut self,
+        HubRecord { stream, record }: HubRecord,
+        advertised: &impl Fn(&SessionId) -> Option<SessionMetadata>,
+        outbox: &mut dyn Outbox,
+    ) {
+        match record {
+            HubStream::Open(open) => {
+                let id = SessionId::from_bytes(open.session);
+                self.open(stream, &open, advertised(&id), outbox);
             }
+            HubStream::Request(request) => self.request(stream, &request, outbox),
+            HubStream::Close => self.end(stream, EndReason::ClientEnded),
+            HubStream::Credit(_) => {}
         }
     }
 
@@ -354,18 +365,25 @@ impl Stream {
     fn drain(&mut self, client: Local<Event>) {
         match client.drain(&self.id) {
             Drain::Events(events) => self.pending.extend(events),
-            Drain::Stop(Stop::Terminal(_, retry, terminal)) => {
-                self.terminal = Some(Ok((terminal, retry)));
-            }
-            Drain::Stop(Stop::Failed(error)) => {
+            Drain::Stop(stop) => self.stop(stop, client),
+        }
+    }
+
+    /// A drain found nothing more: the client's end, a failed drain, which
+    /// stops the client, or nothing for now, which once run has returned is
+    /// an end without evidence.
+    fn stop(&mut self, stop: Stop, client: Local<Event>) {
+        match stop {
+            Stop::Terminal(_, retry, terminal) => self.terminal = Some(Ok((terminal, retry))),
+            Stop::Failed(error) => {
                 self.terminal = Some(Err(format!("cannot drain the client: {error}")));
                 client.shutdown();
             }
-            Drain::Stop(Stop::Empty) if self.stopped.is_some() => {
+            Stop::Empty if self.stopped.is_some() => {
                 let why = "the client ended without terminal evidence".to_owned();
                 self.terminal = Some(Err(why));
             }
-            Drain::Stop(Stop::Empty) => {}
+            Stop::Empty => {}
         }
     }
 
@@ -382,16 +400,26 @@ impl Stream {
                 stream,
                 record: RelayStream::Event(event.clone()),
             };
-            match outbox.send(&record) {
-                Ok(()) => sent = true,
-                Err(Refused::TooLong) => {
-                    tracing::warn!(session = %self.id, stream, "event too long to relay");
-                }
-                Err(_) => return sent,
-            }
+            let Some(taken) = self.taken(outbox.send(&record), stream) else {
+                return sent;
+            };
+            sent |= taken;
             self.pending.pop_front();
         }
         sent
+    }
+
+    /// What became of the next event: sent (true), dropped as longer than
+    /// the hub monitor accepts (false), or kept for credit (none).
+    fn taken(&self, sent: Result<(), Refused>, stream: u32) -> Option<bool> {
+        match sent {
+            Ok(()) => Some(true),
+            Err(Refused::TooLong) => {
+                tracing::warn!(session = %self.id, stream, "event too long to relay");
+                Some(false)
+            }
+            Err(_) => None,
+        }
     }
 
     /// Ends the stream once its client is over, run has returned and its

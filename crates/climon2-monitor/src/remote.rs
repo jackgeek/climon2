@@ -294,21 +294,25 @@ mod hold {
                 return false;
             };
             for record in end.records() {
-                match record {
-                    RelayRecord::Advertisement(advertisement) => {
-                        let _ = self
-                            .report
-                            .send(Heard::Advertised(self.relay, advertisement));
-                    }
-                    RelayRecord::Stream { stream, record } => {
-                        self.relayed.heard(connection, stream, record);
-                    }
-                }
+                self.record(connection, record);
             }
             for stream in end.violations() {
                 self.relayed.broken(connection, stream);
             }
             self.send(end)
+        }
+
+        /// What the relay sent goes to the monitor, or to its stream.
+        fn record(&self, connection: u64, record: RelayRecord) {
+            match record {
+                RelayRecord::Advertisement(advertisement) => {
+                    let advertised = Heard::Advertised(self.relay, advertisement);
+                    let _ = self.report.send(advertised);
+                }
+                RelayRecord::Stream { stream, record } => {
+                    self.relayed.heard(connection, stream, record);
+                }
+            }
         }
 
         /// Sends what the session streams have to send; whether there was
