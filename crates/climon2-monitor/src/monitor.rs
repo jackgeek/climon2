@@ -15,6 +15,7 @@ use crate::{
     initial::Initial,
     machine::SessionAt,
     pressure,
+    redial::Ending,
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
     remote::{Dialling, Heard, LinkState, Remote},
@@ -313,6 +314,13 @@ impl Monitor {
     /// monitor dials it (#504).
     pub fn link_state(&self, relay: &PublicKey) -> Option<LinkState> {
         self.remote.state(relay)
+    }
+
+    /// The selector's status strip while its consumer highlights
+    /// `highlighted` (#511): none while the monitor remembers no relay.
+    pub fn strip(&self, highlighted: Option<&SessionAt>) -> Option<String> {
+        let relay = highlighted.and_then(|id| id.machine.relay());
+        self.remote.strip(relay.as_ref())
     }
 
     /// What its consumer has yet to deliver, taken.
@@ -712,24 +720,25 @@ impl Monitor {
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
-            Heard::Down { relay, why, next } => self.down(relay, why, next.is_some(), now),
+            Heard::Down {
+                relay,
+                ending,
+                next,
+            } => self.down(relay, ending, next.is_some(), now),
         }
     }
 
-    /// `relay`'s link went down at `now` for `why`, and is dialled again
-    /// when `redialled`: its rows recover while it is redialled or for
-    /// good, and say `Upgrade` while it is incompatible (#508).
-    fn down(&mut self, relay: PublicKey, why: &'static str, redialled: bool, now: SystemTime) {
-        let reason = why.to_owned();
+    /// `relay`'s link went down at `now` as `ending` says, and is dialled
+    /// again when `redialled`: its rows recover while it is redialled or
+    /// for good, naming the relay and why, and say its label (#511).
+    fn down(&mut self, relay: PublicKey, ending: Ending, redialled: bool, now: SystemTime) {
+        let reason = format!("{}: {}", self.remote.name(&relay), ending.why);
         let recovery = if redialled {
             Recovery::Retrying(reason)
         } else {
             Recovery::Rejected(reason)
         };
-        self.registry.down(relay, &recovery);
-        let incompatible = why == crate::redial::INCOMPATIBLE.why;
-        self.registry
-            .incompatible(relay, incompatible.then_some(now));
+        self.registry.down(relay, &recovery, ending.label, now);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
