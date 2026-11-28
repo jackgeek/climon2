@@ -3,8 +3,10 @@
 //! code's relay end over each, on a thread of its own: pairing under the
 //! relay's link invitation, and links with the hub monitors it remembers
 //! (#501). While a link is established, discovery runs and the relay
-//! advertises its home's sessions over it (#502). Session streams come
-//! later.
+//! advertises its home's sessions over it (#502), and each session stream
+//! its hub monitor opens runs a client instance (#503). When a link ends,
+//! every stream's client is stopped, cleaned up and joined before its
+//! connection's thread ends.
 //!
 //! The remembered hub monitors have one writer at a time: [`Remembered`]
 //! holds them behind one lock, with the store they are written to.
@@ -12,6 +14,7 @@
 use crate::{
     advertise::Advertiser,
     discover::{Discovery, Heard},
+    streams::{Embedding, Outbox, Streams},
 };
 use climon2_core::{
     SessionId,
@@ -42,9 +45,9 @@ use std::{
 const ACCEPT_TICK: Duration = Duration::from_millis(50);
 /// How long the acceptor rests after the listener fails to accept.
 const ACCEPT_REST: Duration = Duration::from_millis(100);
-/// The longest one wait for bytes lasts, so that what discovery found
-/// goes out within it.
-const TICK: Duration = Duration::from_millis(50);
+/// The longest one wait for bytes lasts, so that what discovery found and
+/// what a session's client delivered go out within it.
+const TICK: Duration = Duration::from_millis(10);
 /// The longest record this relay accepts: `relay.limits` arrives later, and
 /// this is the default receive ceiling of `payload.wire_frame_bytes`.
 const LARGEST_RECORD: u32 = 1_048_576;
@@ -138,6 +141,7 @@ struct Relay {
     invitations: Invitations,
     remembered: Remembered,
     sessions: Sessions,
+    embedding: Embedding,
 }
 
 /// The sessions an established link is told of: discovery of the relay's
@@ -158,14 +162,16 @@ pub(crate) struct Links {
 
 impl Links {
     /// Starts accepting on `listener`. `identity` is the relay's identity
-    /// key, `name` the name it suggests, `remembered` its hub monitors and
-    /// `sessions` what each link is told of.
+    /// key, `name` the name it suggests, `remembered` its hub monitors,
+    /// `sessions` what each link is told of and `embedding` what each
+    /// session stream's client is made from.
     pub(crate) fn start(
         listener: LinkListener,
         identity: StaticKey,
         name: &str,
         remembered: Remembered,
         sessions: Sessions,
+        embedding: Embedding,
     ) -> Self {
         let introduction = Introduction::new(*identity.public().as_bytes(), name)
             .expect("a name cut to 64 bytes fits");
@@ -177,6 +183,7 @@ impl Links {
             invitations: invitations.clone(),
             remembered,
             sessions,
+            embedding,
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
@@ -234,20 +241,56 @@ fn rest(error: &io::Error) -> Option<Duration> {
     (error.kind() != io::ErrorKind::TimedOut).then_some(ACCEPT_REST)
 }
 
-/// Runs the relay's end of one connection to its end.
+/// Runs the relay's end of one connection to its end, then stops every
+/// session stream's client and waits until each is cleaned up and joined.
 fn connection(stream: LinkStream, relay: &Relay) {
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let mut end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let mut linked = false;
     let mut advertising = None;
+    let mut streams = Streams::new(&relay.embedding);
     let between = |end: &mut RelayEnd| {
         keep(end, &relay.remembered, &mut linked)?;
-        Ok(advertise(end, &relay.sessions, &mut advertising))
+        let next = advertise(end, &relay.sessions, &mut advertising);
+        let sent = stream_sessions(end, &mut streams, advertising.as_ref());
+        Ok([next, Next::Step][usize::from(sent)])
     };
     if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    streams.close();
+    while !streams.idle() {
+        streams.serve(&mut Over);
+        thread::sleep(TICK);
+    }
+}
+
+/// The link once it has ended: nothing more is sent.
+struct Over;
+
+impl Outbox for Over {
+    fn send(&mut self, _: &RelayRecord) -> Result<(), climon2_link::Refused> {
+        Err(climon2_link::Refused::NotLinked)
+    }
+}
+
+/// Between two steps of a connection: what the hub monitor sent on session
+/// streams is acted on, against the sessions advertised to it, and each
+/// stream is served. Whether that gave the link something to send.
+fn stream_sessions(
+    end: &mut RelayEnd,
+    streams: &mut Streams<'_>,
+    advertising: Option<&Advertising>,
+) -> bool {
+    let advertised = |id: &SessionId| {
+        let advertising = advertising?;
+        advertising.advertiser.metadata(id).cloned()
+    };
+    let records = end.records();
+    streams.hear(records, advertised, end);
+    streams.broken(end.violations());
+    streams.serve(end)
 }
 
 /// Between two steps of a connection: a hub monitor that has just paired
@@ -352,7 +395,10 @@ mod tests {
         Found,
         tests::{id, live},
     };
-    use climon2_link::{Ended, HubClose, HubEnd, Invitation, Pin, RelayClose};
+    use climon2_link::{
+        Ended, HubClose, HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayClose,
+        RelayStream,
+    };
     use climon2_platform::link_socket;
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
@@ -410,6 +456,7 @@ mod tests {
     /// folder of its own, running in session 0xee and fed its discoveries.
     struct Running {
         _folder: tempfile::TempDir,
+        _embedded: tempfile::TempDir,
         files: KeyStore,
         identity: StaticKey,
         address: std::net::SocketAddr,
@@ -429,9 +476,18 @@ mod tests {
         );
         let fed = Fed::default();
         let sessions = fed.sessions(Some(id(0xee)));
-        let links = Links::start(listener, identity.clone(), "buildbox", remembered, sessions);
+        let (embedded, embedding) = crate::streams::tests::embedding(&["2.4.0"]);
+        let links = Links::start(
+            listener,
+            identity.clone(),
+            "buildbox",
+            remembered,
+            sessions,
+            embedding,
+        );
         Running {
             _folder: folder,
+            _embedded: embedded,
             files,
             identity,
             address,
@@ -529,6 +585,121 @@ mod tests {
             drive(&mut hub, &mut self.dial(), &mut System, &mut between).unwrap();
             advertised
         }
+    }
+
+    /// What a hub monitor saw of one session stream it opened over a real
+    /// link: every record on stream 1, and how the link ended.
+    struct Streamed {
+        records: Vec<RelayStream>,
+        link: Link<HubClose, RelayClose>,
+    }
+
+    impl Running {
+        /// A hub monitor with `own` links, feeds discovery `session`'s
+        /// live session and opens stream 1 for it once it is advertised.
+        /// Once the stream is opened it sends Close stream and ends the link
+        /// after Stream ended, when `close`; otherwise it drops the link.
+        fn stream(&self, own: StaticKey, session: u8, close: bool) -> Streamed {
+            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+            let relay = self.identity.public();
+            let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
+            let before = self.fed.started();
+            let mut fed = false;
+            let mut closing = false;
+            let mut records = Vec::new();
+            let mut between = |hub: &mut HubEnd| {
+                if !fed && self.fed.started() > before {
+                    self.fed.feed(Heard::Found(live(session, "vim")));
+                    fed = true;
+                }
+                let mut next = Next::Wait;
+                for record in hub.records() {
+                    match record {
+                        RelayRecord::Advertisement(Advertisement::Session(_)) => {
+                            let open = OpenStream {
+                                session: id(session).bytes(),
+                                generation: 5,
+                                credit: 1 << 20,
+                            };
+                            let open = HubRecord {
+                                stream: 1,
+                                record: HubStream::Open(open),
+                            };
+                            hub.send(&open).unwrap();
+                            next = Next::Step;
+                        }
+                        RelayRecord::Stream { stream: 1, record } => records.push(record),
+                        other => panic!("{other:?}"),
+                    }
+                }
+                let ended = matches!(records.last(), Some(RelayStream::Ended(_)));
+                match (records.len(), close, closing) {
+                    (1, false, _) => Ok(Next::Stop),
+                    (1, true, false) => {
+                        let close = HubRecord {
+                            stream: 1,
+                            record: HubStream::Close,
+                        };
+                        hub.send(&close).unwrap();
+                        closing = true;
+                        Ok(Next::Step)
+                    }
+                    _ if ended && matches!(hub.link(), Link::Established(_)) => {
+                        hub.close(HubClose::Disconnected).unwrap();
+                        Ok(Next::Step)
+                    }
+                    _ => Ok(next),
+                }
+            };
+            drive(&mut hub, &mut self.dial(), &mut System, &mut between).unwrap();
+            Streamed {
+                records,
+                link: hub.link().clone(),
+            }
+        }
+    }
+
+    /// STR-02 over a real link: a stream the hub monitor opens for an
+    /// advertised session starts that session's client and is answered
+    /// Stream opened; Close stream ends it with Stream ended, its last
+    /// record, and the link carries on.
+    #[test]
+    fn str_02_a_stream_opened_over_a_link_runs_its_client_until_closed() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let streamed = relay.stream(own, 0x21, true);
+        assert!(
+            matches!(streamed.records[0], RelayStream::Opened(_)),
+            "{:?}",
+            streamed.records
+        );
+        let RelayStream::Ended(ended) = &streamed.records[1] else {
+            panic!("{:?}", streamed.records);
+        };
+        assert_eq!(ended.reason, climon2_link::EndReason::ClientEnded);
+        assert_eq!(
+            streamed.link,
+            Link::Ended(Ended::Left(HubClose::Disconnected))
+        );
+        let calls = crate::streams::tests::the_fake(0x21).calls();
+        assert!(calls.contains(&"destroy".to_owned()), "{calls:?}");
+    }
+
+    /// LOSS-02 (#198, item 1): when a link is lost every stream's client is
+    /// stopped, cleaned up and destroyed.
+    #[test]
+    fn a_lost_link_stops_its_streams_clients() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let streamed = relay.stream(own, 0x22, false);
+        assert!(matches!(streamed.records[..], [RelayStream::Opened(_)]));
+        let fake = crate::streams::tests::the_fake(0x22);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !fake.calls().contains(&"destroy".to_owned()) {
+            assert!(std::time::Instant::now() < deadline, "{:?}", fake.calls());
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(fake.calls().contains(&"shutdown".to_owned()));
     }
 
     fn session(advertisement: &Advertisement) -> [u8; 16] {

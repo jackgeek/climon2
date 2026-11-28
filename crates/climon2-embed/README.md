@@ -4,7 +4,8 @@
 [client library](../../GLOSSARY.md#sessions) instance for one session on this
 machine. It is the lower of the two layers
 [ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md) splits
-the monitor into (#489). The monitor uses it today; the relay will. It is an
+the monitor into (#489). The monitor uses it, and the relay runs each session
+stream's client through it (#503). It is an
 ordinary Rust library, linked statically, and depends only on `climon2-core`
 and `climon2-platform`.
 
@@ -27,8 +28,16 @@ its consumer: for the monitor, the client supervisor
 | `admission` | The arithmetic of the admission ledger: what a release, a load and an instance each reserve, and whether reservations fit a capacity, so that every consumer counts memory and descriptors the same way. Pure. |
 
 A remote instance, a [session stream](../../GLOSSARY.md#monitor-links) of a
-monitor link, is the `Instance` interface's other adapter. It is planned and
-belongs to the monitor library, not to this crate.
+monitor link, is the `Instance` interface's other adapter. It belongs to the
+monitor library (`relayed.rs`), not to this crate (#503). For the relay this
+crate also has `Role::Relayed`, an instance that submits nothing first, and
+`Local::submit_native`, which submits a hub monitor's request as it stands
+and gives a refusal's result code. Terminal evidence keeps its generation and
+copied error, `Cleanup` keeps a run report's word on its workers, and
+`instance::terminal` reads terminal evidence for either adapter. The backlog,
+stall and admission ledgers take any session key, so a hub monitor names a
+remote session by its machine too, and `admission::stream` is what a session
+stream reserves.
 
 ## Rules
 

@@ -4,7 +4,7 @@
 //! final client outcome, worker cleanup, handle release, destroy and the
 //! owner thread's join. None stands in for another.
 
-use climon2_core::SessionId;
+use crate::machine::SessionAt;
 
 pub(crate) use climon2_embed::instance::{Leave, Terminal};
 
@@ -91,7 +91,7 @@ fn unconfirmed(step: &Option<Result<(), String>>, missing: &str, failed: &str) -
 pub(crate) struct Report {
     /// Each instance owned when shutdown began or since, and each earlier
     /// one whose cleanup is unconfirmed.
-    pub(crate) instances: Vec<(SessionId, Evidence)>,
+    pub(crate) instances: Vec<(SessionAt, Evidence)>,
     /// Shared work that had not finished: a release's load, a discovery
     /// pass, the client supervisor itself.
     pub(crate) unfinished: Vec<String>,
@@ -162,10 +162,9 @@ impl Report {
 mod tests {
     use super::*;
 
-    fn id(index: u8) -> SessionId {
-        format!("0d5c0000-0000-4000-8000-0000000000{index:02x}")
-            .parse()
-            .unwrap()
+    fn id(index: u8) -> SessionAt {
+        let id = format!("0d5c0000-0000-4000-8000-0000000000{index:02x}");
+        SessionAt::local(id.parse().unwrap())
     }
 
     /// An instance whose connection was current at shutdown, which left
@@ -179,6 +178,8 @@ mod tests {
                 leave,
                 detached: false,
                 closed: true,
+                generation: 1,
+                error: climon2_embed::instance::Error::default(),
             }),
             workers: Some(Ok(())),
             released: true,

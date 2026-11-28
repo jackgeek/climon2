@@ -6,22 +6,27 @@
 use crate::{
     discover::Discovery,
     links::{Links, Remembered, Sessions},
+    streams::Embedding,
 };
 use climon2_core::{
     SessionId,
-    config::{ConfigSource, RelayConfig},
-    layout::HomeLayout,
+    config::{ConfigSource, Limits, RelayConfig},
+    keys::ClientSettings,
+    layout::{HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey},
     relay::RelayArgs,
     session::enclosing_depth,
 };
+use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{StaticKey, display_name};
 use climon2_platform::{
+    home,
     home_lock::{self, Held, Taken},
     host_name,
     key_storage::KeyStore,
+    library::Failure,
     link_socket::{self, LinkListener},
-    private, randomness, terminal,
+    private, randomness, runtime, terminal,
 };
 use std::{ffi::OsString, io, net::SocketAddr, path::Path};
 
@@ -43,6 +48,8 @@ pub(crate) struct Startup {
     home: HomeLayout,
     /// The session it runs in, never served (U3).
     own: Option<SessionId>,
+    /// What each session stream's client is made from (#503).
+    embedding: Embedding,
 }
 
 /// A relay that has started: it accepts connections, and holds its home's
@@ -83,6 +90,7 @@ impl Startup {
         own: Option<SessionId>,
     ) -> io::Result<Self> {
         let (identity, remembered) = keys(&home)?;
+        let embedding = embedding(&home)?;
         let (listener, address) = listen(address)?;
         Self {
             listener,
@@ -92,6 +100,7 @@ impl Startup {
             remembered,
             home,
             own,
+            embedding,
         }
         .noted()
     }
@@ -118,6 +127,7 @@ impl Startup {
                 &name,
                 self.remembered,
                 sessions,
+                self.embedding,
             ),
             address: self.address,
             _lock: self.lock,
@@ -168,6 +178,38 @@ fn lock(home: &HomeLayout) -> io::Result<Held> {
     let links = home.links();
     private::private_directory(&links)?;
     home_lock::take(&links.join(LOCK)).and_then(held)
+}
+
+/// What each session stream's client is made from: the releases
+/// installed beside the relay, the home's runtime directory, prepared now,
+/// the default client keys and, until `relay.limits` arrives (#514),
+/// `monitor.limits`' defaults.
+fn embedding(home: &HomeLayout) -> io::Result<Embedding> {
+    let runtime = runtime::RuntimeDirectory::prepare(home.root())?;
+    let executables = home::executable_layout(VersionBinary::Relay)?
+        .ok()
+        .map(|layout| layout.home());
+    let keys = ClientSettings::default();
+    let limits = Limits::default();
+    Ok(Embedding {
+        load: executables.clone().map_or_else(uninstalled, load::loader),
+        executables,
+        home: home.clone(),
+        runtime: runtime.path().to_owned(),
+        escape: keys.escape_prefix().expect("the default escape prefix"),
+        take_control: keys.take_control_key(),
+        limits: limits.library(),
+        stack: limits.admission().stack_bytes,
+        filter: std::env::var("CLIMON2_LOG").unwrap_or_else(|_| "info".to_owned()),
+    })
+}
+
+/// A relay that runs from no version folder loads no library.
+fn uninstalled() -> Load {
+    Box::new(|_| {
+        let why = "the relay does not run from an installed version folder";
+        Err(Refusal::Library(Failure::MissingLibrary, why.to_owned()))
+    })
 }
 
 /// The relay's identity, made on its first start (ST5), and the hub

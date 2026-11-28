@@ -3,10 +3,11 @@
 //! with the time the monitor observed them; it decides which sessions need a
 //! client and what each row shows. Rows are keyed by machine and full
 //! session ID, which is never shown. A relay's advertisement adds, replaces
-//! and withdraws its remote rows (#502); they wait for a session stream
-//! (#503) as a local row waits for its client.
+//! and withdraws its remote rows (#502); each gets its client through a
+//! session stream (#503), as a local row gets its client.
 use crate::{
     machine::{Machine, SessionAt},
+    subject::Subject,
     terminal::Presentation,
 };
 use climon2_core::{SessionId, metadata::SessionMetadata};
@@ -301,6 +302,17 @@ enum Listing {
 }
 
 impl Listing {
+    /// What a client of the session on `machine` is for.
+    fn subject(&self, machine: Machine) -> Subject {
+        match (self, machine) {
+            (Self::Local(metadata), _) => Subject::Local(metadata.clone()),
+            (Self::Remote(session), Machine::Relay(relay)) => {
+                Subject::Remote(relay, Box::new(session.clone()))
+            }
+            (Self::Remote(_), Machine::Local) => unreachable!("a remote row is a relay's"),
+        }
+    }
+
     /// The command and its arguments, as text.
     fn command(&self) -> String {
         match self {
@@ -514,21 +526,29 @@ impl Row {
     }
 
     /// What Delete offers, unless a Delete is already under way: Remove
-    /// alone once the session is final or proven gone. A remote row offers
-    /// nothing until its Kill can cross a session stream (#503).
+    /// alone once the session is final or proven gone. A remote row's Kill
+    /// crosses its session stream (#503).
     fn offer(&self) -> Option<Offer> {
-        self.deletable().map(|(_, offer)| offer)
-    }
-
-    /// A local session's metadata and the Delete its row offers, unless
-    /// none is offered.
-    fn deletable(&self) -> Option<(&SessionMetadata, Offer)> {
-        let Listing::Local(metadata) = &self.listing else {
-            return None;
-        };
         let over = self.ended.is_some() || self.recovery == Some(Recovery::Gone);
         let offer = [Offer::TerminateAndRemove, Offer::Remove][usize::from(over)];
-        self.deleting.is_none().then_some((metadata, offer))
+        self.deleting.is_none().then_some(offer)
+    }
+
+    /// A row a relay advertises again after its link came back, or after it
+    /// was proven gone: it recovers again, and wants a client unless it
+    /// has one.
+    fn revive(&mut self, now: SystemTime) -> bool {
+        if self.recovery == Some(Recovery::Gone) {
+            self.recovery = None;
+        }
+        let wanted = !matches!(
+            self.connection,
+            Connection::Starting | Connection::Connected { .. }
+        );
+        if wanted {
+            self.connect(Connection::Starting, now);
+        }
+        wanted
     }
 
     fn recover(&mut self, recovery: Recovery) {
@@ -655,8 +675,8 @@ impl Registry {
 
     /// A new link connection to `relay` starts with nothing held: what the
     /// previous one advertised is discarded as if withdrawn, before its
-    /// fresh snapshot arrives (#195).
-    pub(crate) fn relinked(&mut self, relay: PublicKey) {
+    /// fresh snapshot arrives (#195). Returns every session it held.
+    pub(crate) fn relinked(&mut self, relay: PublicKey) -> Vec<SessionAt> {
         let held: Vec<_> = self
             .rows
             .keys()
@@ -664,20 +684,36 @@ impl Registry {
             .cloned()
             .collect();
         held.iter().for_each(|id| self.gone(id));
+        held
     }
 
     /// `relay` advertised `session`, new or changed: its row lists what
-    /// was advertised last.
-    pub(crate) fn advertised(&mut self, relay: PublicKey, session: Session, now: SystemTime) {
+    /// was advertised last. Returns what its client is started for when
+    /// it now needs one: a new row, or one without a client (#503). A
+    /// dismissed session is never listed again in this run (#117).
+    pub(crate) fn advertised(
+        &mut self,
+        relay: PublicKey,
+        session: Session,
+        now: SystemTime,
+    ) -> Option<Subject> {
         let id = SessionAt::remote(relay, SessionId::from_bytes(session.id));
-        let listing = Listing::Remote(session);
-        match self.rows.get_mut(&id) {
-            Some(row) => row.listing = listing,
-            None => {
-                self.rows
-                    .insert(id, Row::new(listing, Connection::None, now));
-            }
+        if self.dismissed.contains(&id) {
+            return None;
         }
+        let listing = Listing::Remote(session.clone());
+        let wanted = match self.rows.get_mut(&id) {
+            Some(row) => {
+                row.listing = listing;
+                row.revive(now)
+            }
+            None => {
+                let row = Row::new(listing, Connection::Starting, now);
+                self.rows.insert(id, row);
+                true
+            }
+        };
+        wanted.then(|| Subject::Remote(relay, Box::new(session)))
     }
 
     /// `relay` withdrew the session `id`: discovery on its machine proved it
@@ -751,16 +787,15 @@ impl Registry {
 
     /// Confirms Delete on `id`'s row as [`Registry::offer`] offers it now,
     /// so a session that became final meanwhile is only removed: the row
-    /// shows the Delete under way. Returns its metadata and the offer
-    /// confirmed, unless nothing was offered.
-    pub(crate) fn confirm(&mut self, id: &SessionAt) -> Option<(SessionMetadata, Offer)> {
+    /// shows the Delete under way. Returns what its client is for and the
+    /// offer confirmed, unless nothing was offered.
+    pub(crate) fn confirm(&mut self, id: &SessionAt) -> Option<(Subject, Offer)> {
         let row = self.rows.get_mut(id)?;
-        let (metadata, offer) = row
-            .deletable()
-            .map(|(metadata, offer)| (metadata.clone(), offer))?;
+        let offer = row.offer()?;
+        let subject = row.listing.subject(id.machine);
         row.deleting = Some(Deleting::of(offer));
         row.kill_error = None;
-        Some((metadata, offer))
+        Some((subject, offer))
     }
 
     /// Why a confirmed Delete's Kill on `id` was refused or is unconfirmed.
@@ -1624,7 +1659,7 @@ mod tests {
         );
         let confirmed = registry
             .confirm(&live)
-            .map(|(metadata, offer)| (SessionAt::local(metadata.session_id), offer));
+            .map(|(subject, offer)| (subject.at(), offer));
         assert_eq!(confirmed, Some((live.clone(), Offer::TerminateAndRemove)));
         assert_eq!(registry.offer(&live), None);
         assert_eq!(registry.confirm(&live), None);
@@ -1757,8 +1792,8 @@ mod tests {
             machines(&registry),
             [
                 "Unavailable|local|top",
-                "Unavailable|laptop|htop",
-                "Unavailable|buildbox|vim notes.txt"
+                "Starting|laptop|htop",
+                "Starting|buildbox|vim notes.txt"
             ]
         );
         let ids: Vec<_> = registry.rows().into_iter().map(|row| row.id).collect();
@@ -1782,26 +1817,35 @@ mod tests {
         assert_eq!(registry.rows()[0].machine, None);
     }
 
-    /// ADV-01 and ADV-04 (pure supplement; #195): an advertisement adds a
-    /// row and a later one replaces what it lists; a withdrawal applies the
-    /// local row rule, so a row never connected is dropped and a connected
-    /// one stays Disconnected. A remote row needs no local client and
-    /// offers no Delete until its session stream exists (#503).
+    /// ADV-01, ADV-04 and STR-02 (pure supplement; #195, #503): an
+    /// advertisement adds a row, which wants a client through a session
+    /// stream, and a later one replaces what it lists; a withdrawal applies
+    /// the local row rule, so a row never connected is dropped and a
+    /// connected one stays Disconnected. A remote row offers Delete as a
+    /// local one does, for its remote session.
     #[test]
     fn adv_04_advertisements_add_and_replace_rows_and_withdrawals_follow_the_local_rule() {
         let mut registry = Registry::new(None);
         registry.relay(FIRST, "buildbox".to_owned());
-        registry.advertised(FIRST, advertisement(1, b"vim", &[]), at(1));
+        let vim = advertisement(1, b"vim", &[]);
+        let wanted = registry.advertised(FIRST, vim.clone(), at(1));
+        assert_eq!(wanted, Some(Subject::Remote(FIRST, Box::new(vim))));
         registry.advertised(FIRST, advertisement(2, b"top", &[]), at(1));
-        registry.advertised(FIRST, advertisement(1, b"nvim", &[]), at(2));
+        let nvim = advertisement(1, b"nvim", &[]);
+        assert_eq!(registry.advertised(FIRST, nvim.clone(), at(2)), None);
         assert_eq!(
             machines(&registry),
-            ["Unavailable|buildbox|nvim", "Unavailable|buildbox|top"]
+            ["Starting|buildbox|nvim", "Starting|buildbox|top"]
         );
         assert_eq!(registry.rows()[0].since, at(1), "a change keeps its row");
         assert_eq!(registry.kind(&remote(FIRST, 1)), Some(Kind::Unconnected));
-        assert_eq!(registry.offer(&remote(FIRST, 1)), None);
-        assert_eq!(registry.confirm(&remote(FIRST, 1)), None);
+        assert_eq!(
+            registry.offer(&remote(FIRST, 1)),
+            Some(Offer::TerminateAndRemove)
+        );
+        let confirmed = registry.confirm(&remote(FIRST, 1));
+        let subject = Subject::Remote(FIRST, Box::new(nvim));
+        assert_eq!(confirmed, Some((subject, Offer::TerminateAndRemove)));
 
         let opened = ClientEvent::Opened { status: false };
         registry.client(&remote(FIRST, 2), opened, at(3));
@@ -1812,8 +1856,11 @@ mod tests {
         assert_eq!(registry.recovery(&remote(FIRST, 2)), Some(&Recovery::Gone));
     }
 
-    /// ADV-04 (#195): a new link connection to a relay discards what the
-    /// previous one advertised, and only that relay's.
+    /// ADV-04 and STR-02 (#195, #503): a new link connection to a relay
+    /// discards what the previous one advertised, and only that relay's. A
+    /// connected row it advertises again recovers again and wants a fresh
+    /// client; one whose client is starting or connected wants none, and a
+    /// dismissed one never comes back.
     #[test]
     fn adv_04_a_new_link_connection_discards_what_its_relay_advertised() {
         let mut registry = Registry::new(None);
@@ -1824,12 +1871,42 @@ mod tests {
         registry.advertised(SECOND, advertisement(1, b"htop", &[]), at(1));
         let local = metadata(&id(1), "2026-11-13T10:00:00.000Z", "bash", &[]);
         registry.discovered(local, Found::Uncertain, at(1));
-        registry.relinked(FIRST);
+        let opened = ClientEvent::Opened { status: false };
+        registry.client(&remote(FIRST, 1), opened.clone(), at(2));
+        registry.client(&remote(FIRST, 1), ClientEvent::Ended, at(3));
+        let held = registry.relinked(FIRST);
+        assert_eq!(held, [remote(FIRST, 1), remote(FIRST, 2)]);
         assert_eq!(
             machines(&registry),
-            ["Unavailable|local|bash", "Unavailable|laptop|htop"]
+            [
+                "Disconnected|buildbox|vim",
+                "Unavailable|local|bash",
+                "Starting|laptop|htop"
+            ]
+        );
+        assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(&Recovery::Gone));
+        let again = registry.advertised(FIRST, advertisement(1, b"vim", &[]), at(4));
+        assert!(again.is_some(), "a connected row wants a fresh client");
+        assert_eq!(registry.recovery(&remote(FIRST, 1)), None);
+        assert_eq!(registry.kind(&remote(FIRST, 1)), Some(Kind::Unconnected));
+        assert!(
+            registry
+                .advertised(FIRST, advertisement(1, b"vim", &[]), at(5))
+                .is_none()
+        );
+        registry.client(&remote(FIRST, 1), opened, at(6));
+        assert!(
+            registry
+                .advertised(FIRST, advertisement(1, b"vim", &[]), at(7))
+                .is_none()
         );
         registry.advertised(FIRST, advertisement(2, b"top", &[]), at(2));
+        assert_eq!(machines(&registry).len(), 4);
+        registry.dismiss(&remote(FIRST, 2));
+        assert_eq!(
+            registry.advertised(FIRST, advertisement(2, b"top", &[]), at(8)),
+            None
+        );
         assert_eq!(machines(&registry).len(), 3);
     }
 
