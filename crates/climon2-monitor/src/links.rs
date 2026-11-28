@@ -58,7 +58,7 @@ pub enum Refusal {
     /// The pairing run failed: a wrong PIN, interference, or no relay.
     Failed,
     /// It shares no link revision with this monitor; these are its own.
-    Incompatible(Vec<u16>),
+    Incompatible(Revisions),
     /// The pairing ran, but the first pinned-key link did not succeed.
     FirstLink,
 }
@@ -81,17 +81,19 @@ impl Refusal {
         match self {
             Self::NoInvitation => format!("the relay at {address} has no link invitation open"),
             Self::Failed => failed("wrong PIN or interference"),
-            Self::Incompatible(theirs) => failed(&incompatible(theirs)),
+            Self::Incompatible(theirs) => failed(&incompatible(&Revisions::published(), theirs)),
             Self::FirstLink => failed("its first link did not succeed"),
         }
     }
 }
 
-fn incompatible(theirs: &[u16]) -> String {
-    let ours = Revisions::published();
+/// Why a relay that supports `theirs` cannot link with this monitor, which
+/// supports `ours`: both lists, and the machine to upgrade (V15).
+pub(crate) fn incompatible(ours: &Revisions, theirs: &Revisions) -> String {
+    let machine = ["the relay's machine", "this machine"][usize::from(ours.is_behind(theirs))];
     format!(
-        "it shares no link revision with this monitor (relay {theirs:?}, monitor {:?})",
-        ours.as_slice()
+        "it shares no link revision with this monitor (relay {theirs}; monitor {ours}): \
+         upgrade climon2 on {machine}"
     )
 }
 
@@ -206,9 +208,7 @@ fn outcome(opening: &Opening, pairing: &PairingRun) -> Result<Introduction, Refu
     match (opening, pairing) {
         (_, PairingRun::Paired(relay)) => Ok(relay.clone()),
         (Opening::PairingUnavailable, _) => Err(Refusal::NoInvitation),
-        (Opening::Incompatible { theirs }, _) => {
-            Err(Refusal::Incompatible(theirs.as_slice().to_vec()))
-        }
+        (Opening::Incompatible { theirs }, _) => Err(Refusal::Incompatible(theirs.clone())),
         _ => Err(Refusal::Failed),
     }
 }
@@ -268,5 +268,30 @@ struct System;
 impl Randomness for System {
     fn fill(&mut self, bytes: &mut [u8]) {
         randomness::fill(bytes).expect("the operating system's generator gives bytes");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn revisions(list: &[u16]) -> Revisions {
+        Revisions::new(list).unwrap()
+    }
+
+    /// V15: the machine to upgrade is the one whose newest revision is the
+    /// older, whichever end that is.
+    #[test]
+    fn an_incompatible_relay_is_told_apart_by_the_machine_to_upgrade() {
+        assert_eq!(
+            incompatible(&revisions(&[2, 3]), &revisions(&[1])),
+            "it shares no link revision with this monitor (relay 1; monitor 2, 3): \
+             upgrade climon2 on the relay's machine"
+        );
+        assert_eq!(
+            incompatible(&revisions(&[1]), &revisions(&[2])),
+            "it shares no link revision with this monitor (relay 2; monitor 1): \
+             upgrade climon2 on this machine"
+        );
     }
 }
