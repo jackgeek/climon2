@@ -73,8 +73,18 @@ tickets.
   client is not drained while one waits. Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its
-  run report. Nothing is retried. When a link ends, its connection's thread
-  waits until every stream's client is cleaned up and joined.
+  run report. Nothing is retried. However a link ends, every stream's
+  client is shut down at once, which sends the daemon a deliberate Leave
+  and waits at most `deadlines.leave_ms` for it, so no session ends because
+  a link ended; its connection's thread waits until every stream's client
+  is cleaned up and joined.
+- **Link loss** (#504). The relay's current link is the one established
+  last (`current.rs`). A new link from the hub monitor that is already
+  linked takes the place of its old one, which closes as "superseded by
+  your own new connection", so a half-dead link never locks it out. The
+  screen names the linked hub monitor under the invitation, and says "Link
+  lost, waiting for" it once that link is lost; the relay keeps listening
+  and never dials. A drop sets no hold, lifts none and forgets nobody.
 - **Stop.** `s` stops it with status 0, SIGTERM with 143, and a closing
   terminal (SIGHUP, or its input closing) with 129. Each stop restores the
   terminal and names no log. The listener and the lock go with the process.
@@ -89,6 +99,7 @@ for macOS and Linux only.
 | `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
+| `current` | The relay's current link: which connection holds it, which one it supersedes, and what the screen says of it. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
 | `discover` | Discovery passes for one link, on a thread of their own, reporting each outcome and each pass's end. |
@@ -112,14 +123,16 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
 - `tests/relay.rs` runs the executable in a real terminal with no CLI in
   front of it: what it binds and shows, each start failure and each stop.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `desk.rs`,
-  `unix.rs`, `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs` and
-  `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
+  `unix.rs`, `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`,
+  `current.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
-  what it advertises, and opens and closes a session stream. `streams.rs`
+  what it advertises, opens and closes a session stream, and supersedes one
+  hub monitor's old link with its new one. `streams.rs`
   runs streams over a fake client library (`streams/tests.rs`); `records.rs`
   checks every record kind and request against the protocol's layouts.
 - The Pair layer's advertisement scenarios are in
-  `climon2-e2e/tests/remote.rs`, and its session-stream scenarios in
-  `climon2-e2e/tests/streams.rs`.
+  `climon2-e2e/tests/remote.rs`, its session-stream scenarios in
+  `climon2-e2e/tests/streams.rs`, and its link loss scenarios in
+  `climon2-e2e/tests/loss.rs`.
 - `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.

@@ -15,6 +15,9 @@ pub mod pair;
 pub mod passive;
 #[allow(dead_code)]
 pub mod proxy;
+/// Only the Pair-layer suites that drive remote sessions use it.
+#[allow(dead_code)]
+pub mod remote;
 /// Only the content fixtures' hub-side replay uses it (#518).
 #[allow(dead_code)]
 pub mod replay;
@@ -187,6 +190,12 @@ impl Package {
     }
 
     pub fn client_pid(&self) -> i32 {
+        self.pid_of("climon2-client")
+    }
+
+    /// The process of this package's isolation that runs the executable
+    /// `name`.
+    pub fn pid_of(&self, name: &str) -> i32 {
         self.pids()
             .into_iter()
             .find(|pid| {
@@ -196,9 +205,9 @@ impl Package {
                     .unwrap();
                 Path::new(String::from_utf8_lossy(&output.stdout).trim())
                     .file_name()
-                    .is_some_and(|name| name == "climon2-client")
+                    .is_some_and(|comm| comm == name)
             })
-            .expect("installed client owns the outer PTY")
+            .unwrap_or_else(|| panic!("no {name} runs"))
     }
 
     pub fn bash(&self, bash: &Path) -> CommandBuilder {

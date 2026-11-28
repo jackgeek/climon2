@@ -147,7 +147,7 @@ fn rev_02_an_incompatible_relay_says_upgrade_and_is_redialled_slowly() {
     served.say(Advertisement::SnapshotComplete);
     until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
 
-    let refused = relay.refuse(Revisions::new(&[2, 3]).unwrap());
+    let refused = relay.refuse_opening(Revisions::new(&[2, 3]).unwrap());
     served.drop_link();
     let theirs = Revisions::published();
     assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
@@ -176,7 +176,7 @@ fn rev_05_a_relays_release_is_logged_and_changes_nothing() {
         let relay = TestRelay::new();
         let (stored, own) = record(&relay, "buildbox");
         remember(&root, &[stored]);
-        let served = relay.serve_as(release, own.public());
+        let served = relay.serve_release(release, own.public());
         let mut monitor = started(&root);
         served.say(session(1, "vim"));
         served.say(Advertisement::SnapshotComplete);

@@ -6,7 +6,7 @@
 
 use climon2_link::{
     Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, PublicKey,
-    Randomness, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
+    Randomness, RelayClose, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
 };
 use std::{
     io::{self, ErrorKind, Read, Write},
@@ -99,9 +99,18 @@ impl StandInRelay {
 
     /// [`StandInRelay::advertising`], stating `release` in each Hello.
     pub fn advertising_as(release: &str, advertised: Vec<Advertisement>) -> Self {
-        Self::serving_as(release, move || {
+        Self::serving_as(release, None, move || {
             let mut unsaid = Some(advertised.clone());
             Box::new(move |end: &mut RelayEnd| advertise(end, &mut unsaid))
+        })
+    }
+
+    /// An exact stand-in that pairs once and takes the first link after
+    /// it, then refuses every later link connection with `reason`, as a
+    /// relay on hold or busy with another hub monitor does.
+    pub fn refusing(reason: RelayClose) -> Self {
+        Self::serving_as("0.0.0-stand-in", Some(reason), || {
+            Box::new(|end: &mut RelayEnd| advertise(end, &mut None))
         })
     }
 
@@ -111,11 +120,16 @@ impl StandInRelay {
     /// sees the relay's end and says what comes next. Each link stays up
     /// until the hub monitor ends it.
     pub fn serving(script: impl Fn() -> Script + Send + 'static) -> Self {
-        Self::serving_as("0.0.0-stand-in", script)
+        Self::serving_as("0.0.0-stand-in", None, script)
     }
 
-    /// [`StandInRelay::serving`], stating `release` in each Hello.
-    fn serving_as(release: &str, script: impl Fn() -> Script + Send + 'static) -> Self {
+    /// [`StandInRelay::serving`], stating `release` in each Hello, and
+    /// refusing every link after the first with `refusal` if one is given.
+    fn serving_as(
+        release: &str,
+        refusal: Option<RelayClose>,
+        script: impl Fn() -> Script + Send + 'static,
+    ) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -133,6 +147,7 @@ impl StandInRelay {
             identity: identity.clone(),
             script: Box::new(script),
             release: release.to_owned(),
+            refusal,
             started,
             finishing: Arc::clone(&finishing),
             refusing: Arc::clone(&refusing),
@@ -195,6 +210,8 @@ struct Advertiser {
     identity: StaticKey,
     script: Box<dyn Fn() -> Script + Send>,
     release: String,
+    /// What every link after the first is refused with, if anything.
+    refusal: Option<RelayClose>,
     started: Instant,
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
@@ -211,6 +228,7 @@ impl Advertiser {
         };
         let remembered = vec![PublicKey::from_bytes(*hub.key())];
         self.listener.set_nonblocking(true).unwrap();
+        let mut linked = false;
         while !self.finishing.load(Ordering::Relaxed) {
             let Ok((stream, _)) = self.listener.accept() else {
                 thread::sleep(Duration::from_millis(10));
@@ -225,6 +243,10 @@ impl Advertiser {
                 remembered.clone(),
                 hello,
             );
+            if let (Some(reason), true) = (self.refusal, linked) {
+                link = link.refusing(remembered[0], reason);
+            }
+            linked = true;
             let mut wire = Wire {
                 stream,
                 started: self.started,

@@ -4,6 +4,7 @@
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
 use crate::machine::SessionAt;
+use climon2_link::PublicKey;
 
 /// One action, by what it acts on: which row is chosen, what drives the
 /// selected session, or what the user looks at.
@@ -12,6 +13,7 @@ pub enum Action {
     Choose(Choice),
     Drive(Drive),
     Look(Look),
+    Link(Linking),
 }
 
 /// Which row is chosen, or removed.
@@ -65,4 +67,12 @@ pub struct Paste {
     pub bytes: Vec<u8>,
     /// This part ends its paste.
     pub ends: bool,
+}
+
+/// What the user does to a relay's link (spec #488, the links dialog).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Linking {
+    /// Reconnect: a relay that waits to be dialled again is dialled at
+    /// once, skipping the rest of the wait (#477, item 11).
+    Reconnect(PublicKey),
 }
