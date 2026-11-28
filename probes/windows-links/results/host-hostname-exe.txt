@@ -1,0 +1,2 @@
+hostname.exe: WIN-A751F7IN4JA
+Tcpip Hostname=WIN-A751F7IN4JA NV Hostname=WIN-A751F7IN4JA Domain= ComputerName=WIN-A751F7IN4JA
