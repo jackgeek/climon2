@@ -6,7 +6,7 @@
 //! passive client per live session, and once its first discovery pass's
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
-    action::{Action, Choice, Drive, Look, Paste as Part},
+    action::{Action, Choice, Drive, Linking, Look, Paste as Part},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
     consumer::Consumer,
@@ -15,9 +15,9 @@ use crate::{
     initial::Initial,
     machine::SessionAt,
     pressure,
-    registry::{self, ClientEvent, Kind, Offer, Registry, Report, View},
+    registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
-    remote::{Dialling, Heard, Remote},
+    remote::{Dialling, Heard, LinkState, Remote},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
     subject::Subject,
@@ -43,6 +43,7 @@ use climon2_vt::{
 use std::{
     collections::BTreeMap,
     io, mem,
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -83,6 +84,10 @@ pub struct Inputs {
     pub filter: String,
     /// Where the monitor's threads log.
     pub dispatch: tracing::Dispatch,
+    /// The clock the relays' links run on: their keepalives, their silence
+    /// and the waits before each redial (#504). A consumer gives the
+    /// system's clock; a test can give one it moves itself.
+    pub link_clock: Arc<dyn Clock + Send + Sync>,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -206,6 +211,7 @@ impl Monitor {
             own,
             filter,
             dispatch,
+            link_clock,
         } = inputs;
         let prefix = config.escape_prefix();
         let hints = config.settings().show_key_hints;
@@ -213,9 +219,9 @@ impl Monitor {
         let limits = &config.settings().limits;
         let dialling = Dialling {
             largest_record: limits.library().wire_frame_bytes,
-            redial: Duration::from_millis(limits.retry().initial_ms.into()),
+            retry: limits.retry(),
         };
-        let remote = Remote::start(&home, dialling)?;
+        let remote = Remote::start(&home, dialling, link_clock)?;
         let context = context(&home, load, &config, filter, remote.streams())?;
         let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);
@@ -268,6 +274,7 @@ impl Monitor {
             Action::Choose(choice) => self.choose_row(choice, now, consumer),
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
+            Action::Link(Linking::Reconnect(relay)) => self.remote.reconnect(&relay),
         }
         self.events()
     }
@@ -300,6 +307,12 @@ impl Monitor {
             Look::Dismiss => self.toasts.dismiss(now),
             Look::Acknowledge => self.defer_acknowledgement(),
         }
+    }
+
+    /// Where the link to the relay with `relay`'s key stands, while the
+    /// monitor dials it (#504).
+    pub fn link_state(&self, relay: &PublicKey) -> Option<LinkState> {
+        self.remote.state(relay)
     }
 
     /// What its consumer has yet to deliver, taken.
@@ -696,6 +709,12 @@ impl Monitor {
                 }
                 Heard::Advertised(relay, advertisement) => {
                     self.advertised(relay, advertisement, now);
+                }
+                Heard::Down { relay, why, next } => {
+                    let why = why.to_owned();
+                    let recovery =
+                        next.map_or(Recovery::Rejected(why.clone()), |_| Recovery::Retrying(why));
+                    self.registry.down(relay, &recovery);
                 }
             }
         }
