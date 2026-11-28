@@ -36,6 +36,9 @@ pub(crate) enum Found {
 pub(crate) enum ClientEvent {
     /// Monitor Open succeeded, selecting `status-v1` or not.
     Opened { status: bool },
+    /// A remote session's relay found it with a controller, or not, when
+    /// it started this client (#505): the first thing the client says.
+    Controlled(bool),
     /// The session waits for, or a passive retry started, a fresh client.
     Starting,
     /// The session is resource-blocked (#120): admission cannot reserve

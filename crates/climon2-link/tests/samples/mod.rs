@@ -131,14 +131,28 @@ pub fn from_relay(stream: u32, record: RelayStream) -> RelayRecord {
 }
 
 /// The Stream opened page's example: a library that offers `status-v1`.
+/// Stream opened as its page's example gives it: a library that offers
+/// `status-v1`, for a session the relay found with no controller.
 pub fn stream_opened() -> RelayStream {
-    RelayStream::Opened(StreamOpened {
-        capabilities: vec!["status-v1".to_owned()],
-    })
+    stream_opened_found(false)
 }
 
 pub fn stream_opened_record() -> Vec<u8> {
-    hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31")
+    stream_opened_found_record(false)
+}
+
+/// The same, for a session the relay found `controlled` or not (#505).
+pub fn stream_opened_found(controlled: bool) -> RelayStream {
+    RelayStream::Opened(StreamOpened {
+        capabilities: vec!["status-v1".to_owned()],
+        controlled,
+    })
+}
+
+pub fn stream_opened_found_record(controlled: bool) -> Vec<u8> {
+    let mut record = hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31");
+    record.push(u8::from(controlled));
+    record
 }
 
 /// A relay linked with the stand-in, with stream 1 opened by the stand-in

@@ -42,7 +42,7 @@ struct Hub {
 impl Hub {
     fn new() -> Self {
         let (directory, root) = home();
-        let relay = TestRelay::answering(Streams::Play);
+        let relay = TestRelay::answering(Streams::PLAY);
         let (stored, own) = record(&relay, "buildbox");
         remember(&root, std::slice::from_ref(&stored));
         let clock = Manual::new();
