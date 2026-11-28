@@ -324,6 +324,7 @@ name = "climon2-e2e"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
+ "climon2-embed",
  "climon2-fixtures",
  "climon2-install",
  "climon2-link",
@@ -334,6 +335,7 @@ dependencies = [
  "portable-pty",
  "serde_json",
  "sha2 0.10.9",
+ "snow",
  "tempfile",
 ]
 
@@ -469,6 +471,7 @@ dependencies = [
  "climon2-test-term",
  "nix 0.31.3",
  "ratatui",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

@@ -18,7 +18,7 @@ pub(crate) enum Key {
 /// while a hub monitor is linked, and accept links in its place on hold.
 pub(crate) fn bar(state: &State) -> &'static str {
     match state {
-        State::Listening | State::Lost(_) => " p Pair  s Stop",
+        State::Listening | State::Lost(_) | State::Incompatible(_) => " p Pair  s Stop",
         State::Linked(..) => " p Pair  c Cut the link  s Stop",
         State::OnHold => " p Pair  a Accept links  s Stop",
     }

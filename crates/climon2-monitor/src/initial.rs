@@ -68,10 +68,8 @@ impl Initial {
     /// The monitor started `id`'s client at `now`: collection waits for it
     /// while the first pass runs.
     pub(crate) fn started(&mut self, id: SessionAt, now: Instant) {
-        if let Phase::Collecting {
-            passed: false,
-            deadlines,
-        } = &mut self.phase
+        if let Phase::Collecting { passed, deadlines } = &mut self.phase
+            && !*passed
         {
             deadlines.insert(id, now + self.start);
         }

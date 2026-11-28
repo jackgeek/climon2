@@ -2,11 +2,14 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{Package, TIMEOUT};
+use super::{LIBRARY, Package, TIMEOUT};
 use climon2_core::layout::ExecutableHome;
-use climon2_test_term::{bin_path, output_within, process_command};
+use climon2_fixtures::second_release;
+use climon2_install::{Payload, install};
+use climon2_test_term::{bin_path, copy_executable, output_within, process_command};
 use serde_json::Value;
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -105,4 +108,56 @@ pub fn scenario_command(package: &Package, name: &str, input: &Value) -> Command
     let mut command = host(&home(package), VERSION, package.isolation.home());
     command.arg(name).arg(input.to_string());
     command
+}
+
+/// What every test-hooks build contains, and the second-release fixture's
+/// library must not.
+const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
+
+/// Packages a release as a release archive lays it out, the launcher and a
+/// version folder of the installed release's executables with `daemon` and
+/// `library` instead of its own, and installs it as `version` with the real
+/// installer, which keeps the installed release and points `current` at the
+/// new one.
+pub fn install_release(package: &Package, version: &str, daemon: &Path, library: &Path) {
+    let installed = package.executable_home();
+    let staged = package.isolation.home().join(format!("release {version}"));
+    let folder = staged.join(version);
+    fs::create_dir_all(&folder).unwrap();
+    copy_executable(&installed.join("c2"), &staged.join("c2"));
+    for name in climon2_install::version_files() {
+        let source = match name.as_str() {
+            LIBRARY => library.to_owned(),
+            "climon2-daemon" => daemon.to_owned(),
+            _ => installed.join(VERSION).join(&name),
+        };
+        copy_executable(&source, &folder.join(&name));
+    }
+    let payload = Payload::from_directory(&staged, version).unwrap();
+    install(&payload, &installed).unwrap();
+}
+
+/// The second-release fixture's daemon and library, as Cargo built them.
+pub fn second_release_artifacts() -> (PathBuf, PathBuf) {
+    let daemon = bin_path(second_release::DAEMON);
+    (
+        daemon.clone(),
+        second_release::library(daemon.parent().unwrap()),
+    )
+}
+
+/// Installs the second-release fixture as release 0.0.97, after checking
+/// that its library carries no test-hook marker: its missing fault points
+/// are the private behaviour the Fault case relies on.
+pub fn install_second_release(package: &Package) {
+    let (daemon, library) = second_release_artifacts();
+    let bytes = fs::read(&library).unwrap();
+    assert!(
+        !bytes
+            .windows(HOOK_MARKER.len())
+            .any(|window| window == HOOK_MARKER),
+        "{} carries the test-hook marker",
+        library.display()
+    );
+    install_release(package, second_release::VERSION, &daemon, &library);
 }

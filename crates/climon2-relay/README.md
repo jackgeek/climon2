@@ -44,7 +44,11 @@ later tickets.
   marking those its client controls; it never shows session content.
   `Link lost, waiting for <name>` (red) shows the address it listens on.
   `On hold` (yellow) says every hub monitor is refused and every pairing
-  kept. Every event line is written to the relay's log too. The key bar is
+  kept. `Incompatible` (yellow) names the address a hub monitor that shares
+  no link revision dialled from, marked unauthenticated, with both ends'
+  link revisions and the machine to upgrade (#508), until a hub monitor
+  links or pairs; a live invitation stays and loses no attempt, and an
+  event line records it once per list it offers. Every event line is written to the relay's log too. The key bar is
   `p Pair  s Stop`, with `c Cut the link` while linked and `a Accept links`
   in its place on hold.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts) and shows
