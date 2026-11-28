@@ -425,7 +425,7 @@ fn stream_sessions(
 ) -> bool {
     let advertised = |id: &SessionId| {
         let advertising = advertising?;
-        advertising.advertiser.metadata(id).cloned()
+        advertising.advertiser.advertised(id).cloned()
     };
     let records = end.records();
     streams.hear(records, advertised, end);

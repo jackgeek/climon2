@@ -1339,6 +1339,21 @@ silence threshold, both fixed by link revision 1, and redials by itself
 `tests/streams.rs` a dropped link's rows; the Pair layer is in
 `climon2-e2e/tests/loss.rs`.
 
+## Taking control back after a reconnect (#505)
+
+The one exception to passive recovery, for remote sessions only (L9;
+resolution #198, item 9). `reacquire.rs`, pure, holds at most one session:
+the remote one selected and controlled when its client ended. Its
+relay's next link, then a new client whose Stream opened says the relay
+found it with no controller (`ClientEvent::Controlled(false)`, drained
+first, `relayed.rs`), lets the monitor send one Acquire once that client
+is open. Any selection change in between, a client found controlled, or
+one opened without a reconnect, as after a stream fell behind, leaves
+recovery passive. A client that took control and left again during the
+gap is not seen, and control is taken back (owner decision, 2026-11-28).
+Local sessions never take part. `tests/streams.rs` proves LOSS-06 through
+the library; the Pair layer is in `climon2-e2e/tests/loss.rs`.
+
 ## Specification mapping
 
 Monitor-layer tests drive the installed product from `climon2-e2e`'s

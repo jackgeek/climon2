@@ -155,6 +155,35 @@ fn str_03_the_relays_stream_records_have_their_published_layouts() {
     }
 }
 
+/// Stream opened says whether the relay found the session with a
+/// controller (#505): its page's example, and the same with one, both
+/// ways.
+#[test]
+fn str_03_stream_opened_says_whether_the_session_had_a_controller() {
+    let examples = [
+        (
+            false,
+            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 00"),
+        ),
+        (
+            true,
+            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 01"),
+        ),
+    ];
+    for (controlled, bytes) in examples {
+        let record = from_relay(1, samples::stream_opened_found(controlled));
+        let (mut relay, mut stand_in) = relay_opened(false);
+        relay.send(&record).expect("sent");
+        let output = step(&mut relay, LATER, Input::Tick);
+        assert_eq!(stand_in.open(&output.bytes), [on(1, &bytes)], "{record:?}");
+
+        let (mut hub, mut stand_in) = hub_opened(false);
+        let unit = stand_in.unit(1, 0, &bytes);
+        step(&mut hub, LATER, Input::Bytes(&unit));
+        assert_eq!(hub.records(), [record]);
+    }
+}
+
 /// Whether a relay that has answered stream 1 ends the link with "protocol
 /// violation" when the stand-in sends `units`, delivering nothing.
 fn relay_refuses(units: impl FnOnce(&mut StandIn) -> Vec<u8>) -> bool {
@@ -238,7 +267,8 @@ fn a_record_in_its_layout_is_taken() {
 }
 
 /// What no layout allows, though every length is right: a value that
-/// selects no layout, a client interface revision other than 1, text that
+/// selects no layout, a client interface revision other than 1, a
+/// controlled flag other than 0 or 1, text that
 /// is not UTF-8, and a count larger than the body holds.
 #[test]
 fn a_value_that_breaks_a_layout_ends_the_link() {
@@ -281,7 +311,7 @@ fn a_value_that_breaks_a_layout_ends_the_link() {
         "interface revision 2"
     );
 
-    let not_utf8 = hex("21 00 00 00 01 00 00 00 01 ff");
+    let not_utf8 = hex("21 00 00 00 01 00 00 00 01 ff 00");
     let (mut hub, mut stand_in) = hub_opened(false);
     let unit = stand_in.unit(1, 0, &not_utf8);
     let output = step(&mut hub, LATER, Input::Bytes(&unit));
@@ -290,6 +320,12 @@ fn a_value_that_breaks_a_layout_ends_the_link() {
         [VIOLATION],
         "a token not UTF-8"
     );
+
+    for controlled in [2_u8, 0xff] {
+        let mut opened = samples::stream_opened_record();
+        *opened.last_mut().expect("a byte") = controlled;
+        assert!(hub_refused_on_answer(&opened), "controlled {controlled}");
+    }
 
     let counted = hex("49 00 00 00 00 00 00 00 09 ff ff ff ff 00 00 00 01 61");
     assert!(
