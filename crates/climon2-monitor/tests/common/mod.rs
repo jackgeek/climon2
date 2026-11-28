@@ -1,0 +1,617 @@
+//! What the hub monitor's contract tests share (#502, #503): relays made
+//! from the link code that listen on loopback, advertise what each test
+//! scripts and answer the session streams the monitor opens as the test
+//! chose, and a monitor started in a home of its own that remembers them.
+#![allow(dead_code)]
+
+use climon2_core::{
+    SessionId,
+    config::MonitorConfig,
+    layout::{ExecutableHome, HomeLayout},
+    metadata::SessionMetadata,
+    native,
+    pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
+    protocol::TerminalSize,
+};
+use climon2_link::{
+    Advertisement, Carrier, Cause, EndReason, Hello, HubRecord, HubStream, Introduction,
+    Invitations, Link, Next, PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord, RelayStream,
+    Revisions, Session, StaticKey, StreamEnded, StreamOpened, StreamRefused, Time,
+    client::{self, Answer, Arguments, Data, Event as Record, Response},
+    drive,
+};
+use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
+use climon2_platform::{
+    clock,
+    key_storage::KeyStore,
+    link_socket::{self, LinkListener, LinkStream},
+    randomness,
+};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub const WAIT: Duration = Duration::from_secs(20);
+pub const LARGEST_RECORD: u32 = 1_048_576;
+/// The redial wait the monitors here are configured with.
+pub const CONFIG: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
+
+pub struct System;
+
+impl Randomness for System {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        randomness::fill(bytes).unwrap();
+    }
+}
+
+struct Wire(LinkStream);
+
+impl Carrier for Wire {
+    fn now(&mut self) -> Time {
+        Time::since_start(clock::monotonic())
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        let tick = Duration::from_millis(5);
+        self.0
+            .read(buffer, wait.map_or(tick, |wait| wait.min(tick)))
+    }
+}
+
+pub fn key() -> StaticKey {
+    let mut private = [0; 32];
+    randomness::fill(&mut private).unwrap();
+    StaticKey::from_private(private)
+}
+
+pub fn id(last: u8) -> SessionId {
+    format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
+        .parse()
+        .unwrap()
+}
+
+/// A session a relay advertises: `id(last)` running `command`.
+pub fn session(last: u8, command: &str) -> Advertisement {
+    Advertisement::Session(Session {
+        id: id(last).bytes(),
+        encoding: 1,
+        command: command.as_bytes().to_vec(),
+        arguments: Vec::new(),
+        working_directory: b"/home/sam".to_vec(),
+        depth: 1,
+        created_at: *b"2026-11-27T09:30:00.000Z",
+        release: "9.9.9".to_owned(),
+    })
+}
+
+/// What a test tells one of its relay's link connections.
+enum Script {
+    /// Advertise this.
+    Say(Advertisement),
+    /// Send this on a session stream.
+    Send(u32, RelayStream),
+    /// End the connection by closing its byte stream.
+    Drop,
+}
+
+/// How a test relay answers the session streams the monitor opens.
+#[derive(Clone, Copy, Debug)]
+pub enum Streams {
+    /// Refuses each with this cause, as a relay that cannot start a client.
+    Refuse(Cause),
+    /// Answers none: a relay that is slow, or hostile.
+    Ignore,
+    /// Plays a client of a running session titled `remote-title`
+    /// ([`answers`]).
+    Play,
+}
+
+/// A relay made from the link code that serves link connections from one
+/// hub monitor key, one after another, each advertising what the test
+/// scripts once it is established and answering session streams as
+/// `streams` says.
+pub struct TestRelay {
+    pub identity: StaticKey,
+    listener: Arc<LinkListener>,
+    pub address: SocketAddr,
+    streams: Streams,
+}
+
+/// One link connection a test relay accepted, which the test scripts, and
+/// what the hub monitor sent on its session streams.
+pub struct Served {
+    script: Sender<Script>,
+    ended: JoinHandle<RelayLink>,
+    heard: Arc<Mutex<Vec<HubRecord>>>,
+}
+
+impl TestRelay {
+    /// A relay that refuses every stream, as one that cannot start a
+    /// client does.
+    pub fn new() -> Self {
+        Self::answering(Streams::Refuse(Cause::ClientFailed))
+    }
+
+    pub fn answering(streams: Streams) -> Self {
+        let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        Self {
+            identity: key(),
+            address: listener.local_address().unwrap(),
+            listener: Arc::new(listener),
+            streams,
+        }
+    }
+
+    /// On a fresh port, with the same identity: the relay restarted
+    /// elsewhere.
+    pub fn moved(&self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            ..Self::answering(self.streams)
+        }
+    }
+
+    /// Accepts the next link connection from `hub` and holds it.
+    pub fn serve(&self, hub: PublicKey) -> Served {
+        let listener = Arc::clone(&self.listener);
+        let identity = self.identity.clone();
+        let (script, scripted) = mpsc::channel();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let book = Arc::clone(&heard);
+        let streams = self.streams;
+        let ended = thread::spawn(move || {
+            let stream = listener.accept(WAIT).unwrap();
+            let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
+            let hello = Hello::new("9.9.9", "relay", LARGEST_RECORD).unwrap();
+            let mut end = RelayEnd::new(Revisions::published(), Invitations::new(introduction))
+                .linking(identity, vec![hub], hello);
+            let mut generations = BTreeMap::new();
+            let between = |end: &mut RelayEnd| {
+                let answered = answer(end, streams, &book, &mut generations);
+                Ok(follow(end, &scripted, answered))
+            };
+            drive(&mut end, &mut Wire(stream), &mut System, between).unwrap();
+            end.link().clone()
+        });
+        Served {
+            script,
+            ended,
+            heard,
+        }
+    }
+
+    /// Whether a hub monitor connects within `wait`.
+    pub fn dialled_within(&self, wait: Duration) -> bool {
+        self.listener.accept(wait).is_ok()
+    }
+}
+
+/// Answers what the hub monitor sent on session streams, as `streams`
+/// says, keeping a copy of each record; whether that gave it something to
+/// send.
+fn answer(
+    end: &mut RelayEnd,
+    streams: Streams,
+    heard: &Mutex<Vec<HubRecord>>,
+    generations: &mut BTreeMap<u32, u64>,
+) -> bool {
+    if !matches!(end.link(), Link::Established(_)) {
+        return false;
+    }
+    let records = end.records();
+    let mut sent = false;
+    for record in &records {
+        for answer in answers(streams, record, generations) {
+            let answer = RelayRecord::Stream {
+                stream: record.stream,
+                record: answer,
+            };
+            sent |= end.send(&answer).is_ok();
+        }
+    }
+    heard.lock().unwrap().extend(records);
+    sent
+}
+
+/// What a test relay answers to `record` on its stream.
+fn answers(
+    streams: Streams,
+    record: &HubRecord,
+    generations: &mut BTreeMap<u32, u64>,
+) -> Vec<RelayStream> {
+    match (streams, &record.record) {
+        (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
+            cause,
+            error: client::Error {
+                origin: 1,
+                code: String::new(),
+                message: "no client here".into(),
+            },
+        })],
+        (Streams::Play, HubStream::Open(open)) => {
+            generations.insert(record.stream, open.generation);
+            vec![RelayStream::Opened(StreamOpened {
+                capabilities: vec!["status-v1".into()],
+            })]
+        }
+        (Streams::Play, HubStream::Request(request)) => {
+            let generation = generations[&record.stream];
+            played(request, generation)
+                .into_iter()
+                .map(|data| RelayStream::Event(Record { generation, data }))
+                .collect()
+        }
+        (Streams::Play, HubStream::Close) => vec![RelayStream::Ended(StreamEnded {
+            reason: EndReason::ClientEnded,
+            workers_cleanup: native::CLEANUP_COMPLETE,
+            generation: generations[&record.stream],
+            client_outcome: native::CLIENT_STOPPED,
+            retry: native::RETRY_NONE,
+            leave: native::LEAVE_CONFIRMED,
+            attachment_detached: 0,
+            connection_closed: 1,
+            error: no_error(),
+        })],
+        _ => Vec::new(),
+    }
+}
+
+pub fn no_error() -> client::Error {
+    client::Error {
+        origin: 0,
+        code: String::new(),
+        message: String::new(),
+    }
+}
+
+/// An accepted request's Response with `answer`.
+fn accepted(request: &client::Request, answer: Answer) -> Data {
+    Data::Response(Response {
+        request_id: request.id,
+        outcome: native::OK,
+        error: no_error(),
+        answer,
+    })
+}
+
+/// The screen a played client shows once it is restored.
+pub const SHOWN: &[u8] = b"remote screen";
+/// The title a played client's session has.
+pub const TITLE: &str = "remote-title";
+
+/// What a played client delivers for each request: monitor Open opens it,
+/// selecting `status-v1`, with its title and a running status; taking
+/// control grants it, in period 1, and restores [`SHOWN`]; every other
+/// request is accepted, and a Kill ends the command with status 0.
+fn played(request: &client::Request, generation: u64) -> Vec<Data> {
+    let authority = client::AuthorityResult {
+        changed: 1,
+        period: 1,
+        restoration_id: 1,
+    };
+    let geometry = client::Geometry {
+        columns: 80,
+        rows: 23,
+    };
+    match &request.arguments {
+        Arguments::Open(_) => vec![
+            accepted(
+                request,
+                Answer::Opened(client::Opened {
+                    connection_id: [generation as u8; 16],
+                    selected: vec![
+                        "daemon-wire-v1".into(),
+                        "monitor-v1".into(),
+                        "status-v1".into(),
+                    ],
+                }),
+            ),
+            Data::InitialMetadata(client::Metadata {
+                title: client::Title {
+                    state: native::VALUE,
+                    value: TITLE.as_bytes().to_vec(),
+                },
+                status: client::AvailableStatus {
+                    available: 1,
+                    status: client::Status {
+                        state: native::RUNNING,
+                        episode_present: 0,
+                        episode_id: 0,
+                        changed_at: *b"2026-11-28T10:00:00.000Z",
+                    },
+                },
+                progress: client::AvailableProgress {
+                    available: 0,
+                    progress: client::Progress {
+                        state: 0,
+                        percent_present: 0,
+                        percent: 0,
+                    },
+                },
+                command: client::OptionalCommand {
+                    present: 0,
+                    command: exited(0),
+                },
+            }),
+        ],
+        Arguments::TakeControl(_) => vec![
+            accepted(request, Answer::Acquired(authority.clone())),
+            Data::Granted(client::Granted {
+                period: 1,
+                restoration_id: 1,
+                geometry: geometry.clone(),
+                reason: native::TAKE_CONTROL,
+            }),
+            Data::RestorationStart(client::Restoration {
+                period: 1,
+                restoration_id: 1,
+                geometry,
+            }),
+            Data::Display(client::Display {
+                authority: client::Barrier {
+                    period: 1,
+                    restoration_id: 1,
+                },
+                bytes: SHOWN.to_vec(),
+            }),
+            Data::RestorationComplete(client::Barrier {
+                period: 1,
+                restoration_id: 1,
+            }),
+        ],
+        Arguments::Ready(_) => vec![accepted(request, Answer::Ready(authority))],
+        Arguments::Input(input) => {
+            let length = u32::try_from(input.bytes.len()).unwrap();
+            vec![accepted(request, Answer::InputAccepted(length))]
+        }
+        Arguments::Resize(_) => vec![accepted(request, Answer::ResizeAccepted)],
+        Arguments::Viewing(flag) | Arguments::Focus(flag) => {
+            let result = client::FlagResult {
+                changed: 1,
+                value: flag.value,
+                accepted_bytes: 0,
+            };
+            let answer = [Answer::Viewing(result.clone()), Answer::Focus(result)]
+                [usize::from(matches!(request.arguments, Arguments::Focus(_)))]
+            .clone();
+            vec![accepted(request, answer)]
+        }
+        Arguments::Acknowledge(_) => vec![accepted(request, Answer::Acknowledgement(1))],
+        Arguments::Kill(_) => vec![accepted(
+            request,
+            Answer::Termination(client::Termination {
+                command: client::OptionalCommand {
+                    present: 1,
+                    command: exited(0),
+                },
+                cleanup: native::CLEANUP_COMPLETE,
+            }),
+        )],
+        Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
+    }
+}
+
+fn exited(code: u32) -> client::CommandResult {
+    client::CommandResult {
+        kind: native::EXIT,
+        value: code,
+        signal_name: client::OptionalText {
+            present: 0,
+            value: String::new(),
+        },
+    }
+}
+
+/// Between two steps of a test relay's link: once it is established, what
+/// the test scripted is sent, or the connection dropped.
+fn follow(end: &mut RelayEnd, scripted: &Receiver<Script>, answered: bool) -> Next {
+    if !matches!(end.link(), Link::Established(_)) {
+        return Next::Wait;
+    }
+    let next = [Next::Wait, Next::Step][usize::from(answered)];
+    match scripted.try_recv() {
+        Ok(Script::Say(advertisement)) => {
+            end.send(&RelayRecord::Advertisement(advertisement))
+                .unwrap();
+            Next::Step
+        }
+        Ok(Script::Send(stream, record)) => {
+            let _ = end.send(&RelayRecord::Stream { stream, record });
+            Next::Step
+        }
+        Ok(Script::Drop) => Next::Stop,
+        Err(_) => next,
+    }
+}
+
+impl Served {
+    pub fn say(&self, advertisement: Advertisement) {
+        self.script.send(Script::Say(advertisement)).unwrap();
+    }
+
+    /// Sends `record` on session stream `stream`.
+    pub fn send(&self, stream: u32, record: RelayStream) {
+        self.script.send(Script::Send(stream, record)).unwrap();
+    }
+
+    /// What the hub monitor has sent on session streams so far.
+    pub fn heard(&self) -> Vec<HubRecord> {
+        self.heard.lock().unwrap().clone()
+    }
+
+    /// Waits until what the hub monitor sent on session streams satisfies
+    /// `done`, and gives it.
+    pub fn heard_until(&self, done: impl Fn(&[HubRecord]) -> bool) -> Vec<HubRecord> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let heard = self.heard();
+            if done(&heard) {
+                return heard;
+            }
+            assert!(Instant::now() < deadline, "heard {heard:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Drops the connection and waits until its thread has.
+    pub fn drop_link(self) {
+        self.script.send(Script::Drop).unwrap();
+        self.ended.join().unwrap();
+    }
+
+    /// How the hub monitor ended the link.
+    pub fn ended(self) -> RelayLink {
+        self.ended.join().unwrap()
+    }
+}
+
+/// A hub monitor's record of `relay`, named `name`, at its address, with
+/// a key of its own for the pairing.
+pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
+    let mut private = [0; 32];
+    randomness::fill(&mut private).unwrap();
+    let own = StaticKey::from_private(private);
+    let relay = Relay {
+        name: name.to_owned(),
+        address: relay.address.to_string(),
+        relay_public_key: StoredKey::new(*relay.identity.public().as_bytes()),
+        public_key: StoredKey::new(*own.public().as_bytes()),
+        private_key: PrivateKey::new(private),
+        paired_at: 1,
+        last_linked_at: Some(1),
+        disconnected: false,
+    };
+    (relay, own)
+}
+
+/// Writes `relays` as the relays `home` remembers.
+pub fn remember(home: &Path, relays: &[Relay]) {
+    let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
+    let mut pairings = Pairings::default();
+    for relay in relays {
+        pairings.insert(relay.clone()).unwrap();
+    }
+    pairing::save_relays(&store, &pairings).unwrap();
+}
+
+/// Shuts `monitor` down, a round at a time, and gives its verdict: the
+/// relays' links close once its supervisor has reported.
+pub fn leave(monitor: &mut Monitor) -> Verdict {
+    monitor.shut_down();
+    while monitor.waiting(Instant::now()).is_some() {
+        thread::sleep(Duration::from_millis(10));
+        monitor.waited();
+    }
+    monitor.left()
+}
+
+/// A consumer with room for 80 by 24 that covers nothing.
+pub struct Fake;
+
+impl Consumer for Fake {
+    fn covered(&self) -> bool {
+        false
+    }
+
+    fn focused(&self) -> bool {
+        true
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        Some(TerminalSize { cols: 80, rows: 24 })
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        true
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+pub fn home() -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(directory.path()).unwrap();
+    (directory, root)
+}
+
+/// A monitor in `root`, configured as [`CONFIG`] says.
+pub fn started(root: &Path) -> Monitor {
+    started_with(root, CONFIG)
+}
+
+/// A monitor in `root`, configured with `config`.
+pub fn started_with(root: &Path, config: &str) -> Monitor {
+    let home = HomeLayout::at(root).unwrap();
+    let executables = root.join("executables");
+    fs::create_dir_all(&executables).unwrap();
+    let executable = ExecutableHome::new(&executables).unwrap();
+    let log = climon2_platform::logging::LogFile::monitor(root).unwrap();
+    Monitor::start(Inputs {
+        home,
+        load: load::loader(executable),
+        config: MonitorConfig::parse(config.as_bytes()).unwrap(),
+        own: None,
+        filter: "info".to_owned(),
+        dispatch: log.dispatch(Some("info")).unwrap(),
+    })
+    .unwrap()
+}
+
+/// Steps `monitor` until its rows, as `status|machine|label`, are `rows`,
+/// in any order, at most 10 s. Rows waiting for a client order by when
+/// each entered its condition, which these tests do not pin.
+pub fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut rows = rows.to_vec();
+    rows.sort_unstable();
+    loop {
+        monitor.step(&Clock, &Fake);
+        let mut shown: Vec<_> = monitor.rows().into_iter().map(shown).collect();
+        shown.sort();
+        if shown == rows {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn shown(row: climon2_monitor::View) -> String {
+    let machine = row.machine.unwrap_or_else(|| "-".to_owned());
+    format!("{}|{machine}|{}", row.status, row.label)
+}
+
+/// Local session metadata that discovery cannot judge, so its row is
+/// Unavailable and no client starts.
+pub fn uncertain(home: &Path, id: &SessionId, command: &str) {
+    let sessions = home.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let socket = home.join("absent.sock");
+    let metadata: SessionMetadata = serde_json::from_value(serde_json::json!({
+        "format_version": 1, "session_id": id.as_str(), "socket_path": socket,
+        "daemon_pid": 0, "daemon_start_time": 0, "command": command, "args": [],
+        "cwd": home, "depth": 1, "created_at": "2026-11-28T10:00:00.000Z",
+        "climon2_version": "0.1.0"
+    }))
+    .unwrap();
+    fs::write(
+        sessions.join(format!("{id}.pty")),
+        metadata.to_json().unwrap(),
+    )
+    .unwrap();
+}

@@ -42,6 +42,8 @@ fn a_release_loads_with_its_calls_and_requirements_or_the_loaders_refusal() {
     assert_eq!(calls(loaded.functions), calls(direct.functions()));
     let again = load(&version("0.4.89")).unwrap();
     assert!(ptr::eq(loaded.functions, again.functions));
+    assert_eq!(loaded.capabilities, direct.capabilities());
+    assert_eq!(loaded.capabilities[0], "status-v1");
 
     let Err(refusal) = load(&version("0.4.90")) else {
         panic!("a version without a library loaded");

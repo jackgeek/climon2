@@ -42,6 +42,16 @@ fn display(size: usize) -> RelayRecord {
     from_relay(1, RelayStream::Event(samples::display(size, 0x68)))
 }
 
+/// LIM-04 (#503): what a hub monitor grants back for an Event it drained
+/// is the Event's record length, tag included: 31 bytes for the Event
+/// page's two-byte example.
+#[test]
+fn lim_04_an_events_credit_is_its_record_length() {
+    let event = RelayStream::Event(samples::display(2, 0x68));
+    assert_eq!(event.length(), 31);
+    assert_eq!(RelayStream::Event(samples::display(0, 0x68)).length(), 29);
+}
+
 /// Grants stream 1 `amount` more bytes from the stand-in.
 fn grant(relay: &mut RelayEnd, stand_in: &mut StandIn, amount: u32) {
     let record = [&[0x25][..], &amount.to_be_bytes()].concat();

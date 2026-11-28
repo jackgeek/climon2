@@ -22,16 +22,17 @@ use climon2_core::{
 };
 use std::collections::BTreeMap;
 
-/// Who holds a reservation.
+/// Who holds a reservation; an instance by however the consumer names
+/// its sessions.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Holder {
+pub enum Holder<K = SessionId> {
     /// A release's shared resources, held until process exit once its
     /// handle is open.
     Release(VersionName),
     /// The thread loading a release, until its load returns.
     Load(VersionName),
     /// One instance, until its owner is joined.
-    Instance(SessionId),
+    Instance(K),
 }
 
 /// What one reservation holds.
@@ -57,18 +58,25 @@ pub struct Instance {
 }
 
 /// Every reservation admitted and not yet freed.
-#[derive(Default)]
-pub struct Ledger {
-    held: BTreeMap<Holder, Amount>,
+pub struct Ledger<K = SessionId> {
+    held: BTreeMap<Holder<K>, Amount>,
 }
 
-impl Ledger {
+impl<K> Default for Ledger<K> {
+    fn default() -> Self {
+        Self {
+            held: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: Ord + Clone> Ledger<K> {
     /// Sets each holder's reservation to its amount in `holdings` if
     /// everything held beside them and those amounts fit `capacity`;
     /// otherwise changes nothing and says what is short.
     pub fn hold(
         &mut self,
-        holdings: &[(Holder, Amount)],
+        holdings: &[(Holder<K>, Amount)],
         capacity: Capacity,
     ) -> Result<(), String> {
         let others = sum(self
@@ -94,7 +102,7 @@ impl Ledger {
     }
 
     /// `holder` holds nothing any more.
-    pub fn free(&mut self, holder: &Holder) {
+    pub fn free(&mut self, holder: &Holder<K>) {
         self.held.remove(holder);
     }
 
@@ -147,6 +155,37 @@ pub fn qualified(settings: &Admission, requirements: &Requirements) -> Amount {
         descriptors: configured
             .descriptors
             .max(requirements.load_descriptors.into()),
+    }
+}
+
+/// What one session stream reserves on a hub monitor (#503; resolution
+/// #412, item 2): its request and event queues and one wire frame, as a
+/// client library's share would, and no library instance, thread or
+/// descriptor, since it loads no library.
+pub fn stream(limits: &Limits) -> Amount {
+    let bytes = [
+        limits.request_bytes,
+        limits.event_bytes,
+        limits.wire_frame_bytes.into(),
+    ];
+    Amount {
+        bytes: bytes.into_iter().fold(0, u64::saturating_add),
+        descriptors: 0,
+    }
+}
+
+/// The bytes one monitor link reads into at a time: the largest unit the
+/// link code reads in one wait.
+const LINK_READ_BYTES: u64 = 16_384;
+
+/// What one monitor link reserves on a hub monitor while it is held
+/// (#503; resolution #412, item 2): its socket and the notifier of its
+/// streams, and its buffers, one read and the largest record it accepts
+/// (`limits.wire_frame_bytes`).
+pub fn link(limits: &Limits) -> Amount {
+    Amount {
+        bytes: LINK_READ_BYTES + u64::from(limits.wire_frame_bytes),
+        descriptors: 2,
     }
 }
 
@@ -308,7 +347,7 @@ mod tests {
     /// A load reserves its release and its thread together, or neither.
     #[test]
     fn holdings_reserved_together_are_admitted_whole_or_not_at_all() {
-        let mut ledger = Ledger::default();
+        let mut ledger: Ledger = Ledger::default();
         let release = Holder::Release(version("1.0.0"));
         let load = Holder::Load(version("1.0.0"));
         let both = |bytes| {
@@ -374,6 +413,25 @@ mod tests {
             ..REQUIREMENTS
         };
         assert_eq!(qualified(&SETTINGS, &smaller), amount(5000, 4));
+    }
+
+    /// LIM-01 (#503): a monitor link reserves its socket and its streams'
+    /// notifier, one read's buffer and its largest record.
+    #[test]
+    fn a_link_reserves_two_descriptors_a_read_and_a_record() {
+        assert_eq!(link(&limits(160)), amount(16_384 + 30, 2));
+    }
+
+    /// LIM-01 (#503): a session stream reserves its queues and one frame,
+    /// and neither the library's instance bytes nor any descriptor.
+    #[test]
+    fn a_session_stream_reserves_its_queues_and_a_frame_and_no_descriptor() {
+        assert_eq!(stream(&limits(160)), amount(10 + 20 + 30, 0));
+        let huge = Limits {
+            request_bytes: u64::MAX,
+            ..limits(160)
+        };
+        assert_eq!(stream(&huge).bytes, u64::MAX);
     }
 
     /// An instance reserves its library's share, the greater owner stack,
