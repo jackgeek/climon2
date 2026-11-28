@@ -78,9 +78,17 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
-    match until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))? {
+    let outcome = until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))?;
+    ended(outcome, serving, || drop((host, screen)))
+}
+
+/// What a run that came to `outcome` returns: its ending, or the error of a
+/// restart that failed; a restart that succeeds never returns. `release`
+/// gives the terminal back before the restart.
+fn ended(outcome: Outcome, serving: start::Serving, release: impl FnOnce()) -> io::Result<Ending> {
+    match outcome {
         Outcome::Ended(ending) => Ok(ending),
-        Outcome::Restart(restart) => Err(restarted(serving, || drop((host, screen)), restart)),
+        Outcome::Restart(restart) => Err(restarted(serving, release, restart)),
     }
 }
 
@@ -302,7 +310,7 @@ mod tests {
             into: "0.0.97".parse().unwrap(),
             launcher: climon2_home.path().join("missing/c2"),
         };
-        let error = restarted(serving, || released = true, restart);
+        let error = ended(Outcome::Restart(restart), serving, || released = true).unwrap_err();
         assert!(released);
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(
@@ -311,5 +319,20 @@ mod tests {
                 .starts_with("cannot restart the relay into climon2 0.0.97: "),
             "{error}"
         );
+    }
+
+    /// An ending is returned as it is, with the terminal left to the
+    /// caller.
+    #[test]
+    fn a_run_that_ends_returns_its_ending() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        let arguments = RelayArgs {
+            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+        };
+        let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
+        let ending = ended(Outcome::Ended(Ending::Signal(15)), startup.serve(), || {
+            panic!("nothing restarts")
+        });
+        assert_eq!(ending.unwrap(), Ending::Signal(15));
     }
 }

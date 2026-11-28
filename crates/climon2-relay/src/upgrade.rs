@@ -95,25 +95,22 @@ impl Upgrade {
     /// was; the start's again forgets it; a `current` that cannot be read
     /// changes nothing.
     fn look(&mut self, now: Duration) {
-        let Some((home, started)) = &self.watched else {
+        let Some((named, started)) = self.named(now) else {
             return;
         };
+        let phase = std::mem::replace(&mut self.phase, Phase::Watching);
+        self.phase = phase.seeing(named, &started, now);
+    }
+
+    /// What `current` names, and the start's version, when it is time to
+    /// read it at `now` and it can be read.
+    fn named(&mut self, now: Duration) -> Option<(VersionName, VersionName)> {
+        let (home, started) = self.watched.as_ref()?;
         if self.looked.is_some_and(|looked| now < looked + LOOK) {
-            return;
+            return None;
         }
         self.looked = Some(now);
-        let Some(named) = read(&home.current()) else {
-            return;
-        };
-        self.phase = match std::mem::replace(&mut self.phase, Phase::Watching) {
-            Phase::Restarting(into) => Phase::Restarting(into),
-            _ if named == *started => Phase::Watching,
-            Phase::Noticed { since, .. } => Phase::Noticed { into: named, since },
-            Phase::Watching => Phase::Noticed {
-                into: named,
-                since: now,
-            },
-        };
+        Some((read(&home.current())?, started.clone()))
     }
 
     /// What the screen says of the upgrade, if one is coming.
@@ -127,6 +124,22 @@ impl Upgrade {
             into: into.to_string(),
             waiting,
         })
+    }
+}
+
+impl Phase {
+    /// The phase once `current` is seen to name `named` at `now`, the
+    /// start's version being `started`. A restart under way stays.
+    fn seeing(self, named: VersionName, started: &VersionName, now: Duration) -> Self {
+        match self {
+            Self::Restarting(into) => Self::Restarting(into),
+            _ if named == *started => Self::Watching,
+            Self::Noticed { since, .. } => Self::Noticed { into: named, since },
+            Self::Watching => Self::Noticed {
+                into: named,
+                since: now,
+            },
+        }
     }
 }
 
