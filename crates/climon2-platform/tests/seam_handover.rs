@@ -197,3 +197,33 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     accepts(&listener);
     assert!(busy(path));
 }
+
+/// A listener taken over never blocks an accept past its deadline, even
+/// one that was handed over blocking: it is made non-blocking, as
+/// `link_socket::listen` makes its own.
+#[test]
+fn a_listener_taken_over_is_non_blocking() {
+    let _inheriting = INHERITING.lock().unwrap();
+    let relay = relay();
+    let mut command = Command::new("/bin/true");
+    relay.handover.pass(&mut command).unwrap();
+    let (listener, lock) = numbers(&named(&command));
+    let blocking = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let blocking = std::os::fd::IntoRawFd::into_raw_fd(blocking);
+    assert!(!non_blocking(blocking));
+    let value = OsString::from(format!("{blocking},{lock}"));
+    let (taken, _lock) = Handover::take(&value, &relay.lock_path)
+        .unwrap()
+        .into_parts();
+    assert!(non_blocking(blocking));
+    drop(taken);
+    // SAFETY: nothing in this process owns the listener `pass` gave up.
+    assert_eq!(unsafe { libc::close(listener) }, 0);
+}
+
+fn non_blocking(descriptor: RawFd) -> bool {
+    // SAFETY: F_GETFL only reads the descriptor's status flags.
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    assert_ne!(flags, -1, "descriptor {descriptor} is open");
+    flags & libc::O_NONBLOCK != 0
+}

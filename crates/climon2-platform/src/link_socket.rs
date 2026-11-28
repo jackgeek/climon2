@@ -182,7 +182,7 @@ fn expired(error: io::Error) -> io::Error {
 
 /// Whether `socket` is listening for connections.
 fn listening(socket: &TcpListener) -> io::Result<bool> {
-    let mut accepting: libc::c_int = 0;
+    let mut accepting = libc::c_int::default();
     let mut length = size_of::<libc::c_int>() as libc::socklen_t;
     // SAFETY: the option is an int, written into `accepting`, whose size
     // `length` gives.
