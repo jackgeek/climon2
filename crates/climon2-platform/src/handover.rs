@@ -121,7 +121,9 @@ mod tests {
         let named = |text: &str| descriptors(OsStr::new(text));
         assert_eq!(named("3,4"), Some((3, 4)));
         assert_eq!(named("17,9"), Some((17, 9)));
-        for refused in ["", "3", "3,", ",4", "3;4", "2,4", "3,2", "a,4", "3,4,5", "-1,4"] {
+        for refused in [
+            "", "3", "3,", ",4", "3;4", "2,4", "3,2", "a,4", "3,4,5", "-1,4",
+        ] {
             assert_eq!(named(refused), None, "{refused:?}");
         }
     }
