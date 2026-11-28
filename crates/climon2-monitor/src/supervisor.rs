@@ -1461,21 +1461,7 @@ impl State {
         };
         tracing::info!(session = %id, version = ?subject.version(), ?role, "client starting");
         self.generations.insert(id.clone(), generation);
-        let spawned = match (spawn, &subject) {
-            (Spawn::Library(functions, stack), Subject::Local(metadata)) => {
-                let owner = self.spawn_local(functions, stack, metadata, generation, role);
-                let unspawned = |error: std::io::Error| (error.to_string(), Retry::Passive);
-                owner.map(Owner::Local).map_err(unspawned)
-            }
-            (_, Subject::Remote(relay, session)) => {
-                // A relay that is not linked advertises the session again
-                // once it is: that, not a retry, starts it (#503).
-                let owner = self.spawn_remote(*relay, session.id, generation, role);
-                owner.map(Owner::Remote).map_err(|why| (why, Retry::None))
-            }
-            (Spawn::Link, Subject::Local(_)) => unreachable!("a local session needs a library"),
-        };
-        match spawned {
+        match self.spawned(spawn, &subject, generation, role) {
             Ok(owner) => {
                 let instance = Instance {
                     subject,
@@ -1494,6 +1480,31 @@ impl State {
                 self.started(&id, role);
             }
             Err((why, retry)) => self.unspawned(subject, why, retry, role),
+        }
+    }
+
+    /// The owner of `subject`'s instance in `generation`, started `spawn`'s
+    /// way, or why none started and whether that is retried.
+    fn spawned(
+        &self,
+        spawn: Spawn,
+        subject: &Subject,
+        generation: u64,
+        role: Role,
+    ) -> Result<Owner, (String, Retry)> {
+        match (spawn, subject) {
+            (Spawn::Library(functions, stack), Subject::Local(metadata)) => {
+                let owner = self.spawn_local(functions, stack, metadata, generation, role);
+                let unspawned = |error: std::io::Error| (error.to_string(), Retry::Passive);
+                owner.map(Owner::Local).map_err(unspawned)
+            }
+            (_, Subject::Remote(relay, session)) => {
+                // A relay that is not linked advertises the session again
+                // once it is: that, not a retry, starts it (#503).
+                let owner = self.spawn_remote(*relay, session.id, generation, role);
+                owner.map(Owner::Remote).map_err(|why| (why, Retry::None))
+            }
+            (Spawn::Link, Subject::Local(_)) => unreachable!("a local session needs a library"),
         }
     }
 

@@ -294,6 +294,17 @@ enum Listing {
 }
 
 impl Listing {
+    /// What a client of the session on `machine` is for.
+    fn subject(&self, machine: Machine) -> Subject {
+        match (self, machine) {
+            (Self::Local(metadata), _) => Subject::Local(metadata.clone()),
+            (Self::Remote(session), Machine::Relay(relay)) => {
+                Subject::Remote(relay, Box::new(session.clone()))
+            }
+            (Self::Remote(_), Machine::Local) => unreachable!("a remote row is a relay's"),
+        }
+    }
+
     /// The command and its arguments, as text.
     fn command(&self) -> String {
         match self {
@@ -773,18 +784,9 @@ impl Registry {
     pub(crate) fn confirm(&mut self, id: &SessionAt) -> Option<(Subject, Offer)> {
         let row = self.rows.get_mut(id)?;
         let offer = row.offer()?;
-        let subject = match (&row.listing, id.machine) {
-            (Listing::Local(metadata), _) => Subject::Local(metadata.clone()),
-            (Listing::Remote(session), Machine::Relay(relay)) => {
-                Subject::Remote(relay, Box::new(session.clone()))
-            }
-            (Listing::Remote(_), Machine::Local) => unreachable!("a remote row is a relay's"),
-        };
-        let deleting = match offer {
-            Offer::TerminateAndRemove => Deleting::Terminating,
-            Offer::Remove => Deleting::Removing,
-        };
-        row.deleting = Some(deleting);
+        let subject = row.listing.subject(id.machine);
+        let deleting = [Deleting::Terminating, Deleting::Removing];
+        row.deleting = Some(deleting[usize::from(offer == Offer::Remove)]);
         row.kill_error = None;
         Some((subject, offer))
     }
