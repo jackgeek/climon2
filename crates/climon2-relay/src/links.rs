@@ -15,6 +15,7 @@ use crate::{
     admit::Connection,
     advertise::Advertiser,
     discover::{Discovery, Heard},
+    door::{Door, Place},
     streams::{Embedding, Outbox, Streams},
 };
 use climon2_core::{
@@ -140,6 +141,8 @@ struct Relay {
     remembered: Remembered,
     sessions: Sessions,
     embedding: Embedding,
+    /// The places of connections that have not authenticated yet.
+    door: Door,
 }
 
 /// The sessions an established link is told of: discovery of the relay's
@@ -181,6 +184,7 @@ impl Links {
             remembered,
             sessions,
             embedding,
+            door: Door::default(),
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
@@ -221,14 +225,18 @@ fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
     }
 }
 
-/// Gives an accepted connection its thread, and rests after the listener
-/// failed.
+/// Gives an accepted connection its thread while a place is free for a
+/// connection that has not authenticated, and closes it at once, with
+/// nothing sent, while none is; rests after the listener failed.
 fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) {
     match accepted {
         Ok(stream) => {
+            let Some(place) = relay.door.enter() else {
+                return drop(stream);
+            };
             let relay = Arc::clone(relay);
             let held = relay.embedding.admitting.connection();
-            thread::spawn(move || connection(stream, &relay, &held));
+            thread::spawn(move || connection(stream, &relay, &held, place));
         }
         Err(error) => {
             if let Some(rest) = rest(&error) {
@@ -247,8 +255,9 @@ fn rest(error: &io::Error) -> Option<Duration> {
 
 /// Runs the relay's end of one connection to its end, then stops every
 /// session stream's client and waits until each is cleaned up and joined.
-/// `held` holds the connection's socket and buffers in admission.
-fn connection(stream: LinkStream, relay: &Relay, held: &Connection) {
+/// `held` holds the connection's socket and buffers in admission, and
+/// `place` its place until its link is established.
+fn connection(stream: LinkStream, relay: &Relay, held: &Connection, mut place: Place) {
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let mut end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
@@ -257,6 +266,9 @@ fn connection(stream: LinkStream, relay: &Relay, held: &Connection) {
     let mut streams = Streams::new(&relay.embedding, held.id());
     let between = |end: &mut RelayEnd| {
         keep(end, &relay.remembered, &mut linked)?;
+        if linked {
+            place.authenticated();
+        }
         let next = advertise(end, &relay.sessions, &mut advertising);
         let sent = stream_sessions(end, &mut streams, advertising.as_ref());
         Ok([next, Next::Step][usize::from(sent)])
@@ -849,6 +861,49 @@ mod tests {
         let [hub] = relay.remembered().try_into().unwrap();
         assert!(first.is_some(), "the link is recorded");
         assert_eq!(hub.last_linked_at, first);
+    }
+
+    /// Whether the relay closed `stream` within `wait`, sending nothing.
+    fn closed_within(stream: &mut std::net::TcpStream, wait: Duration) -> bool {
+        use std::io::Read;
+        stream.set_read_timeout(Some(wait)).unwrap();
+        matches!(stream.read(&mut [0; 1]), Ok(0))
+    }
+
+    /// SEC-05 (T5, LM8): while a hub monitor is linked, eight connections
+    /// that have not authenticated are held, a ninth is closed at once
+    /// with nothing sent, and the established link is never cut; once one
+    /// of the eight goes, a new connection is held again.
+    #[test]
+    fn sec_05_a_ninth_unauthenticated_connection_is_closed_at_once() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let dial = || std::net::TcpStream::connect(relay.address).unwrap();
+        let mut flooded = false;
+        let link = relay.link_until(own, "laptop", || {
+            if !std::mem::replace(&mut flooded, true) {
+                let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
+                thread::sleep(Duration::from_millis(200));
+                let mut ninth = dial();
+                assert!(
+                    closed_within(&mut ninth, Duration::from_secs(2)),
+                    "ninth held"
+                );
+                for stream in &mut held {
+                    let held_open = !closed_within(stream, Duration::from_millis(20));
+                    assert!(held_open, "one of the eight was closed");
+                }
+                held.pop();
+                thread::sleep(Duration::from_millis(200));
+                let mut next = dial();
+                assert!(
+                    !closed_within(&mut next, Duration::from_millis(300)),
+                    "next refused"
+                );
+            }
+            true
+        });
+        assert_eq!(link, Link::Ended(Ended::Left(HubClose::Disconnected)));
     }
 
     /// SEC-04: a key the relay does not remember gets "not paired".
