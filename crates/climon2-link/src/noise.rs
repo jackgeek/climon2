@@ -77,7 +77,7 @@ fn builder<'a>(
 
 /// One handshake message holding `payload`.
 fn write(handshake: &mut HandshakeState, payload: &[u8]) -> Option<Vec<u8>> {
-    let mut message = vec![0; MOST];
+    let mut message = vec![u8::default(); MOST];
     let size = handshake.write_message(payload, &mut message).ok()?;
     message.truncate(size);
     Some(message)
@@ -85,7 +85,7 @@ fn write(handshake: &mut HandshakeState, payload: &[u8]) -> Option<Vec<u8>> {
 
 /// The payload of the handshake message `message`, when it decrypts.
 fn read(handshake: &mut HandshakeState, message: &[u8]) -> Option<Vec<u8>> {
-    let mut payload = vec![0; MOST];
+    let mut payload = vec![u8::default(); MOST];
     let size = handshake.read_message(message, &mut payload).ok()?;
     payload.truncate(size);
     Some(payload)
@@ -197,7 +197,7 @@ impl Transport {
     /// The next transport message this end sends, holding `plaintext`.
     /// Nothing when `plaintext` is too long for one message.
     pub(crate) fn seal(&mut self, plaintext: &[u8]) -> Option<Vec<u8>> {
-        let mut message = vec![0; plaintext.len() + TAG_SIZE];
+        let mut message = vec![u8::default(); plaintext.len() + TAG_SIZE];
         let size = self.0.write_message(plaintext, &mut message).ok()?;
         (size == message.len()).then_some(message)
     }
@@ -205,7 +205,7 @@ impl Transport {
     /// The plaintext of `message`, when it is the next transport message
     /// the other end sent, unaltered.
     pub(crate) fn open(&mut self, message: &[u8]) -> Option<Vec<u8>> {
-        let mut plaintext = vec![0; message.len()];
+        let mut plaintext = vec![u8::default(); message.len()];
         let size = self.0.read_message(message, &mut plaintext).ok()?;
         plaintext.truncate(size);
         Some(plaintext)
