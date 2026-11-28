@@ -44,6 +44,9 @@ const WAIT: Duration = Duration::from_secs(20);
 const LARGEST_RECORD: u32 = 1_048_576;
 /// The redial wait the monitors here are configured with.
 const CONFIG: &[u8] = br#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
+/// A redial wait long enough that a dial made without waiting is told
+/// apart from one made after it.
+const SLOW_REDIAL: &[u8] = br#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
 
 struct System;
 
@@ -258,6 +261,11 @@ fn home() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 fn started(root: &Path) -> Monitor {
+    started_with(root, CONFIG)
+}
+
+/// A monitor on the home at `root`, configured by `config`.
+fn started_with(root: &Path, config: &[u8]) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -266,7 +274,7 @@ fn started(root: &Path) -> Monitor {
     Monitor::start(Inputs {
         home,
         load: load::loader(executable),
-        config: MonitorConfig::parse(CONFIG).unwrap(),
+        config: MonitorConfig::parse(config).unwrap(),
         own: None,
         filter: "info".to_owned(),
         dispatch: log.dispatch(Some("info")).unwrap(),
@@ -456,5 +464,23 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|local|top"]);
     assert!(!relay.dialled_within(Duration::from_secs(1)));
+    monitor.shut_down();
+}
+
+/// A link that ends is dialled again only once the redial wait,
+/// `monitor.limits.retry.initial_ms`, has passed.
+#[test]
+fn a_link_that_ended_is_dialled_again_after_the_redial_wait() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let mut monitor = started_with(&root, SLOW_REDIAL);
+    let ended = Instant::now();
+    served.drop_link();
+    assert!(relay.dialled_within(WAIT), "the relay is dialled again");
+    let waited = ended.elapsed();
+    assert!(waited >= Duration::from_secs(1), "dialled after {waited:?}");
     monitor.shut_down();
 }
