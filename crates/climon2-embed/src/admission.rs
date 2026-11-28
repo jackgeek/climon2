@@ -174,6 +174,21 @@ pub fn stream(limits: &Limits) -> Amount {
     }
 }
 
+/// The bytes one monitor link reads into at a time: the largest unit the
+/// link code reads in one wait.
+const LINK_READ_BYTES: u64 = 16_384;
+
+/// What one monitor link reserves on a hub monitor while it is held
+/// (#503; resolution #412, item 2): its socket and the notifier of its
+/// streams, and its buffers, one read and the largest record it accepts
+/// (`limits.wire_frame_bytes`).
+pub fn link(limits: &Limits) -> Amount {
+    Amount {
+        bytes: LINK_READ_BYTES + u64::from(limits.wire_frame_bytes),
+        descriptors: 2,
+    }
+}
+
 /// What each instance of a release with `requirements` reserves, created
 /// with `limits`; or why such an instance is never admitted. A qualified
 /// worker count above `resources.max_workers_per_client` is rejected, never
@@ -398,6 +413,13 @@ mod tests {
             ..REQUIREMENTS
         };
         assert_eq!(qualified(&SETTINGS, &smaller), amount(5000, 4));
+    }
+
+    /// LIM-01 (#503): a monitor link reserves its socket and its streams'
+    /// notifier, one read's buffer and its largest record.
+    #[test]
+    fn a_link_reserves_two_descriptors_a_read_and_a_record() {
+        assert_eq!(link(&limits(160)), amount(16_384 + 30, 2));
     }
 
     /// LIM-01 (#503): a session stream reserves its queues and one frame,
