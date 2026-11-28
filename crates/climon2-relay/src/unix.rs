@@ -8,7 +8,16 @@ use crate::{
 };
 use climon2_core::{cli::UsageError, relay::RelayArgs};
 use climon2_platform::{home, logging::LogFile};
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use std::{
+    ffi::OsString,
+    io,
+    net::SocketAddr,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -65,6 +74,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
     let mut relay = Relay {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
+        unserved: serving.links.unserved(),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -75,6 +85,8 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
 struct Relay {
     address: SocketAddr,
     desk: Desk,
+    /// How many live sessions the established link does not serve.
+    unserved: Arc<AtomicUsize>,
 }
 
 impl Relay {
@@ -82,6 +94,7 @@ impl Relay {
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
+            unserved: self.unserved.load(Ordering::Relaxed),
         }
     }
 }
@@ -153,6 +166,7 @@ mod tests {
         Relay {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
+            unserved: Arc::default(),
         }
     }
 

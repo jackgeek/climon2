@@ -126,6 +126,7 @@ impl Startup {
         let sessions = Sessions {
             own: self.own,
             discover: Box::new(move || Discovery::start(home.clone(), &discovery)),
+            unserved: Arc::default(),
         };
         Serving {
             links: Links::start(

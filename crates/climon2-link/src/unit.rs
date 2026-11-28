@@ -108,6 +108,11 @@ impl Units {
         !self.queued.is_empty()
     }
 
+    /// Whether stream 0 has anything queued still to send.
+    pub(crate) fn controlling(&self) -> bool {
+        self.queued.contains_key(&CONTROL)
+    }
+
     /// Drops what the session streams have queued: the connection is
     /// ending, and only stream 0 sends more.
     pub(crate) fn drop_streams(&mut self) {

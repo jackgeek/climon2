@@ -905,6 +905,13 @@ impl RelayRun {
         }
     }
 
+    pub(crate) fn control_queued(&self) -> bool {
+        match &self.stage {
+            RelayStage::Talking(conversation) => conversation.units.controlling(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn violations(&mut self) -> Vec<u32> {
         match &mut self.stage {
             RelayStage::Talking(conversation) => std::mem::take(&mut conversation.violations),
