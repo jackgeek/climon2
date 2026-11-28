@@ -1,0 +1,58 @@
+# Temporary (#518): records the content fixtures on the self-hosted Mac,
+# once, and uploads them for review. Removed in the pull request that
+# commits the recordings.
+name: Capture macOS content fixtures
+
+on:
+  pull_request:
+    branches: [feature/monitor-links]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capture-macos-fixtures-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Apart from the quality gates' target folder on the same machine.
+  CARGO_TARGET_DIR: target/capture-content
+
+jobs:
+  capture:
+    name: Capture macOS content fixtures / own hardware
+    runs-on: [self-hosted, macOS, X64, climon2-quality]
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: ./.github/actions/controlled-bash
+      - name: Report the machine
+        run: |
+          echo "- $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m), $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string)" >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+      - name: Build the workspace
+        run: cargo build --workspace --locked
+      # A checkout kept from an earlier run must not leave a recording behind
+      # that this run would keep instead of making.
+      - name: Start with no macOS recordings
+        run: rm -rf crates/climon2-link/tests/content/macos
+      - name: Capture
+        run: cargo run --locked -p climon2-e2e --example capture_content
+      # The capture adds files for this platform only; nothing else may change.
+      - name: Check that only macos/ was written
+        run: |
+          git diff --exit-code -- crates/climon2-link/tests/content
+          extra="$(git status --porcelain --untracked-files=all -- crates/climon2-link/tests/content | grep -v '^?? crates/climon2-link/tests/content/macos/' || true)"
+          test -z "$extra" || { echo "::error::unexpected changes: $extra"; exit 1; }
+          ls -l crates/climon2-link/tests/content/macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: content-fixtures-macos
+          path: crates/climon2-link/tests/content/macos/
+          if-no-files-found: error
