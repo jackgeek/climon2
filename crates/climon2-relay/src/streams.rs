@@ -9,7 +9,7 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
-use crate::records;
+use crate::{authority::Open, records};
 use climon2_core::{
     SessionId,
     keys::ControlKey,
@@ -25,7 +25,7 @@ use climon2_embed::{
 use climon2_link::{
     Cause, EndReason, HubRecord, HubStream, OpenStream, Refused, RelayRecord, RelayStream,
     RequestRefused, StreamEnded, StreamOpened, StreamRefused,
-    client::{Error, Event},
+    client::{Data, Error, Event},
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -94,6 +94,9 @@ struct Stream {
     terminal: Option<Result<(Terminal, Retry), String>>,
     /// Run returned, with what its report says of its workers.
     stopped: Option<Cleanup>,
+    /// Whether the client controls its session: it was granted control
+    /// and has not had it revoked since.
+    controls: bool,
     ended: bool,
 }
 
@@ -228,6 +231,7 @@ impl<'a> Streams<'a> {
             reason: None,
             terminal: None,
             stopped: None,
+            controls: false,
             ended: false,
         })
     }
@@ -275,6 +279,17 @@ impl<'a> Streams<'a> {
             live.reason.get_or_insert(EndReason::ClientEnded);
             live.shut_down();
         }
+    }
+
+    /// The sessions the hub monitor has a stream open to now, in stream
+    /// order, and whether its client controls each.
+    pub(crate) fn sessions(&self) -> Vec<Open> {
+        let open = self.live.values().filter(|live| live.client.is_some());
+        let shown = |live: &Stream| Open {
+            id: live.id.clone(),
+            controls: live.controls,
+        };
+        open.map(shown).collect()
     }
 
     /// Whether every stream's owner thread has been joined.
@@ -378,8 +393,21 @@ impl Stream {
     /// Takes one delivery, or the client's end.
     fn drain(&mut self, client: Local<Event>) {
         match client.drain(&self.id) {
-            Drain::Events(events) => self.pending.extend(events),
+            Drain::Events(events) => {
+                events.iter().for_each(|event| self.heard(event));
+                self.pending.extend(events);
+            }
             Drain::Stop(stop) => self.stop(stop, client),
+        }
+    }
+
+    /// Control granted or revoked changes whether the client controls its
+    /// session.
+    fn heard(&mut self, event: &Event) {
+        match event.data {
+            Data::Granted(_) => self.controls = true,
+            Data::Revoked(_) => self.controls = false,
+            _ => {}
         }
     }
 
@@ -1474,6 +1502,51 @@ pub(crate) mod tests {
             assert!(the_fake(last).calls().contains(&"destroy".to_owned()));
         }
         assert!(link.sent.is_empty());
+    }
+
+    /// A record of `tag` in the hub monitor's generation, its data all zero.
+    fn plain(tag: u32) -> Record {
+        // SAFETY: an all-zero record is a valid plain value.
+        let mut record: Record = unsafe { std::mem::zeroed() };
+        record.tag = tag;
+        record.generation = GENERATION;
+        record
+    }
+
+    /// U13, AUTH-06: the relay knows which sessions its hub monitor has a
+    /// stream open to, and which of them its client controls, from the
+    /// control its client is granted and has revoked; a stream that has ended
+    /// is open no more.
+    #[test]
+    fn auth_06_the_streams_say_which_sessions_are_open_and_controlled() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        assert_eq!(streams.sessions(), []);
+        streams.hear(vec![open(1, 19), open(2, 20)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        let id = |last| crate::advertise::tests::id(last);
+        let open = |last, controls| crate::authority::Open {
+            id: id(last),
+            controls,
+        };
+        assert_eq!(streams.sessions(), [open(19, false), open(20, false)]);
+
+        the_fake(19).deliver(vec![plain(native::GRANTED)]);
+        served(&mut streams, &mut link, |_, link| has(link, 3));
+        assert_eq!(streams.sessions(), [open(19, true), open(20, false)]);
+        the_fake(19).deliver(vec![plain(native::REVOKED), display(b"after")]);
+        served(&mut streams, &mut link, |_, link| has(link, 5));
+        assert_eq!(streams.sessions(), [open(19, false), open(20, false)]);
+
+        streams.hear(vec![on(2, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, _| {
+            streams.sessions().len() == 1
+        });
+        assert_eq!(streams.sessions(), [open(19, false)]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+        assert_eq!(streams.sessions(), []);
     }
 
     /// LOSS-03 (#198, item 5): when the link ends every client is asked to

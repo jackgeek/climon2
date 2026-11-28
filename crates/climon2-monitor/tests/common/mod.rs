@@ -120,6 +120,9 @@ pub enum Streams {
     /// Plays a client of a running session titled `remote-title`
     /// ([`answers`]).
     Play,
+    /// Plays as [`Streams::Play`] does, but never answers Close stream
+    /// with Stream ended: a relay that withholds a session's departure.
+    Withhold,
 }
 
 /// A relay made from the link code that serves link connections from one
@@ -227,7 +230,7 @@ impl TestRelay {
                 hello,
             );
             if let Some(reason) = refusal {
-                end = end.refusing(hub, reason);
+                end = end.admitting(move |_| Some(reason));
             }
             let mut generations = BTreeMap::new();
             let between = |end: &mut RelayEnd| {
@@ -304,6 +307,8 @@ fn answers(
     generations: &mut BTreeMap<u32, u64>,
 ) -> Vec<RelayStream> {
     match (streams, &record.record) {
+        (Streams::Withhold, HubStream::Close) => Vec::new(),
+        (Streams::Withhold, _) => answers(Streams::Play, record, generations),
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
             cause,
             error: client::Error {

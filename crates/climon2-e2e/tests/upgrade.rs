@@ -60,20 +60,23 @@ fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
 
 /// Waits until the relay's process, the one that was running, runs the
 /// second-release fixture's relay with its original arguments, then until
-/// it listens on the same address and its hub monitor has linked again.
-fn restarted(relay: &mut RelayHome, pid: i32) {
+/// its status bar starts with `state`.
+fn restarted(relay: &mut RelayHome, pid: i32, state: &str) {
     wait_until("the relay restarts into the new version", || {
         relay.command_line().ends_with(&relay_of(SECOND))
     });
     assert_eq!(relay.pid(), pid, "the same process, in the same terminal");
-    let listen = format!(" {}", relay.listen());
     relay.wait_for_screen(|screen| {
-        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        rows.first() == Some(&" Listening")
-            && rows.get(1) == Some(&listen.as_str())
-            && screen.contains(" Linked with ")
+        screen
+            .lines()
+            .next()
+            .is_some_and(|bar| bar.starts_with(state))
     });
 }
+
+/// The relay's status bar once its hub monitor has linked again, on the
+/// address the hub monitor remembers: the port it kept.
+const RELINKED: &str = " Linked with ";
 
 /// REV-08 (X15-18, RT14, LOG-03): with a hub monitor linked, installing a
 /// new current version restarts the relay into it at once. The link closes
@@ -91,7 +94,7 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     let paired = links_file(&hub, "relays.json").unwrap();
 
     install_second_release(&relay.package);
-    restarted(&mut relay, pid);
+    restarted(&mut relay, pid, RELINKED);
     lists(&mut monitor, &[&["yak", RELAYED]]);
     assert_eq!(
         links_file(&hub, "relays.json").unwrap()["relays"],
@@ -102,10 +105,16 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     let log = logged(&relay.package, "relay-");
     let restarts = log
         .lines()
-        .filter(|line| line.contains("relay restarting for an upgrade"));
+        .filter(|line| line.contains("relay restarting for an upgrade into="));
     let restarts: Vec<_> = restarts.collect();
     assert_eq!(restarts.len(), 1, "{log}");
-    assert!(restarts[0].contains(&format!("into={SECOND}")), "{log}");
+    assert!(restarts[0].ends_with(&format!("into={SECOND}")), "{log}");
+    let ended = "link to ";
+    assert!(
+        log.lines().any(|line| line.contains(ended)
+            && line.ends_with("ended: relay restarting for an upgrade\"")),
+        "{log}"
+    );
     assert_eq!(log.matches("relay started").count(), 2, "{log}");
     let hub_log = logged(&hub, "monitor-");
     assert!(
@@ -147,7 +156,7 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
         let refused = pair_piped(&stranger, &relay.listen().to_string(), &wrong, &[]);
         assert_ne!(refused.status.code(), Some(0), "{refused:?}");
     }
-    restarted(&mut relay, pid);
+    restarted(&mut relay, pid, RELINKED);
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
     leave(monitor);
@@ -157,6 +166,49 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
     hub.assert_clean();
     stranger.assert_clean();
 }
+
+/// REV-08 (RT14, U9): a hold survives the upgrade restart. The relay that
+/// was cut and held restarts into the new version still on hold, its
+/// hold still recorded: its hub monitor, dialling again, is refused as on
+/// hold. Once its user accepts links the hub monitor links again without
+/// a PIN.
+#[test]
+fn rev_08_a_hold_survives_the_restart() {
+    let hub = Package::new();
+    let (mut relay, monitor) = linked_relay(&hub);
+    let pid = relay.pid();
+    relay.press("c");
+    relay.wait_for(" On hold");
+    wait_until("the hub monitor hears the cut", || {
+        logged(&hub, "monitor-").contains("why=\"cut\"")
+    });
+
+    install_second_release(&relay.package);
+    restarted(&mut relay, pid, " On hold");
+    relay.wait_for(HELD);
+    let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
+    assert_eq!(remembered["hold"], true);
+    leave(monitor);
+    let monitor = hub_monitor(&hub);
+    wait_until("the restarted relay refuses as on hold", || {
+        logged(&hub, "monitor-").contains("why=\"on hold\"")
+    });
+
+    relay.press("a");
+    relay.wait_for(" accepting links");
+    leave(monitor);
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["yak", RELAYED]]);
+    relay.wait_for(RELINKED);
+    leave(monitor);
+    relay.press("s");
+    assert_eq!(relay.exited().0, 0);
+    relay.finish();
+    hub.assert_clean();
+}
+
+/// The relay's key bar while it is on hold.
+const HELD: &str = " p Pair  a Accept links  s Stop";
 
 /// A PIN that is not `pin`, as a line to type.
 fn wrong_pin(pin: &str) -> String {
