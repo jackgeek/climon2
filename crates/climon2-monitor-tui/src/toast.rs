@@ -47,6 +47,15 @@ impl Taken {
     pub(crate) fn taken(self) -> bool {
         self != Self::No
     }
+
+    /// What the report asks of the monitor library: a click on the toast
+    /// dismisses it, and nothing else asks anything.
+    pub(crate) fn asks(self) -> Option<climon2_monitor::Look> {
+        match self {
+            Self::Dismissing => Some(climon2_monitor::Look::Dismiss),
+            Self::No | Self::Kept => None,
+        }
+    }
 }
 
 /// Where `toast` shows in `area`: flush with its bottom-right corner,
@@ -520,6 +529,9 @@ mod tests {
         let clicked = take(shown, report(0, 112, 28, false), true, host);
         assert_eq!(clicked, Taken::Dismissing);
         assert!(clicked.taken() && Taken::Kept.taken() && !Taken::No.taken());
+        assert_eq!(clicked.asks(), Some(climon2_monitor::Look::Dismiss));
+        assert_eq!(Taken::Kept.asks(), None);
+        assert_eq!(Taken::No.asks(), None);
     }
 
     /// NOT-03 (pure supplement; owner decision on #114): prefix+j and

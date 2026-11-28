@@ -380,3 +380,43 @@ fn the_tests_private_temporary_folder_is_at_most_four_bytes_longer_than_the_call
     assert!(added <= 4, "{} adds {added} bytes", private.display());
     assert!(!private.exists(), "{} outlived the run", private.display());
 }
+
+/// A Linux process's name is whatever bytes its executable's file name held, so a sweep
+/// must survive one that is not UTF-8, as a process on the gate's machine once had.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_whose_name_is_not_utf8_leaves_the_sweep_intact() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new();
+    let link = fixture
+        .temp
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"name-\xff"));
+    std::os::unix::fs::symlink(env::current_exe().unwrap(), &link).unwrap();
+    let bystander = Bystander(
+        Command::new(&link)
+            .args(["--exact", "stand_in_daemon", "--ignored"])
+            .env(STAND_IN, "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let name = fs::read(format!("/proc/{}/comm", bystander.0.id())).unwrap();
+    assert!(name.contains(&0xff), "{name:?}");
+
+    let run = fixture.run("pass", None);
+    assert!(run.status.success(), "{}", run.output);
+}
+
+/// A process the test started, killed when the test ends however it ends.
+#[cfg(target_os = "linux")]
+struct Bystander(Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for Bystander {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
