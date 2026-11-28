@@ -1068,6 +1068,15 @@ impl TryFrom<RelayGroups> for RelayLimits {
     }
 }
 
+/// The effective values as JSON in the file's own shape, as the relay logs
+/// them at its start.
+impl std::fmt::Display for RelayLimits {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let json = serde_json::to_string(self).map_err(|_| std::fmt::Error)?;
+        formatter.write_str(&json)
+    }
+}
+
 impl RelayLimits {
     /// The effective `cm1_limits` of every client instance the relay
     /// creates: `client_bytes` is the library's share, as the monitor's

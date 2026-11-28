@@ -10,7 +10,7 @@ use crate::{
 };
 use climon2_core::{
     SessionId,
-    config::{ConfigSource, Limits, RelayConfig},
+    config::{ConfigSource, RelayConfig, RelayLimits},
     keys::ClientSettings,
     layout::{HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey},
@@ -18,7 +18,7 @@ use climon2_core::{
     session::enclosing_depth,
 };
 use climon2_embed::load::{self, Load, Refusal};
-use climon2_link::{StaticKey, display_name};
+use climon2_link::{Hello, StaticKey, display_name};
 use climon2_platform::{
     home,
     home_lock::{self, Held, Taken},
@@ -50,6 +50,8 @@ pub(crate) struct Startup {
     own: Option<SessionId>,
     /// What each session stream's client is made from (#503).
     embedding: Embedding,
+    /// `relay.limits`, read once at the start.
+    limits: RelayLimits,
 }
 
 /// A relay that has started: it accepts connections, and holds its home's
@@ -77,20 +79,22 @@ impl Startup {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
+        receivable(&config.limits)?;
         let address = arguments.listen(&config);
-        Self::locked(lock(&home)?, home, address, own)
+        Self::locked(lock(&home)?, home, address, own, config.limits)
     }
 
     /// The start once the home is this relay's: it reads the pairing store
-    /// and binds `address`.
+    /// and binds `address`, to serve within `limits`.
     fn locked(
         lock: Held,
         home: HomeLayout,
         address: SocketAddr,
         own: Option<SessionId>,
+        limits: RelayLimits,
     ) -> io::Result<Self> {
         let (identity, remembered) = keys(&home)?;
-        let embedding = embedding(&home)?;
+        let embedding = embedding(&home, &limits)?;
         let (listener, address) = listen(address)?;
         Self {
             listener,
@@ -101,6 +105,7 @@ impl Startup {
             home,
             own,
             embedding,
+            limits,
         }
         .noted()
     }
@@ -116,9 +121,10 @@ impl Startup {
     pub(crate) fn serve(self) -> Serving {
         let name = display_name(&host_name::get().unwrap_or_default());
         let home = self.home;
+        let discovery = self.limits.discovery();
         let sessions = Sessions {
             own: self.own,
-            discover: Box::new(move || Discovery::start(home.clone())),
+            discover: Box::new(move || Discovery::start(home.clone(), &discovery)),
         };
         Serving {
             links: Links::start(
@@ -138,6 +144,11 @@ impl Startup {
     /// the system picked.
     pub(crate) fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// The effective `relay.limits`.
+    pub(crate) fn limits(&self) -> &RelayLimits {
+        &self.limits
     }
 }
 
@@ -172,6 +183,20 @@ fn configuration(home: &HomeLayout) -> io::Result<RelayConfig> {
         .map_err(io::Error::other)
 }
 
+/// Refuses `limits` whose `payload.wire_frame_bytes`, the longest record
+/// the relay's Hello says it accepts, is below the least link revision 1
+/// allows a Hello to state.
+fn receivable(limits: &RelayLimits) -> io::Result<()> {
+    let largest = limits.library().wire_frame_bytes;
+    match Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
+        Some(_) => Ok(()),
+        None => Err(io::Error::other(format!(
+            "config.jsonc is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
+             must be at least 4096, the least record ceiling a link allows"
+        ))),
+    }
+}
+
 /// The home's relay lock, in its owner-only links folder. A home whose relay
 /// is running refuses, naming that relay.
 fn lock(home: &HomeLayout) -> io::Result<Held> {
@@ -182,15 +207,13 @@ fn lock(home: &HomeLayout) -> io::Result<Held> {
 
 /// What each session stream's client is made from: the releases
 /// installed beside the relay, the home's runtime directory, prepared now,
-/// the default client keys and, until `relay.limits` arrives (#514),
-/// `monitor.limits`' defaults.
-fn embedding(home: &HomeLayout) -> io::Result<Embedding> {
+/// the default client keys and `limits`.
+fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
     let runtime = runtime::RuntimeDirectory::prepare(home.root())?;
     let executables = home::executable_layout(VersionBinary::Relay)?
         .ok()
         .map(|layout| layout.home());
     let keys = ClientSettings::default();
-    let limits = Limits::default();
     Ok(Embedding {
         load: executables.clone().map_or_else(uninstalled, load::loader),
         executables,

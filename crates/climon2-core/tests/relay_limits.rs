@@ -161,7 +161,7 @@ fn relay(text: &str) -> Result<RelayConfig, ConfigError> {
 /// The effective `relay.limits`, as the relay logs them at its start.
 fn effective(text: &str) -> Value {
     let config = relay(text).unwrap_or_else(|error| panic!("{text}: {error}"));
-    serde_json::to_value(config.limits).unwrap()
+    serde_json::from_str(&config.limits.to_string()).unwrap()
 }
 
 /// Why `text` is invalid, without the position serde adds.
