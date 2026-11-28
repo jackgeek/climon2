@@ -44,16 +44,10 @@ pub(crate) struct View {
 /// The status bar's text and colour, and the detail row, for `view`.
 fn status(view: &View) -> (String, Color, String) {
     match &view.links.state {
-        State::Listening => idle(view),
         State::Linked(linked, _) => (
             format!(" Linked with {}", linked.name),
             Color::Cyan,
             detail(linked, view.wall),
-        ),
-        State::Lost(lost) => (
-            format!(" Link lost, waiting for {}", lost.name),
-            Color::Red,
-            dropped(lost, view),
         ),
         State::OnHold(cut) => (" On hold".into(), Color::Yellow, hold(cut, view.wall)),
         State::Incompatible(refused) => (
@@ -61,7 +55,22 @@ fn status(view: &View) -> (String, Color, String) {
             Color::Yellow,
             incompatible(refused, &Revisions::published()),
         ),
+        _ => waiting(view),
     }
+}
+
+/// The status bar and detail of a relay that accepts links and has none:
+/// the hub monitor it waits for since its link was lost (RT7), otherwise
+/// idle.
+fn waiting(view: &View) -> (String, Color, String) {
+    let State::Lost(lost) = &view.links.state else {
+        return idle(view);
+    };
+    (
+        format!(" Link lost, waiting for {}", lost.name),
+        Color::Red,
+        dropped(lost, view),
+    )
 }
 
 /// The status bar and detail of a relay nobody is linked to: pairing

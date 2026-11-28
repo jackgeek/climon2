@@ -142,24 +142,31 @@ fn sure(hub: PublicKey, name: &str, forget: bool, key: Key) -> (Over, Act) {
 /// asks whether the user is sure of the one marked, defaulting to Cancel,
 /// and Escape closes the box.
 fn forget(chosen: usize, key: Key, remembered: &[HubMonitor]) -> Over {
-    let last = remembered.len().saturating_sub(1);
     match key {
-        Key::Up => Over::Forget {
-            chosen: chosen.saturating_sub(1).min(last),
+        Key::Up | Key::Down => Over::Forget {
+            chosen: moved(chosen, key, remembered.len()),
         },
-        Key::Down => Over::Forget {
-            chosen: (chosen + 1).min(last),
-        },
-        Key::Enter => remembered
-            .get(chosen)
-            .map_or(Over::Nothing, |hub| Over::Sure {
-                hub: PublicKey::from_bytes(*hub.public_key.as_bytes()),
-                name: hub.name.clone(),
-                forget: false,
-            }),
+        Key::Enter => sure_of(remembered.get(chosen)),
         Key::Escape => Over::Nothing,
         _ => Over::Forget { chosen },
     }
+}
+
+/// Where Up or Down, `key`, moves the mark at `chosen` in a list of
+/// `count`: one step, staying within the list.
+fn moved(chosen: usize, key: Key, count: usize) -> usize {
+    let step = [chosen.saturating_sub(1), chosen + 1][usize::from(key == Key::Down)];
+    step.min(count.saturating_sub(1))
+}
+
+/// Whether the user is sure they want to forget `hub`, with Cancel
+/// chosen; no box when nobody is marked.
+fn sure_of(hub: Option<&HubMonitor>) -> Over {
+    hub.map_or(Over::Nothing, |hub| Over::Sure {
+        hub: PublicKey::from_bytes(*hub.public_key.as_bytes()),
+        name: hub.name.clone(),
+        forget: false,
+    })
 }
 
 /// In a box with Cancel and an action: the side arrows move between them,
