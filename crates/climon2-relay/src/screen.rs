@@ -53,17 +53,26 @@ fn status(view: &View) -> (String, Color, String) {
             Color::Red,
             format!(" {}", view.address),
         ),
-        State::OnHold => (
+        refusing => refused(refusing),
+    }
+}
+
+/// The status bar's text and colour, and the detail row, while the relay
+/// refuses hub monitors: on hold, or after one that shares no link
+/// revision with it.
+fn refused(state: &State) -> (String, Color, String) {
+    let State::Incompatible(refused) = state else {
+        return (
             " On hold".into(),
             Color::Yellow,
             " Refusing every hub monitor; every pairing is kept".into(),
-        ),
-        State::Incompatible(refused) => (
-            " Incompatible".into(),
-            Color::Yellow,
-            format!(" Could not link: {}, unauthenticated", refused.from),
-        ),
-    }
+        );
+    };
+    (
+        " Incompatible".into(),
+        Color::Yellow,
+        format!(" Could not link: {}, unauthenticated", refused.from),
+    )
 }
 
 /// The rows under the detail that say why a hub monitor could not link
