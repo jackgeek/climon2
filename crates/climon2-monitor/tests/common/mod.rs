@@ -15,8 +15,8 @@ use climon2_core::{
 };
 use climon2_link::{
     Advertisement, Carrier, Cause, EndReason, Hello, HubRecord, HubStream, Introduction,
-    Invitations, Link, Next, PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord, RelayStream,
-    Revisions, Session, StaticKey, StreamEnded, StreamOpened, StreamRefused, Time,
+    Invitations, Link, Next, Opening, PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord,
+    RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened, StreamRefused, Time,
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
 };
@@ -191,6 +191,26 @@ impl TestRelay {
             ended,
             heard,
         }
+    }
+
+    /// Accepts the next connection as a relay of `revisions` would, and
+    /// gives how its opening ended: refused, when it shares none with the
+    /// hub monitor.
+    pub fn refuse(&self, revisions: Revisions) -> JoinHandle<Opening> {
+        let listener = Arc::clone(&self.listener);
+        let identity = self.identity.clone();
+        thread::spawn(move || {
+            let stream = listener.accept(WAIT).unwrap();
+            let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
+            let hello = Hello::new("9.9.9", "relay", LARGEST_RECORD).unwrap();
+            let mut end = RelayEnd::new(revisions, Invitations::new(introduction)).linking(
+                identity,
+                Vec::new(),
+                hello,
+            );
+            drive(&mut end, &mut Wire(stream), &mut System, |_| Ok(Next::Wait)).unwrap();
+            end.opening().clone()
+        })
     }
 
     /// Whether a hub monitor connects within `wait`.
@@ -505,6 +525,26 @@ pub fn remember(home: &Path, relays: &[Relay]) {
         pairings.insert(relay.clone()).unwrap();
     }
     pairing::save_relays(&store, &pairings).unwrap();
+}
+
+/// Everything the monitors started in `home` wrote to their general logs.
+pub fn monitor_log(home: &Path) -> String {
+    let logs = fs::read_dir(home.join("logs/general")).unwrap();
+    let path = |entry: io::Result<fs::DirEntry>| entry.unwrap().path();
+    logs.map(path)
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect()
+}
+
+/// The relays `home` remembers, each as its name, address and key.
+pub fn remembered(home: &Path) -> Vec<(String, String, [u8; 32])> {
+    let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
+    let relays = pairing::load_relays(&store).unwrap();
+    let held = |relay: &Relay| {
+        let key = *relay.relay_public_key.as_bytes();
+        (relay.name.clone(), relay.address.clone(), key)
+    };
+    relays.records().iter().map(held).collect()
 }
 
 /// Shuts `monitor` down, a round at a time, and gives its verdict: the

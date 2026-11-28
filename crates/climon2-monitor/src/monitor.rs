@@ -214,8 +214,9 @@ impl Monitor {
         let dialling = Dialling {
             largest_record: limits.library().wire_frame_bytes,
             redial: Duration::from_millis(limits.retry().initial_ms.into()),
+            jitter_percent: limits.retry().jitter_percent,
         };
-        let remote = Remote::start(&home, dialling)?;
+        let remote = Remote::start(&home, dialling, &dispatch)?;
         let context = context(&home, load, &config, filter, remote.streams())?;
         let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);
@@ -684,7 +685,8 @@ impl Monitor {
     /// What the relays' links heard since the last step: a new link
     /// connection discards what its relay advertised before, and nothing
     /// retries those sessions' clients; each advertisement adds, replaces
-    /// or withdraws a remote row.
+    /// or withdraws a remote row; a relay that refused its link as
+    /// incompatible has its rows say so.
     fn hear(&mut self, now: SystemTime) {
         for heard in self.remote.heard() {
             match heard {
@@ -697,6 +699,7 @@ impl Monitor {
                 Heard::Advertised(relay, advertisement) => {
                     self.advertised(relay, advertisement, now);
                 }
+                Heard::Incompatible(relay) => self.registry.incompatible(relay, now),
             }
         }
     }

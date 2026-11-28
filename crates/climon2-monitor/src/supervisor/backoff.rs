@@ -12,7 +12,7 @@ use std::{
 /// The delay before retry `attempt` (0 for the first after a failure),
 /// jittered by `random`, a uniformly random value, which picks one
 /// millisecond of the spread.
-pub(super) fn delay(backoff: Backoff, attempt: u32, random: u64) -> Duration {
+pub(crate) fn delay(backoff: Backoff, attempt: u32, random: u64) -> Duration {
     let cap = u64::from(backoff.cap_ms);
     let doubled = 2u64.saturating_pow(attempt);
     let base = u64::from(backoff.initial_ms)
@@ -24,7 +24,7 @@ pub(super) fn delay(backoff: Backoff, attempt: u32, random: u64) -> Duration {
 }
 
 /// A fresh random value: the standard library's per-hasher random keys.
-pub(super) fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish()
