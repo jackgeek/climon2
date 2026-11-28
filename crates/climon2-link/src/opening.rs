@@ -72,6 +72,14 @@ impl Revisions {
         &self.0
     }
 
+    /// Whether this end is the machine to upgrade, when it shares no
+    /// revision with an end that supports `theirs`: its newest revision is
+    /// the older. Every release supports every revision published before
+    /// it (ADR 0010), so the newer end is never the one at fault (V15).
+    pub fn is_behind(&self, theirs: &Self) -> bool {
+        self.0.last() < theirs.0.last()
+    }
+
     /// The highest revision in both lists, if they share one.
     pub(crate) fn highest_shared(&self, other: &Self) -> Option<u16> {
         let shared = |revision: &u16| other.0.contains(revision);
@@ -100,6 +108,14 @@ impl Revisions {
         let (used, unused) = slots.split_at_checked(usize::from(*count))?;
         let list = Self::new(used)?;
         unused.iter().all(|slot| *slot == 0).then_some(list)
+    }
+}
+
+/// The revisions, ascending, separated by commas: `2, 3`.
+impl std::fmt::Display for Revisions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let listed: Vec<String> = self.0.iter().map(u16::to_string).collect();
+        formatter.write_str(&listed.join(", "))
     }
 }
 

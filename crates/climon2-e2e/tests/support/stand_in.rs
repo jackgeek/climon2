@@ -13,7 +13,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -29,6 +29,14 @@ pub enum Defect {
     /// It pairs with its identity key, then answers the hub monitor's first
     /// pinned-key link with another key.
     LinksWithAnotherKey,
+    /// It supports link revisions 2 and 3 only, so it shares none with
+    /// this release and refuses the opening.
+    SharesNoRevision,
+}
+
+/// The link revisions of a stand-in that shares none with this release.
+pub fn unshared() -> Revisions {
+    Revisions::new(&[2, 3]).unwrap()
 }
 
 /// A stand-in relay serving one pairing connection and the link connection
@@ -39,6 +47,8 @@ pub struct StandInRelay {
     identity: StaticKey,
     served: Option<JoinHandle<()>>,
     finishing: Arc<AtomicBool>,
+    refusing: Arc<AtomicBool>,
+    refused: Arc<AtomicUsize>,
 }
 
 impl StandInRelay {
@@ -52,11 +62,21 @@ impl StandInRelay {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let linking = match defect {
-            Defect::Exact => identity.clone(),
+            Defect::Exact | Defect::SharesNoRevision => identity.clone(),
             Defect::LinksWithAnotherKey => key(&mut randomness),
         };
+        let revisions = match defect {
+            Defect::SharesNoRevision => unshared(),
+            _ => Revisions::published(),
+        };
         let served = thread::spawn(move || {
-            serve(&listener, &invitations, linking, started, &mut randomness);
+            serve(
+                &listener,
+                (&invitations, revisions),
+                linking,
+                started,
+                &mut randomness,
+            );
         });
         Self {
             address,
@@ -64,6 +84,8 @@ impl StandInRelay {
             identity,
             served: Some(served),
             finishing: Arc::new(AtomicBool::new(false)),
+            refusing: Arc::new(AtomicBool::new(false)),
+            refused: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -72,6 +94,11 @@ impl StandInRelay {
     /// `advertised` on each once it is established. Each link stays up
     /// until the hub monitor ends it.
     pub fn advertising(advertised: Vec<Advertisement>) -> Self {
+        Self::advertising_as("0.0.0-stand-in", advertised)
+    }
+
+    /// [`StandInRelay::advertising`], stating `release` in each Hello.
+    pub fn advertising_as(release: &str, advertised: Vec<Advertisement>) -> Self {
         let mut randomness = Seeded::now();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
@@ -81,13 +108,18 @@ impl StandInRelay {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let finishing = Arc::new(AtomicBool::new(false));
+        let refusing = Arc::new(AtomicBool::new(false));
+        let refused = Arc::new(AtomicUsize::new(0));
         let advertiser = Advertiser {
             listener,
             invitations,
             identity: identity.clone(),
             advertised,
+            release: release.to_owned(),
             started,
             finishing: Arc::clone(&finishing),
+            refusing: Arc::clone(&refusing),
+            refused: Arc::clone(&refused),
         };
         let served = thread::spawn(move || advertiser.serve(&mut randomness));
         Self {
@@ -96,7 +128,21 @@ impl StandInRelay {
             identity,
             served: Some(served),
             finishing,
+            refusing,
+            refused,
         }
+    }
+
+    /// An advertising stand-in drops its link and from then on shares no
+    /// link revision with this release: it refuses every dial in the
+    /// opening, as a relay of another release would.
+    pub fn refuse(&self) {
+        self.refusing.store(true, Ordering::Relaxed);
+    }
+
+    /// How many dials an advertising stand-in has refused.
+    pub fn refused(&self) -> usize {
+        self.refused.load(Ordering::Relaxed)
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -128,8 +174,11 @@ struct Advertiser {
     invitations: Invitations,
     identity: StaticKey,
     advertised: Vec<Advertisement>,
+    release: String,
     started: Instant,
     finishing: Arc<AtomicBool>,
+    refusing: Arc<AtomicBool>,
+    refused: Arc<AtomicUsize>,
 }
 
 impl Advertiser {
@@ -148,8 +197,10 @@ impl Advertiser {
                 continue;
             };
             stream.set_nonblocking(false).unwrap();
-            let hello = Hello::new("0.0.0-stand-in", "stand-in", 1_048_576).unwrap();
-            let mut link = RelayEnd::new(Revisions::published(), self.invitations.clone()).linking(
+            let refusing = self.refusing.load(Ordering::Relaxed);
+            let revisions = [Revisions::published(), unshared()][usize::from(refusing)].clone();
+            let hello = Hello::new(&self.release, "stand-in", 1_048_576).unwrap();
+            let mut link = RelayEnd::new(revisions, self.invitations.clone()).linking(
                 self.identity.clone(),
                 remembered.clone(),
                 hello,
@@ -159,8 +210,16 @@ impl Advertiser {
                 started: self.started,
             };
             let mut unsaid = Some(self.advertised.clone());
-            let between = |end: &mut RelayEnd| Ok(advertise(end, &mut unsaid));
+            // A link up when the stand-in starts refusing is dropped; a
+            // connection it refuses runs until the opening closes it.
+            let between = |end: &mut RelayEnd| {
+                let dropped = !refusing && self.refusing.load(Ordering::Relaxed);
+                Ok([advertise(end, &mut unsaid), Next::Stop][usize::from(dropped)])
+            };
             drive(&mut link, &mut wire, randomness, between).unwrap();
+            if refusing {
+                self.refused.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -182,12 +241,12 @@ fn advertise(end: &mut RelayEnd, unsaid: &mut Option<Vec<Advertisement>>) -> Nex
 
 fn serve(
     listener: &TcpListener,
-    invitations: &Invitations,
+    (invitations, revisions): (&Invitations, Revisions),
     linking: StaticKey,
     started: Instant,
     randomness: &mut Seeded,
 ) {
-    let mut pairing = RelayEnd::new(Revisions::published(), invitations.clone());
+    let mut pairing = RelayEnd::new(revisions, invitations.clone());
     run(&mut pairing, listener, started, randomness);
     let Invitation::Paired(hub) = invitations.invitation(Time::since_start(started.elapsed()))
     else {

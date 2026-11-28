@@ -42,7 +42,7 @@
 //! Delete; a lost or failed one is never sent again, and only a passive
 //! client learns its outcome.
 mod backlog;
-mod backoff;
+pub(crate) mod backoff;
 mod client;
 mod queue;
 

@@ -7,8 +7,8 @@
 
 mod common;
 
-use climon2_link::{Advertisement, Ended, HubClose, Link};
-use climon2_monitor::{Action, Canvas, Choice, Event, LOCAL, Offer, SessionAt};
+use climon2_link::{Advertisement, Ended, HubClose, Link, Opening, Revisions};
+use climon2_monitor::{Action, Canvas, Choice, Event, LOCAL, Offer, SessionAt, System as Clock};
 use common::*;
 use std::time::{Duration, Instant};
 
@@ -127,6 +127,68 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     again.drop_link();
     assert!(!moved.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
+}
+
+/// REV-02 through the library: a relay that comes back sharing no link
+/// revision refuses the link as incompatible. Its rows say `Upgrade`, in
+/// place of the `Unavailable` or `Disconnected` a lost link leaves, and it
+/// is not redialled at the ordinary pace, 200 ms here, but once a minute
+/// (K8). The pairing is kept: the store still remembers the relay. The
+/// monitor's log names both lists and the machine to upgrade, once.
+#[test]
+fn rev_02_an_incompatible_relay_says_upgrade_and_is_redialled_slowly() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    served.say(Advertisement::SnapshotComplete);
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+
+    let refused = relay.refuse(Revisions::new(&[2, 3]).unwrap());
+    served.drop_link();
+    let theirs = Revisions::published();
+    assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
+    until_rows(&mut monitor, &["Upgrade|buildbox|vim"]);
+    let slow = !relay.dialled_within(Duration::from_secs(2));
+    assert!(slow, "redialled at the ordinary pace");
+    monitor.step(&Clock, &Fake);
+    assert_eq!(shown(monitor.rows().remove(0)), "Upgrade|buildbox|vim");
+    let kept = (stored.name, stored.address, relay.identity.public());
+    assert_eq!(remembered(&root), [(kept.0, kept.1, *kept.2.as_bytes())]);
+    leave(&mut monitor);
+    let log = monitor_log(&root);
+    let refused = "relay link refused: it shares no link revision with this monitor \
+                   (relay 2, 3; monitor 1): upgrade climon2 on this machine";
+    assert_eq!(log.matches(refused).count(), 1, "{log}");
+}
+
+/// REV-05 (V14) and R16 through the library: a relay's release version
+/// changes nothing the monitor does, whether older, newer or malformed.
+/// Each link's establishment is logged with the release the relay
+/// stated, its control characters removed.
+#[test]
+fn rev_05_a_relays_release_is_logged_and_changes_nothing() {
+    for release in ["0.0.1", "99.12.7", "not\u{1b}[2J-a-version"] {
+        let (_directory, root) = home();
+        let relay = TestRelay::new();
+        let (stored, own) = record(&relay, "buildbox");
+        remember(&root, &[stored]);
+        let served = relay.serve_as(release, own.public());
+        let mut monitor = started(&root);
+        served.say(session(1, "vim"));
+        served.say(Advertisement::SnapshotComplete);
+        until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+        leave(&mut monitor);
+        let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+        assert_eq!(served.ended(), stopped);
+        let log = monitor_log(&root);
+        let shown = release.replace('\u{1b}', "");
+        let linked = format!("relay linked relay=\"buildbox\" release=\"{shown}\"");
+        assert_eq!(log.matches(&linked).count(), 1, "{log}");
+    }
 }
 
 /// A monitor whose home has no `links/` folder remembers no relay: it has
