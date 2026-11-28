@@ -1,7 +1,9 @@
 //! An instance's owner thread: it creates the instance, submits its first
 //! request, publishes the handles, runs it, and destroys it only once its
 //! consumer has released every handle.
-use crate::instance::{self, Instance as _, KILL_ID, Local, OPEN_ID, Reader, Retry, checked, warn};
+use crate::instance::{
+    self, Cleanup, Instance as _, KILL_ID, Local, OPEN_ID, Reader, Retry, checked, warn,
+};
 use climon2_core::{
     SessionId,
     keys::ControlKey,
@@ -20,9 +22,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-/// Monitor Open's families: required, then requested as optional.
-const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-const OPTIONAL: [&str; 5] = [
+/// Monitor Open's families: required, then requested as optional. A hub
+/// monitor asks for the same across a link (#503).
+pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
+pub const OPTIONAL: [&str; 5] = [
     "title-v1",
     "status-v1",
     "notification-v1",
@@ -39,6 +42,9 @@ pub enum Role {
     /// One Kill and nothing else (#117): it never opens, and it is never
     /// retried.
     KillOnly,
+    /// A relay's instance for a session stream (#503): it submits nothing
+    /// first, and its hub monitor's requests follow as they arrive.
+    Relayed,
 }
 
 /// What an owner thread tells its consumer, in this order.
@@ -47,7 +53,7 @@ pub enum Signal<E> {
     Published(Local<E>, Option<String>),
     /// Run returned, or create failed, with why if it failed and whether
     /// that is retried, and what its report says of its workers.
-    Stopped(Result<(), (String, Retry)>, Result<(), String>),
+    Stopped(Result<(), (String, Retry)>, Cleanup),
     /// The owner is done, with whether it destroyed the instance.
     Done(Result<(), String>),
 }
@@ -116,7 +122,7 @@ fn owner<E>(
     // SAFETY: a complete startup whose buffers outlive the call.
     let result = instance::created(unsafe { (functions.create)(&native, created.as_mut_ptr()) });
     if let Err(refused) = result {
-        tell(Signal::Stopped(Err(refused), Ok(())));
+        tell(Signal::Stopped(Err(refused), Cleanup::Complete));
         tell(Signal::Done(Ok(())));
         return;
     }
@@ -129,10 +135,7 @@ fn owner<E>(
         generation: startup.generation,
         read,
     };
-    let first = match role {
-        Role::Monitor => submit_open(&client),
-        Role::KillOnly => client.kill(KILL_ID),
-    };
+    let first = first(&client, role);
     if let Err(error) = &first {
         tracing::warn!(session = %id, %error, ?role, "first request not accepted");
         // Run then ends with terminal evidence.
@@ -157,6 +160,16 @@ fn owner<E>(
             destroyed
         });
     tell(Signal::Done(destroyed));
+}
+
+/// The first request `role`'s instance submits, if any: monitor Open, a
+/// Kill-only instance's Kill, or nothing for a relay's (#503).
+fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
+    match role {
+        Role::Monitor => submit_open(client),
+        Role::KillOnly => client.kill(KILL_ID),
+        Role::Relayed => Ok(()),
+    }
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`

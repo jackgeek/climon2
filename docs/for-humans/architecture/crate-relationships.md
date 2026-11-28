@@ -49,6 +49,7 @@ flowchart TB
     monitor --> vt
     relay --> core
     relay --> discovery
+    relay --> embed
     relay --> link
     relay --> platform
     tui --> core
@@ -70,8 +71,8 @@ flowchart TB
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
-| `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it; the relay will. |
-| `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS and Linux, with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions. It never depends on the monitor library. |
+| `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
+| `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS and Linux, with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned crates
@@ -80,9 +81,9 @@ Only the crates that [ADR 0011](../../adr/0011-monitor-library-and-client-embedd
 plans, and the normal dependencies planned between them and the shipped
 crates. None of these edges exists yet, so every arrow is dashed. Crates that
 exist today are marked `(exists)`; the edges between them, including the
-relay's edges to `core`, `platform`, `climon2-discovery` and `climon2-link`
-and the monitor library's edge to `climon2-link`, are in the diagram above
-and are not repeated here.
+relay's edges to `core`, `platform`, `climon2-discovery`, `climon2-embed` and
+`climon2-link` and the monitor library's edge to `climon2-link`, are in the
+diagram above and are not repeated here.
 
 ```mermaid
 flowchart TB
@@ -99,7 +100,6 @@ flowchart TB
     web -.-> monitor
     web -.-> platform
     web -.-> core
-    relay -.-> embed
     link -.-> core
 ```
 
@@ -257,8 +257,9 @@ It consumes `core`, `platform`, `climon2-link` (#501) and
 link is established; the architecture guard rejects any other workspace edge,
 including one to `climon2-monitor`
 ([ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md), rule 2)
-and to `climon2-vt` (rule 4). Its edge to `climon2-embed` stays planned until
-the relay opens session streams. Its
+and to `climon2-vt` (rule 4). Since #503 it also consumes `climon2-embed`, to
+load each session's release and run a client instance for each session
+stream. Its
 real-terminal tests consume `climon2-test-term` on Unix, and the harness
 consumes it only to unify `test-hooks` into the test build. Ratatui is a
 dependency of this crate as well as of the monitor's terminal interface.

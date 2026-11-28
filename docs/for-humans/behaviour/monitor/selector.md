@@ -126,10 +126,13 @@ the same order. While the monitor remembers at least one
 [relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
 status and title: `local` for this machine's sessions, otherwise the name the
 monitor knows the relay by. It is as wide as the widest name and shown
-literally. A monitor that remembers no relay has no machine column. Until a
-remote session's stream opens, its row is `Unavailable`: Enter selects it
-without acquiring, and Delete offers nothing. The labels a down relay's rows
-show, the status strip and the links dialog are not built yet. There is no details pane/view, working-directory display, control-elsewhere
+literally. A monitor that remembers no relay has no machine column. A remote
+session's client runs over a session stream of its relay's link
+([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
+status that stream reports, Enter selects and acquires it, and Delete offers
+what it offers a local row, its Kill crossing the stream. A row whose stream
+the relay refuses is `Unavailable`. The labels a down relay's rows show, the
+status strip and the links dialog are not built yet. There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 

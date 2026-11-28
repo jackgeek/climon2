@@ -1,6 +1,6 @@
 # Stream ended — `0x24`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; the relay ends each stream with it, with reason 1 or 3; reason 2 comes with `relay.limits` ([#514](https://github.com/jackgeek/climon2/issues/514)). The hub monitor reads its run report as a local client's (#503); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that a stream's
 client has ended. It is always the stream's last record. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),

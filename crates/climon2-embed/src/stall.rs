@@ -7,15 +7,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Since when each congested client has not been drained.
-#[derive(Default)]
-pub struct Stalls(BTreeMap<SessionId, Instant>);
+/// Since when each congested client has not been drained, by however the
+/// consumer names its sessions.
+pub struct Stalls<K = SessionId>(BTreeMap<K, Instant>);
 
-impl Stalls {
+impl<K> Default for Stalls<K> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<K: Ord + Clone> Stalls<K> {
     /// `id` is congested at `now`: whether that has lasted `deadline`
     /// since it was first found congested and not drained since. Once it
     /// has, its congestion is forgotten: the caller fails it.
-    pub fn congested(&mut self, id: &SessionId, now: Instant, deadline: Duration) -> bool {
+    pub fn congested(&mut self, id: &K, now: Instant, deadline: Duration) -> bool {
         let since = *self.0.entry(id.clone()).or_insert(now);
         let stalled = now.checked_duration_since(since + deadline).is_some();
         if stalled {
@@ -25,7 +31,7 @@ impl Stalls {
     }
 
     /// `id` is drained again: it is not congested.
-    pub fn drained(&mut self, id: &SessionId) {
+    pub fn drained(&mut self, id: &K) {
         self.0.remove(id);
     }
 }
