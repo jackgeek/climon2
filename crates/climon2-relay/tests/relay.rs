@@ -49,7 +49,7 @@ fn scripted(home: &Isolation, args: &[&str]) -> Output {
 /// first row and the key bar, drawn last, on the last.
 fn drawn(screen: &str) -> bool {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-    rows.first() == Some(&" Listening") && rows.last() == Some(&" p Pair  s Stop")
+    rows.first() == Some(&" Listening") && rows.last() == Some(&" p Pair  f Forget  s Stop")
 }
 
 /// Waits for the listening screen and returns the address its detail row
@@ -131,7 +131,7 @@ fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
     );
     assert_eq!(
         terminal.row(ROWS as usize - 1).trim_end(),
-        " p Pair  s Stop"
+        " p Pair  f Forget  s Stop"
     );
     assert!(terminal.modes().alternate_screen);
     // The cursor is hidden just after the frame is drawn.
@@ -255,7 +255,9 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
     terminal.resize(6, 40).unwrap();
     let redrawn = |screen: &str| {
         let rows: Vec<_> = screen.lines().collect();
-        rows.len() == 6 && rows[5].trim_end() == " p Pair  s Stop" && rows[4].trim().is_empty()
+        rows.len() == 6
+            && rows[5].trim_end() == " p Pair  f Forget  s Stop"
+            && rows[4].trim().is_empty()
     };
     terminal.wait_for_screen(TIMEOUT, redrawn).unwrap();
     assert_eq!(listening(&mut terminal), address);
@@ -613,7 +615,7 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
         let line = rows[8].get(" 00:00:00 ".len()..).unwrap_or_default();
         let event = !line.is_empty() && event.starts_with(line);
-        rows[..8] == expected && event && rows[9] == " p Pair  s Stop"
+        rows[..8] == expected && event && rows[9] == " p Pair  f Forget  s Stop"
     };
     if terminal.wait_for_screen(TIMEOUT, shown).is_err() {
         panic!("wanted {expected:#?}\n{}", terminal.screen());

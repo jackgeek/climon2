@@ -10,26 +10,30 @@ pub(crate) enum Key {
     Cut,
     /// Accept links again, while on hold (U9, RT11).
     Accept,
+    /// Open the forget box (RT12).
+    Forget,
     /// Stop the relay.
     Stop,
 }
 
 /// What the key bar lists in `state`, in its order: the cut item only
-/// while a hub monitor is linked, and accept links in its place on hold.
+/// while a hub monitor is linked, and accept links in its place on hold,
+/// then forget and stop (RT3).
 pub(crate) fn bar(state: &State) -> &'static str {
     match state {
-        State::Listening | State::Lost(_) | State::Incompatible(_) => " p Pair  s Stop",
-        State::Linked(..) => " p Pair  c Cut the link  s Stop",
-        State::OnHold => " p Pair  a Accept links  s Stop",
+        State::Listening | State::Lost(_) | State::Incompatible(_) => " p Pair  f Forget  s Stop",
+        State::Linked(..) => " p Pair  c Cut the link  f Forget  s Stop",
+        State::OnHold => " p Pair  a Accept links  f Forget  s Stop",
     }
 }
 const ESCAPE: u8 = 0x1b;
 /// Each action's letter.
-const KEYS: [(u8, Key); 4] = [
+const KEYS: [(u8, Key); 5] = [
     (b'p', Key::Pair),
     (b's', Key::Stop),
     (b'c', Key::Cut),
     (b'a', Key::Accept),
+    (b'f', Key::Forget),
 ];
 
 /// The first action key in `input`, one read from the terminal, typed
@@ -61,6 +65,8 @@ mod tests {
         assert_eq!(action(b"c"), Some(Key::Cut));
         assert_eq!(action(b"a"), Some(Key::Accept));
         assert_eq!(action(b"\x1bc"), None);
+        assert_eq!(action(b"f"), Some(Key::Forget));
+        assert_eq!(action(b"\x1bf"), None);
     }
 
     /// RT11: the cut item is listed only while a hub monitor is linked, and
@@ -73,13 +79,19 @@ mod tests {
             address: ([127, 0, 0, 1], 9).into(),
             since: 0,
         };
-        assert_eq!(bar(&State::Listening), " p Pair  s Stop");
-        assert_eq!(bar(&State::Lost("laptop".into())), " p Pair  s Stop");
+        assert_eq!(bar(&State::Listening), " p Pair  f Forget  s Stop");
+        assert_eq!(
+            bar(&State::Lost("laptop".into())),
+            " p Pair  f Forget  s Stop"
+        );
         assert_eq!(
             bar(&State::Linked(linked, Vec::new())),
-            " p Pair  c Cut the link  s Stop"
+            " p Pair  c Cut the link  f Forget  s Stop"
         );
-        assert_eq!(bar(&State::OnHold), " p Pair  a Accept links  s Stop");
+        assert_eq!(
+            bar(&State::OnHold),
+            " p Pair  a Accept links  f Forget  s Stop"
+        );
     }
 
     #[test]
@@ -102,6 +114,7 @@ mod tests {
             b"r",
             b"C",
             b"A",
+            b"F",
         ] {
             assert_eq!(action(input), None, "{input:?}");
         }

@@ -9,7 +9,7 @@
 use crate::{
     authority::{self, Incompatible, Linked, Open, State},
     desk::Shown,
-    keys,
+    forget, keys,
 };
 use climon2_core::protocol::TerminalSize;
 use climon2_link::Revisions;
@@ -33,6 +33,8 @@ pub(crate) struct View {
     pub(crate) invitation: Shown,
     /// The relay's links.
     pub(crate) links: authority::Shown,
+    /// The forget box, while it is open (#507).
+    pub(crate) forgetting: Option<forget::Shown>,
 }
 
 /// The status bar's text and colour, and the detail row, for `view`.
@@ -148,6 +150,28 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let refused = incompatible(&view.links.state, &Revisions::published());
     lines.extend(refused.into_iter().map(Line::raw));
     lines.push(Line::raw(""));
+    let keys = match &view.forgetting {
+        Some(forgetting) => {
+            boxed(forgetting, above, &mut lines);
+            forgetting.keys
+        }
+        None => {
+            below(view, above, &mut lines);
+            keys::bar(&view.links.state)
+        }
+    };
+    for (offset, line) in (0..).zip(lines.into_iter().take(above)) {
+        line.render(row(offset), buffer);
+    }
+    if keyed {
+        Line::raw(keys).render(row(area.height - 1), buffer);
+    }
+}
+
+/// What `lines` gain under the status bar and its detail while no box is
+/// open: the invitation and the sessions, then as many of the newest event
+/// lines as fit in `above` rows.
+fn below(view: &View, above: usize, lines: &mut Vec<Line<'_>>) {
     lines.extend(invitation(view).into_iter().map(Line::raw));
     lines.extend(sessions(&view.links.state).into_iter().map(Line::raw));
     let events = &view.links.events;
@@ -157,13 +181,21 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
         let newest = &events[events.len().saturating_sub(room)..];
         lines.extend(newest.iter().map(|event| Line::raw(format!(" {event}"))));
     }
-    for (offset, line) in (0..).zip(lines.into_iter().take(above)) {
-        line.render(row(offset), buffer);
-    }
-    if keyed {
-        let keys = keys::bar(&view.links.state);
-        Line::raw(keys).render(row(area.height - 1), buffer);
-    }
+}
+
+/// What `lines` gain from the forget box: its header, then as much of its
+/// list as fits in `above` rows, scrolled so that the highlighted entry
+/// shows, marked.
+fn boxed(forgetting: &forget::Shown, above: usize, lines: &mut Vec<Line<'_>>) {
+    lines.extend(forgetting.header.iter().cloned().map(Line::raw));
+    let room = above.saturating_sub(lines.len());
+    let highlighted = forgetting.highlighted.unwrap_or(0);
+    let first = (highlighted + 1).saturating_sub(room);
+    let shown = forgetting.entries.iter().enumerate().skip(first);
+    lines.extend(shown.map(|(index, entry)| {
+        let mark = [" ", ">"][usize::from(forgetting.highlighted == Some(index))];
+        Line::raw(format!("{mark}{entry}"))
+    }));
 }
 
 fn area(size: TerminalSize) -> Rect {
@@ -226,6 +258,7 @@ mod tests {
                 state: State::Listening,
                 events: Vec::new(),
             },
+            forgetting: None,
         }
     }
 
@@ -244,13 +277,13 @@ mod tests {
     #[test]
     fn the_screen_names_the_state_the_bound_address_and_the_keys() {
         assert_eq!(
-            rows(&loopback(), 20, 5),
+            rows(&loopback(), 26, 5),
             [
-                " Listening          ",
-                " 127.0.0.1:7222     ",
-                "                    ",
-                "                    ",
-                " p Pair  s Stop     ",
+                " Listening                ",
+                " 127.0.0.1:7222           ",
+                "                          ",
+                "                          ",
+                " p Pair  f Forget  s Stop ",
             ]
         );
     }
@@ -271,7 +304,7 @@ mod tests {
                 " Pair with: c2 monitor pair 127.0.0.1:7222",
                 "",
                 "",
-                " p Pair  s Stop",
+                " p Pair  f Forget  s Stop",
             ]
         );
     }
@@ -377,7 +410,7 @@ mod tests {
                 "",
                 " 01:02:03 linked to laptop 630d:cd29 from 10.0.0.7:50123",
                 "",
-                " p Pair  c Cut the link  s Stop",
+                " p Pair  c Cut the link  f Forget  s Stop",
             ]
         );
         let area = Rect::new(0, 0, 12, 4);
@@ -403,7 +436,7 @@ mod tests {
             rows[1],
             " Refusing every hub monitor; every pairing is kept"
         );
-        assert_eq!(rows[7], " p Pair  a Accept links  s Stop");
+        assert_eq!(rows[7], " p Pair  a Accept links  f Forget  s Stop");
         let area = Rect::new(0, 0, 12, 4);
         let mut buffer = Buffer::empty(area);
         render(&view, area, &mut buffer);
@@ -424,7 +457,7 @@ mod tests {
         let rows = trimmed(&view);
         assert_eq!(rows[0], " Link lost, waiting for laptop");
         assert_eq!(rows[1], " 127.0.0.1:7222");
-        assert_eq!(rows[7], " p Pair  s Stop");
+        assert_eq!(rows[7], " p Pair  f Forget  s Stop");
         let area = Rect::new(0, 0, 12, 4);
         let mut buffer = Buffer::empty(area);
         render(&view, area, &mut buffer);
@@ -470,7 +503,7 @@ mod tests {
                 " PIN 1234-5678",
                 " Pair with: c2 monitor pair 127.0.0.1:7222",
                 "",
-                " p Pair  s Stop",
+                " p Pair  f Forget  s Stop",
             ]
         );
         let area = Rect::new(0, 0, 12, 4);
@@ -534,6 +567,77 @@ mod tests {
         });
         let rows = rows(&view, 60, 5);
         assert_eq!(rows[3].trim_end(), " PIN 1234-5678");
-        assert_eq!(rows[4].trim_end(), " p Pair  s Stop");
+        assert_eq!(rows[4].trim_end(), " p Pair  f Forget  s Stop");
+    }
+
+    fn forgetting(entries: usize, highlighted: Option<usize>) -> View {
+        let entries = (0..entries).map(|entry| format!(" hub {entry}")).collect();
+        View {
+            forgetting: Some(crate::forget::Shown {
+                header: vec![" Forget which hub monitor?".into()],
+                entries,
+                highlighted,
+                keys: " box keys",
+            }),
+            ..linked_view()
+        }
+    }
+
+    fn linked_view() -> View {
+        let mut view = loopback();
+        view.links.events = vec!["01:02:03 an event".into()];
+        view
+    }
+
+    /// RT12: the forget box takes the rows under the status bar and its
+    /// detail, in place of the invitation and the events, and its keys the
+    /// key bar. Its highlighted entry is marked.
+    #[test]
+    fn the_forget_box_replaces_the_rows_below_the_status_bar() {
+        assert_eq!(
+            trimmed(&forgetting(2, Some(1))),
+            [
+                " Listening",
+                " 127.0.0.1:7222",
+                "",
+                " Forget which hub monitor?",
+                "  hub 0",
+                "> hub 1",
+                "",
+                " box keys",
+            ]
+        );
+    }
+
+    /// RT12: a list longer than the rows left scrolls so that the
+    /// highlighted entry shows on the last of them.
+    #[test]
+    fn a_long_list_scrolls_to_the_highlighted_entry() {
+        let shown = trimmed(&forgetting(6, Some(4)));
+        assert_eq!(shown[4..7], ["  hub 2", "  hub 3", "> hub 4"]);
+        let shown = trimmed(&forgetting(6, Some(0)));
+        assert_eq!(shown[4..7], ["> hub 0", "  hub 1", "  hub 2"]);
+        let shown = trimmed(&forgetting(6, None));
+        assert_eq!(shown[4..7], ["  hub 0", "  hub 1", "  hub 2"]);
+    }
+
+    /// On a terminal too short for any entry, the list still shows the
+    /// highlighted one where it fits.
+    #[test]
+    fn a_terminal_with_no_room_left_shows_the_highlighted_entry() {
+        let shown = rows(&forgetting(3, Some(2)), 30, 5);
+        let shown: Vec<_> = shown.iter().map(|row| row.trim_end()).collect();
+        assert_eq!(
+            shown,
+            [
+                " Listening",
+                " 127.0.0.1:7222",
+                "",
+                " Forget which hub monitor?",
+                " box keys"
+            ]
+        );
+        let shown = rows(&forgetting(3, Some(2)), 30, 6);
+        assert_eq!(shown[4].trim_end(), "> hub 2");
     }
 }
