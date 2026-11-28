@@ -42,9 +42,20 @@ const PERCENT: Range = Range { min: 0, max: 50 };
 /// release's qualified `instance_bytes` (#119).
 const LIBRARY_INSTANCE_BYTES: u64 = 1_048_576;
 
-/// What names the client library's share of `memory.client_bytes` in
-/// refusals.
-const LIBRARY_SHARE: &str = "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation)";
+/// The section that holds the monitor's limits.
+const MONITOR: &str = "monitor.limits";
+/// The section that holds the relay's limits (spec #488).
+const RELAY: &str = "relay.limits";
+
+/// What names the client library's share of a client's memory in the
+/// refusals of `section`.
+fn library_share_name(section: &str) -> String {
+    format!(
+        "the client library's share ({section}.queues.request_bytes + \
+         {section}.queues.event_bytes + {section}.payload.wire_frame_bytes + \
+         its 1048576-byte instance allocation)"
+    )
+}
 
 /// Local history rows, 200 through 100,000.
 const HISTORY_ROWS: Range = Range {
@@ -458,59 +469,11 @@ impl Limits {
     /// terminal model takes the rest ([`Limits::model`]), never a second
     /// allowance (#119).
     pub fn library(&self) -> crate::native::Limits {
-        let Groups {
-            resources,
-            queues,
-            transfer,
-            payload,
-            deadlines,
-            ..
-        } = self.0;
-        crate::native::Limits {
-            client_bytes: self.0.library_share(),
-            request_bytes: queues.request_bytes,
-            event_bytes: queues.event_bytes,
-            progress_bytes: queues.progress_bytes,
-            drain_payload_bytes: transfer.drain_payload_bytes,
-            request_records: queues.request_records,
-            event_records: queues.event_records,
-            progress_records: queues.progress_records,
-            deliveries: queues.deliveries,
-            operations: queues.operations,
-            chunk_bytes: transfer.chunk_bytes,
-            drain_records: transfer.drain_records,
-            wire_frame_bytes: payload.wire_frame_bytes,
-            metadata_record_bytes: payload.metadata_record_bytes,
-            title_bytes: payload.title_bytes,
-            notification_title_bytes: payload.notification_title_bytes,
-            notification_body_bytes: payload.notification_body_bytes,
-            max_workers: resources.max_workers_per_client,
-            operation_ms: deadlines.operation_ms,
-            kill_ms: deadlines.kill_ms,
-            restoration_stall_ms: deadlines.restoration_stall_ms,
-            restoration_total_ms: deadlines.restoration_total_ms,
-            delivery_stall_ms: deadlines.delivery_stall_ms,
-            leave_ms: deadlines.leave_ms,
-            cleanup_ms: deadlines.cleanup_ms,
-            start_ms: deadlines.start_ms,
-            reserved: 0,
-        }
+        self.0.shared().library()
     }
 
     pub fn discovery(&self) -> DiscoveryLimits {
-        let Groups {
-            scheduling,
-            discovery,
-            ..
-        } = self.0;
-        DiscoveryLimits {
-            probes: scheduling.probes,
-            pass_ms: discovery.pass_ms,
-            batch_records: discovery.batch_records,
-            batch_bytes: discovery.batch_bytes,
-            metadata_file_bytes: discovery.metadata_file_bytes,
-            metadata_depth: discovery.metadata_depth,
-        }
+        self.0.shared().discovery()
     }
 
     /// Each session's terminal model: `memory.client_bytes` less the
@@ -518,7 +481,7 @@ impl Limits {
     /// restoration, and `history.max_rows` rows.
     pub fn model(&self) -> ModelLimits {
         ModelLimits {
-            bytes: self.0.memory.client_bytes - self.0.library_share(),
+            bytes: self.0.memory.client_bytes - self.0.shared().library_share(),
             history_rows: self.0.history.max_rows,
         }
     }
@@ -582,22 +545,10 @@ impl Limits {
     }
 
     pub fn admission(&self) -> Admission {
-        let Groups {
-            memory,
-            resources,
-            retry,
-            ..
-        } = self.0;
-        Admission {
-            total_bytes: memory.total_bytes,
-            stack_bytes: resources.stack_bytes,
-            max_workers_per_client: resources.max_workers_per_client,
-            descriptors_per_client: resources.descriptors_per_client,
-            descriptors_per_load: resources.descriptors_per_load,
-            descriptor_headroom: resources.descriptor_headroom,
-            release_bytes: resources.release_bytes,
-            admission_ms: retry.admission_ms,
-        }
+        let Groups { memory, retry, .. } = self.0;
+        self.0
+            .shared()
+            .admission(memory.total_bytes, retry.admission_ms)
     }
 }
 
@@ -611,29 +562,24 @@ impl TryFrom<Groups> for Limits {
 
 /// A setting's full name, or what else a rule compares, and its value, for
 /// its errors.
-#[derive(Clone, Copy)]
-struct Named<'a> {
-    name: &'a str,
+struct Named {
+    name: String,
     value: u64,
 }
 
-/// The setting at `group.field` of the groups in scope, named by that path, so
-/// that no message can name a setting other than the one it reads.
+/// The setting at `group.field` of the groups in scope, named by its path
+/// under `section`, so that no message can name a setting other than the
+/// one it reads.
 macro_rules! named {
-    ($group:ident . $field:ident) => {
+    ($section:expr, $group:ident . $field:ident) => {
         Named {
-            name: concat!(
-                "monitor.limits.",
-                stringify!($group),
-                ".",
-                stringify!($field)
-            ),
+            name: format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
             value: u64::from($group.$field),
         }
     };
 }
 
-fn at_most(lesser: Named, greater: Named) -> Option<String> {
+fn at_most(lesser: &Named, greater: &Named) -> Option<String> {
     (lesser.value > greater.value).then(|| {
         format!(
             "{} ({}) may not exceed {} ({})",
@@ -642,7 +588,7 @@ fn at_most(lesser: Named, greater: Named) -> Option<String> {
     })
 }
 
-fn below(lesser: Named, greater: Named) -> Option<String> {
+fn below(lesser: &Named, greater: &Named) -> Option<String> {
     (lesser.value >= greater.value).then(|| {
         format!(
             "{} ({}) must be less than {} ({})",
@@ -652,12 +598,34 @@ fn below(lesser: Named, greater: Named) -> Option<String> {
 }
 
 /// The refusal of the first of `rules` broken, in their order.
-fn first_broken<const N: usize>(rules: [Option<String>; N]) -> Option<String> {
+fn first_broken(rules: impl IntoIterator<Item = Option<String>>) -> Option<String> {
     rules.into_iter().flatten().next()
 }
 
-impl Groups {
-    /// The client library's share of `memory.client_bytes`: its request and
+/// The refusal of the first setting of `ranges` outside its range, in
+/// their order.
+fn out_of_range(ranges: impl IntoIterator<Item = (Named, Range)>) -> Option<String> {
+    ranges
+        .into_iter()
+        .find_map(|(setting, range)| range.refusal(&setting.name, setting.value))
+}
+
+/// The groups the monitor's limits and the relay's share, with the same
+/// field names, defaults and validation (resolution #412, item 5): what
+/// each client library instance is made from, and its discovery.
+#[derive(Clone, Copy)]
+struct Shared {
+    resources: Resources,
+    queues: Queues,
+    transfer: Transfer,
+    payload: Payload,
+    scheduling: Scheduling,
+    discovery: Discovery,
+    deadlines: Deadlines,
+}
+
+impl Shared {
+    /// The client library's share of a client's memory: its request and
     /// event queues, one wire frame and its instance allocation, what #99's
     /// create requires; saturating, so an oversized share is refused.
     fn library_share(&self) -> u64 {
@@ -671,6 +639,221 @@ impl Groups {
         .fold(0, u64::saturating_add)
     }
 
+    /// The effective `cm1_limits` of every library instance, each field
+    /// from the setting the native contract names; `client_bytes` is the
+    /// library's share.
+    fn library(&self) -> crate::native::Limits {
+        let Self {
+            resources,
+            queues,
+            transfer,
+            payload,
+            deadlines,
+            ..
+        } = *self;
+        crate::native::Limits {
+            client_bytes: self.library_share(),
+            request_bytes: queues.request_bytes,
+            event_bytes: queues.event_bytes,
+            progress_bytes: queues.progress_bytes,
+            drain_payload_bytes: transfer.drain_payload_bytes,
+            request_records: queues.request_records,
+            event_records: queues.event_records,
+            progress_records: queues.progress_records,
+            deliveries: queues.deliveries,
+            operations: queues.operations,
+            chunk_bytes: transfer.chunk_bytes,
+            drain_records: transfer.drain_records,
+            wire_frame_bytes: payload.wire_frame_bytes,
+            metadata_record_bytes: payload.metadata_record_bytes,
+            title_bytes: payload.title_bytes,
+            notification_title_bytes: payload.notification_title_bytes,
+            notification_body_bytes: payload.notification_body_bytes,
+            max_workers: resources.max_workers_per_client,
+            operation_ms: deadlines.operation_ms,
+            kill_ms: deadlines.kill_ms,
+            restoration_stall_ms: deadlines.restoration_stall_ms,
+            restoration_total_ms: deadlines.restoration_total_ms,
+            delivery_stall_ms: deadlines.delivery_stall_ms,
+            leave_ms: deadlines.leave_ms,
+            cleanup_ms: deadlines.cleanup_ms,
+            start_ms: deadlines.start_ms,
+            reserved: 0,
+        }
+    }
+
+    fn discovery(&self) -> DiscoveryLimits {
+        let Self {
+            scheduling,
+            discovery,
+            ..
+        } = *self;
+        DiscoveryLimits {
+            probes: scheduling.probes,
+            pass_ms: discovery.pass_ms,
+            batch_records: discovery.batch_records,
+            batch_bytes: discovery.batch_bytes,
+            metadata_file_bytes: discovery.metadata_file_bytes,
+            metadata_depth: discovery.metadata_depth,
+        }
+    }
+
+    /// What admission reserves against `total_bytes`, reconsidered every
+    /// `admission_ms`.
+    fn admission(&self, total_bytes: u64, admission_ms: u32) -> Admission {
+        let resources = self.resources;
+        Admission {
+            total_bytes,
+            stack_bytes: resources.stack_bytes,
+            max_workers_per_client: resources.max_workers_per_client,
+            descriptors_per_client: resources.descriptors_per_client,
+            descriptors_per_load: resources.descriptors_per_load,
+            descriptor_headroom: resources.descriptor_headroom,
+            release_bytes: resources.release_bytes,
+            admission_ms,
+        }
+    }
+
+    /// Every setting of these groups, named under `section`, with its
+    /// range, in the order of the groups.
+    fn ranges(&self, section: &str) -> Vec<(Named, Range)> {
+        let Self {
+            resources,
+            queues,
+            transfer,
+            payload,
+            scheduling,
+            discovery,
+            deadlines,
+        } = self;
+        vec![
+            (named!(section, resources.stack_bytes), POSITIVE_64),
+            (named!(section, resources.max_workers_per_client), WORKERS),
+            (
+                named!(section, resources.descriptors_per_client),
+                POSITIVE_32,
+            ),
+            (named!(section, resources.descriptors_per_load), POSITIVE_32),
+            (named!(section, resources.descriptor_headroom), POSITIVE_32),
+            (named!(section, resources.release_bytes), POSITIVE_64),
+            (named!(section, queues.request_bytes), POSITIVE_64),
+            (named!(section, queues.request_records), POSITIVE_32),
+            (named!(section, queues.event_bytes), POSITIVE_64),
+            (named!(section, queues.event_records), POSITIVE_32),
+            (named!(section, queues.progress_bytes), POSITIVE_64),
+            (named!(section, queues.progress_records), POSITIVE_32),
+            (named!(section, queues.deliveries), POSITIVE_32),
+            (named!(section, queues.operations), POSITIVE_32),
+            (named!(section, transfer.chunk_bytes), POSITIVE_32),
+            (named!(section, transfer.drain_records), POSITIVE_32),
+            (named!(section, transfer.drain_payload_bytes), POSITIVE_64),
+            (named!(section, payload.wire_frame_bytes), POSITIVE_32),
+            (named!(section, payload.metadata_record_bytes), POSITIVE_32),
+            (named!(section, payload.title_bytes), POSITIVE_32),
+            (
+                named!(section, payload.notification_title_bytes),
+                POSITIVE_32,
+            ),
+            (
+                named!(section, payload.notification_body_bytes),
+                POSITIVE_32,
+            ),
+            (named!(section, payload.assembly_records), POSITIVE_32),
+            (named!(section, payload.assembly_bytes), POSITIVE_64),
+            (named!(section, scheduling.probes), POSITIVE_32),
+            (named!(section, scheduling.loads), POSITIVE_32),
+            (named!(section, scheduling.starts), POSITIVE_32),
+            (named!(section, scheduling.newer_start_burst), POSITIVE_32),
+            (named!(section, discovery.pass_ms), MILLIS),
+            (named!(section, discovery.stall_ms), MILLIS),
+            (named!(section, discovery.batch_records), POSITIVE_32),
+            (named!(section, discovery.batch_bytes), POSITIVE_64),
+            (named!(section, discovery.metadata_file_bytes), POSITIVE_64),
+            (named!(section, discovery.metadata_depth), POSITIVE_32),
+            (named!(section, deadlines.load_ms), MILLIS),
+            (named!(section, deadlines.start_ms), MILLIS),
+            (named!(section, deadlines.operation_ms), MILLIS),
+            (named!(section, deadlines.kill_ms), MILLIS),
+            (named!(section, deadlines.restoration_stall_ms), MILLIS),
+            (named!(section, deadlines.restoration_total_ms), MILLIS),
+            (named!(section, deadlines.delivery_stall_ms), MILLIS),
+            (named!(section, deadlines.leave_ms), MILLIS),
+            (named!(section, deadlines.cleanup_ms), MILLIS),
+            (named!(section, deadlines.shutdown_ms), MILLIS),
+            (named!(section, deadlines.final_host_ms), MILLIS),
+            (named!(section, deadlines.assembly_ms), MILLIS),
+        ]
+    }
+
+    /// The settings `section` names that fit a total, `total`.
+    fn within(&self, section: &str, total: &Named) -> [Option<String>; 5] {
+        let Self {
+            resources,
+            transfer,
+            discovery,
+            ..
+        } = self;
+        [
+            at_most(&named!(section, resources.stack_bytes), total),
+            at_most(&named!(section, resources.release_bytes), total),
+            at_most(&named!(section, transfer.drain_payload_bytes), total),
+            at_most(&named!(section, discovery.batch_bytes), total),
+            at_most(&named!(section, discovery.metadata_file_bytes), total),
+        ]
+    }
+
+    /// The rules between one client's queues, transfers and payloads,
+    /// named under `section`, in this order: progress reserves leave room
+    /// for ordinary work; the largest chunk fits one request, the ordinary
+    /// event capacity and one delivery, and the largest metadata record
+    /// fits the reserve, that capacity and one delivery.
+    fn flow(&self, section: &str) -> [Option<String>; 8] {
+        let Self {
+            queues,
+            transfer,
+            payload,
+            ..
+        } = self;
+        let request = named!(section, queues.request_bytes);
+        let events = named!(section, queues.event_bytes);
+        let reserve = named!(section, queues.progress_bytes);
+        let ordinary = Named {
+            name: format!("{section}.queues.event_bytes - {section}.queues.progress_bytes"),
+            value: events.value.saturating_sub(reserve.value),
+        };
+        let chunk = named!(section, transfer.chunk_bytes);
+        let delivery = named!(section, transfer.drain_payload_bytes);
+        let record = named!(section, payload.metadata_record_bytes);
+        [
+            below(&reserve, &events),
+            below(
+                &named!(section, queues.progress_records),
+                &named!(section, queues.event_records),
+            ),
+            at_most(&chunk, &request),
+            at_most(&chunk, &ordinary),
+            at_most(&chunk, &delivery),
+            at_most(&record, &reserve),
+            at_most(&record, &ordinary),
+            at_most(&record, &delivery),
+        ]
+    }
+}
+
+impl Groups {
+    /// The groups the relay's limits share.
+    fn shared(&self) -> Shared {
+        Shared {
+            resources: self.resources,
+            queues: self.queues,
+            transfer: self.transfer,
+            payload: self.payload,
+            scheduling: self.scheduling,
+            discovery: self.discovery,
+            deadlines: self.deadlines,
+        }
+    }
+
     /// The first rule these limits break: a setting outside its range, or
     /// else settings that disagree.
     fn violation(&self) -> Option<String> {
@@ -679,83 +862,37 @@ impl Groups {
 
     /// The first setting outside its range, in the order of the groups.
     fn out_of_range(&self) -> Option<String> {
+        let section = MONITOR;
         let Self {
             memory,
             history,
-            resources,
-            queues,
-            transfer,
-            payload,
-            scheduling,
-            discovery,
-            deadlines,
             retry,
             ui,
+            ..
         } = self;
-        [
-            (named!(memory.total_bytes), POSITIVE_64),
-            (named!(memory.client_bytes), POSITIVE_64),
-            (named!(memory.history_bytes_per_session), POSITIVE_64),
-            (named!(memory.history_bytes_total), POSITIVE_64),
-            (named!(memory.queue_bytes_total), POSITIVE_64),
-            (named!(history.max_rows), HISTORY_ROWS),
-            (named!(resources.stack_bytes), POSITIVE_64),
-            (named!(resources.max_workers_per_client), WORKERS),
-            (named!(resources.descriptors_per_client), POSITIVE_32),
-            (named!(resources.descriptors_per_load), POSITIVE_32),
-            (named!(resources.descriptor_headroom), POSITIVE_32),
-            (named!(resources.release_bytes), POSITIVE_64),
-            (named!(queues.request_bytes), POSITIVE_64),
-            (named!(queues.request_records), POSITIVE_32),
-            (named!(queues.event_bytes), POSITIVE_64),
-            (named!(queues.event_records), POSITIVE_32),
-            (named!(queues.progress_bytes), POSITIVE_64),
-            (named!(queues.progress_records), POSITIVE_32),
-            (named!(queues.deliveries), POSITIVE_32),
-            (named!(queues.operations), POSITIVE_32),
-            (named!(transfer.chunk_bytes), POSITIVE_32),
-            (named!(transfer.drain_records), POSITIVE_32),
-            (named!(transfer.drain_payload_bytes), POSITIVE_64),
-            (named!(payload.wire_frame_bytes), POSITIVE_32),
-            (named!(payload.metadata_record_bytes), POSITIVE_32),
-            (named!(payload.title_bytes), POSITIVE_32),
-            (named!(payload.notification_title_bytes), POSITIVE_32),
-            (named!(payload.notification_body_bytes), POSITIVE_32),
-            (named!(payload.assembly_records), POSITIVE_32),
-            (named!(payload.assembly_bytes), POSITIVE_64),
-            (named!(scheduling.probes), POSITIVE_32),
-            (named!(scheduling.loads), POSITIVE_32),
-            (named!(scheduling.starts), POSITIVE_32),
-            (named!(scheduling.newer_start_burst), POSITIVE_32),
-            (named!(discovery.pass_ms), MILLIS),
-            (named!(discovery.stall_ms), MILLIS),
-            (named!(discovery.batch_records), POSITIVE_32),
-            (named!(discovery.batch_bytes), POSITIVE_64),
-            (named!(discovery.metadata_file_bytes), POSITIVE_64),
-            (named!(discovery.metadata_depth), POSITIVE_32),
-            (named!(deadlines.load_ms), MILLIS),
-            (named!(deadlines.start_ms), MILLIS),
-            (named!(deadlines.operation_ms), MILLIS),
-            (named!(deadlines.kill_ms), MILLIS),
-            (named!(deadlines.restoration_stall_ms), MILLIS),
-            (named!(deadlines.restoration_total_ms), MILLIS),
-            (named!(deadlines.delivery_stall_ms), MILLIS),
-            (named!(deadlines.leave_ms), MILLIS),
-            (named!(deadlines.cleanup_ms), MILLIS),
-            (named!(deadlines.shutdown_ms), MILLIS),
-            (named!(deadlines.final_host_ms), MILLIS),
-            (named!(deadlines.assembly_ms), MILLIS),
-            (named!(retry.initial_ms), MILLIS),
-            (named!(retry.cap_ms), MILLIS),
-            (named!(retry.jitter_percent), PERCENT),
-            (named!(retry.admission_ms), MILLIS),
-            (named!(ui.fps), FPS),
-            (named!(ui.client_quantum_ms), QUANTUM),
-            (named!(ui.background_quantum_ms), QUANTUM),
-            (named!(ui.search_bytes), POSITIVE_64),
-        ]
-        .into_iter()
-        .find_map(|(setting, range)| range.refusal(setting.name, setting.value))
+        let before = [
+            (named!(section, memory.total_bytes), POSITIVE_64),
+            (named!(section, memory.client_bytes), POSITIVE_64),
+            (
+                named!(section, memory.history_bytes_per_session),
+                POSITIVE_64,
+            ),
+            (named!(section, memory.history_bytes_total), POSITIVE_64),
+            (named!(section, memory.queue_bytes_total), POSITIVE_64),
+            (named!(section, history.max_rows), HISTORY_ROWS),
+        ];
+        let after = [
+            (named!(section, retry.initial_ms), MILLIS),
+            (named!(section, retry.cap_ms), MILLIS),
+            (named!(section, retry.jitter_percent), PERCENT),
+            (named!(section, retry.admission_ms), MILLIS),
+            (named!(section, ui.fps), FPS),
+            (named!(section, ui.client_quantum_ms), QUANTUM),
+            (named!(section, ui.background_quantum_ms), QUANTUM),
+            (named!(section, ui.search_bytes), POSITIVE_64),
+        ];
+        let shared = self.shared().ranges(section);
+        out_of_range(before.into_iter().chain(shared).chain(after))
     }
 
     /// The first rule between settings these limits break, in this order:
@@ -763,79 +900,194 @@ impl Groups {
     /// totals that include them (each client's queues fit both the aggregate
     /// queue budget and the client's own, and the client library's whole
     /// share fits the client's budget; the daemon's notification assembly
-    /// limits are not monitor budgets); progress reserves leave room for
-    /// ordinary work; the
-    /// largest chunk fits one request, the ordinary event capacity and one
-    /// delivery, and the largest metadata record fits the reserve, that
-    /// capacity and one delivery; the per-client quantum fits the aggregate
-    /// one; the initial retry delay fits its cap.
+    /// limits are not monitor budgets); then [`Shared::flow`]; the
+    /// per-client quantum fits the aggregate one; the initial retry delay
+    /// fits its cap.
     fn disagreement(&self) -> Option<String> {
+        let section = MONITOR;
         let Self {
             memory,
-            resources,
             queues,
-            transfer,
-            payload,
-            discovery,
             retry,
             ui,
             ..
         } = self;
-        let total = named!(memory.total_bytes);
-        let client = named!(memory.client_bytes);
-        let per_session = named!(memory.history_bytes_per_session);
-        let history = named!(memory.history_bytes_total);
-        let queued = named!(memory.queue_bytes_total);
-        let request = named!(queues.request_bytes);
-        let events = named!(queues.event_bytes);
-        let reserve = named!(queues.progress_bytes);
-        let ordinary = Named {
-            name: "monitor.limits.queues.event_bytes - monitor.limits.queues.progress_bytes",
-            value: events.value.saturating_sub(reserve.value),
+        let shared = self.shared();
+        let total = named!(section, memory.total_bytes);
+        let client = named!(section, memory.client_bytes);
+        let per_session = named!(section, memory.history_bytes_per_session);
+        let history = named!(section, memory.history_bytes_total);
+        let queued = named!(section, memory.queue_bytes_total);
+        let request = named!(section, queues.request_bytes);
+        let events = named!(section, queues.event_bytes);
+        let share = Named {
+            name: library_share_name(section),
+            value: shared.library_share(),
         };
-        let chunk = named!(transfer.chunk_bytes);
-        let delivery = named!(transfer.drain_payload_bytes);
-        let record = named!(payload.metadata_record_bytes);
-        first_broken([
-            at_most(client, total),
-            at_most(history, total),
-            at_most(queued, total),
-            at_most(named!(resources.stack_bytes), total),
-            at_most(named!(resources.release_bytes), total),
-            at_most(delivery, total),
-            at_most(named!(discovery.batch_bytes), total),
-            at_most(named!(discovery.metadata_file_bytes), total),
-            at_most(named!(ui.search_bytes), total),
-            at_most(per_session, history),
-            at_most(per_session, client),
-            at_most(request, queued),
-            at_most(events, queued),
-            at_most(request, client),
-            at_most(events, client),
+        let totals = [
+            at_most(&client, &total),
+            at_most(&history, &total),
+            at_most(&queued, &total),
+        ];
+        let budgets = [
+            at_most(&named!(section, ui.search_bytes), &total),
+            at_most(&per_session, &history),
+            at_most(&per_session, &client),
+            at_most(&request, &queued),
+            at_most(&events, &queued),
+            at_most(&request, &client),
+            at_most(&events, &client),
+            at_most(&share, &client),
+        ];
+        let ordered = [
             at_most(
-                Named {
-                    name: LIBRARY_SHARE,
-                    value: self.library_share(),
-                },
-                client,
+                &named!(section, ui.client_quantum_ms),
+                &named!(section, ui.background_quantum_ms),
             ),
-            below(reserve, events),
-            below(
-                named!(queues.progress_records),
-                named!(queues.event_records),
-            ),
-            at_most(chunk, request),
-            at_most(chunk, ordinary),
-            at_most(chunk, delivery),
-            at_most(record, reserve),
-            at_most(record, ordinary),
-            at_most(record, delivery),
             at_most(
-                named!(ui.client_quantum_ms),
-                named!(ui.background_quantum_ms),
+                &named!(section, retry.initial_ms),
+                &named!(section, retry.cap_ms),
             ),
-            at_most(named!(retry.initial_ms), named!(retry.cap_ms)),
-        ])
+        ];
+        first_broken(
+            totals
+                .into_iter()
+                .chain(shared.within(section, &total))
+                .chain(budgets)
+                .chain(shared.flow(section))
+                .chain(ordered),
+        )
+    }
+}
+
+/// The relay's memory budgets: everything it tracks, and every client's
+/// queues together. A relay holds no terminal model and no history, so
+/// the monitor's client and history budgets do not exist for it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+struct RelayMemory {
+    total_bytes: u64,
+    queue_bytes_total: u64,
+}
+
+impl Default for RelayMemory {
+    fn default() -> Self {
+        Self {
+            total_bytes: 268_435_456,
+            queue_bytes_total: Memory::default().queue_bytes_total,
+        }
+    }
+}
+
+/// Every group of `relay.limits` as read, before its settings are checked.
+/// The monitor's history, retry and UI groups do not exist for the relay.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+struct RelayGroups {
+    #[serde(deserialize_with = "object")]
+    memory: RelayMemory,
+    #[serde(deserialize_with = "object")]
+    resources: Resources,
+    #[serde(deserialize_with = "object")]
+    queues: Queues,
+    #[serde(deserialize_with = "object")]
+    transfer: Transfer,
+    #[serde(deserialize_with = "object")]
+    payload: Payload,
+    #[serde(deserialize_with = "object")]
+    scheduling: Scheduling,
+    #[serde(deserialize_with = "object")]
+    discovery: Discovery,
+    #[serde(deserialize_with = "object")]
+    deadlines: Deadlines,
+}
+
+impl RelayGroups {
+    fn shared(&self) -> Shared {
+        Shared {
+            resources: self.resources,
+            queues: self.queues,
+            transfer: self.transfer,
+            payload: self.payload,
+            scheduling: self.scheduling,
+            discovery: self.discovery,
+            deadlines: self.deadlines,
+        }
+    }
+
+    /// The first rule these limits break: a setting outside its range, in
+    /// the order of the groups, or else the first of these, in this order:
+    /// the queue total and every other byte budget fit the memory total,
+    /// each client's queues fit the queue total, the client library's whole
+    /// share fits the memory total, then [`Shared::flow`].
+    fn violation(&self) -> Option<String> {
+        let section = RELAY;
+        let memory = &self.memory;
+        let shared = self.shared();
+        let total = named!(section, memory.total_bytes);
+        let queued = named!(section, memory.queue_bytes_total);
+        let ranges = [
+            (named!(section, memory.total_bytes), POSITIVE_64),
+            (named!(section, memory.queue_bytes_total), POSITIVE_64),
+        ];
+        let queues = &self.queues;
+        let share = Named {
+            name: library_share_name(section),
+            value: shared.library_share(),
+        };
+        let budgets = [
+            at_most(&named!(section, queues.request_bytes), &queued),
+            at_most(&named!(section, queues.event_bytes), &queued),
+            at_most(&share, &total),
+        ];
+        out_of_range(ranges.into_iter().chain(shared.ranges(section))).or_else(|| {
+            first_broken(
+                [at_most(&queued, &total)]
+                    .into_iter()
+                    .chain(shared.within(section, &total))
+                    .chain(budgets)
+                    .chain(shared.flow(section)),
+            )
+        })
+    }
+}
+
+/// `relay.limits` (spec #488; resolution #412, items 5 and 6): the
+/// monitor's field names, defaults and validation wherever a field
+/// applies, with a 268435456-byte memory total, once every setting is
+/// within its range and consistent with the others.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "RelayGroups")]
+pub struct RelayLimits(RelayGroups);
+
+impl TryFrom<RelayGroups> for RelayLimits {
+    type Error = String;
+
+    fn try_from(groups: RelayGroups) -> Result<Self, String> {
+        groups.violation().map_or(Ok(Self(groups)), Err)
+    }
+}
+
+impl RelayLimits {
+    /// The effective `cm1_limits` of every client instance the relay
+    /// creates: `client_bytes` is the library's share, as the monitor's
+    /// [`Limits::library`] gives it.
+    pub fn library(&self) -> crate::native::Limits {
+        self.0.shared().library()
+    }
+
+    /// What the relay's discovery passes read.
+    pub fn discovery(&self) -> DiscoveryLimits {
+        self.0.shared().discovery()
+    }
+
+    /// What admission reserves before each release load and each client's
+    /// create, within `memory.total_bytes`. The relay refuses what it
+    /// cannot admit and reconsiders nothing, so `admission_ms` keeps the
+    /// monitor's default and is never read.
+    pub fn admission(&self) -> Admission {
+        let shared = self.0.shared();
+        shared.admission(self.0.memory.total_bytes, Retry::default().admission_ms)
     }
 }
 
@@ -937,22 +1189,27 @@ impl Limits {
         let with_parser = format!("the parser and {model_and_page}");
         let recent_page = format!("the recent page of {session}");
         let model_and_page = Named {
-            name: &model_and_page,
-            value: mandatory.current_model + mandatory.recent_page + self.0.library_share(),
+            value: mandatory.current_model
+                + mandatory.recent_page
+                + self.0.shared().library_share(),
+            name: model_and_page,
         };
         let with_parser = Named {
-            name: &with_parser,
+            name: with_parser,
             value: mandatory.parser + model_and_page.value,
         };
         let recent_page = Named {
-            name: &recent_page,
+            name: recent_page,
             value: mandatory.recent_page,
         };
         first_broken([
-            at_most(with_parser, named!(memory.total_bytes)),
-            at_most(model_and_page, named!(memory.client_bytes)),
-            at_most(recent_page, named!(memory.history_bytes_total)),
-            at_most(recent_page, named!(memory.history_bytes_per_session)),
+            at_most(&with_parser, &named!(MONITOR, memory.total_bytes)),
+            at_most(&model_and_page, &named!(MONITOR, memory.client_bytes)),
+            at_most(&recent_page, &named!(MONITOR, memory.history_bytes_total)),
+            at_most(
+                &recent_page,
+                &named!(MONITOR, memory.history_bytes_per_session),
+            ),
         ])
         .map_or(Ok(()), |detail| Err(ConfigError::Invalid(detail)))
     }
