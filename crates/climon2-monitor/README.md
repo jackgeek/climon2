@@ -1157,26 +1157,60 @@ here as they implement them; `<…>` marks a value filled in at run time.
 
 ## Pairing with a relay (#501)
 
-`links::pair(home, address, pin, largest_record)` is the hub monitor's side
+`links::pair(home, relay, pin, largest_record)` is the hub monitor's side
 of pairing, which `c2 monitor pair` runs ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)
 puts the hub monitor's side of monitor links here, on `climon2-link`). Unix
 only, like the seams it uses. In order:
 
 1. It reads `links/relays.json`; a damaged store fails before any dial.
+   When `relay` names a remembered relay (see [Forgetting](#forgetting-and-pairing-again-507)),
+   it pairs again at that relay's remembered address; one that names
+   several fails, listing them, before any dial. Otherwise `relay` is an
+   address.
 2. It makes a fresh keypair for this pairing (P15), dials the address as
    typed (a host name is resolved now, CM9) within 10 seconds, and runs the
    pairing connection, suggesting the host name as its name.
 3. Once paired, it dials the first pinned-key link, and closes it with
    "hub monitor disconnected" as soon as it is established (ST15).
 4. Only then does it record the relay, connected, under the name the relay
-   suggested without control characters, replacing an earlier record of the
-   same relay (P14, P16, P20), and report its name and key fingerprint.
+   suggested without control characters, and report its name and key
+   fingerprint. An earlier record of the same relay is replaced, keeping
+   the user's name for it (P14, P16, P20, CM14).
 
 Each failure is an `Unpaired` that names the address: unreachable, no link
 invitation open, pairing failed (wrong PIN or interference), no shared link
 revision, or a first link that did not succeed (P25). Nothing is recorded of
 a relay that was not paired with. `tests/pair.rs` drives it against a relay
 built from the link code on loopback.
+
+## Forgetting and pairing again (#507)
+
+Either side can forget the other (the storage resolution of #407, items 8
+and 9).
+
+- **Naming a relay** (CM8). A remembered relay is named by its exact name,
+  or, when no relay has that name, by the start of its key fingerprint,
+  with case, colons, hyphens and spaces ignored. An argument that names
+  several fails with all of them listed.
+- **The relay forgot this monitor.** A relay that answers "not paired", on
+  a dial or on a live link, has forgotten it. Its link thread marks the
+  record `forgotten_by_relay`, unless a new pairing has replaced the record
+  since, and never dials it again. The link state is over, as "the relay
+  no longer remembers this monitor", and a monitor started later starts it
+  there and does not dial it. The thread waits on the record, so `pair
+  <relay>` with a new PIN, which replaces the record without the mark and
+  with a fresh keypair, is dialled at once.
+- **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
+  forget` runs, deletes the record and the keypair for that pairing, and
+  dials nothing. A running monitor notices within a quarter second: a live
+  link closes with "forgotten by the hub monitor", and a relay waiting to
+  be dialled again is not. Either way its link state is over, as
+  "forgotten". A store that cannot be read forgets nothing.
+- **One writer.** Every change this process makes to `relays.json` goes
+  through one lock, so two of its threads never lose each other's change.
+
+`tests/forget.rs` and `tests/pair.rs` drive these against relays built from
+the link code; the Pair layer is in `climon2-e2e/tests/forget.rs`.
 
 ## Remote sessions in the selector (#502)
 
