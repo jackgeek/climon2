@@ -316,6 +316,7 @@ fn answers(
             generations.insert(record.stream, open.generation);
             vec![RelayStream::Opened(StreamOpened {
                 capabilities: vec!["status-v1".into()],
+                controlled: false,
             })]
         }
         (Streams::Play, HubStream::Request(request)) => {

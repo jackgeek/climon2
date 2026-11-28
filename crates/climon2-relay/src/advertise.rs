@@ -22,20 +22,28 @@ pub(crate) const SESSIONS_MOST: usize = 128;
 /// What one discovery probe found, as the advertisement needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
-    Live(Box<SessionMetadata>),
+    Live(Box<Live>),
     /// Neither proven live nor proven stale: still listed.
     Uncertain(SessionId),
     /// Proven stale: the session has ended.
     Stale(SessionId),
 }
 
+/// A session a probe found live: its metadata, and whether its daemon's
+/// hello reply said it has a controller, or said nothing of it (#505).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub(crate) metadata: SessionMetadata,
+    pub(crate) controlled: bool,
+}
+
 /// The sessions one link connection has advertised and not withdrawn.
 pub(crate) struct Advertiser {
     /// The session the relay runs in, never advertised.
     own: Option<SessionId>,
-    /// Each session as it was last advertised, with the metadata it was
-    /// found with: what a session stream for it starts from (#503).
-    advertised: BTreeMap<SessionId, (Session, SessionMetadata)>,
+    /// Each session as it was last advertised, with what the latest pass
+    /// found of it: what a session stream for it starts from (#503).
+    advertised: BTreeMap<SessionId, (Session, Live)>,
     /// The sessions the pass under way has listed so far.
     listed: BTreeSet<SessionId>,
     complete: bool,
@@ -55,9 +63,9 @@ impl Advertiser {
     /// What `found` changes in the advertisement, if anything.
     pub(crate) fn found(&mut self, found: Found) -> Option<Advertisement> {
         match found {
-            Found::Live(metadata) => {
-                self.listed.insert(metadata.session_id.clone());
-                self.live(&metadata)
+            Found::Live(live) => {
+                self.listed.insert(live.metadata.session_id.clone());
+                self.live(*live)
             }
             Found::Uncertain(id) => {
                 self.listed.insert(id);
@@ -68,23 +76,25 @@ impl Advertiser {
     }
 
     /// A live session is advertised when it is new and there is room, or
-    /// when what crosses the link changed.
-    fn live(&mut self, metadata: &SessionMetadata) -> Option<Advertisement> {
-        let id = &metadata.session_id;
-        let session = session(metadata);
-        let held = self.advertised.get(id).map(|(held, _)| held);
+    /// when what crosses the link changed. An advertised one keeps what
+    /// the latest pass found of it either way.
+    fn live(&mut self, live: Live) -> Option<Advertisement> {
+        let id = live.metadata.session_id.clone();
+        let session = session(&live.metadata);
+        let held = self.advertised.get(&id).map(|(held, _)| held);
         let room = held.is_some() || self.advertised.len() < SESSIONS_MOST;
-        let fresh = held != Some(&session) && room && self.own.as_ref() != Some(id);
-        fresh.then(|| {
-            let advertised = (session.clone(), metadata.clone());
-            self.advertised.insert(id.clone(), advertised);
-            Advertisement::Session(session)
-        })
+        let fresh = held != Some(&session);
+        if !room || self.own.as_ref() == Some(&id) {
+            return None;
+        }
+        self.advertised.insert(id, (session.clone(), live));
+        fresh.then_some(Advertisement::Session(session))
     }
 
-    /// The metadata of the advertised session `id`, if it is advertised.
-    pub(crate) fn metadata(&self, id: &SessionId) -> Option<&SessionMetadata> {
-        self.advertised.get(id).map(|(_, metadata)| metadata)
+    /// What the latest pass found of the advertised session `id`, if it is
+    /// advertised.
+    pub(crate) fn advertised(&self, id: &SessionId) -> Option<&Live> {
+        self.advertised.get(id).map(|(_, live)| live)
     }
 
     fn stale(&mut self, id: &SessionId) -> Option<Advertisement> {
@@ -167,7 +177,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn live(last: u8, command: &str) -> Found {
-        Found::Live(Box::new(metadata(last, command)))
+        found(last, command, false)
+    }
+
+    /// A live session the probe found `controlled` or not.
+    pub(crate) fn found(last: u8, command: &str, controlled: bool) -> Found {
+        Found::Live(Box::new(Live {
+            metadata: metadata(last, command),
+            controlled,
+        }))
     }
 
     fn advertised(advertisement: Option<Advertisement>) -> Session {
@@ -225,15 +243,29 @@ pub(crate) mod tests {
     #[test]
     fn only_an_advertised_session_has_metadata_to_open() {
         let mut advertiser = Advertiser::new(Some(id(9)));
-        assert_eq!(advertiser.metadata(&id(1)), None);
+        assert_eq!(advertiser.advertised(&id(1)), None);
         advertiser.found(live(1, "vim"));
         advertiser.found(live(1, "nvim"));
-        let held = advertiser.metadata(&id(1)).unwrap();
-        assert_eq!(held, &metadata(1, "nvim"));
+        let held = advertiser.advertised(&id(1)).unwrap();
+        assert_eq!(held.metadata, metadata(1, "nvim"));
         advertiser.found(live(9, "c2 relay"));
-        assert_eq!(advertiser.metadata(&id(9)), None);
+        assert_eq!(advertiser.advertised(&id(9)), None);
         advertiser.found(Found::Stale(id(1)));
-        assert_eq!(advertiser.metadata(&id(1)), None);
+        assert_eq!(advertiser.advertised(&id(1)), None);
+    }
+
+    /// LOSS-06 (#505): a session stream starts from the latest pass's
+    /// word on whether the session has a controller, though nothing that
+    /// crosses the link changed, so nothing is advertised again.
+    #[test]
+    fn a_stream_starts_from_the_latest_passs_controller() {
+        let mut advertiser = Advertiser::new(None);
+        advertiser.found(found(1, "vim", true));
+        assert!(advertiser.advertised(&id(1)).unwrap().controlled);
+        assert_eq!(advertiser.found(found(1, "vim", false)), None);
+        assert!(!advertiser.advertised(&id(1)).unwrap().controlled);
+        assert_eq!(advertiser.found(found(1, "vim", true)), None);
+        assert!(advertiser.advertised(&id(1)).unwrap().controlled);
     }
 
     /// ADV-04: only proof of staleness withdraws a session, and only one

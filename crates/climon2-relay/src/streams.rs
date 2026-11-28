@@ -9,12 +9,11 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
-use crate::records;
+use crate::{advertise::Live, records};
 use climon2_core::{
     SessionId,
     keys::ControlKey,
     layout::{ExecutableHome, HomeLayout},
-    metadata::SessionMetadata,
     native,
 };
 use climon2_embed::{
@@ -80,6 +79,9 @@ struct Stream {
     id: SessionId,
     generation: u64,
     capabilities: &'static [String],
+    /// Whether the latest pass found the session with a controller when
+    /// the stream was opened (#505).
+    controlled: bool,
     owner: Option<Owner>,
     /// The handles, once published and until released.
     client: Option<Local<Event>>,
@@ -109,11 +111,11 @@ impl<'a> Streams<'a> {
     }
 
     /// Acts on what the hub monitor sent on session streams. `advertised`
-    /// gives an advertised session's metadata.
+    /// gives what the latest pass found of an advertised session.
     pub(crate) fn hear(
         &mut self,
         records: Vec<HubRecord>,
-        advertised: impl Fn(&SessionId) -> Option<SessionMetadata>,
+        advertised: impl Fn(&SessionId) -> Option<Live>,
         outbox: &mut dyn Outbox,
     ) {
         for record in records {
@@ -126,7 +128,7 @@ impl<'a> Streams<'a> {
     fn heard(
         &mut self,
         HubRecord { stream, record }: HubRecord,
-        advertised: &impl Fn(&SessionId) -> Option<SessionMetadata>,
+        advertised: &impl Fn(&SessionId) -> Option<Live>,
         outbox: &mut dyn Outbox,
     ) {
         match record {
@@ -156,18 +158,18 @@ impl<'a> Streams<'a> {
         }
     }
 
-    /// Starts a client for `stream`, from `metadata` when the session is
+    /// Starts a client for `stream`, from `live` when the session is
     /// advertised, or refuses the stream.
     fn open(
         &mut self,
         stream: u32,
         open: &OpenStream,
-        metadata: Option<SessionMetadata>,
+        live: Option<Live>,
         outbox: &mut dyn Outbox,
     ) {
-        let started = metadata
+        let started = live
             .ok_or_else(|| refusal(Cause::NotAdvertised, String::new()))
-            .and_then(|metadata| self.start(stream, &metadata, open.generation));
+            .and_then(|live| self.start(stream, &live, open.generation));
         match started {
             Ok(started) => {
                 self.live.insert(stream, started);
@@ -177,13 +179,8 @@ impl<'a> Streams<'a> {
     }
 
     /// Loads the session's release and starts its client's owner thread.
-    fn start(
-        &self,
-        stream: u32,
-        metadata: &SessionMetadata,
-        generation: u64,
-    ) -> Result<Stream, StreamRefused> {
-        let embedding = self.embedding;
+    fn start(&self, stream: u32, live: &Live, generation: u64) -> Result<Stream, StreamRefused> {
+        let (embedding, metadata) = (self.embedding, &live.metadata);
         let version = &metadata.climon2_version;
         let loaded = (embedding.load)(version).map_err(|refusal| {
             let installed = embedding.executables.as_ref().map(ExecutableHome::path);
@@ -222,6 +219,7 @@ impl<'a> Streams<'a> {
             id,
             generation,
             capabilities: loaded.capabilities,
+            controlled: live.controlled,
             owner: Some(owner),
             client: None,
             pending: VecDeque::new(),
@@ -334,11 +332,13 @@ impl Stream {
     }
 
     /// The client's handles exist: Stream opened goes out with the
-    /// library's capabilities, and a stream already ended stops it.
+    /// library's capabilities and whether the session had a controller,
+    /// and a stream already ended stops it.
     fn published(&mut self, stream: u32, client: Local<Event>, outbox: &mut dyn Outbox) -> bool {
         self.client = Some(client);
         let opened = StreamOpened {
             capabilities: self.capabilities.to_vec(),
+            controlled: self.controlled,
         };
         send(outbox, stream, RelayStream::Opened(opened));
         if self.reason.is_some() {
@@ -546,6 +546,7 @@ pub(crate) mod tests {
     //! native header, not from the code.
     use super::*;
     use crate::advertise::tests::metadata;
+    use climon2_core::metadata::SessionMetadata;
     use climon2_core::native::{
         Bytes, Call, Communication, Control, Created, Delivery, Drained, Instance, Metrics, Record,
         RunReport,
@@ -982,10 +983,22 @@ pub(crate) mod tests {
         })
     }
 
-    /// Every session is advertised but session 0x0f.
-    fn advertised(id: &SessionId) -> Option<SessionMetadata> {
+    /// A session the latest pass found with no controller.
+    fn uncontrolled(metadata: SessionMetadata) -> Live {
+        Live {
+            metadata,
+            controlled: false,
+        }
+    }
+
+    /// Every session is advertised but session 0x0f; the latest pass
+    /// found session 0x21 with a controller.
+    fn advertised(id: &SessionId) -> Option<Live> {
         let last = id.bytes()[15];
-        (last != 0x0f).then(|| metadata(last, "vim"))
+        (last != 0x0f).then(|| Live {
+            controlled: last == 0x21,
+            ..uncontrolled(metadata(last, "vim"))
+        })
     }
 
     pub(crate) fn the_fake(last: u8) -> &'static Fake {
@@ -1078,9 +1091,27 @@ pub(crate) mod tests {
     }
 
     fn opened() -> RelayStream {
+        opened_found(false)
+    }
+
+    fn opened_found(controlled: bool) -> RelayStream {
         RelayStream::Opened(StreamOpened {
             capabilities: vec!["monitor-v1".into(), "status-v1".into()],
+            controlled,
         })
+    }
+
+    /// LOSS-06 (#505): Stream opened says whether the relay's latest pass
+    /// found the session with a controller when the stream was opened.
+    #[test]
+    fn stream_opened_says_whether_the_session_had_a_controller() {
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x20), open(2, 0x21)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        assert_eq!(link.on(1), [opened_found(false)]);
+        assert_eq!(link.on(2), [opened_found(true)]);
     }
 
     /// STR-02: opening a stream creates one client instance in the hub
@@ -1147,7 +1178,7 @@ pub(crate) mod tests {
             move |id: &SessionId| {
                 let mut metadata = metadata(id.bytes()[15], "vim");
                 metadata.climon2_version = version.parse().unwrap();
-                Some(metadata)
+                Some(uncontrolled(metadata))
             }
         };
         streams.hear(vec![open(1, 0x0f)], advertised, &mut link);
@@ -1205,7 +1236,7 @@ pub(crate) mod tests {
         let older = |id: &SessionId| {
             let mut metadata = metadata(id.bytes()[15], "vim");
             metadata.climon2_version = "1.0.0".parse().unwrap();
-            Some(metadata)
+            Some(uncontrolled(metadata))
         };
         streams.hear(vec![open(1, 5)], older, &mut link);
         let [RelayStream::Refused(refused)] = &link.on(1)[..] else {
