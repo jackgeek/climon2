@@ -213,11 +213,17 @@ fn uninstalled() -> Load {
 }
 
 /// The relay's identity, made on its first start (ST5), and the hub
-/// monitors it remembers. A damaged store refuses the start.
+/// monitors it remembers. A relay its user starts always accepts links, so
+/// a recorded hold is lifted (U9, RT14); only the upgrade restart keeps one
+/// (#509). A damaged store refuses the start.
 fn keys(home: &HomeLayout) -> io::Result<(StaticKey, Remembered)> {
     let files = KeyStore::open(&home.links())?;
     let identity = pairing::relay_identity_at_start(&files, new_identity)?;
-    let remembered = pairing::load_hub_monitors(&files)?;
+    let mut remembered = pairing::load_hub_monitors(&files)?;
+    if remembered.hold {
+        remembered.hold = false;
+        pairing::save_hub_monitors(&files, &remembered)?;
+    }
     let identity = StaticKey::from_private(*identity.private_key.expose());
     Ok((identity, Remembered::new(files, remembered)))
 }
@@ -450,6 +456,29 @@ mod tests {
             fs::remove_file(&path).unwrap();
             Startup::in_home(any_port(), home.path(), &[]).expect("the refused start left no lock");
         }
+    }
+
+    /// AUTH-03 (U9, RT14): a relay its user starts lifts a recorded hold
+    /// and keeps every pairing.
+    #[test]
+    fn a_started_relay_lifts_a_recorded_hold() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let files = KeyStore::open(&home.path().join("links")).unwrap();
+        let mut remembered = pairing::load_hub_monitors(&files).unwrap();
+        remembered.hold = true;
+        let hub = pairing::HubMonitor {
+            public_key: StoredKey::new([5; 32]),
+            name: "laptop".into(),
+            paired_at: 1,
+            last_linked_at: None,
+        };
+        remembered.hub_monitors.insert(hub.clone()).unwrap();
+        pairing::save_hub_monitors(&files, &remembered).unwrap();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let remembered = pairing::load_hub_monitors(&files).unwrap();
+        assert!(!remembered.hold);
+        assert_eq!(remembered.hub_monitors.records(), [hub]);
     }
 
     /// The test harness runs with no terminal on its standard input.
