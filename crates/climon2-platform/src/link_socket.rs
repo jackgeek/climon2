@@ -21,7 +21,7 @@ use crate::waiting;
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// A bound, listening TCP socket.
@@ -46,7 +46,7 @@ pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
 /// Connects to `address`, giving up with `TimedOut` when no answer comes
 /// within `deadline`.
 pub fn dial(address: SocketAddr, deadline: Duration) -> io::Result<LinkStream> {
-    TcpStream::connect_timeout(&address, deadline).map(LinkStream)
+    whole(deadline, |left| TcpStream::connect_timeout(&address, left)).map(LinkStream)
 }
 
 /// Connects to `address` as its user typed it: a host name or an IP literal,
@@ -132,13 +132,38 @@ impl LinkStream {
     /// than `deadline` for the first byte. `Ok(0)` is the end of the stream;
     /// `TimedOut` leaves the stream usable.
     pub fn read(&mut self, buffer: &mut [u8], deadline: Duration) -> io::Result<usize> {
-        self.0.set_read_timeout(Some(deadline))?;
-        self.0.read(buffer).map_err(expired)
+        whole(deadline, |left| {
+            self.0.set_read_timeout(Some(left))?;
+            self.0.read(buffer).map_err(expired)
+        })
     }
 
     /// Sends all of `bytes`, waiting for the other end to take them.
     pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.0.write_all(bytes)
+    }
+}
+
+/// Runs `attempt` with what is left of `deadline` until it does anything but
+/// time out, or the whole deadline has passed. A system's timer can end a
+/// socket's wait up to a tick early, as Windows' does by about 8 ms, and a
+/// deadline is never given up on sooner than it says.
+fn whole<T>(
+    deadline: Duration,
+    mut attempt: impl FnMut(Duration) -> io::Result<T>,
+) -> io::Result<T> {
+    let end = Instant::now() + deadline;
+    let mut left = deadline;
+    loop {
+        match attempt(left) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                left = end
+                    .checked_duration_since(Instant::now())
+                    .filter(|rest| !rest.is_zero())
+                    .ok_or(error)?;
+            }
+            outcome => return outcome,
+        }
     }
 }
 
@@ -150,6 +175,52 @@ fn expired(error: io::Error) -> io::Error {
             io::Error::new(io::ErrorKind::TimedOut, "socket deadline expired")
         }
         _ => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn timed_out() -> io::Error {
+        io::ErrorKind::TimedOut.into()
+    }
+
+    #[test]
+    fn a_wait_that_ends_early_waits_out_the_rest_of_its_deadline() {
+        let deadline = Duration::from_millis(60);
+        let given = RefCell::new(Vec::new());
+        let started = Instant::now();
+
+        let outcome = whole(deadline, |left| -> io::Result<()> {
+            given.borrow_mut().push(left);
+            Err(timed_out())
+        });
+
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= deadline);
+        let given = given.into_inner();
+        assert_eq!(given[0], deadline);
+        assert!(given.len() > 1);
+        assert!(given.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(given.iter().all(|left| !left.is_zero()));
+    }
+
+    #[test]
+    fn anything_but_a_timeout_ends_the_wait_at_once() {
+        let attempts = RefCell::new(0);
+        let refused = whole(Duration::from_secs(5), |_| -> io::Result<()> {
+            *attempts.borrow_mut() += 1;
+            Err(io::ErrorKind::ConnectionRefused.into())
+        });
+        assert_eq!(
+            refused.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+        assert_eq!(attempts.into_inner(), 1);
+
+        assert_eq!(whole(Duration::from_secs(5), |_| Ok(7)).unwrap(), 7);
     }
 }
 
