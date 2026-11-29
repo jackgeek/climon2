@@ -1,6 +1,6 @@
-//! The home lock seam (ADR 0003): a lock one process at a time holds on a
-//! file in a climon2 home, so that a second relay in the same home refuses
-//! to start and can say which relay is running.
+//! The home lock seam (ADR 0003, ADR 0013): a lock one process at a time
+//! holds on a file in a climon2 home, so that a second relay in the same home
+//! refuses to start and can say which relay is running.
 //!
 //! - [`take`] holds the lock, or reports the note its holder left.
 //! - [`Held::note`] leaves that note.
@@ -8,14 +8,13 @@
 //! The lock goes when its [`Held`] is dropped, and the operating system
 //! drops it for a process that ends any other way, so no stale lock
 //! survives a crash. The file itself stays: only the lock on it means
-//! anything.
-//!
-//! Unix only, as the other monitor link seams are.
+//! anything. No child process inherits it. How the lock is held is each
+//! platform's: `flock` on Unix (`home_lock/unix.rs`), and on Windows an open
+//! that lets no one else write (`home_lock/windows.rs`).
 
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::Path,
 };
 
@@ -33,22 +32,21 @@ pub enum Taken {
     Busy(String),
 }
 
+/// What a platform's attempt at the lock found: the file, open, either held
+/// by this process or readable for the holder's note.
+enum Lock {
+    Held(File),
+    Busy(File),
+}
+
 /// Takes the lock on the file at `path`, creating the file owner-only when
 /// it is missing and never opening it through a link. The folder must
 /// exist. A new holder starts with no note, whatever the last one left.
 pub fn take(path: &Path) -> io::Result<Taken> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    if !lock(&file)? {
-        return Ok(Taken::Busy(note(&mut file)));
+    match native::lock(path)? {
+        Lock::Held(file) => Held::emptied(file).map(Taken::Held),
+        Lock::Busy(mut file) => Ok(Taken::Busy(note(&mut file))),
     }
-    Held::emptied(file).map(Taken::Held)
 }
 
 /// The note in `file`. A note that cannot be read as text is no note: a
@@ -74,49 +72,10 @@ impl Held {
     }
 }
 
-/// Whether `file` is now locked by this open of it; false when another
-/// holder has the lock.
-fn lock(file: &File) -> io::Result<bool> {
-    loop {
-        if let Some(locked) = try_lock(file)? {
-            return Ok(locked);
-        }
-    }
-}
+#[cfg(unix)]
+#[path = "home_lock/unix.rs"]
+mod native;
 
-/// One attempt at the lock: whether this open of `file` now holds it, or
-/// `None` when a signal interrupted the attempt.
-fn try_lock(file: &File) -> io::Result<Option<bool>> {
-    // flock only reads the descriptor `file` owns.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(Some(true));
-    }
-    refused(io::Error::last_os_error())
-}
-
-/// What a refused attempt means: another holder has the lock, the attempt
-/// was interrupted, or it failed.
-fn refused(error: io::Error) -> io::Result<Option<bool>> {
-    if error.kind() == io::ErrorKind::WouldBlock {
-        return Ok(Some(false));
-    }
-    crate::syscall::retry_if_interrupted(error).map(|()| None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_is_busy_interrupted_or_a_failure() {
-        let busy = io::Error::from(io::ErrorKind::WouldBlock);
-        assert_eq!(refused(busy).unwrap(), Some(false));
-        let interrupted = io::Error::from(io::ErrorKind::Interrupted);
-        assert_eq!(refused(interrupted).unwrap(), None);
-        let failed = io::Error::from_raw_os_error(libc::EBADF);
-        assert_eq!(
-            refused(failed).unwrap_err().raw_os_error(),
-            Some(libc::EBADF)
-        );
-    }
-}
+#[cfg(windows)]
+#[path = "home_lock/windows.rs"]
+mod native;

@@ -12,14 +12,15 @@
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
 //!
-//! Unix only: monitor links on Windows are not yet specified, and Windows
-//! code belongs in a registered Windows file with tests that run there.
+//! The deadline rules are shared. Only binding a listener and watching it
+//! for a connection are each platform's: on Windows the listener claims its
+//! port with `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), and is
+//! watched through `WSAPoll`.
 
-use crate::waiting::{self, Interest, Watch};
+use crate::waiting;
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    os::fd::AsFd,
     time::Duration,
 };
 
@@ -34,7 +35,7 @@ pub struct LinkStream(TcpStream);
 /// Listens on `address`. Port 0 takes any free port, which
 /// [`LinkListener::local_address`] then reports.
 pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
-    let listener = TcpListener::bind(address)?;
+    let listener = native::bind(address)?;
     // A connection that is reset, or taken by another caller, between
     // becoming ready and being accepted must not leave `accept` waiting
     // past its deadline.
@@ -109,7 +110,7 @@ impl LinkListener {
     /// The next connection made to this listener, in the order they were
     /// made, or `TimedOut` when none arrives within `deadline`.
     pub fn accept(&self, deadline: Duration) -> io::Result<LinkStream> {
-        let mut watches = [watch(&self.0)];
+        let mut watches = [native::watch(&self.0)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
@@ -152,6 +153,10 @@ fn expired(error: io::Error) -> io::Error {
     }
 }
 
-fn watch(listener: &TcpListener) -> Watch<'_> {
-    Watch::new(listener.as_fd(), Interest::Read)
-}
+#[cfg(unix)]
+#[path = "link_socket/unix.rs"]
+mod native;
+
+#[cfg(windows)]
+#[path = "link_socket/windows.rs"]
+mod native;
