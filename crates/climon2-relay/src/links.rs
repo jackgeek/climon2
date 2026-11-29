@@ -642,13 +642,7 @@ impl Held {
 /// so no later step sees it paired.
 fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
-    if end.pairing() == &PairingRun::Full {
-        let refused = format!(
-            "refused a pairing: this relay remembers {} hub monitors; forget one first",
-            pairing::MAX_PAIRINGS
-        );
-        relay.authority.lock().event(wall, &refused);
-    }
+    refused_if_full(end, relay, wall);
     if let PairingRun::Paired(hub) = end.pairing() {
         relay.remembered.pin(hub, wall)?;
         let key = PublicKey::from_bytes(*hub.key());
@@ -682,6 +676,19 @@ fn serving(advertising: Option<&Advertising>, streams: &Streams<'_>) -> Serving 
         open: streams.sessions(),
         unserved: advertiser.map_or(0, Advertiser::unserved),
     }
+}
+
+/// A pairing `end` refused because the relay is full is an event line at
+/// `wall` (PAIR-09).
+fn refused_if_full(end: &RelayEnd, relay: &Relay, wall: u64) {
+    if end.pairing() != &PairingRun::Full {
+        return;
+    }
+    let refused = format!(
+        "refused a pairing: this relay remembers {} hub monitors; forget one first",
+        pairing::MAX_PAIRINGS
+    );
+    relay.authority.lock().event(wall, &refused);
 }
 
 /// One link's advertisement: its discovery and what it has advertised.
