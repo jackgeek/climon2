@@ -118,7 +118,8 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     assert_eq!(log.matches("relay started").count(), 2, "{log}");
     let hub_log = logged(&hub, "monitor-");
     assert!(
-        hub_log.contains("relay link ended") && hub_log.contains("why=\"upgrade\""),
+        hub_log.contains("relay link ended")
+            && hub_log.contains("why=\"relay restarting for an upgrade\""),
         "{hub_log}"
     );
 
