@@ -1481,8 +1481,14 @@ per home holds its links (the storage resolution of #407, items 13-15).
   established. `listing::list` trusts the status file only while a monitor
   holds the links lock; a record that says Disconnected or Pair again
   overrides it, and with no monitor a connected relay's state and release
-  are unknown. The states are those of the links dialog, and `Dialling`
-  before a relay's first dial has an outcome.
+  are unknown. The states are those of the links dialog: `Dialling` from
+  the start, a reconnect, a new pairing or Reconnect until that dial ends
+  (owner decision, 2026-11-29), and a relay that starts waiting for its
+  record to change is heard down as the record says.
+- **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log the relay
+  changed, by name and key fingerprint, or the relay named and why not, to
+  the CLI's general log (`Startup::read_command`), as `pair` and `forget`
+  do. `tests/records.rs` reads them back.
 
 `tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs` and the PAIR-09
 tests in `tests/pair.rs` drive these through the library; the terminal
