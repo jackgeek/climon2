@@ -60,10 +60,10 @@ hub sends 56 bytes
     ce b3 a3 2c b9 49 7b 4d 8e 92 e0 e8 cc f2 0e fd
     60 2f 75 00 a2 20 5c 1d
 relay acts: answer stream 1
-relay sends 41 bytes
-    00 27 60 9e ba fa 42 3a ad a7 e6 8b 01 46 23 0a
-    5a 61 ed a3 46 d9 60 49 ee b4 3f bc a5 ff 88 b7
-    31 ab c7 95 f3 55 d7 9a b9
+relay sends 42 bytes
+    00 28 60 9e ba fa 42 3a ad a7 e6 8b 01 46 23 0a
+    5a 61 ed a3 46 d9 60 49 ee 4b fa bf 4d bf cf 45
+    e6 b7 35 03 d4 92 12 12 2c db
 at 2000 ms
 hub acts: request input on stream 1
 hub sends 63 bytes

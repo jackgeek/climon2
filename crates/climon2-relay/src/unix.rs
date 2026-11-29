@@ -1,4 +1,5 @@
-//! The relay on macOS and Linux: its start, its screen and how it stops.
+//! The relay on macOS and Linux: its start, its screen, how it stops, and
+//! how it restarts for an upgrade.
 use crate::{
     Error, authority,
     dashboard::{self, Act, Change, Context, Invite, Over},
@@ -6,11 +7,14 @@ use crate::{
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
+    upgrade::{Restart, Upgrade},
 };
 use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
 use climon2_link::PublicKey;
 use climon2_platform::{clock, home, logging::LogFile};
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use std::{
+    ffi::OsString, io, net::SocketAddr, os::unix::process::CommandExt, path::Path, process::Command,
+};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -62,7 +66,8 @@ fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
 /// Owns the terminal until an ending, accepting connections meanwhile. The
 /// terminal is released when this returns, before any diagnostic is
 /// printed, and the listener and the home's lock go with the relay after
-/// it.
+/// it. A restart for an upgrade returns only if it fails, or if a
+/// termination signal came while it closed the links.
 fn serve(startup: start::Startup) -> io::Result<Ending> {
     let serving = startup.serve();
     let (mut host, size) = Host::enter()?;
@@ -71,19 +76,91 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         over: Over::Nothing,
+        upgrade: Upgrade::watching(serving.executables.as_ref()),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
-    until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))
+    let outcome = until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))?;
+    drop(screen);
+    ended(outcome, serving, || host.release())
 }
 
-/// What the screen is drawn from, and what its keys act on.
+/// How a relay's run ends: with an ending, or with a restart for an
+/// upgrade.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Ended(Ending),
+    Restart(Restart),
+}
+
+/// What a run that came to `outcome` returns: its ending, or how a restart
+/// ended when it did not replace the relay. `release` gives the terminal
+/// back before the restart, and says whether a termination signal came.
+fn ended(
+    outcome: Outcome,
+    serving: start::Serving,
+    release: impl FnOnce() -> Option<Ending>,
+) -> io::Result<Ending> {
+    match outcome {
+        Outcome::Ended(ending) => Ok(ending),
+        Outcome::Restart(restart) => restarted(serving, release, restart),
+    }
+}
+
+/// Restarts the relay into the version `restart` names, in the same
+/// terminal (#509; resolution #194, items 16-19): every link closes as
+/// "restarting for an upgrade" and every client is left, `release` gives
+/// the terminal back to the shell, and the launcher replaces this process
+/// with the new version's relay, started with the same arguments and handed
+/// the listener and the home's lock. A termination signal that came
+/// meanwhile stops the relay instead, with that signal's ending. Returns
+/// otherwise only when the restart fails; nothing falls back to this
+/// version.
+fn restarted(
+    serving: start::Serving,
+    release: impl FnOnce() -> Option<Ending>,
+    restart: Restart,
+) -> io::Result<Ending> {
+    let Restart { into, launcher } = restart;
+    tracing::info!(%into, "relay restarting for an upgrade");
+    let mut command = Command::new(launcher);
+    command.arg("relay").args(serving.arguments.arguments());
+    let handover = serving.restart();
+    if let Some(ending) = release() {
+        tracing::info!(
+            status = ending.status(),
+            "relay stopped during its upgrade restart"
+        );
+        return Ok(ending);
+    }
+    let handed = handover.and_then(|handover| handover.pass(&mut command));
+    eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
+    Err(exec(command, handed, &into))
+}
+
+/// The error of a restart into `into` whose hand-over went as `handed`:
+/// its own, or that of running `command` in this process's place.
+fn exec(
+    mut command: Command,
+    handed: io::Result<()>,
+    into: &climon2_core::VersionName,
+) -> io::Error {
+    let error = handed.err().unwrap_or_else(|| command.exec());
+    io::Error::new(
+        error.kind(),
+        format!("cannot restart the relay into climon2 {into}: {error}"),
+    )
+}
+
+/// What the screen is drawn from, what its keys act on, and what decides
+/// when the relay restarts.
 struct Relay<'a> {
     address: SocketAddr,
     desk: Desk,
     links: &'a dyn Control,
     /// The box open over the panes, besides the pair box.
     over: Over,
+    upgrade: Upgrade,
 }
 
 /// What the relay's user does to its links, and what they show.
@@ -139,29 +216,38 @@ impl Relay<'_> {
             remembered: self.links.remembered(),
             over: self.over.clone(),
             wall: clock::wall().as_secs(),
+            upgrade: self.upgrade.shown(),
         }
+    }
+
+    /// The restart for an upgrade, once it is due: it waits while the
+    /// invitation is live.
+    fn due(&mut self) -> Option<Restart> {
+        let live = self.desk.shown(links::now()).is_some();
+        self.upgrade.due(clock::monotonic(), live)
     }
 }
 
 /// Takes `step` until one ends the relay.
-fn until_ending(mut step: impl FnMut() -> io::Result<Option<Ending>>) -> io::Result<Ending> {
+fn until_ending(mut step: impl FnMut() -> io::Result<Option<Outcome>>) -> io::Result<Outcome> {
     loop {
-        if let Some(ending) = step()? {
-            return Ok(ending);
+        if let Some(outcome) = step()? {
+            return Ok(outcome);
         }
     }
 }
 
-/// Acts on the terminal's next event, then draws the screen again if what
-/// it shows has changed.
+/// Acts on the terminal's next event, and restarts once an upgrade is due
+/// otherwise, then draws the screen again if what it shows has changed.
 fn step(
     host: &mut Host,
     screen: &mut screen::Screen,
     relay: &mut Relay,
     shown: &mut screen::View,
-) -> io::Result<Option<Ending>> {
+) -> io::Result<Option<Outcome>> {
     let event = host.next()?;
-    let ending = act(event, screen, relay, shown)?;
+    let ended = act(event, screen, relay, shown)?.map(Outcome::Ended);
+    let ending = ended.or_else(|| relay.due().map(Outcome::Restart));
     let view = relay.view();
     if view != *shown {
         screen.draw(&view)?;
@@ -319,6 +405,7 @@ mod tests {
             desk: Desk::new(Invitations::new(introduction)),
             links,
             over: Over::Nothing,
+            upgrade: Upgrade::watching(None),
         }
     }
 
@@ -405,5 +492,117 @@ mod tests {
             assert_eq!(pressed(Some(key), &mut relay), None);
         }
         assert_eq!(pressed(Some(Key::Enter), &mut relay), Some(Ending::Stopped));
+    }
+
+    /// An installation whose `current` names `version`.
+    fn installed(version: &str) -> (tempfile::TempDir, climon2_core::layout::ExecutableHome) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().canonicalize().unwrap();
+        let home = climon2_core::layout::ExecutableHome::new(&path).unwrap();
+        std::fs::write(home.current(), format!("{version}\n")).unwrap();
+        (folder, home)
+    }
+
+    /// REV-08 (X17): the relay restarts once `current` names a new
+    /// version, through the installation's launcher; while an invitation is
+    /// live it waits, and the screen says what it waits to restart into.
+    #[test]
+    fn rev_08_a_new_current_version_restarts_the_relay_unless_an_invitation_is_live() {
+        let (_folder, home) = installed("1.0.0");
+        let links = Asked::default();
+        let mut relay = Relay {
+            upgrade: Upgrade::watching(Some(&home)),
+            ..relay(&links)
+        };
+        assert_eq!(relay.due(), None);
+        std::fs::write(home.current(), "1.1.0\n").unwrap();
+        assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while relay.view().upgrade.is_none() {
+            assert_eq!(relay.due(), None, "a live invitation holds the restart");
+            assert!(std::time::Instant::now() < deadline, "never noticed");
+        }
+        let waiting = relay.view().upgrade.unwrap();
+        assert_eq!((waiting.into.as_str(), waiting.waiting), ("1.1.0", true));
+
+        let introduction = Introduction::new([7; 32], "buildbox").unwrap();
+        relay.desk = Desk::new(Invitations::new(introduction));
+        let restart = relay.due().expect("no invitation is live");
+        assert_eq!(restart.into.as_str(), "1.1.0");
+        assert_eq!(restart.launcher, home.launcher());
+        assert!(!relay.view().upgrade.unwrap().waiting);
+    }
+
+    /// A relay's links serving from a fresh home, on any loopback port.
+    fn serving(climon2_home: &tempfile::TempDir) -> start::Serving {
+        let arguments = RelayArgs {
+            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+        };
+        let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
+        startup.serve()
+    }
+
+    fn restart(climon2_home: &tempfile::TempDir) -> Outcome {
+        Outcome::Restart(Restart {
+            into: "0.0.97".parse().unwrap(),
+            launcher: climon2_home.path().join("missing/c2"),
+        })
+    }
+
+    /// REV-08 (X19): a restart whose launcher cannot run fails with that
+    /// error, once the links are closed and the terminal is given back;
+    /// nothing falls back to the version that was running.
+    #[test]
+    fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        let mut released = false;
+        let release = || {
+            released = true;
+            None
+        };
+        let error = ended(restart(&climon2_home), serving(&climon2_home), release).unwrap_err();
+        assert!(released);
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            error
+                .to_string()
+                .starts_with("cannot restart the relay into climon2 0.0.97: "),
+            "{error}"
+        );
+    }
+
+    /// A termination signal that comes while the relay closes its links
+    /// for a restart stops it with that signal's ending: it restarts into
+    /// nothing, and its listener and its home's lock go with it.
+    #[test]
+    fn a_signal_during_a_restart_stops_the_relay_instead() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        for signal in [15, 1] {
+            let serving = serving(&climon2_home);
+            let address = serving.address;
+            let ending = ended(restart(&climon2_home), serving, || {
+                Some(Ending::Signal(signal))
+            });
+            assert_eq!(ending.unwrap(), Ending::Signal(signal));
+            assert!(
+                std::net::TcpStream::connect(address).is_err(),
+                "nothing listens"
+            );
+        }
+        drop(serving(&climon2_home));
+    }
+
+    /// An ending is returned as it is, with the terminal left to the
+    /// caller.
+    #[test]
+    fn a_run_that_ends_returns_its_ending() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        let release = || panic!("nothing restarts");
+        let ending = ended(
+            Outcome::Ended(Ending::Signal(15)),
+            serving(&climon2_home),
+            release,
+        );
+        assert_eq!(ending.unwrap(), Ending::Signal(15));
     }
 }

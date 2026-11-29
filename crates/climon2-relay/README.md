@@ -14,10 +14,11 @@ and it accepts links from the hub monitors it remembers (#501). While a link
 is established it advertises the live sessions of its home (#502), and it
 runs a client for each session stream its hub monitor opens (#503). It
 links one hub monitor at a time, and its user can cut the link and hold;
-every deliberate close carries its reason (#506). Its screen is the
-dashboard, with panes for sessions, remembered hub monitors and events, and
-boxes to pair, forget and stop (#510). `relay.limits`, the count of
-sessions not served and the upgrade restart come with later tickets.
+every deliberate close carries its reason (#506). When the current version
+changes it restarts itself into it in the same terminal (#509). Its screen
+is the dashboard, with panes for sessions, remembered hub monitors and
+events, and boxes to pair, forget and stop (#510). `relay.limits` and the
+count of sessions not served come with later tickets.
 
 ## What it does
 
@@ -39,13 +40,14 @@ sessions not served and the upgrade restart come with later tickets.
 - **Screen.** The dashboard (#408): a coloured status bar naming the state
   on the top row, its detail on the row under it, three panes always
   visible, and a key bar on the last row, which nothing covers.
-  `Listening` (green) and `Pairing` (magenta, while an invitation is live
+  `Listening` (green) and `Pairing` (blue, while an invitation is live
   and nobody is linked) show the bound address and how many hub monitors
   are remembered. `Linked with <name>` (cyan) shows the hub monitor's key
   fingerprint, its source address marked unauthenticated, how long it has
   been linked and the release its Hello names. `Link lost, waiting for
   <name>` (red) shows how long ago it dropped and the address it listens
-  on. `On hold` (yellow) says who was cut and how long ago, that every hub
+  on. `On hold` (yellow) says who was cut and how long ago (or that the
+  hold was kept through an upgrade restart), that every hub
   monitor is refused and every pairing kept. `Incompatible: <address>
   (unauthenticated)` (yellow) names where a hub monitor that shares no link
   revision dialled from, with both ends' link revisions and the machine to
@@ -93,7 +95,8 @@ sessions not served and the upgrade restart come with later tickets.
   link never locks it out. `c` cuts the link, closing it as cut, and holds
   the relay; `a` accepts links again. A new pairing lifts a hold and closes
   the current link as replaced. The hold is recorded in
-  `links/hub-monitors.json`, and a relay its user starts lifts it. A lost
+  `links/hub-monitors.json`; a relay its user starts lifts it, and only the
+  upgrade restart keeps it, starting on hold. A lost
   link sets no hold, lifts none and forgets nobody; the relay keeps
   listening and never dials. A stopping relay closes its link as "relay
   stopping".
@@ -125,6 +128,34 @@ sessions not served and the upgrade restart come with later tickets.
   and waits at most `deadlines.leave_ms` for it, so no session ends because
   a link ended; its connection's thread waits until every stream's client
   is cleaned up and joined.
+- **Upgrade restart** (#509; resolution #194, items 15-19). The relay
+  reads its installation's `current` every half second (`upgrade.rs`). Once
+  it names a version other than the one current at the start, the relay
+  restarts into it at once, even with a hub monitor linked. While an
+  invitation is live it waits until none is, at most 5 minutes from when it
+  noticed, and the pair box says what it waits to restart into.
+  To restart, the status bar reads `Restarting` (magenta) with the version
+  under it, every link closes as "restarting for an upgrade" and every
+  connection's thread ends, its clients left, before the listener comes
+  back from the acceptor. The terminal is restored, the line `climon2: relay
+  restarting into climon2 <version> for an upgrade` is left on the shell's
+  screen, and the relay execs the launcher (`<executable home>/c2 relay`
+  with its original arguments). The listener and the home's lock are handed
+  over across the exec (`climon2_platform::handover`,
+  `CLIMON2_RELAY_HANDOVER`), so the port never closes and no second relay
+  can start in between; the new relay takes both over in place of locking
+  and binding, keeps a recorded hold, and refuses a hand-over that is not
+  both. A SIGTERM or SIGHUP that comes while the links close stops the
+  relay with 143 or 129 instead. If the new version fails to start its
+  error shows and its status ends the terminal: nothing falls back. A
+  relay that runs from no installation never restarts.
+
+- **Whether a session has a controller** (#505). Each discovery pass keeps,
+  for every advertised session, whether its daemon's hello reply says it
+  has a controller; one that states no session state counts as
+  controlled. A stream's Stream opened carries what the latest pass found
+  when the stream was opened, so a hub monitor takes control back after a
+  reconnect only of a session nobody controls.
 - **Stop.** `s` stops it with status 0, SIGTERM with 143, and a closing
   terminal (SIGHUP, or its input closing) with 129. Each stop restores the
   terminal and names no log. The listener and the lock go with the process.
@@ -139,6 +170,7 @@ for macOS and Linux only.
 | `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
+| `upgrade` | The watch on `current`: when a restart for an upgrade is due, and what the screen says of it. |
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced and superseded, the closes it orders, and what the screen shows of the links. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
@@ -170,19 +202,22 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   listed and forgotten by a stand-in hub monitor, and that nothing but its
   screen controls it.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
-  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `unix.rs`, `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`,
-  `authority.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
+  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `unix.rs`,
+  `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`,
+  `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
   what it advertises, opens and closes a session stream, supersedes one
   hub monitor's old link with its new one, refuses a second as busy, cuts,
-  holds and accepts links, and replaces the link on a new pairing. `streams.rs`
+  holds and accepts links, replaces the link on a new pairing, and
+  restarts for an upgrade with a stream open. `streams.rs`
   runs streams over a fake client library; `records.rs`
   checks every record kind and request against the protocol's layouts.
 - The Pair layer's advertisement scenarios are in
   `climon2-e2e/tests/remote.rs`, its session-stream scenarios in
   `climon2-e2e/tests/streams.rs`, its link loss scenarios in
   `climon2-e2e/tests/loss.rs`, its authority scenarios in
-  `climon2-e2e/tests/authority.rs`, and its dashboard scenarios while
+  `climon2-e2e/tests/authority.rs`, its upgrade restart scenarios in
+  `climon2-e2e/tests/upgrade.rs`, and its dashboard scenarios while
   linked in `climon2-e2e/tests/dashboard.rs`.
 - `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.

@@ -1,6 +1,7 @@
 //! The boxes that open over the dashboard's panes (RT10, RT12-13). The pair
 //! box shows the PIN, the listen address as a hint, the time left, the
-//! attempts left and the latest failed attempt. The forget box lists the
+//! attempts left, the latest failed attempt and an upgrade restart it holds
+//! back (#509). The forget box lists the
 //! remembered hub monitors with their fingerprints, pairing days and last
 //! links, then asks whether the user is sure, saying what forgetting does.
 //! The stop box asks, defaulting to Cancel, and says that sessions keep
@@ -76,6 +77,13 @@ fn pair(live: &Live, view: &View) -> Vec<String> {
     ];
     let failed = view.links.failed.iter();
     lines.extend(failed.map(|from| format!("Attempt failed from {from} (unauthenticated)")));
+    let held = view.upgrade.iter().filter(|upgrade| upgrade.waiting);
+    lines.extend(held.map(|upgrade| {
+        format!(
+            "Restarting into climon2 {} once the invitation ends",
+            upgrade.into
+        )
+    }));
     lines.extend(["".into(), "p Mint a new PIN  Esc Cancel".into()]);
     lines
 }
@@ -185,6 +193,7 @@ mod tests {
             ],
             over: Over::Nothing,
             wall: NOON,
+            upgrade: None,
         }
     }
 
@@ -252,6 +261,34 @@ mod tests {
             lines[3],
             "Attempt failed from 203.0.113.9:41000 (unauthenticated)"
         );
+    }
+
+    /// REV-08 (#509): an upgrade restart the live invitation holds back is
+    /// named in the pair box; one under way is not.
+    #[test]
+    fn rev_08_the_pair_box_names_a_restart_it_holds_back() {
+        let upgrade = |waiting| {
+            Some(crate::upgrade::Shown {
+                into: "0.0.97".into(),
+                waiting,
+            })
+        };
+        let held = View {
+            invitation: live(3),
+            upgrade: upgrade(true),
+            ..view()
+        };
+        let lines = pair(held.invitation.as_ref().unwrap(), &held);
+        assert_eq!(
+            lines[3],
+            "Restarting into climon2 0.0.97 once the invitation ends"
+        );
+        let under_way = View {
+            upgrade: upgrade(false),
+            ..held
+        };
+        let lines = pair(under_way.invitation.as_ref().unwrap(), &under_way);
+        assert_eq!(lines.len(), 5, "{lines:?}");
     }
 
     /// RLY-05, STO-07 (RT12): the forget box lists each remembered hub

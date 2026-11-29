@@ -97,9 +97,13 @@ impl Field for OpenStream {
 
 layout! {
     /// The client started: the capability list of its library's
-    /// description, unchanged.
+    /// description, unchanged, and whether the relay found the session
+    /// with a controller (#505).
     pub struct StreamOpened {
         pub capabilities: Vec<String>,
+        /// The relay's latest discovery found the session with a
+        /// controller, or could not tell.
+        pub controlled: bool,
     }
 }
 

@@ -164,6 +164,7 @@ mod tests {
             })),
             RelayStream::Opened(StreamOpened {
                 capabilities: vec![CODE.into()],
+                controlled: true,
             }),
         ];
         for record in content {

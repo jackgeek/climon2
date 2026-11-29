@@ -157,7 +157,7 @@ mod tests {
             " p Pair  c Cut the link  f Forget  s Stop"
         );
         assert_eq!(
-            bar(&State::OnHold(cut)),
+            bar(&State::OnHold(Some(cut))),
             " p Pair  a Accept links  f Forget  s Stop"
         );
     }

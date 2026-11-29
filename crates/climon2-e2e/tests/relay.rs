@@ -8,11 +8,7 @@
 #[allow(dead_code)]
 mod support;
 
-use std::{
-    fs,
-    net::{SocketAddr, TcpStream},
-    path::Path,
-};
+use std::{fs, net::TcpStream, path::Path};
 use support::{Package, TIMEOUT, assert_released, outer, scripted};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

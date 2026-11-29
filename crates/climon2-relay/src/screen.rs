@@ -9,7 +9,7 @@ use crate::{
     boxes,
     dashboard::Over,
     desk::Live,
-    keys, moments, panes,
+    keys, moments, panes, upgrade,
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
 use climon2_link::Revisions;
@@ -39,17 +39,38 @@ pub(crate) struct View {
     pub(crate) over: Over,
     /// The time now, in seconds since the Unix epoch.
     pub(crate) wall: u64,
+    /// The upgrade restart that is coming, if one is (#509).
+    pub(crate) upgrade: Option<upgrade::Shown>,
 }
 
-/// The status bar's text and colour, and the detail row, for `view`.
+/// The status bar's text and colour, and the detail row, for `view`: once
+/// an upgrade restart is under way, Restarting and the version it is into
+/// (RT9); before that, the links' state.
 fn status(view: &View) -> (String, Color, String) {
+    match &view.upgrade {
+        Some(upgrade) if !upgrade.waiting => (
+            " Restarting".into(),
+            Color::Magenta,
+            format!(" Restarting into climon2 {}", upgrade.into),
+        ),
+        _ => state(view),
+    }
+}
+
+/// The status bar's text and colour, and the detail row, for the links'
+/// state.
+fn state(view: &View) -> (String, Color, String) {
     match &view.links.state {
         State::Linked(linked, _) => (
             format!(" Linked with {}", linked.name),
             Color::Cyan,
             detail(linked, view.wall),
         ),
-        State::OnHold(cut) => (" On hold".into(), Color::Yellow, hold(cut, view.wall)),
+        State::OnHold(cut) => (
+            " On hold".into(),
+            Color::Yellow,
+            hold(cut.as_ref(), view.wall),
+        ),
         State::Incompatible(refused) => (
             format!(" Incompatible: {} (unauthenticated)", refused.from),
             Color::Yellow,
@@ -81,7 +102,7 @@ fn idle(view: &View) -> (String, Color, String) {
     let plural = ["s", ""][usize::from(count == 1)];
     let (state, colour, open) = [
         (" Listening", Color::Green, ""),
-        (" Pairing", Color::Magenta, "Invitation open · "),
+        (" Pairing", Color::Blue, "Invitation open · "),
     ][usize::from(view.invitation.is_some())];
     let detail = format!(
         " {open}{} · {count} hub monitor{plural} remembered",
@@ -90,14 +111,18 @@ fn idle(view: &View) -> (String, Color, String) {
     (state.to_owned(), colour, detail)
 }
 
-/// On hold (RT8): who was cut and how long ago by `wall`, that every hub
-/// monitor is refused, and that every pairing is kept.
-fn hold(cut: &Cut, wall: u64) -> String {
-    format!(
-        " Cut {} {} ago · refusing every hub monitor · every pairing is kept",
-        cut.name,
-        moments::span(wall.saturating_sub(cut.at))
-    )
+/// On hold (RT8): who was cut and how long ago by `wall`, or that the hold
+/// was kept through an upgrade restart (RT14), that every hub monitor is
+/// refused, and that every pairing is kept.
+fn hold(cut: Option<&Cut>, wall: u64) -> String {
+    let since = cut.map_or_else(
+        || "Kept through an upgrade restart".to_owned(),
+        |cut| {
+            let ago = moments::span(wall.saturating_sub(cut.at));
+            format!("Cut {} {ago} ago", cut.name)
+        },
+    );
+    format!(" {since} · refusing every hub monitor · every pairing is kept")
 }
 
 /// Both ends' link revisions, this relay's being `ours`, and the machine
@@ -244,6 +269,7 @@ mod tests {
             remembered: Vec::new(),
             over: Over::Nothing,
             wall: NOON,
+            upgrade: None,
         }
     }
 
@@ -287,7 +313,7 @@ mod tests {
     }
 
     /// RLY-04 (RT5): while an invitation is live and nobody is linked the
-    /// status bar reads Pairing, in magenta, and the pair box is over the
+    /// status bar reads Pairing, in blue, and the pair box is over the
     /// panes.
     #[test]
     fn rly_04_a_live_invitation_reads_pairing() {
@@ -306,12 +332,43 @@ mod tests {
                 " Invitation open · 127.0.0.1:7222 · 0 hub monitors remembered".to_owned()
             ]
         );
-        assert_eq!(bar(&view), Color::Magenta);
+        assert_eq!(bar(&view), Color::Blue);
         let rows = rows(&view, 100, 14);
         assert!(
             rows.iter().any(|row| row.contains("│ PIN 1234-5678")),
             "{rows:?}"
         );
+    }
+
+    /// RLY-04, REV-08 (RT9, #509): once an upgrade restart is under way
+    /// the status bar reads Restarting, in magenta, over whatever state the
+    /// links are in, and the detail names the version it is into; while a
+    /// live invitation holds it back, the links' state stays.
+    #[test]
+    fn rly_04_a_restart_under_way_names_the_version_it_is_into() {
+        let upgrade = |waiting| {
+            Some(upgrade::Shown {
+                into: "0.0.97".into(),
+                waiting,
+            })
+        };
+        let now = View {
+            upgrade: upgrade(false),
+            ..view(State::Linked(linked(), Sessions::default()))
+        };
+        assert_eq!(
+            top(&now),
+            [
+                " Restarting".to_owned(),
+                " Restarting into climon2 0.0.97".to_owned()
+            ]
+        );
+        assert_eq!(bar(&now), Color::Magenta);
+        let held = View {
+            upgrade: upgrade(true),
+            ..now
+        };
+        assert_eq!(top(&held)[0], " Linked with laptop");
     }
 
     fn linked() -> Linked {
@@ -389,7 +446,7 @@ mod tests {
             name: "laptop".into(),
             at: NOON - 180,
         };
-        let view = view(State::OnHold(cut));
+        let view = view(State::OnHold(Some(cut)));
         assert_eq!(
             top(&view),
             [
@@ -402,6 +459,11 @@ mod tests {
         assert_eq!(
             rows(&view, 60, 10)[9],
             " p Pair  a Accept links  f Forget  s Stop"
+        );
+        let kept = super::tests::view(State::OnHold(None));
+        assert_eq!(
+            top(&kept)[1],
+            " Kept through an upgrade restart · refusing every hub monitor · every pairing is kept"
         );
     }
 
