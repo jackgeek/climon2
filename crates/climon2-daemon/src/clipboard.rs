@@ -23,14 +23,17 @@ pub fn copy(observed: Signal<'_>) -> Option<Clipboard> {
 }
 
 fn written(body: &[u8]) -> Option<Clipboard> {
-    let rest = body.strip_prefix(b"52;")?;
-    let end = rest.iter().position(|&byte| byte == b';')?;
-    let (selection, data) = (&rest[..end], &rest[end + 1..]);
-    if !offered(selection) || data.is_empty() {
-        return None;
-    }
+    let (_, data) =
+        parts(body).filter(|(selection, data)| offered(selection) && !data.is_empty())?;
     let text = BASE64.decode(data).ok()?;
     Some(Copied::new(text).map_or(Clipboard::TooLarge, Clipboard::Copy))
+}
+
+/// An OSC 52 body's selection and data, if it is one.
+fn parts(body: &[u8]) -> Option<(&[u8], &[u8])> {
+    let rest = body.strip_prefix(b"52;")?;
+    let end = rest.iter().position(|&byte| byte == b';')?;
+    Some((&rest[..end], &rest[end + 1..]))
 }
 
 /// Every selection is offered, an empty one (the default) included, except
