@@ -111,7 +111,7 @@ impl Monitor {
         }
         for id in gone {
             self.terminals.remove(&id);
-            self.supervisor.forget(id.clone());
+            self.supervisor.relay_forgotten(id.clone());
             let (before, after) = (before.clone(), after.clone());
             self.events.push(Event::Removed { id, before, after });
         }

@@ -187,7 +187,7 @@ fn elapsed(then: Time, now: Time) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logged::logged;
+    use crate::tests::logged;
     use climon2_link::{
         HubClose, Introduction, Revisions, StreamEnded, StreamOpened, StreamRefused, client::Error,
     };
