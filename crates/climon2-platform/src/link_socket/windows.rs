@@ -27,10 +27,10 @@ pub(super) fn bind(address: SocketAddr) -> io::Result<TcpListener> {
         Type::STREAM,
         Some(Protocol::TCP),
     )?;
-    exclusive(socket.as_raw_socket() as SOCKET)?;
-    socket.bind(&address.into())?;
-    socket.listen(BACKLOG)?;
-    Ok(socket.into())
+    exclusive(socket.as_raw_socket() as SOCKET)
+        .and_then(|()| socket.bind(&address.into()))
+        .and_then(|()| socket.listen(BACKLOG))
+        .map(|()| socket.into())
 }
 
 /// Sets `SO_EXCLUSIVEADDRUSE` on `socket`, which is not bound yet.
