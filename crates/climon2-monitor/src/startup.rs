@@ -68,12 +68,26 @@ fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
 }
 
 /// The snapshot, if its limits hold the mandatory allocation of one session
-/// at the largest geometry a session can have.
+/// at the largest geometry a session can have, and its record ceiling is
+/// one a link's Hello may state.
 fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
     let limits = config.settings().limits;
-    limits
-        .hold(largest_mandatory_allocation(limits.history_rows()))
-        .map(|()| config)
+    limits.hold(largest_mandatory_allocation(limits.history_rows()))?;
+    receivable(limits.library().wire_frame_bytes).map(|()| config)
+}
+
+/// Refuses `payload.wire_frame_bytes`, `largest`, the longest record the
+/// hub monitor's Hello says it accepts, when it is below the least link
+/// revision 1 allows a Hello to state (#514; the owner's decision of
+/// 2026-11-29), as the relay refuses its own.
+fn receivable(largest: u32) -> Result<(), ConfigError> {
+    match climon2_link::Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
+        Some(_) => Ok(()),
+        None => Err(ConfigError::Invalid(format!(
+            "monitor.limits.payload.wire_frame_bytes ({largest}) must be at least 4096, \
+             the least record ceiling a link allows"
+        ))),
+    }
 }
 
 /// The mandatory allocation `climon2-vt` charges a model keeping
@@ -113,4 +127,29 @@ pub fn own_session() -> Option<SessionId> {
 /// screen.
 pub fn baseline(size: TerminalSize) -> Vec<u8> {
     Presentation::new(size.cols, size.rows).release()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_ceiling(largest: u32) -> MonitorConfig {
+        let text = format!(
+            r#"{{"monitor": {{"limits": {{"payload": {{"wire_frame_bytes": {largest}}}}}}}}}"#
+        );
+        MonitorConfig::parse(text.as_bytes()).unwrap()
+    }
+
+    /// A record ceiling below the least a link's Hello may state is
+    /// refused at start, naming the setting, and the least is accepted.
+    #[test]
+    fn a_record_ceiling_below_4096_is_refused_at_start() {
+        let refused = admissible(with_ceiling(4095)).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "config.jsonc is invalid: monitor.limits.payload.wire_frame_bytes (4095) \
+             must be at least 4096, the least record ceiling a link allows"
+        );
+        assert!(admissible(with_ceiling(4096)).is_ok());
+    }
 }

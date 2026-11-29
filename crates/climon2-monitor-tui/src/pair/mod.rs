@@ -1,7 +1,9 @@
-//! `c2 monitor pair <host:port>` (spec #488, CM10-15): reads the PIN of the
-//! relay's link invitation in this process, then pairs through the monitor
-//! library. The PIN comes from an echoing prompt on a terminal, or from one
-//! line of stdin, and from nowhere else (P13).
+//! `c2 monitor pair <host:port>` and `pair <relay>` (spec #488, CM10-15):
+//! reads the PIN of the relay's link invitation in this process, then
+//! pairs, or pairs again, through the monitor library. The PIN comes from
+//! an echoing prompt on a terminal, or from one line of stdin, and from
+//! nowhere else (P13). `c2 monitor forget <relay>` (CM16-18) forgets a
+//! remembered relay, asking nothing and printing nothing.
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
     Error, Startup,
@@ -12,10 +14,10 @@ use std::io::{self, BufRead, IsTerminal, Write};
 const PROMPT: &[u8] = b"PIN: ";
 const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
-/// Pairs with the relay at `address`, as the user typed it. Success prints
-/// one line to stdout naming the relay and its key fingerprint, to compare
-/// with the relay's screen, and exits 0. Every failure is the climon2 error
-/// code, with its reason.
+/// Pairs with the relay `address` names, as the user typed it: an address,
+/// or a remembered relay to pair again with. Success prints one line to stdout naming the relay
+/// and its key fingerprint, to compare with the relay's screen, and exits
+/// 0. Every failure is the climon2 error code, with its reason.
 pub(crate) fn run(address: &str) -> Result<u32, Error> {
     let startup = Startup::read()?;
     let pin = typed_pin()?;
@@ -23,6 +25,14 @@ pub(crate) fn run(address: &str) -> Result<u32, Error> {
     let paired = links::pair(&startup.home, address, pin, largest_record)
         .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired));
+    Ok(0)
+}
+
+/// Forgets the remembered relay `relay` names, and exits 0 once the store
+/// is written. Every failure is the climon2 error code, with its reason.
+pub(crate) fn forget(relay: &str) -> Result<u32, Error> {
+    let startup = Startup::read()?;
+    links::forget(&startup.home, relay).map_err(|unnamed| Error::new(CLIMON2_ERROR, unnamed))?;
     Ok(0)
 }
 

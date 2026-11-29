@@ -1,6 +1,6 @@
 # Open stream — `0x20`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and the numbering rule; the relay starts a client for each one, with startup limits from `monitor.limits`' defaults until `relay.limits` arrives ([#514](https://github.com/jackgeek/climon2/issues/514)), and the hub monitor opens one for each remote session it starts a client for (#503); no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and the numbering rule; the relay starts a client for each one, with startup limits from `relay.limits`, once its admission holds what the client needs ([#514](https://github.com/jackgeek/climon2/issues/514)), and the hub monitor opens one for each remote session it starts a client for (#503); no released program speaks it yet.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) asks the
 [relay](../../../../GLOSSARY.md#monitor-links) to start a client for one
 advertised session. It is the first record of a new
