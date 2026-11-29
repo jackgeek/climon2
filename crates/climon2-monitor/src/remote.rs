@@ -102,7 +102,7 @@ pub(crate) enum Holder {
 
 /// What the status strip says while another monitor holds the links.
 pub(crate) const HELD_ELSEWHERE: &str =
-    "another monitor holds this home's links: local sessions only";
+    "○ another monitor holds this home's links: local sessions only";
 
 /// Where the hub monitor's link to one relay stands (#504).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
