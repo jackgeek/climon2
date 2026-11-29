@@ -651,3 +651,39 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     assert_eq!(monitor.relays()[1].address, address);
     common::leave(&mut monitor);
 }
+
+/// PAIR-09 from the links dialog (#474, item 10): pairing again, in a
+/// running monitor, with a relay that forgot it keeps the relay's one
+/// entry, its name and its link thread, and dials it at once with the new
+/// pairing.
+#[test]
+fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
+    use climon2_monitor::{Action, LinkNews, Linking};
+    let (_directory, home) = home();
+    let mut relay = TestRelay::named("buildbox");
+    paired_with(&home, &mut relay);
+    rename(&home, &["yak"]);
+    let mut monitor = common::started(home.root());
+    assert_eq!(monitor.relays()[0].state, "Pair again");
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    let address = relay.address.to_string();
+    let asked = Action::Link(Linking::Pair { address, pin });
+    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    let LinkNews::Paired(paired) = news(&mut monitor) else {
+        panic!("the relay pairs again");
+    };
+    assert!(paired.known);
+    assert_eq!(paired.name, "yak");
+    relay.seen();
+    let listed = monitor.relays();
+    let shown: Vec<_> = listed
+        .iter()
+        .map(|relay| (relay.name.as_str(), relay.state))
+        .collect();
+    assert_eq!(shown, [("yak", "Dialling")], "one entry, dialled at once");
+    let [record] = relays(&home).try_into().unwrap();
+    assert!(!record.forgotten_by_relay);
+    common::leave(&mut monitor);
+}

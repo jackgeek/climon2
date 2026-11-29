@@ -392,10 +392,19 @@ impl fmt::Display for Unchanged {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => write!(formatter, "{error}"),
-            Self::Forgotten => formatter.write_str("this relay is no longer remembered"),
             Self::Taken(name) => write!(formatter, "another relay is already named {name}"),
-            Self::Unnamed => formatter.write_str("a relay needs a name"),
-            Self::Unaddressed => formatter.write_str("a relay needs an address"),
+            unchanged => formatter.write_str(unchanged.said()),
+        }
+    }
+}
+
+impl Unchanged {
+    /// Why it was not changed, when that needs nothing filled in.
+    fn said(&self) -> &'static str {
+        match self {
+            Self::Forgotten => "this relay is no longer remembered",
+            Self::Unnamed => "a relay needs a name",
+            _ => "a relay needs an address",
         }
     }
 }
@@ -422,26 +431,47 @@ fn edited(
     name: Option<&str>,
     address: Option<&str>,
 ) -> Result<Relay, Unchanged> {
+    let (name, address) = typed(name, address)?;
+    change(home, relay, |relays, record| {
+        renamed(relays, record, name, address)
+    })
+}
+
+/// `record`, the others in `relays` beside it, takes `name` and `address`
+/// where they are given: a name another relay has is refused.
+fn renamed(
+    relays: &[Relay],
+    record: &mut Relay,
+    name: Option<String>,
+    address: Option<&str>,
+) -> Result<(), Unchanged> {
+    let key = PublicKey::from_bytes(*record.relay_public_key.as_bytes());
+    if let Some(name) = name {
+        if taken(relays, &name, &key) {
+            return Err(Unchanged::Taken(name));
+        }
+        record.name = name;
+    }
+    if let Some(address) = address {
+        address.clone_into(&mut record.address);
+    }
+    Ok(())
+}
+
+/// A name and an address as typed, without surrounding spaces and the name
+/// as a display name; an empty one is refused.
+fn typed<'a>(
+    name: Option<&str>,
+    address: Option<&'a str>,
+) -> Result<(Option<String>, Option<&'a str>), Unchanged> {
     let name = name.map(|name| display_name(name.trim()));
     let address = address.map(str::trim);
-    if name.as_deref() == Some("") {
-        return Err(Unchanged::Unnamed);
-    }
-    if address == Some("") {
-        return Err(Unchanged::Unaddressed);
-    }
-    change(home, relay, |relays, record| {
-        if let Some(name) = name {
-            if taken(relays, &name, relay) {
-                return Err(Unchanged::Taken(name));
-            }
-            record.name = name;
-        }
-        if let Some(address) = address {
-            address.clone_into(&mut record.address);
-        }
-        Ok(())
-    })
+    let refusal = match (name.as_deref(), address) {
+        (Some(""), _) => Some(Unchanged::Unnamed),
+        (_, Some("")) => Some(Unchanged::Unaddressed),
+        _ => None,
+    };
+    refusal.map_or(Ok((name, address)), Err)
 }
 
 /// Disconnects the remembered relay with key `relay`, or reconnects it

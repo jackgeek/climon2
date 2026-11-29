@@ -28,15 +28,21 @@ pub(crate) enum Label {
     Dialling,
 }
 
+/// What each label but Upgrade says.
+const TEXTS: [(Label, &str); 4] = [
+    (Label::LinkLost, "Link lost"),
+    (Label::OnHold, "On hold"),
+    (Label::Disconnected, "Disconnected"),
+    (Label::Dialling, "Dialling"),
+];
+
 impl Label {
     pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::LinkLost => "Link lost",
-            Self::OnHold => "On hold",
-            Self::Upgrade(_) => "Upgrade",
-            Self::Disconnected => "Disconnected",
-            Self::Dialling => "Dialling",
+        if let Self::Upgrade(_) = self {
+            return "Upgrade";
         }
+        let said = TEXTS.iter().find(|(label, _)| *label == self);
+        said.expect("every label but Upgrade has its text").1
     }
 }
 

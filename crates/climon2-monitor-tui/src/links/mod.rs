@@ -70,13 +70,20 @@ const CURSOR_KEYS: [(u8, Press<'static>); 4] = [
 /// What `input` means in the dialog: keys and pasted text, nothing else.
 fn press(input: &Routed) -> Option<Press<'_>> {
     match input {
-        Routed::Key(Key::Escape) => Some(Press::Cancel),
-        Routed::Key(Key::Cursor(last)) => found(&CURSOR_KEYS, last),
-        Routed::Key(Key::Bytes(bytes)) => {
-            Some(found(&KEYS, &bytes.as_slice()).unwrap_or(Press::Text(bytes)))
-        }
+        Routed::Key(key) => pressed(key),
         Routed::Paste(pasted) => Some(Press::Text(&pasted.bytes)),
         _ => None,
+    }
+}
+
+/// What `key` means in the dialog: any key without a meaning of its own
+/// is text, but a keypad key.
+fn pressed(key: &Key) -> Option<Press<'_>> {
+    match key {
+        Key::Escape => Some(Press::Cancel),
+        Key::Cursor(last) => found(&CURSOR_KEYS, last),
+        Key::Bytes(bytes) => found(&KEYS, &bytes.as_slice()).or(Some(Press::Text(bytes))),
+        Key::Keypad(_) => None,
     }
 }
 
@@ -173,14 +180,16 @@ impl LinksDialog {
         let highlighted = self.highlighted(relays);
         match press {
             Press::Cancel => self.open = false,
-            Press::Up | Press::Down => self.step(relays, press == Press::Down),
-            Press::Forget => {
-                self.form = highlighted.map(|relay| Form::Forget(Forgetting::new(relay)))
-            }
             Press::Text(text) => return self.letter(text, highlighted),
-            _ => {}
+            Press::Forget => self.forget(highlighted),
+            press => self.step(relays, press),
         }
         None
+    }
+
+    /// Del: asks to forget the highlighted relay.
+    fn forget(&mut self, highlighted: Option<&RelayView>) {
+        self.form = highlighted.map(|relay| Form::Forget(Forgetting::new(relay)));
     }
 
     /// A letter typed on the table.
@@ -224,8 +233,14 @@ impl LinksDialog {
         kept.or(relays.first())
     }
 
-    /// Moves the highlight one row, `forth` or back, stopping at the ends.
-    fn step(&mut self, relays: &[RelayView], forth: bool) {
+    /// Up and Down move the highlight one row, stopping at the ends; no
+    /// other key does.
+    fn step(&mut self, relays: &[RelayView], press: Press<'_>) {
+        let forth = match press {
+            Press::Up => false,
+            Press::Down => true,
+            _ => return,
+        };
         let at = self.highlighted(relays);
         let index = at.map_or(0, |at| {
             relays

@@ -14,6 +14,11 @@ use crate::{
 use climon2_link::PublicKey;
 use std::time::SystemTime;
 
+/// What a change that was made, or refused for why, tells its consumer.
+fn changed(done: Result<(), String>) -> Option<LinkNews> {
+    Some(done.map_or_else(LinkNews::Refused, |()| LinkNews::Changed))
+}
+
 /// Why a relay that forgot this hub monitor is not reconnected.
 const PAIR_FIRST: &str = "the relay no longer remembers this monitor: pair with it again";
 
@@ -21,23 +26,20 @@ impl Monitor {
     /// Does what `linking` asks, and tells its consumer what that came to,
     /// at once, or for a pairing once it ends.
     pub(super) fn link(&mut self, linking: Linking) {
-        let done = match linking {
+        let news = match linking {
             Linking::Pair { address, pin } => {
-                let started = self.remote.pair(address, pin);
-                return self.tell(started.err().map(LinkNews::Unpaired));
+                self.remote.pair(address, pin).err().map(LinkNews::Unpaired)
             }
             Linking::Edit {
                 relay,
                 name,
                 address,
-            } => self.edit(&relay, name.as_deref(), address.as_deref()),
-            Linking::Disconnect(relay) => self.remote.disconnect(&relay, true),
-            Linking::Reconnect(relay) => self.reconnect(&relay),
-            Linking::Forget(relay) => self.forget(relay),
+            } => changed(self.edit(&relay, name.as_deref(), address.as_deref())),
+            Linking::Disconnect(relay) => changed(self.remote.disconnect(&relay, true)),
+            Linking::Reconnect(relay) => changed(self.reconnect(&relay)),
+            Linking::Forget(relay) => changed(self.forget(relay)),
         };
-        self.tell(Some(
-            done.map_or_else(LinkNews::Refused, |()| LinkNews::Changed),
-        ));
+        self.tell(news);
     }
 
     /// Changes a relay's name and address, and names it so in the machine

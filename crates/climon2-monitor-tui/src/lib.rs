@@ -200,6 +200,41 @@ struct Device {
     host_focused: bool,
 }
 
+/// What a global action does to the interface.
+type Opens = fn(&mut Interface);
+
+/// What each global action but exit opens or does: the key introduction,
+/// the attention jump, the selector and the links dialog.
+const OPENED: [(Action, Opens); 4] = [
+    (Action::KeyIntroduction, |interface| {
+        interface.device.introduction.open();
+    }),
+    (Action::Jump, Interface::jump),
+    (Action::SessionList, Interface::session_list),
+    (Action::Links, Interface::links),
+];
+
+impl Device {
+    /// Delivers the library's events that change what the device shows: a
+    /// selection closes every modal over it, a link action's outcome goes
+    /// to the links dialog, and a removed row moves the selector's
+    /// highlight.
+    fn delivered(&mut self, event: library::Event) {
+        match event {
+            library::Event::Selected => {
+                self.introduction.close();
+                self.links.close();
+                self.selector.close();
+            }
+            library::Event::Link(news) => self.links.heard(&news),
+            library::Event::Removed { id, before, after } => {
+                self.selector.dismissed(&id, &before, &after);
+            }
+            library::Event::Attention(_) | library::Event::Bell => {}
+        }
+    }
+}
+
 impl Consumer for Device {
     /// Whether the selector, the links dialog or the key introduction
     /// covers the canvas.
@@ -448,15 +483,7 @@ impl Interface {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.output.queue(BEL),
-            library::Event::Selected => {
-                self.device.introduction.close();
-                self.device.links.close();
-                self.device.selector.close();
-            }
-            library::Event::Link(news) => self.device.links.heard(&news),
-            library::Event::Removed { id, before, after } => {
-                self.device.selector.dismissed(&id, &before, &after);
-            }
+            event => self.device.delivered(event),
         }
     }
 
@@ -779,12 +806,12 @@ impl Interface {
 
     /// A global action with no Delete confirmation open.
     fn global(&mut self, action: Action) -> Option<Ending> {
-        match action {
-            Action::Exit => return Some(Ending::Exit),
-            Action::KeyIntroduction => self.device.introduction.open(),
-            Action::Jump => self.jump(),
-            Action::SessionList => self.session_list(),
-            Action::Links => self.links(),
+        if action == Action::Exit {
+            return Some(Ending::Exit);
+        }
+        let opened = OPENED.iter().find(|(each, _)| *each == action);
+        if let Some((_, open)) = opened {
+            open(self);
         }
         None
     }
