@@ -8,11 +8,7 @@
 #[allow(dead_code)]
 mod support;
 
-use std::{
-    fs,
-    net::{SocketAddr, TcpStream},
-    path::Path,
-};
+use std::{fs, net::TcpStream, path::Path};
 use support::{Package, TIMEOUT, assert_released, outer, scripted};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -67,7 +63,7 @@ fn installed_relay_and_r_run_the_versions_relay() {
                     && rows.last() == Some(&" p Pair  f Forget  s Stop")
             })
             .unwrap();
-        let address: SocketAddr = terminal.row(1).trim().parse().unwrap();
+        let address = support::pair::listen_address(&terminal.row(1));
         TcpStream::connect_timeout(&address, TIMEOUT).expect("the relay listens");
         assert_eq!(relays(&package), [installed.to_str().unwrap()], "{command}");
         terminal.send("s").unwrap();

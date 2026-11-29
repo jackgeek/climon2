@@ -1,8 +1,8 @@
 //! #506 (spec #488): the Pair layer of AUTH-01 to AUTH-06 and of PAIR-08.
 //! Packaged hub monitors link to a packaged relay over loopback, with real
 //! session daemons behind it. The relay's user cuts the link and accepts
-//! links again with the relay's minimal keys, `c` and `a`, until its
-//! dashboard arrives (#510); a hub monitor's user disconnects and
+//! links again with its dashboard's keys, `c` and `a` (#510); a hub
+//! monitor's user disconnects and
 //! reconnects a relay through the store, as the links dialog and the
 //! link commands will (#512, #513). Expectations come from the authority
 //! resolution (#197), the storage resolution (#407, items 10 and 15), the
@@ -52,10 +52,11 @@ fn take_control(monitor: &mut Terminal) {
 
 /// AUTH-01 and AUTH-06 at the Pair layer (U4, U13-15): with nobody at the
 /// relay's terminal, a remembered hub monitor links. The relay shows its
-/// name, its key fingerprint, its source address marked unauthenticated
-/// and since when it is linked, and the sessions it has open, marking the
-/// one it controls, by session ID and never their content. A timestamped
-/// event line records the link; nothing rings.
+/// name, its key fingerprint, its source address marked unauthenticated,
+/// how long it has been linked and its release (REV-05), and the sessions
+/// it serves, marking those open and the one it controls, by session ID
+/// and program and never their content (RLY-04). A timestamped event line
+/// records the link; nothing rings.
 #[test]
 fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     let hub = Package::new();
@@ -83,9 +84,13 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         detail.starts_with(&format!(" {print} from 127.0.0.1:")),
         "{detail}"
     );
-    assert!(detail.contains(" (unauthenticated), since "), "{detail}");
-    relay.wait_for(" Sessions open: 2");
-    relay.wait_for(&format!(" {secret} open"));
+    assert!(detail.contains(" (unauthenticated) · linked "), "{detail}");
+    assert!(
+        detail.ends_with(&format!(" · climon2 {}", env!("CARGO_PKG_VERSION"))),
+        "the hub monitor's release (REV-05): {detail}"
+    );
+    relay.wait_for("│2 served · ◇ 2 open · ◆ 0 controlled");
+    relay.wait_for(&format!("│◇ {secret} /bin/bash"));
     relay.wait_for(&format!(
         " linked to {} {print} from 127.0.0.1:",
         host_name()
@@ -98,7 +103,8 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     monitor.send("\r").unwrap();
     take_control(&mut monitor);
     monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
-    relay.wait_for(&format!(" {secret} open, controlled"));
+    relay.wait_for(&format!("│◆ {secret} /bin/bash"));
+    relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
     assert!(!relay.screen().contains("SECRET"), "{}", relay.screen());
     assert!(!relay.written(1 << 16).contains(&0x07), "the relay rang");
 
@@ -153,7 +159,7 @@ fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
     relay.press("c");
     relay.wait_for(" On hold");
     relay.wait_for(HELD);
-    relay.wait_for(" Refusing every hub monitor; every pairing is kept");
+    relay.wait_for(" · refusing every hub monitor · every pairing is kept");
     says(&first, "monitor", &why("cut"), 1);
     let (one, two) = (again(&first, one), again(&second, two));
     says(&first, "monitor", &why("on hold"), 1);

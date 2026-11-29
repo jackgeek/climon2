@@ -82,12 +82,8 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
     relay.forget(&hub_fingerprint(&hub)[..9]);
     says(&hub, "monitor", NOT_PAIRED, 1);
     relay.wait_for(" Listening");
-    says(
-        &relay.package,
-        "relay",
-        "it needs a new PIN to pair again",
-        1,
-    );
+    let forgot = format!("forgot {} {}", host_name(), hub_fingerprint(&hub));
+    says(&relay.package, "relay", &forgot, 1);
     assert!(hub_monitors(&relay).is_empty());
     let kept = record(&hub);
     assert_eq!(kept["forgotten_by_relay"], true);
@@ -243,8 +239,8 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
     let stolen = pair_piped(&thief, &address, &format!("{pin}\n"), &[]);
     assert_eq!(stolen.status.code(), Some(0), "{stolen:?}");
     let print = hub_fingerprint(&thief);
-    relay.wait_for(&format!(" Paired with {}", host_name()));
-    relay.wait_for(&format!(" Key fingerprint {print}"));
+    let shown = format!("paired with {} {print}", host_name());
+    says(&relay.package, "relay", &shown, 1);
     let refused = pair_piped(&owner, &address, &format!("{pin}\n"), &[]);
     assert_eq!(refused.status.code(), Some(125), "{refused:?}");
     let reason = String::from_utf8(refused.stderr).unwrap();
