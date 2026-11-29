@@ -95,6 +95,9 @@ fn overlay(recovery: &Recovery) -> String {
 /// Everything one frame shows.
 pub(crate) struct Scene<'a> {
     pub(crate) introduction: &'a KeyIntroduction,
+    /// The links dialog, and the relays it lists (#512).
+    pub(crate) links: &'a crate::links::LinksDialog,
+    pub(crate) relays: &'a [climon2_monitor::RelayView],
     pub(crate) rows: &'a [View],
     pub(crate) selector: &'a Selector,
     /// A hub monitor's status strip for the selector's highlight (#511).
@@ -115,15 +118,19 @@ pub(crate) struct Scene<'a> {
     pub(crate) session: Option<Session<'a>>,
 }
 
-/// Whether modal or overlaid UI covers the canvas: the selector or the key
-/// introduction.
-pub(crate) fn covered(selector: &Selector, introduction: &KeyIntroduction) -> bool {
-    selector.is_open() || introduction.is_open()
+/// Whether modal or overlaid UI covers the canvas: the selector, the
+/// links dialog or the key introduction.
+pub(crate) fn covered(
+    selector: &Selector,
+    links: &crate::links::LinksDialog,
+    introduction: &KeyIntroduction,
+) -> bool {
+    selector.is_open() || links.is_open() || introduction.is_open()
 }
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
-        covered(self.selector, self.introduction)
+        covered(self.selector, self.links, self.introduction)
     }
 }
 
@@ -346,6 +353,7 @@ impl Screen {
         if let Some(asking) = &scene.asking {
             asking.render(below, &mut buffer);
         }
+        scene.links.render(scene.relays, below, &mut buffer);
         scene.introduction.render(below, &mut buffer);
         toast::render(scene.toasts, scene.now, below, &mut buffer);
         let modes = self.followed(scene);
@@ -1275,8 +1283,11 @@ mod tests {
         }
         let id = id();
         let toasts = Toasts::new(None);
+        let links = crate::links::LinksDialog::new(prefix);
         let scene = Scene {
             introduction: &key_introduction,
+            links: &links,
+            relays: &[],
             rows: &[],
             selector: &list,
             strip: None,

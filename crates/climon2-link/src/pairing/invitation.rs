@@ -3,7 +3,7 @@
 //! every connection it accepts holds a copy, so that all of them see the
 //! same invitation.
 
-use super::{Introduction, Pin};
+use super::{Answer, Introduction, Pin};
 use crate::{Randomness, Time};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -54,6 +54,9 @@ struct Desk {
     invitation: Invitation,
     /// What only a live invitation has.
     live: Option<Live>,
+    /// Whether the relay remembers as many hub monitors as it can, so that
+    /// it refuses every new pairing (PAIR-09).
+    full: bool,
 }
 
 /// What a relay holds of its invitation while it is live.
@@ -112,7 +115,16 @@ impl Invitations {
             minted: u64::MIN,
             invitation: Invitation::None,
             live: None,
+            full: false,
         })))
+    }
+
+    /// Says whether the relay remembers as many hub monitors as it can. A
+    /// full relay answers a hub monitor that proves the PIN that it is
+    /// full, pins nothing, and keeps its invitation live with every attempt
+    /// it had (owner decision on PAIR-09, 2026-11-29).
+    pub fn set_full(&self, full: bool) {
+        self.desk().full = full;
     }
 
     fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -223,13 +235,21 @@ impl Seat {
         self.live_desk(now).is_some()
     }
 
-    /// Ends the run as a success at `now`: `hub` paired, which consumes the
-    /// invitation. False when the invitation is no longer live, and then
-    /// nothing is paired.
-    pub(crate) fn pair(&self, now: Time, hub: &Introduction) -> bool {
-        let desk = self.live_desk(now);
-        desk.map(|mut desk| desk.end(Invitation::Paired(hub.clone())))
-            .is_some()
+    /// Ends the run at `now`, its hub monitor having proved the PIN: `hub`
+    /// paired, which consumes the invitation, unless the relay is full,
+    /// which ends the run uncounted and leaves the invitation live. What the
+    /// relay answers; nothing when the invitation is no longer live, and
+    /// then nothing is paired.
+    pub(crate) fn pair(&mut self, now: Time, hub: &Introduction) -> Option<Answer> {
+        let mut desk = self.live_desk(now)?;
+        if desk.full {
+            desk.fail(None, false);
+            drop(desk);
+            self.over = true;
+            return Some(Answer::Full);
+        }
+        desk.end(Invitation::Paired(hub.clone()));
+        Some(Answer::Paired)
     }
 
     /// Ends the run as a failure. `now`, when known, first expires an

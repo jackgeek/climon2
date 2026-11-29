@@ -52,6 +52,13 @@ pub fn take(path: &Path) -> io::Result<Taken> {
     }
 }
 
+/// Waits until this process holds the lock on the file at `path`, opened
+/// as [`take`] opens it, and leaves its note as it is (#513: one writer of
+/// a store at a time, across processes).
+pub fn wait(path: &Path) -> io::Result<Held> {
+    native::wait(path).map(Held)
+}
+
 /// The note in `file`. A note that cannot be read as text is no note: a
 /// failed read leaves it empty.
 fn note(file: &mut File) -> String {

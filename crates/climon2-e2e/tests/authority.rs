@@ -101,6 +101,13 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     monitor.send("printf").unwrap();
     lists(&mut monitor, &[&["printf"]]);
     monitor.send("\r").unwrap();
+    // Only once the top row names the chosen session does Ctrl+T take
+    // control of it, not of the one selected before.
+    let chosen = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        top.contains("printf 'SECRET") && top.contains("ontrolling")
+    };
+    monitor.wait_for_screen(TIMEOUT, chosen).unwrap();
     take_control(&mut monitor);
     monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
     relay.wait_for(&format!("│◆ {secret} /bin/bash"));

@@ -15,18 +15,35 @@ use std::{
 /// Opens the lock file at `path`, creating it owner-only when missing, and
 /// tries the lock on it.
 pub(super) fn lock(path: &Path) -> io::Result<Lock> {
-    let file = OpenOptions::new()
+    let file = open(path)?;
+    match locked(&file)? {
+        true => Ok(Lock::Held(file)),
+        false => Ok(Lock::Busy(file)),
+    }
+}
+
+/// The lock file at `path`, opened as [`lock`] opens it, once this process
+/// holds its lock.
+pub(super) fn wait(path: &Path) -> io::Result<File> {
+    let file = open(path)?;
+    // flock only reads the descriptor `file` owns.
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        crate::syscall::retry_if_interrupted(io::Error::last_os_error())?;
+    }
+    Ok(file)
+}
+
+/// The lock file at `path`, created owner-only when it is missing and
+/// never opened through a link.
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    match locked(&file)? {
-        true => Ok(Lock::Held(file)),
-        false => Ok(Lock::Busy(file)),
-    }
+        .open(path)
 }
 
 /// A held lock can be handed to the program this process becomes by exec

@@ -1,5 +1,5 @@
 #![cfg(any(
-    all(target_os = "macos", target_arch = "aarch64"),
+    target_os = "macos",
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
     all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
 ))]

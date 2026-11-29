@@ -235,7 +235,14 @@ impl Isolation {
 }
 
 impl Drop for Isolation {
+    /// Forgets the test's processes, and makes the blanket checks of a
+    /// monitor-link scenario (SEC-07, SEC-10) on a home with `links/`,
+    /// unless the test has already failed.
     fn drop(&mut self) {
         ownership::forget(&self.id);
+        let home = self.climon2_home();
+        if !thread::panicking() && home.join("links").exists() {
+            crate::blanket::check(&home);
+        }
     }
 }
