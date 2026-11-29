@@ -359,6 +359,12 @@ impl Remote {
         self.relays.iter().filter_map(status).collect()
     }
 
+    /// Whether another monitor of this home holds its links, so that this
+    /// one holds none (ST13, D14).
+    pub(crate) fn held_elsewhere(&self) -> bool {
+        self.holder == Holder::Another
+    }
+
     /// Where the link to `relay` stands, while the monitor dials it.
     pub(crate) fn state(&self, relay: &PublicKey) -> Option<LinkState> {
         self.states.get(relay).copied().map(Standing::state)
@@ -370,7 +376,7 @@ impl Remote {
     /// monitor holds the links, that it does (ST13). None while the
     /// monitor holds no relay's link.
     pub(crate) fn strip(&self, highlighted: Option<&PublicKey>) -> Option<String> {
-        if self.holder == Holder::Another {
+        if self.held_elsewhere() {
             return Some(HELD_ELSEWHERE.to_owned());
         }
         if self.relays.is_empty() {

@@ -105,10 +105,12 @@ fn sto_05_a_second_monitor_takes_the_links_over_once_the_first_exits() {
     served.say(session(1, "vim"));
     until_rows(&mut first, &[ROW]);
 
+    assert!(!first.links_held_elsewhere());
     let mut second = started(&root);
     until(&mut second, |monitor| {
         monitor.strip(None).as_deref() == Some(ELSEWHERE)
     });
+    assert!(second.links_held_elsewhere());
     for _ in 0..40 {
         second.step(&Clock, &Fake);
         thread::sleep(Duration::from_millis(10));
@@ -122,6 +124,7 @@ fn sto_05_a_second_monitor_takes_the_links_over_once_the_first_exits() {
     served.say(session(1, "vim"));
     until_rows(&mut second, &[ROW]);
     assert_eq!(second.strip(None).as_deref(), Some("● buildbox"));
+    assert!(!second.links_held_elsewhere());
     leave(&mut second);
 }
 

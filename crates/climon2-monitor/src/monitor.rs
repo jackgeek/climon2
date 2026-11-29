@@ -317,6 +317,13 @@ impl Monitor {
         self.remote.state(relay)
     }
 
+    /// Whether another monitor of this home holds its links (#513, ST13):
+    /// this one then shows local sessions only, and the links dialog lists
+    /// the relays read-only with every action disabled (D14).
+    pub fn links_held_elsewhere(&self) -> bool {
+        self.remote.held_elsewhere()
+    }
+
     /// The selector's status strip while its consumer highlights
     /// `highlighted` (#511): none while the monitor remembers no relay.
     pub fn strip(&self, highlighted: Option<&SessionAt>) -> Option<String> {
