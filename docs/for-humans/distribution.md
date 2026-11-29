@@ -4,7 +4,7 @@
 
 | Platform | Release archive | Build host |
 |---|---|---|
-| macOS 15+, Apple Silicon and Intel | `climon2-<version>-macos-universal.tar.gz` | arm64 macOS, with both Darwin Rust targets |
+| macOS 15+, Apple Silicon and Intel | `climon2-<version>-macos-universal.tar.gz` | macOS, Apple Silicon or Intel, with both Darwin Rust targets; published from Apple Silicon |
 | GNU/Linux x86_64, qualified on Ubuntu 24.04 | `climon2-<version>-linux-x86_64-gnu.tar.gz` | x86_64 GNU/Linux |
 
 Published Linux releases are dynamically linked GNU libc executables, built on

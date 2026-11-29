@@ -42,18 +42,36 @@ pub enum Taken {
 /// it is missing and never opening it through a link. The folder must
 /// exist. A new holder starts with no note, whatever the last one left.
 pub fn take(path: &Path) -> io::Result<Taken> {
-    let mut file = OpenOptions::new()
+    let mut file = open(path)?;
+    if !lock(&file)? {
+        return Ok(Taken::Busy(note(&mut file)));
+    }
+    Held::emptied(file).map(Taken::Held)
+}
+
+/// Waits until this process holds the lock on the file at `path`, opened
+/// as [`take`] opens it, and leaves its note as it is (#513: one writer of
+/// a store at a time, across processes).
+pub fn wait(path: &Path) -> io::Result<Held> {
+    let file = open(path)?;
+    // flock only reads the descriptor `file` owns.
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        crate::syscall::retry_if_interrupted(io::Error::last_os_error())?;
+    }
+    Ok(Held(file))
+}
+
+/// The lock file at `path`, created owner-only when it is missing and
+/// never opened through a link.
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    if !lock(&file)? {
-        return Ok(Taken::Busy(note(&mut file)));
-    }
-    Held::emptied(file).map(Taken::Held)
+        .open(path)
 }
 
 /// The note in `file`. A note that cannot be read as text is no note: a

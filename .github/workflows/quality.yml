@@ -126,6 +126,12 @@ jobs:
         with:
           fetch-depth: 0
           clean: false
+      # clean: false keeps the last branch's untracked and ignored files too. A
+      # crates/<name>/ folder another branch left with no Cargo.toml breaks the
+      # workspace's members = ["crates/*"] before any Cargo command can run.
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: ./.github/actions/controlled-bash
@@ -181,6 +187,12 @@ jobs:
         with:
           fetch-depth: 0
           clean: false
+      # clean: false keeps the last branch's untracked and ignored files too. A
+      # crates/<name>/ folder another branch left with no Cargo.toml breaks the
+      # workspace's members = ["crates/*"] before any Cargo command can run.
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       # A cancelled or failed gate leaves its mutation workers' copies behind,
@@ -244,6 +256,12 @@ jobs:
         with:
           fetch-depth: 0
           clean: false
+      # clean: false keeps the last branch's untracked and ignored files too. A
+      # crates/<name>/ folder another branch left with no Cargo.toml breaks the
+      # workspace's members = ["crates/*"] before any Cargo command can run.
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       # The installer's tests build both slices of the universal payload.

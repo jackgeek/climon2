@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 /// The most connections that have not authenticated, at once.
-const UNAUTHENTICATED_MOST: usize = 8;
+pub(crate) const UNAUTHENTICATED_MOST: usize = 8;
 
 /// The places for connections that have not authenticated yet.
 #[derive(Clone, Default)]
