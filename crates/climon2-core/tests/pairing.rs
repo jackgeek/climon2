@@ -119,6 +119,7 @@ fn relay(number: usize) -> Relay {
         paired_at: 1_795_000_000,
         last_linked_at: Some(1_795_000_600),
         disconnected: false,
+        forgotten_by_relay: false,
     }
 }
 
@@ -144,7 +145,7 @@ fn relay_record(relay_key: &str) -> String {
     format!(
         "{{\"name\":\"build box\",\"address\":\"10.0.0.7:7222\",\"relay_public_key\":\"{relay_key}\",\
          \"public_key\":\"{KEY_B}\",\"private_key\":\"{KEY_C}\",\"paired_at\":1795000000,\
-         \"last_linked_at\":1795000600,\"disconnected\":true}}"
+         \"last_linked_at\":1795000600,\"disconnected\":true,\"forgotten_by_relay\":true}}"
     )
 }
 
@@ -183,6 +184,7 @@ fn sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json() {
             paired_at: 1_795_000_000,
             last_linked_at: Some(1_795_000_600),
             disconnected: true,
+            forgotten_by_relay: true,
         })
         .unwrap();
     pairing::save_relays(&files, &relays).unwrap();
