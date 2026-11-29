@@ -354,6 +354,26 @@ before it.
 | STA-06 Library: exact native mapping, notification text exactly at `notification_title_bytes` and `notification_body_bytes` with multi-byte characters, a body alone, no episode; progress states and percentages, an unknown percentage absent; a queued notification charged its record and text, progress its record alone | `installed_library_maps_notifications_and_progress_exactly_at_their_bounds` |
 | STA-06 Fault and LIM-01 Library: notification title or body one byte past its bound `resource_limit`, never truncated; a notification with neither title nor body, a notification or progress before the Initial metadata, progress without `progress-v1`, Initial metadata progress against the selection `invalid_record` | `installed_library_fails_the_connection_on_notification_and_progress_faults` |
 
+### Library layer: clipboard copies (`tests/clipboard_library.rs`, #476)
+
+| Scenario | Named test |
+|---|---|
+| CLP-02 Library: exact native mapping of wire Clipboard to `CM1_CLIPBOARD`, text, bytes that are not UTF-8, too large and the 65,536-byte copy, each charged its record and bytes | `installed_library_maps_clipboard_copies_exactly` |
+| CLP-02 Fault: unselected, early, empty, unknown-kind and trailing records `invalid_record`; a copy past 65,536 bytes `resource_limit` | `installed_library_fails_the_connection_on_clipboard_faults` |
+| CLP-02 Library: `clipboard-v1` requested with the default `drain_payload_bytes`, withheld with one byte less | `installed_library_offers_copies_only_when_a_delivery_holds_one` |
+
+### Clipboard copies (`tests/clipboard.rs`, #476)
+
+Packaged, against real daemons, with no test hook, so each runs in a test
+build and against a release archive. The host is the test terminal, which
+records every clipboard store it is asked for.
+
+| Scenario | Named packaged test |
+|---|---|
+| CLP-01 Monitor: toasts name the session and size, never the text; nothing stored before prefix+c, nothing with no copy held; prefix+c over the session list stores the highlighted session's copy and says so; newer copies replace older ones per session; too large keeps the copy; two presses store twice | `the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c` |
+| CLP-02 Monitor, item 10: `c2 exec` and `c2 attach` strip every write, a long one included | `direct_attach_strips_every_clipboard_write` |
+| CLP-03 Monitor: passthrough stores a write from `c2 exec` and strips a read; the monitor writes only the session on screen's copy, with no toast, and prefix+c writes nothing | `passthrough_lets_direct_attach_write_the_host_clipboard`, `passthrough_monitor_writes_only_the_session_on_screen` |
+
 ### Library layer: limits and accounting (`tests/limits.rs`, #99)
 
 | Scenario | Named test |
