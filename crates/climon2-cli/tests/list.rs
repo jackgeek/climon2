@@ -346,6 +346,8 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
                 "65536",
                 "--assembly-ms",
                 "5000",
+                "--clipboard",
+                "offer",
             ])
             .arg("--readiness-fd")
             .arg(fd.to_string())

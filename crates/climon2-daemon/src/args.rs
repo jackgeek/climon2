@@ -1,5 +1,8 @@
 use climon2_core::{
-    SessionId, VersionName, config::Assembly, lifetime::Lifetime, protocol::TerminalSize,
+    SessionId, VersionName,
+    config::{Assembly, ClipboardMode},
+    lifetime::Lifetime,
+    protocol::TerminalSize,
 };
 use std::{collections::BTreeMap, ffi::OsString, io, path::PathBuf};
 
@@ -16,6 +19,9 @@ pub(crate) struct Options {
     /// The notification assembly limits `exec` validated, fixed for the
     /// session's lifetime.
     pub assembly: Assembly,
+    /// `client.clipboard` as `exec` validated it, fixed for the session's
+    /// lifetime (#476).
+    pub clipboard: ClipboardMode,
     pub lifetime: Lifetime,
     pub command: OsString,
     pub arguments: Vec<OsString>,
@@ -36,7 +42,7 @@ impl Options {
         let (id, version, cli_pid) = identity(&mut fields)?;
         let (home, socket, cwd) = locations(&mut fields)?;
         let (readiness_fd, size, (max_history_rows, assembly)) = transport(&mut fields)?;
-        let (lifetime, log) = policy(fields)?;
+        let (lifetime, clipboard, log) = policy(fields)?;
         Ok(Self {
             id,
             version,
@@ -48,6 +54,7 @@ impl Options {
             size,
             max_history_rows,
             assembly,
+            clipboard,
             lifetime,
             command,
             arguments,
@@ -100,10 +107,15 @@ fn insert_unique(
     Ok(())
 }
 
-/// The session's lifetime policy, then the optional log filter.
-fn policy(mut fields: BTreeMap<OsString, OsString>) -> io::Result<(Lifetime, Option<String>)> {
+/// The session's lifetime and clipboard policies, then the optional log
+/// filter.
+fn policy(
+    mut fields: BTreeMap<OsString, OsString>,
+) -> io::Result<(Lifetime, ClipboardMode, Option<String>)> {
     let lifetime = number(&mut fields, "--lifetime")?;
-    Ok((lifetime, only_log(fields)?))
+    let clipboard = text(&mut fields, "--clipboard")?;
+    let clipboard = ClipboardMode::from_name(&clipboard).ok_or_else(invalid)?;
+    Ok((lifetime, clipboard, only_log(fields)?))
 }
 
 /// `--log` is the only optional field; anything else left over is invalid.
@@ -234,6 +246,8 @@ mod tests {
             "/home/test",
             "--lifetime",
             "ordinary",
+            "--clipboard",
+            "offer",
         ];
         let mut values: Vec<_> = args.drain(..).map(OsString::from).collect();
         values.extend(ASSEMBLY.map(OsString::from));
@@ -333,5 +347,24 @@ mod tests {
             }
         }
         assert!(Options::parse(replaced("--assembly-ms", Some("3600001"))).is_err());
+    }
+
+    /// #476: the daemon requires the clipboard mode `exec` validated,
+    /// spelled as `client.clipboard` spells it, and keeps it.
+    #[test]
+    fn daemon_requires_a_known_clipboard_mode() {
+        for (value, mode) in [
+            ("offer", ClipboardMode::Offer),
+            ("passthrough", ClipboardMode::Passthrough),
+        ] {
+            let parsed = Options::parse(replaced("--clipboard", Some(value))).unwrap();
+            assert_eq!(parsed.clipboard, mode);
+        }
+        for value in [None, Some(""), Some("Offer"), Some("off")] {
+            assert!(
+                Options::parse(replaced("--clipboard", value)).is_err(),
+                "{value:?}"
+            );
+        }
     }
 }

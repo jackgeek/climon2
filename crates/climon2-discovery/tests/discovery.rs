@@ -246,6 +246,8 @@ impl Daemon {
                     "65536",
                     "--assembly-ms",
                     "5000",
+                    "--clipboard",
+                    "offer",
                     "--readiness-fd",
                 ])
                 .arg(fd.to_string())

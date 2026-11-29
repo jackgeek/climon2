@@ -35,6 +35,7 @@ use climon2_core::wire::{CommandResult, Counter, Status, StatusState, Utc};
 pub use clock::{Clock, SystemRandom, daemon_clock, first_episode};
 pub use notifications::Parsed;
 pub use progress::Tracker;
+pub(crate) use signals::BASE64;
 pub use signals::{Interpreted, Marker, QUERY_REPLY, Report, Signal, interpret};
 use std::time::Duration;
 
