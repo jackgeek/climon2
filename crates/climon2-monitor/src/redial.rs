@@ -59,6 +59,8 @@ pub(crate) const NOT_PAIRED: Ending = ending(
     "the relay no longer remembers this monitor",
     Label::Disconnected,
 );
+/// The hub monitor's user forgot the relay (#507).
+pub(crate) const FORGOTTEN: Ending = ending(Pace::Never, "forgotten", Label::Disconnected);
 
 /// The relay shares no link revision with this monitor, and `behind` is
 /// the machine to upgrade (#508).
@@ -102,10 +104,7 @@ const VIOLATION: Ending = ending(Pace::Slow, "protocol violation", Label::LinkLo
 const HUB_CLOSES: [(HubClose, Ending); 4] = [
     (HubClose::ProtocolViolation, VIOLATION),
     (HubClose::Disconnected, DISCONNECTED),
-    (
-        HubClose::Forgotten,
-        ending(Pace::Never, "forgotten", Label::Disconnected),
-    ),
+    (HubClose::Forgotten, FORGOTTEN),
     (
         HubClose::Stopped,
         ending(Pace::Never, "the monitor stopped", Label::Disconnected),

@@ -1,5 +1,6 @@
 //! The on-path proxy and the link peer stand-in against a link connection
-//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04.
+//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04,
+//! and a forgotten key's half of SEC-09 (#507).
 
 mod samples;
 mod support;
@@ -287,6 +288,30 @@ fn sec_04_an_unknown_key_gets_only_close_not_paired() {
     assert_eq!(stand_in.open(&output.bytes), [close_unit(4)]);
     assert_eq!(
         relay.link(),
+        &Link::Ended(Ended::Left(RelayClose::NotPaired))
+    );
+}
+
+/// SEC-09 (T10-11): a hub monitor the relay has forgotten still holds its
+/// keypair and completes the handshake, but gets only "not paired": the
+/// relay remembers its key no longer. The same key links while it is
+/// remembered.
+#[test]
+fn sec_09_a_forgotten_key_gets_only_not_paired() {
+    let thief = key(0x66);
+    let hub = || hub_end(thief.clone(), relay_key().public());
+    let mut remembered = Harness::new(hub(), relay_end(relay_key(), &[thief.public()]));
+    remembered.run();
+    assert!(matches!(remembered.hub.link(), Link::Established(_)));
+
+    let mut forgotten = Harness::new(hub(), relay_end(relay_key(), &[hub_key().public()]));
+    forgotten.run();
+    assert_eq!(
+        forgotten.hub.link(),
+        &Link::Ended(Ended::Closed(RelayClose::NotPaired))
+    );
+    assert_eq!(
+        forgotten.relay.link(),
         &Link::Ended(Ended::Left(RelayClose::NotPaired))
     );
 }

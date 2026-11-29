@@ -218,7 +218,7 @@ fn issue501_monitor_pair_takes_one_address_and_no_pin() {
         assert_eq!(
             parsed.unwrap(),
             CliArgs::Monitor(MonitorArgs::Pair {
-                address: "buildbox:7222".to_owned()
+                relay: "buildbox:7222".to_owned()
             })
         );
     }
@@ -242,15 +242,67 @@ fn issue501_monitor_pair_takes_one_address_and_no_pin() {
     }
 }
 
+/// #507 (CM6, CM8, CM17): `c2 monitor forget <relay>`, or `c2 m f`, takes
+/// one relay, by name or fingerprint prefix, and nothing else; `pair`
+/// takes a remembered relay the same way, to pair again (CM13).
+#[test]
+fn issue507_monitor_forget_takes_one_relay() {
+    for (monitor, forget) in [
+        ("monitor", "forget"),
+        ("m", "f"),
+        ("monitor", "f"),
+        ("m", "forget"),
+    ] {
+        let parsed = CliArgs::parse([monitor, forget, "buildbox"].map(OsString::from));
+        assert_eq!(
+            parsed.unwrap(),
+            CliArgs::Monitor(MonitorArgs::Forget {
+                relay: "buildbox".to_owned()
+            })
+        );
+    }
+    let again = CliArgs::parse(["m", "p", "buildbox"].map(OsString::from));
+    assert_eq!(
+        again.unwrap(),
+        CliArgs::Monitor(MonitorArgs::Pair {
+            relay: "buildbox".to_owned()
+        })
+    );
+    for bad in [
+        &["monitor", "forget"][..],
+        &["m", "f", "a", "b"],
+        &["m", "f", ""],
+        &["m", "f", "--yes"],
+        &["m", "F", "a"],
+        &["m", "forgetful", "a"],
+    ] {
+        assert_eq!(
+            CliArgs::parse(bad.iter().map(OsString::from))
+                .unwrap_err()
+                .exit_code(),
+            2,
+            "{bad:?}"
+        );
+    }
+}
+
 /// #501: the CLI hands the monitor exactly the arguments the monitor's own
 /// parser reads back.
 #[test]
 fn issue501_monitor_arguments_read_back_as_they_were_given() {
     let pair = MonitorArgs::Pair {
-        address: "[::1]:7222".to_owned(),
+        relay: "[::1]:7222".to_owned(),
     };
     assert_eq!(pair.arguments(), ["pair", "[::1]:7222"].map(OsString::from));
     assert_eq!(MonitorArgs::parse(pair.arguments()).unwrap(), pair);
+    let forget = MonitorArgs::Forget {
+        relay: "buildbox".to_owned(),
+    };
+    assert_eq!(
+        forget.arguments(),
+        ["forget", "buildbox"].map(OsString::from)
+    );
+    assert_eq!(MonitorArgs::parse(forget.arguments()).unwrap(), forget);
     assert!(MonitorArgs::Start.arguments().is_empty());
     assert_eq!(MonitorArgs::parse(Vec::new()).unwrap(), MonitorArgs::Start);
 }
