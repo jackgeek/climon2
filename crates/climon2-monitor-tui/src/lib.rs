@@ -32,7 +32,11 @@ mod screen;
 mod selector;
 mod toast;
 
-use climon2_core::{exit::CLIMON2_ERROR, monitor::MonitorArgs, protocol::TerminalSize};
+use climon2_core::{
+    exit::CLIMON2_ERROR,
+    monitor::{Link, MonitorArgs, Verb},
+    protocol::TerminalSize,
+};
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Startup, System, TICK, Target,
     Verdict, View,
@@ -71,12 +75,26 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
         MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
     match arguments {
         MonitorArgs::Start => start(),
-        MonitorArgs::Pair { relay, name } => pair::run(&relay, name.as_deref()),
-        MonitorArgs::List { json } => commands::list(json),
-        MonitorArgs::Edit { relay, edit } => commands::edit(&relay, &edit),
-        MonitorArgs::Disconnect { relay } => commands::disconnect(&relay),
-        MonitorArgs::Reconnect { relay } => commands::reconnect(&relay),
-        MonitorArgs::Forget { relay } => pair::forget(&relay),
+        MonitorArgs::Link(link) => linked(link),
+    }
+}
+
+/// Runs the link command `link`.
+fn linked(link: Link) -> Result<u32, Error> {
+    match link {
+        Link::Pair { relay, name } => pair::run(&relay, name.as_deref()),
+        Link::List { json } => commands::list(json),
+        Link::Edit { relay, edit } => commands::edit(&relay, &edit),
+        Link::Named { relay, verb } => named(&relay, verb),
+    }
+}
+
+/// Runs `verb` on the remembered relay `relay` names.
+fn named(relay: &str, verb: Verb) -> Result<u32, Error> {
+    match verb {
+        Verb::Disconnect => commands::disconnect(relay),
+        Verb::Reconnect => commands::reconnect(relay),
+        Verb::Forget => pair::forget(relay),
     }
 }
 

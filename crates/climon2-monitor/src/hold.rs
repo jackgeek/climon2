@@ -159,7 +159,7 @@ impl Linking {
             return true;
         }
         if self.asked.take() {
-            let _ = self.report.send(Report::Heard(Heard::Dialling(self.relay)));
+            let _ = self.report.send(Report::Dialling(self.relay));
         }
         let (ending, up) = self.dial(relay);
         if ending == redial::NOT_PAIRED {

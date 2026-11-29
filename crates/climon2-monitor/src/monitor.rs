@@ -734,8 +734,6 @@ impl Monitor {
     fn heard(&mut self, heard: Heard, now: SystemTime) {
         match heard {
             Heard::Remembered { relay, name, .. } => self.registry.relay(relay, name),
-            // Only the links' own state follows a dial asked for (#513).
-            Heard::Dialling(_) => {}
             Heard::Linked(relay) => self.relinked(relay),
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
