@@ -7,7 +7,7 @@
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
     Error, Startup,
-    links::{self, Paired, Pin},
+    links::{self, Pin},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -27,7 +27,7 @@ pub(crate) fn run(address: &str) -> Result<u32, Error> {
         links::pair(&startup.home, address, pin, largest_record)
     })?
     .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
-    println!("{}", reported(&paired));
+    println!("{paired}");
     Ok(0)
 }
 
@@ -75,14 +75,6 @@ fn read_pin(
     Ok(typed.strip_suffix('\r').unwrap_or(typed).to_owned())
 }
 
-/// The line that reports a pairing.
-fn reported(paired: &Paired) -> String {
-    format!(
-        "paired with {} (key fingerprint {})",
-        paired.name, paired.fingerprint
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,18 +104,5 @@ mod tests {
         assert_eq!(read(false, "12345678").0, "12345678");
         assert_eq!(read(false, "").0, "");
         assert_eq!(read(false, "1234\r5678\n").0, "1234\r5678");
-    }
-
-    /// CM15: the success line names the relay and its fingerprint.
-    #[test]
-    fn a_pairing_is_reported_with_the_relays_name_and_fingerprint() {
-        let paired = Paired {
-            name: "buildbox".into(),
-            fingerprint: "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f".into(),
-        };
-        assert_eq!(
-            reported(&paired),
-            "paired with buildbox (key fingerprint 630d:cd29:66c4:3366:9112:5448:bbb2:5b4f)"
-        );
     }
 }

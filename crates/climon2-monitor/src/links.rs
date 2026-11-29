@@ -36,13 +36,7 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 /// A relay this hub monitor has just paired with, as its user sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Paired {
-    /// The name it is remembered by: the one the relay suggested.
-    pub name: String,
-    /// The relay's key fingerprint, to compare with the relay's screen.
-    pub fingerprint: String,
-}
+pub use crate::relays::Paired;
 
 /// Why a pairing did not happen. Nothing is remembered of a relay that was
 /// not paired with.
@@ -186,8 +180,28 @@ fn paired(
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let relays = pairing::load_relays(&store).map_err(Unpaired::Store)?;
     let address = address(relays.records(), relay).map_err(Unpaired::Named)?;
-    let met = meet(&address, pin, largest_record)?;
-    remember(&store, &address, met).map_err(Unpaired::Store)
+    pair_at(home, &address, pin, largest_record)
+}
+
+/// Pairs with the relay at `address`, as the user typed it or a remembered
+/// relay's, by the `pin` of its link invitation, as [`pair`] does.
+pub fn pair_at(
+    home: &HomeLayout,
+    address: &str,
+    pin: Pin,
+    largest_record: u32,
+) -> Result<Paired, Unpaired> {
+    let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
+    let met = meet(address, pin, largest_record)?;
+    remember(&store, address, met).map_err(Unpaired::Store)
+}
+
+/// The record of the remembered relay with key `relay` in `home`, if it is
+/// remembered.
+pub fn remembered(home: &HomeLayout, relay: &PublicKey) -> io::Result<Option<Relay>> {
+    let store = KeyStore::open(&home.links())?;
+    let relays = pairing::load_relays(&store)?;
+    Ok(find(relays.records(), relay).cloned())
 }
 
 /// The address `relay` names among `relays`: a remembered relay's, to pair
@@ -316,11 +330,13 @@ fn remember(store: &KeyStore, address: &str, met: Met) -> io::Result<Paired> {
 fn record(relays: &mut Pairings<Relay>, address: &str, met: Met) -> io::Result<Paired> {
     let now = clock::wall().as_secs();
     let relay_key = PublicKey::from_bytes(*met.relay.key());
-    let known = |record: &&Relay| record.relay_public_key.as_bytes() == relay_key.as_bytes();
-    let name = relays.records().iter().find(known).map_or_else(
-        || display_name(met.relay.name()),
+    let suggested = display_name(met.relay.name());
+    let known = find(relays.records(), &relay_key);
+    let name = known.map_or_else(
+        || free(relays.records(), &suggested),
         |known| known.name.clone(),
     );
+    let known = known.is_some();
     let record = Relay {
         name,
         address: address.to_owned(),
@@ -335,9 +351,237 @@ fn record(relays: &mut Pairings<Relay>, address: &str, met: Met) -> io::Result<P
     let paired = Paired {
         name: record.name.clone(),
         fingerprint: relay_key.fingerprint(),
+        relay: relay_key,
+        suggested,
+        known,
     };
     relays.insert(record).map_err(|_| full())?;
     Ok(paired)
+}
+
+/// The remembered relay of `relays` with key `relay`, if there is one.
+fn find<'a>(relays: &'a [Relay], relay: &PublicKey) -> Option<&'a Relay> {
+    relays
+        .iter()
+        .find(|record| record.relay_public_key.as_bytes() == relay.as_bytes())
+}
+
+/// Whether a remembered relay of `relays` other than `relay` is named
+/// `name`.
+fn taken(relays: &[Relay], name: &str, relay: &PublicKey) -> bool {
+    let other = |record: &&Relay| record.relay_public_key.as_bytes() != relay.as_bytes();
+    relays
+        .iter()
+        .filter(other)
+        .any(|record| record.name == name)
+}
+
+/// `name`, or with the first free suffix (`buildbox-2`) when a relay of
+/// `relays` already has it (CM12).
+fn free(relays: &[Relay], name: &str) -> String {
+    let used = |candidate: &String| relays.iter().any(|record| &record.name == candidate);
+    (1..)
+        .map(|count| suffixed(name, count))
+        .find(|candidate| !used(candidate))
+        .expect("a store of 64 relays leaves a suffix free")
+}
+
+/// The `count`th choice of name for a relay that suggests `name`: `name`
+/// itself, then `name-2`, `name-3` and on, `name` shortened so that the
+/// suffix stays whole in a display name.
+fn suffixed(name: &str, count: u32) -> String {
+    if count == 1 {
+        return name.to_owned();
+    }
+    let suffix = format!("-{count}");
+    let mut base = name.to_owned();
+    while display_name(&format!("{base}{suffix}")).len() < base.len() + suffix.len() {
+        base.pop();
+    }
+    format!("{base}{suffix}")
+}
+
+/// Why a remembered relay was not changed.
+#[derive(Debug)]
+pub enum Unchanged {
+    /// The home's pairing store cannot be read or written.
+    Store(io::Error),
+    /// It is no longer remembered.
+    Forgotten,
+    /// Another remembered relay already has this name (D9).
+    Taken(String),
+    /// The name is empty.
+    Unnamed,
+    /// The address is empty.
+    Unaddressed,
+}
+
+impl From<io::Error> for Unchanged {
+    fn from(error: io::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl fmt::Display for Unchanged {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(formatter, "{error}"),
+            Self::Taken(name) => write!(formatter, "another relay is already named {name}"),
+            unchanged => formatter.write_str(unchanged.said()),
+        }
+    }
+}
+
+impl Unchanged {
+    /// Why it was not changed, when that needs nothing filled in.
+    fn said(&self) -> &'static str {
+        match self {
+            Self::Forgotten => "this relay is no longer remembered",
+            Self::Unnamed => "a relay needs a name",
+            _ => "a relay needs an address",
+        }
+    }
+}
+
+/// Changes the name, the address or both of the remembered relay with key
+/// `relay`, in `home`'s `relays.json` (D11): no PIN is needed, and a name
+/// another relay has is refused (D9). Each is taken as typed, without
+/// surrounding spaces, and the name as a display name; neither may be
+/// empty. A running monitor dials a changed address at once. Returns the
+/// record as it now stands.
+pub fn edit(
+    home: &HomeLayout,
+    relay: &PublicKey,
+    name: Option<&str>,
+    address: Option<&str>,
+) -> Result<Relay, Unchanged> {
+    recorded(relay, "edited", edited(home, relay, name, address))
+}
+
+/// Edits the relay with key `relay` as [`edit`] does, without its record.
+fn edited(
+    home: &HomeLayout,
+    relay: &PublicKey,
+    name: Option<&str>,
+    address: Option<&str>,
+) -> Result<Relay, Unchanged> {
+    let (name, address) = typed(name, address)?;
+    change(home, relay, |relays, record| {
+        renamed(relays, record, name, address)
+    })
+}
+
+/// `record`, the others in `relays` beside it, takes `name` and `address`
+/// where they are given: a name another relay has is refused.
+fn renamed(
+    relays: &[Relay],
+    record: &mut Relay,
+    name: Option<String>,
+    address: Option<&str>,
+) -> Result<(), Unchanged> {
+    let key = PublicKey::from_bytes(*record.relay_public_key.as_bytes());
+    if let Some(name) = name {
+        if taken(relays, &name, &key) {
+            return Err(Unchanged::Taken(name));
+        }
+        record.name = name;
+    }
+    if let Some(address) = address {
+        address.clone_into(&mut record.address);
+    }
+    Ok(())
+}
+
+/// A name and an address as typed, without surrounding spaces and the name
+/// as a display name; an empty one is refused.
+fn typed<'a>(
+    name: Option<&str>,
+    address: Option<&'a str>,
+) -> Result<(Option<String>, Option<&'a str>), Unchanged> {
+    let name = name.map(|name| display_name(name.trim()));
+    let address = address.map(str::trim);
+    let refusal = match (name.as_deref(), address) {
+        (Some(""), _) => Some(Unchanged::Unnamed),
+        (_, Some("")) => Some(Unchanged::Unaddressed),
+        _ => None,
+    };
+    refusal.map_or(Ok((name, address)), Err)
+}
+
+/// Disconnects the remembered relay with key `relay`, or reconnects it
+/// when `disconnected` is false (D12, ST10): a running monitor closes its
+/// link as "hub monitor disconnected" and stops dialling it, across
+/// restarts, until it is reconnected, which dials it at once. Returns the
+/// record as it now stands.
+pub fn disconnect(
+    home: &HomeLayout,
+    relay: &PublicKey,
+    disconnected: bool,
+) -> Result<Relay, Unchanged> {
+    let changed = change(home, relay, |_, record| {
+        record.disconnected = disconnected;
+        Ok(())
+    });
+    let done = ["reconnected", "disconnected"][usize::from(disconnected)];
+    recorded(relay, done, changed)
+}
+
+/// Records what a change to the relay with key `relay`, `done` when it is
+/// made, came to (R14): the relay's name, address and fingerprint, or why
+/// it was refused. No key or PIN is ever recorded.
+fn recorded(
+    relay: &PublicKey,
+    done: &str,
+    changed: Result<Relay, Unchanged>,
+) -> Result<Relay, Unchanged> {
+    let fingerprint = relay.fingerprint();
+    match &changed {
+        Ok(record) => tracing::info!(
+            relay = record.name,
+            address = record.address,
+            fingerprint,
+            "relay {done}"
+        ),
+        Err(unchanged) => tracing::info!(fingerprint, %unchanged, "relay not {done}"),
+    }
+    changed
+}
+
+/// Forgets the remembered relay with key `relay` (D13, ST9), as
+/// [`forget`] does one it names.
+pub fn forget_relay(home: &HomeLayout, relay: &PublicKey) -> Result<(), Unchanged> {
+    let store = KeyStore::open(&home.links())?;
+    let forgotten = change_relays(&store, |relays| {
+        Ok::<_, Unchanged>(relays.remove(&StoredKey::new(*relay.as_bytes())))
+    });
+    let fingerprint = relay.fingerprint();
+    match &forgotten {
+        Ok(Some(record)) => tracing::info!(relay = record.name, fingerprint, "relay forgotten"),
+        Ok(None) => {}
+        Err(unchanged) => tracing::info!(fingerprint, %unchanged, "relay not forgotten"),
+    }
+    forgotten.map(drop)
+}
+
+/// Applies `change` to the record of the remembered relay with key
+/// `relay`, the others given beside it, and writes it: nothing is written
+/// when it refuses. Returns the record as it now stands.
+fn change(
+    home: &HomeLayout,
+    relay: &PublicKey,
+    change: impl FnOnce(&[Relay], &mut Relay) -> Result<(), Unchanged>,
+) -> Result<Relay, Unchanged> {
+    let store = KeyStore::open(&home.links())?;
+    change_relays(&store, |relays| {
+        let mut record = find(relays.records(), relay)
+            .ok_or(Unchanged::Forgotten)?
+            .clone();
+        change(relays.records(), &mut record)?;
+        relays
+            .insert(record.clone())
+            .expect("a record replaced where it stands always fits");
+        Ok(record)
+    })
 }
 
 /// Held while this process changes `relays.json`, so that no two of its
@@ -459,6 +703,166 @@ impl Randomness for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn relay(name: &str, key: u8) -> Relay {
+        Relay {
+            name: name.to_owned(),
+            address: "127.0.0.1:9".to_owned(),
+            relay_public_key: StoredKey::new([key; 32]),
+            public_key: StoredKey::new([key; 32]),
+            private_key: PrivateKey::new([key; 32]),
+            paired_at: 1,
+            last_linked_at: None,
+            disconnected: false,
+            forgotten_by_relay: false,
+        }
+    }
+
+    /// CM12: a suggested name another relay has takes the first free
+    /// suffix, and one that fills a display name is shortened so that the
+    /// suffix stays whole.
+    #[test]
+    fn a_taken_name_takes_the_first_free_suffix() {
+        let kept = [
+            relay("buildbox", 1),
+            relay("buildbox-2", 2),
+            relay("yak-3", 3),
+        ];
+        assert_eq!(free(&kept, "buildbox"), "buildbox-3");
+        assert_eq!(free(&kept, "yak"), "yak");
+        assert_eq!(free(&kept, "yak-3"), "yak-3-2");
+        let long = "é".repeat(32);
+        let kept = [relay(&long, 1)];
+        let freed = free(&kept, &long);
+        assert_eq!(freed, format!("{}-2", "é".repeat(31)));
+        assert!(freed.len() <= 64);
+        assert_eq!(suffixed("pi", 1), "pi");
+        assert_eq!(suffixed("pi", 12), "pi-12");
+    }
+
+    /// D9: a name is taken only by another relay.
+    #[test]
+    fn a_name_is_taken_only_by_another_relay() {
+        let kept = [relay("buildbox", 1), relay("yak", 2)];
+        let first = PublicKey::from_bytes([1; 32]);
+        assert!(taken(&kept, "yak", &first));
+        assert!(!taken(&kept, "buildbox", &first));
+        assert!(!taken(&kept, "pi", &first));
+    }
+
+    fn stored(root: &std::path::Path, relays: &[Relay]) -> HomeLayout {
+        let home = HomeLayout::at(root).unwrap();
+        let store = KeyStore::open(&home.links()).unwrap();
+        let mut pairings = Pairings::default();
+        for relay in relays {
+            pairings.insert(relay.clone()).unwrap();
+        }
+        pairing::save_relays(&store, &pairings).unwrap();
+        home
+    }
+
+    fn names(home: &HomeLayout) -> Vec<(String, String, bool)> {
+        let store = KeyStore::open(&home.links()).unwrap();
+        let relays = pairing::load_relays(&store).unwrap();
+        let named = |relay: &Relay| {
+            (
+                relay.name.clone(),
+                relay.address.clone(),
+                relay.disconnected,
+            )
+        };
+        relays.records().iter().map(named).collect()
+    }
+
+    /// D9 and D11: an edit changes the name, the address or both, without
+    /// surrounding spaces; an empty one, a taken name or a relay no longer
+    /// remembered is refused, and nothing is written.
+    #[test]
+    fn an_edit_changes_what_it_is_given_and_refuses_the_rest() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let home = stored(&root, &[relay("buildbox", 1), relay("yak", 2)]);
+        let first = PublicKey::from_bytes([1; 32]);
+        let refusal = |name, address| edit(&home, &first, name, address).unwrap_err().to_string();
+        assert_eq!(
+            refusal(Some("yak"), None),
+            "another relay is already named yak"
+        );
+        assert_eq!(refusal(Some(" \u{7} "), None), "a relay needs a name");
+        assert_eq!(refusal(None, Some("  ")), "a relay needs an address");
+        let gone = PublicKey::from_bytes([9; 32]);
+        let forgotten = edit(&home, &gone, Some("pi"), None).unwrap_err();
+        assert_eq!(forgotten.to_string(), "this relay is no longer remembered");
+        assert_eq!(
+            names(&home)[0],
+            ("buildbox".into(), "127.0.0.1:9".into(), false)
+        );
+
+        let edited = edit(&home, &first, Some(" pi "), None).unwrap();
+        assert_eq!(
+            (edited.name.as_str(), edited.address.as_str()),
+            ("pi", "127.0.0.1:9")
+        );
+        edit(&home, &first, None, Some(" host:7222 ")).unwrap();
+        edit(&home, &first, Some("buildbox"), Some("10.0.0.5:7222")).unwrap();
+        assert_eq!(
+            names(&home),
+            [
+                ("buildbox".into(), "10.0.0.5:7222".into(), false),
+                ("yak".into(), "127.0.0.1:9".into(), false),
+            ]
+        );
+    }
+
+    /// ST13: a damaged store changes and forgets nothing, and says why.
+    #[test]
+    fn a_damaged_store_is_refused_by_every_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let home = stored(&root, &[relay("buildbox", 1)]);
+        std::fs::write(home.links().join("relays.json"), b"{").unwrap();
+        let first = PublicKey::from_bytes([1; 32]);
+        let edited = edit(&home, &first, Some("pi"), None).unwrap_err();
+        assert!(matches!(edited, Unchanged::Store(_)), "{edited:?}");
+        let damaged = edited.to_string();
+        assert!(
+            damaged.starts_with("damaged pairing file relays.json"),
+            "{damaged}"
+        );
+        let forgotten = forget_relay(&home, &first).unwrap_err();
+        assert_eq!(forgotten.to_string(), damaged);
+        assert!(matches!(
+            disconnect(&home, &first, true),
+            Err(Unchanged::Store(_))
+        ));
+        assert_eq!(
+            std::fs::read(home.links().join("relays.json")).unwrap(),
+            b"{"
+        );
+    }
+
+    /// D12 and D13: a disconnect and a reconnect are kept in the store,
+    /// and a forgotten relay leaves it; a relay no longer remembered is
+    /// refused, and forgetting it again does nothing.
+    #[test]
+    fn a_disconnect_is_kept_and_a_forgotten_relay_leaves_the_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let home = stored(&root, &[relay("buildbox", 1), relay("yak", 2)]);
+        let first = PublicKey::from_bytes([1; 32]);
+        assert!(disconnect(&home, &first, true).unwrap().disconnected);
+        assert!(names(&home)[0].2);
+        assert!(!disconnect(&home, &first, false).unwrap().disconnected);
+        assert!(!names(&home)[0].2);
+        forget_relay(&home, &first).unwrap();
+        assert_eq!(names(&home), [("yak".into(), "127.0.0.1:9".into(), false)]);
+        forget_relay(&home, &first).unwrap();
+        let refused = disconnect(&home, &first, true).unwrap_err();
+        assert!(matches!(refused, Unchanged::Forgotten));
+        let stored = remembered(&home, &PublicKey::from_bytes([2; 32])).unwrap();
+        assert_eq!(stored.map(|relay| relay.name), Some("yak".to_owned()));
+        assert!(remembered(&home, &first).unwrap().is_none());
+    }
 
     fn revisions(list: &[u16]) -> Revisions {
         Revisions::new(list).unwrap()

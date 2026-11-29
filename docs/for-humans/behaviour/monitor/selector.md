@@ -81,6 +81,7 @@ prefix:
 | prefix+x | Exit the monitor |
 | prefix+s | Open the session list |
 | prefix+j | Jump to the session that needs attention |
+| prefix+l | Open the links dialog |
 | prefix+? | Show this dialog |
 
 Below them it lists the selector's own keys under **In the session list**:
@@ -107,6 +108,59 @@ application. Opening over the selector preserves its search/highlight and
 returns to it on close. Showing or closing help does not itself acquire a
 session or acknowledge attention. Existing modal focus/viewing and stale-input
 rules apply.
+
+## Links dialog
+
+**Amended for monitor links** ([#474](https://github.com/jackgeek/climon2/issues/474#issuecomment-7228329441);
+implemented by [#512](https://github.com/jackgeek/climon2/issues/512)).
+Prefix+l opens the links dialog, a modal box titled `Links`, over a session or
+over the selector, with the same input rules as the key introduction; while it
+is open prefix+s does nothing, prefix+? opens help over it, and a jump closes
+it. Escape, or with Escape as the prefix the prefix twice, closes it, back to
+what it covered.
+
+The dialog lists every relay the [hub monitor](../../../../GLOSSARY.md#monitor-links)
+remembers, one row each: its name, its state, the release its relay named on
+its last link in this run (`-` until then), the address the monitor dials, and
+the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
+`Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
+them, `Pair again` for a relay that no longer remembers this monitor, and
+`Dialling` until a dial says how it went. Up and Down move the highlight. A
+detail strip under the table gives the highlighted relay's key fingerprint and
+pairing date and, while its link is down, the reason and what happens next, as
+the selector's status strip says them. A key bar under that lists what applies
+to the highlighted relay: `p` pairs (`p Pair again` for a relay showing
+`Pair again`), `d` disconnects while the relay is dialled, `r` reconnects it
+while it is disconnected or waiting to be dialled again, `e` edits it, Del
+forgets it, and Escape closes. Disconnect and reconnect act at once. With no
+relays the dialog says what a relay is and how to get a PIN: run `c2 relay` on
+the other machine and press `p` there.
+
+Pair asks for the address that reaches the relay and its PIN, which shows as
+one `•` per character typed and is never drawn. A PIN that is not 8 digits,
+hyphens and spaces ignored, or a missing address, is refused before anything
+is dialled. While it pairs the form says so; a failure names which of the
+three happened (unreachable, no invitation open, or the pairing failed) and
+the form stays filled to try again. A new relay is then named: the form shows
+the name it suggested and its key fingerprint, to compare with the relay's
+screen, in a name field that Enter keeps and typing changes. The relay is
+remembered under its suggested name meanwhile, with the first free suffix
+(`buildbox-2`) when another relay has that name, and Escape keeps that one.
+For a relay showing `Pair again`, pair reuses its address and name and asks
+only for the PIN.
+
+Edit changes the name and the address in one form, with no PIN; a changed
+address is dialled at once while the relay waits to be dialled again. A name
+another relay already has is refused, when naming and when editing, and the
+form asks for another. Forget asks first, `Forget <relay>?`, saying that its
+link closes now if one is up, that its sessions leave the list, and that
+linking with it again needs a new PIN, with `[ Cancel ]` focused before
+`[ Forget ]`; Tab, Left and Right move the focus, Enter acts on it and Escape
+cancels. A change the monitor refuses is said under the table, or in its form.
+Every name, address and release is shown as inert text.
+
+When another monitor holds the home's links (#513), the dialog is to say so
+and list the relays read-only; until then every monitor holds them.
 
 ## Selector
 
@@ -143,7 +197,8 @@ items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/is
 While a relay's link is down, each of its rows without a final outcome
 says why in place of its status, sorting where Disconnected rows sort,
 until a link to it is established again. Every way a link ends maps onto
-one of four labels:
+one of the first four labels, and a dial its user asked for shows the
+fifth until it links or fails:
 
 | Label | The link ended because | What the hub monitor does |
 |---|---|---|
@@ -151,24 +206,27 @@ one of four labels:
 | `On hold` | the relay's user cut the link or holds the relay, or another hub monitor has it or replaced this one | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
 | `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
 
 While the monitor remembers a relay, a **status strip** sits on the row
 above the key-hint footer, or on the box's last row with key hints off. While
 a row whose link is down is highlighted, it names the relay, the reason and
-what happens next: `○ <relay>: <reason>; <next>`, where next is
+what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
+while a dial its user asked for is under way, where next is
 redialling or retrying every minute with the next attempt in whole seconds,
 the machine to upgrade, or that the relay is not dialled until it is
 reconnected or paired again. Otherwise it shows one state mark per relay, `●`
 while linked and `○` while not. Enter on such a row opens its retained
 history read-only as for any disconnected row
 ([below](#confirmed-selection-and-history)): the status slot says the label,
-the error slot `<relay>: <reason>`, and the overlay is `Reconnecting...` while
-the relay is redialled, otherwise `Not reconnecting: <relay>: <reason>`. A
+the error slot `<relay>: <reason>` (`<relay>: dialling` while it is
+dialled), and the overlay is `Reconnecting...` while the relay is redialled
+or dialled, otherwise `Not reconnecting: <relay>: <reason>`. A
 relay's name defaults to the host name it suggests inside the encrypted
 pairing; the name its user chooses never crosses the link. The selector gains
 no link actions: pairing, naming, disconnecting, reconnecting and forgetting
-belong to the links dialog and the `c2 monitor` commands, which are not built
-yet. There is no details pane/view, working-directory display, control-elsewhere
+belong to the [links dialog](#links-dialog) and the `c2 monitor` commands,
+which are not built yet. There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 

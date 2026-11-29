@@ -227,7 +227,7 @@ for macOS and Linux only.
 | `panes` | The dashboard's three panes: sessions, remembered hub monitors and events. |
 | `boxes` | The pair, forget and stop boxes over the panes. |
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
-| `moments` | Spans of time and days in UTC, and event lines' local stamps, as the screen gives them. |
+| `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
 | `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
 | `windows` | The refusal on Windows. |
 
