@@ -1,5 +1,6 @@
 //! The on-path proxy and the link peer stand-in against a link connection
-//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04.
+//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04,
+//! and a forgotten key's half of SEC-09 (#507).
 
 mod samples;
 mod support;
@@ -291,6 +292,30 @@ fn sec_04_an_unknown_key_gets_only_close_not_paired() {
     );
 }
 
+/// SEC-09 (T10-11): a hub monitor the relay has forgotten still holds its
+/// keypair and completes the handshake, but gets only "not paired": the
+/// relay remembers its key no longer. The same key links while it is
+/// remembered.
+#[test]
+fn sec_09_a_forgotten_key_gets_only_not_paired() {
+    let thief = key(0x66);
+    let hub = || hub_end(thief.clone(), relay_key().public());
+    let mut remembered = Harness::new(hub(), relay_end(relay_key(), &[thief.public()]));
+    remembered.run();
+    assert!(matches!(remembered.hub.link(), Link::Established(_)));
+
+    let mut forgotten = Harness::new(hub(), relay_end(relay_key(), &[hub_key().public()]));
+    forgotten.run();
+    assert_eq!(
+        forgotten.hub.link(),
+        &Link::Ended(Ended::Closed(RelayClose::NotPaired))
+    );
+    assert_eq!(
+        forgotten.relay.link(),
+        &Link::Ended(Ended::Left(RelayClose::NotPaired))
+    );
+}
+
 /// The control: the same stand-in with a remembered key gets the relay's
 /// Hello.
 #[test]
@@ -488,4 +513,30 @@ fn the_hellos_are_due_30_seconds_after_the_connection_began() {
     let output = step(&mut hub, 30 * SECOND, Input::Tick);
     assert!(output.close && output.bytes.is_empty());
     assert_eq!(hub.link(), &Link::Ended(Ended::Failed));
+}
+
+/// SEC-05 (V19): an on-path forger answers a hub monitor's dial with an
+/// opening refusal the relay never sent, here "no shared revision" naming
+/// revision 2 only. The refusal is unauthenticated, so the hub monitor
+/// believes it: that dial ends incompatible, with nothing sent after the
+/// request. It costs that dial and nothing else: the same pairing's next
+/// dial, unforged, links, because every connection negotiates afresh.
+#[test]
+fn sec_05_a_forged_refusal_costs_one_dial_and_nothing_else() {
+    let forged = [
+        0x02, 0x00, 0x00, 0x01, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let (mut hub, _) = paired();
+    assert_eq!(step(&mut hub, Duration::ZERO, Input::Tick).bytes, REQUEST);
+    let output = step(&mut hub, SECOND, Input::Bytes(&forged));
+    assert!(output.close && output.bytes.is_empty(), "{output:?}");
+    assert!(
+        matches!(hub.opening(), climon2_link::Opening::Incompatible { .. }),
+        "{:?}",
+        hub.opening()
+    );
+    assert!(matches!(hub.link(), Link::Pending | Link::Ended(_)));
+
+    let next = linked();
+    assert!(matches!(next.relay.end.link(), Link::Established(_)));
 }

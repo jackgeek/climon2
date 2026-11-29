@@ -18,7 +18,11 @@ monitor opens a session stream for each remote session it starts a client
 for, and the relay runs that session's client for it (#503). The relay
 links one remembered hub monitor at a time, its user can cut the link and
 hold, and every deliberate close the relay and the hub monitor make carries
-its reason (#506).** No climon2 release
+its reason (#506). Either side can forget the other: the relay closes a
+forgotten hub monitor's live link with "not paired", and the hub monitor
+closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
+relay runs within `relay.limits`, holding at most 8 connections that have
+not authenticated (#514).** No climon2 release
 contains a relay or speaks any part of this protocol. The
 [acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
 automated evidence shows the protocol is met.

@@ -77,13 +77,31 @@ impl Queue {
     /// `subject`'s session waits in `lane`, behind those already waiting
     /// there.
     pub(super) fn push(&mut self, subject: Subject, lane: Lane) {
+        self.enter(subject, lane, None);
+    }
+
+    /// `subject`'s session waits in `lane`, resource-blocked with why until
+    /// the moment `blocked` gives, its row already told so.
+    pub(super) fn push_blocked(
+        &mut self,
+        subject: Subject,
+        lane: Lane,
+        blocked: (String, Instant),
+    ) {
+        self.enter(subject, lane, Some(blocked));
+    }
+
+    fn enter(&mut self, subject: Subject, lane: Lane, blocked: Option<(String, Instant)>) {
         self.arrivals += 1;
+        let told = blocked
+            .as_ref()
+            .map(|(why, _)| Condition::AwaitingResources(why.clone()));
         let entry = Entry {
             subject,
             lane,
             arrival: self.arrivals,
-            blocked: None,
-            told: None,
+            blocked,
+            told,
         };
         self.put(entry);
     }

@@ -115,6 +115,14 @@ impl RelayEnd {
         link.close(reason)
     }
 
+    /// Whether records this end has queued on stream 0 still wait to be
+    /// sent. While they do, the relay holds its next advertisement changes
+    /// back, so it keeps at most one pending change per session (#480,
+    /// item 17).
+    pub fn control_queued(&self) -> bool {
+        self.link.as_ref().is_some_and(LinkRun::control_queued)
+    }
+
     /// Takes the records the hub monitor has sent since the last call, in
     /// the order they ended.
     pub fn records(&mut self) -> Vec<HubRecord> {
