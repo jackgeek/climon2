@@ -292,8 +292,9 @@ mod tests {
         );
     }
 
-    /// `current` is read at most every half second; one that cannot be
-    /// read, or names no version, changes nothing.
+    /// `current` is read at most every half second, and again as soon as
+    /// half a second has passed; one that cannot be read, or names no
+    /// version, changes nothing.
     #[test]
     fn current_is_read_every_half_second_and_an_unreadable_one_changes_nothing() {
         let installed = Installed::new("1.0.0");
@@ -304,10 +305,22 @@ mod tests {
         );
         installed.make_current("1.1.0");
         assert_eq!(
-            due_into(&installed, &mut upgrade, Duration::from_millis(499), false),
+            due_into(&installed, &mut upgrade, Duration::from_millis(499), true),
             None
         );
         assert_eq!(upgrade.shown(), None);
+        assert_eq!(
+            due_into(&installed, &mut upgrade, Duration::from_millis(500), true),
+            None
+        );
+        assert_eq!(
+            upgrade.shown(),
+            shown("1.1.0", true),
+            "read at half a second"
+        );
+
+        installed.make_current("1.0.0");
+        let mut upgrade = installed.watching();
         installed.make_current("not a version");
         assert_eq!(
             due_into(&installed, &mut upgrade, Duration::from_millis(500), false),
