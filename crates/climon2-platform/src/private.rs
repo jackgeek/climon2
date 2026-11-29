@@ -12,7 +12,7 @@
 pub use native::{create_new_file, create_private_file, private_directory};
 
 #[cfg(unix)]
-mod native {
+pub(crate) mod native {
     use std::{
         fs::{self, DirBuilder, File, OpenOptions},
         io,
@@ -81,4 +81,4 @@ mod native {
 
 #[cfg(windows)]
 #[path = "private/windows.rs"]
-mod native;
+pub(crate) mod native;

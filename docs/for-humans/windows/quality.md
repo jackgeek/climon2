@@ -43,6 +43,9 @@ matter most:
   homes; `crates/climon2-platform/src/private/windows.rs`, which creates the
   files and folders only their user may open
   ([#339](https://github.com/jackgeek/climon2/issues/339));
+  `crates/climon2-platform/src/key_storage/windows.rs`, how a monitor-link key
+  file is opened, checked and replaced
+  ([#546](https://github.com/jackgeek/climon2/issues/546));
   `crates/climon2-platform/src/runtime/windows.rs`,
   `crates/climon2-platform/src/waiting/windows.rs`,
   `crates/climon2-platform/src/process/windows.rs` and
