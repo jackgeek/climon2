@@ -48,7 +48,7 @@ const CONFIRMATION_SIZES: RangeInclusive<usize> = 113..=177;
 /// The PIN of a link invitation: 8 decimal digits. It is shown as
 /// `1234-5678` and never crosses the byte stream. Its `Debug` form hides
 /// the digits, so a PIN reaches a log only when its holder writes it there.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pin([u8; PIN_DIGITS]);
 
 impl Pin {
