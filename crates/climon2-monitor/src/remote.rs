@@ -1303,6 +1303,8 @@ mod hold {
                 told: Cell::new(None),
                 base: clock.now(),
                 clock,
+                dials: Cell::new(0),
+                failed: Cell::new(false),
             };
             (linking, heard, directory)
         }
