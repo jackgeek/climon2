@@ -2187,11 +2187,7 @@ mod tests {
             climon2_link::End::step(&mut hub, now(), climon2_link::Input::Tick, &mut System);
         wire.send(&opening.bytes).unwrap();
         let mut buffer = [0; 64];
-        assert_ne!(
-            wire.receive(&mut buffer, Some(WAIT)).unwrap(),
-            0,
-            "accepted"
-        );
+        assert_ne!(arrived(&mut wire, &mut buffer).unwrap(), 0, "accepted");
 
         let restarting = std::time::Instant::now();
         drop(relay.links.restart().unwrap());
@@ -2200,20 +2196,29 @@ mod tests {
             "the pairing run ended at once, not at its 30-second deadline"
         );
         let mut rest = Vec::new();
-        loop {
-            match wire.receive(&mut buffer, Some(WAIT)) {
-                Ok(0) => break,
-                Ok(received) => rest.extend_from_slice(&buffer[..received]),
-                Err(error) => {
-                    assert_ne!(error.kind(), io::ErrorKind::TimedOut);
-                    break;
-                }
-            }
+        while let Ok(received @ 1..) = arrived(&mut wire, &mut buffer) {
+            rest.extend_from_slice(&buffer[..received]);
         }
         assert!(
             rest.len() < 20,
             "nothing more than the opening's reply: {rest:?}"
         );
+    }
+
+    /// What arrives on `wire` within `WAIT`: bytes, the end of the stream
+    /// or its failure. A wire waits for bytes only a tick at a time, so a
+    /// loaded relay's reply can take several.
+    fn arrived(wire: &mut Wire, buffer: &mut [u8]) -> io::Result<usize> {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            match wire.receive(buffer, Some(WAIT)) {
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    let waited = std::time::Instant::now() < deadline;
+                    assert!(waited, "nothing arrived in {WAIT:?}");
+                }
+                other => return other,
+            }
+        }
     }
 
     /// REV-08 (RT14): links that start from a store recording a hold, as
