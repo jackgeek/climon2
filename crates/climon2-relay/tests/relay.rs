@@ -558,6 +558,165 @@ fn assert_links_are_private(home: &Path) {
     }
 }
 
+/// LIM-02 at the Relay layer (LM5-6, CM25): the relay reads `relay.limits`
+/// once, at its start, and logs the effective values there: a 268435456-byte
+/// memory total by default, the values the file sets, and none of the
+/// fields that exist only for the monitor, which it ignores whatever they
+/// hold. A file changed while it runs changes nothing until the next start,
+/// which refuses the file's invalid limits explicitly.
+#[test]
+fn lim_02_relay_limits_are_read_once_at_the_start_and_logged() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    listening(&mut terminal);
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    let recorded = fs::read_to_string(relay_log(&home)).unwrap();
+    assert!(
+        recorded.contains(
+            r#"limits={"memory":{"total_bytes":268435456,"queue_bytes_total":67108864},"#
+        ),
+        "{recorded}"
+    );
+
+    let home = Isolation::new();
+    configure(
+        &home,
+        r#"{"relay": {"limits": {
+            "memory": {"total_bytes": 300000000, "client_bytes": 0},
+            "deadlines": {"leave_ms": 1234},
+            "history": {"max_rows": 1},
+            "ui": {"fps": 0}
+        }}}"#,
+    );
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    listening(&mut terminal);
+    configure(
+        &home,
+        r#"{"relay": {"limits": {"memory": {"total_bytes": 0}}}}"#,
+    );
+    terminal.send("p").unwrap();
+    terminal.wait_for_text(" PIN ", TIMEOUT).unwrap();
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    let recorded = fs::read_to_string(relay_log(&home)).unwrap();
+    assert_eq!(recorded.matches("relay started").count(), 1, "{recorded}");
+    assert!(
+        recorded.contains(r#""total_bytes":300000000,"#),
+        "{recorded}"
+    );
+    assert!(recorded.contains(r#""leave_ms":1234,"#), "{recorded}");
+    for absent in ["client_bytes", "history", "max_rows", "\"ui\"", "fps"] {
+        assert!(!recorded.contains(absent), "{absent}: {recorded}");
+    }
+
+    let refused = refusal(&home);
+    assert!(
+        refused.contains("relay.limits.memory.total_bytes must be an integer from 1 to"),
+        "{refused}"
+    );
+}
+
+/// What a relay started in `home` in a wide terminal printed as it failed
+/// to start with 125, its rows joined.
+fn refusal(home: &Isolation) -> String {
+    let mut relay = home.command(RELAY);
+    relay.args(["--listen", "127.0.0.1:0"]);
+    let mut terminal = Terminal::spawn(relay, 12, 400).unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    let screen = terminal.screen();
+    let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+    rows.concat()
+}
+
+/// LIM-02 at the Relay layer (LM5): invalid `relay.limits` is a start
+/// failure, 125, that names the settings and the log, and the relay binds
+/// and locks nothing: a setting out of its range, settings that disagree,
+/// a wrong type, and a record ceiling below the least a link allows.
+#[test]
+fn lim_02_invalid_relay_limits_are_a_start_failure() {
+    for (limits, reason) in [
+        (
+            r#"{"queues": {"event_records": 0}}"#,
+            "relay.limits.queues.event_records must be an integer from 1 to 4294967295",
+        ),
+        (
+            r#"{"memory": {"total_bytes": 1000}, "resources": {"stack_bytes": 1001}}"#,
+            "relay.limits.memory.queue_bytes_total (67108864) may not exceed \
+             relay.limits.memory.total_bytes (1000)",
+        ),
+        (
+            r#"{"deadlines": {"leave_ms": "soon"}}"#,
+            "invalid type: string \"soon\", expected u32",
+        ),
+        (
+            r#"{"payload": {"wire_frame_bytes": 4095}}"#,
+            "relay.limits.payload.wire_frame_bytes (4095) must be at least 4096",
+        ),
+    ] {
+        let home = Isolation::new();
+        configure(&home, &format!(r#"{{"relay": {{"limits": {limits}}}}}"#));
+        let refused = refusal(&home);
+        assert!(
+            refused.starts_with("climon2: error: config.jsonc is invalid: "),
+            "{refused}"
+        );
+        assert!(refused.contains(reason), "{reason}: {refused}");
+        assert!(refused.contains("(logs: "), "{refused}");
+        assert!(!home.climon2_home().join("links").exists());
+    }
+}
+
+/// Whether the relay closed `stream` within `wait`, sending nothing.
+fn closed_within(stream: &mut TcpStream, wait: Duration) -> bool {
+    use std::io::Read;
+    stream.set_read_timeout(Some(wait)).unwrap();
+    matches!(stream.read(&mut [0; 1]), Ok(0))
+}
+
+/// SEC-05 at the Relay layer (T5, LM8): the packaged relay holds eight
+/// connections that have not authenticated and closes a ninth at once,
+/// with nothing sent. A held connection that never sends its opening
+/// request is closed at the request's 10-second deadline, with nothing
+/// sent, and then a new connection is held again. The relay keeps running
+/// throughout.
+#[test]
+fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    let dial = || TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let opened = std::time::Instant::now();
+    let mut ninth = dial();
+    assert!(
+        closed_within(&mut ninth, Duration::from_secs(2)),
+        "the ninth was held"
+    );
+    assert!(opened.elapsed() < Duration::from_secs(2));
+    for stream in &mut held {
+        assert!(
+            !closed_within(stream, Duration::from_millis(20)),
+            "one of eight closed"
+        );
+    }
+    for stream in &mut held {
+        assert!(
+            closed_within(stream, Duration::from_secs(12)),
+            "held past 10 s"
+        );
+    }
+    let mut next = dial();
+    assert!(
+        !closed_within(&mut next, Duration::from_millis(300)),
+        "the next was refused"
+    );
+    drop(next);
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+}
+
 /// A hub monitor stand-in's byte stream: one loopback connection.
 struct Dialled(TcpStream, std::time::Instant);
 

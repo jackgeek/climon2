@@ -331,6 +331,8 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
         "pairings_most=64".to_owned(),
         "control_queue_bytes=1048576".to_owned(),
         "control_queue_records=1024".to_owned(),
+        "unauthenticated_most=8".to_owned(),
+        "limits=".to_owned(),
     ] {
         assert!(started.contains(&field), "{field}: {started}");
     }

@@ -59,6 +59,8 @@ fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Re
             pairings_most = climon2_core::pairing::MAX_PAIRINGS,
             control_queue_bytes = climon2_link::CONTROL_QUEUE_BYTES,
             control_queue_records = climon2_link::CONTROL_QUEUE_RECORDS,
+            limits = %startup.limits(),
+            unauthenticated_most = crate::door::UNAUTHENTICATED_MOST,
             "relay started"
         );
         serve(startup, capped)

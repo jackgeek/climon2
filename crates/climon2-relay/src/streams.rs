@@ -9,16 +9,22 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
-use crate::{advertise::Live, authority::Open, records};
+use crate::{
+    admit::{Admitting, Key, Unadmitted},
+    advertise::Live,
+    authority::Open,
+    records,
+};
 use climon2_core::{
-    SessionId,
+    SessionId, VersionName,
     keys::ControlKey,
     layout::{ExecutableHome, HomeLayout},
+    metadata::SessionMetadata,
     native,
 };
 use climon2_embed::{
     instance::{Cleanup, Drain, Instance as _, Local, Retry, Stop, Terminal},
-    load::Load,
+    load::{Load, Loaded},
     owner::{self, Environment, Owner, Role, Signal, Startup},
 };
 use climon2_link::{
@@ -29,7 +35,11 @@ use climon2_link::{
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
+    time::{Duration, Instant},
 };
 
 /// What every stream's client instance is made from, shared by every
@@ -45,8 +55,12 @@ pub(crate) struct Embedding {
     pub(crate) escape: ControlKey,
     pub(crate) take_control: Option<ControlKey>,
     pub(crate) limits: native::Limits,
-    /// The configured thread stack, which an owner thread gets at least.
-    pub(crate) stack: u64,
+    /// What admission reserves for each client, shared by every link.
+    pub(crate) admitting: Arc<Admitting>,
+    /// The most bytes a link connection holds that its socket has not
+    /// taken: `memory.queue_bytes_total`, as they are the clients' events
+    /// on their way out.
+    pub(crate) unsent_bytes: u64,
     /// The library log's filter.
     pub(crate) filter: String,
 }
@@ -68,6 +82,8 @@ type Said = (u32, Signal<Event>);
 /// One link's session streams.
 pub(crate) struct Streams<'a> {
     embedding: &'a Embedding,
+    /// The connection whose streams these are.
+    connection: u64,
     tell: Sender<Said>,
     told: Receiver<Said>,
     live: BTreeMap<u32, Stream>,
@@ -87,6 +103,9 @@ struct Stream {
     client: Option<Local<Event>>,
     /// Events drained and not yet sent for want of credit.
     pending: VecDeque<Event>,
+    /// Since when they have waited for credit: since then the client has
+    /// not been drained, so its own delivery stall deadline runs from then.
+    starved: Option<Instant>,
     /// Why the stream ends, once something other than the client ended
     /// it: Close stream or a stream violation. Its unsent events are
     /// dropped.
@@ -103,10 +122,12 @@ struct Stream {
 }
 
 impl<'a> Streams<'a> {
-    pub(crate) fn new(embedding: &'a Embedding) -> Self {
+    /// The streams of `connection`.
+    pub(crate) fn new(embedding: &'a Embedding, connection: u64) -> Self {
         let (tell, told) = mpsc::channel();
         Self {
             embedding,
+            connection,
             tell,
             told,
             live: BTreeMap::new(),
@@ -181,16 +202,91 @@ impl<'a> Streams<'a> {
         }
     }
 
-    /// Loads the session's release and starts its client's owner thread.
+    /// Admits the session's release and its client, then starts the
+    /// client's owner thread; what admission reserved for the client is
+    /// freed if it cannot start.
     fn start(&self, stream: u32, live: &Live, generation: u64) -> Result<Stream, StreamRefused> {
-        let (embedding, metadata) = (self.embedding, &live.metadata);
+        let metadata = &live.metadata;
+        let (loaded, stack) = self.admit(stream, metadata)?;
+        let spawned = self.spawn(stream, metadata, generation, &loaded, stack);
+        if spawned.is_err() {
+            self.embedding.admitting.free(self.key(stream));
+        }
+        let owner = spawned?;
+        let id = metadata.session_id.clone();
+        tracing::info!(session = %id, stream, "session stream opened");
+        Ok(Stream {
+            id,
+            generation,
+            capabilities: loaded.capabilities,
+            controlled: live.controlled,
+            owner: Some(owner),
+            client: None,
+            pending: VecDeque::new(),
+            starved: None,
+            reason: None,
+            terminal: None,
+            stopped: None,
+            controls: false,
+            ended: false,
+        })
+    }
+
+    /// The client of `stream` across the relay's connections.
+    fn key(&self, stream: u32) -> Key {
+        (self.connection, stream)
+    }
+
+    /// The session's release, loaded once admission holds its reservation,
+    /// and the stack of a client admission has reserved for, or why the
+    /// stream is refused: out of resources when admission is short.
+    fn admit(
+        &self,
+        stream: u32,
+        metadata: &SessionMetadata,
+    ) -> Result<(Loaded, u64), StreamRefused> {
+        let embedding = self.embedding;
         let version = &metadata.climon2_version;
-        let loaded = (embedding.load)(version).map_err(|refusal| {
-            let installed = embedding.executables.as_ref().map(ExecutableHome::path);
-            let present = installed.is_some_and(|home| home.join(version.as_str()).is_dir());
-            let cause = [Cause::VersionMissing, Cause::LibraryFailed][usize::from(present)];
-            refusal_of(cause, refusal.message())
-        })?;
+        let admitting = &embedding.admitting;
+        let refused = |unadmitted| self.unadmitted(version, unadmitted);
+        let loaded = admitting
+            .release(version, || (embedding.load)(version))
+            .map_err(refused)?;
+        let stack = admitting
+            .client(self.key(stream), &loaded.requirements, &embedding.limits)
+            .map_err(refused)?;
+        Ok((loaded, stack))
+    }
+
+    /// Why a stream of a session of `version` is refused: out of resources
+    /// when admission is short; a missing version, or a library that
+    /// failed, when its release is refused.
+    fn unadmitted(&self, version: &VersionName, unadmitted: Unadmitted) -> StreamRefused {
+        let refusal = match unadmitted {
+            Unadmitted::Short(why) => return refusal(Cause::OutOfResources, why),
+            Unadmitted::Refused(refusal) => refusal,
+        };
+        let installed = self
+            .embedding
+            .executables
+            .as_ref()
+            .map(ExecutableHome::path);
+        let present = installed.is_some_and(|home| home.join(version.as_str()).is_dir());
+        let cause = [Cause::VersionMissing, Cause::LibraryFailed][usize::from(present)];
+        refusal_of(cause, refusal.message())
+    }
+
+    /// Starts the owner thread of `stream`'s client from `loaded`, on a
+    /// stack of `stack` bytes.
+    fn spawn(
+        &self,
+        stream: u32,
+        metadata: &SessionMetadata,
+        generation: u64,
+        loaded: &Loaded,
+        stack: u64,
+    ) -> Result<Owner, StreamRefused> {
+        let embedding = self.embedding;
         let environment = Environment {
             home: &embedding.home,
             runtime: &embedding.runtime,
@@ -202,36 +298,20 @@ impl<'a> Streams<'a> {
         let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
         let startup = Startup::new(&environment, metadata, generation).map_err(failed)?;
         let tell = self.tell.clone();
-        let stack = embedding.stack.max(loaded.requirements.owner_stack_bytes);
-        let id = metadata.session_id.clone();
         let told = move |signal| {
             let _ = tell.send((stream, signal));
         };
-        let owner = owner::spawn(
+        let id = metadata.session_id.clone();
+        owner::spawn(
             loaded.functions,
             stack,
             startup,
-            id.clone(),
+            id,
             Role::Relayed,
             records::read,
             told,
         )
-        .map_err(failed)?;
-        tracing::info!(session = %id, stream, "session stream opened");
-        Ok(Stream {
-            id,
-            generation,
-            capabilities: loaded.capabilities,
-            controlled: live.controlled,
-            owner: Some(owner),
-            client: None,
-            pending: VecDeque::new(),
-            reason: None,
-            terminal: None,
-            stopped: None,
-            controls: false,
-            ended: false,
-        })
+        .map_err(failed)
     }
 
     /// Submits a request on `stream` as the hub monitor sent it; a refusal
@@ -304,13 +384,17 @@ impl<'a> Streams<'a> {
     /// Between two steps of the link: what the owner threads said, then
     /// each client's events within its credit, and each stream that is
     /// over ended. Whether that gave the link something to send.
-    pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox) -> bool {
+    /// A stream whose events have waited for credit for three quarters of
+    /// `deadlines.delivery_stall_ms` by `now` falls behind (#514; L4, LM11).
+    pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox, now: Instant) -> bool {
         let mut sent = false;
         while let Ok((stream, signal)) = self.told.try_recv() {
             sent |= self.signalled(stream, signal, outbox);
         }
+        let behind = behind(self.embedding.limits.delivery_stall_ms);
         for (stream, live) in &mut self.live {
-            sent |= live.serve(*stream, outbox);
+            sent |= live.serve(*stream, outbox, now);
+            live.fall_behind(*stream, now, behind);
         }
         self.live.retain(|_, live| live.owner.is_some());
         sent
@@ -326,6 +410,7 @@ impl<'a> Streams<'a> {
             Signal::Stopped(ran, cleanup) => live.ran(stream, ran, cleanup, outbox),
             Signal::Done(_) => {
                 live.joined();
+                self.embedding.admitting.free(self.key(stream));
                 false
             }
         }
@@ -385,15 +470,29 @@ impl Stream {
 
     /// Drains the client while nothing waits for credit, sends what
     /// credit allows, and ends the stream once its client is over.
-    fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox) -> bool {
+    fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
         let Some(client) = self.client.filter(|_| !self.ended) else {
             return false;
         };
         if self.pending.is_empty() && self.terminal.is_none() {
             self.drain(client);
         }
-        let sent = self.flush(stream, outbox);
+        let sent = self.flush(stream, outbox, now);
         sent | self.finish(stream, client, outbox)
+    }
+
+    /// Leaves a stream whose events have waited for credit for `behind`
+    /// by `now`: its client is shut down, which attempts a deliberate
+    /// Leave, and the stream ends as fallen behind, its session running.
+    fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
+        let waited = self
+            .starved
+            .map(|since| now.saturating_duration_since(since));
+        if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
+            tracing::warn!(session = %self.id, stream, "session stream fell behind");
+            self.reason = Some(EndReason::FellBehind);
+            self.shut_down();
+        }
     }
 
     /// Takes one delivery, or the client's end.
@@ -450,7 +549,11 @@ impl Stream {
     /// Sends the events waiting, in order, while the stream's credit
     /// covers each; one longer than the hub monitor accepts is dropped.
     /// A stream ended for another reason than its client drops them all.
-    fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox) -> bool {
+    /// The first event the link will not take for want of credit marks,
+    /// at `now`, since when the stream has waited; the wait ends only once
+    /// every event drained has gone, as the client is drained again only
+    /// then.
+    fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
         if self.reason.is_some() {
             self.pending.clear();
         }
@@ -461,11 +564,13 @@ impl Stream {
                 record: RelayStream::Event(event.clone()),
             };
             let Some(taken) = self.taken(outbox.send(&record), stream) else {
+                self.starved.get_or_insert(now);
                 return sent;
             };
             sent |= taken;
             self.pending.pop_front();
         }
+        self.starved = None;
         sent
     }
 
@@ -552,6 +657,14 @@ fn ended(
             message: terminal.error.message,
         },
     }
+}
+
+/// The release constant fraction of the relay's own
+/// `deadlines.delivery_stall_ms` a stream may wait for credit before it
+/// is left (resolution #412, item 11): three quarters, so the relay leaves
+/// before the session daemon's own stall deadline would drop its client.
+fn behind(delivery_stall_ms: u32) -> Duration {
+    Duration::from_millis(u64::from(delivery_stall_ms) * 3 / 4)
 }
 
 fn refusal(cause: Cause, message: String) -> StreamRefused {
@@ -861,6 +974,11 @@ pub(crate) mod tests {
         success()
     }
 
+    /// The fake library's calls.
+    pub(crate) fn functions() -> &'static Functions {
+        &FAKE
+    }
+
     static FAKE: Functions = Functions {
         create,
         run,
@@ -930,7 +1048,8 @@ pub(crate) mod tests {
             std::fs::create_dir_all(executables.join(version)).unwrap();
         }
         let home = HomeLayout::at(folder.path()).unwrap();
-        let limits = climon2_core::config::Limits::default();
+        let limits = climon2_core::config::RelayLimits::default();
+        let library = limits.library();
         let embedding = Embedding {
             load: load(),
             executables: Some(ExecutableHome::new(&executables).unwrap()),
@@ -938,8 +1057,9 @@ pub(crate) mod tests {
             runtime: folder.path().join("run"),
             escape: ControlKey::from_byte(0x1d).unwrap(),
             take_control: None,
-            limits: limits.library(),
-            stack: limits.admission().stack_bytes,
+            limits: library,
+            admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
+            unsent_bytes: limits.queue_bytes_total(),
             filter: "info".to_owned(),
         };
         (folder, embedding)
@@ -1069,7 +1189,7 @@ pub(crate) mod tests {
         let deadline = Instant::now() + WAIT;
         while !done(streams, link) {
             assert!(Instant::now() < deadline, "sent {:?}", link.sent);
-            streams.serve(link);
+            streams.serve(link, Instant::now());
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1148,7 +1268,7 @@ pub(crate) mod tests {
     #[test]
     fn stream_opened_says_whether_the_session_had_a_controller() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         streams.hear(vec![open(1, 0x20), open(2, 0x21)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));
@@ -1165,7 +1285,7 @@ pub(crate) mod tests {
     #[test]
     fn str_02_a_stream_is_one_client_from_open_to_its_run_report() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         streams.hear(vec![open(1, 1)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
@@ -1198,7 +1318,7 @@ pub(crate) mod tests {
             tail,
             ["release_communication", "release_control", "destroy"]
         );
-        streams.serve(&mut link);
+        streams.serve(&mut link, Instant::now());
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         drop(relay.folder);
     }
@@ -1220,7 +1340,7 @@ pub(crate) mod tests {
             })
         };
         let relay = Relay::new(&["2.5.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         let other = |version: &'static str| {
             move |id: &SessionId| {
@@ -1273,13 +1393,133 @@ pub(crate) mod tests {
         );
     }
 
+    /// LIM-03 (LM7): once the relay's admission is exhausted, a stream it
+    /// cannot admit is refused as "relay out of resources", saying what is
+    /// short, while the link and the stream already open carry on; once
+    /// that stream's client is joined, its room admits the next.
+    #[test]
+    fn lim_03_a_stream_past_the_relays_admission_is_refused_out_of_resources() {
+        const CLIENT: u64 = 262_144 + 3 * 1_048_576 + 2 * 2_097_152;
+        let mut relay = Relay::new(&["2.4.0"]);
+        let settings = climon2_core::config::Admission {
+            total_bytes: 64 * 1_048_576 + CLIENT,
+            ..climon2_core::config::RelayLimits::default().admission()
+        };
+        relay.embedding.admitting = Arc::new(Admitting::counting(settings, 1 << 20, || 4096));
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [opened()]);
+        streams.hear(vec![open(2, 2)], advertised, &mut link);
+        let short = format!("not enough memory: {CLIENT} bytes needed, 0 bytes available");
+        assert_eq!(
+            link.on(2),
+            [RelayStream::Refused(StreamRefused {
+                cause: Cause::OutOfResources,
+                error: Error {
+                    origin: native::ORIGIN_LIBRARY,
+                    code: String::new(),
+                    message: short,
+                },
+            })]
+        );
+        let fake = the_fake(1);
+        fake.deliver(vec![display(b"still")]);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(1), [shown(b"still")]);
+
+        streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 1)
+        });
+        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        streams.hear(vec![open(3, 2)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(3), [opened()]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// Serves `streams` at the moment `now` until `done` says the link has
+    /// what it waits for.
+    fn served_at(
+        streams: &mut Streams<'_>,
+        link: &mut Link,
+        now: Instant,
+        mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
+    ) {
+        let deadline = Instant::now() + WAIT;
+        while !done(streams, link) {
+            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+            streams.serve(link, now);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn shut_down(fake: &Fake) -> bool {
+        fake.calls().iter().any(|call| call == "shutdown")
+    }
+
+    /// LIM-05 (L4, LM11): a busy stream whose drained events have waited
+    /// for credit for three quarters of `deadlines.delivery_stall_ms`, so
+    /// that its client has not been drained for that long, is left
+    /// deliberately, its client shut down, and ends as fallen behind with
+    /// its run report; not a moment before. Credit that lets every event
+    /// go times it afresh, credit for only some of them does not, and
+    /// another stream carries on throughout.
+    #[test]
+    fn lim_05_a_stream_without_credit_for_most_of_the_stall_deadline_is_left() {
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x31), open(2, 0x32)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        link.credit.insert(1, EVENT);
+        let busy = the_fake(0x31);
+        busy.deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        streams.serve(&mut link, start);
+        assert_eq!(link.on(1), [shown(b"one")]);
+        streams.serve(&mut link, at(2000));
+        assert!(!shut_down(busy), "left early");
+        *link.credit.get_mut(&1).unwrap() += 2 * EVENT;
+        streams.serve(&mut link, at(2000));
+        assert_eq!(link.on(1), [shown(b"two"), shown(b"six")]);
+        busy.deliver(vec![display(b"ten"), display(b"won")]);
+        streams.serve(&mut link, at(2001));
+        assert_eq!(link.on(1), [], "the credit is spent");
+        streams.serve(&mut link, at(5000));
+        assert!(!shut_down(busy), "the wait began again once all had gone");
+        *link.credit.get_mut(&1).unwrap() += EVENT;
+        streams.serve(&mut link, at(5000));
+        assert_eq!(link.on(1), [shown(b"ten")]);
+
+        the_fake(0x32).deliver(vec![display(b"other")]);
+        streams.serve(&mut link, at(5000));
+        assert_eq!(link.on(2), [shown(b"other")]);
+        streams.serve(&mut link, at(5001));
+        assert!(shut_down(busy), "one event out ends no wait");
+        served_at(&mut streams, &mut link, at(5001), |_, link| has(link, 1));
+        assert_eq!(link.on(1), [stopped(EndReason::FellBehind)]);
+        assert!(!shut_down(the_fake(0x32)), "the other stream carries on");
+        streams.close();
+        served_at(&mut streams, &mut link, at(6000), |streams, _| {
+            streams.idle()
+        });
+    }
+
     /// A relay that runs from no version folder refuses every stream as a
     /// missing version.
     #[test]
     fn a_relay_outside_an_installation_refuses_streams_as_missing_versions() {
         let mut relay = Relay::new(&[]);
         relay.embedding.executables = None;
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         let older = |id: &SessionId| {
             let mut metadata = metadata(id.bytes()[15], "vim");
@@ -1299,7 +1539,7 @@ pub(crate) mod tests {
     #[test]
     fn a_request_the_library_refuses_is_answered_request_refused() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             6,
@@ -1353,7 +1593,7 @@ pub(crate) mod tests {
     #[test]
     fn lim_04_events_wait_for_credit_and_the_client_is_not_drained_meanwhile() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, event_length(&event(b"one")));
         streams.hear(vec![open(1, 7)], advertised, &mut link);
@@ -1367,7 +1607,7 @@ pub(crate) mod tests {
         let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
         let before = drains(fake);
         for _ in 0..20 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
         }
         assert_eq!(drains(fake), before, "drained while an event waited");
         assert!(link.sent.is_empty());
@@ -1390,7 +1630,7 @@ pub(crate) mod tests {
     #[test]
     fn an_event_too_long_for_the_hub_monitor_is_dropped() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link {
             largest: Some(event_length(&event(b"ok"))),
             ..Link::default()
@@ -1411,7 +1651,7 @@ pub(crate) mod tests {
     #[test]
     fn a_broken_or_early_closed_stream_ends_with_its_reason() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, 0);
         streams.hear(vec![open(1, 9)], advertised, &mut link);
@@ -1419,7 +1659,7 @@ pub(crate) mod tests {
         link.on(1);
         the_fake(9).deliver(vec![display(b"unsent")]);
         for _ in 0..5 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
         }
         streams.broken(vec![1]);
         served(&mut streams, &mut link, |streams, link| {
@@ -1443,7 +1683,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_that_ends_by_itself_sends_its_events_then_its_end() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         link.credit.insert(1, 0);
         streams.hear(vec![open(1, 11)], advertised, &mut link);
@@ -1453,7 +1693,7 @@ pub(crate) mod tests {
         fake.deliver(vec![display(b"last words")]);
         fake.end();
         for _ in 0..20 {
-            streams.serve(&mut link);
+            streams.serve(&mut link, Instant::now());
             thread::sleep(Duration::from_millis(2));
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
@@ -1473,7 +1713,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_whose_drain_fails_ends_unproven() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             12,
@@ -1515,7 +1755,7 @@ pub(crate) mod tests {
     #[test]
     fn a_client_that_ends_without_evidence_ends_unproven() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         script(
             16,
@@ -1548,7 +1788,7 @@ pub(crate) mod tests {
     #[test]
     fn every_client_stops_when_the_link_ends() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         streams.hear(vec![open(1, 13), open(2, 14)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));
@@ -1579,7 +1819,7 @@ pub(crate) mod tests {
     #[test]
     fn auth_06_the_streams_say_which_sessions_are_open_and_controlled() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         assert_eq!(streams.sessions(), []);
         streams.hear(vec![open(1, 19), open(2, 20)], advertised, &mut link);
@@ -1621,7 +1861,7 @@ pub(crate) mod tests {
     #[test]
     fn loss_03_a_slow_leave_delays_no_other() {
         let relay = Relay::new(&["2.4.0"]);
-        let mut streams = Streams::new(&relay.embedding);
+        let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
         let slow = Duration::from_secs(3);
         script(

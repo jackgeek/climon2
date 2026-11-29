@@ -19,11 +19,14 @@
 //! (#509).
 
 use crate::{
-    advertise::Advertiser,
+    admit::Connection,
+    advertise::{Advertiser, coalesced, concerned},
     authority::{Authority, Incompatible, Linked, Sessions as Serving, Shown},
     counters::{self, Counted, Counters, Unauthenticated},
     discover::{Discovery, Heard},
+    door::{Door, Place},
     streams::{Embedding, Outbox, Streams},
+    unsent::Unsent,
 };
 use climon2_core::{
     SessionId,
@@ -42,6 +45,7 @@ use climon2_platform::{
     randomness,
 };
 use std::{
+    collections::BTreeSet,
     io,
     net::SocketAddr,
     sync::{
@@ -49,7 +53,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the acceptor waits for a connection before it checks whether
@@ -60,8 +64,13 @@ const ACCEPT_REST: Duration = Duration::from_millis(100);
 /// The longest one wait for bytes lasts, so that what discovery found and
 /// what a session's client delivered go out within it.
 const TICK: Duration = Duration::from_millis(10);
-/// The longest record this relay accepts: `relay.limits` arrives later, and
-/// this is the default receive ceiling of `payload.wire_frame_bytes`.
+/// The longest one send waits for the socket to take bytes.
+const WRITE_WAIT: Duration = Duration::from_millis(1);
+/// How long what a connection has still to send may take once its link
+/// is over.
+const FINISH: Duration = Duration::from_secs(1);
+/// The longest record the tests' hub monitors accept.
+#[cfg(test)]
 const LARGEST_RECORD: u32 = 1_048_576;
 
 /// The time now on this process's clock, as the link code takes it.
@@ -208,6 +217,8 @@ struct Relay {
     connections: AtomicU64,
     sessions: Sessions,
     embedding: Embedding,
+    /// The places of connections that have not authenticated yet.
+    door: Door,
     /// The connections that failed before authentication (R8, R12).
     unauthenticated: Arc<Mutex<Unauthenticated>>,
 }
@@ -275,8 +286,7 @@ impl Links {
         let unauthenticated = Arc::new(Mutex::new(Unauthenticated::new(moved())));
         let relay = Arc::new(Relay {
             identity,
-            hello: Hello::new(env!("CARGO_PKG_VERSION"), name, LARGEST_RECORD)
-                .expect("this release's Hello is valid"),
+            hello: largest(name, embedding.limits.wire_frame_bytes),
             invitations: invitations.clone(),
             remembered: remembered.clone(),
             authority: authority.clone(),
@@ -284,6 +294,7 @@ impl Links {
             sessions,
             embedding,
             unauthenticated: Arc::clone(&unauthenticated),
+            door: Door::default(),
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
@@ -385,6 +396,12 @@ impl Links {
     }
 }
 
+/// The Hello this relay states, under `name`: the longest record it
+/// accepts is `relay.limits.payload.wire_frame_bytes`, `largest`.
+fn largest(name: &str, largest: u32) -> Hello {
+    Hello::new(env!("CARGO_PKG_VERSION"), name, largest).expect("this release's Hello is valid")
+}
+
 impl Drop for Links {
     /// Every link closes as "relay stopping", and the listener closes once
     /// the acceptor has seen the relay stop and every connection's thread
@@ -413,14 +430,12 @@ fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
     }
 }
 
-/// Gives an accepted connection its thread, and rests after the listener
-/// failed.
+/// Gives an accepted connection its thread while a place is free for a
+/// connection that has not authenticated, and closes it at once, with
+/// nothing sent, while none is; rests after the listener failed.
 fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     match accepted {
-        Ok(stream) => {
-            let relay = Arc::clone(relay);
-            Some(thread::spawn(move || connection(stream, &relay)))
-        }
+        Ok(stream) => admitted(stream, relay),
         Err(error) => {
             if let Some(rest) = rest(&error) {
                 tracing::warn!(%error, "relay cannot accept a connection");
@@ -431,6 +446,21 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
     }
 }
 
+/// The thread of `stream`, a connection just accepted, while a place is
+/// free for a connection that has not authenticated; otherwise it closes
+/// at once, with nothing sent, and is counted as unauthenticated (R8).
+fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
+    let Some(place) = relay.door.enter() else {
+        relay.unauthenticated().failed(stream.peer_address().ok());
+        return None;
+    };
+    let relay = Arc::clone(relay);
+    let admitted = relay.embedding.admitting.connection();
+    Some(thread::spawn(move || {
+        connection(stream, &relay, &admitted, place);
+    }))
+}
+
 /// How long to rest after a failed accept: not at all when nothing arrived
 /// in time, and briefly when the listener itself failed.
 fn rest(error: &io::Error) -> Option<Duration> {
@@ -439,7 +469,9 @@ fn rest(error: &io::Error) -> Option<Duration> {
 
 /// Runs the relay's end of one connection to its end, then stops every
 /// session stream's client and waits until each is cleaned up and joined.
-fn connection(stream: LinkStream, relay: &Relay) {
+/// `admitted` holds the connection's socket and buffers in admission, and
+/// `place` its place until its link is established.
+fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut place: Place) {
     let number = relay.connections.fetch_add(1, Ordering::Relaxed);
     let address = stream.peer_address().ok();
     let remembered = relay.remembered.keys();
@@ -449,10 +481,10 @@ fn connection(stream: LinkStream, relay: &Relay) {
     let mut end = end.admitting(move |hub| admission(&remembered, &authority, number, hub));
     let mut held = Held::new(number, address);
     let mut advertising = None;
-    let mut streams = Streams::new(&relay.embedding);
-    let mut wire = Wire::new(stream);
+    let mut streams = Streams::new(&relay.embedding, admitted.id());
     let between = |end: &mut RelayEnd| {
         keep(end, relay, &mut held)?;
+        place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
         let heard = (end.records(), end.violations());
         held.violated(&relay.authority, heard.1.len());
@@ -461,24 +493,20 @@ fn connection(stream: LinkStream, relay: &Relay) {
             counters: &mut held.counters,
         };
         let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
-        let served = advertising.as_ref().map(|it| it.advertiser.served());
-        let open = streams.sessions();
-        let serving = Serving {
-            served: served.unwrap_or_default(),
-            open,
-        };
-        held.sessions(&relay.authority, serving);
+        held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
+    let mut wire = Wire::new(stream, relay.embedding.unsent_bytes);
     if let Err(error) = drive(&mut end, &mut wire, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    wire.finish();
     held.counted(&end, &wire, relay);
     over(&end, relay, number, address);
     forsaken(end.link(), relay, held.key);
     streams.close();
     while !streams.idle() {
-        streams.serve(&mut Over);
+        streams.serve(&mut Over, Instant::now());
         thread::sleep(TICK);
     }
 }
@@ -597,7 +625,7 @@ fn stream_sessions(
     };
     streams.hear(records, advertised, outbox);
     streams.broken(broken);
-    streams.serve(outbox)
+    streams.serve(outbox, Instant::now())
 }
 
 /// What one connection has made known so far: to the store, that its hub
@@ -711,6 +739,18 @@ fn revision(opening: &Opening) -> Option<u16> {
     }
 }
 
+/// What the relay's screen shows of the sessions `advertising` serves and
+/// `streams` has open: none while no link advertises, and how many live
+/// sessions are not served for want of room (#412, item 3).
+fn serving(advertising: Option<&Advertising>, streams: &Streams<'_>) -> Serving {
+    let advertiser = advertising.map(|advertising| &advertising.advertiser);
+    Serving {
+        served: advertiser.map(Advertiser::served).unwrap_or_default(),
+        open: streams.sessions(),
+        unserved: advertiser.map_or(0, Advertiser::unserved),
+    }
+}
+
 /// One link's advertisement: its discovery and what it has advertised.
 struct Advertising {
     discovery: Discovery,
@@ -718,19 +758,63 @@ struct Advertising {
 }
 
 impl Advertising {
-    /// Advertises over `end` what discovery found since the last call:
+    /// Advertises over `end` what discovery found since the last call, at
+    /// most one change per session, once stream 0 has sent everything
+    /// queued before; until then what discovery finds waits, so the relay
+    /// keeps at most one pending change per session (ADV-06, W17).
     /// [`Next::Step`] when that queued a record, so it goes out at once.
     fn tell(&mut self, end: &mut RelayEnd) -> Next {
-        let mut next = Next::Wait;
-        for heard in self.discovery.heard() {
-            for advertisement in self.advertisements(heard) {
-                next = Next::Step;
-                if let Err(refused) = end.send(&RelayRecord::Advertisement(advertisement)) {
-                    tracing::warn!(?refused, "relay cannot advertise a session");
-                }
-            }
+        if end.control_queued() {
+            return Next::Wait;
+        }
+        let held = self.advertiser.held();
+        let heard = self.discovery.heard();
+        let advertisements = heard
+            .into_iter()
+            .flat_map(|heard| self.advertisements(heard));
+        let changes = coalesced(advertisements.collect(), |id| held.contains(&id));
+        let next = [Next::Wait, Next::Step][usize::from(!changes.is_empty())];
+        for advertisement in changes {
+            self.send(end, advertisement, &held);
         }
         next
+    }
+
+    /// Sends `advertisement`. A session longer than the hub monitor
+    /// accepts is not advertised, and one the hub monitor held, as `held`
+    /// says, is withdrawn.
+    fn send(
+        &mut self,
+        end: &mut RelayEnd,
+        advertisement: Advertisement,
+        held: &BTreeSet<[u8; 16]>,
+    ) {
+        let session = concerned(&advertisement);
+        match end.send(&RelayRecord::Advertisement(advertisement)) {
+            Ok(()) => {}
+            Err(climon2_link::Refused::TooLong) => self.too_long(end, session, held),
+            Err(refused) => tracing::warn!(?refused, "relay cannot advertise a session"),
+        }
+    }
+
+    /// The link would not take the advertisement of `session`, if it
+    /// concerns one, as longer than the hub monitor accepts: it is not
+    /// advertised, and withdrawn if the hub monitor held it, as `held`
+    /// says. Only a Session record can be that long.
+    fn too_long(
+        &mut self,
+        end: &mut RelayEnd,
+        session: Option<[u8; 16]>,
+        held: &BTreeSet<[u8; 16]>,
+    ) {
+        let Some(id) = session else {
+            return;
+        };
+        tracing::warn!("a session is too long for the hub monitor to accept");
+        self.advertiser.unsendable(id);
+        if held.contains(&id) {
+            let _ = end.send(&RelayRecord::Advertisement(Advertisement::Withdrawn(id)));
+        }
     }
 
     fn advertisements(&mut self, heard: Heard) -> Vec<Advertisement> {
@@ -756,26 +840,52 @@ fn advertise(
     }
     let advertising = advertising.get_or_insert_with(|| Advertising {
         discovery: (sessions.discover)(),
-        advertiser: Advertiser::new(sessions.own.clone()),
+        advertiser: Advertiser::holding(sessions.own.clone(), crate::advertise::most()),
     });
     advertising.tell(end)
 }
 
 /// One TCP connection and this process's clock, as the link code is
 /// driven over them, and the bytes sent and received over it (R11).
+/// What it sends goes to the socket as far as the socket takes it at once,
+/// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
+/// hub monitor that reads nothing never holds the connection's thread.
 struct Wire {
     stream: LinkStream,
+    unsent: Unsent,
     sent: u64,
     received: u64,
 }
 
 impl Wire {
-    fn new(stream: LinkStream) -> Self {
+    /// `stream`, holding at most `most` bytes it has not sent.
+    fn new(stream: LinkStream, most: u64) -> Self {
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
         Self {
             stream,
+            unsent: Unsent::new(most),
             sent: 0,
             received: 0,
         }
+    }
+
+    /// Once the link is over, what still waits goes out within
+    /// [`FINISH`], so that a hub monitor still reading gets the relay's
+    /// Close; to one that reads nothing, nothing more.
+    fn finish(&mut self) {
+        let deadline = Instant::now() + FINISH;
+        while !self.unsent.waiting().is_empty() && Instant::now() < deadline {
+            if self.flush().is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Hands the socket what waits, as far as it takes it at once.
+    fn flush(&mut self) -> io::Result<()> {
+        let stream = &mut self.stream;
+        self.unsent
+            .send(|bytes| stream.write_some(bytes, WRITE_WAIT))
     }
 }
 
@@ -785,12 +895,13 @@ impl Carrier for Wire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.stream.write_all(bytes)?;
+        self.unsent.hold(bytes)?;
         self.sent += bytes.len() as u64;
-        Ok(())
+        self.flush()
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        self.flush()?;
         let wait = wait.map_or(TICK, |wait| wait.min(TICK));
         let received = self.stream.read(buffer, wait)?;
         self.received += received as u64;
@@ -941,7 +1052,7 @@ mod tests {
         }
 
         fn dial(&self) -> Wire {
-            Wire::new(link_socket::dial(self.address, WAIT).unwrap())
+            Wire::new(link_socket::dial(self.address, WAIT).unwrap(), u64::MAX)
         }
 
         /// A hub monitor named `name` pairs with `pin`; its key, and the
@@ -983,34 +1094,49 @@ mod tests {
             hub.link().clone()
         }
 
-        /// A hub monitor with `own` links and, once the relay's discovery
-        /// has started, feeds it `heard`; it closes the link when the
-        /// relay's advertisement holds `count` records, and gives them.
+        /// A hub monitor with `own` links, feeds its discovery each of
+        /// `batches` in turn, each once the one before has been advertised,
+        /// and closes the link once each batch's count of advertisements
+        /// has arrived; what it was told.
         fn advertised(
             &self,
             own: StaticKey,
-            heard: Vec<Heard>,
-            count: usize,
+            batches: Vec<(Vec<Heard>, usize)>,
         ) -> Vec<Advertisement> {
-            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+            self.advertised_within(own, 1_048_576, batches)
+        }
+
+        /// As [`Running::advertised`], by a hub monitor that accepts
+        /// records of at most `largest` bytes.
+        fn advertised_within(
+            &self,
+            own: StaticKey,
+            largest: u32,
+            batches: Vec<(Vec<Heard>, usize)>,
+        ) -> Vec<Advertisement> {
+            let hello = Hello::new("9.9.9", "laptop", largest).unwrap();
             let relay = self.identity.public();
             let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
-            let mut heard = Some(heard);
+            let total: usize = batches.iter().map(|(_, count)| count).sum();
+            let mut batches = batches.into_iter();
+            let mut due = 0;
             let mut advertised = Vec::new();
             let before = self.fed.started();
             let mut between = |hub: &mut HubEnd| {
-                if self.fed.started() > before
-                    && let Some(heard) = heard.take()
-                {
-                    heard.into_iter().for_each(|heard| self.fed.feed(heard));
-                }
                 for record in hub.records() {
                     let RelayRecord::Advertisement(advertisement) = record else {
                         panic!("only advertisement: {record:?}");
                     };
                     advertised.push(advertisement);
                 }
-                if advertised.len() < count || !matches!(hub.link(), Link::Established(_)) {
+                if self.fed.started() > before
+                    && advertised.len() >= due
+                    && let Some((heard, count)) = batches.next()
+                {
+                    due += count;
+                    heard.into_iter().for_each(|heard| self.fed.feed(heard));
+                }
+                if advertised.len() < total || !matches!(hub.link(), Link::Established(_)) {
                     return Ok(Next::Wait);
                 }
                 hub.close(HubClose::Disconnected).unwrap();
@@ -1413,21 +1539,138 @@ mod tests {
     fn adv_01_an_established_link_is_told_what_its_discovery_finds() {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
-        let heard = vec![
+        let first = vec![
             Heard::Found(live(1, "vim")),
             Heard::Found(live(0xee, "c2 relay")),
             Heard::Passed { complete: false },
+        ];
+        let later = vec![
             Heard::Found(live(2, "top")),
             Heard::Found(Found::Uncertain(id(3))),
             Heard::Passed { complete: false },
-            Heard::Found(Found::Stale(id(1))),
         ];
-        let advertised = relay.advertised(own, heard, 4);
+        let stale = vec![Heard::Found(Found::Stale(id(1)))];
+        let advertised = relay.advertised(own, vec![(first, 2), (later, 1), (stale, 1)]);
+
         assert_eq!(session(&advertised[0]), id(1).bytes());
         assert_eq!(advertised[1], Advertisement::SnapshotComplete);
         assert_eq!(session(&advertised[2]), id(2).bytes());
         assert_eq!(advertised[3], Advertisement::Withdrawn(id(1).bytes()));
         assert_eq!(relay.fed.started(), 1, "one discovery for the link");
+    }
+
+    /// ADV-06 (W13): a session longer than the hub monitor's stated
+    /// ceiling is not advertised, and one the hub monitor held that grows
+    /// past it is withdrawn, while one that fits is still advertised.
+    #[test]
+    fn adv_06_a_session_too_long_for_the_hub_monitor_is_not_advertised() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let long = "x".repeat(5000);
+        let first = vec![
+            Heard::Found(live(1, "vim")),
+            Heard::Passed { complete: false },
+        ];
+        let grown = vec![
+            Heard::Found(live(1, &long)),
+            Heard::Found(live(2, &long)),
+            Heard::Found(live(3, "top")),
+        ];
+        let advertised = relay.advertised_within(own, 4096, vec![(first, 2), (grown, 2)]);
+        assert_eq!(session(&advertised[0]), id(1).bytes());
+        assert_eq!(advertised[1], Advertisement::SnapshotComplete);
+        assert_eq!(advertised[2], Advertisement::Withdrawn(id(1).bytes()));
+        assert_eq!(session(&advertised[3]), id(3).bytes());
+    }
+
+    /// Whether the relay closed `stream` within `wait`, sending nothing.
+    fn closed_within(stream: &mut std::net::TcpStream, wait: Duration) -> bool {
+        use std::io::Read;
+        stream.set_read_timeout(Some(wait)).unwrap();
+        matches!(stream.read(&mut [0; 1]), Ok(0))
+    }
+
+    /// SEC-05 (T5, LM8): while a hub monitor is linked, eight connections
+    /// that have not authenticated are held, a ninth is closed at once
+    /// with nothing sent, and the established link is never cut; once one
+    /// of the eight goes, a new connection is held again.
+    #[test]
+    fn sec_05_a_ninth_unauthenticated_connection_is_closed_at_once() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let dial = || std::net::TcpStream::connect(relay.address).unwrap();
+        let mut flooded = false;
+        let link = relay.link_until(own, "laptop", || {
+            if !std::mem::replace(&mut flooded, true) {
+                let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
+                thread::sleep(Duration::from_millis(200));
+                let mut ninth = dial();
+                assert!(
+                    closed_within(&mut ninth, Duration::from_secs(2)),
+                    "ninth held"
+                );
+                // LOG-04 (R8): the refusal at the cap is counted.
+                assert_eq!(relay.unauthenticated(1), 1, "the ninth is counted");
+                for stream in &mut held {
+                    let held_open = !closed_within(stream, Duration::from_millis(20));
+                    assert!(held_open, "one of the eight was closed");
+                }
+                held.pop();
+                thread::sleep(Duration::from_millis(200));
+                let mut next = dial();
+                assert!(
+                    !closed_within(&mut next, Duration::from_millis(300)),
+                    "next refused"
+                );
+            }
+            true
+        });
+        assert_eq!(link, Link::Ended(Ended::Left(HubClose::Disconnected)));
+    }
+
+    /// LIM-05 and LOSS-01 (owner's decision on #514, 2026-11-29): a hub
+    /// monitor that links and then reads nothing, while the relay has far
+    /// more to send than the sockets between them hold, never stops the
+    /// relay's own timers. The relay still hears the silence and loses the
+    /// link 15 seconds after the hub monitor last sent anything.
+    #[test]
+    fn a_hub_monitor_that_reads_nothing_never_stops_the_relays_timers() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+        let identity = relay.identity.public();
+        let mut hub = HubEnd::dialling(Revisions::published(), own, identity, hello);
+        let before = relay.fed.started();
+        let mut wire = relay.dial();
+        let linked = |hub: &mut HubEnd| {
+            Ok([Next::Wait, Next::Stop][usize::from(matches!(hub.link(), Link::Established(_)))])
+        };
+        drive(&mut hub, &mut wire, &mut System, linked).unwrap();
+        let silent = std::time::Instant::now();
+        let deadline = silent + WAIT;
+        while relay.fed.started() == before {
+            assert!(std::time::Instant::now() < deadline, "no discovery started");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let long = "x".repeat(60_000);
+        for last in 0..100 {
+            relay.fed.feed(Heard::Found(live(last, &long)));
+        }
+        relay.fed.feed(Heard::Passed { complete: false });
+        let deadline = silent + Duration::from_secs(25);
+        while !matches!(relay.links.shown().state, crate::authority::State::Lost(_)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the relay never heard the silence"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            silent.elapsed() >= Duration::from_secs(14),
+            "{:?}",
+            silent.elapsed()
+        );
+        drop(wire);
     }
 
     /// X12: a connection that never links starts no discovery, so it
@@ -1445,7 +1688,7 @@ mod tests {
         );
 
         let heard = vec![Heard::Found(live(1, "vim"))];
-        relay.advertised(own.clone(), heard, 1);
+        relay.advertised(own.clone(), vec![(heard, 1)]);
         let deadline = std::time::Instant::now() + WAIT;
         while !relay.fed.stopped(0) {
             assert!(
@@ -1458,7 +1701,7 @@ mod tests {
             Heard::Found(live(1, "vim")),
             Heard::Passed { complete: false },
         ];
-        let advertised = relay.advertised(own, heard, 2);
+        let advertised = relay.advertised(own, vec![(heard, 2)]);
         assert_eq!(session(&advertised[0]), id(1).bytes(), "advertised again");
         assert_eq!(relay.fed.started(), 2);
     }
