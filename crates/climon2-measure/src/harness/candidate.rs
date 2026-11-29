@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -190,6 +191,38 @@ impl User {
         let mut command = self.script(args);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let output = bounded(command, CLI)?;
+        check(
+            &output.status.success(),
+            &format!("run c2 {args:?}"),
+            &output.stderr,
+        )?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// The installed `c2` with `args` and `input` on its standard input, as
+    /// a script runs it; its standard output once it exits successfully
+    /// within its bound.
+    pub fn piped(&self, args: &[&str], input: &str) -> io::Result<String> {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let mut command = self.script(&args);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(input.as_bytes())?;
+        }
+        let deadline = Instant::now() + CLI;
+        while child.try_wait()?.is_none() {
+            if Instant::now() >= deadline {
+                child.kill()?;
+                child.wait()?;
+                return Err(io::Error::other(format!("c2 {args:?} outlived {CLI:?}")));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let output = child.wait_with_output()?;
         check(
             &output.status.success(),
             &format!("run c2 {args:?}"),
