@@ -272,6 +272,8 @@ enum Command {
 enum Retirement {
     /// Discovery proved its daemon gone: it is never retried.
     Gone(SessionAt),
+    /// Its relay was forgotten: it is never retried, and its stream ends.
+    RelayForgotten(SessionAt),
     /// A confirmed Delete, with whether it needs a Kill.
     Delete(Box<Subject>, bool),
     /// Its terminal model refused an update (#119): its open client fails
@@ -370,6 +372,15 @@ impl Supervisor {
     /// (owner decision on #116, 2026-11-16).
     pub(crate) fn forget(&self, id: SessionAt) {
         let _ = self.commands.send(Command::Retire(Retirement::Gone(id)));
+    }
+
+    /// `id`'s relay was forgotten (story 98): nothing retries it, and its
+    /// stream ends now, before any exit asked for next, however slowly
+    /// its relay answers or its link closes.
+    pub(crate) fn relay_forgotten(&self, id: SessionAt) {
+        let _ = self
+            .commands
+            .send(Command::Retire(Retirement::RelayForgotten(id)));
     }
 
     /// A confirmed Delete of `subject`'s session (#117): `kill` it first
@@ -795,6 +806,7 @@ impl State {
     fn retire(&mut self, retirement: Retirement) {
         match retirement {
             Retirement::Gone(id) => self.forget(id),
+            Retirement::RelayForgotten(id) => self.relay_forgotten(id),
             Retirement::Delete(subject, kill) => self.remove(*subject, kill),
             Retirement::Dropped(id, why) => self.fail(&id, why),
         }
@@ -805,6 +817,18 @@ impl State {
     fn forget(&mut self, id: SessionAt) {
         self.retrying.remove(&id);
         self.forgotten.insert(id);
+    }
+
+    /// A forgotten relay's session is never retried, and a stream its
+    /// relay answered is given up at once, as at the shutdown deadline:
+    /// the monitor holds nothing of the session's, so it has ended before
+    /// a shutdown that follows judges its departure.
+    fn relay_forgotten(&mut self, id: SessionAt) {
+        if let Some(instance) = self.instances.get(&id) {
+            instance.owner.give_up();
+            self.internals();
+        }
+        self.forget(id);
     }
 
     /// A confirmed Delete: its waiting start or retry is held until the
