@@ -32,12 +32,7 @@ impl MonitorArgs {
         let arguments: Vec<_> = arguments.into_iter().collect();
         match arguments.as_slice() {
             [] => Ok(Self::Start),
-            [verb, relay] if verb == PAIR || verb == PAIR_SHORTCUT => {
-                named(relay).map(|relay| Self::Pair { relay })
-            }
-            [verb, relay] if verb == FORGET || verb == FORGET_SHORTCUT => {
-                named(relay).map(|relay| Self::Forget { relay })
-            }
+            [verb, relay] => verb_named(verb).and_then(|make| named(relay).map(make)),
             _ => Err(UsageError),
         }
     }
@@ -50,6 +45,26 @@ impl MonitorArgs {
             Self::Forget { relay } => vec![FORGET.into(), relay.into()],
         }
     }
+}
+
+/// What a verb makes of the relay it is given.
+type Make = fn(String) -> MonitorArgs;
+
+/// Each verb that takes a relay: its name, its shortcut, and the arguments
+/// it makes of the relay.
+const VERBS: [(&str, &str, Make); 2] = [
+    (PAIR, PAIR_SHORTCUT, |relay| MonitorArgs::Pair { relay }),
+    (FORGET, FORGET_SHORTCUT, |relay| MonitorArgs::Forget {
+        relay,
+    }),
+];
+
+/// What the verb `verb`, by its name or its shortcut, makes of a relay.
+fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
+    let found = VERBS
+        .iter()
+        .find(|(name, shortcut, _)| verb == name || verb == shortcut);
+    found.map(|(_, _, make)| *make).ok_or(UsageError)
 }
 
 /// A verb's relay: Unicode, not empty and not a flag, so that no flag is

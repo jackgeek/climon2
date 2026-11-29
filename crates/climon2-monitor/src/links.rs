@@ -164,13 +164,20 @@ pub fn pair(
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let relays = pairing::load_relays(&store).map_err(Unpaired::Store)?;
-    let address = match one(relays.records(), relay) {
-        Ok(again) => again.address.clone(),
-        Err(Unnamed::None(_)) => relay.to_owned(),
-        Err(unnamed) => return Err(Unpaired::Named(unnamed)),
-    };
+    let address = address(relays.records(), relay).map_err(Unpaired::Named)?;
     let met = meet(&address, pin, largest_record)?;
     remember(&store, &address, met).map_err(Unpaired::Store)
+}
+
+/// The address `relay` names among `relays`: a remembered relay's, to pair
+/// again with it, or else `relay` itself, an address as typed. One that
+/// names several remembered relays names none.
+fn address(relays: &[Relay], relay: &str) -> Result<String, Unnamed> {
+    match one(relays, relay) {
+        Ok(again) => Ok(again.address.clone()),
+        Err(Unnamed::None(_)) => Ok(relay.to_owned()),
+        Err(unnamed) => Err(unnamed),
+    }
 }
 
 /// Forgets the remembered relay `relay` names (CM16-17, ST9): its record,

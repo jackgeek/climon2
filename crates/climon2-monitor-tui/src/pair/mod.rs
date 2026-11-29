@@ -14,15 +14,15 @@ use std::io::{self, BufRead, IsTerminal, Write};
 const PROMPT: &[u8] = b"PIN: ";
 const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
-/// Pairs with the relay `relay` names, as the user typed it: a remembered
-/// relay or an address. Success prints one line to stdout naming the relay
+/// Pairs with the relay `address` names, as the user typed it: an address,
+/// or a remembered relay to pair again with. Success prints one line to stdout naming the relay
 /// and its key fingerprint, to compare with the relay's screen, and exits
 /// 0. Every failure is the climon2 error code, with its reason.
-pub(crate) fn run(relay: &str) -> Result<u32, Error> {
+pub(crate) fn run(address: &str) -> Result<u32, Error> {
     let startup = Startup::read()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
-    let paired = links::pair(&startup.home, relay, pin, largest_record)
+    let paired = links::pair(&startup.home, address, pin, largest_record)
         .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired));
     Ok(0)

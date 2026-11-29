@@ -516,14 +516,26 @@ mod hold {
         /// record leaves the store was forgotten, and is never dialled.
         fn hold(mut self) {
             while !self.stopping() {
-                let relay = match record(&self.store, &self.relay) {
-                    Ok(Some(relay)) => relay,
-                    Ok(None) => return self.forgotten(),
-                    Err(_) => return,
+                let Some(relay) = self.remembered() else {
+                    return;
                 };
                 if !self.turn(&relay) {
                     return;
                 }
+            }
+        }
+
+        /// The relay's record now, while it is remembered: a relay whose
+        /// record has left the store is reported forgotten, and one whose
+        /// store cannot be read is let go.
+        fn remembered(&self) -> Option<Relay> {
+            match record(&self.store, &self.relay) {
+                Ok(Some(relay)) => Some(relay),
+                Ok(None) => {
+                    self.forgotten();
+                    None
+                }
+                Err(_) => None,
             }
         }
 

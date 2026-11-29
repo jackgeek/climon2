@@ -564,6 +564,9 @@ fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
     );
     let unnamed = links::forget(&home, "zz").unwrap_err();
     assert!(matches!(unnamed, Unnamed::None(_)), "{unnamed:?}");
+    // Separators alone are no fingerprint prefix, so they name nobody.
+    let unnamed = links::forget(&home, ":- ").unwrap_err();
+    assert!(matches!(unnamed, Unnamed::None(_)), "{unnamed:?}");
     assert_eq!(relays(&home).len(), 1);
     KeyStore::open(&home.links())
         .unwrap()
