@@ -85,6 +85,47 @@ home, then both CLIs list both versions and both clients deliver command exit
 statuses. With no prior archive, the first-release gate explicitly reports that
 no compatibility evidence was fabricated.
 
+### Test hooks in archive mode
+
+A test that sets a test hook must also say what it does against an archive,
+whose binaries ignore every hook. `cargo test -p xtask --test test_hooks`
+enforces this. It treats as a hook every `CLIMON2_*` name that crate code
+under `crates/*/src` holds only behind the `test-hooks` feature. It then fails
+on every test here that sets a hook (directly, or through a helper, constant
+or shell line), unless the test or a helper on that route calls `archive()`
+or reads `CLIMON2_E2E_ARCHIVE` itself. A helper that sets a hook only inside
+`if let Some(..) = parameter` sets it only for callers that pass something
+other than `None`. A test passes the guard by returning early or expecting
+the archive's behaviour (LOSS-07, 5ce07dcc), or by getting the effect in a
+way that works in both modes (PAIR-08 and AUTH-03 restart the hub monitor
+instead of moving its clock, ef4a51d5). A helper whose hook only steadies a
+value its callers do not depend on gives the hook only outside archive mode.
+
+## Waiting on effects
+
+Wait on the effect a step's assertion reads. Never wait on an earlier log
+line, or on part of a frame that is still being drawn. A process logs a line
+when it reaches a point, and may still write the store, the file or the rest
+of the frame after that. A test that reads as soon as the line appears races
+the writer and loses on a slow or loaded runner. Each of these cost a CI
+failure:
+
+- #572 (STO-03, `forget.rs`): the hub monitor logs how a "not paired" dial
+  ended before it marks `forgotten_by_relay` in `relays.json`. The scenarios
+  waited for that line, then read the mark as false. They now also wait for
+  "not dialled again", which is logged once the mark is written.
+- #576 (AUTH-03, `support/pair.rs`): the relay draws its key bar last in a
+  frame. `press_stop` pressed `s` once the new link's detail row was drawn,
+  read a key bar still being redrawn, and never confirmed Stop. It now waits
+  for the stop box itself, or for the relay to leave its screen.
+- #578 (LOSS-07, `loss.rs`): the test moved the links' clock as soon as the
+  proxy accepted a dial, while that dial's opening, timed on the same clock,
+  was still running. It now moves the clock only once the strip shows the
+  monitor waiting ("next attempt in 55–60s").
+
+Where the effect has no line of its own, poll the store or file itself until
+it holds the value, within `TIMEOUT`.
+
 ## Library layer
 
 `tests/library.rs` loads the installed client library,

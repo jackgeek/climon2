@@ -607,6 +607,9 @@ struct Instance {
     phase: Phase,
     /// Whether it is retried, decided once it is over.
     retry: Option<Retry>,
+    /// Why it waits for admission where it would run, when that is how it
+    /// is retried.
+    awaiting: Option<String>,
     /// The command's final outcome came through it: nothing retries it.
     finished: bool,
     /// Accepted requests awaiting their answers, by request ID: at most
@@ -1197,10 +1200,13 @@ impl State {
         self.starts(now);
         self.slow(now);
         self.conditions();
-        let reserved = self
-            .admitted
-            .bytes()
-            .saturating_add(self.context.links().bytes);
+        let reserved = [
+            self.admitted.bytes(),
+            self.context.links().bytes,
+            self.context.relays.listings(),
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1300,7 +1306,10 @@ impl State {
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
         let links = self.context.links();
-        let outside = self.context.outside.saturating_add(links.bytes);
+        let listings = self.context.relays.listings();
+        let outside = [self.context.outside, links.bytes, listings]
+            .into_iter()
+            .fold(0, u64::saturating_add);
         let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
             bytes: admission.total_bytes.saturating_sub(outside),
@@ -1499,6 +1508,7 @@ impl State {
                     role,
                     phase: Phase::Creating,
                     retry: None,
+                    awaiting: None,
                     finished: false,
                     pending: BTreeMap::new(),
                     next: Some(self.context.first.request),
@@ -1623,6 +1633,16 @@ impl State {
         if let Some(recovery) = recovery(retry, why) {
             self.tell(id, ClientEvent::Recovery(recovery));
         }
+    }
+
+    /// The session waits resource-blocked with why, reconsidered after the
+    /// admission interval, unless discovery proved it gone.
+    fn await_admission(&mut self, subject: Subject, why: String) {
+        if self.forgotten.contains(&subject.at()) {
+            return;
+        }
+        let until = Instant::now() + self.interval();
+        self.queue.push_blocked(subject, Lane::Retry, (why, until));
     }
 
     /// Schedules the session's next attempt after its backoff, unless
@@ -1896,6 +1916,7 @@ impl State {
         }
         let retry = [retry, Retry::None][usize::from(instance.finished)];
         instance.retry = Some(retry);
+        instance.awaiting = (retry == Retry::Admission).then(|| why.clone());
         self.recover(id, why, retry);
     }
 
@@ -1934,7 +1955,8 @@ impl State {
         if let Some(instance) = self.instances.get(id) {
             instance.owner.release();
         }
-        if let Some(event) = phase.over(why.clone()).filter(|_| self.follows(id)) {
+        let event = phase.over(why.clone()).map(|event| awaited(event, retry));
+        if let Some(event) = event.filter(|_| self.follows(id)) {
             self.tell(id, event);
         }
         self.decide(id, why, retry);
@@ -1953,31 +1975,34 @@ impl State {
         self.admitted.free(&Holder::Instance(id.clone()));
         let cleaned = self.joined(id, &mut instance.evidence, destroyed);
         if let Some(removal) = self.removing.get_mut(id) {
-            removal.resume |= instance.retry == Some(Retry::Passive);
+            removal.resume |= matches!(instance.retry, Some(Retry::Passive | Retry::Admission));
             return self.cleaned(id, cleaned);
         }
-        self.retry_cleaned(id, instance.retry, instance.subject, cleaned);
+        let retry = (instance.retry, instance.awaiting);
+        self.retry_cleaned(id, retry, instance.subject, cleaned);
         if let Some(subject) = self.owed.remove(id) {
             self.wait(subject);
         }
     }
 
     /// A joined instance the monitor retries passively is retried after
-    /// its backoff once its cleanup is confirmed, and never once it cannot
-    /// be; any other is done.
+    /// its backoff once its cleanup is confirmed, one awaiting admission
+    /// where it would run waits resource-blocked with why, and neither is
+    /// retried once its cleanup cannot be confirmed; any other is done.
     fn retry_cleaned(
         &mut self,
         id: &SessionAt,
-        retry: Option<Retry>,
+        (retry, awaiting): (Option<Retry>, Option<String>),
         subject: Subject,
         cleaned: Result<(), String>,
     ) {
-        if retry != Some(Retry::Passive) {
+        if !matches!(retry, Some(Retry::Passive | Retry::Admission)) {
             return;
         }
-        match cleaned {
-            Ok(()) => self.backoff(subject),
-            Err(error) => {
+        match (cleaned, awaiting) {
+            (Ok(()), None) => self.backoff(subject),
+            (Ok(()), Some(why)) => self.await_admission(subject, why),
+            (Err(error), _) => {
                 let why = format!("cannot confirm the client's cleanup: {error}");
                 self.recover(id, why, Retry::Permanent);
             }
@@ -2161,6 +2186,15 @@ fn refusal<'a>(releases: &'a BTreeMap<VersionName, Release>, entry: &Entry) -> O
     match releases.get(entry.subject.version()?) {
         Some(Release::Refused(refusal)) => Some(refusal),
         _ => None,
+    }
+}
+
+/// What a row is told of an instance over before it opened: awaiting
+/// resources, when admission where it would run is what it waits for.
+fn awaited(event: ClientEvent, retry: Retry) -> ClientEvent {
+    match (event, retry) {
+        (ClientEvent::Unavailable(why), Retry::Admission) => ClientEvent::AwaitingResources(why),
+        (event, _) => event,
     }
 }
 

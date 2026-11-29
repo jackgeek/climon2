@@ -265,7 +265,7 @@ fn text(bytes: Bytes) -> String {
 /// rejected.
 pub(super) fn recovery(retry: Retry, why: String) -> Option<Recovery> {
     match retry {
-        Retry::None => None,
+        Retry::None | Retry::Admission => None,
         Retry::Passive => Some(Recovery::Retrying(why)),
         Retry::Permanent => Some(Recovery::Rejected(why)),
     }
