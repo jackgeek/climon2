@@ -44,6 +44,7 @@ fn observed(vt: &mut climon2_vt::Vt, reads: &[&[u8]], answer: &[u8]) -> (Vec<See
                 let signal = match signal {
                     Signal::Osc { body, length } => osc(body, length),
                     Signal::FullReset => Observed::FullReset,
+                    Signal::ClipboardOverflow { .. } => unreachable!("no write overflows"),
                 };
                 seen.push(Seen {
                     signal,

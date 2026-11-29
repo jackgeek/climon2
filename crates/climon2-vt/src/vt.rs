@@ -33,6 +33,9 @@ pub enum Signal<'a> {
     Osc { body: &'a [u8], length: usize },
     /// `ESC c`, a full reset.
     FullReset,
+    /// An OSC 52 write too long to hold whose data was valid base64, by its
+    /// selection (#476): the engine and the host never receive it.
+    ClipboardOverflow { selection: &'a [u8] },
 }
 
 impl<'a> Signal<'a> {
@@ -41,6 +44,9 @@ impl<'a> Signal<'a> {
             (Kind::Osc, _) => Some(Self::Osc {
                 body: osc_body(&token.bytes),
                 length: token.bytes.len(),
+            }),
+            (Kind::ClipboardOverflow, _) => Some(Self::ClipboardOverflow {
+                selection: &token.bytes,
             }),
             (_, Clear::Reset) => Some(Self::FullReset),
             _ => None,
@@ -92,7 +98,7 @@ impl Vt {
         let ledger = Ledger::new(config.max_history_rows as usize, geometry.push_bound());
         Self {
             engine: Engine::new(geometry, ledger.capacity()),
-            tokenizer: Tokenizer::new(),
+            tokenizer: Tokenizer::clipboard(),
             latch: Latch::default(),
             ledger,
             geometry,
@@ -304,6 +310,10 @@ impl Vt {
     /// Executes one token and applies its live output policy; returns the
     /// history it cleared.
     fn token(&mut self, token: &Token, now: Instant, fed: &mut Fed) -> Clear {
+        if token.kind == Kind::ClipboardOverflow {
+            fed.dropped += 1;
+            return Clear::Nothing;
+        }
         fed.dropped += u32::from(token.kind == Kind::Oversized);
         let policy = classify(token);
         let title = self.engine.title().map(str::to_owned);
