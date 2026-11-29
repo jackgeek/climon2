@@ -15,14 +15,15 @@ const PROMPT: &[u8] = b"PIN: ";
 const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
 /// Pairs with the relay `address` names, as the user typed it: an address,
-/// or a remembered relay to pair again with. Success prints one line to stdout naming the relay
-/// and its key fingerprint, to compare with the relay's screen, and exits
-/// 0. Every failure is the climon2 error code, with its reason.
-pub(crate) fn run(address: &str) -> Result<u32, Error> {
+/// or a remembered relay to pair again with, remembering it as `name` when
+/// given. Success prints one line to stdout naming the relay and its key
+/// fingerprint, to compare with the relay's screen, and exits 0. Every
+/// failure is the climon2 error code, with its reason.
+pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
     let startup = Startup::read()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
-    let paired = links::pair(&startup.home, address, pin, largest_record)
+    let paired = links::pair(&startup.home, address, name, pin, largest_record)
         .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired));
     Ok(0)
@@ -62,12 +63,17 @@ fn read_pin(
     Ok(typed.strip_suffix('\r').unwrap_or(typed).to_owned())
 }
 
-/// The line that reports a pairing.
+/// The line that reports a pairing, and the suggested name it could not
+/// have (CM12).
 fn reported(paired: &Paired) -> String {
-    format!(
+    let line = format!(
         "paired with {} (key fingerprint {})",
         paired.name, paired.fingerprint
-    )
+    );
+    match &paired.taken {
+        Some(taken) => format!("{line}: another relay is named {taken}"),
+        None => line,
+    }
 }
 
 #[cfg(test)]
@@ -104,13 +110,21 @@ mod tests {
     /// CM15: the success line names the relay and its fingerprint.
     #[test]
     fn a_pairing_is_reported_with_the_relays_name_and_fingerprint() {
-        let paired = Paired {
+        let mut paired = Paired {
             name: "buildbox".into(),
             fingerprint: "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f".into(),
+            taken: None,
         };
         assert_eq!(
             reported(&paired),
             "paired with buildbox (key fingerprint 630d:cd29:66c4:3366:9112:5448:bbb2:5b4f)"
+        );
+        paired.name = "buildbox-2".into();
+        paired.taken = Some("buildbox".into());
+        assert_eq!(
+            reported(&paired),
+            "paired with buildbox-2 (key fingerprint 630d:cd29:66c4:3366:9112:5448:bbb2:5b4f): \
+             another relay is named buildbox"
         );
     }
 }

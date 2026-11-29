@@ -302,7 +302,7 @@ fn the_links_folder_is_in_the_climon2_home() {
 #[test]
 fn the_usage_line_shows_relay_and_its_flag() {
     assert!(
-        cli::USAGE.contains(" | monitor|m [pair|p <host:port>|<relay>, forget|f <relay>] | "),
+        cli::USAGE.contains(" | monitor|m [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | "),
         "{}",
         cli::USAGE
     );

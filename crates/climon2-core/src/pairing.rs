@@ -25,6 +25,9 @@ pub const RELAY_IDENTITY_FILE: &str = "relay-identity.json";
 pub const HUB_MONITORS_FILE: &str = "hub-monitors.json";
 /// A hub monitor's record of each relay.
 pub const RELAYS_FILE: &str = "relays.json";
+/// The live state of each relay's link, as the monitor that holds a home's
+/// links last saw it (CM22).
+pub const LINKS_STATUS_FILE: &str = "links-status.json";
 /// The most pairings one side keeps.
 pub const MAX_PAIRINGS: usize = 64;
 
@@ -277,6 +280,46 @@ pub fn save_relays(files: &impl KeyFiles, relays: &Pairings<Relay>) -> io::Resul
     write(files, RELAYS_FILE, &file)
 }
 
+/// One remembered relay's link, as the monitor that holds the home's links
+/// last saw it (CM21-22). `c2 monitor list` trusts it only while that
+/// monitor still holds them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkStatus {
+    /// The relay's pinned public key.
+    pub relay_public_key: PublicKey,
+    /// Its state, as the links dialog names it.
+    pub state: String,
+    /// The release it stated in its Hello when it last linked, while this
+    /// monitor ran.
+    pub release: Option<String>,
+    /// Why its link is down, while it is.
+    pub why: Option<String>,
+}
+
+/// The live state of each relay's link, as the monitor that holds the
+/// links last wrote it; `None` when no monitor ever has.
+pub fn load_links_status(files: &impl KeyFiles) -> io::Result<Option<Vec<LinkStatus>>> {
+    let file = read::<LinksStatusFile>(files, LINKS_STATUS_FILE)?;
+    Ok(file.map(|file| file.relays))
+}
+
+/// Replaces the live state of each relay's link.
+pub fn save_links_status(files: &impl KeyFiles, relays: &[LinkStatus]) -> io::Result<()> {
+    let file = LinksStatusFile {
+        version: VERSION,
+        relays: relays.to_vec(),
+    };
+    write(files, LINKS_STATUS_FILE, &file)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LinksStatusFile {
+    version: u32,
+    relays: Vec<LinkStatus>,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct IdentityFile {
@@ -347,6 +390,29 @@ fn damaged(name: &str, reason: &str) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("damaged pairing file {name}: {reason}"),
     )
+}
+
+/// Days from 0000-03-01 to 1970-01-01 in the proleptic Gregorian calendar,
+/// whose years are counted from March so that a leap day ends each one.
+const EPOCH_DAYS: u64 = 719_468;
+/// Days in 400 years, which repeat exactly.
+const ERA_DAYS: u64 = 146_097;
+
+/// The day `wall`, in seconds since the Unix epoch, falls on in UTC, as
+/// `2026-11-28`: how either side shows when a pairing was made or last
+/// linked (RT12, STO-07).
+pub fn utc_day(wall: u64) -> String {
+    let days = wall / 86_400 + EPOCH_DAYS;
+    let (era, day_of_era) = (days / ERA_DAYS, days % ERA_DAYS);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    // Months counted from March, 0 to 11.
+    let from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * from_march + 2) / 5 + 1;
+    let month = (from_march + 2) % 12 + 1;
+    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// A key in a file: 64 lowercase hexadecimal digits.

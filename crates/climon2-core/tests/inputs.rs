@@ -2,7 +2,7 @@
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs},
     lifetime::Lifetime,
-    monitor::MonitorArgs,
+    monitor::{Edit, MonitorArgs},
     selector::Selector,
     session::*,
 };
@@ -218,7 +218,8 @@ fn issue501_monitor_pair_takes_one_address_and_no_pin() {
         assert_eq!(
             parsed.unwrap(),
             CliArgs::Monitor(MonitorArgs::Pair {
-                relay: "buildbox:7222".to_owned()
+                relay: "buildbox:7222".to_owned(),
+                name: None,
             })
         );
     }
@@ -265,7 +266,8 @@ fn issue507_monitor_forget_takes_one_relay() {
     assert_eq!(
         again.unwrap(),
         CliArgs::Monitor(MonitorArgs::Pair {
-            relay: "buildbox".to_owned()
+            relay: "buildbox".to_owned(),
+            name: None,
         })
     );
     for bad in [
@@ -292,6 +294,7 @@ fn issue507_monitor_forget_takes_one_relay() {
 fn issue501_monitor_arguments_read_back_as_they_were_given() {
     let pair = MonitorArgs::Pair {
         relay: "[::1]:7222".to_owned(),
+        name: None,
     };
     assert_eq!(pair.arguments(), ["pair", "[::1]:7222"].map(OsString::from));
     assert_eq!(MonitorArgs::parse(pair.arguments()).unwrap(), pair);
@@ -305,6 +308,232 @@ fn issue501_monitor_arguments_read_back_as_they_were_given() {
     assert_eq!(MonitorArgs::parse(forget.arguments()).unwrap(), forget);
     assert!(MonitorArgs::Start.arguments().is_empty());
     assert_eq!(MonitorArgs::parse(Vec::new()).unwrap(), MonitorArgs::Start);
+}
+
+fn monitor(arguments: &[&str]) -> Result<MonitorArgs, u32> {
+    let mut words = vec!["monitor"];
+    words.extend_from_slice(arguments);
+    match CliArgs::parse(words.iter().map(OsString::from)) {
+        Ok(CliArgs::Monitor(parsed)) => Ok(parsed),
+        Ok(other) => panic!("{other:?}"),
+        Err(usage) => Err(usage.exit_code()),
+    }
+}
+
+fn relay(relay: &str) -> String {
+    relay.to_owned()
+}
+
+/// #513 (CM6, CMD-01): every verb of `c2 monitor` works under its full
+/// name and its one-letter shortcut, and `m` is `monitor`.
+#[test]
+fn issue513_every_monitor_verb_has_a_one_letter_shortcut() {
+    let named = |relay: &str| self::relay(relay);
+    let cases = [
+        (
+            ["pair", "p"],
+            &["buildbox"][..],
+            MonitorArgs::Pair {
+                relay: named("buildbox"),
+                name: None,
+            },
+        ),
+        (["list", "l"], &[], MonitorArgs::List { json: false }),
+        (
+            ["edit", "e"],
+            &["buildbox", "--name", "yak"],
+            MonitorArgs::Edit {
+                relay: named("buildbox"),
+                edit: Edit::Name(named("yak")),
+            },
+        ),
+        (
+            ["disconnect", "d"],
+            &["buildbox"],
+            MonitorArgs::Disconnect {
+                relay: named("buildbox"),
+            },
+        ),
+        (
+            ["reconnect", "r"],
+            &["buildbox"],
+            MonitorArgs::Reconnect {
+                relay: named("buildbox"),
+            },
+        ),
+        (
+            ["forget", "f"],
+            &["buildbox"],
+            MonitorArgs::Forget {
+                relay: named("buildbox"),
+            },
+        ),
+    ];
+    for (verbs, rest, expected) in cases {
+        for verb in verbs {
+            let mut arguments = vec![verb];
+            arguments.extend_from_slice(rest);
+            assert_eq!(monitor(&arguments), Ok(expected.clone()), "{arguments:?}");
+            let mut short = vec!["m", verb];
+            short.extend_from_slice(rest);
+            let parsed = CliArgs::parse(short.iter().map(OsString::from));
+            assert_eq!(parsed.unwrap(), CliArgs::Monitor(expected.clone()));
+        }
+    }
+    assert_eq!(monitor(&[]), Ok(MonitorArgs::Start));
+    for unknown in ["bogus", "x", "P", "List", "--json", "-l"] {
+        assert_eq!(monitor(&[unknown]), Err(2), "{unknown}");
+    }
+}
+
+/// #513 (CM7, CMD-02): `edit` changes the name, the address or both, its
+/// flags in either order and after or before the relay, and needs at least
+/// one; each flag comes once, with a value.
+#[test]
+fn issue513_edit_needs_a_name_an_address_or_both() {
+    let edit = |edit: Edit| MonitorArgs::Edit {
+        relay: relay("buildbox"),
+        edit,
+    };
+    assert_eq!(
+        monitor(&["e", "buildbox", "--address", "buildbox.lan:7222"]),
+        Ok(edit(Edit::Address(relay("buildbox.lan:7222"))))
+    );
+    let both = edit(Edit::Both {
+        name: relay("yak"),
+        address: relay("[::1]:7222"),
+    });
+    for arguments in [
+        &["e", "buildbox", "--name", "yak", "--address", "[::1]:7222"][..],
+        &["e", "buildbox", "--address", "[::1]:7222", "--name", "yak"],
+        &["e", "--name", "yak", "buildbox", "--address", "[::1]:7222"],
+    ] {
+        assert_eq!(monitor(arguments), Ok(both.clone()), "{arguments:?}");
+    }
+    for bad in [
+        &["edit", "buildbox"][..],
+        &["edit"],
+        &["edit", "--name", "yak"],
+        &["edit", "buildbox", "--name"],
+        &["edit", "buildbox", "--name", ""],
+        &["edit", "buildbox", "--name", "--address", "a:1"],
+        &["edit", "buildbox", "--name", "a", "--name", "b"],
+        &["edit", "buildbox", "--address", "a:1", "--address", "b:1"],
+        &["edit", "buildbox", "other", "--name", "a"],
+        &["edit", "buildbox", "--json"],
+        &["edit", "buildbox", "--name=yak"],
+        &["edit", "buildbox", "--pin", "12345678"],
+    ] {
+        assert_eq!(monitor(bad), Err(2), "{bad:?}");
+    }
+}
+
+/// #513 (CM6, CM11-12, CM21): `pair` takes an optional `--name`, `list` an
+/// optional `--json`, and `disconnect` and `reconnect` one relay and
+/// nothing else.
+#[test]
+fn issue513_pair_takes_a_name_and_list_takes_json() {
+    assert_eq!(
+        monitor(&["p", "buildbox:7222", "--name", "yak"]),
+        Ok(MonitorArgs::Pair {
+            relay: relay("buildbox:7222"),
+            name: Some(relay("yak")),
+        })
+    );
+    assert_eq!(
+        monitor(&["p", "--name", "yak", "buildbox:7222"]),
+        monitor(&["p", "buildbox:7222", "--name", "yak"])
+    );
+    assert_eq!(
+        monitor(&["l", "--json"]),
+        Ok(MonitorArgs::List { json: true })
+    );
+    for bad in [
+        &["p", "a:1", "--address", "b:1"][..],
+        &["p", "a:1", "--json"],
+        &["p", "--name", "yak"],
+        &["l", "buildbox"],
+        &["l", "--json", "--json"],
+        &["l", "--name", "yak"],
+        &["d"],
+        &["d", "a", "b"],
+        &["d", "a", "--name", "yak"],
+        &["r", "a", "--json"],
+        &["r", "-a"],
+    ] {
+        assert_eq!(monitor(bad), Err(2), "{bad:?}");
+    }
+}
+
+/// #513: the CLI hands the monitor exactly the arguments the monitor's own
+/// parser reads back, for every verb.
+#[test]
+fn issue513_monitor_arguments_read_back_for_every_verb() {
+    let all = [
+        (
+            MonitorArgs::Pair {
+                relay: relay("a:1"),
+                name: Some(relay("yak")),
+            },
+            &["pair", "a:1", "--name", "yak"][..],
+        ),
+        (MonitorArgs::List { json: false }, &["list"]),
+        (MonitorArgs::List { json: true }, &["list", "--json"]),
+        (
+            MonitorArgs::Edit {
+                relay: relay("b"),
+                edit: Edit::Name(relay("yak")),
+            },
+            &["edit", "b", "--name", "yak"],
+        ),
+        (
+            MonitorArgs::Edit {
+                relay: relay("b"),
+                edit: Edit::Address(relay("c:2")),
+            },
+            &["edit", "b", "--address", "c:2"],
+        ),
+        (
+            MonitorArgs::Edit {
+                relay: relay("b"),
+                edit: Edit::Both {
+                    name: relay("yak"),
+                    address: relay("c:2"),
+                },
+            },
+            &["edit", "b", "--name", "yak", "--address", "c:2"],
+        ),
+        (
+            MonitorArgs::Disconnect { relay: relay("b") },
+            &["disconnect", "b"],
+        ),
+        (
+            MonitorArgs::Reconnect { relay: relay("b") },
+            &["reconnect", "b"],
+        ),
+    ];
+    for (arguments, expected) in all {
+        let words: Vec<_> = expected.iter().map(OsString::from).collect();
+        assert_eq!(arguments.arguments(), words);
+        assert_eq!(
+            MonitorArgs::parse(arguments.arguments()).unwrap(),
+            arguments
+        );
+    }
+}
+
+/// #513 (CM7): an edit says which of the name and the address it changes.
+#[test]
+fn issue513_an_edit_names_what_it_changes() {
+    let both = Edit::Both {
+        name: relay("yak"),
+        address: relay("c:2"),
+    };
+    assert_eq!((both.name(), both.address()), (Some("yak"), Some("c:2")));
+    let name = Edit::Name(relay("yak"));
+    assert_eq!((name.name(), name.address()), (Some("yak"), None));
+    let address = Edit::Address(relay("c:2"));
+    assert_eq!((address.name(), address.address()), (None, Some("c:2")));
 }
 
 /// #29: help and version flags parse only when given alone. #287: help has
