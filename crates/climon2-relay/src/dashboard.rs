@@ -162,11 +162,17 @@ fn moved(chosen: usize, key: Key, count: usize) -> usize {
 /// Whether the user is sure they want to forget `hub`, with Cancel
 /// chosen; no box when nobody is marked.
 fn sure_of(hub: Option<&HubMonitor>) -> Over {
-    hub.map_or(Over::Nothing, |hub| Over::Sure {
+    hub.map_or(Over::Nothing, |hub| asking(hub, false))
+}
+
+/// The box that asks whether the user is sure they want to forget `hub`,
+/// the Forget button chosen when `forget`.
+fn asking(hub: &HubMonitor, forget: bool) -> Over {
+    Over::Sure {
         hub: PublicKey::from_bytes(*hub.public_key.as_bytes()),
         name: hub.name.clone(),
-        forget: false,
-    })
+        forget,
+    }
 }
 
 /// In a box with Cancel and an action: the side arrows move between them,
