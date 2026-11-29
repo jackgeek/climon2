@@ -317,7 +317,7 @@ impl Links {
             invitations: invitations.clone(),
             remembered: remembered.clone(),
             authority: authority.clone(),
-            connections: AtomicU64::new(1),
+            connections: AtomicU64::default(),
             sessions,
             embedding,
             unauthenticated: Arc::clone(&unauthenticated),
@@ -474,17 +474,20 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
 }
 
 /// The thread of `stream`, a connection just accepted, while a place is
-/// free for a connection that has not authenticated; otherwise it closes
-/// at once, with nothing sent, and is counted as unauthenticated (R8).
+/// free for a connection that has not authenticated; otherwise, or when
+/// it is already gone and its peer's address cannot be read any more, it
+/// closes at once, with nothing sent, and is counted as unauthenticated
+/// (R8).
 fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
-    let Some(place) = relay.door.enter() else {
-        relay.unauthenticated().failed(stream.peer_address().ok());
+    let address = stream.peer_address().ok();
+    let (Some(place), Some(address)) = (relay.door.enter(), address) else {
+        relay.unauthenticated().failed(address);
         return None;
     };
     let relay = Arc::clone(relay);
     let admitted = relay.embedding.admitting.connection();
     Some(thread::spawn(move || {
-        connection(stream, &relay, &admitted, place);
+        connection(stream, address, &relay, &admitted, place);
     }))
 }
 
@@ -494,13 +497,18 @@ fn rest(error: &io::Error) -> Option<Duration> {
     (error.kind() != io::ErrorKind::TimedOut).then_some(ACCEPT_REST)
 }
 
-/// Runs the relay's end of one connection to its end, then stops every
-/// session stream's client and waits until each is cleaned up and joined.
-/// `admitted` holds the connection's socket and buffers in admission, and
-/// `place` its place until its link is established.
-fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut place: Place) {
+/// Runs the relay's end of one connection from `address` to its end, then
+/// stops every session stream's client and waits until each is cleaned up
+/// and joined. `admitted` holds the connection's socket and buffers in
+/// admission, and `place` its place until its link is established.
+fn connection(
+    stream: LinkStream,
+    address: SocketAddr,
+    relay: &Relay,
+    admitted: &Connection,
+    mut place: Place,
+) {
     let number = relay.connections.fetch_add(1, Ordering::Relaxed);
-    let address = stream.peer_address().ok();
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
@@ -596,21 +604,21 @@ fn admission(
     refusal
 }
 
-/// Connection `number` from `address` is over as `end` says: the relay's
+/// Connection `number` from `from` is over as `end` says: the relay's
 /// consent learns how its link ended, of a pairing attempt that failed,
 /// and of a hub monitor that could not link, sharing no link revision.
-fn over(end: &RelayEnd, relay: &Relay, number: u64, address: Option<SocketAddr>) {
+fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
     let wall = clock::wall().as_secs();
     let mut authority = relay.authority.lock();
     authority.ended(number, end.link(), wall);
-    if let (PairingRun::Failed { counted: true }, Some(from)) = (end.pairing(), address) {
+    if let PairingRun::Failed { counted: true } = end.pairing() {
         let left = match relay.invitations.invitation(now()) {
             Invitation::Live { attempts_left, .. } => attempts_left,
             _ => 0,
         };
         authority.failed(from, left, wall);
     }
-    if let (Opening::Incompatible { theirs }, Some(from)) = (end.opening(), address) {
+    if let Opening::Incompatible { theirs } = end.opening() {
         let theirs = theirs.clone();
         authority.incompatible(Incompatible { from, theirs }, wall);
     }
@@ -661,7 +669,7 @@ fn stream_sessions(
 struct Held {
     connection: u64,
     /// Where it comes from, unauthenticated.
-    address: Option<SocketAddr>,
+    address: SocketAddr,
     /// The key of the hub monitor it linked, once it has, and its name.
     key: Option<PublicKey>,
     linked: Option<String>,
@@ -671,7 +679,7 @@ struct Held {
 }
 
 impl Held {
-    fn new(connection: u64, address: Option<SocketAddr>) -> Self {
+    fn new(connection: u64, address: SocketAddr) -> Self {
         Self {
             connection,
             address,
@@ -704,7 +712,7 @@ impl Held {
         }
         let linked = self.linked.is_some();
         if counters::unauthenticated(end.opening(), end.pairing(), end.link(), linked) {
-            relay.unauthenticated().failed(self.address);
+            relay.unauthenticated().failed(Some(self.address));
         }
     }
 
@@ -739,7 +747,7 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
         let linked = Linked {
             name: display_name(peer.hello.name()),
             fingerprint: peer.key.fingerprint(),
-            address: held.address.unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0))),
+            address: held.address,
             since: wall,
             release: display_name(peer.hello.release()),
         };
@@ -1880,7 +1888,7 @@ mod tests {
     /// the bytes it carried each way.
     #[test]
     fn log_05_an_ended_link_leaves_its_counters_in_the_log() {
-        crate::logged::everywhere();
+        crate::tests::everywhere();
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "counted-laptop");
         let holding = relay.hold(own, "counted-laptop");
@@ -1888,7 +1896,7 @@ mod tests {
         holding.let_go();
         let deadline = std::time::Instant::now() + WAIT;
         let line = loop {
-            let log = crate::logged::everywhere();
+            let log = crate::tests::everywhere();
             let found = log
                 .lines()
                 .find(|line| line.contains("relay link counters hub=\"counted-laptop\""));
@@ -1909,7 +1917,7 @@ mod tests {
         assert!(count("bytes_to_hub_monitor") > 0, "{line}");
         assert!(count("bytes_from_hub_monitor") > 0, "{line}");
         assert_eq!(count("streams_opened"), 0, "{line}");
-        let log = crate::logged::everywhere();
+        let log = crate::tests::everywhere();
         assert!(
             log.contains("relay link up hub=\"counted-laptop\"")
                 && log.contains("revision=1 release=\"9.9.9\""),
@@ -1933,7 +1941,7 @@ mod tests {
         };
         authority.linked(1, linked, 0);
         let consent = Consent(Arc::new(Mutex::new(authority)));
-        let mut held = Held::new(1, None);
+        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)));
         held.violated(&consent, 0);
         assert_eq!(held.counters.violations, 0);
         held.violated(&consent, 2);
@@ -2039,17 +2047,10 @@ mod tests {
     #[test]
     fn pair_03_a_failed_pairing_attempt_is_reported_with_its_address() {
         let relay = running();
-        let pin = relay.mint();
-        let wrong: String = pin.to_string().replace('-', "");
-        let last = (wrong.as_bytes()[7] - b'0' + 1) % 10;
-        let wrong = Pin::parse(&format!("{}{last}", &wrong[..7])).unwrap();
+        let wrong = wrong(&relay.mint());
         drop(relay.dial());
         relay.pair(wrong, "laptop");
-        let deadline = std::time::Instant::now() + WAIT;
-        while relay.links.shown().failed.is_none() {
-            assert!(std::time::Instant::now() < deadline, "never reported");
-            thread::sleep(Duration::from_millis(5));
-        }
+        failures(&relay, 1);
         let shown = relay.links.shown();
         assert_eq!(shown.failed.unwrap().ip(), std::net::Ipv4Addr::LOCALHOST);
         let [event] = shown.events.try_into().unwrap();
@@ -2063,6 +2064,47 @@ mod tests {
         );
         relay.links.minted();
         assert_eq!(relay.links.shown().failed, None);
+    }
+
+    /// A PIN that differs from `pin` in its last digit.
+    fn wrong(pin: &Pin) -> Pin {
+        let wrong: String = pin.to_string().replace('-', "");
+        let last = (wrong.as_bytes()[7] - b'0' + 1) % 10;
+        Pin::parse(&format!("{}{last}", &wrong[..7])).unwrap()
+    }
+
+    /// Waits until `relay`'s events report `count` failed pairing attempts.
+    fn failures(relay: &Running, count: usize) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let failed = |relay: &Running| {
+            let events = relay.links.shown().events;
+            let failed = events
+                .iter()
+                .filter(|event| event.contains("pairing attempt failed"));
+            failed.count()
+        };
+        while failed(relay) < count {
+            assert!(std::time::Instant::now() < deadline, "never reported");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// PAIR-03 (RT10): the failed attempt that uses the invitation up is
+    /// reported with no attempts left.
+    #[test]
+    fn pair_03_the_attempt_that_uses_an_invitation_up_leaves_none() {
+        let relay = running();
+        let wrong = wrong(&relay.mint());
+        for count in 1..=3 {
+            relay.pair(wrong.clone(), "laptop");
+            failures(&relay, count);
+        }
+        let events = relay.links.shown().events;
+        let last = events.last().unwrap();
+        assert!(
+            last.ends_with("(unauthenticated): 0 attempts left"),
+            "{last}"
+        );
     }
 
     /// RT2, AUTH-06: while linked, the sessions served are shown by ID and

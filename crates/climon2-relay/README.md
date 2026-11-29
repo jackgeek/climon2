@@ -159,7 +159,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   it arrives, a refusal answered Request refused with the library's code.
   Events go out in order while the stream's credit covers each, and the
   client is not drained while one waits. A stream that has waited for
-  three quarters of `deadlines.delivery_stall_ms` ends as fallen behind;
+  three quarters of `deadlines.delivery_stall_ms` ends as fallen behind,
+  its Stream ended asking for a passive retry in place of the no retry its
+  shut-down client reports, so the hub monitor reopens it;
   a session that floods its daemon's 16 MiB live queue first is dropped by
   its daemon instead, as the operational limits' "The relay's limits"
   records.
