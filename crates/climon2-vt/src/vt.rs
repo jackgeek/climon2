@@ -22,6 +22,21 @@ pub struct VtConfig {
     pub max_history_rows: u32,
     /// Shown when the application has not set a title.
     pub default_title: String,
+    /// What live output does with OSC 52 clipboard writes
+    /// (`client.clipboard`, #476).
+    pub clipboard: ClipboardWrites,
+}
+
+/// What the live output policy does with an OSC 52 clipboard write. Reads
+/// (`52;<selection>;?`) are stripped either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardWrites {
+    /// Stripped, like every other OSC: the session offers its copies instead.
+    #[default]
+    Stripped,
+    /// Forwarded exactly as the command wrote them, while they are held
+    /// whole: a write too long to hold is still dropped.
+    Passed,
 }
 
 /// A sequence the session daemon interprets before filtering, as the engine
@@ -66,6 +81,15 @@ fn osc_body(bytes: &[u8]) -> &[u8] {
     &bytes[start..bytes.len() - terminator]
 }
 
+/// Whether `token` is an OSC 52 clipboard write, `52;<selection>;<data>`,
+/// and not a read, whose data is `?`.
+fn clipboard_write(token: &Token) -> bool {
+    let body = (token.kind == Kind::Osc).then(|| osc_body(&token.bytes));
+    body.and_then(|body| body.strip_prefix(b"52;"))
+        .and_then(|rest| rest.splitn(2, |&byte| byte == b';').nth(1))
+        .is_some_and(|data| data != b"?")
+}
+
 /// The result of feeding PTY output.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fed {
@@ -91,6 +115,7 @@ pub struct Vt {
     ledger: Ledger,
     geometry: Geometry,
     default_title: String,
+    clipboard: ClipboardWrites,
 }
 
 impl Vt {
@@ -103,6 +128,7 @@ impl Vt {
             ledger,
             geometry,
             default_title: config.default_title,
+            clipboard: config.clipboard,
         }
     }
 
@@ -321,7 +347,12 @@ impl Vt {
         self.execute(&token.bytes, policy.clear, &mut fed.replies);
         fed.focus_enabled |= !reporting && self.focus_reporting();
         self.latch.observe(policy.sync, now);
-        fed.live.extend_from_slice(policy.forwarded(token));
+        let passed = self.clipboard == ClipboardWrites::Passed && clipboard_write(token);
+        fed.live.extend_from_slice(if passed {
+            &token.bytes
+        } else {
+            policy.forwarded(token)
+        });
         if self.engine.title() != title.as_deref() {
             fed.live.extend(self.title());
             fed.titles.push(self.application_title().map(str::to_owned));
