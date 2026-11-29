@@ -1,0 +1,33 @@
+[package]
+name = "windows-link-probes"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Throwaway measuring code for issue #545. Deliberately outside the workspace,
+# never built by CI's workspace jobs and never shipped.
+[workspace]
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+
+[dependencies.windows-sys]
+version = "0.61"
+features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+]
