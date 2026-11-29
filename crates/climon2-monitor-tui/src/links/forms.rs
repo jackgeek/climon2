@@ -71,6 +71,16 @@ fn type_in(field: &mut Field, press: Press<'_>) {
     }
 }
 
+/// Where the forget confirmation's focus is after `press`, from whether
+/// Forget had it: Tab moves it either way, Right to Forget and Left back.
+fn focused(press: Press<'_>, confirming: bool) -> bool {
+    match press {
+        Press::Tab => !confirming,
+        Press::Left | Press::Right => press == Press::Right,
+        _ => confirming,
+    }
+}
+
 /// Whether `press` moves the focus between two fields.
 fn moves(press: Press<'_>) -> bool {
     matches!(press, Press::Tab | Press::Up | Press::Down)
@@ -115,17 +125,33 @@ impl Pairing {
         }
     }
 
-    fn press(mut self, press: Press<'_>) -> Step {
+    /// A key: while the pairing it asked for runs, keys wait.
+    fn press(self, press: Press<'_>) -> Step {
         if self.pairing {
             return (Some(Form::Pair(self)), None);
         }
+        self.typed(press)
+    }
+
+    fn typed(mut self, press: Press<'_>) -> Step {
         match press {
-            Press::Cancel => return (None, None),
-            Press::Enter => return self.submit(),
-            press if moves(press) => self.on_pin = self.again.is_some() || !self.on_pin,
-            press => type_in(self.focused(), press),
+            Press::Cancel => (None, None),
+            Press::Enter => self.submit(),
+            press => {
+                self.keyed(press);
+                (Some(Form::Pair(self)), None)
+            }
         }
-        (Some(Form::Pair(self)), None)
+    }
+
+    /// A key that moves the focus, which pairing again keeps on the PIN,
+    /// or edits the field that has it.
+    fn keyed(&mut self, press: Press<'_>) {
+        if moves(press) {
+            self.on_pin = self.again.is_some() || !self.on_pin;
+        } else {
+            type_in(self.focused(), press);
+        }
     }
 
     fn focused(&mut self) -> &mut Field {
@@ -221,12 +247,22 @@ impl Editing {
 
     fn press(mut self, press: Press<'_>) -> Step {
         match press {
-            Press::Cancel => return (None, None),
-            Press::Enter => return self.submit(),
-            press if moves(press) => self.on_address = !self.on_address,
-            press => type_in(self.focused(), press),
+            Press::Cancel => (None, None),
+            Press::Enter => self.submit(),
+            press => {
+                self.keyed(press);
+                (Some(Form::Edit(self)), None)
+            }
         }
-        (Some(Form::Edit(self)), None)
+    }
+
+    /// A key that moves the focus, or edits the field that has it.
+    fn keyed(&mut self, press: Press<'_>) {
+        if moves(press) {
+            self.on_address = !self.on_address;
+        } else {
+            type_in(self.focused(), press);
+        }
     }
 
     fn focused(&mut self) -> &mut Field {
@@ -269,12 +305,12 @@ impl Forgetting {
 
     fn press(mut self, press: Press<'_>) -> (Option<Self>, Option<Linking>) {
         match press {
-            Press::Cancel => return (None, None),
-            Press::Enter => return (None, self.confirming.then_some(Linking::Forget(self.relay))),
-            Press::Tab => self.confirming = !self.confirming,
-            Press::Left | Press::Right => self.confirming = press == Press::Right,
-            _ => {}
+            Press::Cancel => (None, None),
+            Press::Enter => (None, self.confirming.then_some(Linking::Forget(self.relay))),
+            press => {
+                self.confirming = focused(press, self.confirming);
+                (Some(self), None)
+            }
         }
-        (Some(self), None)
     }
 }

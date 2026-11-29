@@ -636,3 +636,59 @@ fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
     }
     hub.assert_clean();
 }
+
+/// Owner decision on #512 (2026-11-29; SEL-02, SEL-03): after a Reconnect,
+/// while its dial is under way, a relay's rows say `Dialling` and the
+/// strip over them `○ <relay>: dialling`, where they said Disconnected;
+/// once the dial fails they say `Link lost`. The relay's new address
+/// takes the connection and never answers, so the dial lasts its opening's
+/// 10 seconds.
+#[test]
+fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
+    let hub = Package::new();
+    let relay = StandInRelay::advertising(vec![advertised(1, "slow-cmd")]);
+    paired(&hub, &relay);
+    rename(&hub, &["slow"]);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap().to_string();
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["slow", "slow-cmd"]]);
+    open(&mut monitor);
+    monitor.send("d").unwrap();
+    row(&mut monitor, &["slow", "Disconnected"]);
+    monitor.send("e\t").unwrap();
+    let old = relay.address().to_string();
+    shows(
+        &mut monitor,
+        " Edit the relay ",
+        &[&format!("Address  {old}")],
+    );
+    types(&mut monitor, &"\x7f".repeat(old.len()));
+    types(&mut monitor, &format!("{address}\r"));
+    row(
+        &mut monitor,
+        &["slow", "Disconnected", "0.0.0-stand-in", &address],
+    );
+    close(&mut monitor);
+    lists(&mut monitor, &[&["Disconnected", "slow", "slow-cmd"]]);
+
+    open(&mut monitor);
+    monitor.send("r").unwrap();
+    row(
+        &mut monitor,
+        &["slow", "Dialling", "0.0.0-stand-in", &address],
+    );
+    close(&mut monitor);
+    lists(&mut monitor, &[&["Dialling", "slow", "slow-cmd"]]);
+    let dialling =
+        |screen: &str| support::pair::strip(screen).as_deref() == Some("○ slow: dialling");
+    if monitor.wait_for_screen(TIMEOUT, dialling).is_err() {
+        panic!("{}", monitor.screen());
+    }
+    lists(&mut monitor, &[&["Link lost", "slow", "slow-cmd"]]);
+
+    leave(monitor);
+    drop(silent);
+    relay.finish();
+    hub.assert_clean();
+}

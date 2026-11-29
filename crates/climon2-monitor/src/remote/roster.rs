@@ -71,35 +71,44 @@ impl Remote {
     /// thread of its own unless one still runs from before it was
     /// forgotten, which reads the new record itself.
     pub(crate) fn remember(&mut self, record: &Relay) -> io::Result<()> {
-        let mut known = Known::of(record);
-        let held = self.threads.get(&known.key);
-        let running = held.is_some_and(|thread| !thread.is_finished());
-        if let Some(before) = self.known(&known.key) {
-            known.release.clone_from(&before.release);
-        }
-        if !running {
+        let key = Known::of(record).key;
+        if !self.running(&key) {
             self.hold(record)?;
         }
-        self.states.insert(known.key, first(record));
-        self.reconnect(&known.key);
-        match self.known_mut(&known.key) {
-            Some(before) => *before = known,
-            None => self.relays.push(known),
-        }
+        self.states.insert(key, first(record));
+        self.reconnect(&key);
+        self.know(record);
         self.links.count(self.relays.len());
         Ok(())
+    }
+
+    /// Whether a link thread still runs for the relay with key `relay`.
+    fn running(&self, relay: &PublicKey) -> bool {
+        let held = self.threads.get(relay);
+        held.is_some_and(|thread| !thread.is_finished())
+    }
+
+    /// Knows the relay `record` names as it says, keeping the release it
+    /// last named; a relay not yet known is listed last.
+    fn know(&mut self, record: &Relay) {
+        let mut known = Known::of(record);
+        match self.known_mut(&known.key) {
+            Some(before) => {
+                known.release = before.release.take();
+                *before = known;
+            }
+            None => self.relays.push(known),
+        }
     }
 
     /// The remembered relay `record` names is known as it now says, after
     /// an edit or a disconnect: a disconnected relay is not dialled.
     pub(crate) fn changed(&mut self, record: &Relay) {
-        let mut known = Known::of(record);
-        let Some(before) = self.known_mut(&known.key) else {
+        let key = Known::of(record).key;
+        if self.known(&key).is_none() {
             return;
-        };
-        known.release = before.release.take();
-        let key = known.key;
-        *before = known;
+        }
+        self.know(record);
         if record.disconnected {
             self.states.insert(key, first(record));
         }

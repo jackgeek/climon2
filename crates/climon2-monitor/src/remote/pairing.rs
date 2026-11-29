@@ -51,9 +51,17 @@ impl Remote {
 /// Pairs with the relay at `address` by `pin`, as `c2 monitor pair` does.
 #[cfg(unix)]
 fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outcome {
-    use crate::links;
-    let paired = links::pair_at(home, address, pin, largest_record);
-    match &paired {
+    let paired = crate::links::pair_at(home, address, pin, largest_record);
+    recorded(address, &paired);
+    let paired = paired.map_err(|unpaired| unpaired.to_string())?;
+    held(home, paired)
+}
+
+/// Records what a pairing with the relay at `address` came to (R14): the
+/// relay's name and fingerprint, or why it did not pair; never the PIN.
+#[cfg(unix)]
+fn recorded(address: &str, paired: &Result<crate::Paired, crate::links::Unpaired>) {
+    match paired {
         Ok(paired) => tracing::info!(
             relay = paired.name,
             fingerprint = paired.fingerprint,
@@ -62,8 +70,13 @@ fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outco
         ),
         Err(unpaired) => tracing::info!(named = address, %unpaired, "relay not paired"),
     }
-    let paired = paired.map_err(|unpaired| unpaired.to_string())?;
-    let record = links::remembered(home, &paired.relay).map_err(|error| error.to_string())?;
+}
+
+/// The relay `paired` with, and its record as it now stands.
+#[cfg(unix)]
+fn held(home: &HomeLayout, paired: crate::Paired) -> Outcome {
+    let record = crate::links::remembered(home, &paired.relay);
+    let record = record.map_err(|error| error.to_string())?;
     let record = record.ok_or_else(|| super::roster::FORGOTTEN.to_owned())?;
     Ok((paired, record))
 }
