@@ -60,7 +60,8 @@ impl Wire {
     /// Close; to one that reads nothing, nothing more.
     pub(crate) fn finish(&mut self) {
         let deadline = Instant::now() + FINISH;
-        while !self.unsent.waiting().is_empty() && Instant::now() < deadline {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        while !self.unsent.waiting().is_empty() && !left().is_zero() {
             if self.flush().is_err() {
                 return;
             }
@@ -227,6 +228,19 @@ mod tests {
         let waited = started.elapsed();
         assert!(waited >= TICK && waited < WAIT, "{waited:?}");
         assert!(clear.load(Ordering::Relaxed));
+    }
+
+    /// Once the link is over, a hub monitor that reads nothing is given
+    /// up on after `FINISH`, what waits unsent.
+    #[test]
+    fn a_finished_wire_gives_up_on_a_peer_that_reads_nothing() {
+        let (mut wire, _peer, clear) = wired();
+        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        let started = Instant::now();
+        wire.finish();
+        let took = started.elapsed();
+        assert!(took >= FINISH && took < FINISH * 3, "{took:?}");
+        assert!(!clear.load(Ordering::Relaxed));
     }
 
     /// Once the link is over, what still waits goes to a hub monitor that
