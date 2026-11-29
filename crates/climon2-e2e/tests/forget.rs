@@ -28,7 +28,9 @@ const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// How the hub monitor's log says a relay forgot it.
 const NOT_PAIRED: &str = "why=\"the relay no longer remembers this monitor\"";
 /// How many lines of the hub monitor's log one dial answered "not paired"
-/// gives: how its link ended, and that the relay is not dialled again.
+/// gives: how its link ended, logged as the dial ends, and that the relay
+/// is not dialled again, logged once the record is marked. A scenario that
+/// reads the mark waits for both.
 const ONE_DIAL: usize = 2;
 /// How long a scenario watches for a dial that must not come.
 const QUIET: Duration = Duration::from_secs(2);
@@ -80,7 +82,7 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
     relay.wait_for(LINKED);
 
     relay.forget(&hub_fingerprint(&hub)[..9]);
-    says(&hub, "monitor", NOT_PAIRED, 1);
+    says(&hub, "monitor", NOT_PAIRED, ONE_DIAL);
     relay.wait_for(" Listening");
     let forgot = format!("forgot {} {}", host_name(), hub_fingerprint(&hub));
     says(&relay.package, "relay", &forgot, 1);
@@ -134,7 +136,7 @@ fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
     assert!(hub_monitors(&relay).is_empty());
     let linked = links(&relay);
     let monitor = hub_monitor(&hub);
-    says(&hub, "monitor", NOT_PAIRED, 1);
+    says(&hub, "monitor", NOT_PAIRED, ONE_DIAL);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
     thread::sleep(QUIET);
     assert_eq!(times(&hub, "monitor", NOT_PAIRED), ONE_DIAL, "redialled");
@@ -250,7 +252,7 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
     relay.forget(&print[..9]);
     let linked = links(&relay);
     let monitor = hub_monitor(&thief);
-    says(&thief, "monitor", NOT_PAIRED, 1);
+    says(&thief, "monitor", NOT_PAIRED, ONE_DIAL);
     thread::sleep(QUIET);
     assert_eq!(links(&relay), linked, "the forgotten key linked");
     assert!(hub_monitors(&relay).is_empty());
