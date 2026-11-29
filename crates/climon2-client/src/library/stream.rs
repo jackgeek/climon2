@@ -659,7 +659,7 @@ impl Stream {
         }
     }
 
-    /// A Notification or a Progress changed, after the Initial metadata
+    /// A Notification, a Progress changed or a Clipboard, after the Initial metadata
     /// with its family selected; any other record, or one of these out of
     /// place, is a presentation record's to judge.
     fn notice(&mut self, message: ServerMessage) -> Result<Event, Fault> {
@@ -670,6 +670,9 @@ impl Stream {
             ServerMessage::ProgressChanged(changed) if self.reports(Family::ProgressV1) => Ok(
                 Event::Metadata(Metadata::Report(Report::Progress(changed.progress))),
             ),
+            ServerMessage::Clipboard(clipboard) if self.reports(Family::ClipboardV1) => {
+                Ok(Event::Metadata(Metadata::Report(Report::from(clipboard))))
+            }
             message => self.presentation(message),
         }
     }

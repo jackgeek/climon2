@@ -99,6 +99,7 @@ extern "C" {
 #define CM1_FINAL UINT32_C(12)
 #define CM1_GEOMETRY UINT32_C(13)
 #define CM1_DIAGNOSTIC UINT32_C(14)
+#define CM1_CLIPBOARD UINT32_C(15)
 
 #define CM1_ATTACH UINT32_C(1)
 #define CM1_TAKE_CONTROL UINT32_C(2)
@@ -109,6 +110,8 @@ extern "C" {
 #define CM1_OSC9 UINT32_C(1)
 #define CM1_OSC99 UINT32_C(2)
 #define CM1_OSC777 UINT32_C(3)
+#define CM1_COPIED UINT32_C(1)
+#define CM1_COPY_TOO_LARGE UINT32_C(2)
 
 #define CM1_DELIVERY UINT32_C(1)
 #define CM1_EMPTY UINT32_C(2)
@@ -377,6 +380,11 @@ typedef struct {
     cm1_available_status status;
 } cm1_final;
 typedef struct {
+    uint32_t kind;
+    uint32_t reserved;
+    cm1_bytes bytes;
+} cm1_clipboard;
+typedef struct {
     uint32_t tag;
     uint32_t reserved;
     uint64_t generation;
@@ -395,6 +403,7 @@ typedef struct {
         cm1_geometry_event geometry;
         cm1_final final;
         cm1_error diagnostic;
+        cm1_clipboard clipboard;
     } data;
 } cm1_record;
 typedef struct {
