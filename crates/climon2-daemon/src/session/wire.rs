@@ -16,11 +16,11 @@ use climon2_core::{
     protocol::TerminalSize,
     wire::{
         Acknowledge, ActualGeometry, Advertisement, AuthorityIds, AuthorityResult, Available,
-        Break, Cleanup, CommandFinal, CommandResult, ControlGranted, ControlRecord, ControlRevoked,
-        Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes, Frame, FrameLimits,
-        Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult, Mode, Notification,
-        Open, OperationalCode, Outcome, PartialCleanup, PartialTermination, Progress,
-        ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
+        Break, Cleanup, Clipboard, CommandFinal, CommandResult, ControlGranted, ControlRecord,
+        ControlRevoked, Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes,
+        Frame, FrameLimits, Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult,
+        Mode, Notification, Open, OperationalCode, Outcome, PartialCleanup, PartialTermination,
+        Progress, ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
         RestorationComplete, RevocationReason, SetViewing, Status, StatusChanged, Success,
         TitleChanged,
     },
@@ -56,6 +56,7 @@ pub(super) fn advertisement() -> Advertisement {
             Family::NotificationV1,
             Family::ProgressV1,
             Family::FocusV1,
+            Family::ClipboardV1,
         ]
         .into_iter()
         .chain(crate::pty::BREAK),
@@ -616,6 +617,19 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// the control state.
     pub(super) fn report_notification(&mut self, notification: Notification) {
         self.broadcast(Family::NotificationV1, &notification.to_frame());
+    }
+
+    /// A clipboard write reaches every connection that selected
+    /// `clipboard-v1`, in order and whatever the control state (#476). Its
+    /// log line names only its size, never its bytes.
+    pub(super) fn report_clipboard(&mut self, clipboard: Clipboard) {
+        match &clipboard {
+            Clipboard::Copy(copied) => {
+                tracing::debug!(bytes = copied.bytes().len(), "copy offered")
+            }
+            Clipboard::TooLarge => tracing::debug!("copy too large to offer"),
+        }
+        self.broadcast(Family::ClipboardV1, &clipboard.to_frame());
     }
 
     /// Changed progress reaches every connection that selected

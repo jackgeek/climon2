@@ -39,7 +39,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   the frozen tokens or state.
 - `wire`: the platform-neutral, stateless daemon wire revision 1 codec shared
   by the daemon and the client library: framing, shared types and all ten
-  request and fourteen server messages. Roles, ordering, authority,
+  request and fifteen server messages. Roles, ordering, authority,
   request-ID sequencing and whether a Response's result belongs to its
   request's operation belong to the connection owners: a stateless codec
   does not know which request an ID names.
@@ -57,7 +57,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     the same rules as `read_frame`, so a nonblocking reader knows how many
     bytes a frame still needs without parsing frames itself. `defines(type)`:
     whether revision 1 defines a frame type in either direction (`0x30`–`0x39`
-    and `0x40`–`0x4d`).
+    and `0x40`–`0x4e`).
   - `Request::from_frame` (daemon side: Open `0x30`, Input `0x31`, Resize
     `0x32`, Acquire `0x33`, Ready `0x34`, Set viewing `0x35`, Acknowledge
     `0x36`, Leave `0x37`, Kill `0x38`, Focus `0x39`) and
@@ -66,7 +66,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     Notification `0x44`, Progress changed `0x45`, Control granted `0x46`,
     Control revoked `0x47`, Restoration begin `0x48`, Display `0x49`,
     Restoration complete `0x4a`, Geometry `0x4b`, Command final `0x4c`,
-    Fatal error `0x4d`) return a `FatalCode`: `wrong_direction` for a type
+    Fatal error `0x4d`, Clipboard `0x4e`) return a `FatalCode`: `wrong_direction` for a type
     documented for the other direction, `unknown_message_type` otherwise,
     `invalid_json` for broken JSON or UTF-8, `invalid_request_id` for a
     malformed `request_id` (the message type decides: every request and the

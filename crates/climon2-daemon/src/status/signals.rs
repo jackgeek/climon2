@@ -90,7 +90,7 @@ const MARKERS: [(&[u8], Marker); 4] = [
 ];
 
 /// Base64 whose padding is optional, but correct when present.
-pub(super) const BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+pub(crate) const BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     base64::engine::GeneralPurposeConfig::new()
         .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
@@ -101,6 +101,7 @@ pub fn interpret(observed: Observed<'_>) -> Option<Interpreted<'_>> {
     match observed {
         Observed::FullReset => Some(Interpreted::Detect(Signal::FullReset)),
         Observed::Osc { body, length } => osc(body, length),
+        Observed::ClipboardOverflow { .. } => None,
     }
 }
 

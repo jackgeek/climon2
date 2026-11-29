@@ -1,8 +1,8 @@
-//! Server messages: session daemon to client, types `0x40` through `0x4d`.
+//! Server messages: session daemon to client, types `0x40` through `0x4e`.
 //! Core metadata flows to every selected family regardless of control.
 use super::{
-    AuthorityIds, Available, CommandResult, Counter, Display, Error, FatalCode, Frame, Geometry,
-    Progress, Response, Status,
+    AuthorityIds, Available, Clipboard, CommandResult, Counter, Display, Error, FatalCode, Frame,
+    Geometry, Progress, Response, Status,
     record::{self, ControlRecord, Decoder, by_name, flat_authority, nullable},
 };
 use crate::ContractError;
@@ -382,9 +382,10 @@ pub enum ServerMessage {
     Geometry(ActualGeometry),
     CommandFinal(CommandFinal),
     FatalError(FatalError),
+    Clipboard(Clipboard),
 }
 
-const DECODERS: [(u8, Decoder<ServerMessage>); 14] = [
+const DECODERS: [(u8, Decoder<ServerMessage>); 15] = [
     (Response::CODE, |body| {
         record::decode(body).map(ServerMessage::Response)
     }),
@@ -426,6 +427,9 @@ const DECODERS: [(u8, Decoder<ServerMessage>); 14] = [
     }),
     (FatalError::CODE, |body| {
         record::decode(body).map(ServerMessage::FatalError)
+    }),
+    (Clipboard::CODE, |body| {
+        Clipboard::decode(body).map(ServerMessage::Clipboard)
     }),
 ];
 
