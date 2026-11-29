@@ -1438,12 +1438,16 @@ of #199, items 2 to 6).
   inside the encrypted pairing; the name the user gives it lives in
   `relays.json` and never crosses the link. The selector gains no link
   action (SEL-06).
-- **Dialling** (owner decision on #512, 2026-11-29). After a Reconnect, or
-  a pairing again, until the dial links or fails, the relay's rows say
+- **Dialling** (owner decision on #512, 2026-11-29). From the start, for
+  each relay the monitor dials then (not a disconnected one, nor one that
+  forgot this monitor), and after a Reconnect or a pairing again, until
+  that dial links or fails, the links dialog says `Dialling`; after a
+  Reconnect or a pairing again, the relay's rows say
   `Dialling` and recover as retried, under `Reconnecting...`, the error
   slot saying `<relay>: dialling`, and the strip over them
-  `○ <relay>: dialling`, as the links dialog does: nothing says
-  Disconnected while a dial is under way.
+  `○ <relay>: dialling`: nothing says Disconnected while a dial is under
+  way. A relay has no rows at the start until it links. Redials on the
+  backoff after a loss keep saying `Link lost`.
 
 `tests/link_state.rs` drives each reason, the strip's countdown on a
 hand-moved clock and a selected down row through the library;
