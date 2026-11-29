@@ -118,6 +118,12 @@ pub enum Unnamed {
     Several(String, Vec<(String, String)>),
 }
 
+impl From<io::Error> for Unnamed {
+    fn from(error: io::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
 impl fmt::Display for Unnamed {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -170,20 +176,12 @@ pub fn pair(
 /// relay that is not linked keeps a stale entry that links nothing. Nothing
 /// is dialled.
 pub fn forget(home: &HomeLayout, relay: &str) -> Result<(), Unnamed> {
-    let store = KeyStore::open(&home.links()).map_err(Unnamed::Store)?;
-    let mut unnamed = None;
+    let store = KeyStore::open(&home.links())?;
     change_relays(&store, |relays| {
-        let key = one(relays.records(), relay).map(|named| named.relay_public_key);
-        match key {
-            Ok(key) => {
-                relays.remove(&key);
-            }
-            Err(error) => unnamed = Some(error),
-        }
+        let key = one(relays.records(), relay)?.relay_public_key;
+        relays.remove(&key);
         Ok(())
     })
-    .map_err(Unnamed::Store)?;
-    unnamed.map_or(Ok(()), Err)
 }
 
 /// The one remembered relay of `relays` that `argument` names (CM8).
@@ -305,10 +303,10 @@ static RELAYS: Mutex<()> = Mutex::new(());
 /// Reads the relays `store` keeps, applies `change` and writes them back:
 /// one change at a time in this process. A change that fails writes
 /// nothing.
-pub(crate) fn change_relays<T>(
+pub(crate) fn change_relays<T, E: From<io::Error>>(
     store: &KeyStore,
-    change: impl FnOnce(&mut Pairings<Relay>) -> io::Result<T>,
-) -> io::Result<T> {
+    change: impl FnOnce(&mut Pairings<Relay>) -> Result<T, E>,
+) -> Result<T, E> {
     // Nothing is written until the change is whole, so a panic elsewhere
     // leaves nothing half-done.
     let _one = RELAYS.lock().unwrap_or_else(PoisonError::into_inner);

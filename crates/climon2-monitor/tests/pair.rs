@@ -548,6 +548,12 @@ fn sto_04_forgetting_a_relay_deletes_its_record_and_keypair() {
 #[test]
 fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
     let (_directory, home) = home();
+    let unnamed = links::forget(&home, "buildbox").unwrap_err();
+    assert!(matches!(unnamed, Unnamed::None(_)), "{unnamed:?}");
+    assert!(
+        !home.links().join("relays.json").exists(),
+        "a failed forget writes nothing"
+    );
     let mut relay = TestRelay::named("buildbox");
     paired_with(&home, &mut relay);
     let unnamed = links::forget(&home, "laptop").unwrap_err();
