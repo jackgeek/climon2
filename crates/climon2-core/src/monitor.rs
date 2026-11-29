@@ -5,9 +5,14 @@ use crate::cli::UsageError;
 use std::ffi::OsString;
 
 const PAIR: &str = "pair";
-const PAIR_SHORTCUT: &str = "p";
+const LIST: &str = "list";
+const EDIT: &str = "edit";
+const DISCONNECT: &str = "disconnect";
+const RECONNECT: &str = "reconnect";
 const FORGET: &str = "forget";
-const FORGET_SHORTCUT: &str = "f";
+const NAME: &str = "--name";
+const ADDRESS: &str = "--address";
+const JSON: &str = "--json";
 
 /// The arguments of `c2 monitor`, and of the monitor executable the CLI
 /// hands them to.
@@ -15,51 +20,129 @@ const FORGET_SHORTCUT: &str = "f";
 pub enum MonitorArgs {
     /// Bare `c2 monitor`: the monitor itself.
     Start,
-    /// `c2 monitor pair <host:port>`, or `c2 monitor pair <relay>` to pair
-    /// again: pair with the relay `relay` names, as the user typed it, a
-    /// remembered relay or an address. The PIN is read from the terminal or
-    /// stdin, never from an argument (P13, CM10, CM13).
-    Pair { relay: String },
+    /// `c2 monitor pair <host:port> [--name <name>]`, or `c2 monitor pair
+    /// <relay>` to pair again: pair with the relay `relay` names, as the
+    /// user typed it, a remembered relay or an address, and remember it as
+    /// `name` when one is given. The PIN is read from the terminal or
+    /// stdin, never from an argument (P13, CM10-14).
+    Pair { relay: String, name: Option<String> },
+    /// `c2 monitor list [--json]`: the remembered relays (CM21-23).
+    List { json: bool },
+    /// `c2 monitor edit <relay>` with `--name`, `--address` or both: change
+    /// the remembered relay `relay` names (CM7).
+    Edit { relay: String, edit: Edit },
+    /// `c2 monitor disconnect <relay>` (CM16-19).
+    Disconnect { relay: String },
+    /// `c2 monitor reconnect <relay>` (CM16-19).
+    Reconnect { relay: String },
     /// `c2 monitor forget <relay>`: forget the remembered relay `relay`
     /// names (CM16-17).
     Forget { relay: String },
 }
 
-impl MonitorArgs {
-    /// Nothing, or `pair` (or `p`) or `forget` (or `f`) and one relay.
-    /// Anything else is a usage error.
-    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
-        let arguments: Vec<_> = arguments.into_iter().collect();
-        match arguments.as_slice() {
-            [] => Ok(Self::Start),
-            [verb, relay] => verb_named(verb).and_then(|make| named(relay).map(make)),
-            _ => Err(UsageError),
+/// What an edit changes: the name, the address or both, never nothing
+/// (CM7).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Edit {
+    Name(String),
+    Address(String),
+    Both { name: String, address: String },
+}
+
+impl Edit {
+    /// The edit of `name` and `address`; none when it would change
+    /// nothing.
+    fn of(name: Option<String>, address: Option<String>) -> Option<Self> {
+        match (name, address) {
+            (Some(name), Some(address)) => Some(Self::Both { name, address }),
+            (Some(name), None) => Some(Self::Name(name)),
+            (None, address) => address.map(Self::Address),
         }
     }
 
-    /// These arguments as [`MonitorArgs::parse`] reads them back.
-    pub fn arguments(&self) -> Vec<OsString> {
+    /// The new name, if the edit changes it.
+    pub fn name(&self) -> Option<&str> {
         match self {
-            Self::Start => Vec::new(),
-            Self::Pair { relay } => vec![PAIR.into(), relay.into()],
-            Self::Forget { relay } => vec![FORGET.into(), relay.into()],
+            Self::Name(name) | Self::Both { name, .. } => Some(name),
+            Self::Address(_) => None,
+        }
+    }
+
+    /// The new address, if the edit changes it.
+    pub fn address(&self) -> Option<&str> {
+        match self {
+            Self::Address(address) | Self::Both { address, .. } => Some(address),
+            Self::Name(_) => None,
         }
     }
 }
 
-/// What a verb makes of the relay it is given.
-type Make = fn(String) -> MonitorArgs;
+impl MonitorArgs {
+    /// Nothing, or a verb by its name or its one-letter shortcut, and what
+    /// that verb takes. Anything else is a usage error.
+    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
+        let arguments: Vec<_> = arguments.into_iter().collect();
+        let Some((verb, rest)) = arguments.split_first() else {
+            return Ok(Self::Start);
+        };
+        let make = verb_named(verb)?;
+        make(Words::read(rest)?).ok_or(UsageError)
+    }
 
-/// Each verb that takes a relay: its name, its shortcut, and the arguments
-/// it makes of the relay.
-const VERBS: [(&str, &str, Make); 2] = [
-    (PAIR, PAIR_SHORTCUT, |relay| MonitorArgs::Pair { relay }),
-    (FORGET, FORGET_SHORTCUT, |relay| MonitorArgs::Forget {
-        relay,
+    /// These arguments as [`MonitorArgs::parse`] reads them back.
+    pub fn arguments(&self) -> Vec<OsString> {
+        let words = match self {
+            Self::Start => Vec::new(),
+            Self::Pair { relay, name } => flagged(PAIR, relay, &[(NAME, name.as_deref())]),
+            Self::List { json } => [LIST].into_iter().chain(json.then_some(JSON)).collect(),
+            Self::Edit { relay, edit } => flagged(
+                EDIT,
+                relay,
+                &[(NAME, edit.name()), (ADDRESS, edit.address())],
+            ),
+            Self::Disconnect { relay } => vec![DISCONNECT, relay],
+            Self::Reconnect { relay } => vec![RECONNECT, relay],
+            Self::Forget { relay } => vec![FORGET, relay],
+        };
+        words.into_iter().map(OsString::from).collect()
+    }
+}
+
+/// `verb` and `relay`, then each flag that has a value, with it.
+fn flagged<'a>(
+    verb: &'a str,
+    relay: &'a str,
+    flags: &[(&'a str, Option<&'a str>)],
+) -> Vec<&'a str> {
+    let given = flags
+        .iter()
+        .filter_map(|(flag, value)| value.map(|value| [*flag, value]));
+    [verb, relay].into_iter().chain(given.flatten()).collect()
+}
+
+/// What a verb makes of the words after it, if they are what it takes.
+type Make = fn(Words) -> Option<MonitorArgs>;
+
+/// Each verb: its name, its shortcut, and what it makes of its words.
+const VERBS: [(&str, &str, Make); 6] = [
+    (PAIR, "p", pair),
+    (LIST, "l", list),
+    (EDIT, "e", edit),
+    (DISCONNECT, "d", |words| {
+        let relay = words.relay_only()?;
+        Some(MonitorArgs::Disconnect { relay })
+    }),
+    (RECONNECT, "r", |words| {
+        let relay = words.relay_only()?;
+        Some(MonitorArgs::Reconnect { relay })
+    }),
+    (FORGET, "f", |words| {
+        let relay = words.relay_only()?;
+        Some(MonitorArgs::Forget { relay })
     }),
 ];
 
-/// What the verb `verb`, by its name or its shortcut, makes of a relay.
+/// What the verb `verb`, by its name or its shortcut, makes of its words.
 fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
     let found = VERBS
         .iter()
@@ -67,12 +150,138 @@ fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
     found.map(|(_, _, make)| *make).ok_or(UsageError)
 }
 
-/// A verb's relay: Unicode, not empty and not a flag, so that no flag is
-/// ever taken for one.
-fn named(relay: &OsString) -> Result<String, UsageError> {
-    relay
-        .to_str()
-        .filter(|relay| !relay.is_empty() && !relay.starts_with('-'))
-        .map(str::to_owned)
-        .ok_or(UsageError)
+/// `pair` takes one relay and may take `--name`.
+fn pair(words: Words) -> Option<MonitorArgs> {
+    let Words {
+        relays,
+        name,
+        address: None,
+        json: false,
+    } = words
+    else {
+        return None;
+    };
+    let relay = one(relays)?;
+    Some(MonitorArgs::Pair { relay, name })
+}
+
+/// `list` takes nothing but `--json`.
+fn list(words: Words) -> Option<MonitorArgs> {
+    let Words {
+        relays,
+        name: None,
+        address: None,
+        json,
+    } = words
+    else {
+        return None;
+    };
+    relays.is_empty().then_some(MonitorArgs::List { json })
+}
+
+/// `edit` takes one relay and `--name`, `--address` or both.
+fn edit(words: Words) -> Option<MonitorArgs> {
+    let Words {
+        relays,
+        name,
+        address,
+        json: false,
+    } = words
+    else {
+        return None;
+    };
+    let relay = one(relays)?;
+    let edit = Edit::of(name, address)?;
+    Some(MonitorArgs::Edit { relay, edit })
+}
+
+/// The one relay of `relays`, if there is exactly one.
+fn one(relays: Vec<String>) -> Option<String> {
+    let [relay] = <[String; 1]>::try_from(relays).ok()?;
+    Some(relay)
+}
+
+/// The words after a verb: the relays it names, and its flags.
+#[derive(Default)]
+struct Words {
+    relays: Vec<String>,
+    name: Option<String>,
+    address: Option<String>,
+    json: bool,
+}
+
+impl Words {
+    /// The words of `rest`: each flag at most once, a flag's value after
+    /// it, and every other word a relay. A word that is no known flag but
+    /// looks like one is a usage error.
+    fn read(rest: &[OsString]) -> Result<Self, UsageError> {
+        let mut words = Self::default();
+        let mut rest = rest.iter();
+        while let Some(word) = rest.next() {
+            words.add(text(word)?, &mut rest)?;
+        }
+        Ok(words)
+    }
+
+    /// Adds `word`, taking a flag's value from `rest`.
+    fn add<'a>(
+        &mut self,
+        word: &str,
+        rest: &mut impl Iterator<Item = &'a OsString>,
+    ) -> Result<(), UsageError> {
+        match word {
+            JSON => once(&mut self.json),
+            NAME => value(&mut self.name, rest.next()),
+            ADDRESS => value(&mut self.address, rest.next()),
+            relay => {
+                self.relays.push(named(relay)?);
+                Ok(())
+            }
+        }
+    }
+
+    /// The one relay, when nothing else was given.
+    fn relay_only(self) -> Option<String> {
+        let Self {
+            relays,
+            name: None,
+            address: None,
+            json: false,
+        } = self
+        else {
+            return None;
+        };
+        one(relays)
+    }
+}
+
+/// Raises a switch given for the first time.
+fn once(switch: &mut bool) -> Result<(), UsageError> {
+    if std::mem::replace(switch, true) {
+        return Err(UsageError);
+    }
+    Ok(())
+}
+
+/// Keeps a flag's value given for the first time.
+fn value(slot: &mut Option<String>, given: Option<&OsString>) -> Result<(), UsageError> {
+    let given = named(text(given.ok_or(UsageError)?)?)?;
+    if slot.replace(given).is_some() {
+        return Err(UsageError);
+    }
+    Ok(())
+}
+
+/// A word as Unicode text.
+fn text(word: &OsString) -> Result<&str, UsageError> {
+    word.to_str().ok_or(UsageError)
+}
+
+/// A relay, or a flag's value: not empty and not a flag, so that no flag
+/// is ever taken for one.
+fn named(word: &str) -> Result<String, UsageError> {
+    if word.is_empty() || word.starts_with('-') {
+        return Err(UsageError);
+    }
+    Ok(word.to_owned())
 }

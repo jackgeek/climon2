@@ -4,8 +4,9 @@
 //! from the code under test. The key files are held in memory: the real
 //! folder is the platform's key storage seam, proven by its own suite.
 use climon2_core::pairing::{
-    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, MAX_PAIRINGS, Pairings, PrivateKey,
-    PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings, StoreFull,
+    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, LINKS_STATUS_FILE, LinkStatus,
+    MAX_PAIRINGS, Pairings, PrivateKey, PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay,
+    RelayPairings, StoreFull,
 };
 use std::{cell::RefCell, collections::BTreeMap, io};
 
@@ -658,4 +659,81 @@ fn a_forgotten_pairing_is_removed_and_frees_its_place() {
         panic!("{relays:?}")
     };
     assert_eq!(kept.name, "build box 2");
+}
+
+/// CM22 (CMD-04): the monitor that holds a home's links writes each relay's
+/// live state to `links-status.json` as the crate README describes it, and
+/// `list` reads it back. A home with no such file has no status.
+#[test]
+fn cmd04_the_links_status_file_holds_each_relays_live_state() {
+    let files = Files::default();
+    assert_eq!(pairing::load_links_status(&files).unwrap(), None);
+    let status = [
+        LinkStatus {
+            relay_public_key: PublicKey::new(bytes_a()),
+            state: "Linked".into(),
+            release: Some("1.2.3".into()),
+            why: None,
+        },
+        LinkStatus {
+            relay_public_key: PublicKey::new(bytes_b()),
+            state: "Link lost".into(),
+            release: None,
+            why: Some("link lost".into()),
+        },
+    ];
+    pairing::save_links_status(&files, &status).unwrap();
+    let expected = format!(
+        concat!(
+            r#"{{"version":1,"relays":["#,
+            r#"{{"relay_public_key":"{a}","state":"Linked","release":"1.2.3","why":null}},"#,
+            r#"{{"relay_public_key":"{b}","state":"Link lost","release":null,"why":"link lost"}}"#,
+            "]}}\n"
+        ),
+        a = KEY_A,
+        b = KEY_B
+    );
+    assert_eq!(files.text(LINKS_STATUS_FILE).unwrap(), expected);
+    assert_eq!(
+        pairing::load_links_status(&files).unwrap(),
+        Some(status.to_vec())
+    );
+    let damaged = Files::holding(LINKS_STATUS_FILE, &expected.replace("\"why\":null", ""));
+    assert!(
+        damage(pairing::load_links_status(&damaged))
+            .starts_with("damaged pairing file links-status.json: malformed"),
+    );
+}
+
+/// RT12, STO-07: a moment is shown as the day it falls on in UTC. Dates
+/// worked out by hand from the Gregorian rules: the epoch, the ends of
+/// months and years, leap days in a year divisible by 4, by 400 (the last
+/// day of an era) and none in 2100, which only 100 divides.
+#[test]
+fn sto07_a_moment_is_shown_as_its_day_in_utc() {
+    let day = |days: u64| pairing::utc_day(days * 86_400);
+    assert_eq!(pairing::utc_day(0), "1970-01-01");
+    assert_eq!(pairing::utc_day(86_399), "1970-01-01");
+    assert_eq!(pairing::utc_day(86_400), "1970-01-02");
+    for (days, expected) in [
+        (31, "1970-02-01"),
+        (58, "1970-02-28"),
+        (59, "1970-03-01"),
+        (364, "1970-12-31"),
+        (365, "1971-01-01"),
+        (789, "1972-02-29"),
+        (790, "1972-03-01"),
+        (10_956, "1999-12-31"),
+        (10_957, "2000-01-01"),
+        (11_016, "2000-02-29"),
+        (11_017, "2000-03-01"),
+        (20_420, "2025-11-28"),
+        (20_785, "2026-11-28"),
+        (47_540, "2100-02-28"),
+        (47_541, "2100-03-01"),
+        (157_113, "2400-02-29"),
+        (157_114, "2400-03-01"),
+    ] {
+        assert_eq!(day(days), expected, "{days}");
+    }
 }

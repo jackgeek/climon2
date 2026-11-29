@@ -1,0 +1,319 @@
+//! #513 (CMD-02, CMD-03, DLG-03; resolution #478, items 7-8 and 16-20;
+//! resolution #474, items 9, 11-12 and 15): the link commands that change a
+//! remembered relay without dialling it, through the monitor library's own
+//! interface, as `c2 monitor edit`, `disconnect` and `reconnect` and the
+//! links dialog's actions use it. Each reads and writes the home's
+//! `links/relays.json` and nothing else.
+#![cfg(unix)]
+
+use climon2_core::{
+    layout::HomeLayout,
+    monitor::Edit,
+    pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
+};
+use climon2_link::PublicKey;
+use climon2_monitor::{
+    links::Unnamed,
+    remembered::{self, Unchanged},
+};
+use climon2_platform::{home_lock, key_storage::KeyStore};
+use std::{sync::mpsc, thread, time::Duration};
+
+fn home() -> (tempfile::TempDir, HomeLayout) {
+    let directory = tempfile::tempdir().unwrap();
+    let home = HomeLayout::at(directory.path()).unwrap();
+    (directory, home)
+}
+
+/// A record of a relay named `name` with key bytes `key`.
+fn relay(name: &str, key: u8) -> Relay {
+    Relay {
+        name: name.to_owned(),
+        address: format!("10.0.0.{key}:7222"),
+        relay_public_key: StoredKey::new([key; 32]),
+        public_key: StoredKey::new([key ^ 0xff; 32]),
+        private_key: PrivateKey::new([key ^ 0xff; 32]),
+        paired_at: 7,
+        last_linked_at: Some(9),
+        disconnected: false,
+        forgotten_by_relay: false,
+    }
+}
+
+fn store(home: &HomeLayout) -> KeyStore {
+    KeyStore::open(&home.links()).unwrap()
+}
+
+fn remember(home: &HomeLayout, records: &[Relay]) {
+    let mut relays = Pairings::default();
+    for record in records {
+        relays.insert(record.clone()).unwrap();
+    }
+    pairing::save_relays(&store(home), &relays).unwrap();
+}
+
+fn records(home: &HomeLayout) -> Vec<Relay> {
+    pairing::load_relays(&store(home))
+        .unwrap()
+        .records()
+        .to_vec()
+}
+
+/// Every field of a record, its private key included, to compare whole.
+type Fields = (
+    String,
+    String,
+    [u8; 32],
+    [u8; 32],
+    [u8; 32],
+    u64,
+    Option<u64>,
+    bool,
+    bool,
+);
+
+fn fields(record: &Relay) -> Fields {
+    (
+        record.name.clone(),
+        record.address.clone(),
+        *record.relay_public_key.as_bytes(),
+        *record.public_key.as_bytes(),
+        *record.private_key.expose(),
+        record.paired_at,
+        record.last_linked_at,
+        record.disconnected,
+        record.forgotten_by_relay,
+    )
+}
+
+/// The records `home` keeps, whole.
+fn kept(home: &HomeLayout) -> Vec<Fields> {
+    records(home).iter().map(fields).collect()
+}
+
+fn whole(records: &[Relay]) -> Vec<Fields> {
+    records.iter().map(fields).collect()
+}
+
+/// The key fingerprint of the relay with key bytes `key`.
+fn print(key: u8) -> String {
+    PublicKey::from_bytes([key; 32]).fingerprint()
+}
+
+fn edit_name(name: &str) -> Edit {
+    Edit::Name(name.to_owned())
+}
+
+/// CM16, CM19, DLG-03 (D12): `disconnect` marks the relay it names
+/// disconnected and `reconnect` clears the mark, by name or by fingerprint
+/// prefix; doing either again changes nothing and succeeds. Every other
+/// field, and every other relay, is kept.
+#[test]
+fn cmd_03_disconnect_and_reconnect_mark_only_the_relay_named() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1), relay("laptop", 2)]);
+    remembered::disconnect(&home, "buildbox").unwrap();
+    let mut expected = relay("buildbox", 1);
+    expected.disconnected = true;
+    assert_eq!(kept(&home), whole(&[expected.clone(), relay("laptop", 2)]));
+    remembered::disconnect(&home, "buildbox").unwrap();
+    assert_eq!(kept(&home), whole(&[expected, relay("laptop", 2)]));
+
+    let typed = print(1)[..9].to_uppercase();
+    remembered::reconnect(&home, &typed).unwrap();
+    assert_eq!(
+        kept(&home),
+        whole(&[relay("buildbox", 1), relay("laptop", 2)])
+    );
+    remembered::reconnect(&home, "buildbox").unwrap();
+    assert_eq!(
+        kept(&home),
+        whole(&[relay("buildbox", 1), relay("laptop", 2)])
+    );
+}
+
+/// CM19 (CMD-03): `reconnect` on a relay that forgot this hub monitor, shown
+/// as `Pair again`, fails, says to pair, and changes nothing, even when its
+/// user had also disconnected it. `disconnect` still marks it.
+#[test]
+fn cmd_03_reconnecting_a_relay_to_pair_again_says_to_pair() {
+    let (_directory, home) = home();
+    let mut forgotten = relay("buildbox", 1);
+    forgotten.forgotten_by_relay = true;
+    remember(&home, &[forgotten.clone()]);
+    let refused = remembered::reconnect(&home, "build").unwrap_err();
+    assert!(
+        matches!(refused, Unchanged::Named(Unnamed::None(_))),
+        "{refused:?}"
+    );
+    let refused = remembered::reconnect(&home, "buildbox").unwrap_err();
+    assert!(
+        matches!(refused, Unchanged::PairAgain { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "the relay buildbox no longer remembers this monitor: \
+         run c2 monitor pair buildbox to pair with it again"
+    );
+    assert_eq!(kept(&home), whole(&[forgotten.clone()]));
+    remembered::disconnect(&home, "buildbox").unwrap();
+    forgotten.disconnected = true;
+    assert_eq!(kept(&home), whole(&[forgotten.clone()]));
+    let typed = print(1)[..4].to_owned();
+    let refused = remembered::reconnect(&home, &typed).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "the relay buildbox no longer remembers this monitor: \
+             run c2 monitor pair {typed} to pair with it again"
+        )
+    );
+    assert_eq!(kept(&home), whole(&[forgotten]));
+}
+
+/// CM7, DLG-03 (D9, D11): `edit` changes the name, the address or both of
+/// the relay it names, and nothing else; an edit to the stored values
+/// changes nothing and succeeds.
+#[test]
+fn cmd_02_an_edit_changes_the_name_the_address_or_both() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1), relay("laptop", 2)]);
+    remembered::edit(&home, "buildbox", &edit_name("yak")).unwrap();
+    let mut expected = relay("yak", 1);
+    assert_eq!(kept(&home), whole(&[expected.clone(), relay("laptop", 2)]));
+
+    let address = Edit::Address("buildbox.lan:7222".to_owned());
+    remembered::edit(&home, "yak", &address).unwrap();
+    expected.address = "buildbox.lan:7222".to_owned();
+    assert_eq!(kept(&home), whole(&[expected.clone(), relay("laptop", 2)]));
+
+    let both = Edit::Both {
+        name: "ox".to_owned(),
+        address: "[::1]:7222".to_owned(),
+    };
+    remembered::edit(&home, &print(1)[..9], &both).unwrap();
+    expected.name = "ox".to_owned();
+    expected.address = "[::1]:7222".to_owned();
+    assert_eq!(kept(&home), whole(&[expected.clone(), relay("laptop", 2)]));
+
+    remembered::edit(&home, "ox", &both).unwrap();
+    assert_eq!(kept(&home), whole(&[expected, relay("laptop", 2)]));
+}
+
+/// D9, D15 (DLG-03): a name another relay already has is refused, case
+/// and all, and nothing changes; a name that differs only in case is
+/// another name.
+#[test]
+fn dlg_03_an_edit_keeps_every_name_unique() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1), relay("laptop", 2)]);
+    let refused = remembered::edit(&home, "buildbox", &edit_name("laptop")).unwrap_err();
+    assert!(matches!(refused, Unchanged::Taken(_)), "{refused:?}");
+    assert_eq!(
+        refused.to_string(),
+        "another remembered relay is already named laptop"
+    );
+    let both = Edit::Both {
+        name: "laptop".to_owned(),
+        address: "elsewhere:1".to_owned(),
+    };
+    remembered::edit(&home, "buildbox", &both).unwrap_err();
+    assert_eq!(
+        kept(&home),
+        whole(&[relay("buildbox", 1), relay("laptop", 2)])
+    );
+    remembered::edit(&home, "buildbox", &edit_name("Laptop")).unwrap();
+    assert_eq!(records(&home)[0].name, "Laptop");
+}
+
+/// R16: a name is what a relay's name may be: at least one byte, at most
+/// 64, and no control character. Anything else is refused and nothing
+/// changes.
+#[test]
+fn a_name_is_one_to_64_bytes_with_no_control_character() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1)]);
+    let longest = "é".repeat(32);
+    for bad in ["", "yak\n", "\x1b[2J", &format!("{longest}x")] {
+        let refused = remembered::edit(&home, "buildbox", &edit_name(bad)).unwrap_err();
+        assert!(
+            matches!(refused, Unchanged::Name(_)),
+            "{bad:?}: {refused:?}"
+        );
+        assert_eq!(
+            refused.to_string(),
+            "a relay's name is 1 to 64 bytes with no control character"
+        );
+    }
+    assert_eq!(kept(&home), whole(&[relay("buildbox", 1)]));
+    remembered::edit(&home, "buildbox", &edit_name(&longest)).unwrap();
+    assert_eq!(records(&home)[0].name, longest);
+}
+
+/// CM8, CM20 (CMD-02, STO-02): each command needs one relay and a store
+/// that can be read; none, several, or a damaged store fail and change
+/// nothing. With no store at all, nothing is written.
+#[test]
+fn cmd_02_each_command_needs_one_relay_and_a_sound_store() {
+    let (_directory, home) = home();
+    type Command = fn(&HomeLayout, &str) -> Result<(), Unchanged>;
+    let commands: [Command; 3] = [
+        remembered::disconnect,
+        remembered::reconnect,
+        |home, relay| remembered::edit(home, relay, &edit_name("yak")),
+    ];
+    for command in commands {
+        let unnamed = command(&home, "buildbox").unwrap_err();
+        assert!(
+            matches!(unnamed, Unchanged::Named(Unnamed::None(_))),
+            "{unnamed:?}"
+        );
+        assert!(!home.links().join("relays.json").exists());
+    }
+    remember(&home, &[relay("box", 1), relay("box", 2)]);
+    for command in commands {
+        let unnamed = command(&home, "box").unwrap_err();
+        assert_eq!(
+            unnamed.to_string(),
+            format!(
+                "box names more than one relay: box ({}), box ({})",
+                print(1),
+                print(2)
+            )
+        );
+    }
+    assert_eq!(kept(&home), whole(&[relay("box", 1), relay("box", 2)]));
+    store(&home).store("relays.json", b"{broken").unwrap();
+    for command in commands {
+        let unnamed = command(&home, "box").unwrap_err();
+        assert!(
+            unnamed
+                .to_string()
+                .starts_with("damaged pairing file relays.json"),
+            "{unnamed}"
+        );
+    }
+}
+
+/// One writer at a time, across processes: a command waits while another
+/// holds the store's lock, as a running monitor does while it records a
+/// link, and then makes its change, so that neither loses the other's.
+#[test]
+fn a_command_waits_for_the_store_to_be_free() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1)]);
+    let held = home_lock::wait(&home.links().join("relays.lock")).unwrap();
+    let (done, told) = mpsc::channel();
+    let waiting = home.clone();
+    let command = thread::spawn(move || {
+        remembered::disconnect(&waiting, "buildbox").unwrap();
+        done.send(()).unwrap();
+    });
+    assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(!records(&home)[0].disconnected, "nothing changed yet");
+    drop(held);
+    told.recv_timeout(Duration::from_secs(10)).unwrap();
+    command.join().unwrap();
+    assert!(records(&home)[0].disconnected);
+}

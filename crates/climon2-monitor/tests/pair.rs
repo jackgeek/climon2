@@ -168,7 +168,12 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 }
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
-    links::pair(home, address, pin.clone(), LARGEST_RECORD)
+    links::pair(home, address, None, pin.clone(), LARGEST_RECORD)
+}
+
+/// [`pair`], remembering the relay as `name`, as `--name` asks.
+fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
+    links::pair(home, address, Some(name), pin.clone(), LARGEST_RECORD)
 }
 
 fn pin(typed: &str) -> Pin {
@@ -191,6 +196,7 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
         Paired {
             name: "buildbox".to_owned(),
             fingerprint: relay.identity.public().fingerprint(),
+            taken: None,
         }
     );
     let seen = relay.seen();
@@ -453,6 +459,7 @@ fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
             Paired {
                 name: "yak".to_owned(),
                 fingerprint: print.clone(),
+                taken: None,
             },
             "{named}"
         );
@@ -579,4 +586,151 @@ fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
             .to_string()
             .starts_with("damaged pairing file relays.json")
     );
+}
+
+/// Whether `relay`'s invitation is untouched, all its attempts left: no
+/// pairing was tried.
+fn untouched(relay: &TestRelay) -> bool {
+    matches!(
+        relay.invitations.invitation(now()),
+        Invitation::Live {
+            attempts_left: 3,
+            ..
+        }
+    )
+}
+
+/// PAIR-09 (CM12): with no `--name`, a relay whose suggested name another
+/// relay already has is remembered under the first free suffix, and the
+/// pairing says which name was taken. The command never asks for a name.
+#[test]
+fn pair_09_a_suggested_name_already_taken_gets_the_first_free_suffix() {
+    let (_directory, home) = home();
+    let mut first = TestRelay::named("buildbox");
+    paired_with(&home, &mut first);
+    let (mut second, pin) = invited("buildbox");
+    let paired = pair(&home, &second.address.to_string(), &pin).unwrap();
+    second.seen();
+    assert_eq!(
+        paired,
+        Paired {
+            name: "buildbox-2".to_owned(),
+            fingerprint: second.identity.public().fingerprint(),
+            taken: Some("buildbox".to_owned()),
+        }
+    );
+    let (mut third, pin) = invited("buildbox");
+    let paired = pair(&home, &third.address.to_string(), &pin).unwrap();
+    third.seen();
+    assert_eq!(paired.name, "buildbox-3");
+    let names: Vec<_> = relays(&home).into_iter().map(|relay| relay.name).collect();
+    assert_eq!(names, ["buildbox", "buildbox-2", "buildbox-3"]);
+    // Pairing again keeps the relay its own name, which is no clash.
+    let identity = second.identity.clone();
+    second.serve(identity);
+    let pin = second.invitations.mint(now(), &mut System);
+    let again = pair(&home, &second.address.to_string(), &pin).unwrap();
+    second.seen();
+    assert_eq!((again.name.as_str(), again.taken), ("buildbox-2", None));
+}
+
+/// CM12, R16: a suffix keeps the name within 64 bytes, shortening the
+/// suggested name, never a character in half.
+#[test]
+fn pair_09_a_suffix_keeps_the_name_within_64_bytes() {
+    let (_directory, home) = home();
+    let long = "é".repeat(32);
+    let mut first = TestRelay::named(&long);
+    assert_eq!(paired_with(&home, &mut first).name, long);
+    let (mut second, pin) = invited(&long);
+    let paired = pair(&home, &second.address.to_string(), &pin).unwrap();
+    second.seen();
+    assert_eq!(paired.name, format!("{}-2", "é".repeat(31)));
+}
+
+/// CM11, CM14 (PAIR-09): `--name` remembers the relay under that name, a
+/// new one or one already remembered, whatever it suggested.
+#[test]
+fn pair_09_a_name_given_is_the_name_remembered() {
+    let (_directory, home) = home();
+    let (mut relay, pin) = invited("buildbox");
+    let paired = pair_named(&home, &relay.address.to_string(), "yak", &pin).unwrap();
+    relay.seen();
+    assert_eq!((paired.name.as_str(), paired.taken), ("yak", None));
+    assert_eq!(relays(&home)[0].name, "yak");
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    let paired = pair_named(&home, "yak", "ox", &pin).unwrap();
+    relay.seen();
+    assert_eq!(paired.name, "ox");
+    let [record] = relays(&home).try_into().unwrap();
+    assert_eq!(record.name, "ox");
+    // Its own name is no clash when pairing again with it.
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    assert_eq!(pair_named(&home, "ox", "ox", &pin).unwrap().name, "ox");
+    relay.seen();
+}
+
+/// CM11 (PAIR-09): a `--name` another relay has, and one no relay can
+/// have, fail before anything is dialled, so the invitation keeps every
+/// attempt.
+#[test]
+fn pair_09_a_name_in_use_or_unfit_fails_before_anything_is_dialled() {
+    let (_directory, home) = home();
+    let mut first = TestRelay::named("buildbox");
+    paired_with(&home, &mut first);
+    let second = TestRelay::named("laptop");
+    let pin = second.invitations.mint(now(), &mut System);
+    let address = second.address.to_string();
+    let refused = pair_named(&home, &address, "buildbox", &pin).unwrap_err();
+    assert!(matches!(refused, Unpaired::Name(_)), "{refused:?}");
+    assert_eq!(
+        refused.to_string(),
+        "another remembered relay is already named buildbox"
+    );
+    let refused = pair_named(&home, &address, "lap\ttop", &pin).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "a relay's name is 1 to 64 bytes with no control character"
+    );
+    assert!(untouched(&second));
+    assert_eq!(relays(&home).len(), 1);
+}
+
+/// CM11 (PAIR-09): a store already holding 64 relays fails a new pairing
+/// before anything is dialled, but pairing again with one of them still
+/// dials.
+#[test]
+fn pair_09_a_full_store_fails_before_anything_is_dialled_unless_pairing_again() {
+    let (_directory, home) = home();
+    let mut known = TestRelay::named("buildbox");
+    let record = paired_with(&home, &mut known);
+    let store = KeyStore::open(&home.links()).unwrap();
+    let mut full = pairing::load_relays(&store).unwrap();
+    for byte in 1..pairing::MAX_PAIRINGS {
+        let mut other = record.clone();
+        other.name = format!("relay {byte}");
+        other.relay_public_key = pairing::PublicKey::new([u8::try_from(byte).unwrap(); 32]);
+        full.insert(other).unwrap();
+    }
+    pairing::save_relays(&store, &full).unwrap();
+    let another = TestRelay::named("laptop");
+    let pin = another.invitations.mint(now(), &mut System);
+    let refused = pair(&home, &another.address.to_string(), &pin).unwrap_err();
+    assert!(matches!(refused, Unpaired::Store(_)), "{refused:?}");
+    assert_eq!(
+        refused.to_string(),
+        "this monitor already remembers 64 relays"
+    );
+    assert!(untouched(&another));
+
+    let identity = known.identity.clone();
+    known.serve(identity);
+    let pin = known.invitations.mint(now(), &mut System);
+    pair(&home, "buildbox", &pin).unwrap();
+    known.seen();
+    assert_eq!(relays(&home).len(), pairing::MAX_PAIRINGS);
 }

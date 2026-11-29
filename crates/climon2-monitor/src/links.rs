@@ -16,16 +16,12 @@ use climon2_link::{
     PublicKey, Randomness, Revisions, StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
-    clock, host_name,
+    clock, home_lock, host_name,
     key_storage::KeyStore,
     link_socket::{self, LinkStream},
     randomness,
 };
-use std::{
-    fmt, io,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{fmt, io, time::Duration};
 
 /// The PIN a user types for a relay's link invitation.
 pub use climon2_link::Pin;
@@ -38,10 +34,14 @@ const IDLE_WAIT: Duration = Duration::from_secs(60);
 /// A relay this hub monitor has just paired with, as its user sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paired {
-    /// The name it is remembered by: the one the relay suggested.
+    /// The name it is remembered by: the user's, or the one the relay
+    /// suggested, with a suffix when another relay has it.
     pub name: String,
     /// The relay's key fingerprint, to compare with the relay's screen.
     pub fingerprint: String,
+    /// The name the relay suggested, when another relay already had it and
+    /// `name` is it with the first free suffix (CM12).
+    pub taken: Option<String>,
 }
 
 /// Why a pairing did not happen. Nothing is remembered of a relay that was
@@ -52,6 +52,9 @@ pub enum Unpaired {
     Store(io::Error),
     /// The argument named more than one remembered relay.
     Named(Unnamed),
+    /// The name to remember the relay by is another relay's, or no name a
+    /// relay can have (CM11).
+    Name(crate::remembered::Unchanged),
     /// Nothing answered at the address, as typed.
     Unreachable(String, io::Error),
     /// The relay at the address, as typed, did not pair (P25).
@@ -76,6 +79,7 @@ impl fmt::Display for Unpaired {
         match self {
             Self::Store(error) => write!(formatter, "{error}"),
             Self::Named(unnamed) => write!(formatter, "{unnamed}"),
+            Self::Name(unchanged) => write!(formatter, "{unchanged}"),
             Self::Unreachable(address, error) => {
                 write!(formatter, "cannot reach the relay at {address}: {error}")
             }
@@ -149,33 +153,71 @@ impl fmt::Display for Unnamed {
 
 /// Pairs with the relay `relay` names, by the `pin` of its link invitation:
 /// a remembered relay, to pair again at its remembered address (CM13), or
-/// else a host and a port as the user typed them. The hub monitor makes a
+/// else a host and a port as the user typed them. A `name` another relay
+/// has, or that no relay can have, and a store already full unless pairing
+/// again, fail before anything is dialled (CM11). The hub monitor makes a
 /// fresh keypair for this pairing, runs the pairing, then dials the first
 /// pinned-key link and closes it as "hub monitor disconnected". Only then
 /// does it record the relay in `home`'s `relays.json`, connected: replacing
-/// the record of a relay it already knew, under the user's name for it
-/// (CM14), and otherwise under the name the relay suggested.
+/// the record of a relay it already knew (CM14), and remembering it as
+/// `name`, else under the user's name for it, else under the name it
+/// suggested, with the first free suffix if another relay has that (CM12).
 /// `largest_record` is the receive ceiling its Hello states.
 pub fn pair(
     home: &HomeLayout,
     relay: &str,
+    name: Option<&str>,
     pin: Pin,
     largest_record: u32,
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let relays = pairing::load_relays(&store).map_err(Unpaired::Store)?;
-    let address = address(relays.records(), relay).map_err(Unpaired::Named)?;
-    let met = meet(&address, pin, largest_record)?;
-    remember(&store, &address, met).map_err(Unpaired::Store)
+    let target = target(relays.records(), relay).map_err(Unpaired::Named)?;
+    target.check(relays.records(), name)?;
+    let met = meet(&target.address, pin, largest_record)?;
+    remember(&store, &target.address, name, met).map_err(Unpaired::Store)
 }
 
-/// The address `relay` names among `relays`: a remembered relay's, to pair
-/// again with it, or else `relay` itself, an address as typed. One that
-/// names several remembered relays names none.
-fn address(relays: &[Relay], relay: &str) -> Result<String, Unnamed> {
+/// What a pairing dials: the address, and the remembered relay it pairs
+/// again with, if it does.
+struct Target {
+    address: String,
+    again: Option<StoredKey>,
+}
+
+impl Target {
+    /// Whether `relays` leave room for this pairing, and `name`, if given,
+    /// is one this relay can have: no other relay's (CM11).
+    fn check(&self, relays: &[Relay], name: Option<&str>) -> Result<(), Unpaired> {
+        if self.again.is_none() && relays.len() >= pairing::MAX_PAIRINGS {
+            return Err(Unpaired::Store(full()));
+        }
+        let Some(name) = name else {
+            return Ok(());
+        };
+        crate::remembered::valid(name).map_err(Unpaired::Name)?;
+        let other = |relay: &&Relay| Some(relay.relay_public_key) != self.again;
+        if relays.iter().filter(other).any(|relay| relay.name == name) {
+            let taken = crate::remembered::Unchanged::Taken(name.to_owned());
+            return Err(Unpaired::Name(taken));
+        }
+        Ok(())
+    }
+}
+
+/// What `relay` names among `relays`: a remembered relay, to pair again
+/// with it at its address, or else `relay` itself, an address as typed.
+/// One that names several remembered relays names none.
+fn target(relays: &[Relay], relay: &str) -> Result<Target, Unnamed> {
     match one(relays, relay) {
-        Ok(again) => Ok(again.address.clone()),
-        Err(Unnamed::None(_)) => Ok(relay.to_owned()),
+        Ok(again) => Ok(Target {
+            address: again.address.clone(),
+            again: Some(again.relay_public_key),
+        }),
+        Err(Unnamed::None(_)) => Ok(Target {
+            address: relay.to_owned(),
+            again: None,
+        }),
         Err(unnamed) => Err(unnamed),
     }
 }
@@ -195,7 +237,7 @@ pub fn forget(home: &HomeLayout, relay: &str) -> Result<(), Unnamed> {
 }
 
 /// The one remembered relay of `relays` that `argument` names (CM8).
-fn one<'a>(relays: &'a [Relay], argument: &str) -> Result<&'a Relay, Unnamed> {
+pub(crate) fn one<'a>(relays: &'a [Relay], argument: &str) -> Result<&'a Relay, Unnamed> {
     match named(relays, argument).as_slice() {
         [one] => Ok(one),
         [] => Err(Unnamed::None(argument.to_owned())),
@@ -272,25 +314,34 @@ fn meet(address: &str, pin: Pin, largest_record: u32) -> Result<Met, Unpaired> {
 }
 
 /// Records the relay `met` at `address`, connected and linked now, in the
-/// relays `store` keeps: under the user's name for it when it is already
-/// remembered, and otherwise under the name it suggested.
-fn remember(store: &KeyStore, address: &str, met: Met) -> io::Result<Paired> {
-    change_relays(store, |relays| record(relays, address, met))
+/// relays `store` keeps, as `name` or as [`record`] names it.
+fn remember(store: &KeyStore, address: &str, name: Option<&str>, met: Met) -> io::Result<Paired> {
+    change_relays(store, |relays| record(relays, address, name, met))
 }
 
-/// Records the relay `met` at `address` in `relays`, and says so.
-fn record(relays: &mut Pairings<Relay>, address: &str, met: Met) -> io::Result<Paired> {
+/// Records the relay `met` at `address` in `relays`, and says so: as
+/// `name` when given, else under the user's name for it when it is already
+/// remembered, else under the name it suggested. A name another relay has
+/// gets the first free suffix.
+fn record(
+    relays: &mut Pairings<Relay>,
+    address: &str,
+    name: Option<&str>,
+    met: Met,
+) -> io::Result<Paired> {
     let now = clock::wall().as_secs();
-    let relay_key = PublicKey::from_bytes(*met.relay.key());
-    let known = |record: &&Relay| record.relay_public_key.as_bytes() == relay_key.as_bytes();
-    let name = relays.records().iter().find(known).map_or_else(
-        || display_name(met.relay.name()),
-        |known| known.name.clone(),
-    );
+    let relay_key = StoredKey::new(*met.relay.key());
+    let same = |record: &&Relay| record.relay_public_key == relay_key;
+    let wanted = name.map(str::to_owned).or_else(|| {
+        let known = relays.records().iter().find(same);
+        known.map(|known| known.name.clone())
+    });
+    let wanted = wanted.unwrap_or_else(|| display_name(met.relay.name()));
+    let named = crate::remembered::free(relays.records(), &relay_key, &wanted);
     let record = Relay {
-        name,
+        name: named.clone(),
         address: address.to_owned(),
-        relay_public_key: StoredKey::new(*relay_key.as_bytes()),
+        relay_public_key: relay_key,
         public_key: StoredKey::new(*met.own.public().as_bytes()),
         private_key: met.private,
         paired_at: now,
@@ -298,28 +349,28 @@ fn record(relays: &mut Pairings<Relay>, address: &str, met: Met) -> io::Result<P
         disconnected: false,
         forgotten_by_relay: false,
     };
-    let paired = Paired {
-        name: record.name.clone(),
-        fingerprint: relay_key.fingerprint(),
-    };
     relays.insert(record).map_err(|_| full())?;
-    Ok(paired)
+    Ok(Paired {
+        taken: (named != wanted).then_some(wanted),
+        name: named,
+        fingerprint: PublicKey::from_bytes(*relay_key.as_bytes()).fingerprint(),
+    })
 }
 
-/// Held while this process changes `relays.json`, so that no two of its
-/// threads lose each other's change.
-static RELAYS: Mutex<()> = Mutex::new(());
+/// The file whose lock a process holds while it changes `relays.json`.
+const RELAYS_LOCK: &str = "relays.lock";
 
-/// Reads the relays `store` keeps, applies `change` and writes them back:
-/// one change at a time in this process. A change that fails writes
-/// nothing.
+/// Reads the relays `store` keeps, applies `change` and writes them back,
+/// holding the store's lock throughout, so that no two writers, threads of
+/// one process or processes of one home, lose each other's change (#513).
+/// A change that fails writes nothing.
 pub(crate) fn change_relays<T, E: From<io::Error>>(
     store: &KeyStore,
     change: impl FnOnce(&mut Pairings<Relay>) -> Result<T, E>,
 ) -> Result<T, E> {
     // Nothing is written until the change is whole, so a panic elsewhere
     // leaves nothing half-done.
-    let _one = RELAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let _alone = home_lock::wait(&store.directory().join(RELAYS_LOCK))?;
     let mut relays = pairing::load_relays(store)?;
     let changed = change(&mut relays)?;
     pairing::save_relays(store, &relays)?;

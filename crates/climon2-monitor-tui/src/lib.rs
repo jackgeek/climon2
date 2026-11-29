@@ -8,6 +8,11 @@
 //! library offers, and delivers the library's events to the host.
 
 mod attention;
+#[cfg(unix)]
+mod commands;
+#[cfg(windows)]
+#[path = "commands/windows.rs"]
+mod commands;
 mod delete;
 mod failstop;
 mod frames;
@@ -58,15 +63,19 @@ use std::{
 pub use climon2_monitor::Error;
 
 /// The CLI execs the monitor with the arguments `c2 monitor` was given,
-/// argv[0] excluded: none starts the monitor, `pair <host:port>` pairs
-/// with a relay, `pair <relay>` pairs again with a remembered one, and
-/// `forget <relay>` forgets one. Any other arguments are a usage error.
+/// argv[0] excluded: none starts the monitor, and each verb runs its link
+/// command (CM6): `pair`, `list`, `edit`, `disconnect`, `reconnect` and
+/// `forget`. Any other arguments are a usage error.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
         MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
     match arguments {
         MonitorArgs::Start => start(),
-        MonitorArgs::Pair { relay } => pair::run(&relay),
+        MonitorArgs::Pair { relay, name } => pair::run(&relay, name.as_deref()),
+        MonitorArgs::List { json } => commands::list(json),
+        MonitorArgs::Edit { relay, edit } => commands::edit(&relay, &edit),
+        MonitorArgs::Disconnect { relay } => commands::disconnect(&relay),
+        MonitorArgs::Reconnect { relay } => commands::reconnect(&relay),
         MonitorArgs::Forget { relay } => pair::forget(&relay),
     }
 }
