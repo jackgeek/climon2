@@ -20,6 +20,7 @@ mod host;
 mod introduction;
 mod keys;
 mod links;
+mod logging;
 mod mouse;
 mod paint;
 #[cfg(unix)]
@@ -126,7 +127,7 @@ fn start() -> Result<u32, Error> {
         filter,
     };
     let dispatch = started.dispatch.clone();
-    tracing::dispatcher::with_default(&dispatch, || monitor(started))
+    logging::everywhere(&dispatch, || monitor(started))
         .map_err(|error| Error::from(error).logged(&log))
 }
 

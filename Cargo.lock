@@ -503,6 +503,7 @@ dependencies = [
  "climon2-relay",
  "nix 0.31.3",
  "portable-pty",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",

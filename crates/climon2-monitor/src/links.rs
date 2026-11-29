@@ -169,7 +169,29 @@ impl fmt::Display for Unnamed {
 /// `name`, else under the user's name for it, else under the name it
 /// suggested, with the first free suffix if another relay has that (CM12).
 /// `largest_record` is the receive ceiling its Hello states.
+/// The result is logged, with the relay's name and fingerprint when it
+/// paired (R14); the PIN never is.
 pub fn pair(
+    home: &HomeLayout,
+    relay: &str,
+    name: Option<&str>,
+    pin: Pin,
+    largest_record: u32,
+) -> Result<Paired, Unpaired> {
+    let paired = paired(home, relay, name, pin, largest_record);
+    match &paired {
+        Ok(paired) => tracing::info!(
+            relay = paired.name,
+            fingerprint = paired.fingerprint,
+            named = relay,
+            "relay paired"
+        ),
+        Err(unpaired) => tracing::info!(named = relay, %unpaired, "relay not paired"),
+    }
+    paired
+}
+
+fn paired(
     home: &HomeLayout,
     relay: &str,
     name: Option<&str>,
@@ -293,12 +315,25 @@ fn target(relays: &[Relay], relay: &str) -> Result<Target, Unnamed> {
 /// running monitor closes its link as "forgotten by the hub monitor"; a
 /// relay that is not linked keeps a stale entry that links nothing. Nothing
 /// is dialled.
+/// What it did is logged: the relay forgotten, by name and fingerprint, or
+/// why none was (R14).
 pub fn forget(home: &HomeLayout, relay: &str) -> Result<(), Unnamed> {
+    let forgotten = forgotten(home, relay);
+    match &forgotten {
+        Ok((name, print)) => tracing::info!(relay = name, fingerprint = print, "relay forgotten"),
+        Err(unnamed) => tracing::info!(named = relay, %unnamed, "relay not forgotten"),
+    }
+    forgotten.map(drop)
+}
+
+/// Forgets the relay `relay` names in `home`: its name and fingerprint.
+fn forgotten(home: &HomeLayout, relay: &str) -> Result<(String, String), Unnamed> {
     let store = KeyStore::open(&home.links())?;
     change_relays(&store, |relays| {
-        let key = one(relays.records(), relay)?.relay_public_key;
+        let found = one(relays.records(), relay)?;
+        let (key, gone) = (found.relay_public_key, (found.name.clone(), print(found)));
         relays.remove(&key);
-        Ok(())
+        Ok(gone)
     })
 }
 

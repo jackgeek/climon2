@@ -18,13 +18,16 @@ const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 /// or a remembered relay to pair again with, remembering it as `name` when
 /// given. Success prints one line to stdout naming the relay and its key
 /// fingerprint, to compare with the relay's screen, and exits 0. Every
-/// failure is the climon2 error code, with its reason.
+/// failure is the climon2 error code, with its reason. What it does is
+/// recorded in the CLI's general log (R1, R14).
 pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
-    let startup = Startup::read()?;
+    let startup = Startup::read_command()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
-    let paired = links::pair(&startup.home, address, name, pin, largest_record)
-        .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
+    let paired = logged(&startup, || {
+        links::pair(&startup.home, address, name, pin, largest_record)
+    })?
+    .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired, name.is_some()));
     Ok(0)
 }
@@ -41,10 +44,20 @@ fn reported(paired: &Paired, named: bool) -> String {
 
 /// Forgets the remembered relay `relay` names, and exits 0 once the store
 /// is written. Every failure is the climon2 error code, with its reason.
+/// What it does is recorded in the CLI's general log (R1, R14).
 pub(crate) fn forget(relay: &str) -> Result<u32, Error> {
-    let startup = Startup::read()?;
-    links::forget(&startup.home, relay).map_err(|unnamed| Error::new(CLIMON2_ERROR, unnamed))?;
+    let startup = Startup::read_command()?;
+    logged(&startup, || links::forget(&startup.home, relay))?
+        .map_err(|unnamed| Error::new(CLIMON2_ERROR, unnamed))?;
     Ok(0)
+}
+
+/// Runs `work` logging to the command's general log, at the level
+/// `CLIMON2_LOG` sets.
+fn logged<T>(startup: &Startup, work: impl FnOnce() -> T) -> Result<T, Error> {
+    let filter = std::env::var("CLIMON2_LOG").ok();
+    let dispatch = startup.log.dispatch(filter.as_deref())?;
+    Ok(crate::logging::everywhere(&dispatch, work))
 }
 
 /// The PIN the user types: at an echoing prompt on a terminal, or as one

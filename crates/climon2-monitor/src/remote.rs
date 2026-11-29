@@ -41,6 +41,8 @@ use std::{
     time::Instant,
 };
 
+#[cfg(unix)]
+mod counted;
 mod pairing;
 mod roster;
 mod watch;
@@ -624,7 +626,7 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 #[cfg(unix)]
 mod hold {
     //! One relay's link, held on a thread of its own.
-    use super::{Heard, Held, Shared};
+    use super::{Heard, Held, Shared, counted::Counters};
     use crate::{
         redial::{self, Ending, Redial},
         relayed::Relayed,
@@ -635,8 +637,8 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness, RelayRecord,
-        Revisions, StaticKey, Time, display_name, drive,
+        Carrier, Ended, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness,
+        RelayRecord, Revisions, StaticKey, Time, display_name, drive,
     };
     use climon2_platform::{
         clock, host_name,
@@ -726,6 +728,8 @@ mod hold {
             relayed: Arc::clone(&kept.relayed),
             wake: Arc::clone(&kept.wake),
             refused: Cell::new(None),
+            dials: Cell::new(0),
+            failed: Cell::new(false),
             told: Cell::new(None),
             base: clock.now(),
             clock,
@@ -751,6 +755,11 @@ mod hold {
         /// Why the relay last refused a link, as last logged: a refusal is
         /// logged only when its reason changes.
         refused: Cell<Option<&'static str>>,
+        /// How many dials there have been since the relay last linked, or
+        /// since the monitor started, and whether one of them failed: only
+        /// the first that fails is logged at INFO (R14).
+        dials: Cell<u32>,
+        failed: Cell<bool>,
         /// How the monitor last heard that the relay is never dialled
         /// again, while it is not: each wait for a record to change is
         /// told once.
@@ -761,11 +770,12 @@ mod hold {
     }
 
     /// A link connection that is established: its number among the
-    /// relay's, and when it was established.
+    /// relay's, when it was established, and what it has done (R15).
     #[derive(Clone, Copy)]
     struct Linked {
         connection: u64,
         at: Instant,
+        counters: Counters,
     }
 
     impl Linking {
@@ -916,9 +926,24 @@ mod hold {
         /// One dial of `relay`: how it ended, and how long it was linked.
         /// A dial that reaches nothing is a lost link.
         fn dial(&self, relay: &Relay) -> (Ending, Duration) {
+            self.dials.set(self.dials.get() + 1);
             match link_socket::dial_named(&relay.address, CONNECT_WAIT) {
                 Ok(stream) => self.link(relay, stream),
-                Err(_) => (redial::LOST, Duration::ZERO),
+                Err(error) => {
+                    self.dial_failed(relay, &error.to_string());
+                    (redial::LOST, Duration::ZERO)
+                }
+            }
+        }
+
+        /// A dial of `relay` failed with `error`: the first since it last
+        /// linked is logged at INFO, the rest at DEBUG only (R14).
+        fn dial_failed(&self, relay: &Relay, error: &str) {
+            let dials = self.dials.get();
+            if self.failed.replace(true) {
+                tracing::debug!(relay = relay.name, error, dials, "relay dial failed");
+            } else {
+                tracing::info!(relay = relay.name, error, "relay dial failed");
             }
         }
 
@@ -936,6 +961,8 @@ mod hold {
                 stream,
                 clock: &*self.clock,
                 base: self.base,
+                sent: 0,
+                received: 0,
             };
             let watched = (&self.store, &self.relay);
             thread::scope(|scope| {
@@ -945,25 +972,55 @@ mod hold {
                 let _ = drive(&mut end, &mut wire, &mut System, between);
                 over.store(true, Ordering::Relaxed);
                 watcher.thread().unpark();
-                self.ended(relay, &end, linked)
+                self.ended(relay, &end, linked, &wire)
             })
         }
 
         /// The link connection to `relay` that `end` held is over, linked
         /// as `linked` says: how it ended, and how long it was linked.
-        fn ended(&self, relay: &Relay, end: &HubEnd, linked: Option<Linked>) -> (Ending, Duration) {
+        /// One that never linked and was not refused is a failed dial. One
+        /// that linked leaves a line of counters, carried over `wire`.
+        fn ended(
+            &self,
+            relay: &Relay,
+            end: &HubEnd,
+            linked: Option<Linked>,
+            wire: &Wire,
+        ) -> (Ending, Duration) {
             let ending = redial::ended(end.opening(), end.link());
             let Some(linked) = linked else {
-                self.refusal(relay, ending.why, end.opening());
+                self.unlinked(relay, ending, end.opening());
                 return (ending, Duration::ZERO);
             };
             self.refused.set(None);
             self.relayed.lost(linked.connection);
             tracing::info!(relay = relay.name, why = ending.why, "relay link ended");
-            (
-                ending,
-                self.clock.now().saturating_duration_since(linked.at),
-            )
+            let up = self.clock.now().saturating_duration_since(linked.at);
+            let broke =
+                u64::from(*end.link() == Link::Ended(Ended::Left(HubClose::ProtocolViolation)));
+            let counters = linked.counters;
+            tracing::info!(
+                relay = relay.name,
+                up_seconds = up.as_secs(),
+                streams_opened = counters.opened,
+                streams_refused_for_resources = counters.refused_for_resources,
+                streams_fell_behind = counters.fell_behind,
+                bytes_to_relay = wire.sent,
+                bytes_from_relay = wire.received,
+                violations = counters.violations + broke,
+                "relay link counters"
+            );
+            (ending, up)
+        }
+
+        /// A connection to `relay` that never linked ended as `ending`, its
+        /// opening exchange as `opening`: a failed dial, unless the relay
+        /// refused it.
+        fn unlinked(&self, relay: &Relay, ending: Ending, opening: &Opening) {
+            if ending == redial::LOST {
+                return self.dial_failed(relay, "the link was not established");
+            }
+            self.refusal(relay, ending.why, opening);
         }
 
         /// A link that never linked ended for `why`, its opening exchange
@@ -1020,17 +1077,22 @@ mod hold {
         /// out. Whether anything was given to send.
         fn heard(&self, end: &mut HubEnd, relay: &Relay, linked: &mut Option<Linked>) -> bool {
             self.established(end, relay, linked);
-            let Some(Linked { connection, .. }) = *linked else {
+            let Some(Linked {
+                connection,
+                ref mut counters,
+                ..
+            }) = *linked
+            else {
                 return false;
             };
             for record in end.records() {
-                self.record(connection, record);
+                self.record(connection, record, counters);
             }
             // The link code has closed each stream the relay broke a rule of,
             // and sends nothing more on it; its Stream ended, or Stream
-            // refused, still ends it here.
-            let _ = end.violations();
-            self.send(end)
+            // refused, still ends it here. Each is logged (R14).
+            counters.violated(&relay.name, &end.violations());
+            self.send(end, counters)
         }
 
         /// The link to the relay the user calls `name` is established,
@@ -1043,9 +1105,16 @@ mod hold {
             *linked = Some(Linked {
                 connection: self.relayed.linked(),
                 at: self.clock.now(),
+                counters: Counters::default(),
             });
             let release = display_name(peer.hello.release());
-            tracing::info!(relay = relay.name, release, "relay linked");
+            let revision = match end.opening() {
+                Opening::Opened(opened) => Some(opened.revision),
+                _ => None,
+            };
+            let dials = self.dials.replace(0);
+            self.failed.set(false);
+            tracing::info!(relay = relay.name, release, revision, dials, "relay linked");
             let at = clock::wall().as_secs();
             self.linked_at(relay, at);
             let _ = self.report.send(Heard::Linked {
@@ -1056,7 +1125,7 @@ mod hold {
         }
 
         /// What the relay sent goes to the monitor, or to its stream.
-        fn record(&self, connection: u64, record: RelayRecord) {
+        fn record(&self, connection: u64, record: RelayRecord, counters: &mut Counters) {
             match record {
                 RelayRecord::Advertisement(advertisement) => {
                     self.relayed.advertised(&advertisement);
@@ -1064,6 +1133,7 @@ mod hold {
                     let _ = self.report.send(advertised);
                 }
                 RelayRecord::Stream { stream, record } => {
+                    counters.heard(&record);
                     self.relayed.heard(connection, stream, record);
                 }
             }
@@ -1071,9 +1141,10 @@ mod hold {
 
         /// Sends what the session streams have to send; whether there was
         /// anything.
-        fn send(&self, end: &mut HubEnd) -> bool {
+        fn send(&self, end: &mut HubEnd, counters: &mut Counters) -> bool {
             let outgoing = self.relayed.outgoing();
             for record in &outgoing {
+                counters.sent(record);
                 if let Err(refused) = end.send(record) {
                     tracing::warn!(
                         ?refused,
@@ -1160,6 +1231,9 @@ mod hold {
         stream: LinkStream,
         clock: &'a (dyn crate::monitor::Clock + Send + Sync),
         base: Instant,
+        /// The bytes sent and received over it (R15).
+        sent: u64,
+        received: u64,
     }
 
     impl Carrier for Wire<'_> {
@@ -1168,12 +1242,16 @@ mod hold {
         }
 
         fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-            self.stream.write_all(bytes)
+            self.stream.write_all(bytes)?;
+            self.sent += bytes.len() as u64;
+            Ok(())
         }
 
         fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-            self.stream
-                .read(buffer, wait.map_or(TICK, |wait| wait.min(TICK)))
+            let wait = wait.map_or(TICK, |wait| wait.min(TICK));
+            let received = self.stream.read(buffer, wait)?;
+            self.received += received as u64;
+            Ok(received)
         }
     }
 

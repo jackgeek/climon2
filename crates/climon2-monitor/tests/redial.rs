@@ -38,12 +38,17 @@ struct Dialling {
 
 impl Dialling {
     fn new(config: &str) -> Self {
+        Self::logging(config, "info")
+    }
+
+    /// [`Dialling::new`], the monitor logging what `filter` lets through.
+    fn logging(config: &str, filter: &str) -> Self {
         let (directory, root) = home();
         let relay = TestRelay::new();
         let (stored, own) = record(&relay, "buildbox");
         remember(&root, std::slice::from_ref(&stored));
         let clock = Manual::new();
-        let monitor = started_on(&root, config, Arc::new(clock.clone()));
+        let monitor = started_logging(&root, config, Arc::new(clock.clone()), filter);
         Self {
             _directory: directory,
             root,
@@ -428,4 +433,88 @@ fn a_refusal_is_logged_once_until_its_reason_changes() {
     };
     assert_eq!((refused("busy"), refused("on hold")), (1, 1), "{logged}");
     dialling.leave();
+}
+
+/// LOG-06 (R14-15): the hub monitor logs changes of link state, not every
+/// dial. A link up says how many dials it took; the first failed dial after
+/// a loss is INFO and the later ones DEBUG only; each ended link leaves one
+/// line of counters with how long it was up.
+#[test]
+fn log_06_link_changes_are_logged_and_later_failed_dials_only_at_debug() {
+    let mut dialling = Dialling::logging(STEADY, "debug");
+    let served = dialling.relay.serve(dialling.own);
+    dialling.until(LinkState::Linked);
+    dialling.clock.advance(3 * SECOND);
+    let (to_hub, from_hub) = served.dropped();
+    for wait in [1, 2, 4] {
+        dialling.dialled_after(wait * SECOND);
+    }
+    let served = dialling.relay.serve(dialling.own);
+    dialling.redials_in(8 * SECOND, "link lost");
+    dialling.clock.advance(8 * SECOND);
+    dialling.until(LinkState::Linked);
+    served.drop_link();
+    dialling.redials_in(8 * SECOND, "link lost");
+    let logged = monitor_log(&dialling.root);
+    let lines = |level: &str, what: &str| -> Vec<String> {
+        logged
+            .lines()
+            .filter(|line| line.contains(&format!(" {level} ")) && line.contains(what))
+            .map(str::to_owned)
+            .collect()
+    };
+    let linked = lines("INFO", "relay linked");
+    assert_eq!(linked.len(), 2, "{logged}");
+    assert!(linked[0].contains("revision=1 dials=1"), "{logged}");
+    assert!(linked[1].contains("dials=4"), "{logged}");
+    assert_eq!(lines("INFO", "relay dial failed").len(), 1, "{logged}");
+    let later = lines("DEBUG", "relay dial failed");
+    assert_eq!(later.len(), 2, "{logged}");
+    assert!(later[1].contains("dials=3"), "{logged}");
+    let counters = lines("INFO", "relay link counters");
+    assert_eq!(counters.len(), 2, "{logged}");
+    assert!(
+        counters[0].contains("up_seconds=3 streams_opened=0"),
+        "{logged}"
+    );
+    assert!(counters[0].ends_with("violations=0"), "{logged}");
+    let carried = format!("bytes_to_relay={from_hub} bytes_from_relay={to_hub} ");
+    assert!(counters[0].contains(&carried), "{carried}: {logged}");
+    for line in &counters {
+        assert!(!line.contains("bytes_to_relay=0 "), "{line}");
+        assert!(!line.contains("bytes_from_relay=0 "), "{line}");
+    }
+    dialling.leave();
+}
+
+/// LOG-06 (R14): a monitor that starts with its relay unreachable logs its
+/// first failed dial at INFO, with the error, and the next at DEBUG only.
+#[test]
+fn log_06_the_first_failed_dial_after_the_start_is_info() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (mut stored, _) = record(&relay, "buildbox");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    stored.address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    remember(&root, &[stored]);
+    let clock = Manual::new();
+    let mut monitor = started_logging(&root, STEADY, Arc::new(clock.clone()), "debug");
+    let failed = |level: &str| {
+        let line = format!(" {level} climon2_monitor::remote::hold: relay dial failed");
+        monitor_log(&root).matches(&line).count()
+    };
+    let deadline = Instant::now() + WAIT;
+    while failed("INFO") == 0 {
+        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
+        thread::sleep(Duration::from_millis(10));
+    }
+    clock.advance(SECOND);
+    while failed("DEBUG") == 0 {
+        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(failed("INFO"), 1, "{}", monitor_log(&root));
+    assert!(monitor_log(&root).contains("error=\"Connection refused"));
+    leave(&mut monitor);
 }

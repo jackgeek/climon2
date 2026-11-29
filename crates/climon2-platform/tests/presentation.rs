@@ -18,6 +18,19 @@ fn owned_presentation_fixture() {
             eprintln!("result={}", presentation::local_datetime(&created).unwrap());
         }
         "columns" => eprintln!("result={}", presentation::columns()),
+        "offset" => {
+            // 2026-07-01T12:00:00Z and 2026-01-01T12:00:00Z.
+            let (summer, winter) = (1_782_907_200, 1_767_268_800);
+            let summer = presentation::utc_offset(summer);
+            // Past what time_t holds, and past what a calendar can say.
+            let beyond = [u64::MAX, i64::MAX as u64].map(presentation::utc_offset);
+            eprintln!(
+                "result={summer} {} {} {}",
+                presentation::utc_offset(winter),
+                beyond[0],
+                beyond[1]
+            );
+        }
         mode => panic!("unknown presentation fixture {mode}"),
     }
 }
@@ -91,6 +104,25 @@ fn issue37_created_time_uses_the_subprocess_local_timezone() {
     };
     assert_eq!(local("UTC"), "2026-01-02 20:30:00");
     assert_eq!(local("Asia/Tokyo"), "2026-01-03 05:30:00");
+}
+
+/// #515 (LOG-02): the relay's events pane shows local time, so the offset
+/// from UTC is the system's at each instant, summer time included.
+#[test]
+fn the_offset_from_utc_is_the_subprocess_local_timezones_at_each_instant() {
+    let offsets = |zone: &str| {
+        fixture("offset", |command| {
+            command.env("TZ", zone);
+        })
+    };
+    assert_eq!(offsets("UTC"), "0 0 0 0");
+    assert_eq!(
+        offsets("Asia/Tokyo"),
+        "32400 32400 0 0",
+        "UTC beyond its range"
+    );
+    assert_eq!(offsets("Europe/London"), "3600 0 0 0");
+    assert_eq!(offsets("America/New_York"), "-14400 -18000 0 0");
 }
 
 /// #37: table width follows the real stdout terminal; zero-width or redirected stdout is 80.
