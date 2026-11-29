@@ -155,7 +155,10 @@ fn the_flag_overrides_the_setting_which_overrides_the_default() {
     let flag = v4([10, 0, 0, 1], 1);
     let setting = v4([10, 0, 0, 2], 2);
     let given = |listen| RelayArgs { listen };
-    let configured = |listen| RelayConfig { listen };
+    let configured = |listen| RelayConfig {
+        listen,
+        ..RelayConfig::default()
+    };
     assert_eq!(
         given(None).listen(&configured(None)),
         v4([127, 0, 0, 1], 7222)
@@ -172,7 +175,7 @@ fn relay_listen_is_read_from_the_relay_section() {
     for text in ["{}", r#"{"relay": {}}"#, r#"{"monitor": {"bell": false}}"#] {
         assert_eq!(
             RelayConfig::parse(text.as_bytes()).unwrap(),
-            RelayConfig { listen: None },
+            RelayConfig::default(),
             "{text}"
         );
     }
@@ -183,13 +186,15 @@ fn relay_listen_is_read_from_the_relay_section() {
     assert_eq!(
         RelayConfig::parse(text).unwrap(),
         RelayConfig {
-            listen: Some(v4([192, 168, 1, 20], 7300))
+            listen: Some(v4([192, 168, 1, 20], 7300)),
+            ..RelayConfig::default()
         }
     );
     assert_eq!(
         RelayConfig::parse(br#"{"relay": {"listen": "[::]:0"}}"#).unwrap(),
         RelayConfig {
-            listen: Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)))
+            listen: Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))),
+            ..RelayConfig::default()
         }
     );
 }
@@ -242,7 +247,8 @@ fn the_relay_validates_only_its_own_section() {
     assert_eq!(
         RelayConfig::parse(text).unwrap(),
         RelayConfig {
-            listen: Some(v4([127, 0, 0, 1], 1))
+            listen: Some(v4([127, 0, 0, 1], 1)),
+            ..RelayConfig::default()
         }
     );
 }
@@ -255,14 +261,15 @@ fn the_relay_setting_is_read_from_the_home_configuration_file() {
     std::fs::create_dir_all(&home).unwrap();
     let layout = HomeLayout::at(&home).unwrap();
     let missing = ConfigSource::read(&layout).unwrap().relay().unwrap();
-    assert_eq!(missing, RelayConfig { listen: None });
+    assert_eq!(missing, RelayConfig::default());
     std::fs::write(layout.config(), br#"{"relay": {"listen": "0.0.0.0:7222"}}"#).unwrap();
     let read = ConfigSource::read(&layout).unwrap().relay().unwrap();
     std::fs::remove_dir_all(&home).unwrap();
     assert_eq!(
         read,
         RelayConfig {
-            listen: Some(v4([0, 0, 0, 0], 7222))
+            listen: Some(v4([0, 0, 0, 0], 7222)),
+            ..RelayConfig::default()
         }
     );
 }
@@ -302,7 +309,7 @@ fn the_links_folder_is_in_the_climon2_home() {
 #[test]
 fn the_usage_line_shows_relay_and_its_flag() {
     assert!(
-        cli::USAGE.contains(" | monitor|m [pair|p <host:port>] | "),
+        cli::USAGE.contains(" | monitor|m [pair|p <host:port>|<relay>, forget|f <relay>] | "),
         "{}",
         cli::USAGE
     );

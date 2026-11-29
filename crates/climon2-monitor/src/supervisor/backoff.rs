@@ -2,7 +2,8 @@
 //! operational limits' "Passive retry"): pure. The delay starts at
 //! `retry.initial_ms` and doubles with saturation to `retry.cap_ms`; each
 //! delay gets fresh uniform jitter of up to `retry.jitter_percent` either way,
-//! clamped to the cap. There is no attempt-count cutoff.
+//! clamped to the cap. There is no attempt-count cutoff. The hub monitor's
+//! redial of a relay uses the same backoff and the same jitter (#504).
 use climon2_core::config::Backoff;
 use std::{
     hash::{BuildHasher, Hasher},
@@ -12,19 +13,25 @@ use std::{
 /// The delay before retry `attempt` (0 for the first after a failure),
 /// jittered by `random`, a uniformly random value, which picks one
 /// millisecond of the spread.
-pub(super) fn delay(backoff: Backoff, attempt: u32, random: u64) -> Duration {
+pub(crate) fn delay(backoff: Backoff, attempt: u32, random: u64) -> Duration {
     let cap = u64::from(backoff.cap_ms);
     let doubled = 2u64.saturating_pow(attempt);
     let base = u64::from(backoff.initial_ms)
         .saturating_mul(doubled)
         .min(cap);
-    let spread = base * u64::from(backoff.jitter_percent) / 100;
-    let jittered = base - spread + random % (2 * spread + 1);
-    Duration::from_millis(jittered.min(cap))
+    Duration::from_millis(jittered(base, backoff.jitter_percent, random).min(cap))
+}
+
+/// `base` milliseconds varied by up to `percent` either way, the one
+/// millisecond of the spread that `random`, a uniformly random value,
+/// picks.
+pub(crate) fn jittered(base: u64, percent: u32, random: u64) -> u64 {
+    let spread = base * u64::from(percent) / 100;
+    base - spread + random % (2 * spread + 1)
 }
 
 /// A fresh random value: the standard library's per-hasher random keys.
-pub(super) fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish()

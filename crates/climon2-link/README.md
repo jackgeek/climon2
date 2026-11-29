@@ -495,6 +495,40 @@ pairing seeds, so their handshake and pairing bytes were computed by the
 reference scripts in `tests/vectors/`, which share no code with this crate.
 The opening bytes are the protocol pages' examples.
 
+## Content fixtures
+
+`tests/content/<platform>/` holds the
+[content fixtures](../../GLOSSARY.md#testing) recorded on that operating
+system, one text file per script: paths and titles, a full-screen program,
+reports, a clipboard copy and an ending. Each file lists, in order, the
+records a stand-in hub monitor sent a packaged relay, each client interface
+event the relay's client instance delivered (its `cm1_record` as JSON), and
+the records the relay sent, each record as its stream and its plaintext in
+hex: the bytes before framing and encryption, which `HubRecord::plaintext`
+and `RelayRecord::plaintext` give. `tests/content/mod.rs` reads and writes
+the format, and its documentation describes it field by field.
+
+Every fixture is replayed in every platform's test job, Windows included,
+three ways:
+
+- `tests/content_fixtures.rs`, here: every record reads back as itself,
+  byte for byte, and crosses a link to both ends exactly, in units of at
+  most 16,384 bytes that each carry one fragment of one record (STR-03,
+  ONE-04);
+- `climon2-relay`'s `src/records/tests/content.rs`: each event is built as
+  the native record a client library delivers, on that platform's layout,
+  and the relay's reader makes it the recorded record;
+- `climon2-e2e`'s `tests/content.rs`, on macOS and Linux until the hub
+  monitor's links run on Windows: a link peer stand-in relay replays the
+  records to a packaged hub monitor, whose terminal is held to expectations
+  written by hand from each script.
+
+`cargo run -p climon2-e2e --example capture_content`, after `cargo build
+--workspace`, records the scripts this operating system has no file for yet
+and never rewrites one. Recording is additive: a new script or a new
+operating system adds files. A changed byte in a recorded file is a failure
+to explain, not a reason to record again.
+
 ## Arbitrary bytes
 
 `tests/decoders.rs` feeds arbitrary bytes, from seed `0x0498`, to every
@@ -536,7 +570,7 @@ curve arithmetic made them take half a minute.
 | SEC-04, the opening half: a malformed, partial or late opening request is closed without a byte in reply, at 10 seconds at the latest | `tests/opening.rs`: the `sec_04_` tests |
 | SEC-04, the rest: an unknown key gets only Close with "not paired", and a wrong relay learns nothing that identifies the hub monitor | `tests/attacks.rs`: the `sec_04_` tests |
 | STR-02, the Link-layer parts: stream numbers rise from 1 and are never reused, a reconnect starts again from 1, the relay answers first and Stream ended is last and carries the run report | `tests/streams.rs`: the `str_02_` tests and the tests of crossing and discarding |
-| STR-03: every unit is at most 16,384 bytes and one fragment of one record, control records overtake a large event, records arrive complete and in order, and each client interface record has the layout of its structure | `tests/encoding.rs` and `tests/streams.rs`: the `str_03_` tests. Content fixtures are not recorded yet. |
+| STR-03: every unit is at most 16,384 bytes and one fragment of one record, control records overtake a large event, records arrive complete and in order, and each client interface record has the layout of its structure | `tests/encoding.rs` and `tests/streams.rs`: the `str_03_` tests; `tests/content_fixtures.rs`: every content fixture crosses a link to both ends exactly. |
 | ADV-02, the Link-layer part: a Session carries the ID, command, arguments, working directory, depth, creation time and release, and nothing more | `tests/advertisement.rs`: the `adv_02_` tests |
 | ADV-05, the Link-layer part: a remote session is the relay's pinned key and the session ID | `tests/advertisement.rs`: `adv_05_a_remote_session_is_the_relays_key_and_the_session_id` |
 | REV-04: an unknown record tag ends the link and is never skipped; unknown capability tokens are ignored, and link revision 1 sends none | `tests/encoding.rs`: `rev_04_an_unknown_record_tag_ends_the_link`; `tests/records.rs`: `rev_04_unknown_capability_tokens_are_ignored` |
@@ -547,5 +581,5 @@ curve arithmetic made them take half a minute.
 | SEC-08, for pairing: the published CPace vectors and climon2's frozen key schedule and pairing connection | `src/pairing/cpace.rs` and `src/pairing/keys.rs`: the `sec_08_` tests; `tests/pairing_vectors.rs` |
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |
-| ONE-04: the Link layer and every fixture in every platform's test job, Windows included | the Windows Test job's `cargo test --locked -p climon2-link` step in `.github/workflows/check.yml`, checked by `xtask/tests/workflows.rs`: `the_windows_test_job_runs_the_link_code`. Content fixtures are not recorded yet. |
+| ONE-04: the Link layer and every fixture in every platform's test job, Windows included | the Windows Test job's `cargo test --locked -p climon2-link` step in `.github/workflows/check.yml`, checked by `xtask/tests/workflows.rs`: `the_windows_test_job_runs_the_link_code`, which also runs `tests/content_fixtures.rs` over every content fixture; the step that runs `climon2-relay`'s tests replays every fixture's events through the relay's reader. |
 | AUTH-04, the Link-layer part of a refusal: Close alone, with the caller's reason and no Hello | `tests/attacks.rs`: `auth_04_a_remembered_key_is_refused_with_the_callers_reason`; the refusal transcripts |

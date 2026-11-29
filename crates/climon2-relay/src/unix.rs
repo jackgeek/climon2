@@ -1,14 +1,20 @@
-//! The relay on macOS and Linux: its start, its screen and how it stops.
+//! The relay on macOS and Linux: its start, its screen, how it stops, and
+//! how it restarts for an upgrade.
 use crate::{
-    Error,
+    Error, authority,
+    dashboard::{self, Act, Change, Context, Invite, Over},
     desk::Desk,
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
+    upgrade::{Restart, Upgrade},
 };
-use climon2_core::{cli::UsageError, relay::RelayArgs};
-use climon2_platform::{home, logging::LogFile};
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
+use climon2_link::PublicKey;
+use climon2_platform::{clock, home, logging::LogFile};
+use std::{
+    ffi::OsString, io, net::SocketAddr, os::unix::process::CommandExt, path::Path, process::Command,
+};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -26,12 +32,15 @@ fn usage(error: UsageError) -> Error {
     Error::new(error.exit_code(), error)
 }
 
-/// Runs `work` with `log` as the default subscriber and the `CLIMON2_LOG`
-/// filter. A failure names the log.
+/// Runs `work` with `log` as the subscriber of every thread, with the
+/// `CLIMON2_LOG` filter: what each link's thread records reaches the log
+/// too (#504). A failure names the log.
 fn logged(log: &LogFile, work: impl FnOnce() -> io::Result<u32>) -> Result<u32, Error> {
     let failed = |error: io::Error| Error::from(error).logged(log.path());
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = log.dispatch(filter.as_deref()).map_err(failed)?;
+    // One relay runs in a process, so nothing else has set it.
+    let _ = tracing::dispatcher::set_global_default(dispatch.clone());
     tracing::dispatcher::with_default(&dispatch, work).map_err(failed)
 }
 
@@ -43,6 +52,7 @@ fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
             listen = %startup.address(),
+            limits = %startup.limits(),
             "relay started"
         );
         serve(startup)
@@ -57,53 +67,188 @@ fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
 /// Owns the terminal until an ending, accepting connections meanwhile. The
 /// terminal is released when this returns, before any diagnostic is
 /// printed, and the listener and the home's lock go with the relay after
-/// it.
+/// it. A restart for an upgrade returns only if it fails, or if a
+/// termination signal came while it closed the links.
 fn serve(startup: start::Startup) -> io::Result<Ending> {
     let serving = startup.serve();
     let (mut host, size) = Host::enter()?;
     let mut relay = Relay {
         address: serving.address,
         desk: Desk::new(serving.links.invitations().clone()),
+        links: &serving.links,
+        over: Over::Nothing,
+        upgrade: Upgrade::watching(serving.executables.as_ref()),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
-    until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))
+    let outcome = until_ending(|| step(&mut host, &mut screen, &mut relay, &mut shown))?;
+    drop(screen);
+    ended(outcome, serving, || host.release())
 }
 
-/// What the screen is drawn from.
-struct Relay {
+/// How a relay's run ends: with an ending, or with a restart for an
+/// upgrade.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Ended(Ending),
+    Restart(Restart),
+}
+
+/// What a run that came to `outcome` returns: its ending, or how a restart
+/// ended when it did not replace the relay. `release` gives the terminal
+/// back before the restart, and says whether a termination signal came.
+fn ended(
+    outcome: Outcome,
+    serving: start::Serving,
+    release: impl FnOnce() -> Option<Ending>,
+) -> io::Result<Ending> {
+    match outcome {
+        Outcome::Ended(ending) => Ok(ending),
+        Outcome::Restart(restart) => restarted(serving, release, restart),
+    }
+}
+
+/// Restarts the relay into the version `restart` names, in the same
+/// terminal (#509; resolution #194, items 16-19): every link closes as
+/// "restarting for an upgrade" and every client is left, `release` gives
+/// the terminal back to the shell, and the launcher replaces this process
+/// with the new version's relay, started with the same arguments and handed
+/// the listener and the home's lock. A termination signal that came
+/// meanwhile stops the relay instead, with that signal's ending. Returns
+/// otherwise only when the restart fails; nothing falls back to this
+/// version.
+fn restarted(
+    serving: start::Serving,
+    release: impl FnOnce() -> Option<Ending>,
+    restart: Restart,
+) -> io::Result<Ending> {
+    let Restart { into, launcher } = restart;
+    tracing::info!(%into, "relay restarting for an upgrade");
+    let mut command = Command::new(launcher);
+    command.arg("relay").args(serving.arguments.arguments());
+    let handover = serving.restart();
+    if let Some(ending) = release() {
+        tracing::info!(
+            status = ending.status(),
+            "relay stopped during its upgrade restart"
+        );
+        return Ok(ending);
+    }
+    let handed = handover.and_then(|handover| handover.pass(&mut command));
+    eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
+    Err(exec(command, handed, &into))
+}
+
+/// The error of a restart into `into` whose hand-over went as `handed`:
+/// its own, or that of running `command` in this process's place.
+fn exec(
+    mut command: Command,
+    handed: io::Result<()>,
+    into: &climon2_core::VersionName,
+) -> io::Error {
+    let error = handed.err().unwrap_or_else(|| command.exec());
+    io::Error::new(
+        error.kind(),
+        format!("cannot restart the relay into climon2 {into}: {error}"),
+    )
+}
+
+/// What the screen is drawn from, what its keys act on, and what decides
+/// when the relay restarts.
+struct Relay<'a> {
     address: SocketAddr,
     desk: Desk,
+    links: &'a dyn Control,
+    /// The box open over the panes, besides the pair box.
+    over: Over,
+    upgrade: Upgrade,
 }
 
-impl Relay {
-    fn view(&self) -> screen::View {
+/// What the relay's user does to its links, and what they show.
+trait Control {
+    fn shown(&self) -> authority::Shown;
+    fn remembered(&self) -> Vec<HubMonitor>;
+    fn cut(&self);
+    fn accept(&self);
+    fn forget(&self, hub: &PublicKey);
+    fn minted(&self);
+    fn note(&self, line: &str);
+}
+
+impl Control for links::Links {
+    fn shown(&self) -> authority::Shown {
+        links::Links::shown(self)
+    }
+
+    fn remembered(&self) -> Vec<HubMonitor> {
+        links::Links::remembered(self)
+    }
+
+    fn cut(&self) {
+        links::Links::cut(self);
+    }
+
+    fn accept(&self) {
+        links::Links::accept(self);
+    }
+
+    fn forget(&self, hub: &PublicKey) {
+        links::Links::forget(self, hub);
+    }
+
+    fn minted(&self) {
+        links::Links::minted(self);
+    }
+
+    fn note(&self, line: &str) {
+        links::Links::note(self, line);
+    }
+}
+
+impl Relay<'_> {
+    /// What the screen shows now, once how the invitation ended, if it
+    /// just did, is an event line.
+    fn view(&mut self) -> screen::View {
+        self.tell_ending();
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
+            links: self.links.shown(),
+            remembered: self.links.remembered(),
+            over: self.over.clone(),
+            wall: clock::wall().as_secs(),
+            upgrade: self.upgrade.shown(),
         }
+    }
+
+    /// The restart for an upgrade, once it is due: it waits while the
+    /// invitation is live.
+    fn due(&mut self) -> Option<Restart> {
+        let live = self.desk.shown(links::now()).is_some();
+        self.upgrade.due(clock::monotonic(), live)
     }
 }
 
 /// Takes `step` until one ends the relay.
-fn until_ending(mut step: impl FnMut() -> io::Result<Option<Ending>>) -> io::Result<Ending> {
+fn until_ending(mut step: impl FnMut() -> io::Result<Option<Outcome>>) -> io::Result<Outcome> {
     loop {
-        if let Some(ending) = step()? {
-            return Ok(ending);
+        if let Some(outcome) = step()? {
+            return Ok(outcome);
         }
     }
 }
 
-/// Acts on the terminal's next event, then draws the screen again if what
-/// it shows has changed.
+/// Acts on the terminal's next event, and restarts once an upgrade is due
+/// otherwise, then draws the screen again if what it shows has changed.
 fn step(
     host: &mut Host,
     screen: &mut screen::Screen,
     relay: &mut Relay,
     shown: &mut screen::View,
-) -> io::Result<Option<Ending>> {
+) -> io::Result<Option<Outcome>> {
     let event = host.next()?;
-    let ending = act(event, screen, relay, shown)?;
+    let ended = act(event, screen, relay, shown)?.map(Outcome::Ended);
+    let ending = ended.or_else(|| relay.due().map(Outcome::Restart));
     let view = relay.view();
     if view != *shown {
         screen.draw(&view)?;
@@ -112,8 +257,8 @@ fn step(
     Ok(ending)
 }
 
-/// An ending ends the relay, a resize draws the screen again, the pair key
-/// mints an invitation and the stop key stops.
+/// An ending ends the relay, a resize draws the screen again, and an action
+/// key acts.
 fn act(
     event: Event<'_>,
     screen: &mut screen::Screen,
@@ -128,48 +273,337 @@ fn act(
     }
 }
 
-/// What an action key does.
+/// What a key does on the dashboard, as [`dashboard::press`] decides it
+/// from the box open and what the screen shows: the links ignore a cut or
+/// an accept in a state that does not offer it. Stop ends the relay.
 fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
-    match key {
-        Some(Key::Stop) => Some(Ending::Stopped),
-        Some(Key::Pair) => {
-            relay.desk.mint(links::now());
-            None
+    let view = relay.view();
+    let context = Context {
+        pairing: view.invitation.is_some(),
+        linked: matches!(view.links.state, authority::State::Linked(..)),
+        remembered: &view.remembered,
+    };
+    let (over, act) = dashboard::press(&relay.over, key?, &context);
+    relay.over = over;
+    relay.act(act)
+}
+
+impl Relay<'_> {
+    /// Records how the invitation ended unused, once, as an event line
+    /// (RT10).
+    fn tell_ending(&mut self) {
+        if let Some(ending) = self.desk.ending(links::now()) {
+            self.links.note(ending);
         }
-        None => None,
+    }
+
+    /// Does what `act` asks of the relay, and stops it if it asks that.
+    fn act(&mut self, act: Act) -> Option<Ending> {
+        match act {
+            Act::Invitation(invite) => self.invite(invite),
+            Act::Links(change) => self.change(change),
+            Act::Stop => return Some(Ending::Stopped),
+            Act::Nothing => {}
+        }
+        None
+    }
+
+    /// Mints an invitation, which no attempt has failed yet, or cancels it.
+    fn invite(&mut self, invite: Invite) {
+        if invite == Invite::Cancel {
+            return self.desk.cancel();
+        }
+        self.desk.mint(links::now());
+        self.links.minted();
+    }
+
+    /// Cuts the link, accepts links or forgets a hub monitor.
+    fn change(&self, change: Change) {
+        match change {
+            Change::Cut => self.links.cut(),
+            Change::Accept => self.links.accept(),
+            Change::Forget(hub) => self.links.forget(&hub),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk::Shown;
+    use crate::authority::{Linked, Sessions, State};
+    use climon2_core::pairing::PublicKey as StoredKey;
     use climon2_link::{Introduction, Invitations};
-    use std::net::Ipv4Addr;
+    use std::{cell::RefCell, net::Ipv4Addr};
 
-    fn relay() -> Relay {
+    /// Links that record what was asked of them, linked or listening.
+    #[derive(Default)]
+    struct Asked {
+        linked: bool,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Asked {
+        fn ask(&self, what: &str) {
+            self.asked.borrow_mut().push(what.to_owned());
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.borrow().clone()
+        }
+    }
+
+    impl Control for Asked {
+        fn shown(&self) -> authority::Shown {
+            let linked = Linked {
+                name: "laptop".into(),
+                fingerprint: String::new(),
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+                since: 0,
+                release: "0.0.97".into(),
+            };
+            let states = [State::Listening, State::Linked(linked, Sessions::default())];
+            authority::Shown {
+                state: states[usize::from(self.linked)].clone(),
+                events: vec!["held".into()],
+                failed: None,
+            }
+        }
+
+        fn remembered(&self) -> Vec<HubMonitor> {
+            vec![HubMonitor {
+                public_key: StoredKey::new([5; 32]),
+                name: "desk".into(),
+                paired_at: 0,
+                last_linked_at: None,
+            }]
+        }
+
+        fn cut(&self) {
+            self.ask("cut");
+        }
+
+        fn accept(&self) {
+            self.ask("accept");
+        }
+
+        fn forget(&self, hub: &PublicKey) {
+            self.ask(&format!("forget {}", hub.fingerprint()));
+        }
+
+        fn minted(&self) {
+            self.ask("minted");
+        }
+
+        fn note(&self, line: &str) {
+            self.ask(line);
+        }
+    }
+
+    fn relay(links: &Asked) -> Relay<'_> {
         let introduction = Introduction::new([7; 32], "buildbox").unwrap();
         Relay {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             desk: Desk::new(Invitations::new(introduction)),
+            links,
+            over: Over::Nothing,
+            upgrade: Upgrade::watching(None),
         }
     }
 
     #[test]
-    fn the_view_shows_the_address_and_the_invitation() {
-        let relay = relay();
+    fn the_view_shows_the_address_the_links_and_who_is_remembered() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.over = Over::Forget { chosen: 0 };
         let view = relay.view();
         assert_eq!(view.address, relay.address);
-        assert_eq!(view.invitation, Shown::Nothing);
+        assert_eq!(view.invitation, None);
+        assert_eq!(view.links, links.shown());
+        assert_eq!(view.remembered, links.remembered());
+        assert_eq!(view.over, Over::Forget { chosen: 0 });
+        assert!(view.wall > 1_700_000_000, "the wall clock: {}", view.wall);
     }
 
+    /// RLY-05, PAIR-02: the pair key mints, which clears the latest failed
+    /// attempt; in the pair box Escape cancels and the cut key does
+    /// nothing; with nobody linked the stop key stops at once.
     #[test]
-    fn the_pair_key_mints_and_the_stop_key_stops() {
-        let mut relay = relay();
+    fn rly_05_the_pair_key_mints_escape_cancels_and_stop_stops() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
         assert_eq!(pressed(None, &mut relay), None);
-        assert_eq!(relay.view().invitation, Shown::Nothing);
+        assert_eq!(relay.view().invitation, None);
         assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
-        assert!(matches!(relay.view().invitation, Shown::Live { .. }));
+        assert!(relay.view().invitation.is_some());
+        assert_eq!(links.asked(), ["minted"]);
+        assert_eq!(pressed(Some(Key::Cut), &mut relay), None, "the box is open");
+        assert_eq!(pressed(Some(Key::Escape), &mut relay), None);
+        assert_eq!(relay.view().invitation, None);
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
         assert_eq!(pressed(Some(Key::Stop), &mut relay), Some(Ending::Stopped));
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
+    }
+
+    /// RT10: how an invitation ended unused is told as an event line, once,
+    /// when the screen is next drawn.
+    #[test]
+    fn an_invitation_that_ended_is_noted_once() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.tell_ending();
+        assert!(links.asked().is_empty());
+        pressed(Some(Key::Pair), &mut relay);
+        relay.tell_ending();
+        pressed(Some(Key::Escape), &mut relay);
+        relay.tell_ending();
+        relay.tell_ending();
+        assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
+    }
+
+    /// AUTH-03, STO-03: the cut and accept keys act on the links, and the
+    /// forget box forgets the hub monitor chosen once the user is sure.
+    #[test]
+    fn the_cut_accept_and_forget_keys_act_on_the_links() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        for key in [Key::Cut, Key::Accept, Key::Forget, Key::Enter, Key::Left] {
+            assert_eq!(pressed(Some(key), &mut relay), None, "{key:?}");
+        }
+        assert_eq!(links.asked(), ["cut", "accept"]);
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        let desk = PublicKey::from_bytes([5; 32]).fingerprint();
+        assert_eq!(links.asked(), ["cut", "accept", &format!("forget {desk}")]);
+        assert_eq!(relay.over, Over::Nothing);
+    }
+
+    /// RLY-05 (RT13): while a hub monitor is linked the stop key asks,
+    /// defaulting to Cancel, and stops only with Stop chosen.
+    #[test]
+    fn rly_05_while_linked_stop_asks_first() {
+        let links = Asked {
+            linked: true,
+            ..Asked::default()
+        };
+        let mut relay = relay(&links);
+        assert_eq!(pressed(Some(Key::Stop), &mut relay), None);
+        assert_eq!(relay.over, Over::Stop { stop: false });
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        assert_eq!(relay.over, Over::Nothing);
+        for key in [Key::Stop, Key::Right] {
+            assert_eq!(pressed(Some(key), &mut relay), None);
+        }
+        assert_eq!(pressed(Some(Key::Enter), &mut relay), Some(Ending::Stopped));
+    }
+
+    /// An installation whose `current` names `version`.
+    fn installed(version: &str) -> (tempfile::TempDir, climon2_core::layout::ExecutableHome) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().canonicalize().unwrap();
+        let home = climon2_core::layout::ExecutableHome::new(&path).unwrap();
+        std::fs::write(home.current(), format!("{version}\n")).unwrap();
+        (folder, home)
+    }
+
+    /// REV-08 (X17): the relay restarts once `current` names a new
+    /// version, through the installation's launcher; while an invitation is
+    /// live it waits, and the screen says what it waits to restart into.
+    #[test]
+    fn rev_08_a_new_current_version_restarts_the_relay_unless_an_invitation_is_live() {
+        let (_folder, home) = installed("1.0.0");
+        let links = Asked::default();
+        let mut relay = Relay {
+            upgrade: Upgrade::watching(Some(&home)),
+            ..relay(&links)
+        };
+        assert_eq!(relay.due(), None);
+        std::fs::write(home.current(), "1.1.0\n").unwrap();
+        assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while relay.view().upgrade.is_none() {
+            assert_eq!(relay.due(), None, "a live invitation holds the restart");
+            assert!(std::time::Instant::now() < deadline, "never noticed");
+        }
+        let waiting = relay.view().upgrade.unwrap();
+        assert_eq!((waiting.into.as_str(), waiting.waiting), ("1.1.0", true));
+
+        let introduction = Introduction::new([7; 32], "buildbox").unwrap();
+        relay.desk = Desk::new(Invitations::new(introduction));
+        let restart = relay.due().expect("no invitation is live");
+        assert_eq!(restart.into.as_str(), "1.1.0");
+        assert_eq!(restart.launcher, home.launcher());
+        assert!(!relay.view().upgrade.unwrap().waiting);
+    }
+
+    /// A relay's links serving from a fresh home, on any loopback port.
+    fn serving(climon2_home: &tempfile::TempDir) -> start::Serving {
+        let arguments = RelayArgs {
+            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+        };
+        let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
+        startup.serve()
+    }
+
+    fn restart(climon2_home: &tempfile::TempDir) -> Outcome {
+        Outcome::Restart(Restart {
+            into: "0.0.97".parse().unwrap(),
+            launcher: climon2_home.path().join("missing/c2"),
+        })
+    }
+
+    /// REV-08 (X19): a restart whose launcher cannot run fails with that
+    /// error, once the links are closed and the terminal is given back;
+    /// nothing falls back to the version that was running.
+    #[test]
+    fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        let mut released = false;
+        let release = || {
+            released = true;
+            None
+        };
+        let error = ended(restart(&climon2_home), serving(&climon2_home), release).unwrap_err();
+        assert!(released);
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            error
+                .to_string()
+                .starts_with("cannot restart the relay into climon2 0.0.97: "),
+            "{error}"
+        );
+    }
+
+    /// A termination signal that comes while the relay closes its links
+    /// for a restart stops it with that signal's ending: it restarts into
+    /// nothing, and its listener and its home's lock go with it.
+    #[test]
+    fn a_signal_during_a_restart_stops_the_relay_instead() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        for signal in [15, 1] {
+            let serving = serving(&climon2_home);
+            let address = serving.address;
+            let ending = ended(restart(&climon2_home), serving, || {
+                Some(Ending::Signal(signal))
+            });
+            assert_eq!(ending.unwrap(), Ending::Signal(signal));
+            assert!(
+                std::net::TcpStream::connect(address).is_err(),
+                "nothing listens"
+            );
+        }
+        drop(serving(&climon2_home));
+    }
+
+    /// An ending is returned as it is, with the terminal left to the
+    /// caller.
+    #[test]
+    fn a_run_that_ends_returns_its_ending() {
+        let climon2_home = tempfile::tempdir().unwrap();
+        let release = || panic!("nothing restarts");
+        let ending = ended(
+            Outcome::Ended(Ending::Signal(15)),
+            serving(&climon2_home),
+            release,
+        );
+        assert_eq!(ending.unwrap(), Ending::Signal(15));
     }
 }

@@ -172,6 +172,9 @@ pub(crate) struct Terminal {
     /// control is held: a grant shows as held control instead, and every
     /// end of held control clears it.
     acquiring: bool,
+    /// The end of the connection gave up an Acquire still awaited: its
+    /// answer, until the next Acquire, is the loss's symptom.
+    abandoned: bool,
     /// Once the command ended (the model changes no more): whether its
     /// frozen view shows, which it does only if the control period held then
     /// had applied a restoration.
@@ -213,6 +216,7 @@ impl Terminal {
             model: None,
             held: None,
             acquiring: false,
+            abandoned: false,
             finished: None,
             error: None,
             focusable: false,
@@ -231,6 +235,7 @@ impl Terminal {
     /// Explicit selection asks for control.
     pub(crate) fn acquire(&mut self) -> Request {
         self.acquiring = true;
+        self.abandoned = false;
         self.error = None;
         Request::Acquire
     }
@@ -340,11 +345,13 @@ impl Terminal {
     }
 
     /// An answer: Ready accepted, or a refusal shown as the error. A
-    /// refusal of work under a superseded authority is expected after a race
-    /// and not shown; a Resize refused so is sent again under the current one.
+    /// refusal of work under a superseded authority, or of an Acquire the
+    /// end of the connection gave up, is expected after a race and not
+    /// shown; a Resize refused so is sent again under the current one.
     fn answered(&mut self, request: Request, answer: Result<(), String>) {
+        let current = self.current(&request);
         self.settled(&request);
-        match (answer, self.current(&request)) {
+        match (answer, current) {
             (Ok(()), _) => self.accepted(&request),
             (Err(error), true) => self.error = Some(refusal(&request, error)),
             (Err(_), false) => self.superseded(&request),
@@ -362,10 +369,11 @@ impl Terminal {
         }
     }
 
-    /// Whether `request`'s authority is the one held; Acquire has none.
+    /// Whether `request`'s authority is the one held; Acquire has none, and
+    /// is current unless the end of the connection gave it up.
     fn current(&self, request: &Request) -> bool {
         match *request {
-            Request::Acquire => true,
+            Request::Acquire => !self.abandoned,
             Request::Ready(authority)
             | Request::Resize(authority, _)
             | Request::Input(authority, _)
@@ -413,7 +421,8 @@ impl Terminal {
     /// first final result freezes the live model's view, if there is one.
     /// The end of the connection also ends its errors: work refused as it
     /// closed is the loss's symptom, and the row's diagnostic says why
-    /// (#116, #119). Only a takeover's revocation says another client took
+    /// (#116, #119), as is the refusal of an Acquire it gave up, answered
+    /// after it (#511). Only a takeover's revocation says another client took
     /// control: one for the session's end does not, and a new connection
     /// knows nothing of who controls the session (#400).
     fn ended(&mut self, presentation: &Presentation) {
@@ -421,10 +430,11 @@ impl Terminal {
             let live = self.held.is_some_and(|held| held.live);
             self.finished.get_or_insert(live);
         } else {
+            let open = *presentation != Presentation::Ended;
+            self.abandoned |= self.acquiring && !open;
             self.held = None;
             self.acquiring = false;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
-            let open = *presentation != Presentation::Ended;
             self.focusable &= open;
             self.viewable &= open;
             self.error = self.error.take().filter(|_| open);
@@ -1195,6 +1205,32 @@ mod tests {
         assert_eq!(terminal.error(), Some(closed));
         terminal.present(&mut parser, Presentation::Ended);
         assert_eq!(terminal.error(), None);
+    }
+
+    /// SEL-04 and REC-02 (pure supplement): an Acquire the end of the
+    /// connection gave up, answered as refused after it because there was
+    /// no client left to submit it to, is the loss's symptom too and not
+    /// shown, so the row's diagnostic says why. One asked for after the end
+    /// and refused is shown, and so is one refused after a revocation alone.
+    #[test]
+    fn an_acquire_the_end_of_the_connection_gave_up_is_not_refused_as_an_error() {
+        let mut parser = Parser::new();
+        let not_connected = "the session's client is not connected";
+        let refused = |why: &str| Presentation::Answered(Request::Acquire, Err(why.into()));
+        let mut ended = Terminal::new(LIMITS);
+        ended.acquire();
+        ended.present(&mut parser, Presentation::Ended);
+        ended.present(&mut parser, refused(not_connected));
+        assert_eq!(ended.error(), None);
+        ended.acquire();
+        ended.present(&mut parser, refused(not_connected));
+        assert_eq!(ended.error(), Some(not_connected));
+
+        let mut revoked = Terminal::new(LIMITS);
+        revoked.acquire();
+        revoked.present(&mut parser, Presentation::Revoked(Revocation::Takeover));
+        revoked.present(&mut parser, refused("unsupported"));
+        assert_eq!(revoked.error(), Some("unsupported"));
     }
 
     /// CTL-05 and TRM-04 (pure supplement): Ready or Resize refused under a

@@ -1,6 +1,6 @@
 # Open stream — `0x20`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and the numbering rule; no released program speaks it yet, and no relay yet starts a client.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and the numbering rule; the relay starts a client for each one, with startup limits from `relay.limits`, once its admission holds what the client needs ([#514](https://github.com/jackgeek/climon2/issues/514)), and the hub monitor opens one for each remote session it starts a client for (#503); no released program speaks it yet.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) asks the
 [relay](../../../../GLOSSARY.md#monitor-links) to start a client for one
 advertised session. It is the first record of a new
@@ -50,6 +50,11 @@ monitor does that next, with an Open [request](request.md).
   that ends the link.
 - Until the relay answers, the hub monitor sends nothing else on the stream
   except [Close stream](stream-close.md).
+- The hub monitor gives up a stream the relay has not answered within its own
+  `deadlines.start_ms`, and every unanswered stream when it stops, by sending
+  [Close stream](stream-close.md). It treats the stream as a client that
+  could not start. A slow or silent relay never holds a start slot or the
+  hub monitor's exit.
 
 Owned by [#195](https://github.com/jackgeek/climon2/issues/195) and
 [#196](https://github.com/jackgeek/climon2/issues/196).

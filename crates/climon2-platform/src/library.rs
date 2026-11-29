@@ -135,6 +135,7 @@ pub struct Library {
     bootstrap: Bootstrap,
     requirements: Requirements,
     functions: Functions,
+    capabilities: Vec<String>,
 }
 
 impl Library {
@@ -146,6 +147,12 @@ impl Library {
     /// The release's revision-1 calls.
     pub fn functions(&self) -> &Functions {
         &self.functions
+    }
+
+    /// The capabilities its description lists, in its order: what a relay
+    /// passes on unchanged when it opens a session stream (#503).
+    pub fn capabilities(&self) -> &[String] {
+        &self.capabilities
     }
 
     /// The library's frozen bootstrap, for a caller that observes the C ABI
@@ -230,7 +237,41 @@ fn validate(
         bootstrap,
         requirements: requirements(description.requirements)?,
         functions: functions(&description.functions)?,
+        // SAFETY: a validated description stays immutable until exit, and
+        // its tokens with it.
+        capabilities: unsafe { tokens(description.capabilities) },
     })
+}
+
+/// The texts of `tokens`, copied lossily: none when it has no data.
+///
+/// # Safety
+/// `tokens` has null data, or counts readable tokens whose own texts are
+/// null or count readable bytes.
+unsafe fn tokens(tokens: native::Tokens) -> Vec<String> {
+    if tokens.data.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: as the caller promises.
+    let tokens = unsafe { std::slice::from_raw_parts(tokens.data, tokens.count as usize) };
+    tokens
+        .iter()
+        // SAFETY: as the caller promises.
+        .map(|token| unsafe { text(*token) })
+        .collect()
+}
+
+/// One token's text, copied lossily: empty when it has no data.
+///
+/// # Safety
+/// `bytes` has null data or counts readable bytes.
+unsafe fn text(bytes: native::Bytes) -> String {
+    if bytes.data.is_null() {
+        return String::new();
+    }
+    // SAFETY: as the caller promises.
+    let bytes = unsafe { std::slice::from_raw_parts(bytes.data, bytes.length as usize) };
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// Revision 1's description, as the bootstrap contract allows it to answer.

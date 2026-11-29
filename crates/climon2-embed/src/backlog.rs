@@ -13,13 +13,19 @@ use std::{
 };
 
 /// Each session's deliveries copied for the consumer and not yet
-/// processed, in bytes.
-#[derive(Default)]
-pub struct Backlog(Mutex<BTreeMap<SessionId, usize>>);
+/// processed, in bytes, by however the consumer names its sessions: a hub
+/// monitor names a remote one by its machine too (#503).
+pub struct Backlog<K = SessionId>(Mutex<BTreeMap<K, usize>>);
 
-impl Backlog {
+impl<K> Default for Backlog<K> {
+    fn default() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+}
+
+impl<K: Ord + Clone> Backlog<K> {
     /// `bytes`, copied for `id`, are charged until they are processed.
-    pub fn charge(&self, id: &SessionId, bytes: usize) {
+    pub fn charge(&self, id: &K, bytes: usize) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = held.entry(id.clone()).or_default();
         *entry = entry.saturating_add(bytes);
@@ -27,7 +33,7 @@ impl Backlog {
 
     /// The consumer processed `bytes` charged to `id`: they are free
     /// again.
-    pub fn release(&self, id: &SessionId, bytes: usize) {
+    pub fn release(&self, id: &K, bytes: usize) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = held.get_mut(id) {
             *entry = entry.saturating_sub(bytes);
@@ -35,7 +41,7 @@ impl Backlog {
     }
 
     /// The bytes `id`'s unprocessed deliveries hold.
-    pub fn held(&self, id: &SessionId) -> usize {
+    pub fn held(&self, id: &K) -> usize {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         held.get(id).copied().unwrap_or_default()
     }

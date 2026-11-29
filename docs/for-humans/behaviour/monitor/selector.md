@@ -126,10 +126,49 @@ the same order. While the monitor remembers at least one
 [relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
 status and title: `local` for this machine's sessions, otherwise the name the
 monitor knows the relay by. It is as wide as the widest name and shown
-literally. A monitor that remembers no relay has no machine column. Until a
-remote session's stream opens, its row is `Unavailable`: Enter selects it
-without acquiring, and Delete offers nothing. The labels a down relay's rows
-show, the status strip and the links dialog are not built yet. There is no details pane/view, working-directory display, control-elsewhere
+literally. A monitor that remembers no relay has no machine column. A remote
+session's client runs over a session stream of its relay's link
+([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
+status that stream reports, Enter selects and acquires it, and Delete offers
+what it offers a local row, its Kill crossing the stream. A row whose stream
+the relay refuses is `Unavailable`. A relay that refuses the link because the
+two share no [link revision](../../../../GLOSSARY.md#monitor-links) has every row without a final outcome say
+`Upgrade` ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 2; implemented by [#508](https://github.com/jackgeek/climon2/issues/508)),
+sorting where Disconnected rows sort, until a link to it is established
+again.
+
+**Amended for link state** ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/issues/511)).
+While a relay's link is down, each of its rows without a final outcome
+says why in place of its status, sorting where Disconnected rows sort,
+until a link to it is established again. Every way a link ends maps onto
+one of four labels:
+
+| Label | The link ended because | What the hub monitor does |
+|---|---|---|
+| `Link lost` | it was lost, or a dial failed; the relay stopped, restarted for an upgrade, or took a newer connection from this monitor; either end broke the protocol | redials it after the backoff (every minute after a protocol violation) |
+| `On hold` | the relay's user cut the link or holds the relay, or another hub monitor has it or replaced this one | retries every minute |
+| `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
+| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+
+While the monitor remembers a relay, a **status strip** sits on the row
+above the key-hint footer, or on the box's last row with key hints off. While
+a row whose link is down is highlighted, it names the relay, the reason and
+what happens next: `○ <relay>: <reason>; <next>`, where next is
+redialling or retrying every minute with the next attempt in whole seconds,
+the machine to upgrade, or that the relay is not dialled until it is
+reconnected or paired again. Otherwise it shows one state mark per relay, `●`
+while linked and `○` while not. Enter on such a row opens its retained
+history read-only as for any disconnected row
+([below](#confirmed-selection-and-history)): the status slot says the label,
+the error slot `<relay>: <reason>`, and the overlay is `Reconnecting...` while
+the relay is redialled, otherwise `Not reconnecting: <relay>: <reason>`. A
+relay's name defaults to the host name it suggests inside the encrypted
+pairing; the name its user chooses never crosses the link. The selector gains
+no link actions: pairing, naming, disconnecting, reconnecting and forgetting
+belong to the links dialog and the `c2 monitor` commands, which are not built
+yet. There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
