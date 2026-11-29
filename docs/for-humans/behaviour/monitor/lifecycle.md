@@ -160,6 +160,16 @@ for the hub monitor whose link was lost, and takes that hub monitor's new
 connection in place of an old, half-dead one. A drop sets no hold, lifts
 none and forgets nobody.
 
+When the version that is current on the relay's machine changes, the relay
+restarts into it in the same terminal
+([#509](https://github.com/jackgeek/climon2/issues/509)). It closes the link
+as "restarting for an upgrade", leaves every session as above, and starts the
+new version with its original arguments, keeping its port open throughout.
+The hub monitor redials as after a lost link and links again with no PIN. A
+live link invitation holds the restart back until it ends, for at most 5
+minutes. A new version that fails to start shows its error, and the relay
+does not fall back to the old one.
+
 ### Taking control back after a reconnect
 
 **Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as

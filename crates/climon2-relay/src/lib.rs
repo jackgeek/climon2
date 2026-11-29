@@ -40,6 +40,8 @@ mod screen;
 mod start;
 #[cfg(unix)]
 mod streams;
+#[cfg(unix)]
+mod upgrade;
 
 /// A one-line diagnostic that the thin main prints, after the terminal is
 /// restored, with its exit status.

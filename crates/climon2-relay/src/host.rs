@@ -82,6 +82,14 @@ impl Host {
         Ok(host)
     }
 
+    /// Gives the terminal back to the shell, as dropping the host does,
+    /// and says how a termination signal that came since the last event
+    /// ends the relay, if one came: the upgrade restart takes no event
+    /// while it closes the links (#509).
+    pub(crate) fn release(self) -> Option<Ending> {
+        self.signals.termination_signal().map(Ending::Signal)
+    }
+
     /// The next thing to act on: a termination signal, then a resize, then
     /// input, waiting one tick for it.
     pub(crate) fn next(&mut self) -> io::Result<Event<'_>> {
