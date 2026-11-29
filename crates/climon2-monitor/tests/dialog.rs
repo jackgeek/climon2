@@ -315,3 +315,137 @@ fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     assert!(monitor.relays().is_empty());
     leave(&mut monitor);
 }
+
+/// Owner decision on #512 (2026-11-29; SEL-02 to SEL-04, LOSS-08): while a
+/// dial its user asked for is under way, a relay's rows say `Dialling`,
+/// recover as retried, and the strip over them says so, where they said
+/// Disconnected before; once it links they are live again.
+#[test]
+fn a_reconnected_relays_rows_and_strip_say_dialling_until_it_links() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::PLAY);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let mut monitor = started_with(&root, SLOW);
+    let served = relay.serve(own.public());
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
+    let row = monitor.rows()[0].id.clone();
+    let key = relay.identity.public();
+
+    ask(&mut monitor, Linking::Disconnect(key));
+    served.ended();
+    until_rows(&mut monitor, &["Disconnected|buildbox|remote-title"]);
+    assert_eq!(
+        monitor.strip(Some(&row)).as_deref(),
+        Some("○ buildbox: disconnected; not dialling until you reconnect it")
+    );
+
+    ask(&mut monitor, Linking::Reconnect(key));
+    let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
+    assert_eq!(rows, ["Dialling|buildbox|remote-title"]);
+    assert_eq!(
+        monitor.strip(Some(&row)).as_deref(),
+        Some("○ buildbox: dialling")
+    );
+    let rows = monitor.rows();
+    let error = monitor.session(&rows).and_then(|session| session.error);
+    assert_eq!(
+        error,
+        Some("buildbox: dialling"),
+        "the selected row's top row"
+    );
+    let served = relay.serve(own.public());
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
+    assert_eq!(monitor.strip(Some(&row)).as_deref(), Some("● buildbox"));
+    drop(served);
+    leave(&mut monitor);
+}
+
+/// Keeps tracing from deciding a callsite's interest by one thread's
+/// dispatcher alone: while only one is registered, a callsite another
+/// test's thread meets first would take that thread's interest, none.
+fn apart() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    tracing::callsite::rebuild_interest_cache();
+}
+
+/// LOG-06 (R14, #515): an edit, a disconnect, a reconnect and a forget are
+/// each recorded with the relay's name and fingerprint, or why it was
+/// refused; a pairing from the dialog with where it was dialled, or why it
+/// failed. No key and no PIN is recorded.
+#[test]
+fn log_06_each_change_the_dialog_makes_is_recorded() {
+    use climon2_core::layout::HomeLayout;
+    use climon2_monitor::links;
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let other = TestRelay::new();
+    let (one, _) = record(&relay, "buildbox");
+    let (two, _) = record(&other, "yak");
+    remember(&root, &[one.clone(), two]);
+    let home = HomeLayout::at(&root).unwrap();
+    let key = relay.identity.public();
+    let print = key.fingerprint();
+    let log = climon2_platform::logging::LogFile::general(&root).unwrap();
+    let dispatch = log.dispatch(Some("trace")).unwrap();
+    let mut monitor = started(&root);
+    tracing::dispatcher::with_default(&dispatch, || {
+        apart();
+        links::edit(&home, &key, Some("yak"), None).unwrap_err();
+        links::edit(&home, &key, Some("pi"), Some("10.0.0.5:7222")).unwrap();
+        links::disconnect(&home, &key, true).unwrap();
+        links::disconnect(&home, &key, false).unwrap();
+        links::forget_relay(&home, &key).unwrap();
+        links::disconnect(&home, &key, true).unwrap_err();
+        links::forget_relay(&home, &key).unwrap();
+        let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = nothing.local_addr().unwrap().to_string();
+        drop(nothing);
+        let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
+        ask(&mut monitor, Linking::Pair { address, pin });
+        let deadline = Instant::now() + WAIT;
+        while !monitor
+            .step(&Clock, &Fake)
+            .iter()
+            .any(|event| matches!(event, Event::Link(_)))
+        {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    // The pairing ran on a thread of the monitor's, which logs to its own
+    // log beside the test's.
+    leave(&mut monitor);
+    let logged = monitor_log(&root);
+    for line in [
+        format!(
+            "relay not edited fingerprint=\"{print}\" unchanged=another relay is already named yak"
+        ),
+        format!("relay edited relay=\"pi\" address=\"10.0.0.5:7222\" fingerprint=\"{print}\""),
+        format!(
+            "relay disconnected relay=\"pi\" address=\"10.0.0.5:7222\" fingerprint=\"{print}\""
+        ),
+        format!("relay reconnected relay=\"pi\" address=\"10.0.0.5:7222\" fingerprint=\"{print}\""),
+        format!("relay forgotten relay=\"pi\" fingerprint=\"{print}\""),
+        format!(
+            "relay not disconnected fingerprint=\"{print}\" unchanged=this relay is no longer remembered"
+        ),
+        "relay not paired named=\"127.0.0.1:".to_owned(),
+    ] {
+        assert!(logged.contains(&line), "{line} not in:\n{logged}");
+    }
+    assert_eq!(logged.matches("relay forgotten").count(), 1, "{logged}");
+    for secret in ["13572468", "1357-2468"] {
+        assert!(!logged.contains(secret), "{logged}");
+    }
+    let private = one
+        .private_key
+        .expose()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert!(!logged.contains(&private));
+}
