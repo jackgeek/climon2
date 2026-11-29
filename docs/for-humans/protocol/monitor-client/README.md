@@ -38,7 +38,8 @@ and `CM1_KILL`. An instance opens a
 [passive monitor connection](../../../../GLOSSARY.md#attachment-and-control) or an
 interactive attachment to its [session daemon](../../../../GLOSSARY.md#sessions)
 over [daemon wire revision 1](../daemon-client/README.md), delivers
-Response, Initial metadata, Title, Status, Notification, Progress, Command
+Response, Initial metadata, Title, Status, Notification, Progress,
+Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)), Command
 final, Control granted and revoked, Restoration begin and complete, Display,
 Geometry and diagnostic records, and attempts
 [Leave](../daemon-client/request-leave.md) once on shutdown. It sends
@@ -133,6 +134,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Session status](event-session-status.md) | Daemon core -> client -> monitor | Supply effective activity/attention status and its change timestamp. |
 | [Notification metadata](event-notification.md) | Daemon core -> client -> subscriber | Relay a recognized logical notification independently of control. |
 | [Progress metadata](event-progress.md) | Daemon core -> client -> subscriber | Relay progress information without implying attention or control. |
+| [Clipboard copy](event-clipboard.md) | Daemon core -> client -> subscriber | Relay a clipboard copy by value, never setting a clipboard (#476 amendment). |
 | [Session end](event-session-ended.md) | Client -> monitor | Report command/session completion. |
 | [Client outcome](event-outcome.md) | Client -> monitor, when possible | Report client completion or failure. |
 | [Diagnostic](event-diagnostic.md) | Client -> monitor | Explicit inert native/daemon/transport error metadata. |
@@ -189,7 +191,13 @@ prevent private dependency cross-binding.
 Published revision-1 layouts and semantics are frozen. Incompatible changes,
 including added operation/event variants, require a new revision. New releases
 may continue supporting 1. Capability selection changes available optional
-behavior, not struct layouts. Unknown core tags, invalid active fields and
+behavior, not struct layouts. Two amendments added a variant behind a new
+optional family, so a caller that never asks for the family never meets it:
+`CM1_BREAK` under `break-v1`
+([#326](https://github.com/jackgeek/climon2/issues/326)) and
+`CM1_CLIPBOARD` under `clipboard-v1`
+([#476](https://github.com/jackgeek/climon2/issues/476)). Neither changes
+an existing layout; the record union keeps its size. Unknown core tags, invalid active fields and
 nonzero named `reserved` fields reject explicitly. Validate only the active
 union member, not padding or inactive storage. Zero-initialized records are
 convenient construction, not permission to omit required active fields.
@@ -487,6 +495,7 @@ public request ID except the correlated Response payload.
 | `CM1_GEOMETRY` / `geometry` | Period and effective geometry, no restoration field; [wire `0x4b`](../daemon-client/event-geometry.md). |
 | `CM1_FINAL` / `final` | Authoritative command and terminal status if selected, unavailable otherwise; [wire `0x4c`](../daemon-client/event-command-final.md). |
 | `CM1_DIAGNOSTIC` / `diagnostic` | Explicit origin/code/message; [wire fatal `0x4d`](../daemon-client/event-fatal-error.md) when deliverable, or content-free library diagnostic. A fatal failure also persists in terminal evidence. |
+| `CM1_CLIPBOARD` / `clipboard` | Kind copied with 1 to 65,536 exact bytes, or too large with none; `clipboard-v1`; [wire `0x4e`](../daemon-client/event-clipboard.md). #476 amendment. |
 
 Open success precedes exactly one Initial metadata barrier, then gap-free
 selected-family changes. Interactive grant/restoration follows metadata.
@@ -634,8 +643,10 @@ this section.
   relays: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`
   ([#95](https://github.com/jackgeek/climon2/issues/95)), `notification-v1`,
   `progress-v1` ([#98](https://github.com/jackgeek/climon2/issues/98)),
-  `focus-v1` and `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326)):
-  every revision-1 family.
+  `focus-v1`, `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326))
+  and `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)):
+  every revision-1 family. An optional `clipboard-v1` is requested only when
+  `drain_payload_bytes` holds a 65,536-byte copy.
   A required family outside the description is `CM1_UNSUPPORTED_OPERATION`
   with `unsupported_capability`; an optional one is not requested.
 - **Startup.** Create refuses a path that breaks the platform's `cm1_path`
@@ -741,6 +752,16 @@ this section.
   whose progress availability differs from the selection fail it with
   transport `invalid_record`. A notification is charged its record and its
   text; a progress record its record alone.
+- **Clipboard copies** ([#476](https://github.com/jackgeek/climon2/issues/476)).
+  With `clipboard-v1` selected, each Clipboard after the Initial metadata is
+  delivered as `CM1_CLIPBOARD`: `CM1_COPIED` with the copy's exact bytes, or
+  `CM1_COPY_TOO_LARGE` with null and zero, whatever the control. It is
+  ordinary work, charged its record and its bytes. A Clipboard frame is
+  bounded by its copy fitting one delivery's `drain_payload_bytes`, not by
+  `metadata_record_bytes`; a larger one fails the connection with library
+  `resource_limit`. One before the Initial metadata or without the family
+  selected, and one the shared codec refuses, fail it with transport
+  `invalid_record`.
 - **Presentation.** Control granted, revoked, Restoration begin and
   complete, Display and Geometry follow the Initial metadata and name the
   authority the role holds: a grant only when none is held; a revocation,

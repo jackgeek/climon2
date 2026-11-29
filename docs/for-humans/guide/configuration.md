@@ -104,6 +104,18 @@ default. Fields climon2 does not know are ignored.
 cannot be the same key. If `escape_prefix` is `null`, there is no detach key,
 so closing the last client ends the session.
 
+**Clipboard.** `client.clipboard` is `"offer"` (the default) or
+`"passthrough"`. It decides what happens when a program in a session copies
+text with OSC 52. With `"offer"` the [monitor](monitor.md#copies) offers each
+copy and sends it to your clipboard only when you press the escape prefix
+then `c`, and `c2 exec` and `c2 attach` drop copies. With `"passthrough"`
+copies reach your terminal from `c2 exec`, `c2 attach` and the session the
+monitor shows, with no toast. `c2 exec` reads it when it starts a session,
+and the session keeps it: a later `c2 attach` follows the session's setting.
+Copies need `monitor.limits.transfer.drain_payload_bytes` of at least 65536
+(the default) to reach the monitor. See
+[Clipboard copies](terminals.md#clipboard-copies).
+
 **Scrollback.** `scrollback.max_rows` (0 to 100000, default 10000) is how many
 rows of normal-screen history a session keeps for redrawing. It is set when the
 session starts; attaching never changes it. 0 keeps no history, but the screen
@@ -164,28 +176,29 @@ The limits must also fit together:
 - `ui.client_quantum_ms` must not be more than `ui.background_quantum_ms`, and
   `retry.initial_ms` not more than `retry.cap_ms`.
 
-`memory.client_bytes` is shared, per session, between the client library and
-the monitor's copy of the session's terminal (its **terminal model**). The
-library's share is its request and event queues, one wire frame, and its
-1048576-byte instance memory. That is 3407872 bytes by default, and it must fit
-inside `client_bytes`. The terminal model gets the rest.
+`memory.client_bytes` is shared, per session, between the client library,
+the session's last clipboard copy and the monitor's copy of the session's
+terminal (its **terminal model**). The library's share is its request and
+event queues, one wire frame, and its 1048576-byte instance memory: 3407872
+bytes by default. The copy takes 65536 bytes. Both must fit inside
+`client_bytes`, and the terminal model gets the rest.
 
 The monitor also refuses limits too small for one session's terminal model at
 the largest session size, 500x200. (`exec` does not check this.) Such a model
 needs 16966087 bytes for its current screen plus the history that holds its
 latest page. So:
 
-- `memory.client_bytes` must hold that plus the library's share (20373959
-  bytes by default).
+- `memory.client_bytes` must hold that plus the library's share and the
+  copy (20439495 bytes by default).
 - `memory.total_bytes` must hold all that plus the monitor's one shared parser
-  (22471111 bytes by default).
+  (22536647 bytes by default).
 - `memory.history_bytes_total` and `history_bytes_per_session` must hold that
   history: 12115200 bytes.
 
 The error names the first limit to raise. Limits that only just pass will let
 such a session in. But to redraw it next to its current model, the model's
 share of a client's memory needs at least 33932174 bytes (36029326 in the total
-with the parser, plus the library's share). The monitor redraws whenever the
+with the parser, plus the library's share and the copy). The monitor redraws whenever the
 session changes size.
 
 **Who reads what.** `exec` checks the whole file before it starts the session.

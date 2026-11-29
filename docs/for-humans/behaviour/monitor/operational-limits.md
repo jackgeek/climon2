@@ -124,15 +124,18 @@ the first 1000-row history chunk, which holds its recent page and is admitted
 at the first scroll (12,115,200 bytes), beside the monitor's one shared vte
 parser (2,097,152 bytes,
 [#166](https://github.com/jackgeek/climon2/issues/166)).
-`memory.client_bytes` is split between the session's client library and its
-terminal model ([#119](https://github.com/jackgeek/climon2/issues/119)): the
+`memory.client_bytes` is split between the session's client library, its
+held clipboard copy and its terminal model
+([#119](https://github.com/jackgeek/climon2/issues/119),
+[#476](https://github.com/jackgeek/climon2/issues/476)): the
 library's `client_bytes` is its request and event queues, one wire frame
-and its 1,048,576-byte instance allocation (3,407,872 bytes by default,
-which must fit `memory.client_bytes`), and the model may hold the rest,
+and its 1,048,576-byte instance allocation (3,407,872 bytes by default),
+the copy takes the 65,536-byte release bound of one copy, both must fit
+`memory.client_bytes`, and the model may hold the rest,
 never a second allowance. `memory.total_bytes` must hold the parser, the
-model and page and the library's share, 22,471,111 bytes by default;
-`memory.client_bytes` the model, page and library share, 20,373,959 bytes
-by default, since the parser is the monitor's, not a client's;
+model and page, the library's share and the copy, 22,536,647 bytes by
+default; `memory.client_bytes` the model, page, library share and copy,
+20,439,495 bytes by default, since the parser is the monitor's, not a client's;
 `memory.history_bytes_total`, then `history_bytes_per_session`, must hold
 the page. Each total is checked before the budgets it contains, so a refusal
 names the limit to raise, with both byte counts. `exec` does not make this
@@ -143,7 +146,7 @@ second model beside the current one, whose first history chunk never yields
 to it, and a restoration carries history, so it admits its own first chunk:
 staging one at 500x200 needs room for both models, at least 33,932,174 bytes
 in the model's share of a client's budget and, with the parser, 36,029,326
-in the total beside the library's share (ADR
+in the total beside the library's share and the copy (ADR
 0007's 32.36 MiB per staged pair), more once the current model's history has
 grown. Limits below that admit the largest session but cannot stage its
 restoration, which follows every monitor-mode geometry change
@@ -180,7 +183,7 @@ An illustrative override is:
     "limits": {
       "memory": {
         "total_bytes": 603979776,
-        "client_bytes": 67108864,
+        "client_bytes": 67174400,
         "history_bytes_per_session": 16777216,
         "history_bytes_total": 268435456,
         "queue_bytes_total": 67108864
@@ -208,7 +211,7 @@ and it does not modify daemon `scrollback.max_rows`.
 | Field | Default |
 |---|---:|
 | `memory.total_bytes` | 603979776 (576 MiB) |
-| `memory.client_bytes` | 67108864 (64 MiB per client/session, including its monitor model) |
+| `memory.client_bytes` | 67174400 (64 MiB per client/session, including its monitor model, plus the 64 KiB held clipboard copy, #476) |
 | `memory.history_bytes_per_session` | 16777216 (16 MiB) |
 | `memory.history_bytes_total` | 268435456 (256 MiB) |
 | `memory.queue_bytes_total` | 67108864 (64 MiB) |
