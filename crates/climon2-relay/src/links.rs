@@ -25,6 +25,7 @@ use crate::{
     discover::{Discovery, Heard},
     door::{Door, Place},
     streams::{Embedding, Outbox, Streams},
+    unsent::Unsent,
 };
 use climon2_core::{
     SessionId,
@@ -60,6 +61,11 @@ const ACCEPT_REST: Duration = Duration::from_millis(100);
 /// The longest one wait for bytes lasts, so that what discovery found and
 /// what a session's client delivered go out within it.
 const TICK: Duration = Duration::from_millis(10);
+/// The longest one send waits for the socket to take bytes.
+const WRITE_WAIT: Duration = Duration::from_millis(1);
+/// How long what a connection has still to send may take once its link
+/// is over.
+const FINISH: Duration = Duration::from_secs(1);
 /// The longest record the tests' hub monitors accept.
 #[cfg(test)]
 const LARGEST_RECORD: u32 = 1_048_576;
@@ -404,9 +410,11 @@ fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut plac
         held.sessions(&relay.authority, streams.sessions());
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
-    if let Err(error) = drive(&mut end, &mut Wire(stream), &mut System, between) {
+    let mut wire = Wire::new(stream, relay.embedding.unsent_bytes);
+    if let Err(error) = drive(&mut end, &mut wire, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    wire.finish();
     over(&end, &relay.authority, number, address);
     streams.close();
     while !streams.idle() {
@@ -624,7 +632,7 @@ fn advertise(
     }
     let advertising = advertising.get_or_insert_with(|| Advertising {
         discovery: (sessions.discover)(),
-        advertiser: Advertiser::new(sessions.own.clone()),
+        advertiser: Advertiser::holding(sessions.own.clone(), crate::advertise::most()),
         unserved: Arc::clone(&sessions.unserved),
     });
     advertising.tell(end)
@@ -632,7 +640,43 @@ fn advertise(
 
 /// One TCP connection and this process's clock, as the link code is
 /// driven over them.
-struct Wire(LinkStream);
+/// What it sends goes to the socket as far as the socket takes it at once,
+/// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
+/// hub monitor that reads nothing never holds the connection's thread.
+struct Wire {
+    stream: LinkStream,
+    unsent: Unsent,
+}
+
+impl Wire {
+    /// `stream`, holding at most `most` bytes it has not sent.
+    fn new(stream: LinkStream, most: u64) -> Self {
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        Self {
+            stream,
+            unsent: Unsent::new(most),
+        }
+    }
+
+    /// Once the link is over, what still waits goes out within
+    /// [`FINISH`], so that a hub monitor still reading gets the relay's
+    /// Close; to one that reads nothing, nothing more.
+    fn finish(&mut self) {
+        let deadline = Instant::now() + FINISH;
+        while !self.unsent.waiting().is_empty() && Instant::now() < deadline {
+            if self.flush().is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Hands the socket what waits, as far as it takes it at once.
+    fn flush(&mut self) -> io::Result<()> {
+        let stream = &mut self.stream;
+        self.unsent
+            .send(|bytes| stream.write_some(bytes, WRITE_WAIT))
+    }
+}
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
@@ -640,11 +684,13 @@ impl Carrier for Wire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write_all(bytes)
+        self.unsent.hold(bytes)?;
+        self.flush()
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        self.0
+        self.flush()?;
+        self.stream
             .read(buffer, wait.map_or(TICK, |wait| wait.min(TICK)))
     }
 }
@@ -785,7 +831,7 @@ mod tests {
         }
 
         fn dial(&self) -> Wire {
-            Wire(link_socket::dial(self.address, WAIT).unwrap())
+            Wire::new(link_socket::dial(self.address, WAIT).unwrap(), u64::MAX)
         }
 
         /// A hub monitor named `name` pairs with `pin`; its key, and the
@@ -1335,6 +1381,51 @@ mod tests {
             true
         });
         assert_eq!(link, Link::Ended(Ended::Left(HubClose::Disconnected)));
+    }
+
+    /// LIM-05 and LOSS-01 (owner's decision on #514, 2026-11-29): a hub
+    /// monitor that links and then reads nothing, while the relay has far
+    /// more to send than the sockets between them hold, never stops the
+    /// relay's own timers. The relay still hears the silence and loses the
+    /// link 15 seconds after the hub monitor last sent anything.
+    #[test]
+    fn a_hub_monitor_that_reads_nothing_never_stops_the_relays_timers() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+        let identity = relay.identity.public();
+        let mut hub = HubEnd::dialling(Revisions::published(), own, identity, hello);
+        let before = relay.fed.started();
+        let mut wire = relay.dial();
+        let linked = |hub: &mut HubEnd| {
+            Ok([Next::Wait, Next::Stop][usize::from(matches!(hub.link(), Link::Established(_)))])
+        };
+        drive(&mut hub, &mut wire, &mut System, linked).unwrap();
+        let silent = std::time::Instant::now();
+        let deadline = silent + WAIT;
+        while relay.fed.started() == before {
+            assert!(std::time::Instant::now() < deadline, "no discovery started");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let long = "x".repeat(60_000);
+        for last in 0..100 {
+            relay.fed.feed(Heard::Found(live(last, &long)));
+        }
+        relay.fed.feed(Heard::Passed { complete: false });
+        let deadline = silent + Duration::from_secs(25);
+        while !matches!(relay.links.shown().state, crate::authority::State::Lost(_)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the relay never heard the silence"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            silent.elapsed() >= Duration::from_secs(14),
+            "{:?}",
+            silent.elapsed()
+        );
+        drop(wire);
     }
 
     /// X12: a connection that never links starts no discovery, so it

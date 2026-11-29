@@ -57,6 +57,10 @@ pub(crate) struct Embedding {
     pub(crate) limits: native::Limits,
     /// What admission reserves for each client, shared by every link.
     pub(crate) admitting: Arc<Admitting>,
+    /// The most bytes a link connection holds that its socket has not
+    /// taken: `memory.queue_bytes_total`, as they are the clients' events
+    /// on their way out.
+    pub(crate) unsent_bytes: u64,
     /// The library log's filter.
     pub(crate) filter: String,
 }
@@ -1041,6 +1045,7 @@ pub(crate) mod tests {
             take_control: None,
             limits: library,
             admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
+            unsent_bytes: limits.queue_bytes_total(),
             filter: "info".to_owned(),
         };
         (folder, embedding)

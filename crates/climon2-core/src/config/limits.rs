@@ -1085,6 +1085,12 @@ impl RelayLimits {
         self.0.shared().library()
     }
 
+    /// `memory.queue_bytes_total`: every client's queues together, which
+    /// also bounds what a link connection holds unsent.
+    pub fn queue_bytes_total(&self) -> u64 {
+        self.0.memory.queue_bytes_total
+    }
+
     /// What the relay's discovery passes read.
     pub fn discovery(&self) -> DiscoveryLimits {
         self.0.shared().discovery()
