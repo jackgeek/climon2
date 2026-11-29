@@ -19,7 +19,7 @@ use std::{
 };
 
 /// What the strip says on a monitor that does not hold the links.
-const ELSEWHERE: &str = "another monitor holds this home's links: local sessions only";
+const ELSEWHERE: &str = "○ another monitor holds this home's links: local sessions only";
 const ROW: &str = "Running|buildbox|remote-title";
 
 /// Steps `monitor` until `done` holds of it.
