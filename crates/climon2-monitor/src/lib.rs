@@ -83,7 +83,7 @@ pub use terminal::{Authority, Control};
 /// records a closure makes on this thread, at every level, as the monitor's
 /// log file would hold them.
 #[cfg(test)]
-mod logged {
+mod tests {
     use climon2_core::diagnostics::{CappedWriter, Filter, dispatch};
     use std::{
         io,
