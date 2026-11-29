@@ -154,30 +154,101 @@ fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
 
 /// A hub monitor stand-in's byte stream: one loopback connection, and its
 /// clock.
-struct Dialled(TcpStream, Instant);
+/// The stand-in's connection, reading at most `rate` bytes a second when
+/// it has one.
+struct Dialled {
+    stream: TcpStream,
+    started: Instant,
+    rate: Option<u32>,
+    read: u64,
+}
+
+impl Dialled {
+    fn new(stream: TcpStream, rate: Option<u32>) -> Self {
+        Self {
+            stream,
+            started: Instant::now(),
+            rate,
+            read: 0,
+        }
+    }
+
+    /// How many bytes the rate allows now, at most `most`.
+    fn allowed(&self, most: usize) -> usize {
+        let Some(rate) = self.rate else {
+            return most;
+        };
+        let earned = (self.started.elapsed().as_secs_f64() * f64::from(rate)) as u64;
+        usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
+    }
+}
 
 impl Carrier for Dialled {
     fn now(&mut self) -> Time {
-        Time::since_start(self.1.elapsed())
+        Time::since_start(self.started.elapsed())
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write_all(bytes)
+        self.stream.write_all(bytes)
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait
             .unwrap_or(Duration::from_millis(50))
             .max(Duration::from_millis(1));
-        self.0.set_read_timeout(Some(wait))?;
-        match self.0.read(buffer) {
+        let allowed = self.allowed(buffer.len());
+        if allowed == 0 {
+            thread::sleep(wait.min(Duration::from_millis(5)));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
+        }
+        self.stream.set_read_timeout(Some(wait))?;
+        match self.stream.read(&mut buffer[..allowed]) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"))
+            }
+            Ok(read) => {
+                self.read += read as u64;
+                Ok(read)
             }
             other => other,
         }
     }
 }
+
+/// Holds `stream`'s receive buffer to `bytes`, as a slow network's
+/// would be, so what the relay sent and the stand-in has not read waits
+/// on the relay's side.
+fn receive_buffer(stream: &TcpStream, bytes: libc::c_int) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the option is an int, read from `bytes`, whose size is given.
+    let set = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            (&raw const bytes).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+}
+
+/// How the stand-in reads the relay: the stream's first credit, whether it
+/// grants back each Event's length as it reads it, as a hub monitor does,
+/// and at most how many bytes a second it reads.
+#[derive(Clone, Copy)]
+struct Reading {
+    credit: u32,
+    grants: bool,
+    rate: Option<u32>,
+}
+
+/// Reads everything, granting no credit past the stream's first 16 KiB.
+const STARVING: Reading = Reading {
+    credit: 16_384,
+    grants: false,
+    rate: None,
+};
 
 /// Randomness for the stand-in: a xorshift seeded from the clock.
 struct Seeded(u64);
@@ -212,6 +283,17 @@ fn key(hex: &Value) -> [u8; 32] {
 /// fallen behind, not before, and the session keeps running. What the
 /// stream said, in order, and how long after it opened the end came.
 fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, Duration) {
+    stand_in(hub, relay, flood, STARVING)
+}
+
+/// What a stand-in that reads as `reading` says heard on the stream of
+/// `flood`, as [`starved`] does.
+fn stand_in(
+    hub: &Package,
+    relay: &RelayHome,
+    flood: &str,
+    reading: Reading,
+) -> (Vec<RelayStream>, Duration) {
     let file = support::pair::links_file(hub, "relays.json").unwrap();
     let record = &file["relays"][0];
     let own = StaticKey::from_private(key(&record["private_key"]));
@@ -220,6 +302,9 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
     let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
     let session = flood.parse::<climon2_core::SessionId>().unwrap().bytes();
     let stream = TcpStream::connect(relay.listen()).unwrap();
+    if reading.rate.is_some() {
+        receive_buffer(&stream, 65_536);
+    }
     let started = Instant::now();
     let mut said = Vec::new();
     let mut opened = None;
@@ -227,9 +312,14 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
     let between = |end: &mut HubEnd| {
         assert!(
             started.elapsed() < TIMEOUT,
-            "the stream never ended: {said:?}"
+            "the stream never ended: {} records, the last {:?}",
+            said.len(),
+            said.last()
         );
-        for record in end.records() {
+        let records = end.records();
+        // What the stand-in sends in reply goes out at once.
+        let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
+        for record in records {
             match record {
                 RelayRecord::Advertisement(Advertisement::Session(advertised))
                     if advertised.id == session && !asked =>
@@ -238,7 +328,7 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
                     let open = OpenStream {
                         session,
                         generation: 1,
-                        credit: 16_384,
+                        credit: reading.credit,
                     };
                     end.send(&HubRecord {
                         stream: 1,
@@ -276,6 +366,15 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
                         .unwrap();
                         opened = Some(Instant::now());
                     }
+                    if let (RelayStream::Event(_), true) = (&record, reading.grants) {
+                        // Refused once the stream's end, read in the same
+                        // step, has crossed it.
+                        let length = u32::try_from(record.length()).unwrap();
+                        let _ = end.send(&HubRecord {
+                            stream: 1,
+                            record: HubStream::Credit(length),
+                        });
+                    }
                     let over = matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
                     said.push(record);
                     if over {
@@ -286,13 +385,57 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
                 _ => {}
             }
         }
-        Ok(Next::Wait)
+        Ok(replied)
     };
-    let mut wire = Dialled(stream, Instant::now());
+    let mut wire = Dialled::new(stream, reading.rate);
     let seed = started.elapsed().as_nanos() as u64 | 1;
     drive(&mut end, &mut wire, &mut Seeded(seed), between).unwrap();
     let opened = opened.expect("the stream opened");
     (said, opened.elapsed())
+}
+
+/// A headless session of `relay`'s that writes about 1.3 MB a second for
+/// two minutes.
+fn flooding(relay: &RelayHome) -> String {
+    headless(
+        &relay.package,
+        &[
+            "/bin/bash",
+            "-c",
+            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
+        ],
+    )
+}
+
+/// LIM-05 and the relay's sending rule at the Fault layer (LM11): a
+/// stand-in credits the flooding session's stream its whole 1 MiB event
+/// queue and grants back what it reads, as a hub monitor does, but reads
+/// only 64 KiB a second. The relay hands the link no more than it takes,
+/// so its events wait on the relay, where it can drop them. The stream
+/// falls behind, and its Stream ended arrives within seconds, not after
+/// the mebibyte of events its credit allows had crossed the slow link.
+#[test]
+fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
+    let mut relay = RelayHome::start_configured(&config);
+    let flood = flooding(&relay);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    let slow = Reading {
+        credit: 1_048_576,
+        grants: true,
+        rate: Some(65_536),
+    };
+    let (said, after) = stand_in(&hub, &relay, &flood, slow);
+    let Some(RelayStream::Ended(ended)) = said.last() else {
+        panic!("{said:?}");
+    };
+    assert_eq!(ended.reason, EndReason::FellBehind, "{ended:?}");
+    assert!(after < Duration::from_secs(6), "{after:?}");
+
+    kill_session(&relay.package, &flood);
+    relay.stop();
+    hub.assert_clean();
 }
 
 /// LIM-05 at the Fault layer (L4, LM11): see [`starved`]. The run report
@@ -305,14 +448,7 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
 fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
     let mut relay = RelayHome::start_configured(&config);
-    let flood = headless(
-        &relay.package,
-        &[
-            "/bin/bash",
-            "-c",
-            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
-        ],
-    );
+    let flood = flooding(&relay);
     let hub = Package::new();
     pair(&hub, &mut relay);
     let (said, after) = starved(&hub, &relay, &flood);

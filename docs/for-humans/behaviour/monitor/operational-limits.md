@@ -665,11 +665,13 @@ What the relay does within these limits:
   `Awaiting resources` and retries at its own `retry.admission_ms`. The
   relay never waits for room itself, and only open streams consume its
   admission.
-- **Falling behind.** A stream whose drained events have waited for credit,
-  so that its client has not been drained, for three quarters of
-  `deadlines.delivery_stall_ms`, a release-constant fraction, is left
-  deliberately and ends as fallen behind, before the client library's own
-  stall deadline could fail it. The session keeps running, and the hub
+- **Falling behind.** A stream whose drained events have waited to be sent,
+  for credit or for room on the link, so that its client has not been
+  drained, for three quarters of `deadlines.delivery_stall_ms`, a
+  release-constant fraction, is left deliberately and ends as fallen
+  behind, before the client library's own stall deadline could fail it.
+  The wait starts when the first of them cannot be sent at once, and ends
+  only once all of them have gone. The session keeps running, and the hub
   monitor's passive retry reopens the stream. The wait is a time, but the
   session daemon also bounds what it queues for one attachment: 16 MiB of
   live output. A session that writes that much while the relay waits is
@@ -684,7 +686,21 @@ What the relay does within these limits:
   nothing. What its socket does not take at once waits, at most
   `memory.queue_bytes_total` bytes, since it is the clients' events on their
   way out; a connection that would hold more is over. So a stream's fall
-  behind and the link's 15-second silence are still noticed.
+  behind and the link's 15-second silence are still noticed. The relay
+  keeps the link's backlog short, so a slow link delays Stream opened and
+  Stream ended by seconds, not by every stream's credit (the owner's
+  decision of 2026-11-29 on
+  [#488](https://github.com/jackgeek/climon2/issues/488)):
+  - The system keeps at most 16 KiB of what the relay wrote to the socket
+    and has not yet sent (`TCP_NOTSENT_LOWAT`). That limits nothing in
+    flight, so a fast link is not slowed.
+  - The relay gives the link events only while nothing it gave before still
+    waits for the socket, and then at most 16 KiB of them in one pass. The
+    streams take turns: the one that used the last of the room goes last
+    in the next pass. Every other event waits with its stream.
+  - Stream opened, Stream ended, Stream refused, Request refused and every
+    record of stream 0 need no room, so they go ahead of the events that
+    wait. A stream that ends drops the events still waiting with it.
 - **Discovery.** The relay's discovery passes keep `scheduling.probes` and
   the `discovery` group.
 

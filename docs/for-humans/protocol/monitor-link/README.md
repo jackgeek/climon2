@@ -247,8 +247,17 @@ long, tag included. The relay sends an Event only when the stream holds
 enough credit for all of it, and never buffers more for a stream than the
 credit it holds.
 
-Every other record is small and is always sendable. Stream 0 never waits for
-a session stream.
+The relay also sends an Event only when the link has room for it: when
+nothing it sent before still waits to leave its machine, and then at most
+16 KiB of events at a time, the streams taking turns. Its socket holds at
+most 16 KiB unsent. Every other Event waits on the relay, with its stream.
+So credit bounds what a stream may have on its way, and room bounds what
+the link carries ahead of the next record; the
+[operational limits](../../behaviour/monitor/operational-limits.md) give
+the details.
+
+Every other record is small and is always sendable, so it goes ahead of the
+Events that wait for room. Stream 0 never waits for a session stream.
 
 ## Limits
 
