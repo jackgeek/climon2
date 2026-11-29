@@ -711,6 +711,16 @@ pub fn started_on(
     config: &str,
     clock: Arc<dyn climon2_monitor::Clock + Send + Sync>,
 ) -> Monitor {
+    started_logging(root, config, clock, "info")
+}
+
+/// [`started_on`], logging what `filter` lets through.
+pub fn started_logging(
+    root: &Path,
+    config: &str,
+    clock: Arc<dyn climon2_monitor::Clock + Send + Sync>,
+    filter: &str,
+) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -721,8 +731,8 @@ pub fn started_on(
         load: load::loader(executable),
         config: MonitorConfig::parse(config.as_bytes()).unwrap(),
         own: None,
-        filter: "info".to_owned(),
-        dispatch: log.dispatch(Some("info")).unwrap(),
+        filter: filter.to_owned(),
+        dispatch: log.dispatch(Some(filter)).unwrap(),
         link_clock: clock,
     })
     .unwrap()

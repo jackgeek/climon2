@@ -363,8 +363,9 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness, RelayRecord,
-        Revisions, StaticKey, Time, display_name, drive,
+        Carrier, Cause, EndReason, Ended, Hello, HubClose, HubEnd, HubRecord, HubStream, Link,
+        Next, Opening, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
+        display_name, drive,
     };
     use climon2_platform::{
         host_name,
@@ -437,6 +438,8 @@ mod hold {
             relayed: Arc::clone(&kept.relayed),
             wake: Arc::clone(&kept.wake),
             refused: Cell::new(None),
+            dials: Cell::new(0),
+            failed: Cell::new(false),
             base: clock.now(),
             clock,
         };
@@ -461,17 +464,61 @@ mod hold {
         /// Why the relay last refused a link, as last logged: a refusal is
         /// logged only when its reason changes.
         refused: Cell<Option<&'static str>>,
+        /// How many dials there have been since the relay last linked, or
+        /// since the monitor started, and whether one of them failed: only
+        /// the first that fails is logged at INFO (R14).
+        dials: Cell<u32>,
+        failed: Cell<bool>,
         /// The links' clock, and the moment its times count from.
         clock: super::LinkClock,
         base: Instant,
     }
 
     /// A link connection that is established: its number among the
-    /// relay's, and when it was established.
+    /// relay's, when it was established, and what it has done (R15).
     #[derive(Clone, Copy)]
     struct Linked {
         connection: u64,
         at: Instant,
+        counters: Counters,
+    }
+
+    /// What one link did, seen from the hub monitor (R15).
+    #[derive(Clone, Copy, Default)]
+    struct Counters {
+        opened: u64,
+        refused_for_resources: u64,
+        fell_behind: u64,
+        violations: u64,
+    }
+
+    impl Counters {
+        /// The relay sent `record` on a session stream.
+        fn heard(&mut self, record: &RelayStream) {
+            match record {
+                RelayStream::Refused(refused) if refused.cause == Cause::OutOfResources => {
+                    self.refused_for_resources += 1;
+                }
+                RelayStream::Ended(ended) if ended.reason == EndReason::FellBehind => {
+                    self.fell_behind += 1;
+                }
+                _ => {}
+            }
+        }
+
+        /// The hub monitor sent `record`.
+        fn sent(&mut self, record: &HubRecord) {
+            self.opened += u64::from(matches!(record.record, HubStream::Open(_)));
+        }
+
+        /// The relay the user calls `relay` broke a rule of each of
+        /// `streams`: each is logged and counted (R14).
+        fn violated(&mut self, relay: &str, streams: &[u32]) {
+            for stream in streams {
+                tracing::info!(relay, stream, "relay broke the rules of a session stream");
+                self.violations += 1;
+            }
+        }
     }
 
     impl Linking {
@@ -546,9 +593,24 @@ mod hold {
         /// One dial of `relay`: how it ended, and how long it was linked.
         /// A dial that reaches nothing is a lost link.
         fn dial(&self, relay: &Relay) -> (Ending, Duration) {
+            self.dials.set(self.dials.get() + 1);
             match link_socket::dial_named(&relay.address, CONNECT_WAIT) {
                 Ok(stream) => self.link(relay, stream),
-                Err(_) => (redial::LOST, Duration::ZERO),
+                Err(error) => {
+                    self.dial_failed(relay, &error.to_string());
+                    (redial::LOST, Duration::ZERO)
+                }
+            }
+        }
+
+        /// A dial of `relay` failed with `error`: the first since it last
+        /// linked is logged at INFO, the rest at DEBUG only (R14).
+        fn dial_failed(&self, relay: &Relay, error: &str) {
+            let dials = self.dials.get();
+            if self.failed.replace(true) {
+                tracing::debug!(relay = relay.name, error, dials, "relay dial failed");
+            } else {
+                tracing::info!(relay = relay.name, error, "relay dial failed");
             }
         }
 
@@ -566,6 +628,8 @@ mod hold {
                 stream,
                 clock: &*self.clock,
                 base: self.base,
+                sent: 0,
+                received: 0,
             };
             let watched = (&self.store, &self.relay);
             thread::scope(|scope| {
@@ -576,25 +640,55 @@ mod hold {
                 let _ = drive(&mut end, &mut wire, &mut System, between);
                 over.store(true, Ordering::Relaxed);
                 watcher.thread().unpark();
-                self.ended(relay, &end, linked)
+                self.ended(relay, &end, linked, &wire)
             })
         }
 
         /// The link connection to `relay` that `end` held is over, linked
         /// as `linked` says: how it ended, and how long it was linked.
-        fn ended(&self, relay: &Relay, end: &HubEnd, linked: Option<Linked>) -> (Ending, Duration) {
+        /// One that never linked and was not refused is a failed dial. One
+        /// that linked leaves a line of counters, carried over `wire`.
+        fn ended(
+            &self,
+            relay: &Relay,
+            end: &HubEnd,
+            linked: Option<Linked>,
+            wire: &Wire,
+        ) -> (Ending, Duration) {
             let ending = redial::ended(end.opening(), end.link());
             let Some(linked) = linked else {
-                self.refusal(relay, ending.why, end.opening());
+                self.unlinked(relay, ending, end.opening());
                 return (ending, Duration::ZERO);
             };
             self.refused.set(None);
             self.relayed.lost(linked.connection);
             tracing::info!(relay = relay.name, why = ending.why, "relay link ended");
-            (
-                ending,
-                self.clock.now().saturating_duration_since(linked.at),
-            )
+            let up = self.clock.now().saturating_duration_since(linked.at);
+            let broke =
+                u64::from(*end.link() == Link::Ended(Ended::Left(HubClose::ProtocolViolation)));
+            let counters = linked.counters;
+            tracing::info!(
+                relay = relay.name,
+                up_seconds = up.as_secs(),
+                streams_opened = counters.opened,
+                streams_refused_for_resources = counters.refused_for_resources,
+                streams_fell_behind = counters.fell_behind,
+                bytes_to_relay = wire.sent,
+                bytes_from_relay = wire.received,
+                violations = counters.violations + broke,
+                "relay link counters"
+            );
+            (ending, up)
+        }
+
+        /// A connection to `relay` that never linked ended as `ending`, its
+        /// opening exchange as `opening`: a failed dial, unless the relay
+        /// refused it.
+        fn unlinked(&self, relay: &Relay, ending: Ending, opening: &Opening) {
+            if ending == redial::LOST {
+                return self.dial_failed(relay, "the link was not established");
+            }
+            self.refusal(relay, ending.why, opening);
         }
 
         /// A link that never linked ended for `why`, its opening exchange
@@ -653,17 +747,22 @@ mod hold {
         /// out. Whether anything was given to send.
         fn heard(&self, end: &mut HubEnd, name: &str, linked: &mut Option<Linked>) -> bool {
             self.established(end, name, linked);
-            let Some(Linked { connection, .. }) = *linked else {
+            let Some(Linked {
+                connection,
+                ref mut counters,
+                ..
+            }) = *linked
+            else {
                 return false;
             };
             for record in end.records() {
-                self.record(connection, record);
+                self.record(connection, record, counters);
             }
             // The link code has closed each stream the relay broke a rule of,
             // and sends nothing more on it; its Stream ended, or Stream
-            // refused, still ends it here.
-            let _ = end.violations();
-            self.send(end)
+            // refused, still ends it here. Each is logged (R14).
+            counters.violated(name, &end.violations());
+            self.send(end, counters)
         }
 
         /// The link to the relay the user calls `name` is established,
@@ -676,20 +775,28 @@ mod hold {
             *linked = Some(Linked {
                 connection: self.relayed.linked(),
                 at: self.clock.now(),
+                counters: Counters::default(),
             });
             let release = display_name(peer.hello.release());
-            tracing::info!(relay = name, release, "relay linked");
+            let revision = match end.opening() {
+                Opening::Opened(opened) => Some(opened.revision),
+                _ => None,
+            };
+            let dials = self.dials.replace(0);
+            self.failed.set(false);
+            tracing::info!(relay = name, release, revision, dials, "relay linked");
             let _ = self.report.send(Heard::Linked(self.relay));
         }
 
         /// What the relay sent goes to the monitor, or to its stream.
-        fn record(&self, connection: u64, record: RelayRecord) {
+        fn record(&self, connection: u64, record: RelayRecord, counters: &mut Counters) {
             match record {
                 RelayRecord::Advertisement(advertisement) => {
                     let advertised = Heard::Advertised(self.relay, advertisement);
                     let _ = self.report.send(advertised);
                 }
                 RelayRecord::Stream { stream, record } => {
+                    counters.heard(&record);
                     self.relayed.heard(connection, stream, record);
                 }
             }
@@ -697,9 +804,10 @@ mod hold {
 
         /// Sends what the session streams have to send; whether there was
         /// anything.
-        fn send(&self, end: &mut HubEnd) -> bool {
+        fn send(&self, end: &mut HubEnd, counters: &mut Counters) -> bool {
             let outgoing = self.relayed.outgoing();
             for record in &outgoing {
+                counters.sent(record);
                 if let Err(refused) = end.send(record) {
                     tracing::warn!(
                         ?refused,
@@ -773,6 +881,9 @@ mod hold {
         stream: LinkStream,
         clock: &'a (dyn crate::monitor::Clock + Send + Sync),
         base: Instant,
+        /// The bytes sent and received over it (R15).
+        sent: u64,
+        received: u64,
     }
 
     impl Carrier for Wire<'_> {
@@ -781,12 +892,16 @@ mod hold {
         }
 
         fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-            self.stream.write_all(bytes)
+            self.stream.write_all(bytes)?;
+            self.sent += bytes.len() as u64;
+            Ok(())
         }
 
         fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-            self.stream
-                .read(buffer, wait.map_or(TICK, |wait| wait.min(TICK)))
+            let wait = wait.map_or(TICK, |wait| wait.min(TICK));
+            let received = self.stream.read(buffer, wait)?;
+            self.received += received as u64;
+            Ok(received)
         }
     }
 
@@ -797,6 +912,87 @@ mod hold {
     impl Randomness for System {
         fn fill(&mut self, bytes: &mut [u8]) {
             randomness::fill(bytes).expect("the operating system's generator gives bytes");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use climon2_link::{OpenStream, StreamEnded, StreamRefused, client::Error};
+
+        fn error() -> Error {
+            Error {
+                origin: 0,
+                code: String::new(),
+                message: String::new(),
+            }
+        }
+
+        fn ended(reason: EndReason) -> RelayStream {
+            RelayStream::Ended(StreamEnded {
+                reason,
+                workers_cleanup: 0,
+                generation: 1,
+                client_outcome: 0,
+                retry: 0,
+                leave: 0,
+                attachment_detached: 0,
+                connection_closed: 0,
+                error: error(),
+            })
+        }
+
+        fn refused(cause: Cause) -> RelayStream {
+            RelayStream::Refused(StreamRefused {
+                cause,
+                error: error(),
+            })
+        }
+
+        /// LOG-06 (R15): the hub monitor counts the streams it opens, those
+        /// the relay refuses for resources or ends for falling behind, and
+        /// each stream the relay broke a rule of, which it logs.
+        #[test]
+        fn log_06_a_links_counters_count_what_crossed_it() {
+            let mut counters = Counters::default();
+            let open = HubRecord {
+                stream: 1,
+                record: HubStream::Open(OpenStream {
+                    session: [1; 16],
+                    generation: 1,
+                    credit: 1,
+                }),
+            };
+            counters.sent(&open);
+            counters.sent(&open);
+            counters.sent(&HubRecord {
+                stream: 1,
+                record: HubStream::Close,
+            });
+            for heard in [
+                refused(Cause::OutOfResources),
+                refused(Cause::NotAdvertised),
+                ended(EndReason::FellBehind),
+                ended(EndReason::ClientEnded),
+            ] {
+                counters.heard(&heard);
+            }
+            let log = crate::logged::logged(|| counters.violated("buildbox", &[3, 5]));
+            assert_eq!(
+                (
+                    counters.opened,
+                    counters.refused_for_resources,
+                    counters.fell_behind,
+                    counters.violations
+                ),
+                (2, 1, 1, 2)
+            );
+            assert!(
+                log.contains(
+                    "relay broke the rules of a session stream relay=\"buildbox\" stream=5"
+                ),
+                "{log}"
+            );
         }
     }
 }
