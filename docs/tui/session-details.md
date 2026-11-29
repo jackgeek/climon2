@@ -100,11 +100,11 @@ session list, and its first line is not used as a summary.
 
 | ID | Name | Default keys |
 |---|---|---|
-| `session.details` | Session details | prefix `n` |
-| `session.rename` | Rename session | none |
-| `session.colour` | Colour session | none |
-| `session.note` | Edit session note | none |
-| `session.revert_field` | Revert field | none |
+| `session.details` | Session details | prefix `d` |
+| `session.rename` | Rename session | prefix `r` |
+| `session.colour` | Colour session | prefix `c` |
+| `session.note` | Edit session note | prefix `n` |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the bottom drawer only |
 
 `session.details` opens the drawer; the next three open it with their field
 focused.

@@ -82,8 +82,8 @@ fits) and record the answer in the design file it belongs to:
   (`theme.drawer.highlight`, `theme.drawer.active` are named but not their
   fields) and the palette. Drawer borders have no setting: they follow the
   session's colour.
-- **Mouse beyond what is decided**: clicking rows in the drawers, palette
-  entries and bottom-drawer fields.
+- **Mouse beyond what is decided**: clicking palette entries and bottom-drawer
+  fields. (Clicking a session in the sessions drawer switches to it.)
 - **The right drawer**: reserved, with no contents.
 
 The relay's TUI is out of scope for now.
@@ -118,6 +118,9 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
 - Every decision in the design files has an automated test, as `AGENTS.md`
   requires, including the end-to-end tests through the terminal oracle and the
   Windows monitor tests that monitor-ui.md lists.
+- A test checks the key routing against the command registry: a key that
+  works everywhere without a registered command, or a command missing from the
+  palette, fails it.
 - The quality bars in monitor-ui.md ("Quality bars") pass on every change.
 - The configuration guide has no "Planned" section left for the shipped
   settings.

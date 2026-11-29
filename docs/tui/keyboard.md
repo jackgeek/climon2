@@ -30,6 +30,13 @@ default 1) is the starting mode for a home with nothing saved. The
 
 ## Commands and default keys
 
+Every key that works everywhere runs a command, and every command is in the
+[palette](#command-palette); there is no such key without a command. Each
+command should have a sensible, intuitive default key.
+
+Keys that work only in one place are not commands: see
+[Keys in one place](#keys-in-one-place).
+
 | ID | Name | Default keys |
 |---|---|---|
 | `palette` | Command palette | prefix `p` |
@@ -37,29 +44,73 @@ default 1) is the starting mode for a home with nothing saved. The
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
 | `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `s` |
-| `sessions.next` | Next session | none |
-| `sessions.previous` | Previous session | none |
+| `sessions.next` | Next session | `Ctrl+PageDown` |
+| `sessions.previous` | Previous session | `Ctrl+PageUp` |
 | `attention.jump` | Jump to session needing attention | prefix `j` |
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
 | `session.take_control` | Take control | `Ctrl+T` |
-| `session.kill` | Kill current session | none |
+| `session.delete` | Delete session | prefix `k` |
+| `session.details` | Session details | prefix `d` |
+| `session.rename` | Rename session | prefix `r` |
+| `session.colour` | Colour session | prefix `c` |
+| `session.note` | Edit session note | prefix `n` |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the bottom drawer only |
+| `session.send_prefix` | Send prefix to session | prefix prefix |
+| `session.send_key` | Send next key to session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | prefix `h` |
 | `keys.list` | Key bindings | prefix `?` |
 | `links.open` | Monitor links | prefix `l` |
 | `exit` | Exit the monitor | prefix `x` |
-| `session.details` | Session details | prefix `n` |
-| `session.rename` | Rename session | none |
-| `session.colour` | Colour session | none |
-| `session.note` | Edit session note | none |
-| `session.revert_field` | Revert field | none |
 
 `Ctrl+S` opens the sessions drawer small, with focus in it; with the small
-drawer already open it moves focus into it. `Ctrl+Shift+S` (or prefix `s`)
-opens it large.
+drawer already open it moves focus into it, and with focus already in it, it
+closes the drawer. `Ctrl+Shift+S` (or prefix `s`) opens it large.
+
+`sessions.next` and `sessions.previous` switch sessions as browser and editor
+tabs do, in the sessions drawer's order.
+
+`session.delete` replaces today's Delete in the selector and "Kill current
+session": it acts on the highlighted row while the sessions drawer has focus,
+otherwise on the active session, and always asks with the existing Delete
+confirmation.
+
+`session.revert_field` has a key only in the bottom drawer, which is modal, so
+`Ctrl+R` there never reaches the session.
+
+`session.send_key` is what prefix + a bound key does in mode 1. Run from the
+palette, it waits for one key and sends it to the session unchanged.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
-only default key: today's planned prefix `c` (#476) is not kept. The `session.take_control`
-default comes from `client.take_control_key`, which is still read for it.
+only default key: today's planned prefix `c` (#476) is not kept; prefix `c`
+colours the session. The `session.take_control` default comes from
+`client.take_control_key`, which is still read for it.
+
+### Keys in one place
+
+These keys work only inside one element and are not commands. They are
+listed here so the design has them in one place:
+
+| Where | Key | Does |
+|---|---|---|
+| Sessions drawer | Enter | Switches to the highlighted session |
+| | Escape | Returns focus to the session; a small drawer stays open |
+| | `+` / `-` | Widens or narrows the small drawer by one cell |
+| | `/` | Opens the drawer large with the search focused |
+| | Delete | Runs `session.delete` on the highlighted row |
+| Large sessions drawer | Typed characters | Go to the search, as in today's selector |
+| Bottom drawer | Tab / Shift+Tab | Next or previous field |
+| | Escape | Saves and closes |
+| Key bindings screen | Enter / Delete | Change or remove the key |
+| | `r` / `R` | Reset this command's keys / reset all |
+| | Escape | Closes |
+| Confirmations | Enter | Runs the focused button |
+| | Escape | Cancels |
+| | Tab, Right / Shift+Tab, Left | Next or previous button |
+| Palette | Enter / Escape | Runs the command / closes |
+| Links dialog and forms | Today's keys (key-36 to key-46 in [monitor-ui.md](monitor-ui.md)) | Unchanged |
+
+Moving in a list (Up, Down, PageUp, PageDown, Home, End) and editing text
+(typing, Backspace, Left, Right) work as everywhere else.
 
 ## Compatibility
 
@@ -110,7 +161,7 @@ session is not viewed while it is open.
   used come first.
 - Up and Down move the highlight, Enter runs the command, Escape closes.
 - A command that cannot run now is shown in bright black with the reason, not
-  hidden: "Kill current session" with no session, for example.
+  hidden: "Delete session" with no session, for example.
 
 ## Key bindings screen
 
@@ -162,7 +213,7 @@ again" now records that this toast was shown.
     "bindings": {
       "sessions.large": ["Ctrl+Shift+S", "s"],
       "clipboard.copy": "Ctrl+Y",
-      "session.kill": null
+      "session.delete": null
     }
   }
 }
@@ -170,7 +221,8 @@ again" now records that this toast was shown.
 
 `bindings` maps a command ID to a key, a list of up to two keys, or `null` for
 none; a command left out keeps its defaults. A key is a plain character (a
-prefix command), `Ctrl+<letter>`, `Ctrl+<digit>`, `Ctrl+Shift+<letter>`, or one
-of today's `Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`,
+prefix command), `Ctrl+<letter>`, `Ctrl+<digit>`, `Ctrl+Shift+<letter>`,
+`Ctrl+` with `PageUp`, `PageDown`, `Home`, `End`, `Up`, `Down`, `Left` or
+`Right` (which xterm-style legacy terminals send distinctly), or one of today's `Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`,
 except the keys that cannot be bound. Two commands may not share a key, and no
 command may use the prefix.

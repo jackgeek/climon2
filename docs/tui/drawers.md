@@ -132,6 +132,12 @@ Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.active`.
   viewed, as when today's menu is open. Returning focus restores both.
 - **Large drawer:** modal, so the session is never viewed while it is open.
 
+### Clicking a session
+
+Clicking any line of a session in the drawer, small or large, switches to that
+session, as Enter on it does. Focus goes to the session; a small drawer stays
+open, and a large one returns to the state it came from.
+
 ### Scrolling
 
 With focus in the drawer, the arrow keys move the highlight and the list
