@@ -122,7 +122,8 @@ offers, stays.
 A named session has an extra first line in the small layout and shows
 `name • title` in the large one; see [session details](session-details.md#name).
 
-Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.active`.
+Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.active`
+([colours](colours.md#other-elements)).
 
 ### Focus and viewing
 

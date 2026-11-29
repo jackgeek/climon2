@@ -74,14 +74,9 @@ the owner, before the code that depends on it:
 
 ## Open questions for the owner
 
-The owner settled most gaps on 2026-11-29 (the copy key, `Ctrl+S`, drawer
-borders, key hints); these remain. Put each to the owner (the `grilling` skill
-fits) and record the answer in the design file it belongs to:
-
-- **Theme keys not yet named**: the highlight and the active marker
-  (`theme.drawer.highlight`, `theme.drawer.active` are named but not their
-  fields) and the palette. Drawer borders have no setting: they follow the
-  session's colour.
+The owner settled every open design question on 2026-11-29. When building
+turns up a gap the design files do not answer, put it to the owner (the
+`grilling` skill fits) and record the answer in the design file it belongs to.
 
 The relay's TUI is out of scope for now.
 

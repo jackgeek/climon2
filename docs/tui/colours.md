@@ -161,8 +161,46 @@ it colour.
 ```
 
 Each state takes `color`, `bold` and `inverted`; a missing one takes the
-default above. Later theme elements (borders, titles, toasts, highlight) sit
-under `theme` beside `status`.
+default above.
+
+### Other elements
+
+Every other themed element takes the same shape, `{ "color", "bold",
+"inverted" }`, with anything missing taking its default. There is no separate
+background colour: `inverted` keeps the background following the theme, where
+a fixed background would break switching between light and dark.
+
+```jsonc
+"theme": {
+  "drawer": {
+    "highlight": { "inverted": true },                 // the browsing cursor
+    "active":    { "color": "magenta", "bold": true }, // marker colour when the session has none; bold title
+    "title":     { "bold": true },                     // border titles; their colour follows the border
+    "separator": { "color": "bright-black" }
+  },
+  "palette": {
+    "match":       { "color": "yellow", "bold": true }, // the typed letters within each name
+    "highlight":   { "inverted": true },
+    "keys":        { "color": "bright-black" },          // the key column
+    "unavailable": { "color": "bright-black" }
+  },
+  "bar": {                                              // top drawer and chrome-off status bar
+    "control": { "color": "default" },
+    "mode":    { "color": "cyan" },
+    "error":   { "color": "red" }
+  }
+}
+```
+
+Toast borders are under `theme.toast` ([toasts](toasts.md#border-colour)).
+Drawer borders and titles have no colour setting: they follow the active
+session's colour, bright black without one. The session's own colour also wins
+over `drawer.active.color` for the `▌` marker.
+
+The muted elements (`drawer.separator`, `palette.keys`,
+`palette.unavailable`) get the same contrast check as the
+[muted inverted labels](#muted-inverted-labels-on-light-themes): below 4.5:1
+against the background, they use the default foreground instead.
 
 A session's own [colour](session-details.md#colour), chosen in the bottom
 drawer, paints the drawer borders while it is active and its name and title;

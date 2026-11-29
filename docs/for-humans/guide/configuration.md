@@ -255,6 +255,23 @@ them. They will sit in a new top-level `tui` section:
       "copy":     { "color": "cyan" },
       "overflow": { "color": "bright-black" },
       "hint":     { "color": "magenta" }
+    },
+    "drawer": {
+      "highlight": { "inverted": true },
+      "active":    { "color": "magenta", "bold": true },
+      "title":     { "bold": true },
+      "separator": { "color": "bright-black" }
+    },
+    "palette": {
+      "match":       { "color": "yellow", "bold": true },
+      "highlight":   { "inverted": true },
+      "keys":        { "color": "bright-black" },
+      "unavailable": { "color": "bright-black" }
+    },
+    "bar": {
+      "control": { "color": "default" },
+      "mode":    { "color": "cyan" },
+      "error":   { "color": "red" }
     }
   },
   "keys": {
@@ -283,8 +300,11 @@ away from the edges, 0 to 10 rows and columns.
 **Colours.** `color` is `"auto"` or `"never"`. Setting the `NO_COLOR`
 environment variable to anything nonempty is the same as `"never"`. Bold and
 inverted styles still apply without colour. Each status under `theme.status`
-takes `color`, `bold` and `inverted`; each toast border under `theme.toast`
-takes `color`. A colour is `default`, an ANSI name
+takes `color`, `bold` and `inverted`, and so does every other element under
+`theme`: the session list's highlight, active session, titles and separators
+(`drawer`), the command palette (`palette`) and the status bar's slots
+(`bar`). A toast border under `theme.toast` takes `color`. Borders follow the
+session's own colour and have no setting. A colour is `default`, an ANSI name
 (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, or
 `bright-` and one of those), `"color(N)"` for a 256-colour index, or
 `"#rrggbb"`. ANSI names follow your terminal's theme; the others do not.
