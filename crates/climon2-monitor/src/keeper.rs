@@ -74,18 +74,24 @@ impl Keeper {
     /// unless another monitor holds it, and while this monitor holds it,
     /// holds the link of every relay the store remembers.
     pub(crate) fn turn(&mut self) -> io::Result<()> {
-        if !self.links.exists() {
+        let Some(store) = self.store()? else {
             return Ok(());
-        }
-        let store = KeyStore::open(&self.links)?;
-        if !self.holds(&store)? {
-            return Ok(());
-        }
+        };
         let relays = pairing::load_relays(&store)?;
         relays
             .records()
             .iter()
             .try_for_each(|relay| self.keep(relay))
+    }
+
+    /// The home's links folder, once it has one and this monitor holds its
+    /// links.
+    fn store(&mut self) -> io::Result<Option<KeyStore>> {
+        if !self.links.exists() {
+            return Ok(None);
+        }
+        let store = KeyStore::open(&self.links)?;
+        Ok(self.holds(&store)?.then_some(store))
     }
 
     /// Whether this monitor holds the links, taking their lock if nobody
@@ -108,24 +114,11 @@ impl Keeper {
     /// under a new name.
     fn keep(&mut self, relay: &Relay) -> io::Result<()> {
         let (key, name) = remote::named(relay);
-        let mut holding = remote::held(&self.holding);
-        let running = holding
-            .links
-            .get(&key)
-            .map(|hold| !hold.thread.is_finished());
-        if running == Some(true) {
-            drop(holding);
+        if self.running(&key) {
             self.rename(key, name);
             return Ok(());
         }
-        let held = match holding.links.remove(&key) {
-            Some(hold) => hold.held,
-            None => new_held()?,
-        };
-        self.streams.add(key, &held.relayed);
-        let thread = hold::start(&self.links, relay, &self.shared, &held)?;
-        holding.links.insert(key, Hold { held, thread });
-        drop(holding);
+        self.start(&key, relay)?;
         self.named.insert(key, name.clone());
         let first = Some(remote::first(relay));
         self.tell(Report::Heard(Heard::Remembered {
@@ -133,6 +126,27 @@ impl Keeper {
             name,
             first,
         }));
+        Ok(())
+    }
+
+    /// Whether the link thread of the relay with key `relay` runs.
+    fn running(&self, relay: &PublicKey) -> bool {
+        let holding = remote::held(&self.holding);
+        let hold = holding.links.get(relay);
+        hold.is_some_and(|hold| !hold.thread.is_finished())
+    }
+
+    /// Starts a link thread for `relay`, with key `key`, sharing what an
+    /// earlier thread of it shared, if one ran.
+    fn start(&self, key: &PublicKey, relay: &Relay) -> io::Result<()> {
+        let mut holding = remote::held(&self.holding);
+        let held = match holding.links.remove(key) {
+            Some(hold) => hold.held,
+            None => new_held()?,
+        };
+        self.streams.add(*key, &held.relayed);
+        let thread = hold::start(&self.links, relay, &self.shared, &held)?;
+        holding.links.insert(*key, Hold { held, thread });
         Ok(())
     }
 

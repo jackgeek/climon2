@@ -686,7 +686,10 @@ fn pair_09_a_name_in_use_or_unfit_fails_before_anything_is_dialled() {
     let pin = second.invitations.mint(now(), &mut System);
     let address = second.address.to_string();
     let refused = pair_named(&home, &address, "buildbox", &pin).unwrap_err();
-    assert!(matches!(refused, Unpaired::Name(_)), "{refused:?}");
+    assert!(
+        matches!(refused, Unpaired::Named(Unnamed::Name(_))),
+        "{refused:?}"
+    );
     assert_eq!(
         refused.to_string(),
         "another relay is already named buildbox"

@@ -20,6 +20,13 @@ const JSON: &str = "--json";
 pub enum MonitorArgs {
     /// Bare `c2 monitor`: the monitor itself.
     Start,
+    /// A link command: a verb, and what it takes.
+    Link(Link),
+}
+
+/// A link command of `c2 monitor` (CM6).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Link {
     /// `c2 monitor pair <host:port> [--name <name>]`, or `c2 monitor pair
     /// <relay>` to pair again: pair with the relay `relay` names, as the
     /// user typed it, a remembered relay or an address, and remember it as
@@ -31,13 +38,27 @@ pub enum MonitorArgs {
     /// `c2 monitor edit <relay>` with `--name`, `--address` or both: change
     /// the remembered relay `relay` names (CM7).
     Edit { relay: String, edit: Edit },
-    /// `c2 monitor disconnect <relay>` (CM16-19).
-    Disconnect { relay: String },
-    /// `c2 monitor reconnect <relay>` (CM16-19).
-    Reconnect { relay: String },
-    /// `c2 monitor forget <relay>`: forget the remembered relay `relay`
-    /// names (CM16-17).
-    Forget { relay: String },
+    /// `c2 monitor disconnect`, `reconnect` or `forget <relay>`: a verb that
+    /// takes the relay `relay` names and nothing else (CM16-19).
+    Named { relay: String, verb: Verb },
+}
+
+/// A verb that takes one relay and nothing else.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Verb {
+    /// Disconnect it (CM16).
+    Disconnect,
+    /// Reconnect it (CM16).
+    Reconnect,
+    /// Forget it, asking nothing (CM17).
+    Forget,
+}
+
+impl Verb {
+    /// The verb's full name.
+    fn word(self) -> &'static str {
+        [DISCONNECT, RECONNECT, FORGET][self as usize]
+    }
 }
 
 /// What an edit changes: the name, the address or both, never nothing
@@ -86,13 +107,22 @@ impl MonitorArgs {
             return Ok(Self::Start);
         };
         let make = verb_named(verb)?;
-        make(Words::read(rest)?).ok_or(UsageError)
+        make(Words::read(rest)?).map(Self::Link).ok_or(UsageError)
     }
 
     /// These arguments as [`MonitorArgs::parse`] reads them back.
     pub fn arguments(&self) -> Vec<OsString> {
-        let words = match self {
+        match self {
             Self::Start => Vec::new(),
+            Self::Link(link) => link.words().into_iter().map(OsString::from).collect(),
+        }
+    }
+}
+
+impl Link {
+    /// The words of this command, as [`MonitorArgs::parse`] reads them.
+    fn words(&self) -> Vec<&str> {
+        match self {
             Self::Pair { relay, name } => flagged(PAIR, relay, &[(NAME, name.as_deref())]),
             Self::List { json } => [LIST].into_iter().chain(json.then_some(JSON)).collect(),
             Self::Edit { relay, edit } => flagged(
@@ -100,11 +130,8 @@ impl MonitorArgs {
                 relay,
                 &[(NAME, edit.name()), (ADDRESS, edit.address())],
             ),
-            Self::Disconnect { relay } => vec![DISCONNECT, relay],
-            Self::Reconnect { relay } => vec![RECONNECT, relay],
-            Self::Forget { relay } => vec![FORGET, relay],
-        };
-        words.into_iter().map(OsString::from).collect()
+            Self::Named { relay, verb } => vec![verb.word(), relay],
+        }
     }
 }
 
@@ -121,25 +148,16 @@ fn flagged<'a>(
 }
 
 /// What a verb makes of the words after it, if they are what it takes.
-type Make = fn(Words) -> Option<MonitorArgs>;
+type Make = fn(Words) -> Option<Link>;
 
 /// Each verb: its name, its shortcut, and what it makes of its words.
 const VERBS: [(&str, &str, Make); 6] = [
     (PAIR, "p", pair),
     (LIST, "l", list),
     (EDIT, "e", edit),
-    (DISCONNECT, "d", |words| {
-        let relay = words.relay_only()?;
-        Some(MonitorArgs::Disconnect { relay })
-    }),
-    (RECONNECT, "r", |words| {
-        let relay = words.relay_only()?;
-        Some(MonitorArgs::Reconnect { relay })
-    }),
-    (FORGET, "f", |words| {
-        let relay = words.relay_only()?;
-        Some(MonitorArgs::Forget { relay })
-    }),
+    (DISCONNECT, "d", |words| words.named(Verb::Disconnect)),
+    (RECONNECT, "r", |words| words.named(Verb::Reconnect)),
+    (FORGET, "f", |words| words.named(Verb::Forget)),
 ];
 
 /// What the verb `verb`, by its name or its shortcut, makes of its words.
@@ -151,7 +169,7 @@ fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
 }
 
 /// `pair` takes one relay and may take `--name`.
-fn pair(words: Words) -> Option<MonitorArgs> {
+fn pair(words: Words) -> Option<Link> {
     let Words {
         relays,
         name,
@@ -162,11 +180,11 @@ fn pair(words: Words) -> Option<MonitorArgs> {
         return None;
     };
     let relay = one(relays)?;
-    Some(MonitorArgs::Pair { relay, name })
+    Some(Link::Pair { relay, name })
 }
 
 /// `list` takes nothing but `--json`.
-fn list(words: Words) -> Option<MonitorArgs> {
+fn list(words: Words) -> Option<Link> {
     let Words {
         relays,
         name: None,
@@ -176,11 +194,11 @@ fn list(words: Words) -> Option<MonitorArgs> {
     else {
         return None;
     };
-    relays.is_empty().then_some(MonitorArgs::List { json })
+    relays.is_empty().then_some(Link::List { json })
 }
 
 /// `edit` takes one relay and `--name`, `--address` or both.
-fn edit(words: Words) -> Option<MonitorArgs> {
+fn edit(words: Words) -> Option<Link> {
     let Words {
         relays,
         name,
@@ -192,7 +210,7 @@ fn edit(words: Words) -> Option<MonitorArgs> {
     };
     let relay = one(relays)?;
     let edit = Edit::of(name, address)?;
-    Some(MonitorArgs::Edit { relay, edit })
+    Some(Link::Edit { relay, edit })
 }
 
 /// The one relay of `relays`, if there is exactly one.
@@ -233,11 +251,20 @@ impl Words {
             JSON => once(&mut self.json),
             NAME => value(&mut self.name, rest.next()),
             ADDRESS => value(&mut self.address, rest.next()),
-            relay => {
-                self.relays.push(named(relay)?);
-                Ok(())
-            }
+            relay => self.relay(relay),
         }
+    }
+
+    /// Adds `word` as a relay.
+    fn relay(&mut self, word: &str) -> Result<(), UsageError> {
+        self.relays.push(named(word)?);
+        Ok(())
+    }
+
+    /// `verb` and the one relay, when nothing else was given.
+    fn named(self, verb: Verb) -> Option<Link> {
+        let relay = self.relay_only()?;
+        Some(Link::Named { relay, verb })
     }
 
     /// The one relay, when nothing else was given.

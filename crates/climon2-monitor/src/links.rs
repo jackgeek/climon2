@@ -50,11 +50,9 @@ pub struct Paired {
 pub enum Unpaired {
     /// The home's pairing store cannot be read or written.
     Store(io::Error),
-    /// The argument named more than one remembered relay.
+    /// The argument named more than one remembered relay, or the name to
+    /// remember the relay by is another relay's or empty (CM11).
     Named(Unnamed),
-    /// The name to remember the relay by is another relay's, or empty
-    /// (CM11).
-    Name(Unchanged),
     /// Nothing answered at the address, as typed.
     Unreachable(String, io::Error),
     /// The relay at the address, as typed, did not pair (P25).
@@ -79,7 +77,6 @@ impl fmt::Display for Unpaired {
         match self {
             Self::Store(error) => write!(formatter, "{error}"),
             Self::Named(unnamed) => write!(formatter, "{unnamed}"),
-            Self::Name(unchanged) => write!(formatter, "{unchanged}"),
             Self::Unreachable(address, error) => {
                 write!(formatter, "cannot reach the relay at {address}: {error}")
             }
@@ -123,6 +120,8 @@ pub enum Unnamed {
     /// This names each of these remembered relays, given as name and
     /// fingerprint.
     Several(String, Vec<(String, String)>),
+    /// A relay cannot be remembered by the name asked for (CM11).
+    Name(Unchanged),
 }
 
 impl From<io::Error> for Unnamed {
@@ -139,6 +138,7 @@ impl fmt::Display for Unnamed {
                 formatter,
                 "no remembered relay is named {argument} or has a key fingerprint starting with it"
             ),
+            Self::Name(unchanged) => write!(formatter, "{unchanged}"),
             Self::Several(argument, relays) => {
                 let listed: Vec<_> = relays
                     .iter()
@@ -171,11 +171,23 @@ pub fn pair(
     largest_record: u32,
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
-    let relays = pairing::load_relays(&store).map_err(Unpaired::Store)?;
-    let target = target(relays.records(), relay).map_err(Unpaired::Named)?;
-    let name = target.check(relays.records(), name)?;
+    let (target, name) = targeted(&store, relay, name)?;
     let met = meet(&target.address, pin, largest_record)?;
     remember(&store, &target.address, name.as_deref(), met).map_err(Unpaired::Store)
+}
+
+/// What a pairing with the relay `relay` names dials, among the relays
+/// `store` keeps, and the name it is to be remembered by, once the checks
+/// made before any dial pass (CM11).
+fn targeted(
+    store: &KeyStore,
+    relay: &str,
+    name: Option<&str>,
+) -> Result<(Target, Option<String>), Unpaired> {
+    let relays = pairing::load_relays(store).map_err(Unpaired::Store)?;
+    let target = target(relays.records(), relay).map_err(Unpaired::Named)?;
+    let name = target.check(relays.records(), name)?;
+    Ok((target, name))
 }
 
 /// What a pairing dials: the address, and the remembered relay it pairs
@@ -193,20 +205,23 @@ impl Target {
         if self.again.is_none() && relays.len() >= pairing::MAX_PAIRINGS {
             return Err(Unpaired::Store(full()));
         }
-        // As an edit takes it: without surrounding spaces, as a display
-        // name.
-        let Some(name) = name.map(|name| display_name(name.trim())) else {
-            return Ok(None);
-        };
+        name.map(|name| self.named(relays, name))
+            .transpose()
+            .map_err(|unchanged| Unpaired::Named(Unnamed::Name(unchanged)))
+    }
+
+    /// `name` as the relay is to be remembered by it, as an edit takes it,
+    /// unless it is empty or another relay's.
+    fn named(&self, relays: &[Relay], name: &str) -> Result<String, Unchanged> {
+        let name = display_name(name.trim());
         let other = |relay: &&Relay| Some(relay.relay_public_key) != self.again;
-        let refused = match name.as_str() {
-            "" => Some(Unchanged::Unnamed),
-            _ if relays.iter().filter(other).any(|relay| relay.name == name) => {
-                Some(Unchanged::Taken(name.clone()))
-            }
-            _ => None,
-        };
-        refused.map_or(Ok(Some(name)), |refused| Err(Unpaired::Name(refused)))
+        if name.is_empty() {
+            return Err(Unchanged::Unnamed);
+        }
+        if relays.iter().filter(other).any(|relay| relay.name == name) {
+            return Err(Unchanged::Taken(name));
+        }
+        Ok(name)
     }
 }
 
