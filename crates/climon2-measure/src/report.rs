@@ -11,6 +11,7 @@ use crate::{
         requirement_findings,
     },
     matrix::{Case, Population},
+    relay::Relayed,
     sample::{Components, Usage},
 };
 use serde_json::{Value, json};
@@ -54,6 +55,8 @@ pub struct Run {
     pub display_bytes: u64,
     /// The most sessions seen waiting to start or for resources.
     pub backlog_max: Option<u32>,
+    /// The relay of a LIM-07 relay flood.
+    pub relay: Option<Relayed>,
     pub notes: Vec<String>,
 }
 
@@ -67,30 +70,41 @@ pub enum Outcome {
     NotRun(String),
 }
 
-/// The outcome `runs` show: the monitor's latency findings, and a default
-/// configuration admitting fewer sessions than an exact population offers.
+/// The outcome `runs` show: the monitor's findings, or a relay flood's
+/// relay findings alone, as LIM-07 sets no latency or throughput target.
 /// Standalone runs are the comparison and set no target.
 pub fn outcome(case: &Case, runs: &[Run]) -> Outcome {
-    let mut findings = Vec::new();
-    for run in runs.iter().filter(|run| run.mode == Mode::Monitor) {
-        let exact = matches!(case.population, Population::Sessions(_));
-        if let (true, None, Some(admitted)) = (exact, &run.configuration, run.admitted)
-            && admitted < run.offered
-        {
-            findings.push(Finding::NotAdmitted {
-                admitted,
-                offered: run.offered,
-            });
-        }
-        for (&probe, latencies) in &run.latencies {
-            findings.extend(latency_findings(probe, latencies));
-        }
-    }
+    let monitors = runs.iter().filter(|run| run.mode == Mode::Monitor);
+    let findings: Vec<Finding> = monitors
+        .flat_map(|run| match &run.relay {
+            Some(relayed) => relayed.findings(),
+            None => monitor_findings(case, run),
+        })
+        .collect();
     if findings.is_empty() {
         Outcome::Met
     } else {
         Outcome::Failed(findings)
     }
+}
+
+/// A monitor run's latency findings, and a default configuration admitting
+/// fewer sessions than an exact population offers.
+fn monitor_findings(case: &Case, run: &Run) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let exact = matches!(case.population, Population::Sessions(_));
+    if let (true, None, Some(admitted)) = (exact, &run.configuration, run.admitted)
+        && admitted < run.offered
+    {
+        findings.push(Finding::NotAdmitted {
+            admitted,
+            offered: run.offered,
+        });
+    }
+    for (&probe, latencies) in &run.latencies {
+        findings.extend(latency_findings(probe, latencies));
+    }
+    findings
 }
 
 /// One case's record.
@@ -162,6 +176,22 @@ fn components_json(components: &Components) -> Value {
     })
 }
 
+fn relay_json(relayed: &Relayed) -> Value {
+    json!({
+        "usage": usage_json(&relayed.usage),
+        "memory_total_bytes": relayed.total_bytes,
+        "link_rate_bytes_per_second": relayed.link_rate,
+        "link_bytes": relayed.link_bytes,
+        "remote_offered": relayed.offered,
+        "remote_admitted": relayed.admitted,
+        "streams": {
+            "opened": relayed.streams.opened,
+            "fell_behind": relayed.streams.fell_behind,
+            "ended": relayed.streams.ended,
+        },
+    })
+}
+
 fn run_json(run: &Run) -> Value {
     let latencies: serde_json::Map<String, Value> = run
         .latencies
@@ -179,6 +209,7 @@ fn run_json(run: &Run) -> Value {
         "latencies": latencies,
         "display_bytes": run.display_bytes,
         "backlog_max": run.backlog_max,
+        "relay": run.relay.as_ref().map(relay_json),
         "notes": run.notes,
     })
 }
@@ -241,7 +272,7 @@ impl Report {
     /// The readable summary: environment, the failed cases needing a
     /// disposition, the qualification and one row per run.
     pub fn to_markdown(&self) -> String {
-        let mut text = String::from("# PERF-01 measurement\n\n## Environment\n\n");
+        let mut text = String::from("# PERF-01 and LIM-07 measurement\n\n## Environment\n\n");
         for (name, value) in &self.environment.entries {
             let _ = writeln!(text, "- **{name}:** {value}");
         }
@@ -278,11 +309,25 @@ impl Report {
             }
         }
         text.push_str(&self.qualification_markdown());
-        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Selector p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Selector p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for record in &self.records {
             text.push_str(&record_rows(record));
         }
+        text.push_str(&self.relays_markdown());
         text
+    }
+
+    /// One row per relay flood's relay, if any ran.
+    fn relays_markdown(&self) -> String {
+        let rows: String = self.records.iter().flat_map(relay_rows).collect();
+        if rows.is_empty() {
+            return rows;
+        }
+        "\n## Relays (LIM-07: within relay.limits, no latency or throughput target)\n\n\
+         | Case | Relay CPU % | Relay RSS mean/max MiB | Memory total MiB | Remote admitted | \
+         Link B/s | Link MiB | Streams opened/fell behind/ended | Outcome |\n|---|---|---|---|---|---|---|---|---|\n"
+            .to_owned()
+            + &rows
     }
 
     fn qualification_markdown(&self) -> String {
@@ -338,6 +383,31 @@ fn outcome_cell(outcome: &Outcome) -> String {
         Outcome::Failed(_) => "**failed**".to_owned(),
         Outcome::NotRun(reason) => format!("not run: {reason}"),
     }
+}
+
+fn relay_rows(record: &Record) -> Vec<String> {
+    let relays = record.runs.iter().filter_map(|run| run.relay.as_ref());
+    relays
+        .map(|relayed| {
+            let streams = relayed.streams;
+            format!(
+                "| `{}` | {:.1} | {}/{} | {} | {}/{} | {} | {} | {}/{}/{} | {} |\n",
+                record.case,
+                relayed.usage.cpu_percent,
+                mib(relayed.usage.resident_mean),
+                mib(relayed.usage.resident_max),
+                mib(relayed.total_bytes),
+                relayed.admitted,
+                relayed.offered,
+                relayed.link_rate,
+                mib(relayed.link_bytes),
+                streams.opened,
+                streams.fell_behind,
+                streams.ended,
+                outcome_cell(&record.outcome)
+            )
+        })
+        .collect()
 }
 
 fn record_rows(record: &Record) -> String {
@@ -415,6 +485,7 @@ mod tests {
             )]),
             display_bytes: 0,
             backlog_max: None,
+            relay: None,
             notes: Vec::new(),
         }
     }
@@ -533,5 +604,104 @@ mod tests {
         assert_eq!(json["cases"][1]["outcome"]["reason"], "no fixture");
         assert_eq!(json["qualification"]["requirements"][0]["qualified"], false);
         assert_eq!(json["environment"]["os"], "linux");
+        assert!(!markdown.contains("## Relays"), "{markdown}");
+        assert_eq!(json["cases"][0]["runs"][0]["relay"], Value::Null);
+    }
+
+    fn flood() -> Case {
+        Case {
+            scenario: Scenario::RelayFlood,
+            ..case(Population::Sessions(10))
+        }
+    }
+
+    fn relayed(resident_max: u64) -> Relayed {
+        Relayed {
+            usage: Usage {
+                cpu_percent: 12.5,
+                resident_mean: 3 << 20,
+                resident_max,
+                threads_max: 9,
+                descriptors_max: 40,
+            },
+            total_bytes: 256 << 20,
+            link_rate: 262_144,
+            link_bytes: 5 << 20,
+            offered: 5,
+            admitted: 4,
+            streams: crate::relay::Streams {
+                opened: 7,
+                fell_behind: 2,
+                ended: 3,
+            },
+        }
+    }
+
+    /// LIM-07 sets no latency or throughput target: a relay flood's run is
+    /// held only to its relay's findings, whatever its latencies and
+    /// admission show.
+    #[test]
+    fn a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits() {
+        let slow = Run {
+            relay: Some(relayed(4 << 20)),
+            ..run(Mode::Monitor, Some(2), &[900])
+        };
+        assert_eq!(outcome(&flood(), std::slice::from_ref(&slow)), Outcome::Met);
+        let over = Run {
+            relay: Some(relayed((256 << 20) + 1)),
+            ..slow
+        };
+        assert_eq!(
+            outcome(&flood(), &[over]),
+            Outcome::Failed(vec![Finding::RelayMemory {
+                resident_max: (256 << 20) + 1,
+                total_bytes: 256 << 20
+            }])
+        );
+    }
+
+    /// The report gives each relay flood's relay a row, beside its runs,
+    /// and keeps it in the JSON.
+    #[test]
+    fn the_report_shows_each_relay_beside_its_runs() {
+        let report = Report {
+            records: vec![Record {
+                case: flood(),
+                runs: vec![Run {
+                    relay: Some(relayed(4 << 20)),
+                    ..run(Mode::Monitor, Some(9), &[30])
+                }],
+                outcome: Outcome::Met,
+            }],
+            ..Report::default()
+        };
+        let markdown = report.to_markdown();
+        for line in [
+            "# PERF-01 and LIM-07 measurement",
+            "## Relays (LIM-07: within relay.limits, no latency or throughput target)",
+            "| `LIM-07/80x24/10/relay-flood` | 12.5 | 3.0/4.0 | 256.0 | 4/5 | 262144 | 5.0 | 7/2/3 | met |",
+            "| `LIM-07/80x24/10/relay-flood` | monitor | defaults | 9/100 |",
+        ] {
+            assert!(markdown.contains(line), "{line}\n{markdown}");
+        }
+        let json = &report.to_json()["cases"][0]["runs"][0]["relay"];
+        assert_eq!(
+            *json,
+            json!({
+                "usage": {
+                    "cpu_percent": 12.5,
+                    "resident_mean_bytes": 3 << 20,
+                    "resident_max_bytes": 4 << 20,
+                    "threads_max": 9,
+                    "descriptors_max": 40,
+                },
+                "memory_total_bytes": 256 << 20,
+                "link_rate_bytes_per_second": 262_144,
+                "link_bytes": 5 << 20,
+                "remote_offered": 5,
+                "remote_admitted": 4,
+                "streams": {"opened": 7, "fell_behind": 2, "ended": 3},
+            })
+        );
     }
 }
