@@ -24,7 +24,8 @@ use climon2_embed::{
     request::Request,
 };
 use climon2_link::{
-    Cause, HubRecord, HubStream, OpenStream, PublicKey, RelayStream, StreamEnded, StreamRefused,
+    Advertisement, Cause, HubRecord, HubStream, OpenStream, PublicKey, RelayStream, StreamEnded,
+    StreamRefused,
     client::{self, Arguments, Event},
 };
 use climon2_platform::notifier::Notifier;
@@ -71,6 +72,14 @@ impl Relays {
         relays.insert(relay, relayed);
     }
 
+    /// The bytes of every relay's advertised sessions' listings, which
+    /// count in the memory total (resolution #412, item 3).
+    pub(crate) fn listings(&self) -> u64 {
+        let relays = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let listed = relays.values().map(|relayed| relayed.state().listed());
+        listed.fold(0, u64::saturating_add)
+    }
+
     /// Opens a stream to one of `relay`'s sessions, as `opening` says; or
     /// why it cannot open now.
     /// Its owner: what the supervisor releases, or abandons unanswered.
@@ -115,6 +124,8 @@ struct State {
     next: u32,
     /// Records for the link thread to send on this connection.
     outbox: VecDeque<HubRecord>,
+    /// The length of each advertised session's Session record, by its ID.
+    listings: BTreeMap<[u8; 16], usize>,
     streams: BTreeMap<(u64, u32), Stream>,
 }
 
@@ -256,7 +267,23 @@ impl Relayed {
         state.connection = Some(connection);
         state.next = 1;
         state.outbox.clear();
+        state.listings.clear();
         connection
+    }
+
+    /// The relay advertised `advertisement`: a session's listing is held
+    /// until it is withdrawn or the next link's snapshot replaces it.
+    pub(crate) fn advertised(&self, advertisement: &Advertisement) {
+        let listings = &mut self.state().listings;
+        match advertisement {
+            Advertisement::Session(session) => {
+                listings.insert(session.id, advertisement.length());
+            }
+            Advertisement::Withdrawn(id) => {
+                listings.remove(id);
+            }
+            Advertisement::SnapshotComplete => {}
+        }
     }
 
     /// What the link thread sends next on the established connection.
@@ -417,14 +444,18 @@ fn first(kill_only: bool) -> client::Request {
 }
 
 /// Why a refused stream's client never started, and whether that is
-/// retried: an unsupported revision never is, anything else passively.
+/// retried: an unsupported revision never is, a relay out of resources at
+/// the admission rate (#514), anything else passively.
 fn unstarted(refused: &StreamRefused) -> (String, Retry) {
     let (_, cause) = CAUSES
         .iter()
         .find(|(cause, _)| *cause == refused.cause)
         .expect("every cause is named");
-    let retry = [Retry::Passive, Retry::Permanent]
-        [usize::from(refused.cause == Cause::UnsupportedRevision)];
+    let retry = match refused.cause {
+        Cause::UnsupportedRevision => Retry::Permanent,
+        Cause::OutOfResources => Retry::Admission,
+        _ => Retry::Passive,
+    };
     let message = &refused.error.message;
     let why = [format!("{cause}: {message}"), (*cause).to_owned()];
     (why[usize::from(message.is_empty())].clone(), retry)
@@ -504,6 +535,11 @@ impl Remote {
 }
 
 impl State {
+    /// The bytes of the sessions' listings this relay has advertised.
+    fn listed(&self) -> u64 {
+        self.listings.values().map(|length| *length as u64).sum()
+    }
+
     /// The next thing to drain on `key`'s stream, granting the credit an
     /// Event used back while the stream lives on the established
     /// connection.
@@ -820,6 +856,45 @@ mod tests {
         Arc::new(Relayed::new().unwrap())
     }
 
+    fn listing(id: u8, command: &str) -> Advertisement {
+        Advertisement::Session(climon2_link::Session {
+            id: [id; 16],
+            encoding: 1,
+            command: command.as_bytes().to_vec(),
+            arguments: Vec::new(),
+            working_directory: b"/".to_vec(),
+            depth: 1,
+            created_at: *b"2026-11-27T09:30:00.000Z",
+            release: "9.9.9".to_owned(),
+        })
+    }
+
+    /// ADV-06 (LM3): each advertised session's listing is held, by the
+    /// length of its Session record, until it is withdrawn or replaced, and
+    /// a new link's snapshot starts afresh; every relay's count together.
+    #[test]
+    fn adv_06_listings_are_held_until_withdrawn_or_a_new_link() {
+        // Tag, ID, encoding, command, no arguments, "/", depth, creation
+        // time and "9.9.9": 71 bytes and the command's.
+        let first = relayed();
+        let second = relayed();
+        let relays = Relays::new(BTreeMap::from([
+            (PublicKey::from_bytes([1; 32]), Arc::clone(&first)),
+            (PublicKey::from_bytes([2; 32]), Arc::clone(&second)),
+        ]));
+        assert_eq!(relays.listings(), 0);
+        first.advertised(&listing(1, "vim"));
+        first.advertised(&listing(2, "top"));
+        first.advertised(&listing(1, "nvim"));
+        second.advertised(&listing(1, "sh"));
+        first.advertised(&Advertisement::SnapshotComplete);
+        assert_eq!(relays.listings(), (71 + 4) + (71 + 3) + (71 + 2));
+        first.advertised(&Advertisement::Withdrawn([2; 16]));
+        assert_eq!(relays.listings(), (71 + 4) + (71 + 2));
+        first.linked();
+        assert_eq!(relays.listings(), 71 + 2);
+    }
+
     fn id() -> SessionId {
         SessionId::from_bytes(SESSION)
     }
@@ -1038,7 +1113,7 @@ mod tests {
                 Cause::OutOfResources,
                 "",
                 "relay out of resources",
-                Retry::Passive,
+                Retry::Admission,
             ),
             (
                 Cause::ClientFailed,

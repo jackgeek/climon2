@@ -152,6 +152,9 @@ pub(crate) struct Served {
 pub(crate) struct Sessions {
     pub(crate) served: Vec<Served>,
     pub(crate) open: Vec<Open>,
+    /// How many live sessions are not served for want of room (#412,
+    /// item 3).
+    pub(crate) unserved: usize,
 }
 
 /// The state the relay's links are in.
@@ -840,6 +843,7 @@ mod tests {
                     controls: false,
                 },
             ],
+            unserved: 0,
         };
         authority.sessions(1, sessions.clone());
         authority.sessions(2, Sessions::default());

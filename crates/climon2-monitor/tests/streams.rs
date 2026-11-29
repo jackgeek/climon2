@@ -242,6 +242,148 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
     }
 }
 
+/// LIM-03 through the library (LM7): a stream the relay refuses as out of
+/// resources leaves the row `Awaiting resources`, saying why, and is
+/// opened again at the monitor's admission rate (`retry.admission_ms`),
+/// not after a passive retry's backoff.
+#[test]
+fn lim_03_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::Refuse(Cause::OutOfResources));
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let config = r#"{"monitor": {"limits": {
+        "retry": {"initial_ms": 30000, "cap_ms": 30000, "admission_ms": 200}}}}"#;
+    let mut monitor = started_with(&root, config);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
+    let since = Instant::now();
+    let deadline = since + WAIT;
+    while opened(&served.heard()).len() < 4 {
+        assert!(Instant::now() < deadline, "{:?}", monitor.rows());
+        round(&mut monitor);
+        assert!(
+            !monitor.rows().iter().any(|row| row.status == "Unavailable"),
+            "{:?}",
+            monitor.rows()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        since.elapsed() >= Duration::from_millis(400),
+        "{:?}",
+        since.elapsed()
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// What the monitor holds outside admission (its parser), one link (a read
+/// and its largest record) and one stream (its queues and one frame) with
+/// `queues.event_bytes` of 16 MiB, as LIM-01 counts them.
+const PARSER: u64 = 2_097_152;
+const LINK: u64 = 16_384 + 1_048_576;
+const STREAM: u64 = 262_144 + 16_777_216 + 1_048_576;
+/// One Session record of a 1,000-byte command with no arguments in
+/// `/home/sam` from release 9.9.9, tag included, as the Session page lays
+/// it out: tag, ID, encoding, command, argument count, working directory,
+/// depth, creation time and release.
+const LISTING: u64 = 1 + 16 + 4 + (4 + 1000) + 4 + (4 + 9) + 4 + 24 + (4 + 5);
+
+/// The rows' statuses once both remote sessions have settled, with
+/// `total_bytes` as the memory total.
+fn settled(total_bytes: u64) -> Vec<String> {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::PLAY);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let config = serde_json::json!({"monitor": {"limits": {
+        "memory": {
+            "total_bytes": total_bytes,
+            "client_bytes": 36_200_000,
+            "history_bytes_total": 16_777_216,
+            "history_bytes_per_session": 16_777_216,
+            "queue_bytes_total": 33_554_432,
+        },
+        "queues": {"event_bytes": 16_777_216},
+        "resources": {"release_bytes": 1_048_576},
+        "retry": {"admission_ms": 100},
+    }}});
+    let mut monitor = started_with(&root, &config.to_string());
+    served.say(session(1, &"a".repeat(1000)));
+    served.say(session(2, &"b".repeat(1000)));
+    let statuses = |monitor: &Monitor| -> Vec<String> {
+        let mut statuses: Vec<_> = monitor
+            .rows()
+            .iter()
+            .map(|row| row.status.clone())
+            .collect();
+        statuses.sort();
+        statuses
+    };
+    let settled = |statuses: &[String]| {
+        statuses.len() == 2
+            && statuses
+                .iter()
+                .all(|status| status == "Running" || status == "Awaiting resources")
+    };
+    until(&mut monitor, |monitor| settled(&statuses(monitor)));
+    let settled = statuses(&monitor);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    settled
+}
+
+/// ADV-06 through the library (LM3): each advertised session's listing
+/// data counts against the monitor's memory total. With room for the
+/// parser, the link, two streams and both sessions' listings, both run;
+/// with a byte less, the second waits as `Awaiting resources`.
+#[test]
+fn adv_06_advertised_listings_count_in_the_memory_total() {
+    let exact = PARSER + LINK + 2 * STREAM + 2 * LISTING;
+    assert_eq!(settled(exact), ["Running", "Running"]);
+    assert_eq!(settled(exact - 1), ["Awaiting resources", "Running"]);
+}
+
+/// LIM-05 through the library (L4): a stream the relay ends as fallen
+/// behind, its client's Leave confirmed and a passive retry in its run
+/// report, is retried as a local client's passive end is: the monitor opens
+/// a new stream for the session in the next generation and the row runs
+/// again.
+#[test]
+fn lim_05_a_stream_fallen_behind_is_reopened_by_the_passive_retry() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay: _relay,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, running);
+    let first = opened(&served.heard());
+    assert_eq!(first.len(), 1);
+    let generation = first[0].1.generation;
+    served.send(
+        first[0].0,
+        climon2_link::RelayStream::Ended(climon2_link::StreamEnded {
+            reason: climon2_link::EndReason::FellBehind,
+            workers_cleanup: climon2_core::native::CLEANUP_COMPLETE,
+            generation,
+            client_outcome: climon2_core::native::CLIENT_STOPPED,
+            retry: climon2_core::native::RETRY_PASSIVE,
+            leave: climon2_core::native::LEAVE_CONFIRMED,
+            attachment_detached: 1,
+            connection_closed: 1,
+            error: no_error(),
+        }),
+    );
+    let heard = served.heard_until(|heard| opened(heard).len() >= 2);
+    let again = opened(&heard);
+    assert_eq!(again[1].1.generation, generation + 1, "{again:?}");
+    until(&mut monitor, running);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// A relay that never answers Open stream holds neither a start slot nor
 /// the monitor's exit: after `deadlines.start_ms` the stream is closed and
 /// retried, and a monitor that stops gives up the one waiting.
