@@ -292,6 +292,7 @@ fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
         take_control: keys.take_control_key(),
         limits: library,
         admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
+        unsent_bytes: limits.queue_bytes_total(),
         filter: std::env::var("CLIMON2_LOG").unwrap_or_else(|_| "info".to_owned()),
     })
 }
