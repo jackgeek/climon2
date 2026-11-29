@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Agents' cargo: while a quality gate runs on this machine, build with 2 jobs
+# and 2 test threads and refuse llvm-cov, so the gate's timing stays fair.
+# Outside a gate it passes everything through unchanged.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../lib.sh"
+real=""
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  [ "$(cd "$d" 2>/dev/null && pwd)" = "$here" ] && continue
+  [ -x "$d/cargo" ] && { real="$d/cargo"; break; }
+done
+[ -n "$real" ] || { echo "cargo wrapper: no real cargo on PATH" >&2; exit 127; }
+if [ "$(gate_state)" = running ]; then
+  if [ "${1:-}" = llvm-cov ]; then
+    echo "cargo wrapper: a quality gate is running; llvm-cov waits until tools/agents/gate-state.sh says idle" >&2
+    exit 75
+  fi
+  export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
+fi
+exec "$real" "$@"

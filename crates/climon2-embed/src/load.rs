@@ -8,12 +8,13 @@ use climon2_platform::library::{Failure, Functions, Loader};
 /// Loads a release's validated client library.
 pub type Load = Box<dyn Fn(&VersionName) -> Result<Loaded, Refusal> + Send + Sync>;
 
-/// A loaded release: its calls and the qualified requirements its
-/// bootstrap describes.
+/// A loaded release: its calls, the qualified requirements its bootstrap
+/// describes and the capabilities its description lists.
 #[derive(Clone, Copy)]
 pub struct Loaded {
     pub functions: &'static Functions,
     pub requirements: native::Requirements,
+    pub capabilities: &'static [String],
 }
 
 /// Why a release cannot be used. The loader's [`Failure`] says whether a
@@ -81,6 +82,7 @@ pub fn loader(executables: ExecutableHome) -> Load {
             .map(|library| Loaded {
                 functions: library.functions(),
                 requirements: *library.requirements(),
+                capabilities: library.capabilities(),
             })
             .map_err(|error| Refusal::Library(error.failure(), error.to_string()))
     })

@@ -76,10 +76,18 @@ impl Host {
             _raw: raw,
             signals,
             input,
-            buffer: [0; READ_BYTES],
+            buffer: [u8::default(); READ_BYTES],
         };
         write(ENTER)?;
         Ok(host)
+    }
+
+    /// Gives the terminal back to the shell, as dropping the host does,
+    /// and says how a termination signal that came since the last event
+    /// ends the relay, if one came: the upgrade restart takes no event
+    /// while it closes the links (#509).
+    pub(crate) fn release(self) -> Option<Ending> {
+        self.signals.termination_signal().map(Ending::Signal)
     }
 
     /// The next thing to act on: a termination signal, then a resize, then

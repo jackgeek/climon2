@@ -5,324 +5,22 @@
 //! remembers and lists their sessions beside its local ones.
 #![cfg(unix)]
 
-use climon2_core::{
-    SessionId,
-    config::MonitorConfig,
-    layout::{ExecutableHome, HomeLayout},
-    metadata::SessionMetadata,
-    pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
-    protocol::TerminalSize,
-};
-use climon2_link::{
-    Advertisement, Carrier, Ended, Hello, HubClose, Introduction, Invitations, Link, Next,
-    PublicKey, Randomness, RelayEnd, RelayLink, RelayRecord, Revisions, Session, StaticKey, Time,
-    drive,
-};
-use climon2_monitor::{
-    Action, Canvas, Choice, Consumer, Event, Inputs, LOCAL, Monitor, SessionAt, System as Clock,
-    load, toast::Toast,
-};
-use climon2_platform::{
-    clock,
-    key_storage::KeyStore,
-    link_socket::{self, LinkListener, LinkStream},
-    randomness,
-};
-use std::{
-    fs, io,
-    net::SocketAddr,
-    path::Path,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, Sender},
-    },
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
-};
+mod common;
 
-const WAIT: Duration = Duration::from_secs(20);
-const LARGEST_RECORD: u32 = 1_048_576;
-/// The redial wait the monitors here are configured with.
-const CONFIG: &[u8] = br#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
+use climon2_link::{Advertisement, Ended, HubClose, Link, Opening, Revisions};
+use climon2_monitor::{Action, Canvas, Choice, Event, LOCAL, Offer, SessionAt, System as Clock};
+use common::*;
+use std::time::{Duration, Instant};
 
-struct System;
-
-impl Randomness for System {
-    fn fill(&mut self, bytes: &mut [u8]) {
-        randomness::fill(bytes).unwrap();
-    }
-}
-
-struct Wire(LinkStream);
-
-impl Carrier for Wire {
-    fn now(&mut self) -> Time {
-        Time::since_start(clock::monotonic())
-    }
-
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write_all(bytes)
-    }
-
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        let tick = Duration::from_millis(20);
-        self.0
-            .read(buffer, wait.map_or(tick, |wait| wait.min(tick)))
-    }
-}
-
-fn key() -> StaticKey {
-    let mut private = [0; 32];
-    randomness::fill(&mut private).unwrap();
-    StaticKey::from_private(private)
-}
-
-fn id(last: u8) -> SessionId {
-    format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
-        .parse()
-        .unwrap()
-}
-
-/// A session a relay advertises: `id(last)` running `command`.
-fn session(last: u8, command: &str) -> Advertisement {
-    Advertisement::Session(Session {
-        id: id(last).bytes(),
-        encoding: 1,
-        command: command.as_bytes().to_vec(),
-        arguments: Vec::new(),
-        working_directory: b"/home/sam".to_vec(),
-        depth: 1,
-        created_at: *b"2026-11-27T09:30:00.000Z",
-        release: "9.9.9".to_owned(),
-    })
-}
-
-/// What a test tells one of its relay's link connections.
-enum Script {
-    /// Advertise this.
-    Say(Advertisement),
-    /// End the connection by closing its byte stream.
-    Drop,
-}
-
-/// A relay made from the link code that serves link connections from one
-/// hub monitor key, one after another, each advertising what the test
-/// scripts once it is established.
-struct TestRelay {
-    identity: StaticKey,
-    listener: Arc<LinkListener>,
-    address: SocketAddr,
-}
-
-/// One link connection a test relay accepted, which the test scripts.
-struct Served {
-    script: Sender<Script>,
-    ended: JoinHandle<RelayLink>,
-}
-
-impl TestRelay {
-    fn new() -> Self {
-        let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-        Self {
-            identity: key(),
-            address: listener.local_address().unwrap(),
-            listener: Arc::new(listener),
-        }
-    }
-
-    /// On a fresh port, with the same identity: the relay restarted
-    /// elsewhere.
-    fn moved(&self) -> Self {
-        Self {
-            identity: self.identity.clone(),
-            ..Self::new()
-        }
-    }
-
-    /// Accepts the next link connection from `hub` and holds it.
-    fn serve(&self, hub: PublicKey) -> Served {
-        let listener = Arc::clone(&self.listener);
-        let identity = self.identity.clone();
-        let (script, scripted) = mpsc::channel();
-        let ended = thread::spawn(move || {
-            let stream = listener.accept(WAIT).unwrap();
-            let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
-            let hello = Hello::new("9.9.9", "relay", LARGEST_RECORD).unwrap();
-            let mut end = RelayEnd::new(Revisions::published(), Invitations::new(introduction))
-                .linking(identity, vec![hub], hello);
-            let between = |end: &mut RelayEnd| Ok(follow(end, &scripted));
-            drive(&mut end, &mut Wire(stream), &mut System, between).unwrap();
-            end.link().clone()
-        });
-        Served { script, ended }
-    }
-
-    /// Whether a hub monitor connects within `wait`.
-    fn dialled_within(&self, wait: Duration) -> bool {
-        self.listener.accept(wait).is_ok()
-    }
-}
-
-/// Between two steps of a test relay's link: once it is established, what
-/// the test scripted is sent, or the connection dropped.
-fn follow(end: &mut RelayEnd, scripted: &Receiver<Script>) -> Next {
-    if !matches!(end.link(), Link::Established(_)) {
-        return Next::Wait;
-    }
-    match scripted.try_recv() {
-        Ok(Script::Say(advertisement)) => {
-            end.send(&RelayRecord::Advertisement(advertisement))
-                .unwrap();
-            Next::Step
-        }
-        Ok(Script::Drop) => Next::Stop,
-        Err(_) => Next::Wait,
-    }
-}
-
-impl Served {
-    fn say(&self, advertisement: Advertisement) {
-        self.script.send(Script::Say(advertisement)).unwrap();
-    }
-
-    /// Drops the connection and waits until its thread has.
-    fn drop_link(self) {
-        self.script.send(Script::Drop).unwrap();
-        self.ended.join().unwrap();
-    }
-
-    /// How the hub monitor ended the link.
-    fn ended(self) -> RelayLink {
-        self.ended.join().unwrap()
-    }
-}
-
-/// A hub monitor's record of `relay`, named `name`, at its address, with
-/// a key of its own for the pairing.
-fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
-    let mut private = [0; 32];
-    randomness::fill(&mut private).unwrap();
-    let own = StaticKey::from_private(private);
-    let relay = Relay {
-        name: name.to_owned(),
-        address: relay.address.to_string(),
-        relay_public_key: StoredKey::new(*relay.identity.public().as_bytes()),
-        public_key: StoredKey::new(*own.public().as_bytes()),
-        private_key: PrivateKey::new(private),
-        paired_at: 1,
-        last_linked_at: Some(1),
-        disconnected: false,
-    };
-    (relay, own)
-}
-
-/// Writes `relays` as the relays `home` remembers.
-fn remember(home: &Path, relays: &[Relay]) {
-    let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
-    let mut pairings = Pairings::default();
-    for relay in relays {
-        pairings.insert(relay.clone()).unwrap();
-    }
-    pairing::save_relays(&store, &pairings).unwrap();
-}
-
-/// A consumer with room for 80 by 24 that covers nothing.
-struct Fake;
-
-impl Consumer for Fake {
-    fn covered(&self) -> bool {
-        false
-    }
-
-    fn focused(&self) -> bool {
-        true
-    }
-
-    fn size(&self) -> Option<TerminalSize> {
-        Some(TerminalSize { cols: 80, rows: 24 })
-    }
-
-    fn fits(&self, _: &Toast) -> bool {
-        true
-    }
-
-    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
-    }
-}
-
-fn home() -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(directory.path()).unwrap();
-    (directory, root)
-}
-
-fn started(root: &Path) -> Monitor {
-    let home = HomeLayout::at(root).unwrap();
-    let executables = root.join("executables");
-    fs::create_dir_all(&executables).unwrap();
-    let executable = ExecutableHome::new(&executables).unwrap();
-    let log = climon2_platform::logging::LogFile::monitor(root).unwrap();
-    Monitor::start(Inputs {
-        home,
-        load: load::loader(executable),
-        config: MonitorConfig::parse(CONFIG).unwrap(),
-        own: None,
-        filter: "info".to_owned(),
-        dispatch: log.dispatch(Some("info")).unwrap(),
-    })
-    .unwrap()
-}
-
-/// Steps `monitor` until its rows, as `status|machine|label`, are `rows`,
-/// in any order, at most 10 s. Rows waiting for a client order by when
-/// each entered its condition, which these tests do not pin.
-fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut rows = rows.to_vec();
-    rows.sort_unstable();
-    loop {
-        monitor.step(&Clock, &Fake);
-        let mut shown: Vec<_> = monitor.rows().into_iter().map(shown).collect();
-        shown.sort();
-        if shown == rows {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn shown(row: climon2_monitor::View) -> String {
-    let machine = row.machine.unwrap_or_else(|| "-".to_owned());
-    format!("{}|{machine}|{}", row.status, row.label)
-}
-
-/// Local session metadata that discovery cannot judge, so its row is
-/// Unavailable and no client starts.
-fn uncertain(home: &Path, id: &SessionId, command: &str) {
-    let sessions = home.join("sessions");
-    fs::create_dir_all(&sessions).unwrap();
-    let socket = home.join("absent.sock");
-    let metadata: SessionMetadata = serde_json::from_value(serde_json::json!({
-        "format_version": 1, "session_id": id.as_str(), "socket_path": socket,
-        "daemon_pid": 0, "daemon_start_time": 0, "command": command, "args": [],
-        "cwd": home, "depth": 1, "created_at": "2026-11-28T10:00:00.000Z",
-        "climon2_version": "0.1.0"
-    }))
-    .unwrap();
-    fs::write(
-        sessions.join(format!("{id}.pty")),
-        metadata.to_json().unwrap(),
-    )
-    .unwrap();
-}
+/// A redial wait long enough that a dial made without waiting is told
+/// apart from one made after it.
+const SLOW_REDIAL: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
 
 /// ADV-05 and SEL-01 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
-/// machine, `local` or the relay's name. A remote row is selected without
-/// acquiring, offers no Delete and shows no content until its session
-/// stream exists (#503).
+/// machine, `local` or the relay's name. A remote row whose relay
+/// refuses its session stream is selected without acquiring and shows no
+/// content, and offers Delete as a local row does (#503).
 #[test]
 fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     let (_directory, root) = home();
@@ -365,13 +63,13 @@ fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     let selected = monitor.session(&rows).unwrap();
     assert!(matches!(
         selected.canvas,
-        Canvas::NoContent("Unavailable", None)
+        Canvas::NoContent("Unavailable" | "Starting", _)
     ));
-    assert_eq!(monitor.offer(&remote), None);
+    assert_eq!(monitor.offer(&remote), Some(Offer::TerminateAndRemove));
     assert!(monitor.offer(&SessionAt::local(id(1))).is_some());
     assert_eq!(LOCAL, "local");
 
-    monitor.shut_down();
+    leave(&mut monitor);
     let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
     assert_eq!(
         on_first.ended(),
@@ -428,7 +126,69 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     remember(&root, std::slice::from_ref(&stored));
     again.drop_link();
     assert!(!moved.dialled_within(Duration::from_secs(1)));
-    monitor.shut_down();
+    leave(&mut monitor);
+}
+
+/// REV-02 through the library: a relay that comes back sharing no link
+/// revision refuses the link as incompatible. Its rows say `Upgrade`, in
+/// place of the `Unavailable` or `Disconnected` a lost link leaves, and it
+/// is not redialled at the ordinary pace, 200 ms here, but once a minute
+/// (K8). The pairing is kept: the store still remembers the relay. The
+/// monitor's log names both lists and the machine to upgrade, once.
+#[test]
+fn rev_02_an_incompatible_relay_says_upgrade_and_is_redialled_slowly() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    served.say(Advertisement::SnapshotComplete);
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+
+    let refused = relay.refuse_opening(Revisions::new(&[2, 3]).unwrap());
+    served.drop_link();
+    let theirs = Revisions::published();
+    assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
+    until_rows(&mut monitor, &["Upgrade|buildbox|vim"]);
+    let slow = !relay.dialled_within(Duration::from_secs(2));
+    assert!(slow, "redialled at the ordinary pace");
+    monitor.step(&Clock, &Fake);
+    assert_eq!(shown(monitor.rows().remove(0)), "Upgrade|buildbox|vim");
+    let kept = (stored.name, stored.address, relay.identity.public());
+    assert_eq!(remembered(&root), [(kept.0, kept.1, *kept.2.as_bytes())]);
+    leave(&mut monitor);
+    let log = monitor_log(&root);
+    let refused = "relay link refused: it shares no link revision with this monitor \
+                   (relay 2, 3; monitor 1): upgrade climon2 on this machine";
+    assert_eq!(log.matches(refused).count(), 1, "{log}");
+}
+
+/// REV-05 (V14) and R16 through the library: a relay's release version
+/// changes nothing the monitor does, whether older, newer or malformed.
+/// Each link's establishment is logged with the release the relay
+/// stated, its control characters removed.
+#[test]
+fn rev_05_a_relays_release_is_logged_and_changes_nothing() {
+    for release in ["0.0.1", "99.12.7", "not\u{1b}[2J-a-version"] {
+        let (_directory, root) = home();
+        let relay = TestRelay::new();
+        let (stored, own) = record(&relay, "buildbox");
+        remember(&root, &[stored]);
+        let served = relay.serve_release(release, own.public());
+        let mut monitor = started(&root);
+        served.say(session(1, "vim"));
+        served.say(Advertisement::SnapshotComplete);
+        until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+        leave(&mut monitor);
+        let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+        assert_eq!(served.ended(), stopped);
+        let log = monitor_log(&root);
+        let shown = release.replace('\u{1b}', "");
+        let linked = format!("relay linked relay=\"buildbox\" release=\"{shown}\"");
+        assert_eq!(log.matches(&linked).count(), 1, "{log}");
+    }
 }
 
 /// A monitor whose home has no `links/` folder remembers no relay: it has
@@ -440,7 +200,7 @@ fn no_store_means_no_machine_column_and_no_links_folder() {
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|-|top"]);
     assert!(!root.join("links").exists());
-    monitor.shut_down();
+    leave(&mut monitor);
 }
 
 /// A relay the user disconnected is never dialled, though the monitor
@@ -456,5 +216,75 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|local|top"]);
     assert!(!relay.dialled_within(Duration::from_secs(1)));
+    leave(&mut monitor);
+}
+
+/// AUTH-05 through the library (U17, ST10): disconnecting a relay in the
+/// store closes its live link at once as "hub monitor disconnected", and
+/// nothing dials it, across a restart of the monitor, until it is
+/// reconnected; then it is dialled at once, with no wait for a backoff.
+#[test]
+fn auth_05_a_disconnect_closes_the_link_and_lasts_until_reconnected() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (mut stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+
+    stored.disconnected = true;
+    remember(&root, std::slice::from_ref(&stored));
+    let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
+    assert_eq!(served.ended(), disconnected);
+    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    leave(&mut monitor);
+    drop(monitor);
+
+    let mut monitor = started(&root);
+    assert!(!relay.dialled_within(Duration::from_secs(1)), "restarted");
+    stored.disconnected = false;
+    remember(&root, std::slice::from_ref(&stored));
+    let again = relay.serve(own.public());
+    again.say(session(2, "top"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|top"]);
+    leave(&mut monitor);
+    let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+    assert_eq!(again.ended(), stopped);
+}
+
+/// A monitor that is dropped without leaving still closes its links as
+/// "hub monitor stopped" before it is gone.
+#[test]
+fn a_dropped_monitor_closes_its_links_as_stopped() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let mut monitor = started(&root);
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
+    drop(monitor);
+    let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
+    assert_eq!(served.ended(), stopped);
+}
+
+/// A link that ends is dialled again only once the redial wait,
+/// `monitor.limits.retry.initial_ms`, has passed.
+#[test]
+fn a_link_that_ended_is_dialled_again_after_the_redial_wait() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let mut monitor = started_with(&root, SLOW_REDIAL);
+    let ended = Instant::now();
+    served.drop_link();
+    assert!(relay.dialled_within(WAIT), "the relay is dialled again");
+    let waited = ended.elapsed();
+    assert!(waited >= Duration::from_secs(1), "dialled after {waited:?}");
     monitor.shut_down();
 }

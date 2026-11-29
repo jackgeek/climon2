@@ -1,6 +1,6 @@
 # Credit — `0x25`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and its rules; no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and its rules; the hub monitor credits each stream its whole event queue at Open stream and grants back each Event's length as it drains it, and the relay sends an Event only when its stream's credit covers it, draining nothing more from that client meanwhile (#503); no released program speaks it yet.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) grants a
 [session stream](../../../../GLOSSARY.md#monitor-links) more
 [bytes](../TERMS.md#byte) of events. See the [overview](../README.md),

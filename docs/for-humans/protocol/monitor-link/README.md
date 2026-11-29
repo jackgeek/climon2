@@ -13,8 +13,16 @@ keepalives, the records of advertisement and session streams, credit, the
 record and queue limits and stream violations are implemented in the
 `climon2-link` crate. The relay and `c2 monitor pair` run pairing and the
 first link over it. A running hub monitor links to each relay it remembers,
-and the relay advertises its sessions over that link (#502); nothing yet
-opens a session stream.** No climon2 release
+and the relay advertises its sessions over that link (#502). The hub
+monitor opens a session stream for each remote session it starts a client
+for, and the relay runs that session's client for it (#503). The relay
+links one remembered hub monitor at a time, its user can cut the link and
+hold, and every deliberate close the relay and the hub monitor make carries
+its reason (#506). Either side can forget the other: the relay closes a
+forgotten hub monitor's live link with "not paired", and the hub monitor
+closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
+relay runs within `relay.limits`, holding at most 8 connections that have
+not authenticated (#514).** No climon2 release
 contains a relay or speaks any part of this protocol. The
 [acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
 automated evidence shows the protocol is met.
@@ -94,7 +102,7 @@ Records on a session stream:
 | Record | Tag | Direction | Purpose |
 |---|---|---|---|
 | [Open stream](stream-open.md) | `0x20` | Hub monitor -> relay | Ask the relay to start a client for one session. |
-| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities. |
+| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities and whether the session had a controller. |
 | [Stream refused](stream-refused.md) | `0x22` | Relay -> hub monitor | Report the client could not start. |
 | [Close stream](stream-close.md) | `0x23` | Hub monitor -> relay | Ask the relay to stop the client. |
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |

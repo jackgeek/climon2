@@ -80,9 +80,23 @@ pub enum Retry {
     /// Rejected for good: a missing revision-1 interface or capability,
     /// or invalid configuration.
     Permanent,
+    /// Resource-blocked where the client would run, as a relay out of
+    /// resources is (#514): a fresh instance once admission is
+    /// reconsidered, its row `Awaiting resources` meanwhile.
+    Admission,
 }
 
 impl Retry {
+    /// The terminal evidence's retry code for this class: what a relay
+    /// passes on (#503).
+    pub fn code(self) -> u32 {
+        match self {
+            Self::None => native::RETRY_NONE,
+            Self::Passive | Self::Admission => native::RETRY_PASSIVE,
+            Self::Permanent => native::RETRY_PERMANENT,
+        }
+    }
+
     /// The terminal evidence's retry class; anything but passive or
     /// permanent retries nothing.
     fn of(evidence: u32) -> Self {
@@ -127,16 +141,25 @@ pub enum Leave {
 impl Leave {
     /// The native Leave code's meaning; an unknown code proves nothing.
     pub fn of(code: u32) -> Self {
-        const CODES: [(u32, Leave); 4] = [
-            (native::LEAVE_NOT_REQUIRED, Leave::NotRequired),
-            (native::LEAVE_CONFIRMED, Leave::Confirmed),
-            (native::LEAVE_REJECTED, Leave::Rejected),
-            (native::LEAVE_FAILED, Leave::Failed),
-        ];
-        let known = CODES.into_iter().find(|(known, _)| *known == code);
+        let known = LEAVES.into_iter().find(|(known, _)| *known == code);
         known.map_or(Self::Indeterminate, |(_, leave)| leave)
     }
+
+    /// The native Leave code that means this: what a relay passes on
+    /// (#503).
+    pub fn code(self) -> u32 {
+        let known = LEAVES.into_iter().find(|(_, leave)| *leave == self);
+        known.map_or(native::LEAVE_INDETERMINATE, |(code, _)| code)
+    }
 }
+
+/// Each Leave code that proves something, and what.
+const LEAVES: [(u32, Leave); 4] = [
+    (native::LEAVE_NOT_REQUIRED, Leave::NotRequired),
+    (native::LEAVE_CONFIRMED, Leave::Confirmed),
+    (native::LEAVE_REJECTED, Leave::Rejected),
+    (native::LEAVE_FAILED, Leave::Failed),
+];
 
 /// What an instance's terminal evidence proves of its departure.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -148,6 +171,79 @@ pub struct Terminal {
     pub detached: bool,
     /// Every connection the instance owned is closed.
     pub closed: bool,
+    /// The connection generation it ended in.
+    pub generation: u64,
+    /// Its final error as the library gave it: absent is origin 0 with
+    /// both texts empty.
+    pub error: Error,
+}
+
+/// A library error, copied: where it came from, its code and its message.
+/// A relay passes it on as it came (#503).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Error {
+    pub origin: u32,
+    pub code: String,
+    pub message: String,
+}
+
+impl Error {
+    /// `error`, copied before any other call.
+    fn of(error: &native::Error) -> Self {
+        // SAFETY (both): counted library bytes valid until the next call.
+        let (code, message) = unsafe { (text(error.code), text(error.message)) };
+        Self {
+            origin: error.origin,
+            code,
+            message,
+        }
+    }
+}
+
+/// A call the library refused: its result code and its error.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refused {
+    pub code: u32,
+    pub error: Error,
+}
+
+/// Whether an instance's workers were cleaned up, from its run's result
+/// and report (#118): a relay passes the report's word on (#503).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cleanup {
+    Complete,
+    Incomplete,
+    Unknown,
+}
+
+impl Cleanup {
+    /// Anything but complete cleanup is unconfirmed.
+    pub fn result(self) -> Result<(), String> {
+        match self {
+            Self::Complete => Ok(()),
+            Self::Incomplete => Err("worker cleanup incomplete".to_owned()),
+            Self::Unknown => Err("worker cleanup unknown".to_owned()),
+        }
+    }
+
+    /// What a run report's `workers_cleanup` code says; an unknown code
+    /// confirms nothing.
+    pub fn of(code: u32) -> Self {
+        match code {
+            native::CLEANUP_COMPLETE => Self::Complete,
+            native::CLEANUP_INCOMPLETE => Self::Incomplete,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// The run report's `workers_cleanup` code for it.
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Complete => native::CLEANUP_COMPLETE,
+            Self::Incomplete => native::CLEANUP_INCOMPLETE,
+            Self::Unknown => native::CLEANUP_UNKNOWN,
+        }
+    }
 }
 
 impl<E> Instance for Local<E> {
@@ -191,12 +287,9 @@ impl<E> Instance for Local<E> {
         match drained.kind {
             native::DELIVERY => Drain::Events(self.delivery(id, &drained)),
             native::TERMINAL => {
-                // SAFETY: terminal evidence lives until destroy.
-                let terminal = unsafe { *drained.terminal };
-                let retry = Retry::of(terminal.retry);
-                // SAFETY: its error's bytes live as long.
-                let message = unsafe { text(terminal.error.message) };
-                Drain::Stop(Stop::Terminal(message, retry, evidence(&terminal)))
+                // SAFETY: terminal evidence, and its error's bytes, live
+                // until destroy.
+                Drain::Stop(unsafe { terminal(&*drained.terminal) })
             }
             _ => Drain::Stop(Stop::Empty),
         }
@@ -219,6 +312,26 @@ impl<E> Instance for Local<E> {
 }
 
 impl<E> Local<E> {
+    /// Submits `request` as it stands, under whatever generation it names:
+    /// a relay passes on what its hub monitor asked (#503). The library's
+    /// refusal comes back with its result code.
+    ///
+    /// # Safety
+    /// Every buffer and token `request` points at is readable for the
+    /// call, which copies them.
+    pub unsafe fn submit_native(&self, request: &native::Request) -> Result<(), Refused> {
+        // SAFETY: a live communication handle and a request whose buffers
+        // outlive the call, as the caller promises.
+        let call = unsafe { (self.functions.submit)(self.communication, request) };
+        if call.code == native::SUCCESS {
+            return Ok(());
+        }
+        Err(Refused {
+            code: call.code,
+            error: Error::of(&call.error),
+        })
+    }
+
     fn delivery(&self, id: &SessionId, drained: &Drained) -> Vec<E> {
         // SAFETY: a delivery's records live until its release.
         let records = unsafe { slice(drained.records, drained.count) };
@@ -328,6 +441,19 @@ pub(crate) fn checked(call: Call) -> Result<(), String> {
     Err(error(&call.error))
 }
 
+/// What `terminal` evidence stops a drain with: its error message, its
+/// retry and what it proves. A hub monitor reads a relayed run report the
+/// same way (#503).
+///
+/// # Safety
+/// The evidence's error texts are null or count readable bytes.
+pub unsafe fn terminal(terminal: &native::Terminal) -> Stop {
+    let retry = Retry::of(terminal.retry);
+    // SAFETY: as the caller promises.
+    let message = unsafe { text(terminal.error.message) };
+    Stop::Terminal(message, retry, evidence(terminal))
+}
+
 /// What terminal evidence proves: its client outcome (failed with its
 /// error), Leave, detachment and closure, each on its own.
 fn evidence(terminal: &native::Terminal) -> Terminal {
@@ -337,6 +463,8 @@ fn evidence(terminal: &native::Terminal) -> Terminal {
         leave: Leave::of(terminal.leave),
         detached: terminal.attachment_detached != 0,
         closed: terminal.connection_closed != 0,
+        generation: terminal.generation,
+        error: Error::of(&terminal.error),
     }
 }
 
@@ -348,13 +476,12 @@ fn error(error: &native::Error) -> String {
 }
 
 /// What run's report says of its workers: cleaned up after a successful
-/// run, or as the report says after a failed one (#118). Anything but
-/// complete cleanup is unconfirmed.
-pub(crate) fn workers(ran: &Result<(), String>, report: &native::RunReport) -> Result<(), String> {
+/// run, or as the report says after a failed one (#118).
+pub(crate) fn workers(ran: &Result<(), String>, report: &native::RunReport) -> Cleanup {
     match (ran, report.workers_cleanup) {
-        (Ok(()), _) | (Err(_), native::CLEANUP_COMPLETE) => Ok(()),
-        (Err(_), native::CLEANUP_INCOMPLETE) => Err("worker cleanup incomplete".to_owned()),
-        (Err(_), _) => Err("worker cleanup unknown".to_owned()),
+        (Ok(()), _) | (Err(_), native::CLEANUP_COMPLETE) => Cleanup::Complete,
+        (Err(_), native::CLEANUP_INCOMPLETE) => Cleanup::Incomplete,
+        (Err(_), _) => Cleanup::Unknown,
     }
 }
 
@@ -534,6 +661,11 @@ mod tests {
                 message: bytes(b"no answer"),
             },
         };
+        let error = Error {
+            origin: native::ORIGIN_DAEMON,
+            code: "timeout".into(),
+            message: "no answer".into(),
+        };
         let stopped = terminal(native::CLIENT_STOPPED, native::LEAVE_CONFIRMED, 1, 1);
         assert_eq!(
             evidence(&stopped),
@@ -542,6 +674,8 @@ mod tests {
                 leave: Leave::Confirmed,
                 detached: true,
                 closed: true,
+                generation: 1,
+                error: error.clone(),
             }
         );
         let failed = terminal(native::CLIENT_FAILED, native::LEAVE_INDETERMINATE, 0, 0);
@@ -552,6 +686,8 @@ mod tests {
                 leave: Leave::Indeterminate,
                 detached: false,
                 closed: false,
+                generation: 1,
+                error,
             }
         );
     }
@@ -568,24 +704,38 @@ mod tests {
         };
         let failed = Err("internal_error: run failed".to_owned());
         let cases = [
-            (Ok(()), 0, Ok(())),
-            (failed.clone(), native::CLEANUP_COMPLETE, Ok(())),
+            (Ok(()), 0, Cleanup::Complete),
+            (failed.clone(), native::CLEANUP_COMPLETE, Cleanup::Complete),
             (
                 failed.clone(),
                 native::CLEANUP_INCOMPLETE,
-                Err("worker cleanup incomplete"),
+                Cleanup::Incomplete,
             ),
-            (
-                failed.clone(),
-                native::CLEANUP_UNKNOWN,
-                Err("worker cleanup unknown"),
-            ),
-            (failed, 0, Err("worker cleanup unknown")),
+            (failed.clone(), native::CLEANUP_UNKNOWN, Cleanup::Unknown),
+            (failed, 0, Cleanup::Unknown),
         ];
         for (ran, code, expected) in cases {
-            let expected = expected.map_err(str::to_owned);
             assert_eq!(workers(&ran, &report(code)), expected, "{code}");
         }
+        let results = [
+            (Cleanup::Complete, Ok(()), native::CLEANUP_COMPLETE),
+            (
+                Cleanup::Incomplete,
+                Err("worker cleanup incomplete"),
+                native::CLEANUP_INCOMPLETE,
+            ),
+            (
+                Cleanup::Unknown,
+                Err("worker cleanup unknown"),
+                native::CLEANUP_UNKNOWN,
+            ),
+        ];
+        for (cleanup, result, code) in results {
+            assert_eq!(cleanup.result(), result.map_err(str::to_owned));
+            assert_eq!(cleanup.code(), code);
+            assert_eq!(Cleanup::of(code), cleanup);
+        }
+        assert_eq!(Cleanup::of(0), Cleanup::Unknown);
     }
 
     /// REC-01 (pure supplement): create's refusal of invalid arguments or
@@ -638,6 +788,9 @@ mod tests {
         for (retry, expected) in evidence {
             assert_eq!(Retry::of(retry), expected);
         }
+        for (code, retry) in evidence.into_iter().take(3) {
+            assert_eq!(retry.code(), code);
+        }
     }
 
     /// Native contract (pure supplement): each terminal evidence Leave code
@@ -655,6 +808,9 @@ mod tests {
         ];
         for (code, leave) in codes {
             assert_eq!(Leave::of(code), leave, "{code}");
+        }
+        for (code, leave) in codes.into_iter().take(5) {
+            assert_eq!(leave.code(), code, "{leave:?}");
         }
     }
 

@@ -83,6 +83,10 @@ fixtures, proofs that instrumentation and worker isolation work, a CRAP score
 of 5 or less on every shipped function (using coverage), and mutation testing
 with no survivors.
 
+Test code is not shipped, so neither score applies to it: an inline
+`mod tests`, a crate's `tests/` folder, and a test-only module file under its
+`src/`, which is any `tests.rs` and any file in a `tests/` folder below `src/`.
+
 It comes in two levels:
 
 - The **ticket gate**, `cargo xtask check`, measures load once (see below) and

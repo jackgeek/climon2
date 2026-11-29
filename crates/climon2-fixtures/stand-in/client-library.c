@@ -13,6 +13,10 @@
  * fail with CM1_INTERNAL_ERROR instead of aborting, so a test sees exactly what
  * a caller passes.
  *
+ * It lists three capabilities: `status-v1`, a token that is not UTF-8 and
+ * an empty one with no data;
+ * NO_CAPABILITIES lists none, with no token data.
+ *
  * Release-check defects: EXTRA_EXPORT and HOOK_MARKER.
  * Loader defects: NO_BOOTSTRAP (no climon2_client_get_interface export),
  * UNSUPPORTED (refuses revision 1), BOOTSTRAP_STATUS=<code> (answers revision
@@ -137,10 +141,24 @@ static const uint8_t release[] = RELEASE;
 #define RELEASE_TEXT {release, sizeof release - 1}
 #endif
 
+#ifdef NO_CAPABILITIES
+#define CAPABILITIES {0, 0}
+#else
+static const uint8_t status_token[] = "status-v1";
+static const uint8_t odd_token[] = "odd-\xff";
+static const cm1_bytes capabilities[] = {
+    {status_token, sizeof status_token - 1},
+    {odd_token, sizeof odd_token - 1},
+    {0, 0},
+};
+#define CAPABILITIES {capabilities, 3}
+#endif
+
 __attribute__((used)) static const cm1_description description = {
     .revision = REVISION,
     .reserved = RESERVED,
     .release = RELEASE_TEXT,
+    .capabilities = CAPABILITIES,
     .requirements = {
         .release_bytes = 5000000,
         .instance_bytes = INSTANCE_BYTES,

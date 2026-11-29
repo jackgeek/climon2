@@ -186,6 +186,7 @@ fn two_loads_of_one_version_share_one_library() {
         ],
         [2, 3, 4, 0]
     );
+    assert_eq!(first.capabilities(), ["status-v1", "odd-\u{fffd}", ""]);
     for (library, path) in [(first, &first_path), (other, &other_path)] {
         let functions = library.functions();
         assert_eq!(image(functions.create as *const c_void), *path);
@@ -265,6 +266,16 @@ fn contained_bootstrap_failure_is_refused_and_recoverable() {
     assert!(error.to_string().contains("CM1_INTERNAL_ERROR"), "{error}");
     let library = loader.load(&version("0.1.0")).unwrap();
     assert_eq!(library.requirements().workers, 2);
+}
+
+/// A description that lists no capabilities, with no token data, loads
+/// with none (#503: a relay passes the list on unchanged).
+#[test]
+fn a_description_without_capabilities_loads_with_none() {
+    let home = Home::new();
+    home.stand_in("0.1.0", "0.1.0", &["-DNO_CAPABILITIES"]);
+    let library = Loader::new(home.home()).load(&version("0.1.0")).unwrap();
+    assert!(library.capabilities().is_empty());
 }
 
 /// LIB-02 Fault (contained bootstrap failure; malformed description; owner

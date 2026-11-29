@@ -1,5 +1,6 @@
 //! The on-path proxy and the link peer stand-in against a link connection
-//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04.
+//! at the Link layer (#494): SEC-02, SEC-03 and the second half of SEC-04,
+//! and a forgotten key's half of SEC-09 (#507).
 
 mod samples;
 mod support;
@@ -11,6 +12,7 @@ use climon2_link::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::{Harness, Seeded};
 use wire::{
@@ -290,6 +292,30 @@ fn sec_04_an_unknown_key_gets_only_close_not_paired() {
     );
 }
 
+/// SEC-09 (T10-11): a hub monitor the relay has forgotten still holds its
+/// keypair and completes the handshake, but gets only "not paired": the
+/// relay remembers its key no longer. The same key links while it is
+/// remembered.
+#[test]
+fn sec_09_a_forgotten_key_gets_only_not_paired() {
+    let thief = key(0x66);
+    let hub = || hub_end(thief.clone(), relay_key().public());
+    let mut remembered = Harness::new(hub(), relay_end(relay_key(), &[thief.public()]));
+    remembered.run();
+    assert!(matches!(remembered.hub.link(), Link::Established(_)));
+
+    let mut forgotten = Harness::new(hub(), relay_end(relay_key(), &[hub_key().public()]));
+    forgotten.run();
+    assert_eq!(
+        forgotten.hub.link(),
+        &Link::Ended(Ended::Closed(RelayClose::NotPaired))
+    );
+    assert_eq!(
+        forgotten.relay.link(),
+        &Link::Ended(Ended::Left(RelayClose::NotPaired))
+    );
+}
+
 /// The control: the same stand-in with a remembered key gets the relay's
 /// Hello.
 #[test]
@@ -321,12 +347,12 @@ fn answer_to(mut relay: RelayEnd, byte: u8) -> (RelayEnd, Vec<Vec<u8>>, bool) {
 }
 
 /// AUTH-04, the Link layer: a relay refuses a hub monitor it remembers with
-/// the reason its caller gives, a Close alone in answer to the hub
+/// the reason its admission gives, a Close alone in answer to the hub
 /// monitor's Hello, while another remembered hub monitor still links. A key
-/// the relay does not remember still gets "not paired", so it learns
-/// nothing of the refusal.
+/// the relay does not remember still gets "not paired", and its admission
+/// is never asked, so it learns nothing of the refusal.
 #[test]
-fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
+fn auth_04_a_remembered_key_is_refused_with_the_admissions_reason() {
     let reasons = [
         (RelayClose::OnHold, 5),
         (RelayClose::Busy, 6),
@@ -335,7 +361,9 @@ fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
     let remembered = [key(0x55).public(), key(0x66).public()];
     for (reason, code) in reasons {
         let refusing = |remembered: &[_]| {
-            relay_end(relay_key(), remembered).refusing(key(0x55).public(), reason)
+            let refused = key(0x55).public();
+            relay_end(relay_key(), remembered)
+                .admitting(move |hub| (*hub == refused).then_some(reason))
         };
 
         let (relay, units, closed) = answer_to(refusing(&remembered), 0x55);
@@ -350,12 +378,38 @@ fn auth_04_a_remembered_key_is_refused_with_the_callers_reason() {
         let (_, units, _) = answer_to(refusing(&remembered[1..]), 0x55);
         assert_eq!(units, [close_unit(4)], "{reason:?}");
     }
+}
 
-    let twice = relay_end(relay_key(), &remembered)
-        .refusing(key(0x55).public(), RelayClose::Busy)
-        .refusing(key(0x55).public(), RelayClose::OnHold);
-    let (_, units, _) = answer_to(twice, 0x55);
-    assert_eq!(units, [close_unit(5)], "the later refusal");
+/// U6, W3: a relay decides whether to admit a remembered hub monitor when
+/// its Hello arrives, the moment the relay first treats it as linked, and
+/// not at the handshake, which anyone who recorded one can replay. It asks
+/// once, of that hub monitor's key, and never for a key it does not
+/// remember.
+#[test]
+fn the_admission_is_asked_once_when_the_hello_arrives() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let refusal = Arc::new(Mutex::new(None));
+    let admitting = |remembered: &[_]| {
+        let (asked, refusal) = (Arc::clone(&asked), Arc::clone(&refusal));
+        relay_end(relay_key(), remembered).admitting(move |hub| {
+            asked.lock().unwrap().push(*hub);
+            *refusal.lock().unwrap()
+        })
+    };
+
+    let mut relay = admitting(&[key(0x55).public()]);
+    let mut stand_in = StandIn::dial(&mut relay, [0x55; 32], relay_key().public());
+    assert!(asked.lock().unwrap().is_empty(), "asked at the handshake");
+    *refusal.lock().unwrap() = Some(RelayClose::Busy);
+    let hello = stand_in.record(&wire::HELLO);
+    let output = step(&mut relay, SECOND, Input::Bytes(&hello));
+    assert_eq!(stand_in.open(&output.bytes), [close_unit(6)]);
+    assert_eq!(*asked.lock().unwrap(), [key(0x55).public()]);
+
+    asked.lock().unwrap().clear();
+    let (_, units, _) = answer_to(admitting(&[key(0x66).public()]), 0x55);
+    assert_eq!(units, [close_unit(4)]);
+    assert!(asked.lock().unwrap().is_empty(), "asked of an unknown key");
 }
 
 /// SEC-04: a stand-in relay that holds the wrong identity key receives the
@@ -459,4 +513,30 @@ fn the_hellos_are_due_30_seconds_after_the_connection_began() {
     let output = step(&mut hub, 30 * SECOND, Input::Tick);
     assert!(output.close && output.bytes.is_empty());
     assert_eq!(hub.link(), &Link::Ended(Ended::Failed));
+}
+
+/// SEC-05 (V19): an on-path forger answers a hub monitor's dial with an
+/// opening refusal the relay never sent, here "no shared revision" naming
+/// revision 2 only. The refusal is unauthenticated, so the hub monitor
+/// believes it: that dial ends incompatible, with nothing sent after the
+/// request. It costs that dial and nothing else: the same pairing's next
+/// dial, unforged, links, because every connection negotiates afresh.
+#[test]
+fn sec_05_a_forged_refusal_costs_one_dial_and_nothing_else() {
+    let forged = [
+        0x02, 0x00, 0x00, 0x01, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let (mut hub, _) = paired();
+    assert_eq!(step(&mut hub, Duration::ZERO, Input::Tick).bytes, REQUEST);
+    let output = step(&mut hub, SECOND, Input::Bytes(&forged));
+    assert!(output.close && output.bytes.is_empty(), "{output:?}");
+    assert!(
+        matches!(hub.opening(), climon2_link::Opening::Incompatible { .. }),
+        "{:?}",
+        hub.opening()
+    );
+    assert!(matches!(hub.link(), Link::Pending | Link::Ended(_)));
+
+    let next = linked();
+    assert!(matches!(next.relay.end.link(), Link::Established(_)));
 }

@@ -541,3 +541,41 @@ fn rev_04_unknown_capability_tokens_are_ignored() {
     assert_eq!(peer.hello, wire::relay_hello(), "the tokens are not kept");
     assert_eq!(stand_in.first.bytes.len(), 2 + 5 + 27 + 16, "no token sent");
 }
+
+/// Each reason reads as the Close page names it, for the screens and logs
+/// of either end.
+#[test]
+fn each_close_reason_reads_as_the_close_page_names_it() {
+    let relay_reasons = [
+        (RelayClose::Cut, "cut by the relay's user"),
+        (RelayClose::Stopping, "relay stopping"),
+        (RelayClose::Restarting, "relay restarting for an upgrade"),
+        (RelayClose::NotPaired, "not paired"),
+        (RelayClose::OnHold, "on hold"),
+        (RelayClose::Busy, "busy with another hub monitor"),
+        (
+            RelayClose::Replaced,
+            "replaced by a newly paired hub monitor",
+        ),
+        (RelayClose::ProtocolViolation, "protocol violation"),
+        (
+            RelayClose::Superseded,
+            "superseded by its own new connection",
+        ),
+    ];
+    for (reason, text) in relay_reasons {
+        assert_eq!(reason.to_string(), text);
+    }
+    let hub_reasons = [
+        (HubClose::ProtocolViolation, "protocol violation"),
+        (
+            HubClose::Disconnected,
+            "hub monitor disconnected by its user",
+        ),
+        (HubClose::Forgotten, "forgotten by the hub monitor"),
+        (HubClose::Stopped, "hub monitor stopped"),
+    ];
+    for (reason, text) in hub_reasons {
+        assert_eq!(reason.to_string(), text);
+    }
+}
