@@ -434,6 +434,7 @@ dependencies = [
  "climon2-vt",
  "ratatui",
  "ratatui-core",
+ "serde_json",
  "tempfile",
  "tracing",
  "unicode-width",

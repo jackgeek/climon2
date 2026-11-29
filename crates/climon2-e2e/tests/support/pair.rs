@@ -530,10 +530,16 @@ pub fn headless(package: &Package, command: &[&str]) -> String {
 /// `c2 monitor pair <address>` in `hub`'s home with stdin a pipe holding
 /// `stdin`, and `env` set over the isolated environment.
 pub fn pair_piped(hub: &Package, address: &str, stdin: &str, env: &[(&str, &str)]) -> Output {
+    piped(hub, &["monitor", "pair", address], stdin, env)
+}
+
+/// `c2 <args>` in `hub`'s home with stdin a pipe holding `stdin`, and
+/// `env` set over the isolated environment.
+pub fn piped(hub: &Package, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
     let isolated = hub.command("c2");
     let mut command = process_command(hub.executable_home().join("c2"));
     command
-        .args(["monitor", "pair", address])
+        .args(args)
         .env_clear()
         .envs(isolated.iter_full_env_as_str())
         .envs(env.iter().copied())

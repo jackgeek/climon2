@@ -1,9 +1,10 @@
 //! The pairing key schedule and the pairing confirmation message, as the
 //! protocol's pairing confirmation page gives them: four keys from the CPace
 //! key by HKDF with SHA-512, a confirmation by HMAC with SHA-512, and a
-//! ChaCha20-Poly1305 box that holds the sender's key and name.
+//! ChaCha20-Poly1305 box that holds the sender's key and name, and in the
+//! relay's, its answer.
 
-use super::{Introduction, cpace, framed};
+use super::{cpace, framed};
 use crate::opening::Transcript;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
@@ -75,37 +76,35 @@ impl Confirmed {
         ChaCha20Poly1305::new(&self.derive(sender.infos().1).into())
     }
 
-    /// The pairing confirmation `sender` sends to hand over `introduction`,
+    /// The pairing confirmation `sender` sends with `plaintext` in its box,
     /// as it crosses the byte stream.
-    pub(crate) fn message(&self, sender: Sender, introduction: &Introduction) -> Vec<u8> {
+    pub(crate) fn message(&self, sender: Sender, plaintext: &[u8]) -> Vec<u8> {
         let mut body = self.mac(sender).finalize().into_bytes().to_vec();
         let plaintext = Payload {
-            msg: &introduction.encode(),
+            msg: plaintext,
             aad: &body.clone(),
         };
         let sealed = self
             .cipher(sender)
             .encrypt(&Nonce::default(), plaintext)
-            .expect("a box of at most 113 bytes");
+            .expect("a box of at most 114 bytes");
         body.extend(sealed);
         framed(&body)
     }
 
-    /// What the body of `sender`'s pairing confirmation hands over. Nothing
-    /// unless its Confirmation is the one this end computes, its box opens
-    /// under this end's key and the plaintext keeps the layout.
-    pub(crate) fn open(&self, sender: Sender, body: &[u8]) -> Option<Introduction> {
+    /// The plaintext of the box of `sender`'s pairing confirmation, whose
+    /// body is `body`. Nothing unless its Confirmation is the one this end
+    /// computes and its box opens under this end's key.
+    pub(crate) fn open(&self, sender: Sender, body: &[u8]) -> Option<Vec<u8>> {
         let (confirmation, sealed) = body.split_at_checked(CONFIRMATION_SIZE)?;
         self.mac(sender).verify_slice(confirmation).ok()?;
         let ciphertext = Payload {
             msg: sealed,
             aad: confirmation,
         };
-        let plaintext = self
-            .cipher(sender)
+        self.cipher(sender)
             .decrypt(&Nonce::default(), ciphertext)
-            .ok()?;
-        Introduction::decode(&plaintext)
+            .ok()
     }
 }
 
@@ -118,6 +117,7 @@ mod tests {
 
     use super::*;
     use crate::opening::{REPLY_SIZE, REQUEST_SIZE};
+    use crate::pairing::{Answer, Introduction};
 
     fn hex(text: &str) -> Vec<u8> {
         let digits: Vec<u8> = text
@@ -149,10 +149,10 @@ mod tests {
         914277c2f97bcc36e382a374361ddad86fcf3981a89b11a11c9fb83888189f91
         280e8b9757570577a5dc538a2520a4538f74fd8d41a1188fc1";
     const RELAY_CONFIRMATION: &str = "
-        007b783f0a2d6a78bdbfa2c76c816ee6a2ccb55a99e1677ebcc89a53784f7406
+        007c783f0a2d6a78bdbfa2c76c816ee6a2ccb55a99e1677ebcc89a53784f7406
         83e3ef2bc3368505ae211ae82738ec8a47fae012aecdb4325d997477eccc2e95
-        91ce993329b7af0698558f00c312ee24cc615ef4729d96e1740cf61bb07f574c
-        f56e74f58d3b95bbd717406ae6e5ad10aa3626c80494c35b80ebeca844";
+        91ce39322ab6a8079b548001c013e925cf6041f5719c91e0770df91ab37e504d
+        f66fc19d2c4440bedf5e0f67f1bb7e8d45a950babd4474b8bae1ccd37a66";
 
     fn confirmed() -> Confirmed {
         let transcript = hex(TRANSCRIPT);
@@ -197,11 +197,11 @@ mod tests {
         let confirmed = confirmed();
 
         assert_eq!(
-            confirmed.message(Sender::Hub, &hub()),
+            confirmed.message(Sender::Hub, &hub().encode()),
             hex(HUB_CONFIRMATION)
         );
         assert_eq!(
-            confirmed.message(Sender::Relay, &relay()),
+            confirmed.message(Sender::Relay, &Answer::Paired.boxed(&relay())),
             hex(RELAY_CONFIRMATION)
         );
     }
@@ -212,8 +212,11 @@ mod tests {
         let hub_body = &hex(HUB_CONFIRMATION)[2..];
         let relay_body = &hex(RELAY_CONFIRMATION)[2..];
 
-        assert_eq!(confirmed.open(Sender::Hub, hub_body), Some(hub()));
-        assert_eq!(confirmed.open(Sender::Relay, relay_body), Some(relay()));
+        assert_eq!(confirmed.open(Sender::Hub, hub_body), Some(hub().encode()));
+        assert_eq!(
+            confirmed.open(Sender::Relay, relay_body),
+            Some(Answer::Paired.boxed(&relay()))
+        );
         assert_eq!(confirmed.open(Sender::Relay, hub_body), None);
         assert_eq!(confirmed.open(Sender::Hub, relay_body), None);
     }
