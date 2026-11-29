@@ -121,6 +121,12 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "terminal_windows",
         "--test",
         "handoff_windows",
+        "--test",
+        "seam_key_storage",
+        "--test",
+        "pairing_store",
+        "--test",
+        "key_storage_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
@@ -162,6 +168,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "monitor_windows",
         "--test",
         "packaged_windows",
+        "--test",
+        "relay_windows",
     ],
 ];
 
@@ -901,6 +909,7 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         | Some("crates/climon2-install/src/platform/macos.rs") => Some("macos"),
         Some("crates/climon2-platform/src/home/windows.rs")
         | Some("crates/climon2-platform/src/private/windows.rs")
+        | Some("crates/climon2-platform/src/key_storage/windows.rs")
         | Some("crates/climon2-launcher/src/handoff/windows.rs")
         | Some("crates/climon2-cli/src/windows.rs")
         | Some("crates/climon2-platform/src/process/windows.rs")
@@ -3061,6 +3070,10 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-platform/src/home/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/private/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/key_storage/windows.rs",
                 cfg!(windows),
             ),
             (
