@@ -1,6 +1,6 @@
 # Stream refused — `0x22`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its causes and its order; the relay refuses a stream it cannot start with every cause but out of resources, which comes with `relay.limits` ([#514](https://github.com/jackgeek/climon2/issues/514)), and the hub monitor treats each as a client that could not start, retried passively unless the revision is unsupported (#503); no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its causes and its order; the relay refuses a stream it cannot start with each cause, out of resources when its admission under `relay.limits` is short ([#514](https://github.com/jackgeek/climon2/issues/514)); the hub monitor treats each as a client that could not start, retried passively unless the revision is unsupported (#503), and shows a relay out of resources as `Awaiting resources`, retried at its admission rate (#514); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that the client
 asked for by [Open stream](stream-open.md) could not start. It ends the
 stream. See the [overview](../README.md),
