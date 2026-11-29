@@ -659,9 +659,9 @@ impl Stream {
         }
     }
 
-    /// A Notification, a Progress changed or a Clipboard, after the Initial metadata
+    /// A Notification or a Progress changed, after the Initial metadata
     /// with its family selected; any other record, or one of these out of
-    /// place, is a presentation record's to judge.
+    /// place, is a clipboard or presentation record's to judge.
     fn notice(&mut self, message: ServerMessage) -> Result<Event, Fault> {
         match message {
             ServerMessage::Notification(notification) if self.reports(Family::NotificationV1) => {
@@ -670,6 +670,15 @@ impl Stream {
             ServerMessage::ProgressChanged(changed) if self.reports(Family::ProgressV1) => Ok(
                 Event::Metadata(Metadata::Report(Report::Progress(changed.progress))),
             ),
+            message => self.copy(message),
+        }
+    }
+
+    /// A Clipboard after the Initial metadata with `clipboard-v1` selected
+    /// (#476); any other record, or one out of place, is a presentation
+    /// record's to judge.
+    fn copy(&mut self, message: ServerMessage) -> Result<Event, Fault> {
+        match message {
             ServerMessage::Clipboard(clipboard) if self.reports(Family::ClipboardV1) => {
                 Ok(Event::Metadata(Metadata::Report(Report::from(clipboard))))
             }

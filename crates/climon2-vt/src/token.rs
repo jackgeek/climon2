@@ -485,26 +485,25 @@ impl Base64 {
     /// low bits of a final partial group clear, and at most the padding that
     /// group needs.
     pub fn valid(&self) -> bool {
-        let (padding, unused) = match self.phase {
-            0 => (0, 0),
-            2 => (2, 0x0f),
-            3 => (1, 0x03),
-            _ => return false,
+        let Some((padding, unused)) = GROUPS[usize::from(self.phase)] else {
+            return false;
         };
         !self.invalid && self.padding <= padding && self.last & unused == 0
     }
 }
 
+/// By how many data characters a final group holds: the padding it may
+/// take and the low bits of its last character that must be clear. A lone
+/// character is no group.
+const GROUPS: [Option<(u8, u8)>; 4] = [Some((0, 0)), None, Some((2, 0x0f)), Some((1, 0x03))];
+
+/// The standard base64 alphabet, in value order.
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 /// A standard base64 character's value.
 fn value(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
+    let position = ALPHABET.iter().position(|&known| known == byte)?;
+    u8::try_from(position).ok()
 }
 
 /// A C0 control vte executes wherever it sits, in text or inside a
