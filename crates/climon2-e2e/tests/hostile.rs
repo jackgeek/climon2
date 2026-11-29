@@ -134,6 +134,7 @@ fn answering(played: BTreeMap<[u8; 16], Played>) -> support::hostile::Answer {
                 Played::Titled(_) | Played::Hijacking(_) | Played::Withholding(_) => {
                     vec![RelayStream::Opened(StreamOpened {
                         capabilities: vec!["status-v1".into()],
+                        controlled: false,
                     })]
                 }
                 Played::Refused => vec![RelayStream::Refused(StreamRefused {
