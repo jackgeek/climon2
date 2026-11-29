@@ -98,10 +98,13 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     install_second_release(&relay.package);
     restarted(&mut relay, pid, RELINKED);
     lists(&mut monitor, &[&["yak", RELAYED]]);
-    assert_eq!(
-        links_file(&hub, "relays.json").unwrap()["relays"],
-        paired["relays"]
-    );
+    // The same pairing, its keys and all: only when it last linked moves
+    // on, as each link records it (STO-07, #513).
+    let mut relinked = links_file(&hub, "relays.json").unwrap()["relays"].clone();
+    let (before, after) = (&paired["relays"][0], &mut relinked[0]);
+    assert!(after["last_linked_at"].as_u64() >= before["last_linked_at"].as_u64());
+    after["last_linked_at"] = before["last_linked_at"].clone();
+    assert_eq!(relinked, paired["relays"]);
 
     leave(monitor);
     let log = logged(&relay.package, "relay-");
