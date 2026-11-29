@@ -493,7 +493,7 @@ mod hold {
         fn forgotten_by_relay(&self, dialled: &Relay) {
             let marked = crate::links::change_relays(&self.store, |relays| {
                 super::mark_forgotten(relays, dialled);
-                Ok(())
+                io::Result::Ok(())
             });
             if let Err(error) = marked {
                 tracing::error!(%error, relay = dialled.name, "relay's forgetting not recorded");

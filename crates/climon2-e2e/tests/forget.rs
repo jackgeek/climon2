@@ -36,7 +36,12 @@ const QUIET: Duration = Duration::from_secs(2);
 /// The one relay `hub` remembers.
 fn record(hub: &Package) -> Value {
     let relays = links_file(hub, "relays.json").expect("relays.json");
-    let [relay] = relays["relays"].as_array().unwrap().clone().try_into().unwrap();
+    let [relay] = relays["relays"]
+        .as_array()
+        .unwrap()
+        .clone()
+        .try_into()
+        .unwrap();
     relay
 }
 
@@ -77,7 +82,12 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
     relay.forget(&hub_fingerprint(&hub)[..9]);
     says(&hub, "monitor", NOT_PAIRED, 1);
     relay.wait_for(" Listening");
-    says(&relay.package, "relay", "it needs a new PIN to pair again", 1);
+    says(
+        &relay.package,
+        "relay",
+        "it needs a new PIN to pair again",
+        1,
+    );
     assert!(hub_monitors(&relay).is_empty());
     let kept = record(&hub);
     assert_eq!(kept["forgotten_by_relay"], true);
@@ -104,7 +114,10 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
     assert_eq!(paired["name"], "yak");
     assert_eq!(paired["address"], before["address"]);
     assert_eq!(paired["forgotten_by_relay"], false);
-    assert_ne!(paired["public_key"], before["public_key"], "a fresh keypair");
+    assert_ne!(
+        paired["public_key"], before["public_key"],
+        "a fresh keypair"
+    );
     relay.wait_for(LINKED);
     lists(&mut monitor, &[&["yak", RELAYED]]);
     assert_eq!(hub_monitors(&relay).len(), 1);
@@ -153,10 +166,18 @@ fn sto_04_forgetting_a_linked_relay_closes_its_link_and_the_relay_drops_it() {
 
     let forgot = forget(&hub, "yak");
     assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-    assert!(forgot.stdout.is_empty() && forgot.stderr.is_empty(), "{forgot:?}");
+    assert!(
+        forgot.stdout.is_empty() && forgot.stderr.is_empty(),
+        "{forgot:?}"
+    );
     let relays = links_file(&hub, "relays.json").unwrap();
     assert_eq!(relays["relays"], Value::Array(Vec::new()));
-    says(&relay.package, "relay", "ended: forgotten by the hub monitor", 1);
+    says(
+        &relay.package,
+        "relay",
+        "ended: forgotten by the hub monitor",
+        1,
+    );
     let deleted = format!("{print} forgot this relay; its pairing is deleted");
     says(&relay.package, "relay", &deleted, 1);
     assert!(hub_monitors(&relay).is_empty());
