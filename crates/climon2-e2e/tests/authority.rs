@@ -14,14 +14,14 @@ mod support;
 
 use climon2_test_term::Terminal;
 use std::{
-    fs, thread,
+    thread,
     time::{Duration, Instant},
 };
 use support::{
     Package, TIMEOUT,
     pair::{
         RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, leave, links_file,
-        lists, pair, pair_piped, rename,
+        lists, pair, pair_piped, rename, says, times,
     },
 };
 
@@ -29,35 +29,6 @@ use support::{
 const RELAYED: &str = "/bin/bash -c until";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
-
-/// The contents of every general log `package` wrote whose name starts
-/// with `role`.
-fn logged(package: &Package, role: &str) -> String {
-    let logs = package.logs().into_iter().filter(|path| {
-        let name = path.file_name().unwrap().to_string_lossy();
-        name.starts_with(role)
-    });
-    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
-}
-
-/// How many times `package`'s `role` logs say `text`.
-fn times(package: &Package, role: &str, text: &str) -> usize {
-    logged(package, role).matches(text).count()
-}
-
-/// Waits until `package`'s `role` logs say `text` `count` times.
-fn says(package: &Package, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(package, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} logged {} times, not {count}:\n{}",
-            times(package, role, text),
-            logged(package, role)
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
-}
 
 /// The key fingerprint of the hub monitor's key for its first pairing.
 fn hub_fingerprint(hub: &Package) -> String {

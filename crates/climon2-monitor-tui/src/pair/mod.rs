@@ -1,7 +1,9 @@
-//! `c2 monitor pair <host:port>` (spec #488, CM10-15): reads the PIN of the
-//! relay's link invitation in this process, then pairs through the monitor
-//! library. The PIN comes from an echoing prompt on a terminal, or from one
-//! line of stdin, and from nowhere else (P13).
+//! `c2 monitor pair <host:port>` and `pair <relay>` (spec #488, CM10-15):
+//! reads the PIN of the relay's link invitation in this process, then
+//! pairs, or pairs again, through the monitor library. The PIN comes from
+//! an echoing prompt on a terminal, or from one line of stdin, and from
+//! nowhere else (P13). `c2 monitor forget <relay>` (CM16-18) forgets a
+//! remembered relay, asking nothing and printing nothing.
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
     Error, Startup,
@@ -12,23 +14,39 @@ use std::io::{self, BufRead, IsTerminal, Write};
 const PROMPT: &[u8] = b"PIN: ";
 const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
-/// Pairs with the relay at `address`, as the user typed it. Success prints
-/// one line to stdout naming the relay and its key fingerprint, to compare
-/// with the relay's screen, and exits 0. Every failure is the climon2 error
-/// code, with its reason.
+/// Pairs with the relay `address` names, as the user typed it: an address,
+/// or a remembered relay to pair again with. Success prints one line to stdout naming the relay
+/// and its key fingerprint, to compare with the relay's screen, and exits
+/// 0. Every failure is the climon2 error code, with its reason.
 /// What it does is recorded in the CLI's general log (R1, R14).
 pub(crate) fn run(address: &str) -> Result<u32, Error> {
     let startup = Startup::read_command()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
-    let filter = std::env::var("CLIMON2_LOG").ok();
-    let dispatch = startup.log.dispatch(filter.as_deref())?;
-    let paired = tracing::dispatcher::with_default(&dispatch, || {
+    let paired = logged(&startup, || {
         links::pair(&startup.home, address, pin, largest_record)
-    })
+    })?
     .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired));
     Ok(0)
+}
+
+/// Forgets the remembered relay `relay` names, and exits 0 once the store
+/// is written. Every failure is the climon2 error code, with its reason.
+/// What it does is recorded in the CLI's general log (R1, R14).
+pub(crate) fn forget(relay: &str) -> Result<u32, Error> {
+    let startup = Startup::read_command()?;
+    logged(&startup, || links::forget(&startup.home, relay))?
+        .map_err(|unnamed| Error::new(CLIMON2_ERROR, unnamed))?;
+    Ok(0)
+}
+
+/// Runs `work` logging to the command's general log, at the level
+/// `CLIMON2_LOG` sets.
+fn logged<T>(startup: &Startup, work: impl FnOnce() -> T) -> Result<T, Error> {
+    let filter = std::env::var("CLIMON2_LOG").ok();
+    let dispatch = startup.log.dispatch(filter.as_deref())?;
+    Ok(tracing::dispatcher::with_default(&dispatch, work))
 }
 
 /// The PIN the user types: at an echoing prompt on a terminal, or as one

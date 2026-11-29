@@ -593,6 +593,7 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
         paired_at: 1,
         last_linked_at: Some(1),
         disconnected: false,
+        forgotten_by_relay: false,
     };
     (relay, own)
 }
@@ -614,6 +615,12 @@ pub fn monitor_log(home: &Path) -> String {
     logs.map(path)
         .map(|path| fs::read_to_string(path).unwrap())
         .collect()
+}
+
+/// The records of the relays `home` remembers.
+pub fn records(home: &Path) -> Vec<Relay> {
+    let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
+    pairing::load_relays(&store).unwrap().records().to_vec()
 }
 
 /// The relays `home` remembers, each as its name, address and key.
