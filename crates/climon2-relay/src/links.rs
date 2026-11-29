@@ -2047,17 +2047,10 @@ mod tests {
     #[test]
     fn pair_03_a_failed_pairing_attempt_is_reported_with_its_address() {
         let relay = running();
-        let pin = relay.mint();
-        let wrong: String = pin.to_string().replace('-', "");
-        let last = (wrong.as_bytes()[7] - b'0' + 1) % 10;
-        let wrong = Pin::parse(&format!("{}{last}", &wrong[..7])).unwrap();
+        let wrong = wrong(&relay.mint());
         drop(relay.dial());
         relay.pair(wrong, "laptop");
-        let deadline = std::time::Instant::now() + WAIT;
-        while relay.links.shown().failed.is_none() {
-            assert!(std::time::Instant::now() < deadline, "never reported");
-            thread::sleep(Duration::from_millis(5));
-        }
+        failures(&relay, 1);
         let shown = relay.links.shown();
         assert_eq!(shown.failed.unwrap().ip(), std::net::Ipv4Addr::LOCALHOST);
         let [event] = shown.events.try_into().unwrap();
@@ -2071,6 +2064,47 @@ mod tests {
         );
         relay.links.minted();
         assert_eq!(relay.links.shown().failed, None);
+    }
+
+    /// A PIN that differs from `pin` in its last digit.
+    fn wrong(pin: &Pin) -> Pin {
+        let wrong: String = pin.to_string().replace('-', "");
+        let last = (wrong.as_bytes()[7] - b'0' + 1) % 10;
+        Pin::parse(&format!("{}{last}", &wrong[..7])).unwrap()
+    }
+
+    /// Waits until `relay`'s events report `count` failed pairing attempts.
+    fn failures(relay: &Running, count: usize) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let failed = |relay: &Running| {
+            let events = relay.links.shown().events;
+            let failed = events
+                .iter()
+                .filter(|event| event.contains("pairing attempt failed"));
+            failed.count()
+        };
+        while failed(relay) < count {
+            assert!(std::time::Instant::now() < deadline, "never reported");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// PAIR-03 (RT10): the failed attempt that uses the invitation up is
+    /// reported with no attempts left.
+    #[test]
+    fn pair_03_the_attempt_that_uses_an_invitation_up_leaves_none() {
+        let relay = running();
+        let wrong = wrong(&relay.mint());
+        for count in 1..=3 {
+            relay.pair(wrong.clone(), "laptop");
+            failures(&relay, count);
+        }
+        let events = relay.links.shown().events;
+        let last = events.last().unwrap();
+        assert!(
+            last.ends_with("(unauthenticated): 0 attempts left"),
+            "{last}"
+        );
     }
 
     /// RT2, AUTH-06: while linked, the sessions served are shown by ID and
