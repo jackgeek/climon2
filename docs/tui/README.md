@@ -16,4 +16,5 @@ colours are listed, with their `ST-` IDs, in
 | [keyboard.md](keyboard.md) | The two key modes, commands and default keys, the kitty keyboard protocol, the command palette, the key bindings screen and remapping. |
 | [session-details.md](session-details.md) | The bottom drawer: a session's name, colour and note, where they are kept, and where they show. |
 | [layers.md](layers.md) | The z order of every element, and how the mouse and animation follow it. |
+| [toasts.md](toasts.md) | Where toasts appear, their margin, border colours and settings. |
 | [colours.md](colours.md) | The palette, the colour and style of every session state, colour queries, animation colour rules, monochrome, and the `tui` theme settings. |

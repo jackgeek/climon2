@@ -226,6 +226,10 @@ them. They will sit in a new top-level `tui` section:
     "toast_hold": 2000,
     "toast_fade": 300
   },
+  "toast": {
+    "position": "bottom-right",  // top, center or bottom, then -left, -middle or -right
+    "margin": { "rows": 1, "columns": 2 }
+  },
   "color": "auto",               // "never": no colour (NO_COLOR also does this)
   "theme": {
     "status": {
@@ -246,6 +250,11 @@ them. They will sit in a new top-level `tui` section:
       "dialling":           { "color": "cyan",         "inverted": true },
       "terminating":        { "color": "red",          "inverted": true },
       "removing":           { "color": "bright-black", "inverted": true }
+    },
+    "toast": {
+      "copy":     { "color": "cyan" },
+      "overflow": { "color": "bright-black" },
+      "hint":     { "color": "magenta" }
     }
   },
   "keys": {
@@ -267,10 +276,15 @@ monitor; your choice is remembered and replaces the setting.
 **Animations.** `animations` turns every animation on or off. Each
 `animation_ms` value is 0 to 5000 milliseconds; 0 makes that step immediate.
 
+**Toasts.** `toast.position` is one of nine places: `top`, `center` or
+`bottom`, then `-left`, `-middle` or `-right`. `toast.margin` keeps toasts
+away from the edges, 0 to 10 rows and columns.
+
 **Colours.** `color` is `"auto"` or `"never"`. Setting the `NO_COLOR`
 environment variable to anything nonempty is the same as `"never"`. Bold and
 inverted styles still apply without colour. Each status under `theme.status`
-takes `color`, `bold` and `inverted`. A colour is `default`, an ANSI name
+takes `color`, `bold` and `inverted`; each toast border under `theme.toast`
+takes `color`. A colour is `default`, an ANSI name
 (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, or
 `bright-` and one of those), `"color(N)"` for a 256-colour index, or
 `"#rrggbb"`. ANSI names follow your terminal's theme; the others do not.

@@ -31,8 +31,8 @@ drawn over the screens at 10000, not even toasts.
 ## Toasts over dialogs
 
 A toast is never placed over the buttons of an element below it, so a click
-meant for a button cannot land on the toast and dismiss it instead. Where a
-toast goes is decided with toasts.
+meant for a button cannot land on the toast and dismiss it instead. See
+[toasts](toasts.md#keeping-clear-of-buttons).
 
 ## Mouse
 
