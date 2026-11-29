@@ -108,11 +108,29 @@ link code uses none of them: its callers do, and pass time and randomness in.
   place, and refuses empty contents. `load(name)` is `Ok(None)` only for a
   missing file; a link, a special file, a file another user owns or can reach,
   an unreadable file and an empty file are each `InvalidData`. A name is one
-  plain file name. Unix only: Windows storage is not yet specified.
+  plain file name. The rules are shared; each platform's body says how a key
+  file is opened, what makes it reachable by others and how it is replaced.
+  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
+  and made durable by flushing the folder. On Windows
+  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
+  holding exactly the private descriptor, and is replaced by a
+  POSIX-semantics rename (`FileRenameInfoEx`), which goes through while
+  climon2's readers hold the file with delete sharing. Where the file system
+  has no such rename it falls back to `MoveFileExW` with write-through. A
+  replace a holder refuses is retried for up to a second, then fails naming
+  the file, and the temporary file is removed.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
+  `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
+  platform with the same expectations; `tests/support/key_files.rs` says
+  what owner-only is on each (a mode on Unix, the private descriptor on
+  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
+  second account is denied `links/` and every key file in it (SEC-07-W).
   `tests/pairing_store.rs` runs that store on a real folder (STO-01, STO-02):
-  the three files are plain `0600` files in a `0700` folder with the
+  the three files are plain owner-only files in an owner-only folder with the
   specified fields, the next process reads them back, every way of damaging a
   file is an error naming it, a removed identity is made again only at a
   relay's start, and a killed writer's `.<name>.<random>.tmp` file is never

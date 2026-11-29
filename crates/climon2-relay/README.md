@@ -157,9 +157,14 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.
-  Events go out in order while the stream's credit covers each, and the
-  client is not drained while one waits. A stream that has waited for
-  three quarters of `deadlines.delivery_stall_ms` ends as fallen behind,
+  Events go out in order while the stream's credit covers each and the
+  link has room (`streams/turns.rs`): nothing it was given before still
+  waits for the socket, which keeps at most 16 KiB unsent
+  (`TCP_NOTSENT_LOWAT`), and at most 16 KiB of events go in one pass, the
+  streams taking turns. The client is not drained while one waits. Other
+  records need no room and go ahead. A stream that has waited, for credit
+  or room, for three quarters of `deadlines.delivery_stall_ms` ends as
+  fallen behind,
   its Stream ended asking for a passive retry in place of the no retry its
   shut-down client reports, so the hub monitor reopens it;
   a session that floods its daemon's 16 MiB live queue first is dropped by
