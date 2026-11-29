@@ -82,7 +82,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   before it sends its confirmation.
 - **Forgetting.** Forgetting a hub monitor deletes its record and closes its
   link now as "not paired", which its next dial gets too; the relay waits
-  for it no more.
+  for it no more. A Hello is admitted under the same lock a forget holds,
+  so a hub monitor forgotten part-way through its handshake, even one whose
+  connection began before, gets "not paired" and never links (#507). A hub
+  monitor that closes its link as "forgotten by the hub monitor" has its
+  record deleted the same way, and an event line says so (#507).
 - **Links.** Every connection gets a thread running the link code's relay
   end while fewer than 8 connections have yet to authenticate
   (`door.rs`); any further one is closed at once, sending nothing. A

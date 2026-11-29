@@ -32,9 +32,9 @@ use climon2_core::{
     pairing::{self, HubMonitor, PublicKey as StoredKey, RelayPairings},
 };
 use climon2_link::{
-    Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, Opening,
-    PairingRun, PublicKey, Randomness, RelayEnd, RelayRecord, Revisions, StaticKey, Time,
-    display_name, drive,
+    Advertisement, Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
+    Next, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord, Revisions,
+    StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
     clock,
@@ -108,6 +108,14 @@ impl Remembered {
     /// Every remembered hub monitor's record.
     fn hubs(&self) -> Vec<HubMonitor> {
         self.store().pairings.hub_monitors.records().to_vec()
+    }
+
+    /// Whether the hub monitor with `key` is remembered now.
+    fn knows(&self, key: &PublicKey) -> bool {
+        let key = StoredKey::new(*key.as_bytes());
+        let store = self.store();
+        let records = store.pairings.hub_monitors.records();
+        records.iter().any(|record| record.public_key == key)
     }
 
     /// Forgets the hub monitor with `key`: its record, if it had one.
@@ -310,17 +318,14 @@ impl Links {
     }
 
     /// The relay's user forgets the hub monitor with `key` (RT12, ST8):
-    /// its record goes, and its link closes now as "not paired".
+    /// its record goes, and its link closes now as "not paired". The
+    /// relay's consent is held throughout, so no Hello of that hub monitor
+    /// is admitted part-way through (#507).
     pub(crate) fn forget(&self, key: &PublicKey) {
         let wall = clock::wall().as_secs();
-        match self.remembered.forget(key) {
-            Ok(Some(hub)) => self.authority.lock().forget(key, &hub.name, wall),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::error!(%error, "relay cannot forget a hub monitor");
-                let line = format!("cannot forget {}: {error}", key.fingerprint());
-                self.authority.lock().event(wall, &line);
-            }
+        let mut authority = self.authority.lock();
+        if let Some(hub) = delete(&self.remembered, &mut authority, key, wall) {
+            authority.forget(key, &hub.name, wall);
         }
     }
 
@@ -435,8 +440,8 @@ fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut plac
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
-    let authority = relay.authority.clone();
-    let mut end = end.admitting(move |hub| authority.lock().admit(number, *hub, now()));
+    let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
+    let mut end = end.admitting(move |hub| admission(&remembered, &authority, number, hub));
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());
@@ -454,11 +459,63 @@ fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut plac
     }
     wire.finish();
     over(&end, relay, number, address);
+    forsaken(end.link(), relay, held.key);
     streams.close();
     while !streams.idle() {
         streams.serve(&mut Over, Instant::now());
         thread::sleep(TICK);
     }
+}
+
+/// Deletes the remembered hub monitor with `key` at `wall`, while the
+/// relay's consent `authority` is held: its record, if it had one. A store
+/// that cannot be written is logged and told as an event line.
+fn delete(
+    remembered: &Remembered,
+    authority: &mut Authority,
+    key: &PublicKey,
+    wall: u64,
+) -> Option<HubMonitor> {
+    remembered.forget(key).unwrap_or_else(|error| {
+        tracing::error!(%error, "relay cannot forget a hub monitor");
+        let line = format!("cannot forget {}: {error}", key.fingerprint());
+        authority.event(wall, &line);
+        None
+    })
+}
+
+/// A link that the hub monitor with `key` closed as "forgotten by the hub
+/// monitor": the relay deletes its entry for it, and an event line says so
+/// (ST9; #507).
+fn forsaken(link: &Link<RelayClose, HubClose>, relay: &Relay, key: Option<PublicKey>) {
+    let (Link::Ended(Ended::Closed(HubClose::Forgotten)), Some(key)) = (link, key) else {
+        return;
+    };
+    let wall = clock::wall().as_secs();
+    let mut authority = relay.authority.lock();
+    if let Some(hub) = delete(&relay.remembered, &mut authority, &key, wall) {
+        let (name, print) = (display_name(&hub.name), key.fingerprint());
+        let line = format!("{name} {print} forgot this relay; its pairing is deleted");
+        authority.event(wall, &line);
+    }
+}
+
+/// What answers the Hello of the hub monitor `hub` on connection `number`:
+/// "not paired" once it is forgotten, though it was remembered when its
+/// connection began, and otherwise the relay's consent. It is decided under
+/// the consent's lock, which a forget holds while it forgets, so a Hello
+/// that arrives during a forget is judged once the forget is done (#507).
+fn admission(
+    remembered: &Remembered,
+    authority: &Consent,
+    number: u64,
+    hub: &PublicKey,
+) -> Option<RelayClose> {
+    let mut consent = authority.lock();
+    if !remembered.knows(hub) {
+        return Some(RelayClose::NotPaired);
+    }
+    consent.admit(number, *hub, now())
 }
 
 /// Connection `number` from `address` is over as `end` says: the relay's
@@ -526,7 +583,8 @@ struct Held {
     connection: u64,
     /// Where it comes from, unauthenticated.
     address: Option<SocketAddr>,
-    linked: bool,
+    /// The key of the hub monitor it linked, once it has.
+    key: Option<PublicKey>,
     sessions: Serving,
 }
 
@@ -535,7 +593,7 @@ impl Held {
         Self {
             connection,
             address,
-            linked: false,
+            key: None,
             sessions: Serving::default(),
         }
     }
@@ -563,7 +621,7 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
         let name = display_name(hub.name());
         relay.authority.lock().paired(key, &name, now(), wall);
     }
-    if let (Link::Established(peer), false) = (end.link(), held.linked) {
+    if let (Link::Established(peer), None) = (end.link(), held.key) {
         relay
             .remembered
             .linked(&peer.key, peer.hello.name(), wall)?;
@@ -575,7 +633,7 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
             release: display_name(peer.hello.release()),
         };
         relay.authority.lock().linked(held.connection, linked, wall);
-        held.linked = true;
+        held.key = Some(peer.key);
     }
     Ok(())
 }
@@ -760,10 +818,7 @@ mod tests {
         tests::{id, live},
     };
     use crate::authority::State;
-    use climon2_link::{
-        Ended, HubClose, HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayClose,
-        RelayStream,
-    };
+    use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
@@ -1049,7 +1104,7 @@ mod tests {
     /// test lets it go.
     struct Holding {
         established: Receiver<()>,
-        letting_go: Arc<AtomicBool>,
+        letting_go: Arc<Mutex<Option<HubClose>>>,
         held: JoinHandle<Link<HubClose, RelayClose>>,
     }
 
@@ -1066,7 +1121,12 @@ mod tests {
 
         /// How the link ended, once let go as "hub monitor disconnected".
         fn let_go(self) -> Link<HubClose, RelayClose> {
-            self.letting_go.store(true, Ordering::Relaxed);
+            self.let_go_as(HubClose::Disconnected)
+        }
+
+        /// How the link ended, once let go as `reason`.
+        fn let_go_as(self, reason: HubClose) -> Link<HubClose, RelayClose> {
+            *self.letting_go.lock().unwrap() = Some(reason);
             self.ended()
         }
     }
@@ -1080,7 +1140,7 @@ mod tests {
                 HubEnd::dialling(Revisions::published(), own, self.identity.public(), hello);
             let mut wire = self.dial();
             let (linked, established) = mpsc::channel();
-            let letting_go = Arc::new(AtomicBool::new(false));
+            let letting_go = Arc::new(Mutex::new(None));
             let go = Arc::clone(&letting_go);
             let held = thread::spawn(move || {
                 let between = |hub: &mut HubEnd| {
@@ -1089,10 +1149,10 @@ mod tests {
                         return Ok(Next::Wait);
                     }
                     let _ = linked.send(());
-                    if !go.load(Ordering::Relaxed) {
+                    let Some(reason) = *go.lock().unwrap() else {
                         return Ok(Next::Wait);
-                    }
-                    hub.close(HubClose::Disconnected).unwrap();
+                    };
+                    hub.close(reason).unwrap();
                     Ok(Next::Step)
                 };
                 drive(&mut hub, &mut wire, &mut System, between).unwrap();
@@ -1911,5 +1971,93 @@ mod tests {
     fn the_acceptor_rests_only_after_the_listener_fails() {
         assert_eq!(rest(&io::ErrorKind::TimedOut.into()), None);
         assert_eq!(rest(&io::Error::from_raw_os_error(24)), Some(ACCEPT_REST));
+    }
+
+    /// A remembered hub monitor, with key byte 1, named "laptop".
+    fn remembering() -> (tempfile::TempDir, Remembered, PublicKey) {
+        let folder = tempfile::tempdir().unwrap();
+        let files = KeyStore::open(&folder.path().join("links")).unwrap();
+        let mut pairings = RelayPairings::default();
+        let record = HubMonitor {
+            public_key: StoredKey::new([1; 32]),
+            name: "laptop".into(),
+            paired_at: 1,
+            last_linked_at: None,
+        };
+        pairings.hub_monitors.insert(record).unwrap();
+        let hub = PublicKey::from_bytes([1; 32]);
+        (folder, Remembered::new(files, pairings), hub)
+    }
+
+    /// ST8 (#507): a hub monitor whose connection began while it was
+    /// remembered, and which is forgotten before its Hello arrives, is
+    /// answered "not paired"; a remembered one is admitted, and a key the
+    /// relay never knew is not.
+    #[test]
+    fn a_hub_monitor_forgotten_before_its_hello_is_not_paired() {
+        let (_folder, remembered, hub) = remembering();
+        let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
+        let stranger = PublicKey::from_bytes([2; 32]);
+        let refused = admission(&remembered, &authority, 1, &stranger);
+        assert_eq!(refused, Some(RelayClose::NotPaired));
+        remembered.forget(&hub).unwrap();
+        let refused = admission(&remembered, &authority, 2, &hub);
+        assert_eq!(refused, Some(RelayClose::NotPaired));
+    }
+
+    /// ST8 (#507): a Hello that arrives while the relay's user forgets its
+    /// hub monitor waits for the forget, which holds the relay's consent,
+    /// and is then answered "not paired": no forgotten key links once.
+    #[test]
+    fn a_hello_during_a_forget_is_not_paired() {
+        let (_folder, remembered, hub) = remembering();
+        let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
+        let forgetting = authority.lock();
+        let admitted = thread::scope(|scope| {
+            let waiting = scope.spawn(|| admission(&remembered, &authority, 1, &hub));
+            thread::sleep(Duration::from_millis(100));
+            remembered.forget(&hub).unwrap();
+            drop(forgetting);
+            waiting.join().unwrap()
+        });
+        assert_eq!(admitted, Some(RelayClose::NotPaired));
+    }
+
+    /// STO-04 (ST9, P18; #507): a hub monitor that forgot this relay closes
+    /// its link with "forgotten by the hub monitor", and the relay deletes
+    /// its entry for it, saying so; another stays, and the forgotten key
+    /// then gets only "not paired".
+    #[test]
+    fn sto_04_a_hub_monitor_that_forgot_the_relay_leaves_its_store() {
+        let relay = running();
+        // The relay is reserved for the hub monitor paired last (PAIR-08).
+        let (other, _) = relay.pair(relay.mint(), "desktop");
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let holding = relay.hold(own.clone(), "laptop");
+        assert!(holding.linked());
+        let left = holding.let_go_as(HubClose::Forgotten);
+        assert_eq!(left, Link::Ended(Ended::Left(HubClose::Forgotten)));
+        let line = format!(
+            " laptop {} forgot this relay; its pairing is deleted",
+            own.public().fingerprint()
+        );
+        let deadline = std::time::Instant::now() + WAIT;
+        while !relay
+            .links
+            .shown()
+            .events
+            .iter()
+            .any(|event| event.ends_with(&line))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{:?}",
+                relay.links.shown()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let [kept] = relay.remembered().try_into().unwrap();
+        assert_eq!(kept.public_key.as_bytes(), other.public().as_bytes());
+        assert_eq!(relay.link(own, "laptop"), closed(RelayClose::NotPaired));
     }
 }
