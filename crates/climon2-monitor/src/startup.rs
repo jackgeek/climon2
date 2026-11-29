@@ -31,6 +31,15 @@ impl Startup {
         Self::configured(&home, log)
     }
 
+    /// [`Startup::read`] for a `c2 monitor` command other than the monitor
+    /// itself, such as `pair`: it logs to the CLI's general log, as any
+    /// command does (R1).
+    pub fn read_command() -> Result<Self, Error> {
+        let home = home::canonical()?;
+        let log = LogFile::general(&home)?;
+        Self::configured(&home, log)
+    }
+
     fn configured(home: &Path, log: LogFile) -> Result<Self, Error> {
         let logged = |error: io::Error| Error::from(error).logged(log.path());
         let installed = installed().map_err(logged)?;
