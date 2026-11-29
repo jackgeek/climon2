@@ -152,6 +152,21 @@ fn revision_1() -> Vec<Scenario> {
             relay_randomness: seed_2,
             cues: Vec::new(),
         },
+        Scenario {
+            name: "pairing-relay-full",
+            notes: "The pairing connection of pairing-correct-pin, but the relay already\n\
+                    remembers as many hub monitors as it can: it answers the hub monitor's\n\
+                    confirmation with its own, its answer full, and pins nothing.",
+            hub: || pairing_hub(&invited().1),
+            relay: || {
+                let (invitations, _) = invited();
+                invitations.set_full(true);
+                pairing_relay(&invitations)
+            },
+            hub_randomness: seed_1,
+            relay_randomness: seed_2,
+            cues: Vec::new(),
+        },
         linking(
             "handshake",
             "A link connection with climon2's frozen vector's keys and ephemeral\n\
@@ -373,6 +388,10 @@ fn rev_07_each_transcript_is_the_exchange_it_names() {
     let (hub, relay, _) = replayed("pairing-wrong-pin");
     let failed = PairingRun::Failed { counted: true };
     assert_eq!((hub.pairing(), relay.pairing()), (&failed, &failed));
+
+    let (hub, relay, _) = replayed("pairing-relay-full");
+    let full = &PairingRun::Full;
+    assert_eq!((hub.pairing(), relay.pairing()), (full, full));
 
     let (hub, relay, _) = replayed("handshake");
     assert!(matches!(hub.link(), Link::Established(_)));

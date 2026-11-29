@@ -176,8 +176,12 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   at most once; a repeated one is the command. An
   optional `--` then separates exec from a command, so `exec -- --headless`
   runs a command named `--headless`. Attach and kill take exactly one
-  `selector::Selector`. List permits only `--json`; `monitor` and top-level
-  help (`--help` only) and version take no arguments. Every command also
+  `selector::Selector`. List permits only `--json`; `monitor` takes nothing
+  or one of its verbs (`monitor::MonitorArgs`: `pair`, `list`, `edit`,
+  `disconnect`, `reconnect` and `forget`, each with a one-letter shortcut,
+  their flags in any order and each once; `edit` needs `--name`,
+  `--address` or both, as `monitor::Edit`); top-level help (`--help` only)
+  and version take no arguments. Every command also
   parses under its single-letter shortcut (`x`, `a`, `k`, `l`, `m`), listed
   by `cli::commands()`; `r` is reserved for `relay` (#287).
   `UsageError::exit_code` returns 2; `cli::USAGE` is the usage line.
@@ -249,6 +253,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   non-boolean choice, a known field twice) is `MalformedPreferences`,
   `monitor-preferences.json is malformed: <reason>`. Reading and writing the
   file belong to the monitor.
+- `calendar::date(seconds)`: the day in UTC, as `2026-11-28`, that a moment
+  in seconds since the Unix epoch falls on, as the relay's screen and the
+  hub monitor's links dialog show when a pairing was made or last linked.
 - `pairing` (spec #488 Storage, #500): the pairing store each side of a
   monitor link keeps in the `links/` folder of a climon2 home. It does no
   I/O: files are read and replaced through the `KeyFiles` trait, which the
@@ -266,6 +273,11 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     pairing. `forgotten_by_relay` is true once the relay answered "not
     paired": the relay is shown as `Pair again` and never dialled until a new
     pairing replaces the record (#507).
+  - `links-status.json` (`LINKS_STATUS_FILE`), the live state the monitor
+    holding a home's links writes for `c2 monitor list` (#513):
+    `{"version":1,"relays":[...]}`, each relay
+    `{"relay_public_key":<key>,"state":<string>,"release":<string or null>,"why":<string or null>}`
+    (`LinkStatus`, `load_links_status`, `save_links_status`).
 
   A key is 64 lowercase hexadecimal digits (32 bytes). A time is whole
   seconds since the Unix epoch, and `last_linked_at` is `null` until the first
@@ -367,6 +379,8 @@ Integration tests call only these public boundaries:
 | CFG-01 (Contract, mandatory model and recent page, #167, #166): the total holds the monitor's one parser and one 500x200 session's documented current model and recent page together, beside the client library's share, then a client's budget the model, page and library's share, and the history total, then a session's history budget, the page: each accepted at its limit and refused one byte short, each total named before the budgets it contains | `cfg01_the_total_holds_the_parser_and_the_largest_current_model_and_recent_page`, `cfg01_the_client_budget_holds_the_largest_current_model_and_recent_page`, `cfg01_the_history_total_holds_the_largest_recent_page`, `cfg01_the_history_budget_holds_the_largest_recent_page` |
 | HLP-01 (Contract; derived scenario: the preference file's versioning and malformed files): a saved choice is one line of version 1; a version 1 file holds the choice; later versions, up to the largest, are read ignoring unknown fields, one past it malformed; every malformed shape refused with its reason | `hlp01_a_saved_choice_is_one_line_of_version_1_json`, `hlp01_a_version_1_file_holds_the_dont_show_again_choice`, `hlp01_later_versions_are_read_ignoring_unknown_fields`, `hlp01_malformed_files_are_refused_with_their_reason` |
 | STO-01, STO-02 (Contract, #500) and spec #488 user story 38: the three pairing files hold the specified fields as one line of version 1 JSON and are read back; a side that never paired has none; a missing relay identity is made only at a relay's start and never made again or replaced; every damaged shape, another version and unusable key files are errors naming the file, never an empty store, and no error or debug text carries a private key; at most 64 pairings per side, in memory and in a file; a record for the same peer replaces the old one; a forgotten pairing frees its place | `sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json`, `sto01_saved_relays_are_read_back`, `sto01_the_relay_keeps_its_hub_monitors_and_its_hold_in_hub_monitors_json`, `sto01_saved_hub_monitors_are_read_back`, `sto01_a_side_that_never_paired_has_no_pairings`, `sto02_a_missing_relay_identity_is_created_on_the_relays_start`, `sto02_only_a_relays_start_creates_the_identity`, `sto02_an_identity_that_cannot_be_made_is_an_error`, `sto02_a_damaged_file_is_an_error_and_never_an_empty_store`, `sto02_a_file_of_another_version_is_refused`, `sto02_the_error_says_why_the_file_is_damaged`, `sto02_errors_and_debug_text_never_carry_a_private_key`, `sto02_key_files_that_cannot_be_used_are_an_error`, `at_most_64_pairings_are_kept_per_side`, `a_file_holds_at_most_64_pairings`, `a_record_for_the_same_peer_replaces_the_old_one`, `a_forgotten_pairing_is_removed_and_frees_its_place` |
+| CMD-04 (Contract, #513): `links-status.json` holds each relay's live state as one line of version 1 JSON, is read back, is absent until written and is an error when damaged | `cmd04_the_links_status_file_holds_each_relays_live_state` |
+| CMD-01, CMD-02 (Contract, #513): every `c2 monitor` verb parses under its name and its shortcut, bare `monitor` starts the monitor and an unknown verb is a usage error; `edit` needs a name, an address or both; `pair` takes `--name` and `list` `--json`; each flag once, in any order; the monitor reads back what the CLI hands it | `issue513_every_monitor_verb_has_a_one_letter_shortcut`, `issue513_edit_needs_a_name_an_address_or_both`, `issue513_pair_takes_a_name_and_list_takes_json`, `issue513_monitor_arguments_read_back_for_every_verb`, `issue513_an_edit_names_what_it_changes` |
 | INP-01 (Contract): the monitor shares the client bindings and their rules, refuses a null escape prefix and accepts a null take-control key | `inp01_the_monitor_needs_an_escape_prefix_but_not_a_take_control_key` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md) spells out every client and monitor default and keeps the Escape/Alt warning above `escape_prefix` | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |

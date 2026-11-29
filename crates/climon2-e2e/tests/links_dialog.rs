@@ -1,0 +1,702 @@
+//! #512 (spec #488): the Monitor and Pair layers of DLG-01, DLG-02, the
+//! dialog's parts of PAIR-01, PAIR-04 and PAIR-09, REV-05's "shown", and
+//! LOSS-08's Reconnect and address edit. A packaged hub monitor opens its
+//! links dialog with prefix+l and lists, pairs, names, edits, disconnects,
+//! reconnects and forgets a packaged relay and link peer stand-ins.
+//! Expectations come from the links dialog resolution of #474. Every wait
+//! is for what the dialog shows or the store holds, and lasts under 15
+//! seconds of real time, so the release archive runs these too.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_link::{Advertisement, Session};
+use climon2_test_term::Terminal;
+use serde_json::Value;
+use std::fs;
+use support::{
+    Package, TIMEOUT, kill_session,
+    pair::{
+        RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, hub_monitor_with,
+        leave, links, links_file, lists, pair, pair_piped, rename,
+    },
+    proxy::Proxy,
+    remote::RELAYED,
+    stand_in::StandInRelay,
+};
+
+/// The release every packaged program of this build names.
+const RELEASE: &str = env!("CARGO_PKG_VERSION");
+
+/// A session a stand-in advertises, running `command`.
+fn advertised(last: u8, command: &str) -> Advertisement {
+    let mut id = [0x5d; 16];
+    id[6] = 0x40;
+    id[8] = 0x80;
+    id[15] = last;
+    Advertisement::Session(Session {
+        id,
+        encoding: 1,
+        command: command.as_bytes().to_vec(),
+        arguments: Vec::new(),
+        working_directory: b"/".to_vec(),
+        depth: 1,
+        created_at: *b"2026-11-27T09:30:00.000Z",
+        release: "0.0.0-stand-in".to_owned(),
+    })
+}
+
+/// Pairs `hub` with the stand-in `relay`, as `c2 monitor pair` does.
+fn paired(hub: &Package, relay: &StandInRelay) {
+    let pin = format!("{}\n", relay.pin());
+    let output = pair_piped(hub, &relay.address().to_string(), &pin, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// Changes the relay `hub` remembers at `index` as `change` says.
+fn changed(hub: &Package, index: usize, change: impl FnOnce(&mut Value)) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    change(&mut file["relays"][index]);
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
+/// The lines inside the box on `screen` whose top border starts with
+/// `title`, without its borders or the spaces that pad them; none while it
+/// is not drawn whole.
+fn boxed(screen: &str, title: &str) -> Option<Vec<String>> {
+    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    let top = format!("┌{title}");
+    let (row, left) = screen.lines().enumerate().find_map(|(row, line)| {
+        let at = line.find(&top)?;
+        Some((row, line[..at].chars().count()))
+    })?;
+    let right = (left + 1..lines[row].len()).find(|column| lines[row][*column] == '┐')?;
+    let mut inside = Vec::new();
+    for line in &lines[row + 1..] {
+        match line.get(left) {
+            Some('└') => return Some(inside),
+            Some('│') if line.get(right) == Some(&'│') => {
+                let text: String = line[left + 1..right].iter().collect();
+                inside.push(text.trim().to_owned());
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The links dialog's lines on `screen`.
+fn dialog(screen: &str) -> Option<Vec<String>> {
+    boxed(screen, " Links ")
+}
+
+/// Waits until the box titled `title` holds a line starting with each of
+/// `wanted`, and gives its lines.
+fn shows(monitor: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<String> {
+    let holds = |screen: &str| {
+        boxed(screen, title).is_some_and(|lines| {
+            wanted
+                .iter()
+                .all(|text| lines.iter().any(|line| line.starts_with(text)))
+        })
+    };
+    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+        panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
+    }
+    boxed(&monitor.screen(), title).unwrap()
+}
+
+/// Waits until the links dialog's table row for `name` reads `cells`,
+/// each cell in order, padded as its column is.
+fn row(monitor: &mut Terminal, cells: &[&str]) {
+    let line = table_row(cells);
+    shows(monitor, " Links ", &[&line]);
+}
+
+/// The table row whose cells are `cells`, padded as the dialog pads them.
+fn table_row(cells: &[&str]) -> String {
+    let widths = [20, 12, 16, 28, 11];
+    let padded: Vec<_> = cells
+        .iter()
+        .zip(widths)
+        .map(|(cell, width)| format!("{cell:width$}"))
+        .collect();
+    padded.join("  ").trim_end().to_owned()
+}
+
+/// Opens the links dialog with prefix+l.
+fn open(monitor: &mut Terminal) -> Vec<String> {
+    monitor.send("\x1dl").unwrap();
+    shows(monitor, " Links ", &["p Pair"])
+}
+
+/// A bare Escape, which a modal takes once the next byte arrives: here a
+/// focus report, which is never a key.
+const ESCAPE: &str = "\x1b\x1b[I";
+
+/// Closes the links dialog with Escape, and waits until it has gone.
+fn close(monitor: &mut Terminal) {
+    monitor.send(ESCAPE).unwrap();
+    let gone = |screen: &str| !screen.contains("┌ Links ");
+    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+        panic!("the dialog stayed:\n{}", monitor.screen());
+    }
+}
+
+/// Types `text` into the open form, one key at a time.
+fn types(monitor: &mut Terminal, text: &str) {
+    monitor.send(text).unwrap();
+}
+
+/// The key fingerprint of the relay `hub` remembers at `index`.
+fn relay_print(hub: &Package, index: usize) -> String {
+    let relays = links_file(hub, "relays.json").unwrap();
+    fingerprint(
+        relays["relays"][index]["relay_public_key"]
+            .as_str()
+            .unwrap(),
+    )
+}
+
+/// The names `hub` remembers, in order.
+fn names(hub: &Package) -> Vec<String> {
+    let relays = links_file(hub, "relays.json").unwrap();
+    let relays = relays["relays"].as_array().unwrap().iter();
+    relays
+        .map(|relay| relay["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over the
+/// selector and over a session; with no relays it says how to get a PIN.
+/// It lists each relay with its name, state, release, address and the day
+/// it last linked, in each of the six states; the detail strip gives the
+/// highlighted relay's fingerprint and pairing date, and why its link is
+/// down and what happens next; the key bar offers what applies. Help
+/// lists the binding, and Escape closes the dialog, back to what it
+/// covered.
+#[test]
+fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
+    let hub = Package::new();
+    let local = headless(&hub, &["/bin/sleep", "123"]);
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    let empty = open(&mut monitor);
+    assert_eq!(
+        empty,
+        [
+            "No relays are remembered.",
+            "A relay serves another machine's sessions to this monitor.",
+            "To pair with one, run c2 relay on that machine and press p there",
+            "for a PIN, then press p here and type the relay's address and PIN.",
+            "",
+            "",
+            "p Pair  Esc Close",
+        ]
+    );
+    close(&mut monitor);
+    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    monitor.send("\x1d?").unwrap();
+    monitor
+        .wait_for_text("Ctrl+] then l  Open the links dialog", TIMEOUT)
+        .unwrap();
+    leave(monitor);
+
+    let mut yak = RelayHome::start();
+    pair(&hub, &mut yak);
+    let held = StandInRelay::refusing_after(1, climon2_link::RelayClose::OnHold, || {
+        Box::new(|_: &mut climon2_link::RelayEnd| climon2_link::Next::Wait)
+    });
+    paired(&hub, &held);
+    let newer = StandInRelay::advertising(vec![advertised(2, "newer-cmd")]);
+    paired(&hub, &newer);
+    newer.refuse();
+    let gone = StandInRelay::advertising(vec![advertised(3, "gone-cmd")]);
+    paired(&hub, &gone);
+    disconnect(&hub, 3, true);
+    let forgot = StandInRelay::advertising(vec![advertised(4, "forgot-cmd")]);
+    paired(&hub, &forgot);
+    changed(&hub, 4, |relay| {
+        relay["forgotten_by_relay"] = Value::from(true)
+    });
+    rename(&hub, &["yak", "held", "newer", "gone", "forgot"]);
+    let address = |index: usize| {
+        let relays = links_file(&hub, "relays.json").unwrap();
+        relays["relays"][index]["address"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let addresses: Vec<_> = (0..5).map(address).collect();
+
+    let mut monitor = hub_monitor(&hub);
+    lists(
+        &mut monitor,
+        &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
+    );
+    let today = |screen: &str| {
+        dialog(screen).is_some_and(|lines| {
+            lines
+                .iter()
+                .any(|line| line.starts_with("yak") && line.contains("Linked"))
+        })
+    };
+    open(&mut monitor);
+    if monitor.wait_for_screen(TIMEOUT, today).is_err() {
+        panic!("{}", monitor.screen());
+    }
+    let lines = dialog(&monitor.screen()).unwrap();
+    let last = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+    let linked_on = last(&lines[1]);
+    assert_eq!(linked_on.len(), 10, "a day: {linked_on}");
+    row(
+        &mut monitor,
+        &["NAME", "STATE", "VERSION", "ADDRESS", "LAST LINKED"],
+    );
+    row(
+        &mut monitor,
+        &["yak", "Linked", RELEASE, &addresses[0], &linked_on],
+    );
+    row(
+        &mut monitor,
+        &["held", "On hold", "-", &addresses[1], &linked_on],
+    );
+    row(
+        &mut monitor,
+        &["newer", "Upgrade", "-", &addresses[2], &linked_on],
+    );
+    row(
+        &mut monitor,
+        &["gone", "Disconnected", "-", &addresses[3], &linked_on],
+    );
+    row(
+        &mut monitor,
+        &["forgot", "Pair again", "-", &addresses[4], &linked_on],
+    );
+    let print = |index| {
+        format!(
+            "Key fingerprint {}  Paired {linked_on}",
+            relay_print(&hub, index)
+        )
+    };
+    shows(
+        &mut monitor,
+        " Links ",
+        &[&print(0), "p Pair  d Disconnect  e Edit  Del"],
+    );
+    let cases: [(usize, &str, &str); 4] = [
+        (
+            1,
+            "on hold; retrying every minute, next attempt in ",
+            "p Pair  d Disconnect  r Reconnect  e Edit",
+        ),
+        (
+            2,
+            "incompatible; upgrade climon2 on this machine, next attempt in ",
+            "p Pair  d Disconnect  r Reconnect  e Edit",
+        ),
+        (
+            3,
+            "disconnected; not dialling until you reconnect it",
+            "p Pair  r Reconnect  e Edit",
+        ),
+        (
+            4,
+            "the relay no longer remembers this monitor; not dialling until you pair again",
+            "p Pair again  e Edit",
+        ),
+    ];
+    for (index, why, keys) in cases {
+        monitor.send("\x1b[B").unwrap();
+        shows(&mut monitor, " Links ", &[&print(index), why, keys]);
+    }
+
+    yak.kill();
+    for _ in 0..4 {
+        monitor.send("\x1b[A").unwrap();
+    }
+    row(
+        &mut monitor,
+        &["yak", "Link lost", RELEASE, &addresses[0], &linked_on],
+    );
+    shows(
+        &mut monitor,
+        " Links ",
+        &[&print(0), "link lost; redialling, next attempt "],
+    );
+    close(&mut monitor);
+    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    // Escape closes the selector too, back to the local session; the
+    // dialog opens over it.
+    monitor.send(ESCAPE).unwrap();
+    let uncovered = |screen: &str| !screen.contains('╟');
+    monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
+    open(&mut monitor);
+    row(
+        &mut monitor,
+        &["held", "On hold", "-", &addresses[1], &linked_on],
+    );
+    close(&mut monitor);
+    assert!(!monitor.screen().contains('╟'), "{}", monitor.screen());
+
+    leave(monitor);
+    for stand_in in [held, newer, gone, forgot] {
+        stand_in.finish();
+    }
+    yak.start_again();
+    yak.stop();
+    kill_session(&hub, &local);
+    hub.assert_clean();
+}
+
+/// DLG-02 (#474, items 9, 11 and 13): one form edits a relay's name and
+/// address with no PIN, refusing a name another relay has; the machine
+/// column and the store take the new name. Forget asks first, Cancel
+/// focused, saying what it does; confirmed, the relay leaves the dialog,
+/// its sessions the list, and its record the store.
+#[test]
+fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
+    let hub = Package::new();
+    let mut yak = RelayHome::start();
+    pair(&hub, &mut yak);
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["yak", "pi"]);
+    let address = yak.listen().to_string();
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["yak", RELAYED], &["pi", "pi-cmd"]]);
+    open(&mut monitor);
+
+    monitor.send("e").unwrap();
+    shows(
+        &mut monitor,
+        " Edit the relay ",
+        &["Name     yak", &format!("Address  {address}")],
+    );
+    types(&mut monitor, "\x7f\x7f\x7fpi\r");
+    shows(
+        &mut monitor,
+        " Edit the relay ",
+        &[
+            "another relay is already named pi",
+            "Enter Save  Tab Next field  Esc Cancel",
+        ],
+    );
+    assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
+    types(&mut monitor, "\x7f\x7fbox\r");
+    row(&mut monitor, &["box", "Linked"]);
+    assert!(!monitor.screen().contains("┌ Edit the relay "));
+    assert_eq!(names(&hub), ["box", "pi"]);
+    close(&mut monitor);
+    lists(&mut monitor, &[&["box", RELAYED], &["pi", "pi-cmd"]]);
+
+    open(&mut monitor);
+    monitor.send("\x1b[3~").unwrap();
+    let asked = shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
+    assert_eq!(
+        asked,
+        [
+            "Forget box?",
+            "Its link closes now if one is up, its sessions leave the list,",
+            "and linking with it again needs a new PIN.",
+            "",
+            "[ Cancel ]  [ Forget ]",
+        ]
+    );
+    monitor.send("\r").unwrap();
+    let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
+    monitor.wait_for_screen(TIMEOUT, cancelled).unwrap();
+    assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
+    monitor.send("\x1b[3~").unwrap();
+    shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
+    monitor.send("\x1b[C\r").unwrap();
+    let forgotten = |screen: &str| {
+        dialog(screen).is_some_and(|lines| {
+            lines.iter().any(|line| line.starts_with("pi"))
+                && !lines.iter().any(|line| line.starts_with("box"))
+        })
+    };
+    if monitor.wait_for_screen(TIMEOUT, forgotten).is_err() {
+        panic!("{}", monitor.screen());
+    }
+    assert_eq!(names(&hub), ["pi"]);
+    close(&mut monitor);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+
+    leave(monitor);
+    pi.finish();
+    yak.stop();
+    hub.assert_clean();
+}
+
+/// PAIR-01, PAIR-04 and PAIR-09 from the links dialog (#474, items 6 to
+/// 10): the form names each of the three failures, an unreachable
+/// address, a relay with no invitation open and a wrong PIN, and is tried
+/// again from. A pairing with a PIN typed with spaces then asks for a name
+/// beside the relay's suggested one and its fingerprint; the suggested
+/// name, which another relay has, is refused and another asked for. The
+/// PIN never reaches the hub monitor's terminal. Once the relay forgets
+/// this hub monitor, the dialog says Pair again and asks only for a PIN.
+#[test]
+fn pair_09_the_dialog_pairs_names_and_pairs_again() {
+    let hub = Package::new();
+    let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
+    paired(&hub, &taken);
+    let host = host_name();
+    rename(&hub, &[&host]);
+    let mut relay = RelayHome::start();
+    let address = relay.listen().to_string();
+    let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let unreachable = nothing.local_addr().unwrap().to_string();
+    drop(nothing);
+    let mut monitor = hub_monitor(&hub);
+    open(&mut monitor);
+    let failures = [
+        (
+            unreachable.as_str(),
+            "12345678",
+            format!("cannot reach the relay at {unreachable}: "),
+        ),
+        (
+            address.as_str(),
+            "12345678",
+            format!("the relay at {address} has no link invitation open"),
+        ),
+    ];
+    for (typed, pin, said) in &failures {
+        monitor.send("p").unwrap();
+        shows(&mut monitor, " Pair with a relay ", &["Address", "PIN"]);
+        types(&mut monitor, &format!("{typed}\t{pin}\r"));
+        shows(&mut monitor, " Pair with a relay ", &[said]);
+        monitor.send(ESCAPE).unwrap();
+        shows(&mut monitor, " Links ", &["p Pair"]);
+    }
+    let pin = relay.mint();
+    let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
+    let wrong = format!("{}{}", &digits[..7], (digits.as_bytes()[7] - b'0' + 1) % 10);
+    monitor.send("p").unwrap();
+    types(&mut monitor, &format!("{address}\t{wrong}\r"));
+    let failed = format!("pairing with the relay at {address} failed: wrong PIN or interference");
+    shows(&mut monitor, " Pair with a relay ", &[&failed]);
+    // Tried again from the same form.
+    types(&mut monitor, &"\x7f".repeat(8));
+    types(
+        &mut monitor,
+        &format!("{} {}\r", &digits[..4], &digits[4..]),
+    );
+    let suggests = format!("Paired. The relay suggests the name {host}.");
+    let named = shows(&mut monitor, " Name the relay ", &[&suggests]);
+    let print = relay_print(&hub, 1);
+    assert!(
+        named.contains(&format!("Its key fingerprint is {print}:")),
+        "{named:?}"
+    );
+    assert!(named.contains(&format!("Name  {host}")), "{named:?}");
+    assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
+    monitor.send("\r").unwrap();
+    let refused = format!("another relay is already named {host}");
+    shows(&mut monitor, " Name the relay ", &[&refused]);
+    types(&mut monitor, &"\x7f".repeat(host.chars().count()));
+    types(&mut monitor, "yak\r");
+    row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
+    assert_eq!(names(&hub), [host.clone(), "yak".to_owned()]);
+    let received = String::from_utf8_lossy(&monitor.received()).into_owned();
+    for secret in [pin.as_str(), digits.as_str(), &digits[4..]] {
+        assert!(!received.contains(secret), "the PIN reached the terminal");
+    }
+
+    let own = links_file(&hub, "relays.json").unwrap();
+    let own = fingerprint(own["relays"][1]["public_key"].as_str().unwrap());
+    relay.forget(&own[..9]);
+    row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
+    monitor.send("\x1b[B").unwrap();
+    shows(&mut monitor, " Links ", &["p Pair again  e Edit"]);
+    monitor.send("p").unwrap();
+    let again = format!("Pair again with yak at {address}");
+    shows(
+        &mut monitor,
+        " Pair again ",
+        &[&again, "PIN", "Enter Pair  Esc Cancel"],
+    );
+    let pin = relay.mint();
+    types(&mut monitor, &format!("{pin}\r"));
+    let print = relay_print(&hub, 1);
+    shows(
+        &mut monitor,
+        " Links ",
+        &[&format!("paired with yak (key fingerprint {print})")],
+    );
+    row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
+    assert_eq!(names(&hub), [host, "yak".to_owned()]);
+
+    leave(monitor);
+    taken.finish();
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// LOSS-08 at the Monitor and Pair layers (#477, item 11): with a minute's
+/// backoff, a relay waiting to be dialled again links at once when its
+/// address is edited to one that reaches it, and again when Reconnect is
+/// pressed after it comes back. A starting monitor dials every relay it
+/// was not told to disconnect at once, and a refusing one only once in
+/// the minute after.
+#[test]
+fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
+    let hub = Package::new();
+    let mut relay = RelayHome::start();
+    let proxy = Proxy::faithful(relay.listen());
+    let pin = relay.mint();
+    let output = pair_piped(&hub, &proxy.address().to_string(), &format!("{pin}\n"), &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let held = StandInRelay::refusing_after(1, climon2_link::RelayClose::OnHold, || {
+        Box::new(|_: &mut climon2_link::RelayEnd| climon2_link::Next::Wait)
+    });
+    paired(&hub, &held);
+    rename(&hub, &["yak", "held"]);
+    let slow = serde_json::json!({"limits": {"retry":
+        {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
+    let mut monitor = hub_monitor_with(&hub, slow);
+    open(&mut monitor);
+    let proxied = proxy.address().to_string();
+    row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
+    row(&mut monitor, &["held", "On hold"]);
+    // Its pairing's first link, then the starting monitor's dial.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while held.dials() < 2 {
+        assert!(std::time::Instant::now() < deadline, "{}", held.dials());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // The proxy takes no more dials, and the relay's link is lost; the
+    // relay comes back where the proxy never reaches.
+    drop(proxy);
+    relay.kill();
+    row(&mut monitor, &["yak", "Link lost", RELEASE, &proxied]);
+    relay.start_again();
+    shows(
+        &mut monitor,
+        " Links ",
+        &["link lost; redialling, next attempt in "],
+    );
+    monitor.send("e\t").unwrap();
+    shows(
+        &mut monitor,
+        " Edit the relay ",
+        &[&format!("Address  {proxied}")],
+    );
+    types(&mut monitor, &"\x7f".repeat(proxied.len()));
+    let address = relay.listen().to_string();
+    types(&mut monitor, &format!("{address}\r"));
+    row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
+
+    relay.kill();
+    row(&mut monitor, &["yak", "Link lost", RELEASE, &address]);
+    relay.start_again();
+    monitor.send("r").unwrap();
+    row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
+    assert_eq!(held.dials(), 2, "the refusing relay waits its minute");
+
+    leave(monitor);
+    held.finish();
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// REV-05 at the Monitor and Pair layers (V14): stand-ins that state an
+/// older, a newer and a malformed release in their Hello link alike, and
+/// the dialog shows each release as it was stated, as inert text.
+#[test]
+fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
+    let hub = Package::new();
+    let releases = ["0.0.1", "99.0.0", "v\x1b[31m!"];
+    let relays: Vec<_> = releases
+        .iter()
+        .zip(1..)
+        .map(|(release, last)| {
+            let relay = StandInRelay::advertising_as(release, vec![advertised(last, "cmd")]);
+            paired(&hub, &relay);
+            relay
+        })
+        .collect();
+    rename(&hub, &["older", "newer", "malformed"]);
+    let mut monitor = hub_monitor(&hub);
+    open(&mut monitor);
+    for (name, shown) in [
+        ("older", "0.0.1"),
+        ("newer", "99.0.0"),
+        ("malformed", "v[31m!"),
+    ] {
+        row(&mut monitor, &[name, "Linked", shown]);
+    }
+    leave(monitor);
+    for relay in relays {
+        relay.finish();
+    }
+    hub.assert_clean();
+}
+
+/// Owner decision on #512 (2026-11-29; SEL-02, SEL-03): after a Reconnect,
+/// while its dial is under way, a relay's rows say `Dialling` and the
+/// strip over them `○ <relay>: dialling`, where they said Disconnected;
+/// once the dial fails they say `Link lost`. The relay's new address
+/// takes the connection and never answers, so the dial lasts its opening's
+/// 10 seconds.
+#[test]
+fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
+    let hub = Package::new();
+    let relay = StandInRelay::advertising(vec![advertised(1, "slow-cmd")]);
+    paired(&hub, &relay);
+    rename(&hub, &["slow"]);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap().to_string();
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["slow", "slow-cmd"]]);
+    open(&mut monitor);
+    monitor.send("d").unwrap();
+    row(&mut monitor, &["slow", "Disconnected"]);
+    monitor.send("e\t").unwrap();
+    let old = relay.address().to_string();
+    shows(
+        &mut monitor,
+        " Edit the relay ",
+        &[&format!("Address  {old}")],
+    );
+    types(&mut monitor, &"\x7f".repeat(old.len()));
+    types(&mut monitor, &format!("{address}\r"));
+    row(
+        &mut monitor,
+        &["slow", "Disconnected", "0.0.0-stand-in", &address],
+    );
+    close(&mut monitor);
+    lists(&mut monitor, &[&["Disconnected", "slow", "slow-cmd"]]);
+    // A search highlights the row, so that the strip speaks of it.
+    monitor.send("slow-cmd").unwrap();
+    let explained = |screen: &str| {
+        support::pair::strip(screen).is_some_and(|strip| strip.starts_with("○ slow: disconnected"))
+    };
+    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+        panic!("{}", monitor.screen());
+    }
+
+    open(&mut monitor);
+    monitor.send("r").unwrap();
+    row(
+        &mut monitor,
+        &["slow", "Dialling", "0.0.0-stand-in", &address],
+    );
+    close(&mut monitor);
+    lists(&mut monitor, &[&["Dialling", "slow", "slow-cmd"]]);
+    let dialling =
+        |screen: &str| support::pair::strip(screen).as_deref() == Some("○ slow: dialling");
+    if monitor.wait_for_screen(TIMEOUT, dialling).is_err() {
+        panic!("{}", monitor.screen());
+    }
+    lists(&mut monitor, &[&["Link lost", "slow", "slow-cmd"]]);
+
+    leave(monitor);
+    drop(silent);
+    relay.finish();
+    hub.assert_clean();
+}
