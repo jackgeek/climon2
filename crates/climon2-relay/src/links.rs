@@ -22,6 +22,7 @@ use crate::{
     admit::Connection,
     advertise::{Advertiser, coalesced, concerned},
     authority::{Authority, Incompatible, Linked, Sessions as Serving, Shown},
+    counters::{self, Counted, Counters, Unauthenticated},
     discover::{Discovery, Heard},
     door::{Door, Place},
     streams::{Embedding, Outbox, Streams},
@@ -31,6 +32,7 @@ use climon2_core::{
     SessionId,
     pairing::{self, HubMonitor, PublicKey as StoredKey, RelayPairings},
 };
+use climon2_link::HubRecord;
 use climon2_link::{
     Advertisement, Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
     Next, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord, Revisions,
@@ -83,12 +85,37 @@ pub(crate) struct Remembered(Arc<Mutex<Store>>);
 struct Store {
     files: KeyStore,
     pairings: RelayPairings,
+    /// The invitation told whether the relay is full, once it has one.
+    invitations: Option<Invitations>,
+}
+
+impl Store {
+    /// Tells the invitation whether the relay remembers as many hub monitors
+    /// as it can, so that it refuses a new pairing as full (PAIR-09).
+    fn tell(&self) {
+        let full = self.pairings.hub_monitors.records().len() >= pairing::MAX_PAIRINGS;
+        if let Some(invitations) = &self.invitations {
+            invitations.set_full(full);
+        }
+    }
 }
 
 impl Remembered {
     /// What `files` holds, read once at the relay's start.
     pub(crate) fn new(files: KeyStore, pairings: RelayPairings) -> Self {
-        Self(Arc::new(Mutex::new(Store { files, pairings })))
+        let store = Store {
+            files,
+            pairings,
+            invitations: None,
+        };
+        Self(Arc::new(Mutex::new(store)))
+    }
+
+    /// Keeps `invitations` told, from now on, whether the relay is full.
+    fn told(&self, invitations: &Invitations) {
+        let mut store = self.store();
+        store.invitations = Some(invitations.clone());
+        store.tell();
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -103,6 +130,15 @@ impl Remembered {
         let records = store.pairings.hub_monitors.records();
         let key = |record: &HubMonitor| PublicKey::from_bytes(*record.public_key.as_bytes());
         records.iter().map(key).collect()
+    }
+
+    /// The name the hub monitor with `key` is remembered by, or its key's
+    /// fingerprint when it is not remembered.
+    fn name(&self, key: &PublicKey) -> String {
+        let stored = StoredKey::new(*key.as_bytes());
+        let hubs = self.hubs();
+        let found = hubs.into_iter().find(|hub| hub.public_key == stored);
+        found.map_or_else(|| key.fingerprint(), |hub| display_name(&hub.name))
     }
 
     /// Every remembered hub monitor's record.
@@ -184,6 +220,7 @@ impl Remembered {
         change(&mut pairings)?;
         pairing::save_hub_monitors(&store.files, &pairings)?;
         store.pairings = pairings;
+        store.tell();
         Ok(())
     }
 }
@@ -208,6 +245,16 @@ struct Relay {
     embedding: Embedding,
     /// The places of connections that have not authenticated yet.
     door: Door,
+    /// The connections that failed before authentication (R8, R12).
+    unauthenticated: Arc<Mutex<Unauthenticated>>,
+}
+
+impl Relay {
+    fn unauthenticated(&self) -> MutexGuard<'_, Unauthenticated> {
+        self.unauthenticated
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The relay's one [`Authority`], shared by its connections and its
@@ -239,6 +286,10 @@ pub(crate) struct Links {
     stopping: Arc<AtomicBool>,
     /// Gives the listener back once it has stopped accepting.
     acceptor: Option<JoinHandle<LinkListener>>,
+    /// What the tests read of the connections that failed before
+    /// authentication.
+    #[cfg(test)]
+    unauthenticated: Arc<Mutex<Unauthenticated>>,
 }
 
 impl Links {
@@ -257,7 +308,9 @@ impl Links {
         let introduction = Introduction::new(*identity.public().as_bytes(), name)
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
+        remembered.told(&invitations);
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(remembered.held()))));
+        let unauthenticated = Arc::new(Mutex::new(Unauthenticated::new(moved())));
         let relay = Arc::new(Relay {
             identity,
             hello: largest(name, embedding.limits.wire_frame_bytes),
@@ -267,6 +320,7 @@ impl Links {
             connections: AtomicU64::default(),
             sessions,
             embedding,
+            unauthenticated: Arc::clone(&unauthenticated),
             door: Door::default(),
         });
         let stopping = Arc::new(AtomicBool::new(false));
@@ -281,6 +335,8 @@ impl Links {
             authority,
             stopping,
             acceptor: Some(acceptor),
+            #[cfg(test)]
+            unauthenticated,
         }
     }
 
@@ -291,7 +347,10 @@ impl Links {
 
     /// What the screen shows of the relay's links.
     pub(crate) fn shown(&self) -> Shown {
-        self.authority.lock().shown()
+        let now = clock::wall().as_secs();
+        self.authority
+            .lock()
+            .shown_at(now, climon2_platform::presentation::utc_offset)
     }
 
     /// The relay's user cuts the link, and the relay goes on hold (U8):
@@ -390,6 +449,8 @@ fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
     while !stopping.load(Ordering::Relaxed) {
         connections.extend(accepted(listener.accept(ACCEPT_TICK), relay));
         connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
+        let links = || relay.authority.lock().described();
+        relay.unauthenticated().tick(moved(), links);
     }
     for connection in connections {
         let _ = connection.join();
@@ -413,12 +474,16 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
 }
 
 /// The thread of `stream`, a connection just accepted, while a place is
-/// free for a connection that has not authenticated; otherwise it closes
-/// at once, with nothing sent. So does one already gone, whose peer's
-/// address cannot be read any more.
+/// free for a connection that has not authenticated; otherwise, or when
+/// it is already gone and its peer's address cannot be read any more, it
+/// closes at once, with nothing sent, and is counted as unauthenticated
+/// (R8).
 fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
-    let place = relay.door.enter()?;
-    let address = stream.peer_address().ok()?;
+    let address = stream.peer_address().ok();
+    let (Some(place), Some(address)) = (relay.door.enter(), address) else {
+        relay.unauthenticated().failed(address);
+        return None;
+    };
     let relay = Arc::clone(relay);
     let admitted = relay.embedding.admitting.connection();
     Some(thread::spawn(move || {
@@ -456,7 +521,13 @@ fn connection(
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
-        let sent = stream_sessions(end, &mut streams, advertising.as_ref());
+        let heard = (end.records(), end.violations());
+        held.violated(&relay.authority, heard.1.len());
+        let mut counted = Counted {
+            outbox: end,
+            counters: &mut held.counters,
+        };
+        let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
@@ -465,6 +536,7 @@ fn connection(
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
     wire.finish();
+    held.counted(&end, &wire, relay);
     over(&end, relay, number, address);
     forsaken(end.link(), relay, held.key);
     streams.close();
@@ -512,6 +584,7 @@ fn forsaken(link: &Link<RelayClose, HubClose>, relay: &Relay, key: Option<Public
 /// connection began, and otherwise the relay's consent. It is decided under
 /// the consent's lock, which a forget holds while it forgets, so a Hello
 /// that arrives during a forget is judged once the forget is done (#507).
+/// A refusal by the consent is recorded.
 fn admission(
     remembered: &Remembered,
     authority: &Consent,
@@ -522,7 +595,13 @@ fn admission(
     if !remembered.knows(hub) {
         return Some(RelayClose::NotPaired);
     }
-    consent.admit(number, *hub, now())
+    let refusal = consent.admit(number, *hub, now());
+    if let Some(reason) = refusal {
+        // Recorded under the name the relay remembers it by (R6, R9).
+        let wall = clock::wall().as_secs();
+        consent.refused(hub, &remembered.name(hub), reason, wall);
+    }
+    refusal
 }
 
 /// Connection `number` from `from` is over as `end` says: the relay's
@@ -566,10 +645,12 @@ impl Outbox for Over {
 }
 
 /// Between two steps of a connection: what the hub monitor sent on session
-/// streams is acted on, against the sessions advertised to it, and each
-/// stream is served. Whether that gave the link something to send.
+/// streams, its `records` and the streams it broke a rule of, is acted on,
+/// against the sessions advertised to it, and each stream is served
+/// through `outbox`. Whether that gave the link something to send.
 fn stream_sessions(
-    end: &mut RelayEnd,
+    (records, broken): (Vec<HubRecord>, Vec<u32>),
+    outbox: &mut dyn Outbox,
     streams: &mut Streams<'_>,
     advertising: Option<&Advertising>,
 ) -> bool {
@@ -577,10 +658,9 @@ fn stream_sessions(
         let advertising = advertising?;
         advertising.advertiser.advertised(id).cloned()
     };
-    let records = end.records();
-    streams.hear(records, advertised, end);
-    streams.broken(end.violations());
-    streams.serve(end, Instant::now())
+    streams.hear(records, advertised, outbox);
+    streams.broken(broken);
+    streams.serve(outbox, Instant::now())
 }
 
 /// What one connection has made known so far: to the store, that its hub
@@ -590,9 +670,12 @@ struct Held {
     connection: u64,
     /// Where it comes from, unauthenticated.
     address: SocketAddr,
-    /// The key of the hub monitor it linked, once it has.
+    /// The key of the hub monitor it linked, once it has, and its name.
     key: Option<PublicKey>,
+    linked: Option<String>,
     sessions: Serving,
+    /// What its link did (R11).
+    counters: Counters,
 }
 
 impl Held {
@@ -601,7 +684,35 @@ impl Held {
             connection,
             address,
             key: None,
+            linked: None,
             sessions: Serving::default(),
+            counters: Counters::default(),
+        }
+    }
+
+    /// The hub monitor broke a rule of `streams` session streams (R6).
+    fn violated(&mut self, authority: &Consent, streams: usize) {
+        if streams > 0 {
+            self.counters.violations += streams as u64;
+            let wall = clock::wall().as_secs();
+            authority
+                .lock()
+                .violated(self.connection, "stream violation", wall);
+        }
+    }
+
+    /// The connection is over as `end` says, over `wire`: a link that was
+    /// established leaves its counters (R11); a connection that proved
+    /// nothing is counted as unauthenticated (R8).
+    fn counted(&mut self, end: &RelayEnd, wire: &Wire, relay: &Relay) {
+        self.counters.sent = wire.sent;
+        self.counters.received = wire.received;
+        if let Some(hub) = &self.linked {
+            self.counters.record(hub, end.link());
+        }
+        let linked = self.linked.is_some();
+        if counters::unauthenticated(end.opening(), end.pairing(), end.link(), linked) {
+            relay.unauthenticated().failed(Some(self.address));
         }
     }
 
@@ -622,6 +733,7 @@ impl Held {
 /// so no later step sees it paired.
 fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
+    refused_if_full(end, relay, wall);
     if let PairingRun::Paired(hub) = end.pairing() {
         relay.remembered.pin(hub, wall)?;
         let key = PublicKey::from_bytes(*hub.key());
@@ -639,10 +751,28 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
             since: wall,
             release: display_name(peer.hello.release()),
         };
+        tracing::info!(
+            hub = linked.name,
+            fingerprint = linked.fingerprint,
+            from = %linked.address,
+            revision = revision(end.opening()),
+            release = linked.release,
+            "relay link up"
+        );
+        held.linked = Some(linked.name.clone());
         relay.authority.lock().linked(held.connection, linked, wall);
         held.key = Some(peer.key);
     }
     Ok(())
+}
+
+/// The link revision a connection whose opening exchange ended as
+/// `opening` continues in; none before it opened.
+fn revision(opening: &Opening) -> Option<u16> {
+    match opening {
+        Opening::Opened(opened) => Some(opened.revision),
+        _ => None,
+    }
 }
 
 /// What the relay's screen shows of the sessions `advertising` serves and
@@ -655,6 +785,19 @@ fn serving(advertising: Option<&Advertising>, streams: &Streams<'_>) -> Serving 
         open: streams.sessions(),
         unserved: advertiser.map_or(0, Advertiser::unserved),
     }
+}
+
+/// A pairing `end` refused because the relay is full is an event line at
+/// `wall` (PAIR-09).
+fn refused_if_full(end: &RelayEnd, relay: &Relay, wall: u64) {
+    if end.pairing() != &PairingRun::Full {
+        return;
+    }
+    let refused = format!(
+        "refused a pairing: this relay remembers {} hub monitors; forget one first",
+        pairing::MAX_PAIRINGS
+    );
+    relay.authority.lock().event(wall, &refused);
 }
 
 /// One link's advertisement: its discovery and what it has advertised.
@@ -752,13 +895,15 @@ fn advertise(
 }
 
 /// One TCP connection and this process's clock, as the link code is
-/// driven over them.
+/// driven over them, and the bytes sent and received over it (R11).
 /// What it sends goes to the socket as far as the socket takes it at once,
 /// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
 /// hub monitor that reads nothing never holds the connection's thread.
 struct Wire {
     stream: LinkStream,
     unsent: Unsent,
+    sent: u64,
+    received: u64,
 }
 
 impl Wire {
@@ -768,6 +913,8 @@ impl Wire {
         Self {
             stream,
             unsent: Unsent::new(most),
+            sent: 0,
+            received: 0,
         }
     }
 
@@ -798,14 +945,28 @@ impl Carrier for Wire {
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.unsent.hold(bytes)?;
+        self.sent += bytes.len() as u64;
         self.flush()
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         self.flush()?;
-        self.stream
-            .read(buffer, wait.map_or(TICK, |wait| wait.min(TICK)))
+        let wait = wait.map_or(TICK, |wait| wait.min(TICK));
+        let received = self.stream.read(buffer, wait)?;
+        self.received += received as u64;
+        Ok(received)
     }
+}
+
+/// The time now on the clock the relay's long timers run on (R8, R12):
+/// this process's, moved on in a test build as `hooks::moved` says, so
+/// that a packaged scenario can wait out a minute or a day.
+fn moved() -> Time {
+    #[cfg(feature = "test-hooks")]
+    let moved = crate::hooks::moved();
+    #[cfg(not(feature = "test-hooks"))]
+    let moved = Duration::ZERO;
+    Time::since_start(clock::monotonic() + moved)
 }
 
 /// The operating system's generator, which is all the link code draws on.
@@ -1276,6 +1437,15 @@ mod tests {
             closed(RelayClose::Busy)
         );
         assert!(matches!(relay.links.shown().state, State::Linked(..)));
+        let refused = format!(
+            "refused desktop {}: busy with another hub monitor",
+            second.public().fingerprint()
+        );
+        let events = relay.links.shown().events;
+        assert!(
+            events.iter().any(|line| line.ends_with(&refused)),
+            "{events:?}"
+        );
         assert_eq!(
             holding.let_go(),
             Link::Ended(Ended::Left(HubClose::Disconnected))
@@ -1361,7 +1531,8 @@ mod tests {
     fn str_02_a_stream_opened_over_a_link_runs_its_client_until_closed() {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
-        let streamed = relay.stream(own, 0x21, true);
+        // A session of its own: the fake clients are shared by every test.
+        let streamed = relay.stream(own, 0x2e, true);
         assert!(
             matches!(streamed.records[0], RelayStream::Opened(_)),
             "{:?}",
@@ -1375,11 +1546,13 @@ mod tests {
             streamed.link,
             Link::Ended(Ended::Left(HubClose::Disconnected))
         );
-        let fake = crate::streams::tests::the_fake(0x21);
+        // The client is destroyed once its owner thread has let it go,
+        // which can come after the link's end on a loaded machine.
+        let fake = crate::streams::tests::the_fake(0x2e);
         let deadline = std::time::Instant::now() + WAIT;
         while !fake.calls().contains(&"destroy".to_owned()) {
             assert!(std::time::Instant::now() < deadline, "{:?}", fake.calls());
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(TICK);
         }
     }
 
@@ -1485,6 +1658,8 @@ mod tests {
                     closed_within(&mut ninth, Duration::from_secs(2)),
                     "ninth held"
                 );
+                // LOG-04 (R8): the refusal at the cap is counted.
+                assert_eq!(relay.unauthenticated(1), 1, "the ninth is counted");
                 for stream in &mut held {
                     let held_open = !closed_within(stream, Duration::from_millis(20));
                     assert!(held_open, "one of the eight was closed");
@@ -1667,6 +1842,119 @@ mod tests {
         let link = relay.link(key(), "stranger");
         assert_eq!(link, Link::Ended(Ended::Closed(RelayClose::NotPaired)));
         assert_eq!(relay.remembered()[0].last_linked_at, None);
+    }
+
+    impl Running {
+        /// How many connections have failed before authentication, once
+        /// the relay has counted `wanted`.
+        fn unauthenticated(&self, wanted: u64) -> u64 {
+            let deadline = std::time::Instant::now() + WAIT;
+            loop {
+                let total = self.links.unauthenticated.lock().unwrap().total();
+                if total >= wanted || std::time::Instant::now() > deadline {
+                    return total;
+                }
+                thread::sleep(TICK);
+            }
+        }
+    }
+
+    /// LOG-04 (R8): a connection that proves nothing is counted as
+    /// unauthenticated; a pairing and a remembered hub monitor's link, or
+    /// its refusal, are not.
+    #[test]
+    fn log_04_connections_that_fail_before_authentication_are_counted() {
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let link = relay.link(key(), "stranger");
+        assert_eq!(link, Link::Ended(Ended::Closed(RelayClose::NotPaired)));
+        assert_eq!(relay.unauthenticated(1), 1, "an unknown key");
+        drop(relay.dial());
+        assert_eq!(relay.unauthenticated(2), 2, "a bare connection");
+        let holding = relay.hold(own.clone(), "laptop");
+        assert!(holding.linked());
+        assert_eq!(relay.link(key(), "busy"), closed(RelayClose::NotPaired));
+        assert_eq!(relay.unauthenticated(3), 3);
+        holding.let_go();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            relay.unauthenticated(3),
+            3,
+            "a link and a pairing count not"
+        );
+    }
+
+    /// LOG-05 (R11): a link that ends leaves one line of counters, with
+    /// the bytes it carried each way.
+    #[test]
+    fn log_05_an_ended_link_leaves_its_counters_in_the_log() {
+        crate::logged::everywhere();
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "counted-laptop");
+        let holding = relay.hold(own, "counted-laptop");
+        assert!(holding.linked());
+        holding.let_go();
+        let deadline = std::time::Instant::now() + WAIT;
+        let line = loop {
+            let log = crate::logged::everywhere();
+            let found = log
+                .lines()
+                .find(|line| line.contains("relay link counters hub=\"counted-laptop\""));
+            if let Some(line) = found {
+                break line.to_owned();
+            }
+            assert!(std::time::Instant::now() < deadline, "no counters: {log}");
+            thread::sleep(TICK);
+        };
+        let count = |field: &str| -> u64 {
+            let at = line.find(&format!("{field}=")).unwrap() + field.len() + 1;
+            let digits: String = line[at..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().unwrap()
+        };
+        assert!(count("bytes_to_hub_monitor") > 0, "{line}");
+        assert!(count("bytes_from_hub_monitor") > 0, "{line}");
+        assert_eq!(count("streams_opened"), 0, "{line}");
+        let log = crate::logged::everywhere();
+        assert!(
+            log.contains("relay link up hub=\"counted-laptop\"")
+                && log.contains("revision=1 release=\"9.9.9\""),
+            "{log}"
+        );
+    }
+
+    /// LOG-03, LOG-05 (R6, R11): the streams a linked hub monitor broke a
+    /// rule of are counted for its link, and an event line records the
+    /// violation; none broken changes nothing.
+    #[test]
+    fn a_connections_stream_violations_are_counted_and_recorded() {
+        let mut authority = Authority::starting(false);
+        assert_eq!(authority.admit(1, key().public(), now()), None);
+        let linked = Linked {
+            name: "laptop".into(),
+            fingerprint: "print".into(),
+            address: SocketAddr::from(([127, 0, 0, 1], 9)),
+            since: 0,
+            release: "9.9.9".into(),
+        };
+        authority.linked(1, linked, 0);
+        let consent = Consent(Arc::new(Mutex::new(authority)));
+        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)));
+        held.violated(&consent, 0);
+        assert_eq!(held.counters.violations, 0);
+        held.violated(&consent, 2);
+        assert_eq!(held.counters.violations, 2);
+        let events = consent.lock().shown_at(0, |_| 0).events;
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(events[1].ends_with("laptop broke the protocol: stream violation"));
+    }
+
+    #[test]
+    fn a_link_continues_in_the_revision_its_opening_chose() {
+        assert_eq!(revision(&Opening::Pending), None);
+        assert_eq!(revision(&Opening::Failed), None);
     }
 
     /// LOSS-09 (U7, U19-20): while a hub monitor's link is established, a
@@ -1976,6 +2264,47 @@ mod tests {
             crate::authority::State::OnHold(None)
         );
         assert_eq!(relay.link(own, "laptop"), closed(RelayClose::OnHold));
+    }
+
+    /// PAIR-09 (owner decision, 2026-11-29): a relay that remembers 64 hub
+    /// monitors answers a 65th that proved the PIN as full, remembers it
+    /// not, keeps its invitation live with every attempt, and says so in
+    /// its events. Once its user forgets one, the same PIN pairs.
+    #[test]
+    fn pair_09_a_full_relay_refuses_a_new_pairing_until_it_forgets_one() {
+        let mut pairings = RelayPairings::default();
+        for byte in 0..64_u8 {
+            let hub = HubMonitor {
+                public_key: StoredKey::new([byte; 32]),
+                name: format!("hub {byte}"),
+                paired_at: 1,
+                last_linked_at: None,
+            };
+            pairings.hub_monitors.insert(hub).unwrap();
+        }
+        let relay = running_with(pairings);
+        let pin = relay.mint();
+        let (_, refused) = relay.pair(pin.clone(), "laptop");
+        assert_eq!(refused, PairingRun::Full);
+        assert_eq!(relay.links.remembered().len(), 64);
+        let Invitation::Live { attempts_left, .. } = relay.links.invitations().invitation(now())
+        else {
+            panic!("the invitation stays live");
+        };
+        assert_eq!(attempts_left, 3);
+        let events = relay.links.shown().events;
+        assert!(
+            events.last().unwrap().ends_with(
+                " refused a pairing: this relay remembers 64 hub monitors; forget one first"
+            ),
+            "{events:?}"
+        );
+
+        relay.links.forget(&PublicKey::from_bytes([0; 32]));
+        let (own, paired) = relay.pair(pin, "laptop");
+        assert!(matches!(paired, PairingRun::Paired(_)), "{paired:?}");
+        let last = relay.links.remembered().pop().unwrap();
+        assert_eq!(last.public_key.as_bytes(), own.public().as_bytes());
     }
 
     #[test]

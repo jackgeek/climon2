@@ -8,12 +8,19 @@
 //! library offers, and delivers the library's events to the host.
 
 mod attention;
+#[cfg(unix)]
+mod commands;
+#[cfg(windows)]
+#[path = "commands/windows.rs"]
+mod commands;
 mod delete;
 mod failstop;
 mod frames;
 mod host;
 mod introduction;
 mod keys;
+mod links;
+mod logging;
 mod mouse;
 mod paint;
 #[cfg(unix)]
@@ -27,7 +34,11 @@ mod screen;
 mod selector;
 mod toast;
 
-use climon2_core::{exit::CLIMON2_ERROR, monitor::MonitorArgs, protocol::TerminalSize};
+use climon2_core::{
+    exit::CLIMON2_ERROR,
+    monitor::{Link, MonitorArgs, Verb},
+    protocol::TerminalSize,
+};
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Startup, System, TICK, Target,
     Verdict, View,
@@ -58,16 +69,34 @@ use std::{
 pub use climon2_monitor::Error;
 
 /// The CLI execs the monitor with the arguments `c2 monitor` was given,
-/// argv[0] excluded: none starts the monitor, `pair <host:port>` pairs
-/// with a relay, `pair <relay>` pairs again with a remembered one, and
-/// `forget <relay>` forgets one. Any other arguments are a usage error.
+/// argv[0] excluded: none starts the monitor, and each verb runs its link
+/// command (CM6): `pair`, `list`, `edit`, `disconnect`, `reconnect` and
+/// `forget`. Any other arguments are a usage error.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
         MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
     match arguments {
         MonitorArgs::Start => start(),
-        MonitorArgs::Pair { relay } => pair::run(&relay),
-        MonitorArgs::Forget { relay } => pair::forget(&relay),
+        MonitorArgs::Link(link) => linked(link),
+    }
+}
+
+/// Runs the link command `link`.
+fn linked(link: Link) -> Result<u32, Error> {
+    match link {
+        Link::Pair { relay, name } => pair::run(&relay, name.as_deref()),
+        Link::List { json } => commands::list(json),
+        Link::Edit { relay, edit } => commands::edit(&relay, &edit),
+        Link::Named { relay, verb } => named(&relay, verb),
+    }
+}
+
+/// Runs `verb` on the remembered relay `relay` names.
+fn named(relay: &str, verb: Verb) -> Result<u32, Error> {
+    match verb {
+        Verb::Disconnect => commands::disconnect(relay),
+        Verb::Reconnect => commands::reconnect(relay),
+        Verb::Forget => pair::forget(relay),
     }
 }
 
@@ -98,7 +127,7 @@ fn start() -> Result<u32, Error> {
         filter,
     };
     let dispatch = started.dispatch.clone();
-    tracing::dispatcher::with_default(&dispatch, || monitor(started))
+    logging::everywhere(&dispatch, || monitor(started))
         .map_err(|error| Error::from(error).logged(&log))
 }
 
@@ -188,6 +217,8 @@ fn also(status: io::Result<u32>, why: &str) -> io::Error {
 struct Device {
     screen: Screen,
     introduction: KeyIntroduction,
+    /// The links dialog (#512).
+    links: links::LinksDialog,
     selector: Selector,
     /// The Delete confirmation, while it is open over the selector (#117).
     deleting: Option<Confirmation>,
@@ -197,10 +228,46 @@ struct Device {
     host_focused: bool,
 }
 
+/// What a global action does to the interface.
+type Opens = fn(&mut Interface);
+
+/// What each global action but exit opens or does: the key introduction,
+/// the attention jump, the selector and the links dialog.
+const OPENED: [(Action, Opens); 4] = [
+    (Action::KeyIntroduction, |interface| {
+        interface.device.introduction.open();
+    }),
+    (Action::Jump, Interface::jump),
+    (Action::SessionList, Interface::session_list),
+    (Action::Links, Interface::links),
+];
+
+impl Device {
+    /// Delivers the library's events that change what the device shows: a
+    /// selection closes every modal over it, a link action's outcome goes
+    /// to the links dialog, and a removed row moves the selector's
+    /// highlight.
+    fn delivered(&mut self, event: library::Event) {
+        match event {
+            library::Event::Selected => {
+                self.introduction.close();
+                self.links.close();
+                self.selector.close();
+            }
+            library::Event::Link(news) => self.links.heard(&news),
+            library::Event::Removed { id, before, after } => {
+                self.selector.dismissed(&id, &before, &after);
+            }
+            library::Event::Attention(_) | library::Event::Bell => {}
+        }
+    }
+}
+
 impl Consumer for Device {
-    /// Whether the selector or the key introduction covers the canvas.
+    /// Whether the selector, the links dialog or the key introduction
+    /// covers the canvas.
     fn covered(&self) -> bool {
-        screen::covered(&self.selector, &self.introduction)
+        screen::covered(&self.selector, &self.links, &self.introduction)
     }
 
     fn focused(&self) -> bool {
@@ -247,9 +314,15 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Dismiss)
     // Leaving the selector back to the selected session.
     | library::Action::Look(Look::Acknowledge)
-    // Reconnect in the links dialog, which comes with #512: until then the
-    // user of this interface does not reach it.
-    | library::Action::Link(library::Linking::Reconnect(_)) => {}
+    // Pair, then Enter in its form, in the links dialog.
+    | library::Action::Link(library::Linking::Pair { .. })
+    // Enter in the links dialog's naming or edit form.
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Edit { .. }))
+    // d and r in the links dialog.
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Disconnect))
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
+    // Forget in the links dialog's confirmation.
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Forget)) => {}
 };
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -300,14 +373,13 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
         })?;
-        // A hub monitor, remembering a relay, has a status strip (#511).
-        let hub = monitor.strip(None).is_some();
-        let selector = Selector::new(prefix, hints, search).with_strip(hub);
+        let selector = Selector::new(prefix, hints, search);
         let mut interface = Self {
             monitor,
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
                 introduction: KeyIntroduction::new(prefix, preference, hints),
+                links: links::LinksDialog::new(prefix),
                 selector,
                 deleting: None,
                 host_focused: true,
@@ -419,6 +491,8 @@ impl Interface {
             .take()
             .filter(|confirmation| monitor.listed(confirmation.target()));
         self.device.selector.update(&self.monitor.rows());
+        let hub = self.monitor.strip(None).is_some();
+        self.device.selector.keep_strip(hub);
     }
 
     /// Delivers the library's `events` to the host and to what the
@@ -435,13 +509,7 @@ impl Interface {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.output.queue(BEL),
-            library::Event::Selected => {
-                self.device.introduction.close();
-                self.device.selector.close();
-            }
-            library::Event::Removed { id, before, after } => {
-                self.device.selector.dismissed(&id, &before, &after);
-            }
+            event => self.device.delivered(event),
         }
     }
 
@@ -512,14 +580,21 @@ impl Interface {
         self.monitor.frame(now, &self.device);
         let titling = self.monitor.titling(now, &self.device);
         let rows = self.monitor.rows();
+        let relays = self.monitor.relays();
         let device = &mut self.device;
+        // A hub monitor, holding a relay's link or told that another
+        // monitor holds them, has a status strip (#511, #513).
+        let strip = self
+            .monitor
+            .strip(device.selector.highlighted(&rows).as_ref());
+        device.selector.show_strip(strip.is_some());
         let scene = Scene {
             introduction: &device.introduction,
+            links: &device.links,
+            relays: &relays,
             rows: &rows,
             selector: &device.selector,
-            strip: self
-                .monitor
-                .strip(device.selector.highlighted(&rows).as_ref()),
+            strip,
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),
@@ -761,11 +836,12 @@ impl Interface {
 
     /// A global action with no Delete confirmation open.
     fn global(&mut self, action: Action) -> Option<Ending> {
-        match action {
-            Action::Exit => return Some(Ending::Exit),
-            Action::KeyIntroduction => self.device.introduction.open(),
-            Action::Jump => self.jump(),
-            Action::SessionList => self.session_list(),
+        if action == Action::Exit {
+            return Some(Ending::Exit);
+        }
+        let opened = OPENED.iter().find(|(each, _)| *each == action);
+        if let Some((_, open)) = opened {
+            open(self);
         }
         None
     }
@@ -781,14 +857,14 @@ impl Interface {
                 self.jump();
                 None
             }
-            Action::KeyIntroduction | Action::SessionList => None,
+            Action::KeyIntroduction | Action::SessionList | Action::Links => None,
         }
     }
 
-    /// Prefix+s opens the selector, unless the modal key introduction is
-    /// open.
+    /// Prefix+s opens the selector, unless the modal key introduction or
+    /// the links dialog is open.
     fn session_list(&mut self) {
-        if self.device.introduction.is_open() {
+        if self.device.introduction.is_open() || self.device.links.is_open() {
             return;
         }
         let area = self.device.screen.menu();
@@ -796,6 +872,14 @@ impl Interface {
         self.device
             .selector
             .open(&rows, self.monitor.selected(), area);
+    }
+
+    /// Prefix+l opens the links dialog (#512), unless the modal key
+    /// introduction is open.
+    fn links(&mut self) {
+        if !self.device.introduction.is_open() {
+            self.device.links.open();
+        }
     }
 
     /// Prefix+j (spec #73, "Attention jump target"; #114): the library
@@ -829,6 +913,8 @@ impl Interface {
     fn modal_input(&mut self, input: &Routed) {
         if self.device.introduction.is_open() {
             self.introduction_input(input);
+        } else if self.device.links.is_open() {
+            self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
         } else if self
@@ -844,6 +930,15 @@ impl Interface {
     fn introduction_input(&mut self, input: &Routed) {
         if let Routed::Key(key) = input {
             self.device.introduction.key(key);
+        }
+    }
+
+    /// Input for the open links dialog: what it asks for, the library does,
+    /// and the dialog hears what that came to.
+    fn links_input(&mut self, input: &Routed) {
+        let relays = self.monitor.relays();
+        if let Some(linking) = self.device.links.input(input, &relays) {
+            self.ask(library::Action::Link(linking));
         }
     }
 
@@ -1083,6 +1178,58 @@ mod tests {
         assert!(newest.contains(NO_ATTENTION), "{newest}");
         drop(stopping);
         assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// DLG-01 (#474, item 1): prefix+l opens the links dialog, which owns
+    /// what is typed while it is open: prefix+s opens no selector under it,
+    /// prefix+? opens help over it, and Escape closes what is on top. A
+    /// selection closes it, the library's link news reaches it, and inside
+    /// a Delete confirmation prefix+l does nothing.
+    #[test]
+    fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
+        use climon2_monitor::{Event, LinkNews};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let escape = b"\x1b\x1b[I";
+        interface.input(b"\x1dl").unwrap();
+        assert!(interface.device.links.is_open());
+        assert!(super::Consumer::covered(&interface.device));
+        interface.input(b"\x1ds").unwrap();
+        assert!(!interface.device.selector.is_open(), "the dialog owns keys");
+        interface.input(b"\x1d?").unwrap();
+        assert!(interface.device.introduction.is_open());
+        interface.input(escape).unwrap();
+        assert!(!interface.device.introduction.is_open());
+        assert!(interface.device.links.is_open(), "help closed over it");
+        interface.input(b"p").unwrap();
+        interface.input(escape).unwrap();
+        assert!(interface.device.links.is_open(), "Escape left the form");
+        interface.input(escape).unwrap();
+        assert!(!interface.device.links.is_open());
+        assert!(!super::Consumer::covered(&interface.device));
+
+        interface.input(b"\x1dl").unwrap();
+        let refused = LinkNews::Refused("refused".to_owned());
+        interface.deliver(vec![Event::Link(refused), Event::Bell]);
+        assert!(interface.output.pending().ends_with(super::BEL));
+        interface.device.delivered(Event::Bell);
+        assert!(interface.device.links.is_open());
+        interface.deliver(vec![Event::Selected]);
+        assert!(!interface.device.links.is_open(), "a selection closes it");
+
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
+        );
+        interface.device.deleting = Some(super::Confirmation::new(id));
+        assert_eq!(interface.action(super::Action::Links), None);
+        assert!(!interface.device.links.is_open());
+        interface.device.deleting = None;
+        interface.collected();
+        interface.show().unwrap();
     }
 
     /// EXT-03 (pure supplement, #118): a shutdown's failure is said after

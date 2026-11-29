@@ -50,7 +50,10 @@ fn log_cap_adds_its_notice_only_once_something_is_dropped() {
         .write_all(&vec![b'x'; LOG_LIMIT - notice.len()])
         .unwrap();
     assert_eq!(capture.0.lock().unwrap().len(), LOG_LIMIT - notice.len());
+    assert!(!writer.capped(), "full, but nothing dropped");
     writer.write_all(b"y").unwrap();
+    // #515 (LOG-05, R13): a clone of the writer, as the relay holds, sees it.
+    assert!(writer.clone().capped());
     let bytes = capture.0.lock().unwrap();
     assert_eq!(bytes.len(), LOG_LIMIT);
     assert!(bytes.ends_with(notice));
