@@ -39,6 +39,15 @@ impl Ending {
             Self::TerminalClosed => TERMINAL_GONE,
         }
     }
+
+    /// Why the relay stopped, as its stop record gives it (R6).
+    pub(crate) fn cause(self) -> String {
+        match self {
+            Self::Stopped => "stopped from its menu".to_owned(),
+            Self::Signal(signal) => format!("signal {signal}"),
+            Self::TerminalClosed => "its terminal closed".to_owned(),
+        }
+    }
 }
 
 /// What happened at the terminal since the last event.
@@ -180,6 +189,14 @@ mod tests {
         assert_eq!(Ending::Signal(1).status(), 129);
         assert_eq!(Ending::Signal(2).status(), 130);
         assert_eq!(Ending::TerminalClosed.status(), 129);
+    }
+
+    /// LOG-03 (R6): the stop record names its cause.
+    #[test]
+    fn each_ending_names_its_cause() {
+        assert_eq!(Ending::Stopped.cause(), "stopped from its menu");
+        assert_eq!(Ending::Signal(15).cause(), "signal 15");
+        assert_eq!(Ending::TerminalClosed.cause(), "its terminal closed");
     }
 
     fn ended(event: Event<'_>) -> Option<Ending> {

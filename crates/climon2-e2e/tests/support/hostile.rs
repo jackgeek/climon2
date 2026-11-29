@@ -87,6 +87,8 @@ impl HostileRelay {
         let invitations = Invitations::new(introduction);
         let started = Instant::now();
         let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        climon2_test_term::blanket::pin(&pin.to_string());
+        climon2_test_term::blanket::key(&private);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let moving_on = Arc::new(AtomicBool::new(false));

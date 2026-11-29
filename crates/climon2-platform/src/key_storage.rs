@@ -37,6 +37,11 @@ impl KeyStore {
         })
     }
 
+    /// The folder this store keeps.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     /// Replaces the whole contents of the key file `name`. The contents go
     /// to a new owner-only temporary file beside it, which is flushed to
     /// disk and renamed into place, so a reader or a crash finds the old
