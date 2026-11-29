@@ -31,6 +31,12 @@ impl<W> CappedWriter<W> {
             capped: false,
         })))
     }
+
+    /// Whether the log has reached its cap, after which nothing more is
+    /// written to it.
+    pub fn capped(&self) -> bool {
+        self.0.lock().is_ok_and(|state| state.capped)
+    }
 }
 
 impl<W: Write> State<W> {

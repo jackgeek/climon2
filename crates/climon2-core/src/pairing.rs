@@ -25,6 +25,9 @@ pub const RELAY_IDENTITY_FILE: &str = "relay-identity.json";
 pub const HUB_MONITORS_FILE: &str = "hub-monitors.json";
 /// A hub monitor's record of each relay.
 pub const RELAYS_FILE: &str = "relays.json";
+/// The live state of each relay's link, as the monitor that holds a home's
+/// links last saw it (CM22).
+pub const LINKS_STATUS_FILE: &str = "links-status.json";
 /// The most pairings one side keeps.
 pub const MAX_PAIRINGS: usize = 64;
 
@@ -275,6 +278,46 @@ pub fn save_relays(files: &impl KeyFiles, relays: &Pairings<Relay>) -> io::Resul
         relays: relays.0.clone(),
     };
     write(files, RELAYS_FILE, &file)
+}
+
+/// One remembered relay's link, as the monitor that holds the home's links
+/// last saw it (CM21-22). `c2 monitor list` trusts it only while that
+/// monitor still holds them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkStatus {
+    /// The relay's pinned public key.
+    pub relay_public_key: PublicKey,
+    /// Its state, as the links dialog names it.
+    pub state: String,
+    /// The release it stated in its Hello when it last linked, while this
+    /// monitor ran.
+    pub release: Option<String>,
+    /// Why its link is down, while it is.
+    pub why: Option<String>,
+}
+
+/// The live state of each relay's link, as the monitor that holds the
+/// links last wrote it; `None` when no monitor ever has.
+pub fn load_links_status(files: &impl KeyFiles) -> io::Result<Option<Vec<LinkStatus>>> {
+    let file = read::<LinksStatusFile>(files, LINKS_STATUS_FILE)?;
+    Ok(file.map(|file| file.relays))
+}
+
+/// Replaces the live state of each relay's link.
+pub fn save_links_status(files: &impl KeyFiles, relays: &[LinkStatus]) -> io::Result<()> {
+    let file = LinksStatusFile {
+        version: VERSION,
+        relays: relays.to_vec(),
+    };
+    write(files, LINKS_STATUS_FILE, &file)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LinksStatusFile {
+    version: u32,
+    relays: Vec<LinkStatus>,
 }
 
 #[derive(Deserialize, Serialize)]

@@ -6,7 +6,7 @@
 //! passive client per live session, and once its first discovery pass's
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
-    action::{Action, Choice, Drive, Linking, Look, Paste as Part},
+    action::{Action, Choice, Drive, Look, Paste as Part},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
     consumer::Consumer,
@@ -19,7 +19,8 @@ use crate::{
     redial::Ending,
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
-    remote::{Dialling, Heard, LinkState, Remote},
+    relays::{Paired, RelayView},
+    remote::{Dialling, Heard, LinkState, Links, Remote},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
     subject::Subject,
@@ -33,10 +34,7 @@ use climon2_core::{
     layout::HomeLayout,
 };
 use climon2_discovery::{Batch, Incomplete, Outcome, Progress};
-use climon2_embed::{
-    admission::{self, Amount},
-    load::Load,
-};
+use climon2_embed::{admission, load::Load};
 use climon2_link::{Advertisement, PublicKey};
 use climon2_vt::{
     Limits, Parser,
@@ -111,6 +109,22 @@ pub enum Event {
         before: Vec<View>,
         after: Vec<View>,
     },
+    /// What a link action its consumer asked for came to (#512).
+    Link(LinkNews),
+}
+
+/// What a link action came to, as the links dialog tells its user.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LinkNews {
+    /// A pairing succeeded.
+    Paired(Paired),
+    /// A pairing did not happen, and why: the relay was unreachable, had
+    /// no invitation open, or the pairing failed (#474, item 7).
+    Unpaired(String),
+    /// A change to a remembered relay was made.
+    Changed,
+    /// A change to a remembered relay was refused, and why.
+    Refused(String),
 }
 
 /// One wait during shutdown, and how long shutdown waits past its deadline
@@ -126,6 +140,8 @@ pub const TICK: Duration = Duration::from_millis(20);
 /// to one of its own ticks late, which only shortens its shutdown, never
 /// moves its end. The grace costs time only while the report is late.
 const HANDOVER: Duration = Duration::from_millis(200);
+
+mod linking;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -225,8 +241,9 @@ impl Monitor {
             largest_record: limits.library().wire_frame_bytes,
             retry: limits.retry(),
         };
-        let remote = Remote::start(&home, dialling, link_clock, &dispatch)?;
-        let context = context(&home, load, &config, filter, remote.streams())?;
+        let links = Links::new(admission::link(&limits.library()));
+        let remote = Remote::start(&home, dialling, link_clock, &dispatch, links.clone())?;
+        let context = context(&home, load, &config, filter, (remote.streams(), links))?;
         let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
@@ -279,7 +296,7 @@ impl Monitor {
             Action::Choose(choice) => self.choose_row(choice, now, consumer),
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
-            Action::Link(Linking::Reconnect(relay)) => self.remote.reconnect(&relay),
+            Action::Link(linking) => self.link(linking),
         }
         self.events()
     }
@@ -312,6 +329,18 @@ impl Monitor {
             Look::Dismiss => self.toasts.dismiss(now),
             Look::Acknowledge => self.defer_acknowledgement(),
         }
+    }
+
+    /// Every remembered relay, as the links dialog lists it (#512).
+    pub fn relays(&self) -> Vec<RelayView> {
+        self.remote.listed()
+    }
+
+    /// Whether another monitor of this home holds its links (#513, ST13):
+    /// this one then shows local sessions only, and the links dialog lists
+    /// the relays read-only, every action refused (D14).
+    pub fn links_held_elsewhere(&self) -> bool {
+        self.remote.held_elsewhere()
     }
 
     /// Where the link to the relay with `relay`'s key stands, while the
@@ -689,6 +718,8 @@ impl Monitor {
         let now = clock.wall();
         self.discover(now, clock);
         self.hear(now);
+        self.pairing();
+        self.watched();
         while let Ok((id, event)) = self.supervisor.reports.try_recv() {
             self.work.push(id, event);
         }
@@ -729,7 +760,7 @@ impl Monitor {
     /// Applies one thing a relay's link heard at `now`.
     fn heard(&mut self, heard: Heard, now: SystemTime) {
         match heard {
-            Heard::Linked(relay) => self.relinked(relay),
+            Heard::Linked { relay, .. } => self.relinked(relay),
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
@@ -1155,8 +1186,8 @@ impl Monitor {
 /// `own`.
 fn registry(own: Option<SessionId>, remote: &Remote) -> Registry {
     let mut registry = Registry::new(own);
-    for (relay, name) in remote.relays() {
-        registry.relay(*relay, name.clone());
+    for known in remote.relays() {
+        registry.relay(known.key, known.name.clone());
     }
     registry
 }
@@ -1213,7 +1244,7 @@ fn context(
     load: Load,
     config: &MonitorConfig,
     filter: String,
-    relays: Relays,
+    (relays, links): (Relays, Links),
 ) -> io::Result<Context> {
     let limits = &config.settings().limits;
     let runtime = climon2_platform::runtime::RuntimeDirectory::prepare(home.root())?;
@@ -1232,18 +1263,9 @@ fn context(
         first: first_identifiers(),
         admission: limits.admission(),
         outside: Parser::BYTES as u64,
-        links: links(&limits.library(), relays.len()),
+        links,
         relays,
     })
-}
-
-/// What `count` monitor links hold together (#503).
-fn links(limits: &climon2_core::native::Limits, count: u64) -> Amount {
-    let link = admission::link(limits);
-    Amount {
-        bytes: link.bytes.saturating_mul(count),
-        descriptors: link.descriptors.saturating_mul(count),
-    }
 }
 
 /// Where the monitor's identifiers start: as test hooks ask (LIM-05).

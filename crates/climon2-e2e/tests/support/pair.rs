@@ -80,6 +80,9 @@ pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -
         command.env(name, value);
     }
     let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let checked = hub.isolation.climon2_home();
+    terminal
+        .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1ds").unwrap();
     terminal.wait_for_text("╟", TIMEOUT).unwrap();
     terminal
@@ -362,7 +365,9 @@ impl RelayHome {
             }
             pin = again;
         }
-        pin.unwrap()
+        let pin = pin.unwrap();
+        climon2_test_term::blanket::pin(&pin);
+        pin
     }
 
     /// Stops the relay from its menu, confirming the stop while a hub
@@ -453,10 +458,16 @@ impl RelayHome {
 
     /// Stops the relay from its menu, ends the session and checks that
     /// nothing the home ran is left.
-    pub fn stop(mut self) {
+    pub fn stop(self) {
+        drop(self.stopped());
+    }
+
+    /// [`RelayHome::stop`], giving back the home to read what it left.
+    pub fn stopped(mut self) -> Package {
         self.quit();
         kill_session(&self.package, &self.session);
         self.package.assert_clean();
+        self.package
     }
 }
 
@@ -519,10 +530,16 @@ pub fn headless(package: &Package, command: &[&str]) -> String {
 /// `c2 monitor pair <address>` in `hub`'s home with stdin a pipe holding
 /// `stdin`, and `env` set over the isolated environment.
 pub fn pair_piped(hub: &Package, address: &str, stdin: &str, env: &[(&str, &str)]) -> Output {
+    piped(hub, &["monitor", "pair", address], stdin, env)
+}
+
+/// `c2 <args>` in `hub`'s home with stdin a pipe holding `stdin`, and
+/// `env` set over the isolated environment.
+pub fn piped(hub: &Package, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
     let isolated = hub.command("c2");
     let mut command = process_command(hub.executable_home().join("c2"));
     command
-        .args(["monitor", "pair", address])
+        .args(args)
         .env_clear()
         .envs(isolated.iter_full_env_as_str())
         .envs(env.iter().copied())
