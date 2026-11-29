@@ -62,19 +62,34 @@ fn sessions(state: &State) -> Vec<String> {
             "while no hub monitor is linked".to_owned(),
         ];
     };
-    let Sessions { served, open } = sessions;
+    let Sessions {
+        served,
+        open,
+        unserved,
+    } = sessions;
     let controls = open.iter().filter(|open| open.controls).count();
     let mut lines = vec![format!(
         "{} served · ◇ {} open · ◆ {controls} controlled",
         served.len(),
         open.len() - controls
     )];
+    lines.extend(not_served(*unserved));
     let row = |served: &crate::authority::Served| {
         let open = open.iter().find(|open| open.id == served.id);
         format!("{} {} {}", mark(open), served.id, served.command)
     };
     lines.extend(served.iter().map(row));
     lines
+}
+
+/// The line that says how many live sessions are not served for want of
+/// room, while any are (ADV-06, RT2).
+fn not_served(unserved: usize) -> Option<String> {
+    match unserved {
+        0 => None,
+        1 => Some("1 session is not served".to_owned()),
+        count => Some(format!("{count} sessions are not served")),
+    }
 }
 
 /// How a session the hub monitor has `open`, or not, is marked.
@@ -238,6 +253,7 @@ mod tests {
                     controls: false,
                 },
             ],
+            unserved: 0,
         };
         let lines = super::sessions(&State::Linked(linked(1), sessions));
         assert_eq!(
@@ -249,6 +265,24 @@ mod tests {
                 "◇ 0d5c0000-0000-4000-8000-000000000003 make",
             ]
         );
+    }
+
+    /// ADV-06 (LM3, RT2): while the home holds more live sessions than the
+    /// relay may advertise, the sessions pane says under its count how many
+    /// are not served; with every session served it says nothing of it.
+    #[test]
+    fn adv_06_the_sessions_pane_says_how_many_sessions_are_not_served() {
+        let lines = |unserved| {
+            let sessions = Sessions {
+                unserved,
+                ..Sessions::default()
+            };
+            super::sessions(&State::Linked(linked(1), sessions))
+        };
+        let count = "0 served · ◇ 0 open · ◆ 0 controlled";
+        assert_eq!(lines(2), [count, "2 sessions are not served"]);
+        assert_eq!(lines(1), [count, "1 session is not served"]);
+        assert_eq!(lines(0), [count]);
     }
 
     /// RLY-04, STO-07 (RT2): each remembered hub monitor is shown by the

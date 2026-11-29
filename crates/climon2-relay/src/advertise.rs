@@ -20,6 +20,28 @@ const UNIX_BYTES: u32 = 1;
 /// advertises the first 128 it finds; the rest wait for a free place.
 pub(crate) const SESSIONS_MOST: usize = 128;
 
+/// The most sessions a link's advertisement holds: [`SESSIONS_MOST`], or,
+/// in a test build only, fewer when `CLIMON2_RELAY_SESSIONS_MOST` says so,
+/// so that a packaged scenario shows sessions not served with a handful of
+/// them (ADV-06; the owner's decision of 2026-11-29).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn most() -> usize {
+    lowered(std::env::var("CLIMON2_RELAY_SESSIONS_MOST").ok().as_deref())
+}
+
+/// The most sessions a link's advertisement holds: [`SESSIONS_MOST`].
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn most() -> usize {
+    SESSIONS_MOST
+}
+
+/// [`SESSIONS_MOST`], or the fewer `hook` names; never more.
+#[cfg(feature = "test-hooks")]
+fn lowered(hook: Option<&str>) -> usize {
+    let asked = hook.and_then(|hook| hook.parse().ok());
+    asked.map_or(SESSIONS_MOST, |most: usize| most.min(SESSIONS_MOST))
+}
+
 /// What one discovery probe found, as the advertisement needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
@@ -47,16 +69,38 @@ pub(crate) struct Advertiser {
     advertised: BTreeMap<SessionId, (Session, Live)>,
     /// The sessions the pass under way has listed so far.
     listed: BTreeSet<SessionId>,
+    /// The live sessions among them, but the relay's own.
+    live: BTreeSet<SessionId>,
+    /// Sessions the link would not take as longer than the hub monitor
+    /// accepts, as they were then: not advertised until they change.
+    unsent: BTreeMap<SessionId, Session>,
+    /// Live sessions the last pass found that are not served for want of
+    /// room (#412, item 3).
+    unserved: usize,
     complete: bool,
+    /// The most sessions it holds at once.
+    most: usize,
 }
 
 impl Advertiser {
-    /// A link connection's advertisement, which starts with nothing held.
+    /// A link connection's advertisement, which starts with nothing held
+    /// and holds at most 128 sessions.
+    #[cfg(test)]
     pub(crate) fn new(own: Option<SessionId>) -> Self {
+        Self::holding(own, SESSIONS_MOST)
+    }
+
+    /// A link connection's advertisement, which starts with nothing held
+    /// and holds at most `most` sessions at once.
+    pub(crate) fn holding(own: Option<SessionId>, most: usize) -> Self {
         Self {
+            most,
             own,
             advertised: BTreeMap::new(),
             listed: BTreeSet::new(),
+            live: BTreeSet::new(),
+            unsent: BTreeMap::new(),
+            unserved: 0,
             complete: false,
         }
     }
@@ -77,19 +121,46 @@ impl Advertiser {
     }
 
     /// A live session is advertised when it is new and there is room, or
-    /// when what crosses the link changed. An advertised one keeps what
-    /// the latest pass found of it either way.
+    /// when what crosses the link changed, unless the link would not take
+    /// it as it is. An advertised one keeps what the latest pass found of
+    /// it either way.
     fn live(&mut self, live: Live) -> Option<Advertisement> {
         let id = live.metadata.session_id.clone();
-        let session = session(&live.metadata);
-        let held = self.advertised.get(&id).map(|(held, _)| held);
-        let room = held.is_some() || self.advertised.len() < SESSIONS_MOST;
-        let fresh = held != Some(&session);
-        if !room || self.own.as_ref() == Some(&id) {
+        if self.own.as_ref() == Some(&id) {
             return None;
         }
+        self.live.insert(id.clone());
+        let session = session(&live.metadata);
+        let held = self.advertised.get(&id).map(|(held, _)| held);
+        let room = held.is_some() || self.advertised.len() < self.most;
+        let fresh = held != Some(&session);
+        if !room || self.unsent.get(&id) == Some(&session) {
+            return None;
+        }
+        self.unsent.remove(&id);
         self.advertised.insert(id, (session.clone(), live));
         fresh.then_some(Advertisement::Session(session))
+    }
+
+    /// The link would not take the session `id` as longer than the hub
+    /// monitor accepts: it is not advertised, and not again until it
+    /// changes (ADV-06).
+    pub(crate) fn unsendable(&mut self, id: [u8; 16]) {
+        let id = SessionId::from_bytes(id);
+        if let Some((session, _)) = self.advertised.remove(&id) {
+            self.unsent.insert(id, session);
+        }
+    }
+
+    /// The sessions advertised now, by their IDs on the link.
+    pub(crate) fn held(&self) -> BTreeSet<[u8; 16]> {
+        self.advertised.keys().map(SessionId::bytes).collect()
+    }
+
+    /// How many live sessions the last pass found that are not served for
+    /// want of room: the relay says so on its screen (#412, item 3).
+    pub(crate) fn unserved(&self) -> usize {
+        self.unserved
     }
 
     /// The sessions advertised now, by ID, each with the program it runs
@@ -112,6 +183,7 @@ impl Advertiser {
     }
 
     fn stale(&mut self, id: &SessionId) -> Option<Advertisement> {
+        self.unsent.remove(id);
         self.advertised
             .remove(id)
             .map(|_| Advertisement::Withdrawn(id.bytes()))
@@ -122,8 +194,13 @@ impl Advertiser {
     /// the first pass completes the snapshot.
     pub(crate) fn passed(&mut self, complete: bool) -> Vec<Advertisement> {
         let listed = std::mem::take(&mut self.listed);
+        let live = std::mem::take(&mut self.live);
+        let served =
+            |id: &&SessionId| self.advertised.contains_key(id) || self.unsent.contains_key(id);
+        self.unserved = live.iter().filter(|id| !served(id)).count();
         let mut advertisements = Vec::new();
         if complete {
+            self.unsent.retain(|id, _| listed.contains(id));
             let gone: Vec<_> = self
                 .advertised
                 .keys()
@@ -142,6 +219,44 @@ impl Advertiser {
 /// What crosses the link of one session (ADV-02): its ID, command,
 /// arguments, working directory, depth, creation time and release, and
 /// nothing of the machine beyond them.
+/// The advertisements of one batch, at most one change per session
+/// (#480, item 17): each session's last, in session order, then Snapshot
+/// complete if the batch completed it. A session withdrawn that `held`
+/// says the hub monitor never held is not mentioned at all.
+pub(crate) fn coalesced(
+    advertisements: Vec<Advertisement>,
+    held: impl Fn([u8; 16]) -> bool,
+) -> Vec<Advertisement> {
+    let mut last = BTreeMap::new();
+    let mut complete = Vec::new();
+    for advertisement in advertisements {
+        match concerned(&advertisement) {
+            Some(id) => last.insert(id, advertisement),
+            None => {
+                complete.push(advertisement);
+                None
+            }
+        };
+    }
+    let told = |(id, advertisement): &([u8; 16], Advertisement)| {
+        held(*id) || matches!(advertisement, Advertisement::Session(_))
+    };
+    let changes = last
+        .into_iter()
+        .filter(told)
+        .map(|(_, advertisement)| advertisement);
+    changes.chain(complete).collect()
+}
+
+/// The session `advertisement` concerns, if it concerns one.
+pub(crate) fn concerned(advertisement: &Advertisement) -> Option<[u8; 16]> {
+    match advertisement {
+        Advertisement::Session(session) => Some(session.id),
+        Advertisement::Withdrawn(id) => Some(*id),
+        Advertisement::SnapshotComplete => None,
+    }
+}
+
 fn session(metadata: &SessionMetadata) -> Session {
     let bytes = |text: &str| text.as_bytes().to_vec();
     let created_at = metadata.created_at.as_str().as_bytes();
@@ -339,6 +454,127 @@ pub(crate) mod tests {
         let mut advertiser = Advertiser::new(Some(id(1)));
         assert_eq!(advertiser.found(live(1, "c2 relay")), None);
         assert_eq!(advertised(advertiser.found(live(2, "vim"))).command, b"vim");
+    }
+
+    /// ADV-06 (LM3, RT2): a pass that finds more live sessions than the
+    /// relay may advertise counts those not served, not the relay's own;
+    /// once room frees and a pass serves them, none are counted.
+    #[test]
+    fn adv_06_a_pass_counts_the_live_sessions_not_served() {
+        let mut advertiser = Advertiser::new(Some(id(255)));
+        assert_eq!(advertiser.unserved(), 0);
+        for last in 0..130 {
+            advertiser.found(live(last, "vim"));
+        }
+        advertiser.found(live(255, "c2 relay"));
+        advertiser.found(Found::Uncertain(id(250)));
+        advertiser.passed(true);
+        assert_eq!(advertiser.unserved(), 2);
+        advertiser.found(Found::Stale(id(0)));
+        advertiser.found(Found::Stale(id(1)));
+        for last in 2..130 {
+            advertiser.found(live(last, "vim"));
+        }
+        advertiser.passed(true);
+        assert_eq!(advertiser.unserved(), 0);
+    }
+
+    /// ADV-06: a session the link would not take as longer than the hub
+    /// monitor accepts is not advertised again until it changes, is not
+    /// counted as unserved, and holds no place; a held one is no longer
+    /// held.
+    #[test]
+    fn adv_06_a_session_too_long_to_send_waits_until_it_changes() {
+        let mut advertiser = Advertiser::new(None);
+        advertiser.found(live(1, "vim"));
+        assert!(advertiser.held().contains(&id(1).bytes()));
+        advertiser.unsendable(id(1).bytes());
+        assert!(advertiser.held().is_empty());
+        assert_eq!(advertiser.advertised(&id(1)), None);
+        assert_eq!(advertiser.found(live(1, "vim")), None, "unchanged");
+        advertiser.passed(true);
+        assert_eq!(advertiser.unserved(), 0);
+        assert_eq!(
+            advertised(advertiser.found(live(1, "nvim"))).command,
+            b"nvim"
+        );
+        advertiser.unsendable(id(9).bytes());
+        assert_eq!(advertiser.held(), BTreeSet::from([id(1).bytes()]));
+
+        advertiser.unsendable(id(1).bytes());
+        advertiser.found(Found::Stale(id(1)));
+        assert_eq!(
+            advertised(advertiser.found(live(1, "nvim"))).command,
+            b"nvim"
+        );
+        advertiser.unsendable(id(1).bytes());
+        advertiser.passed(true);
+        assert_eq!(advertiser.found(live(1, "nvim")), None, "still listed");
+        advertiser.passed(true);
+        advertiser.passed(true);
+        assert_eq!(
+            advertised(advertiser.found(live(1, "nvim"))).command,
+            b"nvim",
+            "a complete pass that no longer lists it forgets it"
+        );
+    }
+
+    fn session_of(last: u8, command: &str) -> Advertisement {
+        Advertisement::Session(session(&metadata(last, command)))
+    }
+
+    /// ADV-06 (W17): a batch holds at most one change per session, its
+    /// last, then Snapshot complete; a session that appeared and was
+    /// withdrawn within the batch is never mentioned, and one the hub
+    /// monitor held is withdrawn.
+    #[test]
+    fn adv_06_a_batch_keeps_each_sessions_last_change_only() {
+        let batch = vec![
+            session_of(2, "vim"),
+            session_of(1, "a"),
+            session_of(1, "b"),
+            Advertisement::SnapshotComplete,
+            session_of(1, "c"),
+            session_of(3, "new"),
+            Advertisement::Withdrawn(id(3).bytes()),
+            Advertisement::Withdrawn(id(4).bytes()),
+            Advertisement::Withdrawn(id(5).bytes()),
+            session_of(5, "back"),
+        ];
+        let held = |id: [u8; 16]| id[15] == 4 || id[15] == 5;
+        assert_eq!(
+            coalesced(batch, held),
+            [
+                session_of(1, "c"),
+                session_of(2, "vim"),
+                Advertisement::Withdrawn(id(4).bytes()),
+                session_of(5, "back"),
+                Advertisement::SnapshotComplete,
+            ]
+        );
+    }
+
+    /// ADV-06 (test builds only): the hook lowers the most sessions held,
+    /// and never raises it past 128; without it, or with no number, 128.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_test_hook_only_lowers_the_most_sessions_held() {
+        assert_eq!(lowered(None), 128);
+        assert_eq!(lowered(Some("8")), 8);
+        assert_eq!(lowered(Some("500")), 128);
+        assert_eq!(lowered(Some("many")), 128);
+    }
+
+    /// ADV-06: an advertisement holding at most two sessions advertises
+    /// the first two and counts the third as not served.
+    #[test]
+    fn an_advertisement_holds_at_most_its_most() {
+        let mut advertiser = Advertiser::holding(None, 2);
+        assert!(advertiser.found(live(1, "vim")).is_some());
+        assert!(advertiser.found(live(2, "vim")).is_some());
+        assert_eq!(advertiser.found(live(3, "vim")), None);
+        advertiser.passed(true);
+        assert_eq!(advertiser.unserved(), 1);
     }
 
     /// LM3: the first 128 sessions found are advertised; a 129th waits
