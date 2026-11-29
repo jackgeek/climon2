@@ -14,11 +14,12 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link::RelayClose;
+use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
 use climon2_test_term::Terminal;
 use serde_json::json;
 use std::{
     fs,
+    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -28,11 +29,11 @@ use support::{
     library::archive,
     pair::{
         RelayHome, host_name, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
-        lists, pair_piped,
+        lists, pair_piped, strip,
     },
     proxy::{Direction, Proxy},
     remote::*,
-    stand_in::StandInRelay,
+    stand_in::{Script, StandInRelay},
 };
 
 const RECONNECTING: &str = "Reconnecting...";
@@ -394,58 +395,193 @@ fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
     hub.assert_clean();
 }
 
+/// The session the busy stand-in advertises on the hub monitor's first
+/// link.
+fn busy_session() -> Advertisement {
+    let mut id = [0x7b; 16];
+    id[6] = 0x40;
+    id[8] = 0x80;
+    Advertisement::Session(Session {
+        id,
+        encoding: 1,
+        command: b"busy-cmd".to_vec(),
+        arguments: Vec::new(),
+        working_directory: b"/".to_vec(),
+        depth: 1,
+        created_at: *b"2026-11-27T09:30:00.000Z",
+        release: "0.0.0-stand-in".to_owned(),
+    })
+}
+
+/// A link the busy stand-in takes: once established it advertises
+/// [`busy_session`], and it closes as busy once the hub monitor has sent
+/// anything after that, as it does once it lists the session: then the
+/// instant it closed is in `closed`.
+fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
+    let closed = Arc::clone(closed);
+    let mut unsaid = Some(busy_session());
+    Box::new(move |end: &mut RelayEnd| {
+        let shut = closed.lock().unwrap().is_some();
+        if shut || !matches!(end.link(), Link::Established(_)) {
+            return Next::Wait;
+        }
+        if let Some(advertisement) = unsaid.take() {
+            end.send(&RelayRecord::Advertisement(advertisement))
+                .unwrap();
+            return Next::Step;
+        }
+        if end.records().is_empty() {
+            return Next::Wait;
+        }
+        end.close(RelayClose::Busy).unwrap();
+        *closed.lock().unwrap() = Some(Instant::now());
+        Next::Step
+    })
+}
+
+/// The links' clock in a test build: the system's, moved on by the
+/// milliseconds its hook's file holds.
+struct LinkClock {
+    hook: PathBuf,
+    /// Each move: when it was made, and the milliseconds it moved the
+    /// clock on by from then.
+    moves: Vec<(Instant, u64)>,
+}
+
+impl LinkClock {
+    /// The links' clock of `hook`, not moved yet.
+    fn at(hook: PathBuf) -> Self {
+        let clock = Self {
+            hook,
+            moves: Vec::new(),
+        };
+        clock.write(0);
+        clock
+    }
+
+    /// Moves the links' clock on so that it reads `at` milliseconds after
+    /// what it read at `from`.
+    fn set(&mut self, from: Instant, at: u64) {
+        let real = from.elapsed().as_millis() as u64;
+        let moved = (self.offset(from) + at).checked_sub(real).unwrap();
+        self.moves.push((Instant::now(), moved));
+        self.write(moved);
+    }
+
+    /// The hook's file holds `moved`, all at once: a monitor never reads it
+    /// half written.
+    fn write(&self, moved: u64) {
+        let written = self.hook.with_extension("new");
+        fs::write(&written, moved.to_string()).unwrap();
+        fs::rename(written, &self.hook).unwrap();
+    }
+
+    /// How far the clock was moved on at `instant`, in milliseconds.
+    fn offset(&self, instant: Instant) -> u64 {
+        let made = self.moves.iter().rev().find(|(made, _)| *made <= instant);
+        made.map_or(0, |(_, moved)| *moved)
+    }
+
+    /// The time from `earlier` to `later` on the links' clock.
+    fn between(&self, earlier: Instant, later: Instant) -> Duration {
+        let moved = self.offset(later) - self.offset(earlier);
+        later - earlier + Duration::from_millis(moved)
+    }
+}
+
+/// In how many whole seconds the strip over the highlighted row says the
+/// stand-in is dialled next, while it says the stand-in refused as busy and
+/// is retried every minute.
+fn next_attempt(screen: &str) -> Option<u64> {
+    let said = strip(screen)?;
+    let said = said.trim_end();
+    let when = said.strip_prefix("○ stand-in: busy; retrying every minute, next attempt ")?;
+    if when == "now" {
+        return Some(0);
+    }
+    when.strip_prefix("in ")?.strip_suffix('s')?.parse().ok()
+}
+
+/// Waits until the strip says the next attempt comes in a number of
+/// seconds that `wanted` takes, and returns when it did.
+fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) -> Instant {
+    let said = |screen: &str| next_attempt(screen).is_some_and(&wanted);
+    if monitor.wait_for_screen(TIMEOUT, said).is_err() {
+        panic!("the strip never said so:\n{}", monitor.screen());
+    }
+    Instant::now()
+}
+
+/// The strip says a wait of a minute: at most 60 seconds, and seen within
+/// 5 seconds of its start.
+fn a_minute(seconds: u64) -> bool {
+    (55..=60).contains(&seconds)
+}
+
 /// LOSS-07 at the Pair and Fault layers (K8), on the test build's clock
-/// hook: a relay that refuses every link as busy is dialled every 60
-/// seconds, never sooner and with no growth. A release archive has no
+/// hook: a relay that closes its link as busy, then refuses every link as
+/// busy, is dialled every 60 seconds, never sooner and with no growth.
+/// Its row stays, on hold, and the strip over it says it is retried every
+/// minute. The links' clock moves only once that strip says the hub
+/// monitor waits its minute, never while a dial is under way: a dial's
+/// opening waits on that clock too, and a clock moved on a minute during
+/// it ends it as lost. Each wait is measured on the links' clock from the
+/// refusal, which comes before the monitor starts its wait, and from the
+/// strip's first saying so, which comes after. A release archive has no
 /// hook, so there the scenario waits only in real time, within its 15
 /// seconds: after the refusal the monitor does not redial on the backoff,
 /// whose first delays are 1 and 2 seconds.
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
-    let stand_in = StandInRelay::refusing(RelayClose::Busy);
+    let closed = Arc::new(Mutex::new(None));
+    let closing = Arc::clone(&closed);
+    let stand_in = StandInRelay::refusing_after(2, RelayClose::Busy, move || closes_busy(&closing));
     let proxy = Proxy::faithful(stand_in.address());
     let address = proxy.address().to_string();
     let output = pair_piped(&hub, &address, &format!("{}\n", stand_in.pin()), &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let hook = hub.isolation.home().join("link-clock");
-    fs::write(&hook, "0").unwrap();
+    let mut clock = LinkClock::at(hook.clone());
     let retry = json!({"limits": {"retry": {"jitter_percent": 0}}});
     let hooked = [("CLIMON2_MONITOR_LINK_CLOCK", hook.to_str().unwrap())];
-    let monitor = hub_monitor_in(&hub, retry, &hooked);
+    let mut monitor = hub_monitor_in(&hub, retry, &hooked);
     let dialled = |count: usize| {
         let deadline = Instant::now() + TIMEOUT;
         while proxy.accepted().len() < count {
             assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
             thread::sleep(Duration::from_millis(20));
         }
+        proxy.accepted()[count - 1]
     };
-    // The pairing, its first link and the monitor's first dial, which was
-    // refused at about `refused` on the links' clock.
-    dialled(3);
+    // The pairing, its first link and the monitor's first, which the
+    // stand-in closes as busy once the monitor lists its session.
+    lists(&mut monitor, &[&["stand-in", "busy-cmd"]]);
+    monitor.send("busy-cmd").unwrap();
+    lists(&mut monitor, &[&["On hold", "stand-in", "busy-cmd"]]);
+    let mut seen = attempted(&mut monitor, a_minute);
+    let mut refused = closed.lock().unwrap().unwrap();
+    assert_eq!(proxy.accepted().len(), 3);
     if archive() {
         thread::sleep(Duration::from_secs(4));
         assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
-        leave(monitor);
-        drop(proxy);
-        stand_in.finish();
-        hub.assert_clean();
-        return;
-    }
-    let refused = proxy.accepted()[2];
-    // Moves the links' clock to `at` milliseconds after the refusal.
-    let set = |at: u64| {
-        let real = refused.elapsed().as_millis() as u64;
-        fs::write(&hook, at.saturating_sub(real).to_string()).unwrap();
-    };
-    for minute in 1..=2u64 {
-        set(minute * 60_000 - 1_500);
-        thread::sleep(Duration::from_millis(500));
-        assert_eq!(proxy.accepted().len(), 2 + minute as usize, "not sooner");
-        set(minute * 60_000 + 500);
-        dialled(3 + minute as usize);
+    } else {
+        for count in 4..=6 {
+            clock.set(refused, 60_000 - 1_500);
+            attempted(&mut monitor, |seconds| seconds <= 5);
+            thread::sleep(Duration::from_millis(500));
+            clock.set(refused, 60_000 + 500);
+            let redialled = dialled(count);
+            let waited = clock.between(refused, redialled);
+            assert!(waited >= Duration::from_secs(60), "sooner: {waited:?}");
+            let waited = clock.between(seen, redialled);
+            assert!(waited < Duration::from_secs(65), "later: {waited:?}");
+            seen = attempted(&mut monitor, a_minute);
+            refused = redialled;
+        }
     }
 
+    monitor.send("\x7f".repeat("busy-cmd".len())).unwrap();
     leave(monitor);
     drop(proxy);
     stand_in.finish();
