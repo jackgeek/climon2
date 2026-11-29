@@ -1,0 +1,116 @@
+# Session details: name, colour and note
+
+The bottom drawer lets the user name a session, give it a colour and write a
+note about it, to remember what the session is for. Decided with the owner on
+2026-11-29.
+
+## Where they live
+
+The session daemon holds the name, colour and note in memory for the
+session's whole life and sends them, and every change, to every connected
+client, as it does the title. They survive monitors coming and going, not the
+session ending. They are never written to the session metadata file, which
+stays write-once ([ADR 0005](../adr/0005-frozen-session-metadata-core.md)).
+
+When sessions persist across reboots (not yet designed), these fields must be
+persisted to disk with them.
+
+This needs a new optional daemon capability, `annotations-v1`, with a Set
+request, a Changed event and a matching native record. When a session's daemon
+lacks it, the drawer is read-only and says "This session's daemon cannot store
+a name, colour or note."
+
+Any monitor connected to the session may change them, controlling or not: they
+describe the session and are not input to it. The last save wins. If a field
+being edited changes on another monitor, the draft is kept with the notice
+"Changed on another monitor", and saving overwrites the other change.
+
+A hub monitor reads and edits a relay's sessions' fields the same way. That
+amends the monitor-links specification
+([#488](https://github.com/jackgeek/climon2/issues/488)); local sessions do not
+wait for it.
+
+When a session ends or its connection is lost, the monitor keeps the last
+values it received, with the retained history. They are read-only then, and
+the drawer says why: "The session has ended" or "Not connected".
+
+## The bottom drawer
+
+- **Modal** and **covers** the session, like the large sessions drawer; the
+  session is not viewed while it is open.
+- Spans the full host width. An open left drawer ends above it.
+- As tall as the name line, the colour line and the note need, plus its
+  border; it grows with the note up to half the host's height, then the note
+  scrolls inside it.
+- Framed btop style, with the title ` session ` and its hints in the bottom
+  border.
+- Slides up and fades the cells it covers, as [drawers](drawers.md#animation)
+  describes.
+
+Tab and Shift+Tab move between the three fields. Each field is saved when
+focus leaves it and when the drawer closes. Escape saves and closes. There is
+no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert field"
+restores the field's value from when it was focused.
+
+### Name
+
+One line, up to 64 characters, with no control characters, typed or pasted.
+Empty means unnamed. Search in the large sessions drawer matches names as well
+as titles.
+
+Where a name shows:
+
+- **Small sessions drawer:** an extra first line holds the name, in the
+  session's colour and cut with `…`, so a named session takes four lines.
+- **Large sessions drawer:** the label column shows `name • title`, with
+  U+2022 between them.
+- **Top drawer border and the chrome-off status bar:** `name • title`; when
+  space runs short the title is cut first, so the name survives.
+
+An unnamed session looks as it does today.
+
+### Colour
+
+None, or one of red, green, yellow, blue, magenta and cyan, or the bright
+variant of any of them: twelve colours and none. Black, white and the greys
+are left out because they vanish on one theme or another. The colour line shows
+them as swatches; Left and Right choose, Enter or Tab confirms.
+
+The colour paints:
+
+- every drawer's border (top, left, bottom and the palette) while the session
+  is the active one, instead of bright black;
+- the session's own name and title in the small and large sessions drawers,
+  whichever session is active;
+- the label in the top drawer and the chrome-off status bar;
+- the active session's `▌` marker, which is magenta when there is no session
+  colour.
+
+It never changes a status label, which keeps its
+[state colour](colours.md#session-state-colours).
+
+### Note
+
+Free-form text over several lines, up to 4096 bytes of UTF-8. Enter starts a
+new line. A paste goes in as typed text, dropping control characters other
+than newline and tab. The note shows only in the bottom drawer: not in the
+session list, and its first line is not used as a summary.
+
+## Commands
+
+| ID | Name | Default keys |
+|---|---|---|
+| `session.details` | Session details | prefix `n` |
+| `session.rename` | Rename session | none |
+| `session.colour` | Colour session | none |
+| `session.note` | Edit session note | none |
+| `session.revert_field` | Revert field | none |
+
+`session.details` opens the drawer; the next three open it with their field
+focused.
+
+## Out of scope
+
+`c2 exec` options to set these at start (`--name`, `--colour`, `--note`) and a
+name column in `c2 list` are left to [#600](https://github.com/jackgeek/climon2/issues/600), so the TUI
+does not depend on the command line.

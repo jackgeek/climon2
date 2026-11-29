@@ -1,0 +1,17 @@
+# climon2 TUI design
+
+Decisions for the redesigned terminal interface (TUI). The monitor adopts it
+first; the relay's TUI later takes the same style, palette and settings.
+
+These files record what the owner has decided. They are a design, not a
+description of shipped behaviour: the current interface is inventoried in
+[`monitor-ui.md`](../../monitor-ui.md), and the session states the design
+colours are listed, with their `ST-` IDs, in
+[session status](../for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them).
+
+| File | Decides |
+|---|---|
+| [drawers.md](drawers.md) | The top and sessions drawers, chrome on and off, their states, layout, focus, animation and settings. |
+| [keyboard.md](keyboard.md) | The two key modes, commands and default keys, the kitty keyboard protocol, the command palette, the key bindings screen and remapping. |
+| [session-details.md](session-details.md) | The bottom drawer: a session's name, colour and note, where they are kept, and where they show. |
+| [colours.md](colours.md) | The palette, the colour and style of every session state, colour queries, animation colour rules, monochrome, and the `tui` theme settings. |

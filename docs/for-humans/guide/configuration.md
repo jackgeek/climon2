@@ -200,3 +200,86 @@ model.
 Each command reads the file once. There is no environment variable to
 override it, it is never created for you, and changes are not picked up while
 a command runs.
+
+## Planned: settings for the redesigned interface
+
+These settings are not read by any command yet. They belong to the
+redesigned monitor interface, whose design is in
+[`docs/tui/`](../../tui/README.md), and the relay's interface will share
+them. They will sit in a new top-level `tui` section:
+
+```jsonc
+"tui": {
+  "show_chrome": true,           // false: the one-row status bar instead of the top drawer
+  "chrome_dimensions": {
+    "session_drawer": {
+      "small": { "width": "20%" },  // cells, or "N%" of the terminal's width
+      "large": { "width": "80%" }
+    }
+  },
+  "animations": true,            // false: nothing moves, and colours are not queried
+  "animation_ms": {
+    "drawer_slide": 150,
+    "drawer_text_fade_out": 100,
+    "drawer_text_fade_in": 100,
+    "toast_border": 400,
+    "toast_hold": 2000,
+    "toast_fade": 300
+  },
+  "color": "auto",               // "never": no colour (NO_COLOR also does this)
+  "theme": {
+    "status": {
+      "needs_attention":    { "color": "yellow", "bold": true },
+      "acknowledged":       { "color": "cyan" },
+      "running":            { "color": "blue" },
+      "idle":               { "color": "default" },
+      "failed":             { "color": "red",          "inverted": true },
+      "succeeded":          { "color": "green",        "inverted": true },
+      "starting":           { "color": "bright-black", "inverted": true },
+      "awaiting_resources": { "color": "bright-black", "inverted": true },
+      "unavailable":        { "color": "red",          "inverted": true },
+      "disconnected":       { "color": "bright-black", "inverted": true },
+      "link_lost":          { "color": "red",          "inverted": true },
+      "on_hold":            { "color": "bright-black", "inverted": true },
+      "upgrade":            { "color": "magenta",      "inverted": true },
+      "link_disconnected":  { "color": "bright-black", "inverted": true },
+      "dialling":           { "color": "cyan",         "inverted": true },
+      "terminating":        { "color": "red",          "inverted": true },
+      "removing":           { "color": "bright-black", "inverted": true }
+    }
+  },
+  "keys": {
+    "mode": 1,                   // 1: commands on direct keys; 2: every command needs the prefix
+    "bindings": {}               // command ID to a key, up to two keys, or null
+  }
+}
+```
+
+**Chrome.** With `show_chrome` true, the session's status sits in a box at the
+top of the screen. False keeps today's single status row.
+
+**Session drawer widths.** The session list opens as a drawer on the left, in
+a small or a large size. A width is a number of cells, or `"N%"` of the
+terminal's width (N from 1 to 100). Either way it stays between 8 cells and
+the terminal's width minus 10. You can also change the small width in the
+monitor; your choice is remembered and replaces the setting.
+
+**Animations.** `animations` turns every animation on or off. Each
+`animation_ms` value is 0 to 5000 milliseconds; 0 makes that step immediate.
+
+**Colours.** `color` is `"auto"` or `"never"`. Setting the `NO_COLOR`
+environment variable to anything nonempty is the same as `"never"`. Bold and
+inverted styles still apply without colour. Each status under `theme.status`
+takes `color`, `bold` and `inverted`. A colour is `default`, an ANSI name
+(`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, or
+`bright-` and one of those), `"color(N)"` for a 256-colour index, or
+`"#rrggbb"`. ANSI names follow your terminal's theme; the others do not.
+
+**Keys.** `keys.mode` is the starting key mode until you switch it in the
+monitor, which remembers your choice. `keys.bindings` changes a command's
+keys; the [keyboard design](../../tui/keyboard.md) lists every command and its
+default. Keys you change in the monitor's key bindings screen are saved in
+`<climon2 home>/keybindings.json` and win over this setting.
+
+An unknown colour or key, a wrong type or a value out of range will stop the
+monitor before it starts, as other settings do.

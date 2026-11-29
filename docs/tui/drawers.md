@@ -1,0 +1,215 @@
+# Drawers
+
+How the TUI lays out its chrome around a session. Decided with the owner on
+2026-11-29.
+
+## Drawers and chrome
+
+A **drawer** is a panel that slides in from an edge of the host terminal: top,
+bottom, left or right. **Chrome** is everything the TUI draws that is not the
+session.
+
+Three drawers have contents:
+
+- the **top drawer** holds the status;
+- the **left drawer**, the **sessions drawer**, lists every session. It
+  replaces today's session menu (the selector);
+- the **bottom drawer** holds the session's
+  [name, colour and note](session-details.md).
+
+The right drawer is a reserved name with no contents yet.
+
+The sides stay clear so the user can copy text from the session with the host
+terminal's own selection: nothing is drawn on the left or right unless the user
+opens a side drawer, and a side drawer never opens by itself, not even for
+attention. The left drawer never covers the top or bottom drawer.
+
+## The top drawer and the status bar
+
+`tui.show_chrome` (default true) chooses between them.
+
+**Chrome on.** A btop-style box three rows tall:
+
+```text
+╭─ vim notes.txt ─────────────────────────────── Ctrl+] then p: commands ─╮
+│ Running   Controlling   Direct   <error, if any>                         │
+╰──────────────────────────────────────────────────────────────────────────╯
+```
+
+The session's label is set into the top border on the left. The only key hint
+is how to open the [command palette](keyboard.md), on the right of the top
+border, shown only while key hints are on and spelled for the current keyboard
+mode. The row inside holds the status (coloured as in [colours](colours.md)),
+the control state, the keyboard mode, and the error slot. The session gets the
+host's rows below the drawer.
+
+**Chrome off.** Today's single reversed status row, unchanged.
+
+At start-up the top drawer slides down. At exit nothing animates: the exit
+screen appears at once. A host under 8 rows cannot fit the three-row drawer and
+a usable session, so the TUI shows the one-row status bar instead, without
+sliding, until the host is large enough again.
+
+## The sessions drawer
+
+### States
+
+It has three states: **hidden** (the default), **small** and **large**. Any
+state can move to any other, hidden to large included; which moves have keys is
+decided in [keyboard](keyboard.md). Opening goes to the state last used, or
+small on first use.
+
+| State | Effect on the session | Modal | Search |
+|---|---|---|---|
+| Hidden | None | | |
+| Small | **Shrinks** it: the session is narrowed and its text reflows | No | No |
+| Large | **Covers** it: the session keeps its small-drawer width | Yes | Yes |
+
+The large drawer keeps the small state's reflow, so moving between small and
+large never resizes the session. Opening large from hidden first narrows the
+session to its small-drawer width, then covers the rest. Choosing a session in
+the large drawer returns the drawer to the state it came from, small or hidden;
+returning to hidden widens the session again.
+
+The drawer runs from just below the top drawer (or the status bar) to the
+bottom of the host. It is framed btop style: a rounded border
+(`╭─╮│╰╯`) in bright black, or the active session's [colour](session-details.md#colour), the title ` sessions ` set into the top border,
+and its right border the edge against the session.
+
+### Small layout
+
+Each session takes three lines:
+
+```text
+│vim notes│
+│ Running │
+│─────────│
+│make test│
+│ Failed  │
+│─────────│
+```
+
+1. The start of the title, cut to fit and ending in `…` when cut.
+2. The status label. An inverted label fills the whole inner width as a
+   coloured bar. A label too long to fit is cut with `…`, so
+   `Awaiting resources` becomes, for example, `Awaiting…`.
+3. A `─` separator in bright black.
+
+Rows keep today's order. The list scrolls to keep the highlighted session in
+view.
+
+### Large layout
+
+One line per session, as today's selector: the status column, the machine
+column (with monitor links), then the label. The search field is the first line
+inside the drawer. The monitor-links status strip is at the bottom, and the key
+hints sit in the bottom border. Everything today's selector shows, and every
+action it offers, stays.
+
+### Highlight and active session
+
+- The **highlight** is where the cursor is while browsing. The title (small) or
+  the whole row except the status cell (large) is drawn in reverse video; the
+  status cell keeps its own style.
+- The **active session** is the one on screen. A `▌` bar marks it in the
+  drawer's first inner column on each of its lines, and its title is bold. The
+  bar takes the session's [colour](session-details.md#colour), or magenta when
+  it has none.
+
+A named session has an extra first line in the small layout and shows
+`name • title` in the large one; see [session details](session-details.md#name).
+
+Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.active`.
+
+### Focus and viewing
+
+- **Small drawer open, focus in the session:** the session has the keyboard
+  and counts as [viewed](../../GLOSSARY.md#status-and-attention), because the
+  drawer shrinks it rather than covering it.
+- **Focus in the small drawer:** the session gets a focus-out and is not
+  viewed, as when today's menu is open. Returning focus restores both.
+- **Large drawer:** modal, so the session is never viewed while it is open.
+
+### Scrolling
+
+With focus in the drawer, the arrow keys move the highlight and the list
+scrolls to follow it; PageUp and PageDown move a page. The mouse wheel over the
+drawer scrolls the list without moving the highlight, whether or not the drawer
+has focus.
+
+### Changing the small width
+
+With focus in the drawer, `+` and `-` widen or narrow it by one cell. Dragging
+its right border also changes it: the drawer follows the mouse, and the session
+is resized once, when the drag ends. The width stays within the
+[limits](#widths).
+
+The chosen width is saved in `<climon2 home>/monitor-preferences.json`, beside
+the key introduction's "Don't show again", and survives restarts. The setting
+is only the starting width until the user changes it. Only the small width can
+be changed this way; the large width comes from the setting.
+
+### Widths
+
+A width is either a number, an exact width in cells, or a string `"N%"`, a
+percentage of the host terminal's width rounded down, with N from 1 to 100. The
+result is clamped to at least 8 cells and at most the host width minus 10, so a
+strip of the session stays visible. If large ends up narrower than small, it
+takes small's width.
+
+## Hiding every drawer
+
+One command, in the command palette and with a key binding, hides every
+drawer, the top drawer included. The session then gets the whole host, with no
+status bar; toasts still appear. Running it again restores each drawer to its
+previous state.
+
+## Animation
+
+When animations are on (`tui.animations`, see [colours](colours.md#settings)):
+
+- **A drawer that covers** slides in while the cells it will cover fade to the
+  background colour as its edge reaches them. Closing reverses it.
+- **A drawer that shrinks** slides in while the session's canvas slides right
+  with it, clipped at the right edge. The session is resized once, when the
+  slide ends, and its text reflows then. Closing resizes the session to full
+  width first, then slides the drawer out while the canvas slides left.
+  Resizing on every frame would make the application redraw at the frame rate.
+- **Small to large and back:** the drawer's text fades to the background
+  colour, the drawer moves, and the new text fades in once it stops.
+
+Without RGB values for the colours involved, fades are not attempted: the
+drawer still slides, covered cells are simply covered, and between small and
+large the old text is clipped as the drawer moves and the new text appears when
+it stops. With animations off every change is immediate.
+
+Timing is by elapsed time at the monitor's frame cap
+(`monitor.limits.ui.fps`). Frames that fall behind are skipped. An animation
+never blocks input, switching, resize or exit, and input during one acts on its
+end state at once: a key pressed while the drawer opens goes to the drawer.
+
+## Settings
+
+```jsonc
+"tui": {
+  "show_chrome": true,
+  "chrome_dimensions": {
+    "session_drawer": {
+      "small": { "width": "20%" },
+      "large": { "width": "80%" }
+    }
+  },
+  "animation_ms": {
+    "drawer_slide": 150,
+    "drawer_text_fade_out": 100,
+    "drawer_text_fade_in": 100,
+    "toast_border": 400,
+    "toast_hold": 2000,
+    "toast_fade": 300
+  }
+}
+```
+
+Each `animation_ms` value is 0 to 5000; 0 makes that step immediate. The toast
+values replace today's fixed toast timings. `toast_hold` is a pause, not a
+movement, but lives here with the others.

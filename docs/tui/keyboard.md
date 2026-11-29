@@ -1,0 +1,163 @@
+# Keyboard
+
+How keys reach commands or the session, the command palette, and key
+bindings. Decided with the owner on 2026-11-29.
+
+The **prefix** is `client.escape_prefix` (default `Ctrl+]`). A **command** is
+anything the TUI can do; each has a stable ID used in settings, a name shown in
+the palette, and up to two keys.
+
+## Two modes
+
+| | Mode 1, **Direct** (default) | Mode 2, **Prefixed** |
+|---|---|---|
+| A modified key bound to a command (`Ctrl+S`) | Runs the command | Goes to the session |
+| Prefix + that key | Sends the key to the session | Runs the command |
+| Prefix + a plain character bound to a command (`p`, `x`) | Runs the command | Runs the command |
+| Prefix + prefix | Sends the prefix | Sends the prefix |
+| Any other key | Goes to the session | Goes to the session |
+
+So in mode 1 a plain character is never stolen: typed alone it reaches the
+session, and only prefix + it is a command. Plain-character bindings are
+therefore always **prefix commands**, the same in both modes.
+
+The mode is global to the monitor, not per session. Prefix+1 and prefix+2
+switch it, and the palette has a command for each. The last mode used is saved
+in `<climon2 home>/monitor-preferences.json`; `tui.keys.mode` (1 or 2,
+default 1) is the starting mode for a home with nothing saved. The
+[top drawer](drawers.md#the-top-drawer-and-the-status-bar) shows `Direct` or
+`Prefixed`, so the user can always tell what a Ctrl key will do.
+
+## Commands and default keys
+
+| ID | Name | Default keys |
+|---|---|---|
+| `palette` | Command palette | prefix `p` |
+| `mode.direct` | Direct keys mode | prefix `1` |
+| `mode.prefixed` | Prefixed keys mode | prefix `2` |
+| `sessions.focus` | Focus sessions drawer | `Ctrl+S` |
+| `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `s` |
+| `sessions.next` | Next session | none |
+| `sessions.previous` | Previous session | none |
+| `attention.jump` | Jump to session needing attention | prefix `j` |
+| `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
+| `session.take_control` | Take control | `Ctrl+T` |
+| `session.kill` | Kill current session | none |
+| `drawers.toggle` | Hide all drawers | prefix `h` |
+| `keys.list` | Key bindings | prefix `?` |
+| `links.open` | Monitor links | prefix `l` |
+| `exit` | Exit the monitor | prefix `x` |
+| `session.details` | Session details | prefix `n` |
+| `session.rename` | Rename session | none |
+| `session.colour` | Colour session | none |
+| `session.note` | Edit session note | none |
+| `session.revert_field` | Revert field | none |
+
+`Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does. The `session.take_control`
+default comes from `client.take_control_key`, which is still read for it.
+
+## Compatibility
+
+Most terminals send keys in the **legacy** encoding, where `Ctrl+Shift+S` and
+`Ctrl+S` are the same byte (0x13). The **kitty keyboard protocol** tells them
+apart.
+
+At start-up, with the colour queries, the TUI sends `CSI ? u` and waits a
+bounded time. If the host answers, it pushes the disambiguate flag
+(`CSI > 1 u`) on entry and pops it in the exit release, and re-encodes every key
+into legacy bytes before sending it to a session, which expects legacy input.
+This query runs even with animations off. Acceptance scenario TRM-02 is
+amended to allow the TUI's own colour and keyboard-protocol queries; the host
+is still never queried on a session's behalf.
+
+To keep the keys intuitive and working everywhere:
+
+1. **Every default works in legacy encoding.** Where an intuitive key needs the
+   kitty protocol, the command also has a key that does not: `sessions.large`
+   has `Ctrl+Shift+S` and prefix `s`, today's session-list key.
+2. **A command has up to two keys**, so an enhanced key can sit beside a
+   legacy one.
+3. **Remapping records what the terminal sends.** The user presses the key
+   rather than naming it, so a recorded binding always works on that terminal.
+   Pressing `Ctrl+Shift+S` on a legacy terminal shows "Your terminal sends this
+   as Ctrl+S".
+4. **Warnings stay with the binding.** A key that needs the kitty protocol is
+   marked in the key bindings list; when it is a command's only key, the user is
+   told that on other terminals the command is reachable only from the palette.
+
+### Keys that cannot be bound
+
+These belong to the terminal or shell and are refused everywhere, in settings
+and on the key bindings screen, with the reason (for example "Ctrl+I is Tab"):
+`Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H` (Backspace), `Ctrl+I` (Tab),
+`Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[` (Escape).
+
+## Command palette
+
+A box below the top drawer, centred, 60% of the host width. It is modal: the
+session is not viewed while it is open.
+
+- The first line is what the user types. Below it are the matching commands,
+  each with its current keys right-aligned, spelled for the current mode
+  (`Ctrl+S`, or `Ctrl+] then Ctrl+S`).
+- A command matches when the typed letters appear in its name in order,
+  ignoring case. Best matches come first; with nothing typed, the most recently
+  used come first.
+- Up and Down move the highlight, Enter runs the command, Escape closes.
+- A command that cannot run now is shown in bright black with the reason, not
+  hidden: "Kill current session" with no session, for example.
+
+## Key bindings screen
+
+`keys.list` opens a list of every command with its keys in both modes and where
+each key comes from: default, settings, or saved. Its header says
+`Enhanced keys` or `Legacy keys` for this terminal. It replaces today's key
+introduction.
+
+To remap:
+
+1. Pick a command and press Enter. The screen asks for the new key; Escape
+   cancels.
+2. It shows the key the terminal sent, with any compatibility warning or
+   refusal.
+3. If another command has that key, a box asks first: "`Ctrl+Y` is bound to
+   Copy session clipboard. Replace it? Copy session clipboard will lose this
+   key." with `[ Cancel ]  [ Replace ]`, Cancel focused. If that leaves the
+   other command with no key, it adds "It will then be reachable only from the
+   command palette."
+4. Delete removes a key. "Reset to default" restores one command's keys;
+   "Reset all" restores every command's, after its own confirmation.
+
+Remaps are saved in `<climon2 home>/keybindings.json`, which the TUI writes and
+which overrides `tui.keys.bindings` command by command. climon2 never writes
+`config.jsonc`. The relay's TUI reads the same file. Reset removes the saved
+entry.
+
+## First run
+
+Instead of the key introduction opening at start-up, a one-off toast says
+"Press Ctrl+] then p for commands", spelled for the actual prefix. After that
+only the top drawer's hint remains. The preference that recorded "Don't show
+again" now records that this toast was shown.
+
+## Settings
+
+```jsonc
+"tui": {
+  "keys": {
+    "mode": 1,
+    "bindings": {
+      "sessions.large": ["Ctrl+Shift+S", "s"],
+      "clipboard.copy": "Ctrl+Y",
+      "session.kill": null
+    }
+  }
+}
+```
+
+`bindings` maps a command ID to a key, a list of up to two keys, or `null` for
+none; a command left out keeps its defaults. A key is a plain character (a
+prefix command), `Ctrl+<letter>`, `Ctrl+<digit>`, `Ctrl+Shift+<letter>`, or one
+of today's `Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`,
+except the keys that cannot be bound. Two commands may not share a key, and no
+command may use the prefix.
