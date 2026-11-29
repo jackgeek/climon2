@@ -1472,6 +1472,25 @@ mod tests {
         assert_eq!(relay.link(own, "laptop"), closed(RelayClose::NotPaired));
     }
 
+    /// ST5: a forgetting the store cannot write is not kept: the hub
+    /// monitor stays remembered, and an event line says why.
+    #[test]
+    fn a_forgetting_the_store_cannot_write_is_reported_and_not_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let folder = relay._folder.path().join("links");
+        let private = std::fs::metadata(&folder).unwrap().permissions();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        relay.links.forget(&own.public());
+        std::fs::set_permissions(&folder, private).unwrap();
+        let events = relay.links.shown().events;
+        let line = format!(" cannot forget {}: ", own.public().fingerprint());
+        assert!(events.last().unwrap().contains(&line), "{events:?}");
+        assert_eq!(relay.links.remembered().len(), 1);
+        assert_eq!(relay.remembered().len(), 1);
+    }
+
     /// PAIR-03 (RT10): a pairing attempt that fails after the relay's share
     /// is reported with its source address, marked unauthenticated, and
     /// the attempts left; a bare connection is not; the next mint clears
