@@ -1136,11 +1136,11 @@ pub(crate) mod tests {
     }
 
     /// Every session is advertised but session 0x0f; the latest pass
-    /// found session 0x21 with a controller.
+    /// found session 0x41 with a controller.
     fn advertised(id: &SessionId) -> Option<Live> {
         let last = id.bytes()[15];
         (last != 0x0f).then(|| Live {
-            controlled: last == 0x21,
+            controlled: last == 0x41,
             ..uncontrolled(metadata(last, "vim"))
         })
     }
@@ -1269,10 +1269,12 @@ pub(crate) mod tests {
         let relay = Relay::new(&["2.4.0"]);
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        streams.hear(vec![open(1, 0x20), open(2, 0x21)], advertised, &mut link);
+        streams.hear(vec![open(1, 0x40), open(2, 0x41)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));
         assert_eq!(link.on(1), [opened_found(false)]);
         assert_eq!(link.on(2), [opened_found(true)]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
     /// STR-02: opening a stream creates one client instance in the hub
