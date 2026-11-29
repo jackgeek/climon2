@@ -97,6 +97,17 @@ fn a_lock_file_without_the_private_descriptor_is_refused_and_kept() {
     assert_eq!(std::fs::read(&path).unwrap(), b"pid 7");
 }
 
+/// A folder where the lock file belongs is an error, not a lock.
+#[test]
+fn a_folder_where_the_lock_file_belongs_is_an_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("relay.lock");
+    std::fs::create_dir(&path).unwrap();
+
+    assert!(home_lock::take(&path).is_err());
+    assert!(path.is_dir());
+}
+
 #[test]
 fn wlnk07_only_the_holder_has_the_lock_until_it_is_terminated() {
     if let (Ok(role), Some(path)) = (std::env::var(ROLE), std::env::var_os(LOCK)) {
