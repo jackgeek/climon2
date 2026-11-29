@@ -345,16 +345,26 @@ impl RelayHome {
     }
 
     /// Presses the stop key, and confirms the stop if the relay asks,
-    /// as it does while a hub monitor is linked (RT13).
+    /// as it does while a hub monitor is linked (RT13): waits until the
+    /// relay has either drawn its stop box or left its screen. Whether a
+    /// hub monitor is linked is not read from the screen, which may be
+    /// half drawn: a link established as the key is pressed opens the box.
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let asked =
-            |screen: &str| screen.contains("┌ Stop the relay? ") || !screen.contains(" s Stop");
-        self.terminal.wait_for_screen(TIMEOUT, asked).unwrap();
-        if self.screen().contains("┌ Stop the relay? ") {
-            self.terminal.send("\x1b[C").unwrap();
-            self.wait_for("│   Cancel     [ Stop ]");
-            self.terminal.send("\r").unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        while self.terminal.modes().alternate_screen {
+            if self.screen().contains("┌ Stop the relay? ") {
+                self.terminal.send("\x1b[C").unwrap();
+                self.wait_for("│   Cancel     [ Stop ]");
+                self.terminal.send("\r").unwrap();
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the relay neither stopped nor asked:\n{}",
+                self.screen()
+            );
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
