@@ -541,6 +541,7 @@ mod tests {
     const JUMP: Routed = Routed::Action(Action::Jump);
     const LIST: Routed = Routed::Action(Action::SessionList);
     const HELP: Routed = Routed::Action(Action::KeyIntroduction);
+    const LINKS: Routed = Routed::Action(Action::Links);
     const ESCAPE: Routed = Routed::Key(Key::Escape);
 
     fn router(prefix: &str) -> Router {
@@ -631,10 +632,14 @@ mod tests {
     /// global actions, with the default prefix and a custom one; only the
     /// configured prefix begins one.
     #[test]
-    fn the_prefix_and_lowercase_s_x_j_or_question_mark_are_the_global_actions() {
+    fn the_prefix_and_lowercase_s_x_j_l_or_question_mark_are_the_global_actions() {
         assert_eq!(
-            router("Ctrl+]").read(b"\x1ds\x1dx\x1dj\x1d?"),
-            [LIST, EXIT, JUMP, HELP]
+            router("Ctrl+]").read(b"\x1ds\x1dx\x1dj\x1dl\x1d?"),
+            [LIST, EXIT, JUMP, LINKS, HELP]
+        );
+        assert_eq!(
+            router("Ctrl+]").read(b"\x1dL"),
+            [Routed::Unknown(0x1d, Key::Bytes(b"L".to_vec()))]
         );
         assert_eq!(router("Ctrl+B").read(b"\x02s\x02x"), [LIST, EXIT]);
         assert_eq!(router("Ctrl+B").read(b"\x1dx"), typed(b"\x1dx"));

@@ -692,6 +692,17 @@ impl Registry {
         self.relays.insert(relay, name);
     }
 
+    /// Forgets the relay with `relay`'s key (story 98): its rows go, and
+    /// its name. Returns the rows that went, by ID.
+    pub(crate) fn forget(&mut self, relay: PublicKey) -> Vec<SessionAt> {
+        self.relays.remove(&relay);
+        self.down.remove(&relay);
+        let held = |id: &SessionAt| id.machine == Machine::Relay(relay);
+        let gone: Vec<_> = self.rows.keys().filter(|id| held(id)).cloned().collect();
+        self.rows.retain(|id, _| !held(id));
+        gone
+    }
+
     /// A new link connection to `relay` starts with nothing held: what the
     /// previous one advertised is discarded as if withdrawn, before its
     /// fresh snapshot arrives (#195). Returns every session it held.

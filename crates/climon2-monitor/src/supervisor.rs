@@ -256,8 +256,8 @@ pub(crate) struct Context {
     pub(crate) relays: Relays,
     /// What the links to them hold, beside every admitted reservation:
     /// their descriptors and buffers count against the same limits
-    /// (resolution #412, item 2).
-    pub(crate) links: Amount,
+    /// (resolution #412, item 2), as many as are remembered now.
+    pub(crate) links: crate::remote::Links,
 }
 
 enum Command {
@@ -1187,7 +1187,7 @@ impl State {
         let reserved = self
             .admitted
             .bytes()
-            .saturating_add(self.context.links.bytes);
+            .saturating_add(self.context.links.held().bytes);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1286,7 +1286,7 @@ impl State {
     /// descriptor limit, read afresh, less `resources.descriptor_headroom`.
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
-        let links = self.context.links;
+        let links = self.context.links.held();
         let outside = self.context.outside.saturating_add(links.bytes);
         let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
@@ -3229,7 +3229,7 @@ mod tests {
             admission: climon2_core::config::Limits::default().admission(),
             outside: 0,
             relays: Relays::default(),
-            links: Amount::default(),
+            links: crate::remote::Links::new(Amount::default()),
         };
         let mut context = context;
         adjust(&mut context);
@@ -5643,10 +5643,10 @@ mod tests {
     fn the_links_held_count_against_admission() {
         let id = session(0x71, 1);
         let mut supervised = adjusted(8, fake_library(), |context| {
-            context.links = Amount {
+            context.links = crate::remote::Links::fixed(Amount {
                 bytes: 1000,
                 descriptors: u64::MAX,
-            };
+            });
         });
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
@@ -5664,10 +5664,10 @@ mod tests {
             .total_bytes;
         let mut supervised = adjusted(8, fake_library(), |context| {
             context.outside = 1;
-            context.links = Amount {
+            context.links = crate::remote::Links::fixed(Amount {
                 bytes: total - 1,
                 descriptors: 0,
-            };
+            });
         });
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));

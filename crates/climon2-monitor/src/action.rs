@@ -4,7 +4,7 @@
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
 use crate::machine::SessionAt;
-use climon2_link::PublicKey;
+use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
 /// selected session, or what the user looks at.
@@ -69,10 +69,31 @@ pub struct Paste {
     pub ends: bool,
 }
 
-/// What the user does to a relay's link (spec #488, the links dialog).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What the user does to a relay's link (spec #488; the links dialog,
+/// #474). Each change but a pairing is made at once, and an
+/// [`Event::Link`](crate::Event::Link) says what it came to.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Linking {
-    /// Reconnect: a relay that waits to be dialled again is dialled at
-    /// once, skipping the rest of the wait (#477, item 11).
+    /// Pairs with the relay at `address` by the PIN of its link invitation
+    /// (#474, items 6 and 10): a new relay, or again with one remembered
+    /// there. The pairing runs off the consumer's thread, and its outcome
+    /// arrives as an event of a later step. One pairing runs at a time.
+    Pair { address: String, pin: Pin },
+    /// Changes a remembered relay's name, address or both, with no PIN
+    /// (#474, items 9 and 11): a name another relay has is refused.
+    Edit {
+        relay: PublicKey,
+        name: Option<String>,
+        address: Option<String>,
+    },
+    /// Disconnect: its link closes, and it is not dialled again until it
+    /// is reconnected, across restarts (#474, item 12).
+    Disconnect(PublicKey),
+    /// Reconnect: a disconnected relay, or one that waits to be dialled
+    /// again, is dialled at once, skipping the rest of the wait (#477,
+    /// item 11).
     Reconnect(PublicKey),
+    /// Forgets a remembered relay (#474, item 13): its link closes now,
+    /// its sessions leave the list, and linking again needs a new PIN.
+    Forget(PublicKey),
 }

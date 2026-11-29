@@ -31,7 +31,7 @@ use climon2_platform::notifier::Notifier;
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
 
 /// Why a stream with no Stream ended is over: its link ended first.
@@ -57,23 +57,26 @@ pub(crate) type Tell = Arc<dyn Fn(Said) + Send + Sync>;
 
 /// Every remembered relay's streams, by its key.
 #[derive(Clone, Default)]
-pub(crate) struct Relays(BTreeMap<PublicKey, Arc<Relayed>>);
+pub(crate) struct Relays(Arc<RwLock<BTreeMap<PublicKey, Arc<Relayed>>>>);
 
 impl Relays {
     pub(crate) fn new(relays: BTreeMap<PublicKey, Arc<Relayed>>) -> Self {
-        Self(relays)
+        Self(Arc::new(RwLock::new(relays)))
     }
 
-    /// How many links are held.
-    pub(crate) fn len(&self) -> u64 {
-        self.0.len() as u64
+    /// `relay`'s streams, held from now on, for every holder of these
+    /// relays: a relay paired with while the monitor runs (#512).
+    pub(crate) fn insert(&self, relay: PublicKey, relayed: Arc<Relayed>) {
+        let mut relays = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        relays.insert(relay, relayed);
     }
 
     /// Opens a stream to one of `relay`'s sessions, as `opening` says; or
     /// why it cannot open now.
     /// Its owner: what the supervisor releases, or abandons unanswered.
     pub(crate) fn open(&self, relay: &PublicKey, opening: Opening) -> Result<Owner, String> {
-        let relayed = self.0.get(relay).ok_or_else(|| UNLINKED.to_owned())?;
+        let relays = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let relayed = relays.get(relay).ok_or_else(|| UNLINKED.to_owned())?;
         let tell = Arc::clone(&opening.tell);
         let key = relayed.open(opening)?;
         Ok(Owner {

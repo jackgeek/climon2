@@ -1,0 +1,280 @@
+//! The links dialog's forms (#474, items 6 to 13): pairing, naming a relay
+//! just paired with, editing a relay's name and address, and the forget
+//! confirmation. Each takes keys and says what to ask the monitor for; a
+//! form whose change is under way stays open until the monitor says what
+//! it came to.
+use super::{Field, Press};
+use climon2_monitor::{Linking, Paired, Pin, PublicKey, RelayView};
+
+/// Why a PIN was not taken: as `c2 monitor pair` says it, before anything
+/// is dialled (CM11).
+pub(crate) const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
+/// Why a pairing with no address was not started.
+pub(crate) const NO_ADDRESS: &str = "type the address that reaches the relay";
+
+/// The form open over the table.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    Pair(Pairing),
+    Naming(Naming),
+    Edit(Editing),
+    Forget(Forgetting),
+}
+
+/// What a key leaves of a form, and what it asks the monitor for.
+type Step = (Option<Form>, Option<Linking>);
+
+impl Form {
+    /// A key in the form.
+    pub(crate) fn press(self, press: Press<'_>) -> Step {
+        match self {
+            Self::Pair(pairing) => pairing.press(press),
+            Self::Naming(naming) => naming.press(press),
+            Self::Edit(editing) => editing.press(press),
+            Self::Forget(forgetting) => {
+                let (form, asked) = forgetting.press(press);
+                (form.map(Self::Forget), asked)
+            }
+        }
+    }
+
+    /// The change it asked for was made: a naming or an edit is done.
+    pub(crate) fn changed(self) -> Option<Self> {
+        match self {
+            Self::Naming(_) | Self::Edit(_) => None,
+            form => Some(form),
+        }
+    }
+
+    /// What it asked for was refused, for `why`: it says so, to try again.
+    pub(crate) fn refused(mut self, why: &str) -> Self {
+        let said = match &mut self {
+            Self::Pair(pairing) => {
+                pairing.pairing = false;
+                &mut pairing.error
+            }
+            Self::Naming(naming) => &mut naming.error,
+            Self::Edit(editing) => &mut editing.error,
+            Self::Forget(_) => return self,
+        };
+        *said = Some(why.to_owned());
+        self
+    }
+}
+
+/// Typing in `field`: Backspace and text edit it; nothing else does.
+fn type_in(field: &mut Field, press: Press<'_>) {
+    match press {
+        Press::Back => field.back(),
+        Press::Text(text) => field.typed(text),
+        _ => {}
+    }
+}
+
+/// Whether `press` moves the focus between two fields.
+fn moves(press: Press<'_>) -> bool {
+    matches!(press, Press::Tab | Press::Up | Press::Down)
+}
+
+/// The pairing form: the address and the PIN, or only the PIN to pair
+/// again with a remembered relay at its address (#474, items 6, 7 and 10).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Pairing {
+    /// The remembered relay paired with again, by name; none for a new one.
+    pub(crate) again: Option<String>,
+    pub(crate) address: Field,
+    pub(crate) pin: Field,
+    /// The PIN field has the focus.
+    pub(crate) on_pin: bool,
+    pub(crate) error: Option<String>,
+    /// The pairing it asked for runs.
+    pub(crate) pairing: bool,
+}
+
+impl Pairing {
+    /// Pairing with a new relay: the address first.
+    pub(crate) fn new() -> Self {
+        Self {
+            again: None,
+            address: Field::default(),
+            pin: Field::masked(),
+            on_pin: false,
+            error: None,
+            pairing: false,
+        }
+    }
+
+    /// Pairing again with `relay`, at its remembered address: the PIN
+    /// only.
+    pub(crate) fn again(relay: &RelayView) -> Self {
+        Self {
+            again: Some(relay.name.clone()),
+            address: Field::holding(&relay.address),
+            on_pin: true,
+            ..Self::new()
+        }
+    }
+
+    fn press(mut self, press: Press<'_>) -> Step {
+        if self.pairing {
+            return (Some(Form::Pair(self)), None);
+        }
+        match press {
+            Press::Cancel => return (None, None),
+            Press::Enter => return self.submit(),
+            press if moves(press) => self.on_pin = self.again.is_some() || !self.on_pin,
+            press => type_in(self.focused(), press),
+        }
+        (Some(Form::Pair(self)), None)
+    }
+
+    fn focused(&mut self) -> &mut Field {
+        if self.on_pin {
+            &mut self.pin
+        } else {
+            &mut self.address
+        }
+    }
+
+    /// Enter: pairs, once the PIN is 8 digits and there is an address;
+    /// otherwise says which is wrong, and dials nothing.
+    fn submit(mut self) -> Step {
+        let address = self.address.text().trim().to_owned();
+        let pin = Pin::parse(self.pin.text());
+        let (error, asked) = match (address.is_empty(), pin) {
+            (true, _) => (Some(NO_ADDRESS), None),
+            (false, None) => (Some(NOT_A_PIN), None),
+            (false, Some(pin)) => (None, Some(Linking::Pair { address, pin })),
+        };
+        self.error = error.map(str::to_owned);
+        self.pairing = asked.is_some();
+        (Some(Form::Pair(self)), asked)
+    }
+}
+
+/// Naming a relay just paired with (#474, items 8 and 9): its suggested
+/// name and fingerprint, to compare with the relay's screen, and a name
+/// field filled with the suggested name. Enter keeps the name typed, and
+/// Escape the one it is remembered by.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Naming {
+    pub(crate) paired: Paired,
+    pub(crate) name: Field,
+    pub(crate) error: Option<String>,
+}
+
+impl Naming {
+    pub(crate) fn new(paired: &Paired) -> Self {
+        Self {
+            name: Field::holding(&paired.suggested),
+            paired: paired.clone(),
+            error: None,
+        }
+    }
+
+    fn press(mut self, press: Press<'_>) -> Step {
+        match press {
+            Press::Cancel => return (None, None),
+            Press::Enter => return self.submit(),
+            press => type_in(&mut self.name, press),
+        }
+        (Some(Form::Naming(self)), None)
+    }
+
+    /// Enter: the name it is remembered by is kept; another is asked for.
+    fn submit(self) -> Step {
+        let name = self.name.text().trim().to_owned();
+        if name == self.paired.name {
+            return (None, None);
+        }
+        let asked = Linking::Edit {
+            relay: self.paired.relay,
+            name: Some(name),
+            address: None,
+        };
+        (Some(Form::Naming(self)), Some(asked))
+    }
+}
+
+/// Editing a relay's name and address in one form, with no PIN (#474,
+/// item 11).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Editing {
+    pub(crate) relay: PublicKey,
+    pub(crate) name: Field,
+    pub(crate) address: Field,
+    /// The address field has the focus.
+    pub(crate) on_address: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl Editing {
+    pub(crate) fn new(relay: &RelayView) -> Self {
+        Self {
+            relay: relay.relay,
+            name: Field::holding(&relay.name),
+            address: Field::holding(&relay.address),
+            on_address: false,
+            error: None,
+        }
+    }
+
+    fn press(mut self, press: Press<'_>) -> Step {
+        match press {
+            Press::Cancel => return (None, None),
+            Press::Enter => return self.submit(),
+            press if moves(press) => self.on_address = !self.on_address,
+            press => type_in(self.focused(), press),
+        }
+        (Some(Form::Edit(self)), None)
+    }
+
+    fn focused(&mut self) -> &mut Field {
+        if self.on_address {
+            &mut self.address
+        } else {
+            &mut self.name
+        }
+    }
+
+    fn submit(self) -> Step {
+        let asked = Linking::Edit {
+            relay: self.relay,
+            name: Some(self.name.text().to_owned()),
+            address: Some(self.address.text().to_owned()),
+        };
+        (Some(Form::Edit(self)), Some(asked))
+    }
+}
+
+/// The forget confirmation (#474, item 13): Cancel first with the focus,
+/// then Forget. Tab, Left and Right move the focus, Enter activates it and
+/// Escape cancels.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Forgetting {
+    pub(crate) relay: PublicKey,
+    pub(crate) name: String,
+    /// Forget has the focus; Cancel has it at first.
+    pub(crate) confirming: bool,
+}
+
+impl Forgetting {
+    pub(crate) fn new(relay: &RelayView) -> Self {
+        Self {
+            relay: relay.relay,
+            name: relay.name.clone(),
+            confirming: false,
+        }
+    }
+
+    fn press(mut self, press: Press<'_>) -> (Option<Self>, Option<Linking>) {
+        match press {
+            Press::Cancel => return (None, None),
+            Press::Enter => return (None, self.confirming.then_some(Linking::Forget(self.relay))),
+            Press::Tab => self.confirming = !self.confirming,
+            Press::Left | Press::Right => self.confirming = press == Press::Right,
+            _ => {}
+        }
+        (Some(self), None)
+    }
+}
