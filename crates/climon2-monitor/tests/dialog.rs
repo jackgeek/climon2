@@ -10,7 +10,7 @@ mod common;
 
 use climon2_link::{Ended, HubClose, Link};
 use climon2_monitor::{
-    Action, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock,
+    Action, Change, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock,
 };
 use common::*;
 use std::{thread, time::Duration, time::Instant};
@@ -86,7 +86,10 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
         "the link is recorded"
     );
 
-    ask(&mut monitor, Linking::Disconnect(relay.identity.public()));
+    ask(
+        &mut monitor,
+        Linking::Relay(relay.identity.public(), Change::Disconnect),
+    );
     let disconnected = monitor.relays().remove(0);
     assert_eq!(disconnected.state, "Disconnected");
     assert_eq!(
@@ -130,7 +133,10 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
             pair_again: true,
         }
     );
-    let refused = ask(&mut monitor, Linking::Reconnect(relay.identity.public()));
+    let refused = ask(
+        &mut monitor,
+        Linking::Relay(relay.identity.public(), Change::Reconnect),
+    );
     let why = "the relay no longer remembers this monitor: pair with it again";
     assert_eq!(refused, [Event::Link(LinkNews::Refused(why.to_owned()))]);
     assert_eq!(monitor.relays()[0].state, "Pair again");
@@ -160,10 +166,14 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
 
     let key = first.identity.public();
-    let rename = |name: &str| Linking::Edit {
-        relay: key,
-        name: Some(name.to_owned()),
-        address: None,
+    let rename = |name: &str| {
+        Linking::Relay(
+            key,
+            Change::Edit {
+                name: Some(name.to_owned()),
+                address: None,
+            },
+        )
     };
     let taken = ask(&mut monitor, rename("yak"));
     let refused = LinkNews::Refused("another relay is already named yak".to_owned());
@@ -183,11 +193,13 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
     let address = moved.address.to_string();
     let edited = ask(
         &mut monitor,
-        Linking::Edit {
-            relay: key,
-            name: None,
-            address: Some(address.clone()),
-        },
+        Linking::Relay(
+            key,
+            Change::Edit {
+                name: None,
+                address: Some(address.clone()),
+            },
+        ),
     );
     assert_eq!(edited, [Event::Link(LinkNews::Changed)]);
     assert_eq!(monitor.relays()[0].address, address);
@@ -214,7 +226,7 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     assert!(!relay.dialled_within(Duration::from_millis(600)));
 
     let key = relay.identity.public();
-    let news = ask(&mut monitor, Linking::Reconnect(key));
+    let news = ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
     assert_eq!(news, [Event::Link(LinkNews::Changed)]);
     assert_eq!(monitor.relays()[0].state, "Dialling");
     assert!(!records(&root)[0].disconnected);
@@ -226,7 +238,7 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     let lost = listed(&mut monitor, "Link lost");
     assert!(lost.offers.reconnect && lost.offers.disconnect);
     assert!(!relay.dialled_within(Duration::from_millis(600)));
-    ask(&mut monitor, Linking::Reconnect(key));
+    ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
     assert!(
         relay.dialled_within(Duration::from_secs(5)),
         "dialled at once"
@@ -249,7 +261,10 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
     let gone = monitor.rows()[0].id.clone();
 
-    let events = ask(&mut monitor, Linking::Forget(relay.identity.public()));
+    let events = ask(
+        &mut monitor,
+        Linking::Relay(relay.identity.public(), Change::Forget),
+    );
     let [
         Event::Removed { id, before, after },
         Event::Link(LinkNews::Changed),
@@ -271,7 +286,10 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
         thread::sleep(Duration::from_millis(20));
     }
     assert!(monitor.rows().is_empty() && monitor.relays().is_empty());
-    let again = ask(&mut monitor, Linking::Forget(relay.identity.public()));
+    let again = ask(
+        &mut monitor,
+        Linking::Relay(relay.identity.public(), Change::Forget),
+    );
     assert_eq!(again, [Event::Link(LinkNews::Changed)], "nothing to forget");
     leave(&mut monitor);
 }
@@ -333,7 +351,7 @@ fn a_reconnected_relays_rows_and_strip_say_dialling_until_it_links() {
     let row = monitor.rows()[0].id.clone();
     let key = relay.identity.public();
 
-    ask(&mut monitor, Linking::Disconnect(key));
+    ask(&mut monitor, Linking::Relay(key, Change::Disconnect));
     served.ended();
     until_rows(&mut monitor, &["Disconnected|buildbox|remote-title"]);
     assert_eq!(
@@ -341,7 +359,7 @@ fn a_reconnected_relays_rows_and_strip_say_dialling_until_it_links() {
         Some("○ buildbox: disconnected; not dialling until you reconnect it")
     );
 
-    ask(&mut monitor, Linking::Reconnect(key));
+    ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
     let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
     assert_eq!(rows, ["Dialling|buildbox|remote-title"]);
     assert_eq!(

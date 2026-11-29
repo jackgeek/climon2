@@ -671,6 +671,14 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&["Disconnected", "slow", "slow-cmd"]]);
+    // A search highlights the row, so that the strip speaks of it.
+    monitor.send("slow-cmd").unwrap();
+    let explained = |screen: &str| {
+        support::pair::strip(screen).is_some_and(|strip| strip.starts_with("○ slow: disconnected"))
+    };
+    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+        panic!("{}", monitor.screen());
+    }
 
     open(&mut monitor);
     monitor.send("r").unwrap();

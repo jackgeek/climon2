@@ -289,12 +289,12 @@ const _: fn(&library::Action) = |action| match action {
     // Pair, then Enter in its form, in the links dialog.
     | library::Action::Link(library::Linking::Pair { .. })
     // Enter in the links dialog's naming or edit form.
-    | library::Action::Link(library::Linking::Edit { .. })
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Edit { .. }))
     // d and r in the links dialog.
-    | library::Action::Link(library::Linking::Disconnect(_))
-    | library::Action::Link(library::Linking::Reconnect(_))
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Disconnect))
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
     // Forget in the links dialog's confirmation.
-    | library::Action::Link(library::Linking::Forget(_)) => {}
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Forget)) => {}
 };
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -1148,6 +1148,58 @@ mod tests {
         assert!(newest.contains(NO_ATTENTION), "{newest}");
         drop(stopping);
         assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// DLG-01 (#474, item 1): prefix+l opens the links dialog, which owns
+    /// what is typed while it is open: prefix+s opens no selector under it,
+    /// prefix+? opens help over it, and Escape closes what is on top. A
+    /// selection closes it, the library's link news reaches it, and inside
+    /// a Delete confirmation prefix+l does nothing.
+    #[test]
+    fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
+        use climon2_monitor::{Event, LinkNews};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let escape = b"\x1b\x1b[I";
+        interface.input(b"\x1dl").unwrap();
+        assert!(interface.device.links.is_open());
+        assert!(super::Consumer::covered(&interface.device));
+        interface.input(b"\x1ds").unwrap();
+        assert!(!interface.device.selector.is_open(), "the dialog owns keys");
+        interface.input(b"\x1d?").unwrap();
+        assert!(interface.device.introduction.is_open());
+        interface.input(escape).unwrap();
+        assert!(!interface.device.introduction.is_open());
+        assert!(interface.device.links.is_open(), "help closed over it");
+        interface.input(b"p").unwrap();
+        interface.input(escape).unwrap();
+        assert!(interface.device.links.is_open(), "Escape left the form");
+        interface.input(escape).unwrap();
+        assert!(!interface.device.links.is_open());
+        assert!(!super::Consumer::covered(&interface.device));
+
+        interface.input(b"\x1dl").unwrap();
+        let refused = LinkNews::Refused("refused".to_owned());
+        interface.deliver(vec![Event::Link(refused), Event::Bell]);
+        assert!(interface.output.pending().ends_with(super::BEL));
+        interface.device.delivered(Event::Bell);
+        assert!(interface.device.links.is_open());
+        interface.deliver(vec![Event::Selected]);
+        assert!(!interface.device.links.is_open(), "a selection closes it");
+
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
+        );
+        interface.device.deleting = Some(super::Confirmation::new(id));
+        assert_eq!(interface.action(super::Action::Links), None);
+        assert!(!interface.device.links.is_open());
+        interface.device.deleting = None;
+        interface.collected();
+        interface.show().unwrap();
     }
 
     /// EXT-03 (pure supplement, #118): a shutdown's failure is said after

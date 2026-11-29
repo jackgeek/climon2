@@ -4,7 +4,7 @@
 //! form whose change is under way stays open until the monitor says what
 //! it came to.
 use super::{Field, Press};
-use climon2_monitor::{Linking, Paired, Pin, PublicKey, RelayView};
+use climon2_monitor::{Change, Linking, Paired, Pin, PublicKey, RelayView};
 
 /// Why a PIN was not taken: as `c2 monitor pair` says it, before anything
 /// is dialled (CM11).
@@ -213,11 +213,13 @@ impl Naming {
         if name == self.paired.name {
             return (None, None);
         }
-        let asked = Linking::Edit {
-            relay: self.paired.relay,
-            name: Some(name),
-            address: None,
-        };
+        let asked = Linking::Relay(
+            self.paired.relay,
+            Change::Edit {
+                name: Some(name),
+                address: None,
+            },
+        );
         (Some(Form::Naming(self)), Some(asked))
     }
 }
@@ -274,11 +276,13 @@ impl Editing {
     }
 
     fn submit(self) -> Step {
-        let asked = Linking::Edit {
-            relay: self.relay,
-            name: Some(self.name.text().to_owned()),
-            address: Some(self.address.text().to_owned()),
-        };
+        let asked = Linking::Relay(
+            self.relay,
+            Change::Edit {
+                name: Some(self.name.text().to_owned()),
+                address: Some(self.address.text().to_owned()),
+            },
+        );
         (Some(Form::Edit(self)), Some(asked))
     }
 }
@@ -306,7 +310,11 @@ impl Forgetting {
     fn press(mut self, press: Press<'_>) -> (Option<Self>, Option<Linking>) {
         match press {
             Press::Cancel => (None, None),
-            Press::Enter => (None, self.confirming.then_some(Linking::Forget(self.relay))),
+            Press::Enter => (
+                None,
+                self.confirming
+                    .then_some(Linking::Relay(self.relay, Change::Forget)),
+            ),
             press => {
                 self.confirming = focused(press, self.confirming);
                 (Some(self), None)

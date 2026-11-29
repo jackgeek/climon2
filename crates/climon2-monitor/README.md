@@ -1366,7 +1366,7 @@ silence threshold, both fixed by link revision 1, and redials by itself
   60 seconds with the same jitter, with no growth. After "not paired" (the
   relay forgot this monitor) and the monitor's own disconnect, never.
 - **Dialling sooner.** A starting monitor dials every relay that is not
-  disconnected at once. `Action::Link(Linking::Reconnect)` dials a relay
+  disconnected at once. `Linking::Relay(relay, Change::Reconnect)` dials a relay
   that waits at once, and so does an edit of its address in the store,
   read every quarter second while it waits; neither resets the backoff.
   Nothing treats sleep specially: a pending redial keeps the wait it had
@@ -1476,7 +1476,8 @@ change is refused.
   says so at once, however its record came to; one being dialled says
   `Dialling` until the dial says how it went. Each link established is
   recorded in the store as when the relay last linked.
-- **Changes** (`Action::Link`). `Linking::Edit` changes a relay's name,
+- **Changes** (`Action::Link(Linking::Relay(relay, change))`). `Change::Edit`
+  changes a relay's name,
   address or both with no PIN, a name another relay has refused (D9), and
   the machine column takes the new name at once. `Disconnect` closes the
   link and is kept across restarts; `Reconnect` reconnects a disconnected

@@ -15,7 +15,7 @@ mod forms;
 
 use crate::router::{Key, Routed};
 use climon2_core::keys::ControlKey;
-use climon2_monitor::{LinkNews, Linking, RelayView};
+use climon2_monitor::{Change, LinkNews, Linking, RelayView};
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
 
@@ -215,13 +215,13 @@ impl LinksDialog {
     /// `d`: disconnects the highlighted relay, at once, if that applies.
     fn disconnect(&mut self, highlighted: Option<&RelayView>) -> Option<Linking> {
         let relay = highlighted.filter(|relay| relay.offers.disconnect)?;
-        Some(Linking::Disconnect(relay.relay))
+        Some(Linking::Relay(relay.relay, Change::Disconnect))
     }
 
     /// `r`: reconnects the highlighted relay, at once, if that applies.
     fn reconnect(&mut self, highlighted: Option<&RelayView>) -> Option<Linking> {
         let relay = highlighted.filter(|relay| relay.offers.reconnect)?;
-        Some(Linking::Reconnect(relay.relay))
+        Some(Linking::Relay(relay.relay, Change::Reconnect))
     }
 
     /// The highlighted relay among `relays`: the first while none is, or
