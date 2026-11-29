@@ -34,7 +34,9 @@ values the [client interface](../monitor-client/README.md) defines.
   The relay sent a deliberate Leave so that a slow link never ends a busy
   session. The
   [hub monitor](../../../../GLOSSARY.md#monitor-links)'s ordinary passive
-  retry opens a new stream.
+  retry opens a new stream. So Retry is passive: the relay shut the client
+  down, and a client shut down asks for no retry, but the relay reports
+  passive in its place. A client that asked for a permanent retry keeps it.
 - **3, stream violation.** The hub monitor broke a rule of this stream. See
   [protocol violations](README.md#protocol-violations).
 

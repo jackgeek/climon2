@@ -9,6 +9,8 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
+mod behind;
+
 use crate::{
     admit::{Admitting, Key, Unadmitted},
     advertise::Live,
@@ -118,7 +120,6 @@ struct Stream {
     /// Whether the client controls its session: it was granted control
     /// and has not had it revoked since.
     controls: bool,
-    ended: bool,
 }
 
 impl<'a> Streams<'a> {
@@ -228,7 +229,6 @@ impl<'a> Streams<'a> {
             terminal: None,
             stopped: None,
             controls: false,
-            ended: false,
         })
     }
 
@@ -391,7 +391,7 @@ impl<'a> Streams<'a> {
         while let Ok((stream, signal)) = self.told.try_recv() {
             sent |= self.signalled(stream, signal, outbox);
         }
-        let behind = behind(self.embedding.limits.delivery_stall_ms);
+        let behind = behind::behind(self.embedding.limits.delivery_stall_ms);
         for (stream, live) in &mut self.live {
             sent |= live.serve(*stream, outbox, now);
             live.fall_behind(*stream, now, behind);
@@ -469,9 +469,10 @@ impl Stream {
     }
 
     /// Drains the client while nothing waits for credit, sends what
-    /// credit allows, and ends the stream once its client is over.
+    /// credit allows, and ends the stream once its client is over: from
+    /// then on it holds no client to serve.
     fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
-        let Some(client) = self.client.filter(|_| !self.ended) else {
+        let Some(client) = self.client else {
             return false;
         };
         if self.pending.is_empty() && self.terminal.is_none() {
@@ -587,23 +588,20 @@ impl Stream {
         }
     }
 
-    /// Ends the stream once its client is over, run has returned and its
-    /// events are out: its handles are released, its owner may destroy
-    /// it, and Stream ended carries its run report.
+    /// Ends the stream once its client is over and run has returned: its
+    /// handles are released, its owner may destroy it, and Stream ended
+    /// carries its run report. Its events are out by then, as the client
+    /// is drained to its end only once none waits.
     fn finish(&mut self, stream: u32, client: Local<Event>, outbox: &mut dyn Outbox) -> bool {
         let (Some(terminal), Some(cleanup)) = (&self.terminal, self.stopped) else {
             return false;
         };
-        if !self.pending.is_empty() {
-            return false;
-        }
         let ended = ended(
             self.reason.unwrap_or(EndReason::ClientEnded),
             cleanup,
             self.generation,
             terminal,
         );
-        self.ended = true;
         self.client = None;
         if let Err(error) = client.release(&self.id) {
             tracing::warn!(session = %self.id, %error, "client handles not released");
@@ -638,7 +636,7 @@ fn ended(
         },
     };
     let (terminal, retry) = match terminal {
-        Ok((terminal, retry)) => (terminal.clone(), *retry),
+        Ok((terminal, retry)) => (terminal.clone(), behind::retried(reason, *retry)),
         Err(why) => (unproven(why), Retry::Passive),
     };
     let outcome = [native::CLIENT_STOPPED, native::CLIENT_FAILED];
@@ -657,14 +655,6 @@ fn ended(
             message: terminal.error.message,
         },
     }
-}
-
-/// The release constant fraction of the relay's own
-/// `deadlines.delivery_stall_ms` a stream may wait for credit before it
-/// is left (resolution #412, item 11): three quarters, so the relay leaves
-/// before the session daemon's own stall deadline would drop its client.
-fn behind(delivery_stall_ms: u32) -> Duration {
-    Duration::from_millis(u64::from(delivery_stall_ms) * 3 / 4)
 }
 
 fn refusal(cause: Cause, message: String) -> StreamRefused {
@@ -700,7 +690,7 @@ pub(crate) mod tests {
     //! native header, not from the code.
     use super::*;
     use crate::advertise::tests::metadata;
-    use crate::logged::logged;
+    use crate::tests::logged;
     use climon2_core::metadata::SessionMetadata;
     use climon2_core::native::{
         Bytes, Call, Communication, Control, Created, Delivery, Drained, Instance, Metrics, Record,
@@ -752,7 +742,11 @@ pub(crate) mod tests {
         script: Script,
         state: Mutex<State>,
         changed: Condvar,
+        /// The terminal evidence of a client that ended by itself.
         terminal: native::Terminal,
+        /// That of a client shut down, as the client library reports it:
+        /// a shutdown calls for no retry.
+        left: native::Terminal,
     }
 
     // SAFETY: its records point only at static bytes, and its state is locked.
@@ -838,24 +832,29 @@ pub(crate) mod tests {
         if script.create_fails {
             return call(native::RESOURCE_LIMIT, b"resource_limit", b"no room");
         }
+        let terminal = native::Terminal {
+            generation: startup.generation,
+            client_outcome: native::CLIENT_STOPPED,
+            retry: native::RETRY_PASSIVE,
+            leave: native::LEAVE_CONFIRMED,
+            attachment_detached: 1,
+            connection_closed: 1,
+            reserved: [0; 2],
+            error: native::Error {
+                origin: native::ORIGIN_NONE,
+                reserved: 0,
+                code: NONE,
+                message: NONE,
+            },
+        };
         let fake: &'static Fake = Box::leak(Box::new(Fake {
             script,
             state: Mutex::default(),
             changed: Condvar::new(),
-            terminal: native::Terminal {
-                generation: startup.generation,
-                client_outcome: native::CLIENT_STOPPED,
-                retry: native::RETRY_PASSIVE,
-                leave: native::LEAVE_CONFIRMED,
-                attachment_detached: 1,
-                connection_closed: 1,
-                reserved: [0; 2],
-                error: native::Error {
-                    origin: native::ORIGIN_NONE,
-                    reserved: 0,
-                    code: NONE,
-                    message: NONE,
-                },
+            terminal,
+            left: native::Terminal {
+                retry: native::RETRY_NONE,
+                ..terminal
             },
         }));
         fake.state()
@@ -932,8 +931,9 @@ pub(crate) mod tests {
                 out.count = records.len() as u64;
             }
             Some(Item::Terminal) => {
+                let shut_down = state.calls.iter().any(|call| call == "shutdown");
                 out.kind = native::TERMINAL;
-                out.terminal = &fake.terminal;
+                out.terminal = [&fake.terminal, &fake.left][usize::from(shut_down)];
             }
             None => out.kind = native::EMPTY,
         }
@@ -1154,11 +1154,11 @@ pub(crate) mod tests {
     }
 
     /// Every session is advertised but session 0x0f; the latest pass
-    /// found session 0x21 with a controller.
+    /// found session 0x41 with a controller.
     fn advertised(id: &SessionId) -> Option<Live> {
         let last = id.bytes()[15];
         (last != 0x0f).then(|| Live {
-            controlled: last == 0x21,
+            controlled: last == 0x41,
             ..uncontrolled(metadata(last, "vim"))
         })
     }
@@ -1180,6 +1180,23 @@ pub(crate) mod tests {
         world().scripts.insert(id, script);
     }
 
+    /// Serves `streams` once at `now`, checking that it says whether it
+    /// gave the link something to send: the link steps again at once to
+    /// send it, and otherwise waits.
+    fn serve(streams: &mut Streams<'_>, link: &mut Link, now: Instant) {
+        let before = link.sent.len();
+        let sent = streams.serve(link, now);
+        if !link.linked_off {
+            let grew = link.sent.len() > before;
+            assert_eq!(
+                sent,
+                grew,
+                "serve said {sent} after {:?}",
+                &link.sent[before..]
+            );
+        }
+    }
+
     /// Serves `streams` until `done` says the link has what it waits for.
     fn served(
         streams: &mut Streams<'_>,
@@ -1189,7 +1206,7 @@ pub(crate) mod tests {
         let deadline = Instant::now() + WAIT;
         while !done(streams, link) {
             assert!(Instant::now() < deadline, "sent {:?}", link.sent);
-            streams.serve(link, Instant::now());
+            serve(streams, link, Instant::now());
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1233,14 +1250,25 @@ pub(crate) mod tests {
         })
     }
 
-    /// The Stream ended of a client the fake stopped, for `reason`.
+    /// The Stream ended of a client that stopped, for `reason`, asking
+    /// for a passive retry.
     fn stopped(reason: EndReason) -> RelayStream {
+        ended_retried(reason, native::RETRY_PASSIVE)
+    }
+
+    /// The Stream ended of a client the relay shut down, for `reason`: its
+    /// run report asks for no retry.
+    fn closed(reason: EndReason) -> RelayStream {
+        ended_retried(reason, native::RETRY_NONE)
+    }
+
+    fn ended_retried(reason: EndReason, retry: u32) -> RelayStream {
         RelayStream::Ended(StreamEnded {
             reason,
             workers_cleanup: native::CLEANUP_COMPLETE,
             generation: GENERATION,
             client_outcome: native::CLIENT_STOPPED,
-            retry: native::RETRY_PASSIVE,
+            retry,
             leave: native::LEAVE_CONFIRMED,
             attachment_detached: 1,
             connection_closed: 1,
@@ -1270,10 +1298,12 @@ pub(crate) mod tests {
         let relay = Relay::new(&["2.4.0"]);
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        streams.hear(vec![open(1, 0x20), open(2, 0x21)], advertised, &mut link);
+        streams.hear(vec![open(1, 0x40), open(2, 0x41)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));
         assert_eq!(link.on(1), [opened_found(false)]);
         assert_eq!(link.on(2), [opened_found(true)]);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
     /// STR-02: opening a stream creates one client instance in the hub
@@ -1308,7 +1338,7 @@ pub(crate) mod tests {
                 streams.idle() && has(link, 1)
             });
         });
-        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        assert_eq!(link.on(1), [closed(EndReason::ClientEnded)]);
         // LOG-03 (R7): a stream closed, with the reason it ended.
         assert!(log.contains("session stream ended"), "{log}");
         assert!(log.contains("stream=1 reason=ClientEnded"), "{log}");
@@ -1318,7 +1348,7 @@ pub(crate) mod tests {
             tail,
             ["release_communication", "release_control", "destroy"]
         );
-        streams.serve(&mut link, Instant::now());
+        serve(&mut streams, &mut link, Instant::now());
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         drop(relay.folder);
     }
@@ -1408,10 +1438,10 @@ pub(crate) mod tests {
         relay.embedding.admitting = Arc::new(Admitting::counting(settings, 1 << 20, || 4096));
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        streams.hear(vec![open(1, 0x50)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [opened()]);
-        streams.hear(vec![open(2, 2)], advertised, &mut link);
+        streams.hear(vec![open(2, 0x51)], advertised, &mut link);
         let short = format!("not enough memory: {CLIENT} bytes needed, 0 bytes available");
         assert_eq!(
             link.on(2),
@@ -1424,7 +1454,7 @@ pub(crate) mod tests {
                 },
             })]
         );
-        let fake = the_fake(1);
+        let fake = the_fake(0x50);
         fake.deliver(vec![display(b"still")]);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [shown(b"still")]);
@@ -1433,8 +1463,8 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 1)
         });
-        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
-        streams.hear(vec![open(3, 2)], advertised, &mut link);
+        assert_eq!(link.on(1), [closed(EndReason::ClientEnded)]);
+        streams.hear(vec![open(3, 0x51)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(3), [opened()]);
         streams.close();
@@ -1452,7 +1482,7 @@ pub(crate) mod tests {
         let deadline = Instant::now() + WAIT;
         while !done(streams, link) {
             assert!(Instant::now() < deadline, "sent {:?}", link.sent);
-            streams.serve(link, now);
+            serve(streams, link, now);
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1483,26 +1513,26 @@ pub(crate) mod tests {
         busy.deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
         let start = Instant::now();
         let at = |millis| start + Duration::from_millis(millis);
-        streams.serve(&mut link, start);
+        serve(&mut streams, &mut link, start);
         assert_eq!(link.on(1), [shown(b"one")]);
-        streams.serve(&mut link, at(2000));
+        serve(&mut streams, &mut link, at(2000));
         assert!(!shut_down(busy), "left early");
         *link.credit.get_mut(&1).unwrap() += 2 * EVENT;
-        streams.serve(&mut link, at(2000));
+        serve(&mut streams, &mut link, at(2000));
         assert_eq!(link.on(1), [shown(b"two"), shown(b"six")]);
         busy.deliver(vec![display(b"ten"), display(b"won")]);
-        streams.serve(&mut link, at(2001));
+        serve(&mut streams, &mut link, at(2001));
         assert_eq!(link.on(1), [], "the credit is spent");
-        streams.serve(&mut link, at(5000));
+        serve(&mut streams, &mut link, at(5000));
         assert!(!shut_down(busy), "the wait began again once all had gone");
         *link.credit.get_mut(&1).unwrap() += EVENT;
-        streams.serve(&mut link, at(5000));
+        serve(&mut streams, &mut link, at(5000));
         assert_eq!(link.on(1), [shown(b"ten")]);
 
         the_fake(0x32).deliver(vec![display(b"other")]);
-        streams.serve(&mut link, at(5000));
+        serve(&mut streams, &mut link, at(5000));
         assert_eq!(link.on(2), [shown(b"other")]);
-        streams.serve(&mut link, at(5001));
+        serve(&mut streams, &mut link, at(5001));
         assert!(shut_down(busy), "one event out ends no wait");
         served_at(&mut streams, &mut link, at(5001), |_, link| has(link, 1));
         assert_eq!(link.on(1), [stopped(EndReason::FellBehind)]);
@@ -1607,7 +1637,7 @@ pub(crate) mod tests {
         let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
         let before = drains(fake);
         for _ in 0..20 {
-            streams.serve(&mut link, Instant::now());
+            serve(&mut streams, &mut link, Instant::now());
         }
         assert_eq!(drains(fake), before, "drained while an event waited");
         assert!(link.sent.is_empty());
@@ -1659,13 +1689,13 @@ pub(crate) mod tests {
         link.on(1);
         the_fake(9).deliver(vec![display(b"unsent")]);
         for _ in 0..5 {
-            streams.serve(&mut link, Instant::now());
+            serve(&mut streams, &mut link, Instant::now());
         }
         streams.broken(vec![1]);
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 1)
         });
-        assert_eq!(link.on(1), [stopped(EndReason::StreamViolation)]);
+        assert_eq!(link.on(1), [closed(EndReason::StreamViolation)]);
 
         streams.hear(
             vec![open(2, 10), on(2, HubStream::Close)],
@@ -1675,11 +1705,12 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 2)
         });
-        assert_eq!(link.on(2), [opened(), stopped(EndReason::ClientEnded)]);
+        assert_eq!(link.on(2), [opened(), closed(EndReason::ClientEnded)]);
     }
 
     /// A client that ends by itself, as when its session ends, has its
-    /// events out before Stream ended.
+    /// events out before Stream ended: while they wait for credit, its run
+    /// returning gives the link nothing to send.
     #[test]
     fn a_client_that_ends_by_itself_sends_its_events_then_its_end() {
         let relay = Relay::new(&["2.4.0"]);
@@ -1692,9 +1723,11 @@ pub(crate) mod tests {
         let fake = the_fake(11);
         fake.deliver(vec![display(b"last words")]);
         fake.end();
-        for _ in 0..20 {
-            streams.serve(&mut link, Instant::now());
-            thread::sleep(Duration::from_millis(2));
+        served(&mut streams, &mut link, |streams, _| {
+            streams.live[&1].stopped.is_some()
+        });
+        for _ in 0..5 {
+            serve(&mut streams, &mut link, Instant::now());
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         assert!(!streams.idle());

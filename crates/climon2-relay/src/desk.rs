@@ -16,11 +16,16 @@ pub(crate) struct Live {
     pub(crate) attempts_left: u8,
 }
 
-/// The relay's invitation and the PIN of the one it minted last.
+/// The relay's invitation and the one it minted last.
 pub(crate) struct Desk {
     invitations: Invitations,
-    pin: Option<Pin>,
-    /// Whether how the latest invitation ended was told.
+    minted: Option<Minted>,
+}
+
+/// The invitation the relay minted last.
+struct Minted {
+    pin: Pin,
+    /// Whether how it ended was told.
     told: bool,
 }
 
@@ -28,15 +33,14 @@ impl Desk {
     pub(crate) fn new(invitations: Invitations) -> Self {
         Self {
             invitations,
-            pin: None,
-            told: false,
+            minted: None,
         }
     }
 
     /// Mints an invitation at `now`, revoking any before it.
     pub(crate) fn mint(&mut self, now: Time) {
-        self.pin = Some(self.invitations.mint(now, &mut System));
-        self.told = false;
+        let pin = self.invitations.mint(now, &mut System);
+        self.minted = Some(Minted { pin, told: false });
     }
 
     /// The relay's user cancels the invitation (P7).
@@ -54,7 +58,11 @@ impl Desk {
             return None;
         };
         Some(Live {
-            pin: self.pin.as_ref().map(Pin::to_string).unwrap_or_default(),
+            pin: self
+                .minted
+                .as_ref()
+                .map(|minted| minted.pin.to_string())
+                .unwrap_or_default(),
             left: expires.elapsed().saturating_sub(now.elapsed()),
             attempts_left,
         })
@@ -65,7 +73,8 @@ impl Desk {
     /// told where it happens, with the hub monitor that paired.
     pub(crate) fn ending(&mut self, now: Time) -> Option<&'static str> {
         let ending = ending(&self.invitations.invitation(now))?;
-        (!std::mem::replace(&mut self.told, true)).then_some(ending)
+        let minted = self.minted.as_mut()?;
+        (!std::mem::replace(&mut minted.told, true)).then_some(ending)
     }
 }
 

@@ -108,7 +108,7 @@ mod tests {
         ] {
             counters.heard(&heard);
         }
-        let log = crate::logged::logged(|| counters.violated("buildbox", &[3, 5]));
+        let log = crate::tests::logged(|| counters.violated("buildbox", &[3, 5]));
         assert_eq!(
             (
                 counters.opened,
