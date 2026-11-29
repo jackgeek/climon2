@@ -418,6 +418,41 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
     }
 }
 
+/// The gates check out with `clean: false` to keep their build caches, so a runner's
+/// work folder keeps the untracked and ignored files of the last branch it ran. A
+/// `crates/<name>/` folder another branch left with no Cargo.toml then breaks the
+/// workspace's `members = ["crates/*"]`, so each gate removes such folders after its
+/// checkout and before any Cargo command.
+#[test]
+fn own_hardware_gates_remove_crate_folders_without_a_manifest() {
+    let quality = workflow("quality.yml");
+    let prune =
+        "          for dir in crates/*/; do [ -f \"${dir}Cargo.toml\" ] || rm -rf \"$dir\"; done";
+    for name in ["linux", "windows", "macos"] {
+        let lines = job(&quality, name);
+        assert!(
+            lines.contains(&"          clean: false"),
+            "{name} keeps its caches"
+        );
+        let checkout = lines
+            .iter()
+            .position(|line| line.contains("uses: actions/checkout@v4"))
+            .expect("a checkout");
+        let removal = lines
+            .iter()
+            .position(|line| *line == prune)
+            .unwrap_or_else(|| panic!("{name} must remove crate folders without a Cargo.toml"));
+        let first_cargo = lines
+            .iter()
+            .position(|line| line.contains("cargo xtask"))
+            .expect("a cargo command");
+        assert!(
+            checkout < removal && removal < first_cargo,
+            "{name}: {lines:#?}"
+        );
+    }
+}
+
 /// A hung gate must not hold its machine, whose one runner every push shares, for GitHub's
 /// six hours (#401). Each job fails at a timeout with a clear margin over its platform's
 /// longest passing gate: 171 min on Linux and 68 min on Windows by 2026-11-25.

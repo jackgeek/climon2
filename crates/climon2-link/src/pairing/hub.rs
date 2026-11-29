@@ -4,8 +4,8 @@
 
 use super::keys::{Confirmed, Sender};
 use super::{
-    Arrived, CONFIRMATION_SIZES, Introduction, PairingRun, Pin, SHARE_SIZES, closing, concluded,
-    cpace, exchange, read_message, share_message,
+    Answer, Arrived, Introduction, PairingRun, Pin, RELAY_CONFIRMATION_SIZES, SHARE_SIZES, closing,
+    concluded, cpace, exchange, read_message, share_message,
 };
 use crate::opening::Transcript;
 use crate::{Input, Output, Randomness, Time};
@@ -80,7 +80,7 @@ impl HubRun {
     fn advance(&mut self) -> Option<Vec<u8>> {
         let mut sent = Vec::new();
         if self.read_share(&mut sent)? {
-            let confirmation = self.arrived.message(CONFIRMATION_SIZES);
+            let confirmation = self.arrived.message(RELAY_CONFIRMATION_SIZES);
             read_message(confirmation, &mut sent, |body| self.finish(&body))?;
         }
         Some(sent)
@@ -98,10 +98,11 @@ impl HubRun {
     }
 
     /// Takes the relay's confirmation: the run has paired with the relay it
-    /// opens to, and sends nothing more.
+    /// opens to, or the relay refused it as full, and sends nothing more.
     fn finish(&mut self, body: &[u8]) -> Option<Vec<u8>> {
-        let relay = self.confirmed.as_ref()?.open(Sender::Relay, body)?;
-        self.outcome = PairingRun::Paired(relay);
+        let plaintext = self.confirmed.as_ref()?.open(Sender::Relay, body)?;
+        let (answer, relay) = Answer::read(&plaintext)?;
+        self.outcome = answer.outcome(relay);
         Some(Vec::new())
     }
 
@@ -116,7 +117,7 @@ impl HubRun {
             hub_share,
             relay_share: relay_share.try_into().ok()?,
         };
-        let message = confirmed.message(Sender::Hub, &self.introduction);
+        let message = confirmed.message(Sender::Hub, &self.introduction.encode());
         self.confirmed = Some(confirmed);
         Some(message)
     }

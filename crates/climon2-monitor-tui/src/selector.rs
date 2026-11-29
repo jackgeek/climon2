@@ -106,8 +106,17 @@ impl Selector {
 
     /// This selector, with a row for a hub monitor's status strip above its
     /// footer when `strip` says so (#199, item 3).
-    pub(crate) fn with_strip(self, strip: bool) -> Self {
-        Self { strip, ..self }
+    #[cfg(test)]
+    pub(crate) fn with_strip(mut self, strip: bool) -> Self {
+        self.show_strip(strip);
+        self
+    }
+
+    /// Keeps a row for a hub monitor's status strip above the footer while
+    /// `strip` says there is one: a monitor comes to have one once it holds
+    /// a relay's link, or learns that another monitor holds them (#513).
+    pub(crate) fn show_strip(&mut self, strip: bool) {
+        self.strip = strip;
     }
 
     /// Whether it keeps a row for the strip from now on: a monitor that
@@ -936,6 +945,12 @@ mod tests {
         plain.open(&rows, None, area);
         let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
         assert_eq!(inside(&lines), ["a", "b", "c"], "no strip without relays");
+        plain.show_strip(true);
+        let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
+        assert_eq!(inside(&lines), ["a", "b", "● yak"], "a relay held later");
+        plain.show_strip(false);
+        let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
+        assert_eq!(inside(&lines), ["a", "b", "c"], "and let go");
     }
 
     /// HLP-02 and SEL-02 (pure supplement; owner decision on #113, "help

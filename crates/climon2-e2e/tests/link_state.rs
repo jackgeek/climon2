@@ -314,9 +314,25 @@ fn sel_06_the_selector_has_no_link_actions() {
         "{}",
         monitor.screen()
     );
-    assert_eq!(links_file(&hub, "relays.json").unwrap(), before);
+    // A link moves each relay's last_linked_at (#512); every other field
+    // of every pairing is as it was.
+    assert_eq!(pairings(&hub), unlinked(before));
 
     leave(monitor);
     relay.stop();
     hub.assert_clean();
+}
+
+/// `relays`, a hub monitor's `relays.json`, without each relay's
+/// `last_linked_at`, which a link moves.
+fn unlinked(mut relays: serde_json::Value) -> serde_json::Value {
+    for relay in relays["relays"].as_array_mut().unwrap() {
+        relay.as_object_mut().unwrap().remove("last_linked_at");
+    }
+    relays
+}
+
+/// What `hub` remembers of its pairings, as [`unlinked`] gives it.
+fn pairings(hub: &Package) -> serde_json::Value {
+    unlinked(links_file(hub, "relays.json").unwrap())
 }

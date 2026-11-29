@@ -315,11 +315,13 @@ def pin(randomness):
             return b"%08d" % (drawn % 100_000_000)
 
 
-def confirmation_message(isk_bytes, role, transcript, hub_share, relay_share, key, name):
+def confirmation_message(isk_bytes, role, transcript, hub_share, relay_share, key, name, answer=b""):
+    """A confirmation message. `answer` is the relay's Answer byte, which
+    starts its box's plaintext; the hub monitor's box has none."""
     confirm_key = hkdf(isk_bytes, b"climon2 link pairing " + role + b" confirm", 32)
     box_key = hkdf(isk_bytes, b"climon2 link pairing " + role + b" box", 32)
     confirmation = hmac.new(confirm_key, transcript + hub_share + relay_share, hashlib.sha512).digest()
-    box = seal(box_key, bytes(12), confirmation, key + bytes([len(name)]) + name)
+    box = seal(box_key, bytes(12), confirmation, answer + key + bytes([len(name)]) + name)
     rest = confirmation + box
     return confirm_key, box_key, struct.pack(">H", len(rest)) + rest
 
@@ -346,7 +348,10 @@ def climon2_vectors():
     relay_key, relay_name = bytes(range(0xA0, 0xC0)), "büild-box".encode()
     hub = confirmation_message(key, b"hub", transcript, hub_share, relay_share, hub_key, hub_name)
     relay = confirmation_message(
-        key, b"relay", transcript, hub_share, relay_share, relay_key, relay_name
+        key, b"relay", transcript, hub_share, relay_share, relay_key, relay_name, b"\x00"
+    )
+    full = confirmation_message(
+        key, b"relay", transcript, hub_share, relay_share, relay_key, relay_name, b"\x01"
     )
     show("PIN, minted from seed 3", digits)
     show("opening transcript", transcript)
@@ -358,7 +363,8 @@ def climon2_vectors():
     show("hub box key", hub[1])
     show("relay box key", relay[1])
     show("hub monitor's confirmation message", hub[2])
-    show("relay's confirmation message", relay[2])
+    show("relay's confirmation message, answer 0 (paired)", relay[2])
+    show("relay's confirmation message, answer 1 (full)", full[2])
 
 
 if __name__ == "__main__":
