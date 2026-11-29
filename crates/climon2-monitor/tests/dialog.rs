@@ -10,7 +10,7 @@ mod common;
 
 use climon2_link::{Ended, HubClose, Link};
 use climon2_monitor::{
-    Action, Change, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock,
+    Action, Change, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock, Verdict,
 };
 use common::*;
 use std::{thread, time::Duration, time::Instant};
@@ -292,6 +292,29 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     );
     assert_eq!(again, [Event::Link(LinkNews::Changed)], "nothing to forget");
     leave(&mut monitor);
+}
+
+/// Story 98 and EXT-01 (#118): a forgotten relay's sessions are the
+/// monitor's no longer, so an exit asked for at once judges none of them,
+/// however slowly the relay would answer their Close stream and whenever
+/// its link closes. Their streams end as the relay is forgotten.
+#[test]
+fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::Withhold);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let config = r#"{"monitor": {"limits": {"deadlines": {"shutdown_ms": 1500}}}}"#;
+    let mut monitor = started_with(&root, config);
+    let served = relay.serve(own.public());
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
+
+    ask(
+        &mut monitor,
+        Linking::Relay(relay.identity.public(), Change::Forget),
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
 /// PAIR-04 for the dialog (#474, item 7): a pairing with an address that
