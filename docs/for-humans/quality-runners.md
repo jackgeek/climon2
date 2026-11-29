@@ -402,6 +402,9 @@ Every machine needs the same base:
 
 Each gate keeps its build and its quality tools in the runner's work folder
 between runs (`clean: false`), so only the first run builds everything.
+That folder also keeps the files Git ignores or does not track from whichever
+branch ran last, so each gate first removes any `crates/` subfolder with no
+`Cargo.toml`: a leftover one would stop Cargo loading the workspace.
 
 ### Omarchy PC
 
