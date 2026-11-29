@@ -30,7 +30,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
         return;
     };
     let width = lines.iter().map(|line| line.chars().count()).max();
-    let width = u16::try_from(width.unwrap_or(0) + 4).unwrap_or(u16::MAX);
+    let width = u16::try_from(width.unwrap_or_default() + 4).unwrap_or(u16::MAX);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
     let (width, height) = (width.min(area.width), height.min(area.height));
     // Over the middle of the upper panes where it fits, so the events

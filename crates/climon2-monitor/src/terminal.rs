@@ -10,6 +10,9 @@ pub use climon2_embed::request::Authority;
 pub(crate) use climon2_embed::request::{Paste, Request};
 use climon2_vt::{Geometry, Limits, Model, Parser, Rejected, view::View};
 
+mod acquiring;
+use acquiring::Acquiring;
+
 /// Why the daemon revoked this monitor's control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Revocation {
@@ -168,13 +171,7 @@ pub(crate) struct Terminal {
     limits: Limits,
     model: Option<Model>,
     held: Option<Held>,
-    /// Acquire is submitted and not yet answered. It counts only while no
-    /// control is held: a grant shows as held control instead, and every
-    /// end of held control clears it.
-    acquiring: bool,
-    /// The end of the connection gave up an Acquire still awaited: its
-    /// answer, until the next Acquire, is the loss's symptom.
-    abandoned: bool,
+    acquiring: Acquiring,
     /// Once the command ended (the model changes no more): whether its
     /// frozen view shows, which it does only if the control period held then
     /// had applied a restoration.
@@ -215,8 +212,7 @@ impl Terminal {
             limits,
             model: None,
             held: None,
-            acquiring: false,
-            abandoned: false,
+            acquiring: Acquiring::No,
             finished: None,
             error: None,
             focusable: false,
@@ -234,8 +230,7 @@ impl Terminal {
 
     /// Explicit selection asks for control.
     pub(crate) fn acquire(&mut self) -> Request {
-        self.acquiring = true;
-        self.abandoned = false;
+        self.acquiring = Acquiring::Awaited;
         self.error = None;
         Request::Acquire
     }
@@ -362,7 +357,7 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire => self.acquiring = false,
+            Request::Acquire => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}
@@ -373,7 +368,7 @@ impl Terminal {
     /// is current unless the end of the connection gave it up.
     fn current(&self, request: &Request) -> bool {
         match *request {
-            Request::Acquire => !self.abandoned,
+            Request::Acquire => self.acquiring != Acquiring::Abandoned,
             Request::Ready(authority)
             | Request::Resize(authority, _)
             | Request::Input(authority, _)
@@ -431,9 +426,8 @@ impl Terminal {
             self.finished.get_or_insert(live);
         } else {
             let open = *presentation != Presentation::Ended;
-            self.abandoned |= self.acquiring && !open;
+            self.acquiring = self.acquiring.ended(open);
             self.held = None;
-            self.acquiring = false;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
             self.focusable &= open;
             self.viewable &= open;
@@ -615,7 +609,7 @@ impl Terminal {
         }
         match self.held {
             Some(held) => held.control(),
-            None if self.acquiring => Control::Acquiring,
+            None if self.acquiring == Acquiring::Awaited => Control::Acquiring,
             None => Control::NotControlling,
         }
     }

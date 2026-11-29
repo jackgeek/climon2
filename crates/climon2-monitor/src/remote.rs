@@ -1264,6 +1264,74 @@ mod hold {
             randomness::fill(bytes).expect("the operating system's generator gives bytes");
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use climon2_core::pairing::{PrivateKey, PublicKey as Stored};
+        use std::sync::mpsc;
+
+        fn waiting(disconnected: bool, forgotten_by_relay: bool) -> Relay {
+            Relay {
+                name: "buildbox".to_owned(),
+                address: "127.0.0.1:9".to_owned(),
+                relay_public_key: Stored::new([3; 32]),
+                public_key: Stored::new([4; 32]),
+                private_key: PrivateKey::new([4; 32]),
+                paired_at: 1,
+                last_linked_at: None,
+                disconnected,
+                forgotten_by_relay,
+            }
+        }
+
+        /// A relay's link, its reports going to the receiver given.
+        fn linking() -> (Linking, mpsc::Receiver<Heard>, tempfile::TempDir) {
+            let directory = tempfile::tempdir().unwrap();
+            let (report, heard) = mpsc::channel();
+            let clock: super::super::LinkClock = Arc::new(crate::monitor::System);
+            let linking = Linking {
+                store: KeyStore::open(&directory.path().join("links")).unwrap(),
+                relay: PublicKey::from_bytes([3; 32]),
+                largest_record: 1024,
+                redial: Redial::new(climon2_core::config::Limits::default().retry()),
+                report,
+                stopping: Arc::default(),
+                relayed: Arc::new(Relayed::new().unwrap()),
+                wake: Arc::default(),
+                refused: Cell::new(None),
+                told: Cell::new(None),
+                base: clock.now(),
+                clock,
+                dials: Cell::new(0),
+                failed: Cell::new(false),
+            };
+            (linking, heard, directory)
+        }
+
+        /// Owner decision on #512: a relay whose record waits for it to
+        /// change is told to the monitor once for each wait, and again
+        /// only once why it waits changes.
+        #[test]
+        fn a_waiting_relay_is_told_once_for_each_wait() {
+            let (linking, heard, _directory) = linking();
+            let down = |ending| Heard::Down {
+                relay: PublicKey::from_bytes([3; 32]),
+                ending,
+                next: None,
+            };
+            let told = |relay: &Relay| {
+                linking.waiting_for(relay);
+                heard.try_iter().collect::<Vec<_>>()
+            };
+            let disconnected = waiting(true, false);
+            assert_eq!(told(&disconnected), [down(redial::DISCONNECTED)]);
+            assert_eq!(told(&disconnected), []);
+            let forgot = waiting(true, true);
+            assert_eq!(told(&forgot), [down(redial::NOT_PAIRED)]);
+            assert_eq!(told(&forgot), []);
+        }
+    }
 }
 
 #[cfg(test)]
