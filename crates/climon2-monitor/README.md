@@ -1336,11 +1336,18 @@ silence threshold, both fixed by link revision 1, and redials by itself
   are never replayed. Every row without a final outcome says why its
   relay is down, `Upgrade` for one sharing no link revision (#508), until a
   link is established again ([below](#link-state-in-the-selector-511)).
-  The monitor log records a link established, with the
-  release the relay stated, a link ended and a relay not dialled again,
-  never a failed dial; a refusal is logged when its reason changes, an
-  incompatible one with both link revision lists and the machine to
-  upgrade.
+  The monitor log records changes of link state, not every dial (#515;
+  resolution #479, R14-15): a link established, with its link revision,
+  the release the relay stated and how many dials it took; a link ended
+  with why, and its line of counters (time up, streams opened, refused for
+  resources and fallen behind, bytes each way, violations); each session
+  stream the relay broke a rule of; and a relay not dialled again. The
+  first failed dial after a loss, or after the start, is INFO with its
+  error, later ones DEBUG only. A refusal is logged when its reason
+  changes, an incompatible one with both link revision lists and the
+  machine to upgrade. `links::pair` logs its result, with the relay's
+  name and fingerprint, and never the PIN; `c2 monitor pair` writes it to
+  the CLI's general log (`Startup::read_command`).
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in
