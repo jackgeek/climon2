@@ -15,6 +15,8 @@ use crate::{
     initial::Initial,
     machine::SessionAt,
     pressure,
+    reacquire::Reacquire,
+    redial::Ending,
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
     remote::{Dialling, Heard, LinkState, Remote},
@@ -138,6 +140,8 @@ pub struct Monitor {
     selected: Option<SessionAt>,
     /// Initial selection, until a selection exists.
     initial: Initial,
+    /// The remote session taken back after a reconnect, if one is (#505).
+    reacquire: Reacquire,
     /// One terminal per session ID, kept for the whole run.
     terminals: BTreeMap<SessionAt, Terminal>,
     /// What bounds each terminal's model.
@@ -235,6 +239,7 @@ impl Monitor {
             supervisor,
             selected: None,
             initial: Initial::new(start),
+            reacquire: Reacquire::default(),
             terminals: BTreeMap::new(),
             model: Limits {
                 bytes: usize::try_from(model.bytes).unwrap_or(usize::MAX),
@@ -313,6 +318,13 @@ impl Monitor {
     /// monitor dials it (#504).
     pub fn link_state(&self, relay: &PublicKey) -> Option<LinkState> {
         self.remote.state(relay)
+    }
+
+    /// The selector's status strip while its consumer highlights
+    /// `highlighted` (#511): none while the monitor remembers no relay.
+    pub fn strip(&self, highlighted: Option<&SessionAt>) -> Option<String> {
+        let relay = highlighted.and_then(|id| id.machine.relay());
+        self.remote.strip(relay.as_ref())
     }
 
     /// What its consumer has yet to deliver, taken.
@@ -571,7 +583,16 @@ impl Monitor {
     fn choose(&mut self, id: SessionAt) {
         self.events.push(Event::Selected);
         self.initial.selected();
-        self.selected = Some(id);
+        self.select(Some(id));
+    }
+
+    /// Makes `id` the selection: a change of it means no session is taken
+    /// back by itself after a reconnect (#505).
+    fn select(&mut self, id: Option<SessionAt>) {
+        if self.selected != id {
+            self.reacquire.moved();
+        }
+        self.selected = id;
     }
 
     /// Initial selection (spec #73): once collection has ended, the first
@@ -712,29 +733,31 @@ impl Monitor {
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
-            Heard::Down { relay, why, next } => self.down(relay, why, next.is_some(), now),
+            Heard::Down {
+                relay,
+                ending,
+                next,
+            } => self.down(relay, ending, next.is_some(), now),
         }
     }
 
-    /// `relay`'s link went down at `now` for `why`, and is dialled again
-    /// when `redialled`: its rows recover while it is redialled or for
-    /// good, and say `Upgrade` while it is incompatible (#508).
-    fn down(&mut self, relay: PublicKey, why: &'static str, redialled: bool, now: SystemTime) {
-        let reason = why.to_owned();
+    /// `relay`'s link went down at `now` as `ending` says, and is dialled
+    /// again when `redialled`: its rows recover while it is redialled or
+    /// for good, naming the relay and why, and say its label (#511).
+    fn down(&mut self, relay: PublicKey, ending: Ending, redialled: bool, now: SystemTime) {
+        let reason = format!("{}: {}", self.remote.name(&relay), ending.why);
         let recovery = if redialled {
             Recovery::Retrying(reason)
         } else {
             Recovery::Rejected(reason)
         };
-        self.registry.down(relay, &recovery);
-        let incompatible = why == crate::redial::INCOMPATIBLE.why;
-        self.registry
-            .incompatible(relay, incompatible.then_some(now));
+        self.registry.down(relay, &recovery, ending.label, now);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
     /// still serves, so nothing retries what it held before.
     fn relinked(&mut self, relay: PublicKey) {
+        self.reacquire.relinked(relay);
         for id in self.registry.relinked(relay) {
             self.supervisor.forget(id);
         }
@@ -773,6 +796,7 @@ impl Monitor {
         match event {
             ClientEvent::Presentation(presentation) => self.present(id, presentation, consumer),
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -789,11 +813,27 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         let viewed = self.viewed(consumer) == Some(id);
+        let opened = matches!(event, ClientEvent::Opened { .. });
         if let Some(presentation) = ending(&event) {
+            self.lost(id, &event);
             self.present(id, presentation, consumer);
         }
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
+        }
+        if opened && self.reacquire.opened(id) {
+            self.acquire(id, consumer);
+        }
+    }
+
+    /// `id`'s client ended as `event` says: a remote session the monitor
+    /// controlled while it was selected may be taken back after its relay
+    /// links again (#505).
+    fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
+        let selected = self.selected.as_ref() == Some(id);
+        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
+        if matches!(event, ClientEvent::Ended) {
+            self.reacquire.lost(id, selected, held);
         }
     }
 
@@ -808,7 +848,7 @@ impl Monitor {
         self.terminals.remove(id);
         let after = self.registry.rows();
         if self.selected.as_ref() == Some(id) {
-            self.selected = delete::fallback(id, &ids(&before), &ids(&after));
+            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
         }
         self.events.push(Event::Removed {
             id: id.clone(),

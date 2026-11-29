@@ -58,8 +58,7 @@ fn main() {
             println!("kept {}", path.display());
             continue;
         }
-        let (notes, entries) = record(script);
-        let mut notes: Vec<String> = notes.iter().map(|note| (*note).to_owned()).collect();
+        let (mut notes, entries) = record(script);
         notes.insert(
             0,
             format!("Content fixture: {script}, recorded on {platform}."),
@@ -250,10 +249,12 @@ struct Recording {
     authority: Authority,
 }
 
-fn record(name: &str) -> (&'static [&'static str], Vec<Entry>) {
+fn record(name: &str) -> (Vec<String>, Vec<Entry>) {
     let mut relay = RelayHome::start();
     let script = script(name);
-    let (session, directory) = start(&relay.package, &script);
+    let (session, directory, refused) = start(&relay.package, &script);
+    let mut notes: Vec<String> = script.notes.iter().map(|note| (*note).to_owned()).collect();
+    notes.extend(refused);
     let pin = relay.mint();
     let hub = Hub::link(relay.listen(), &pin, session);
     let mut recording = Recording {
@@ -278,20 +279,17 @@ fn record(name: &str) -> (&'static [&'static str], Vec<Entry>) {
         support::kill_session(&relay.package, &hex_id(session));
     }
     relay.stop();
-    (script.notes, entries)
+    (notes, entries)
 }
 
 /// Starts the script's session headless, its daemon on the fixed status
-/// clock, and gives its ID and the directory it started in.
-fn start(package: &Package, script: &Script) -> ([u8; 16], PathBuf) {
+/// clock, and gives its ID, the directory it started in and a note when
+/// the file system refused the script's directory name.
+fn start(package: &Package, script: &Script) -> ([u8; 16], PathBuf, Option<String>) {
     let home = package.isolation.home();
     let clock = home.join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
-    let directory = script
-        .directory
-        .as_ref()
-        .map_or_else(|| home.to_path_buf(), |name| home.join(name));
-    fs::create_dir_all(&directory).unwrap();
+    let (directory, refused) = directory(home, script.directory.as_deref());
     let isolated = package.command("c2");
     let output = process_command(package.executable_home().join("c2"))
         .args([
@@ -313,7 +311,30 @@ fn start(package: &Package, script: &Script) -> ([u8; 16], PathBuf) {
         .trim()
         .parse()
         .unwrap();
-    (id.bytes(), directory)
+    (id.bytes(), directory, refused)
+}
+
+/// Makes the directory named `name` in `home`, or `home` itself without
+/// one. A file system that holds only UTF-8 names (APFS refuses others
+/// with EILSEQ) gets the name with each byte that is not UTF-8 replaced
+/// by U+FFFD, and the recording says so.
+fn directory(home: &std::path::Path, name: Option<&OsStr>) -> (PathBuf, Option<String>) {
+    let Some(name) = name else {
+        return (home.to_path_buf(), None);
+    };
+    let directory = home.join(name);
+    match fs::create_dir(&directory) {
+        Ok(()) => (directory, None),
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            let lossy = name.to_string_lossy().into_owned();
+            fs::create_dir(home.join(&lossy)).unwrap();
+            let note = format!(
+                "This file system refused a directory name that is not UTF-8, so the session started in {lossy:?}."
+            );
+            (home.join(lossy), Some(note))
+        }
+        Err(error) => panic!("{}: {error}", directory.display()),
+    }
 }
 
 fn hex_id(id: [u8; 16]) -> String {

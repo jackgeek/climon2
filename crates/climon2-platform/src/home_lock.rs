@@ -4,6 +4,9 @@
 //!
 //! - [`take`] holds the lock, or reports the note its holder left.
 //! - [`Held::note`] leaves that note.
+//! - On Unix a held lock can be handed to the program this process becomes
+//!   by exec (`handover.rs`, `home_lock/unix.rs`): the lock stays with the
+//!   open file across it. Windows hands it over in #551.
 //!
 //! The lock goes when its [`Held`] is dropped, and the operating system
 //! drops it for a process that ends any other way, so no stale lock

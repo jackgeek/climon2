@@ -194,7 +194,7 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     dialling.clock.advance(SECOND);
     dialling.until(LinkState::Linked);
     served.close(RelayClose::Restarting);
-    dialling.redials_in(2 * SECOND, "upgrade");
+    dialling.redials_in(2 * SECOND, "relay restarting for an upgrade");
     dialling.leave();
 }
 
@@ -397,4 +397,35 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
     let waited = started.elapsed();
     assert!(waited >= Duration::from_millis(9_900), "{waited:?}");
     leave(&mut monitor);
+}
+
+/// R (story 112): a relay that refuses every redial for the same reason
+/// is logged once, and again only when its reason changes.
+#[test]
+fn a_refusal_is_logged_once_until_its_reason_changes() {
+    let mut dialling = Dialling::new(STEADY);
+    let own = dialling.own;
+    for (reason, why) in [
+        (RelayClose::Busy, "busy"),
+        (RelayClose::Busy, "busy"),
+        (RelayClose::OnHold, "on hold"),
+    ] {
+        dialling.relay.refuse(own, reason);
+        dialling.redials_in(60 * SECOND, why);
+        dialling.clock.advance(60 * SECOND);
+    }
+    let logs = dialling.root.join("logs/general");
+    let logged: String = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    let refused = |why: &str| {
+        logged
+            .lines()
+            .filter(|line| line.contains("relay link refused"))
+            .filter(|line| line.contains(&format!("why=\"{why}\"")))
+            .count()
+    };
+    assert_eq!((refused("busy"), refused("on hold")), (1, 1), "{logged}");
+    dialling.leave();
 }

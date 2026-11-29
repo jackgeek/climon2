@@ -8,6 +8,8 @@ pub mod daemon;
 #[cfg(windows)]
 #[path = "handoff/windows.rs"]
 pub mod handoff;
+#[cfg(unix)]
+pub mod handover;
 pub mod home;
 pub mod home_lock;
 pub mod host_name;
