@@ -262,6 +262,7 @@ a session stream.
 | Name | 64 bytes | Protocol violation. |
 | Release version | 64 bytes | Protocol violation. |
 | Capability tokens | 64 tokens of at most 64 bytes | Protocol violation. |
+| Hub monitors a relay remembers | 64 | A new pairing is refused with the answer "full" in the relay's [pairing confirmation](pairing-confirmation.md). |
 
 The stream-0 queue holds records an end has received and not yet processed.
 An honest relay stays far below its bound, because it keeps at most one
