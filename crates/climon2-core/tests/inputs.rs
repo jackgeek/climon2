@@ -202,7 +202,7 @@ fn issue74_monitor_and_m_take_no_arguments_and_mon_is_gone() {
     }
 }
 
-/// #133 / ADR 0011: `home` and its shortcut `h` take nothing, or `release`
+/// #133 / ADR 0014: `home` and its shortcut `h` take nothing, or `release`
 /// and then optionally `--force`; anything else is a usage error (2).
 #[test]
 fn issue133_home_takes_nothing_or_release() {
@@ -235,7 +235,7 @@ fn issue133_home_takes_nothing_or_release() {
     }
 }
 
-/// #133 / ADR 0011: `--force` makes exec, attach, kill, list and monitor use a
+/// #133 / ADR 0014: `--force` makes exec, attach, kill, list and monitor use a
 /// home another host owns; the rest parses as without it. It is one of exec's
 /// options, in any order with `--headless` and `--nested` (#139), and the
 /// first argument of the others. A second `--force` is exec's command, as a

@@ -18,7 +18,7 @@ pub(crate) struct Options {
     pub assembly: Assembly,
     pub lifetime: Lifetime,
     /// `--home-owner forced`, from `exec --force`: the home is used even when
-    /// another host owns it or its record cannot be read (ADR 0011).
+    /// another host owns it or its record cannot be read (ADR 0014).
     pub force: bool,
     pub command: OsString,
     pub arguments: Vec<OsString>,

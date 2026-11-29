@@ -1,4 +1,4 @@
-//! `c2 home` and `c2 home release` (ADR 0011, #403): the climon2 home's owner,
+//! `c2 home` and `c2 home release` (ADR 0014, #403): the climon2 home's owner,
 //! shown and released. Neither checks the owner first: they are how a refusal
 //! is diagnosed, and how a home is moved or recovered when its owner is gone.
 use crate::Error;

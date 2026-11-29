@@ -54,7 +54,7 @@ but does not use it to authorize stale deletion: `/proc/stat`'s boot epoch can
 change after a wall-clock adjustment. If stable identity is missing, Linux
 can still probe, display and attach to the session, but refuses stale cleanup,
 warns, and retains metadata. Old readers continue to ignore the optional field.
-A climon2 home shared across PID namespaces or machines is refused (ADR 0011).
+A climon2 home shared across PID namespaces or machines is refused (ADR 0014).
 
 ## Optional session origin
 
@@ -86,7 +86,7 @@ omitted when absent:
   warning-and-retention behavior as malformed frozen fields.
 
 **Superseded in part:** sharing one climon2 home across machines or PID
-namespaces is refused before any discovery runs ([ADR 0011](0011-one-home-one-host.md)),
+namespaces is refused before any discovery runs ([ADR 0014](0014-one-home-one-host.md)),
 so a reader sees records written by its own host, or, after `c2 home release
 --force`, by the host it took the home from. A reader uses `daemon_origin`
 only to keep the latter: a session whose origin is another host's is uncertain,

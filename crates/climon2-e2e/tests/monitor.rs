@@ -154,7 +154,7 @@ fn refusal(terminal: &mut Terminal) -> String {
 
 /// Derived scenario: monitor argument refusal (INP-01 refusals, Monitor layer).
 /// Any argument after `monitor` or its shortcut `m` but a first `--force`
-/// (ADR 0011) exits 2 with the usage line before a monitor starts, and so does
+/// (ADR 0014) exits 2 with the usage line before a monitor starts, and so does
 /// the removed alias `mon` (#287).
 #[test]
 fn installed_monitor_arguments_are_a_usage_error() {
@@ -279,7 +279,7 @@ const PATIENT: [(&str, u32); 5] = [
 /// The climon2 home holds the choice `suppressed` exactly as a release saves
 /// it, readable and writable only by its owner, and nothing else a save could
 /// have left there: beside it only the logs and the home's owner record (ADR
-/// 0011).
+/// 0014).
 fn assert_saved(package: &Package, suppressed: bool) {
     let path = preferences_file(package);
     assert_eq!(

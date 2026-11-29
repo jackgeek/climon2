@@ -1,4 +1,4 @@
-//! The home owner (ADR 0011, "One home, one host"): the host that a climon2
+//! The home owner (ADR 0014, "One home, one host"): the host that a climon2
 //! home belongs to, as `<home>/owner` records it: its stable machine ID, or on
 //! Linux without one, its PID namespace. This is the record's format and the message of a refusal; the
 //! file itself belongs to the platform.

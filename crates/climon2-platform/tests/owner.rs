@@ -1,4 +1,4 @@
-//! #133 / ADR 0011: one climon2 home, one host. The first check claims a home
+//! #133 / ADR 0014: one climon2 home, one host. The first check claims a home
 //! for its host; every later one passes only on that host. Origins are
 //! injected, so each case runs on every platform.
 use climon2_core::{

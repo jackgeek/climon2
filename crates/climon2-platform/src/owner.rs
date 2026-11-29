@@ -1,4 +1,4 @@
-//! The home owner (ADR 0011, "One home, one host"): one climon2 home belongs
+//! The home owner (ADR 0014, "One home, one host"): one climon2 home belongs
 //! to one host, which `<home>/owner` records: its stable machine ID, or on
 //! Linux without one, its PID namespace. Every command that uses the home
 //! checks it first, here.

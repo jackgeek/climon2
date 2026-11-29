@@ -1,4 +1,4 @@
-//! #133 / ADR 0011: only a stable Linux machine ID is part of an origin,
+//! #133 / ADR 0014: only a stable Linux machine ID is part of an origin,
 //! through the injectable sources `origin::current_at` reads.
 #![cfg(target_os = "linux")]
 use climon2_platform::origin::{Sources, current_at};

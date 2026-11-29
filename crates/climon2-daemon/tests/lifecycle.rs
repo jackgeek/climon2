@@ -912,7 +912,7 @@ fn an_existing_session_file_fails_publication_and_is_left_in_place() {
     }
 }
 
-/// #133 / ADR 0011: a daemon started in a home another machine or container owns refuses
+/// #133 / ADR 0014: a daemon started in a home another machine or container owns refuses
 /// before anything else: it reports the refusal, exits 125, and creates no session files and
 /// starts no command. The record is left as it was.
 #[test]
@@ -935,7 +935,7 @@ fn issue133_a_daemon_refuses_a_home_another_host_owns() {
     );
 }
 
-/// #133 / ADR 0011: started by `exec --force` (`--home-owner forced`), a daemon uses a home
+/// #133 / ADR 0014: started by `exec --force` (`--home-owner forced`), a daemon uses a home
 /// another host owns: it starts, runs and ends as usual, and leaves the record as it was.
 #[test]
 fn issue133_a_forced_daemon_uses_a_home_another_host_owns() {
