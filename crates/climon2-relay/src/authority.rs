@@ -481,11 +481,9 @@ impl Authority {
     /// record (R12).
     pub(crate) fn described(&self) -> String {
         match self.state() {
-            State::Listening => "listening".to_owned(),
             State::Linked(linked, _) => format!("linked to {}", linked.name),
             State::Lost(lost) => format!("waiting for {}", lost.name),
-            State::OnHold(_) => "on hold".to_owned(),
-            State::Incompatible(_) => "incompatible".to_owned(),
+            nobody => unnamed(&nobody).to_owned(),
         }
     }
 
@@ -520,6 +518,15 @@ impl Authority {
             self.events.pop_front();
         }
         self.events.push_back((wall, line.to_owned()));
+    }
+}
+
+/// How links that name no hub monitor stand, in a word or two.
+fn unnamed(state: &State) -> &'static str {
+    match state {
+        State::Listening => "listening",
+        State::OnHold(_) => "on hold",
+        _ => "incompatible",
     }
 }
 

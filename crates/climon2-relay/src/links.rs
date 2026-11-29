@@ -1356,7 +1356,8 @@ mod tests {
     fn str_02_a_stream_opened_over_a_link_runs_its_client_until_closed() {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
-        let streamed = relay.stream(own, 0x21, true);
+        // A session of its own: the fake clients are shared by every test.
+        let streamed = relay.stream(own, 0x2e, true);
         assert!(
             matches!(streamed.records[0], RelayStream::Opened(_)),
             "{:?}",
@@ -1370,7 +1371,7 @@ mod tests {
             streamed.link,
             Link::Ended(Ended::Left(HubClose::Disconnected))
         );
-        let calls = crate::streams::tests::the_fake(0x21).calls();
+        let calls = crate::streams::tests::the_fake(0x2e).calls();
         assert!(calls.contains(&"destroy".to_owned()), "{calls:?}");
     }
 
@@ -1624,6 +1625,32 @@ mod tests {
                 && log.contains("revision=1 release=\"9.9.9\""),
             "{log}"
         );
+    }
+
+    /// LOG-03, LOG-05 (R6, R11): the streams a linked hub monitor broke a
+    /// rule of are counted for its link, and an event line records the
+    /// violation; none broken changes nothing.
+    #[test]
+    fn a_connections_stream_violations_are_counted_and_recorded() {
+        let mut authority = Authority::starting(false);
+        assert_eq!(authority.admit(1, key().public(), now()), None);
+        let linked = Linked {
+            name: "laptop".into(),
+            fingerprint: "print".into(),
+            address: SocketAddr::from(([127, 0, 0, 1], 9)),
+            since: 0,
+            release: "9.9.9".into(),
+        };
+        authority.linked(1, linked, 0);
+        let consent = Consent(Arc::new(Mutex::new(authority)));
+        let mut held = Held::new(1, None);
+        held.violated(&consent, 0);
+        assert_eq!(held.counters.violations, 0);
+        held.violated(&consent, 2);
+        assert_eq!(held.counters.violations, 2);
+        let events = consent.lock().shown_at(0, |_| 0).events;
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(events[1].ends_with("laptop broke the protocol: stream violation"));
     }
 
     #[test]
