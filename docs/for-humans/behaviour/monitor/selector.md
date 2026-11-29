@@ -206,7 +206,7 @@ fifth until it links or fails:
 | `On hold` | the relay's user cut the link or holds the relay, or another hub monitor has it or replaced this one | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
 | `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
-| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
+| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
 
 While the monitor remembers a relay, a **status strip** sits on the row
 above the key-hint footer, or on the box's last row with key hints off. While

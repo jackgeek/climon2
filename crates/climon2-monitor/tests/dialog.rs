@@ -449,3 +449,61 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         .collect::<String>();
     assert!(!logged.contains(&private));
 }
+
+/// Owner decision on #512 (2026-11-29): a starting monitor shows each
+/// relay it dials as `Dialling` until that first dial links or fails; a
+/// disconnected relay and one that forgot this monitor are not dialled,
+/// and say so from the start.
+#[test]
+fn a_starting_monitor_shows_each_relay_it_dials_as_dialling() {
+    let (_directory, root) = home();
+    let dialled = TestRelay::answering(Streams::PLAY);
+    let (first, own) = record(&dialled, "buildbox");
+    let (mut second, _) = record(&TestRelay::new(), "yak");
+    second.disconnected = true;
+    let (mut third, _) = record(&TestRelay::new(), "pi");
+    third.forgotten_by_relay = true;
+    remember(&root, &[first, second, third]);
+    // The links' clock stands still, so the first dial's opening waits for
+    // the relay however long the test takes.
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, CONFIG, std::sync::Arc::new(clock));
+    let states = |monitor: &Monitor| -> Vec<(String, &'static str, Option<String>)> {
+        let listed = monitor.relays().into_iter();
+        listed
+            .map(|relay| (relay.name, relay.state, relay.down))
+            .collect()
+    };
+    for _ in 0..20 {
+        monitor.step(&Clock, &Fake);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        states(&monitor),
+        [
+            ("buildbox".to_owned(), "Dialling", None),
+            (
+                "yak".to_owned(),
+                "Disconnected",
+                Some("disconnected; not dialling until you reconnect it".to_owned())
+            ),
+            (
+                "pi".to_owned(),
+                "Pair again",
+                Some(
+                    "the relay no longer remembers this monitor; not dialling until you pair again"
+                        .to_owned()
+                )
+            ),
+        ]
+    );
+    assert_eq!(
+        monitor.strip(None).as_deref(),
+        Some("○ buildbox  ○ yak  ○ pi")
+    );
+    let served = dialled.serve(own.public());
+    let linked = listed(&mut monitor, "Linked");
+    assert_eq!(linked.name, "buildbox");
+    drop(served);
+    leave(&mut monitor);
+}
