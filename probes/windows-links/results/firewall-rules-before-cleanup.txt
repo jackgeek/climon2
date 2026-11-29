@@ -1,0 +1,36 @@
+C:\c2probe-out\probe.exe|Block|Private|TCP Query User{3064164C-E370-477B-B9F3-2A15B3132936}C:\c2probe-out\probe.exe
+C:\c2probe-out\probe.exe|Block|Private|UDP Query User{2C5062CA-5248-4F9A-B68E-E346050C060E}C:\c2probe-out\probe.exe
+C:\c2fw\versions\admin-elevated-172_30_0_2\climon2-relay.exe|Block|Private|TCP Query User{A35C3D84-A774-4B9D-8181-1B0F6637591F}C:\c2fw\versions\admin-elevated-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\admin-elevated-172_30_0_2\climon2-relay.exe|Block|Private|UDP Query User{1ACAC16B-F855-4576-BB3C-ABF51B99B271}C:\c2fw\versions\admin-elevated-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\admin-elevated-0_0_0_0\climon2-relay.exe|Block|Private|TCP Query User{094783B8-B77B-4FE4-B8E9-5B94C483F62A}C:\c2fw\versions\admin-elevated-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\admin-elevated-0_0_0_0\climon2-relay.exe|Block|Private|UDP Query User{744E1CEF-8935-4DE9-B759-E2EAD64723C5}C:\c2fw\versions\admin-elevated-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\admin-filtered-172_30_0_2\climon2-relay.exe|Block|Private|TCP Query User{4EBD82EC-6DDE-4933-A426-D85A65327FB6}C:\c2fw\versions\admin-filtered-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\admin-filtered-172_30_0_2\climon2-relay.exe|Block|Private|UDP Query User{81C1BA1E-0ECC-49A6-A729-9CE4E71DC4EC}C:\c2fw\versions\admin-filtered-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\admin-filtered-0_0_0_0\climon2-relay.exe|Block|Private|TCP Query User{E8B9653C-EAE1-44CD-9B1C-734E9A81FAF9}C:\c2fw\versions\admin-filtered-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\admin-filtered-0_0_0_0\climon2-relay.exe|Block|Private|UDP Query User{3B67BE0C-F385-4D81-9D64-B3627F1BB796}C:\c2fw\versions\admin-filtered-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\standard-172_30_0_2\climon2-relay.exe|Block|Private|TCP Query User{0E235150-79FF-479F-961A-6FE9378605AF}C:\c2fw\versions\standard-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\standard-172_30_0_2\climon2-relay.exe|Block|Private|UDP Query User{5D7F3589-87CD-4C6C-B2B0-4D96A57EA289}C:\c2fw\versions\standard-172_30_0_2\climon2-relay.exe
+C:\c2fw\versions\standard-0_0_0_0\climon2-relay.exe|Block|Private|TCP Query User{F311D17F-ECB3-44F4-9B45-7C8C5BAAAD72}C:\c2fw\versions\standard-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\standard-0_0_0_0\climon2-relay.exe|Block|Private|UDP Query User{2210AF45-54C1-4F27-BFD7-4F646C7909C0}C:\c2fw\versions\standard-0_0_0_0\climon2-relay.exe
+C:\c2fw\versions\upgrade-0.2.0\climon2-relay.exe|Block|Private|TCP Query User{9BCAA71A-9470-42C3-B942-82C0FC22287C}C:\c2fw\versions\upgrade-0.2.0\climon2-relay.exe
+C:\c2fw\versions\upgrade-0.2.0\climon2-relay.exe|Block|Private|UDP Query User{D37DF28F-BD53-474C-AFE6-A6BAE7553ABC}C:\c2fw\versions\upgrade-0.2.0\climon2-relay.exe
+C:\c2fw\versions\single-admin-elevated\climon2-relay.exe|Allow|Private|TCP Query User{3168B74A-91AD-4F03-A2B4-1B61F2B2AA53}C:\c2fw\versions\single-admin-elevated\climon2-relay.exe
+C:\c2fw\versions\single-admin-elevated\climon2-relay.exe|Allow|Private|UDP Query User{92FA65E6-5F77-4A35-960A-EACEFE924588}C:\c2fw\versions\single-admin-elevated\climon2-relay.exe
+C:\c2fw\versions\single-admin-filtered\climon2-relay.exe|Block|Private|TCP Query User{EDB29933-E0BD-499A-A4E0-BFD07C07BA11}C:\c2fw\versions\single-admin-filtered\climon2-relay.exe
+C:\c2fw\versions\single-admin-filtered\climon2-relay.exe|Block|Private|UDP Query User{78E11939-477D-475E-93AC-4C6AE2EF65DF}C:\c2fw\versions\single-admin-filtered\climon2-relay.exe
+C:\c2fw\versions\single-standard\climon2-relay.exe|Block|Private|TCP Query User{DCF05439-1EBB-47FF-9F27-AC223A4371D1}C:\c2fw\versions\single-standard\climon2-relay.exe
+C:\c2fw\versions\single-standard\climon2-relay.exe|Block|Private|UDP Query User{011E9B35-1193-4AF5-9898-F48AA8496EAD}C:\c2fw\versions\single-standard\climon2-relay.exe
+C:\c2fw\versions\r7-cancelled\climon2-relay.exe|Block|Private|TCP Query User{C102BCA9-041E-4653-99E7-3B4406F8BDF4}C:\c2fw\versions\r7-cancelled\climon2-relay.exe
+C:\c2fw\versions\r7-cancelled\climon2-relay.exe|Block|Private|UDP Query User{1DAB1F10-0FBE-4D51-9548-49678D088ECD}C:\c2fw\versions\r7-cancelled\climon2-relay.exe
+C:\c2fw\versions\r3-cancelled-then-port-rule\climon2-relay.exe|Block|Private|TCP Query User{67320F94-B418-4E51-AE87-93790AA71AE3}C:\c2fw\versions\r3-cancelled-then-port-rule\climon2-relay.exe
+C:\c2fw\versions\r3-cancelled-then-port-rule\climon2-relay.exe|Block|Private|UDP Query User{0554F4B7-78C9-4300-B16B-C77905328D4E}C:\c2fw\versions\r3-cancelled-then-port-rule\climon2-relay.exe
+C:\c2fw\versions\r1-no-rule\climon2-relay.exe|Block|Private|TCP Query User{5B0891A2-6454-4330-BE24-89F14EEF7FD6}C:\c2fw\versions\r1-no-rule\climon2-relay.exe
+C:\c2fw\versions\r1-no-rule\climon2-relay.exe|Block|Private|UDP Query User{1779A3FF-2D5E-49A5-B1AD-9595D79CB772}C:\c2fw\versions\r1-no-rule\climon2-relay.exe
+C:\c2fw\versions\r4-0.1.0\climon2-relay.exe|Allow|Private|c2probe-program-r4
+C:\c2fw\versions\r5-0.2.0\climon2-relay.exe|Block|Private|TCP Query User{82AA011B-CDB3-4267-87AF-F2EB8E0FD769}C:\c2fw\versions\r5-0.2.0\climon2-relay.exe
+C:\c2fw\versions\r5-0.2.0\climon2-relay.exe|Block|Private|UDP Query User{E31EC5E2-E57C-476E-BB25-001D088B6F5F}C:\c2fw\versions\r5-0.2.0\climon2-relay.exe
+c2probe-port-47398|Allow|Any|port 47398
+c2probe-port-47203|Allow|Private|port 47203
+c2probe-port-47202|Allow|Private|port 47202
+c2probe-program-r4|Allow|Private|port Any
+c2probe-port-47206|Allow|Private|port 47206
