@@ -4,12 +4,13 @@
 //! slowly. The relay runs at the default `relay.limits`.
 
 use super::{
-    SETUP,
+    Probes, SETUP,
     candidate::{Candidate, Session, User},
     forward::Forwarder,
-    options,
+    options, selector, switch,
 };
 use crate::{
+    evaluate::Probe,
     relay::{Relayed, Streams, total_bytes},
     sample::{self, Tick},
 };
@@ -35,7 +36,7 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// all ended when dropped.
 pub struct Remote {
     terminal: Terminal,
-    _forwarder: Forwarder,
+    forwarder: Forwarder,
     pub sessions: Vec<Session>,
     user: User,
 }
@@ -62,7 +63,7 @@ impl Remote {
         match linked {
             Ok((terminal, forwarder)) => Ok(Self {
                 terminal,
-                _forwarder: forwarder,
+                forwarder,
                 sessions,
                 user,
             }),
@@ -90,6 +91,7 @@ impl Remote {
             usage: sample::usage(ticks),
             total_bytes: total_bytes(&RelayLimits::default()),
             link_rate: LINK_RATE,
+            link_bytes: self.forwarder.carried(),
             offered: self.sessions.len() as u32,
             admitted,
             streams: Streams::of(&self.logged()),
@@ -119,6 +121,19 @@ impl Drop for Remote {
         unsafe { libc::killpg(self.pid(), libc::SIGKILL) };
         self.user.end(&self.sessions);
     }
+}
+
+/// One second of a relay flood's window: every fifth the hub monitor
+/// selects the next remote session, and so takes control of it, so that its
+/// flood crosses the link; otherwise the selector opens and closes. Typed
+/// input is not probed: its echo scrolls away between frames.
+pub(super) fn step(remote: &Remote, terminal: &mut Terminal, probes: &mut Probes, second: u32) {
+    if !second.is_multiple_of(5) {
+        return selector(terminal, probes);
+    }
+    let next = (second / 5 + 1) as usize % remote.sessions.len();
+    let switched = switch(terminal, &remote.sessions[next].title, false, probes);
+    probes.record(Probe::Switch, switched);
 }
 
 /// `user`'s relay, started, and `hub` paired with it through a new

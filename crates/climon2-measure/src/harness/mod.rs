@@ -420,7 +420,7 @@ impl Bench {
         eprintln!(
             "climon2-measure: {case} {}: {} sessions started in {:.1} s",
             mode.name(),
-            fleet.sessions.len(),
+            fleet.daemons().len(),
             start.elapsed().as_secs_f64()
         );
         let mut probes = Probes::default();
@@ -476,8 +476,13 @@ impl Bench {
         let remote = fleet.remote.as_ref();
         let remote_admitted = remote.map(|remote| fleet.baseline.count(&remote.daemons()));
         let mut tokens = Tokens::default();
-        let silent = case.scenario.rates().selected == 0;
-        select(&mut terminal, "s001", silent)?;
+        let (selected, silent) = match remote.and_then(|remote| remote.sessions.first()) {
+            // A relay flood controls a remote session, as only the
+            // controller's display crosses the link.
+            Some(session) => (session.title.as_str(), false),
+            None => ("s001", case.scenario.rates().selected == 0),
+        };
+        select(&mut terminal, selected, silent)?;
         if silent {
             // Under sustained output the echo scrolls away between frames.
             ready_for_input(&mut terminal, &mut tokens)?;
@@ -578,7 +583,12 @@ impl Bench {
                 }
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
             }
-            Scenario::StalledNewerStarts | Scenario::RelayFlood => {
+            Scenario::RelayFlood => {
+                if let Some(remote) = &fleet.remote {
+                    remote::step(remote, terminal, probes, second);
+                }
+            }
+            Scenario::StalledNewerStarts => {
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
                 if second % 5 == 1 {
                     selector(terminal, probes);

@@ -9,7 +9,7 @@ use std::{
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -51,6 +51,8 @@ impl Pace {
 pub struct Forwarder {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
+    /// The relay's bytes carried to the hub monitor, over every connection.
+    carried: Arc<AtomicU64>,
     accepting: Option<JoinHandle<()>>,
 }
 
@@ -61,22 +63,30 @@ impl Forwarder {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
+        let carried = Arc::new(AtomicU64::new(0));
+        let (stopping, counted) = (stop.clone(), carried.clone());
         let accepting = thread::spawn(move || {
             for hub in listener.incoming() {
                 if stopping.load(Ordering::Relaxed) {
                     return;
                 }
                 if let Ok(hub) = hub {
-                    thread::spawn(move || carry(hub, relay, rate));
+                    let counted = counted.clone();
+                    thread::spawn(move || carry(hub, relay, rate, &counted));
                 }
             }
         });
         Ok(Self {
             address,
             stop,
+            carried,
             accepting: Some(accepting),
         })
+    }
+
+    /// The relay's bytes carried to the hub monitor so far.
+    pub fn carried(&self) -> u64 {
+        self.carried.load(Ordering::Relaxed)
     }
 
     /// The address the hub monitor dials.
@@ -98,11 +108,11 @@ impl Drop for Forwarder {
 
 /// One hub monitor connection, joined to a new one to `relay`, until
 /// either end closes.
-fn carry(hub: TcpStream, relay: SocketAddr, rate: u32) -> io::Result<()> {
+fn carry(hub: TcpStream, relay: SocketAddr, rate: u32, carried: &AtomicU64) -> io::Result<()> {
     let relay = TcpStream::connect(relay)?;
     let (hub_in, relay_out) = (hub.try_clone()?, relay.try_clone()?);
     let upstream = thread::spawn(move || copy(hub_in, relay_out));
-    let _ = paced(&relay, &hub, rate);
+    let _ = paced(&relay, &hub, rate, carried);
     let _ = hub.shutdown(Shutdown::Both);
     let _ = relay.shutdown(Shutdown::Both);
     let _ = upstream.join();
@@ -117,7 +127,12 @@ fn copy(mut from: TcpStream, mut to: TcpStream) -> io::Result<u64> {
 }
 
 /// Copies `from` to `to` at `rate` bytes a second until `from` ends.
-fn paced(mut from: &TcpStream, mut to: &TcpStream, rate: u32) -> io::Result<()> {
+fn paced(
+    mut from: &TcpStream,
+    mut to: &TcpStream,
+    rate: u32,
+    carried: &AtomicU64,
+) -> io::Result<()> {
     let start = Instant::now();
     let mut pace = Pace::new(rate);
     let mut buffer = [0; 16_384];
@@ -132,6 +147,7 @@ fn paced(mut from: &TcpStream, mut to: &TcpStream, rate: u32) -> io::Result<()> 
             return Ok(());
         }
         to.write_all(&buffer[..read])?;
+        carried.fetch_add(read as u64, Ordering::Relaxed);
         // What was allowed but not read goes back.
         pace.tokens += (allowed - read) as u64;
     }
@@ -183,6 +199,7 @@ mod tests {
         let mut heard = vec![0; 6_000];
         hub.read_exact(&mut heard).unwrap();
         assert!(heard.iter().all(|&byte| byte == 7));
+        assert_eq!(forwarder.carried(), 6_000, "only the relay's bytes count");
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(150), "{took:?}");
         drop(accepted);

@@ -40,6 +40,8 @@ pub struct Relayed {
     /// The bytes a second the link carried from the relay to the hub
     /// monitor: how slowly the hub monitor read.
     pub link_rate: u32,
+    /// The bytes the link carried from the relay to the hub monitor.
+    pub link_bytes: u64,
     /// Remote sessions offered.
     pub offered: u32,
     /// Remote sessions with a client once the hub monitor was ready.
@@ -108,6 +110,7 @@ mod tests {
             },
             total_bytes: 1000,
             link_rate: 262_144,
+            link_bytes: 0,
             offered: 5,
             admitted,
             streams: Streams::default(),
