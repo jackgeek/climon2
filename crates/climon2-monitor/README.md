@@ -49,7 +49,7 @@ monitor on a home of their own with no terminal.
 
 | Crate | Modules |
 | --- | --- |
-| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remote` (its links to the relays it remembers, #502), `machine` (a session by its machine and session ID, #502) |
+| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remote` (its links to the relays it remembers, #502), `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
 | [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
@@ -1124,6 +1124,10 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
+| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2) | `Link lost`, `On hold`, `Upgrade`, `Disconnected` | `down.rs` |
+| Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
+| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
 | Canvas, above the oldest history row kept once older rows were discarded (#112; the glossary's truncation notice, owner decision 2026-11-16) | `[climon2: older session scrollback was discarded]` | `screen.rs` |
@@ -1157,26 +1161,60 @@ here as they implement them; `<…>` marks a value filled in at run time.
 
 ## Pairing with a relay (#501)
 
-`links::pair(home, address, pin, largest_record)` is the hub monitor's side
+`links::pair(home, relay, pin, largest_record)` is the hub monitor's side
 of pairing, which `c2 monitor pair` runs ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)
 puts the hub monitor's side of monitor links here, on `climon2-link`). Unix
 only, like the seams it uses. In order:
 
 1. It reads `links/relays.json`; a damaged store fails before any dial.
+   When `relay` names a remembered relay (see [Forgetting](#forgetting-and-pairing-again-507)),
+   it pairs again at that relay's remembered address; one that names
+   several fails, listing them, before any dial. Otherwise `relay` is an
+   address.
 2. It makes a fresh keypair for this pairing (P15), dials the address as
    typed (a host name is resolved now, CM9) within 10 seconds, and runs the
    pairing connection, suggesting the host name as its name.
 3. Once paired, it dials the first pinned-key link, and closes it with
    "hub monitor disconnected" as soon as it is established (ST15).
 4. Only then does it record the relay, connected, under the name the relay
-   suggested without control characters, replacing an earlier record of the
-   same relay (P14, P16, P20), and report its name and key fingerprint.
+   suggested without control characters, and report its name and key
+   fingerprint. An earlier record of the same relay is replaced, keeping
+   the user's name for it (P14, P16, P20, CM14).
 
 Each failure is an `Unpaired` that names the address: unreachable, no link
 invitation open, pairing failed (wrong PIN or interference), no shared link
 revision, or a first link that did not succeed (P25). Nothing is recorded of
 a relay that was not paired with. `tests/pair.rs` drives it against a relay
 built from the link code on loopback.
+
+## Forgetting and pairing again (#507)
+
+Either side can forget the other (the storage resolution of #407, items 8
+and 9).
+
+- **Naming a relay** (CM8). A remembered relay is named by its exact name,
+  or, when no relay has that name, by the start of its key fingerprint,
+  with case, colons, hyphens and spaces ignored. An argument that names
+  several fails with all of them listed.
+- **The relay forgot this monitor.** A relay that answers "not paired", on
+  a dial or on a live link, has forgotten it. Its link thread marks the
+  record `forgotten_by_relay`, unless a new pairing has replaced the record
+  since, and never dials it again. The link state is over, as "the relay
+  no longer remembers this monitor", and a monitor started later starts it
+  there and does not dial it. The thread waits on the record, so `pair
+  <relay>` with a new PIN, which replaces the record without the mark and
+  with a fresh keypair, is dialled at once.
+- **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
+  forget` runs, deletes the record and the keypair for that pairing, and
+  dials nothing. A running monitor notices within a quarter second: a live
+  link closes with "forgotten by the hub monitor", and a relay waiting to
+  be dialled again is not. Either way its link state is over, as
+  "forgotten". A store that cannot be read forgets nothing.
+- **One writer.** Every change this process makes to `relays.json` goes
+  through one lock, so two of its threads never lose each other's change.
+
+`tests/forget.rs` and `tests/pair.rs` drive these against relays built from
+the link code; the Pair layer is in `climon2-e2e/tests/forget.rs`.
 
 ## Remote sessions in the selector (#502)
 
@@ -1195,19 +1233,22 @@ Unix only, like the link seams.
   if `links/` exists; a damaged store fails the start. Each relay that is
   not disconnected gets a thread that dials it within 10 seconds, holds
   the link and hands the monitor `Linked` and each advertisement. A link
-  that ends is dialled again after `monitor.limits.retry.initial_ms`;
-  backoff, its reset and the slower redial against a refusing relay are
-  #504's. Each dial reads the relay's record afresh, so a changed address
-  is dialled and a relay forgotten or disconnected meanwhile is not.
-  Shutdown closes every link with "hub monitor stopped".
+  that ends is dialled again as [below](#link-loss-and-redial-504) says.
+  Each dial reads the relay's record afresh, so a changed address is
+  dialled and a relay forgotten or disconnected meanwhile is not.
+  Shutdown closes every link with "hub monitor stopped", once the client
+  supervisor has reported, so remote clients leave through their streams.
 - **Rows** (`registry.rs`). A Session record adds a remote row or replaces
   what it lists; Withdrawn applies the local rule (a row never connected is
   dropped, one that was stays Disconnected); a new link connection discards
   what the relay held before its fresh snapshot. Every advertised field is
-  shown literally. A remote row waits as `Unavailable` with no content until
-  its session stream exists (#503): Enter selects it without acquiring, and
-  it offers no Delete. `Supervisor::route` sends a request to a local
-  session's client only.
+  shown literally. A row it advertises gets a client through a session
+  stream ([below](#driving-remote-sessions-503)), and so does one it
+  advertises again after a new link connection; a dismissed one never comes
+  back. A remote row offers Delete as a local one does. While its relay is
+  incompatible, every row of it that has no final outcome says `Upgrade`,
+  since the monitor first heard the refusal, until a link is established
+  again.
 - **Machine column.** While the monitor remembers at least one relay, each
   row's `View::machine` is `local` or the relay's name, the selector draws it
   between status and title, as wide as the widest, and search matches the
@@ -1215,8 +1256,188 @@ Unix only, like the link seams.
   has no column, so its selector is unchanged.
 
 `tests/remote.rs` drives the library against relays made from the link code
-on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`.
+on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`, and
+incompatible relays and relays of other releases in
+`climon2-e2e/tests/revisions.rs`.
 
+## Driving remote sessions (#503)
+
+A hub monitor drives a remote session through the same client supervisor,
+registry, terminal and control logic as a local one
+([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md); the
+advertisement resolution of #195; the limits resolution of #412). The remote
+client is the client-instance interface's other adapter.
+
+- **What a client is for** (`subject.rs`). The supervisor schedules, admits
+  and retries a `Subject`: a local session's metadata, or a relay's key and
+  what it advertised. A remote session needs no release of this machine's
+  and reserves its stream's request and event queues and one wire frame
+  (`admission::stream`), with no library instance, thread or descriptor, in
+  the one ledger every client shares, so remote and local sessions fill
+  `monitor.limits` together. Each link held to a relay holds two
+  descriptors, its socket and its streams' notifier, and its buffers, one
+  read and its largest record (`admission::link`), beside them. Instances,
+  retries and reports are keyed by `SessionAt`.
+- **The remote client** (`relayed.rs`). Each remembered relay that is dialled
+  has one `Relayed`, shared by its link thread and the supervisor, with one
+  notifier raised while any of its streams has something to drain. The
+  supervisor opens a stream with Open stream, credited the session's whole
+  event queue (`queues.event_bytes`). Stream opened publishes the client and
+  sends monitor Open, or a Kill-only client's Kill, as request 1 or 2, with
+  the families a local monitor asks for; Stream refused is a create that
+  failed, retried passively unless the revision is unsupported; Stream ended
+  is the run report, read as a local client's terminal evidence is. `Remote`
+  implements `Instance`: requests and Kills go out as Requests, shutdown as
+  one Close stream, and each drain reads one Event as the native record it
+  carries (`relayed/record.rs`), with the supervisor's own reader, and grants
+  its length back as credit. Request refused answers its request as refused,
+  and monitor Open's makes the client unavailable.
+- **Starts.** A start for a session that already has an instance waits until
+  that instance is joined; one waiting out a retry's backoff starts at once.
+  A stream the relay has not answered within `deadlines.start_ms` is closed
+  and retried passively, and every unanswered one is given up at shutdown,
+  so a slow or silent relay holds no start slot and not the exit.
+- **Exit.** Shutdown sends each remote stream one Close stream, and the
+  relay's Stream ended is its run report. A stream the relay has not ended
+  by `deadlines.shutdown_ms` is given up then (owner decision on #516): it
+  ends with its connection closed by the hub monitor and its Leave
+  unconfirmed, and its handles are released at once, for the monitor holds
+  nothing of the session's. The exit fails with the climon2 error code,
+  naming `Leave unconfirmed` for that session and no unreleased handle,
+  unreturned run or unjoined thread, so a relay that withholds its answer
+  delays the exit by the deadline at most and never makes it a fail-stop.
+- **Link loss.** When a link connection ends, every stream of it ends as a
+  lost connection that proves nothing of its Leave, and is not retried. A
+  new link connection stops the supervisor retrying that relay's sessions;
+  each one its fresh snapshot advertises starts again in the next
+  generation, on stream 1 of the new connection.
+
+- **Hostile input** (#516; threat model #192, T9). Everything a relay sends
+  is hostile. The link code closes a link that breaks the protocol with
+  "protocol violation", and that link alone ends. Every error text a relay
+  sends on a session stream (a refusal, a run report, a refused request, a
+  response or a diagnostic) is made inert where it enters
+  (`relayed/inert.rs`): each control character is escaped, as a row shows
+  a title, so no log line, row or exit message carries a sequence a
+  terminal would act on or a line break that forges a log line. An Event
+  still uses the credit of the record as it was sent. A title and display
+  bytes are the session's content and pass unchanged, to the registry and
+  the terminal model. A relay's sessions are named by its key, so nothing
+  it sends reaches a session of another machine.
+
+`tests/streams.rs` drives the library against relays that play a client of
+each stream; `tests/common` holds the relays both contract files use. The
+Pair layer is in `climon2-e2e/tests/streams.rs`, and the Monitor and Fault
+layers of HOS-01, HOS-02 and HOS-04, against a hostile relay, in
+`climon2-e2e/tests/hostile.rs`, with the exit a relay that never ends a
+stream leads to.
+
+## Link loss and redial (#504)
+
+The hub monitor notices a dead link through the link code's keepalive and
+silence threshold, both fixed by link revision 1, and redials by itself
+(the keepalive resolution of #477; the link loss resolution of #198).
+
+- **The links' clock.** `Inputs::link_clock` is the clock every relay's
+  link runs on: the link code's time, and every wait before a redial. The
+  terminal interface gives the system's; in a test build,
+  `hooks::link_clock` moves it on by the milliseconds the file named by
+  `CLIMON2_MONITOR_LINK_CLOCK` holds, so a packaged scenario can wait out a
+  duration over 15 seconds. A contract test gives a clock it moves by hand.
+  A dial's opening waits on the same clock, for at most 10 seconds, so a
+  scenario moves it only while no dial is under way: moved a minute
+  during an opening, it ends that dial as lost, on the backoff.
+- **When to dial again** (`redial.rs`, pure). After link lost, relay
+  stopping, relay restarting for an upgrade, superseded or any failed dial,
+  the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
+  to `cap_ms` with `jitter_percent`, kept per relay, with no end, and
+  starts again from the first only once a link has stayed up 15 seconds.
+  After on hold, cut, busy, replaced, incompatible and protocol violation,
+  60 seconds with the same jitter, with no growth. After "not paired" (the
+  relay forgot this monitor) and the monitor's own disconnect, never.
+- **Dialling sooner.** A starting monitor dials every relay that is not
+  disconnected at once. `Action::Link(Linking::Reconnect)` dials a relay
+  that waits at once, and so does an edit of its address in the store,
+  read every quarter second while it waits; neither resets the backoff.
+  Nothing treats sleep specially: a pending redial keeps the wait it had
+  left on the links' clock.
+- **What is shown.** `Monitor::link_state` gives each dialled relay's
+  `LinkState`: dialling, linked, redialling at a moment for a reason, or
+  over for a reason. While a relay is redialled each of its rows recovers
+  as `Recovery::Retrying`, so a selected one keeps its history read-only
+  under `Reconnecting...`; once its ending is final, as
+  `Recovery::Rejected` with why. Input typed and a Kill sent during the gap
+  are never replayed. Every row without a final outcome says why its
+  relay is down, `Upgrade` for one sharing no link revision (#508), until a
+  link is established again ([below](#link-state-in-the-selector-511)).
+  The monitor log records a link established, with the
+  release the relay stated, a link ended and a relay not dialled again,
+  never a failed dial; a refusal is logged when its reason changes, an
+  incompatible one with both link revision lists and the machine to
+  upgrade.
+
+`tests/redial.rs` proves every wait exactly on a hand-moved clock, and
+`tests/streams.rs` a dropped link's rows; the Pair layer is in
+`climon2-e2e/tests/loss.rs`.
+
+## Taking control back after a reconnect (#505)
+
+The one exception to passive recovery, for remote sessions only (L9;
+resolution #198, item 9). `reacquire.rs`, pure, holds at most one session:
+the remote one selected and controlled when its client ended. Its
+relay's next link, then a new client whose Stream opened says the relay
+found it with no controller (`ClientEvent::Controlled(false)`, drained
+first, `relayed.rs`), lets the monitor send one Acquire once that client
+is open. Any selection change in between, a client found controlled, or
+one opened without a reconnect, as after a stream fell behind, leaves
+recovery passive. A client that took control and left again during the
+gap is not seen, and control is taken back (owner decision, 2026-11-28).
+Local sessions never take part. `tests/streams.rs` proves LOSS-06 through
+the library; the Pair layer is in `climon2-e2e/tests/loss.rs`.
+
+## Link state in the selector (#511)
+
+A down relay's rows say why, a status strip says what happens next, and a
+selected down row opens read-only with the reason (the selector resolution
+of #199, items 2 to 6).
+
+- **Labels** (`down.rs`, `redial.rs`). Each way a link ends carries the
+  label its relay's rows say while it is down, in place of their status,
+  unless their outcome is final; they sort where Disconnected rows sort,
+  since the monitor first heard that label. Link lost: a lost link or
+  failed dial, relay stopping, relay restarting for an upgrade, superseded
+  and protocol violation, all redialled by themselves. On hold: cut, on
+  hold, busy and replaced, a relay refusing this monitor for now. Upgrade:
+  no shared link revision. Disconnected: this monitor's user disconnected
+  it, the relay no longer remembers this monitor, forgotten, and the
+  monitor stopped, none of them dialled again. A link established again
+  ends the label.
+- **The status strip** (`Monitor::strip`). While a monitor remembers a
+  relay its consumer shows a strip for the highlighted row. Over a row of a
+  relay whose link is down it names the relay, the reason and what happens
+  next, the next attempt counted in whole seconds rounded up on the links'
+  clock; otherwise it marks each remembered relay, filled while linked.
+  The terminal interface draws it on the row above the footer, or on the
+  selector's last row without key hints; the footer has the first claim on
+  a box too small for both. A monitor that remembers no relay has no strip.
+- **Selecting a down row.** It opens read-only as a disconnected row does
+  (#116): under `Reconnecting...` while its relay is redialled, otherwise
+  under `Not reconnecting: <relay>: <why>`. Its status slot says the label
+  and its error slot `<relay>: <why>`.
+- **Names** (SEL-05). A relay's name defaults to the host name it suggests
+  inside the encrypted pairing; the name the user gives it lives in
+  `relays.json` and never crosses the link. The selector gains no link
+  action (SEL-06).
+- **Known gap.** After a Reconnect of a disconnected relay, its rows and
+  strip keep saying Disconnected until the first dial links or fails.
+
+`tests/link_state.rs` drives each reason, the strip's countdown on a
+hand-moved clock and a selected down row through the library;
+`src/down.rs`, `src/redial.rs` and `src/registry.rs` hold their pure
+supplements, and the terminal interface's `selector.rs` the strip's row.
+The Monitor and Fault layers of SEL-02 to SEL-06 are in
+`climon2-e2e/tests/link_state.rs`, and SEL-05's Link layer in
+`climon2-link`'s `tests/pairing.rs` and `tests/handshake.rs`.
 ## Specification mapping
 
 Monitor-layer tests drive the installed product from `climon2-e2e`'s

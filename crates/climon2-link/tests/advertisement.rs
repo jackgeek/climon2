@@ -236,3 +236,23 @@ fn a_session_longer_than_the_hub_monitors_ceiling_is_refused() {
     assert_eq!(relay.send(&long(most)), Ok(()));
     assert_eq!(relay.send(&long(most + 1)), Err(Refused::TooLong));
 }
+
+/// ADV-06 (W17): the relay can tell whether what it queued on stream 0 is
+/// still to be sent, so that it holds its next advertisement changes back
+/// meanwhile: nothing is queued on a fresh link or before one, and an
+/// advertisement is until a step sends it.
+#[test]
+fn adv_06_the_relay_knows_while_stream_0_still_has_records_to_send() {
+    let (mut relay, _stand_in) = linked_relay();
+    assert!(!relay.control_queued());
+    relay.send(&session_of(1)).unwrap();
+    relay.send(&session_of(2)).unwrap();
+    assert!(relay.control_queued());
+    let output = step(&mut relay, 2 * wire::SECOND, Input::Tick);
+    assert!(!output.bytes.is_empty());
+    assert!(!relay.control_queued());
+    assert!(
+        !relay_end(relay_key(), &[]).control_queued(),
+        "nothing linked"
+    );
+}

@@ -45,14 +45,15 @@ flowchart TB
         library -->|"daemon wire revision 1: passive monitor connections, interactive attachments and Kill; control and display of the selected session"| daemon
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
-        monitor -.->|"hub monitor: session streams over monitor links; planned"| relay
+        monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
         cli -.->|"web: execs own version; planned"| web
         cli -->|"relay / r: execs own version"| relay
+        relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
         web -.->|"hello probes for discovery; planned"| daemon
         web -.->|"loads session-version library, as the monitor does; planned"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
-        relay -.->|"loads session-version library on its own machine; planned"| library
+        relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
         browser -.->|"web view over WebSocket; planned"| web
     end
 
@@ -425,11 +426,21 @@ them. No implementation of a web monitor is claimed.
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the
 launcher and the current version's CLI, which execs its own version's relay
 with the arguments it was given, as it execs the monitor. The relay binds its
-TCP listener, shows its own screen and stops; it does not yet probe daemons,
-or load the client library, so those arrows stay
-dashed. The Windows release does not ship it: monitor links are specified for
+TCP listener, shows its own screen and stops; since #502 it probes its
+machine's daemons only while a hub monitor is linked, and since #503 it loads
+each session's own version's client library through the shared loader to run
+a client for each session stream its hub monitor opens. The Windows release does not ship it: monitor links are specified for
 macOS and Linux only, and a Windows build of `climon2-relay` refuses to
 start.
+
+**Current (#509):** a relay restarts itself when its installation's
+`current` file names a new version. On macOS and Linux it closes its links,
+gives its terminal back, and execs the launcher with `relay` and its original
+arguments, so the launcher and the new version's CLI start the new version's
+relay in the same process and terminal. The listening socket and the home's
+relay lock stay open across the exec and the new relay takes them over, so the
+port never closes. The Windows form of the restart comes with
+[#551](https://github.com/jackgeek/climon2/issues/551).
 
 **Current (#501):** `c2 monitor pair <host:port>`, or `c2 m p`, reaches the
 current version's monitor executable as bare `c2 monitor` does, with the verb
@@ -437,8 +448,13 @@ and the address. That executable reads the PIN of the relay's
 [link invitation](../../../GLOSSARY.md#monitor-links) and dials the relay over TCP twice: a pairing connection, then
 the first monitor link, which it closes at once. Each machine's own
 `links/` folder records the pairing. The relay accepts both on its
-listener. No monitor link carries a session yet, so that arrow stays
-dashed. On Windows `c2 monitor pair` refuses.
+listener. On Windows `c2 monitor pair` refuses.
+
+**Current (#503):** a hub monitor opens one session stream over the monitor
+link for each remote session it starts a client for, and drives that session
+through it as it drives a local one through its own client library. The relay
+runs one client instance of the session's own version for each stream, on its
+own machine, so the hub monitor loads none of the relay's releases.
 
 `c2 exec --headless` returns after daemon-confirmed creation without
 starting an interactive client: the CLI starts the daemon, passing the headless

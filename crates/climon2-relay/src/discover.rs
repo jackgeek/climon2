@@ -6,9 +6,9 @@
 //! be interrupted, and it deletes nothing. With no link there is no
 //! [`Discovery`], so the relay leaves every session daemon alone.
 
-use crate::advertise::Found;
-use climon2_core::{config::Limits, layout::HomeLayout};
-use climon2_discovery::{Continuation, MetadataLimits, Outcome, Progress, Scan};
+use crate::advertise::{Found, Live};
+use climon2_core::{config::DiscoveryLimits, layout::HomeLayout};
+use climon2_discovery::{Continuation, LiveSession, MetadataLimits, Outcome, Progress, Scan};
 use std::{
     num::NonZeroUsize,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -44,13 +44,12 @@ impl Discovery {
         Self { heard, _stop: stop }
     }
 
-    /// Starts passes over `home` on a thread of their own. `relay.limits`
-    /// arrives later (#514); until then they keep `monitor.limits`'
-    /// discovery defaults, as that decision says they will.
-    pub(crate) fn start(home: HomeLayout) -> Self {
+    /// Starts passes over `home` on a thread of their own, within
+    /// `relay.limits`' discovery bounds, `limits`.
+    pub(crate) fn start(home: HomeLayout, limits: &DiscoveryLimits) -> Self {
         let (report, heard) = mpsc::channel();
         let (stop, stopped) = mpsc::channel();
-        let scan = scan();
+        let scan = scan(limits);
         thread::spawn(move || passes(&home, &scan, &report, &stopped));
         Self::new(heard, stop)
     }
@@ -82,15 +81,23 @@ fn passes(home: &HomeLayout, scan: &Scan, report: &Sender<Heard>, stopped: &Rece
 /// What a probe's outcome means for the advertisement.
 fn found(outcome: Outcome) -> Found {
     match outcome {
-        Outcome::Live(live) => Found::Live(Box::new(live.metadata)),
+        Outcome::Live(live) => Found::Live(Box::new(Live {
+            controlled: controlled(&live),
+            metadata: live.metadata,
+        })),
         Outcome::Uncertain(metadata, _) => Found::Uncertain(metadata.session_id),
         Outcome::Stale(metadata, _) => Found::Stale(metadata.session_id),
     }
 }
 
-/// `monitor.limits`' discovery bounds at their defaults.
-fn scan() -> Scan {
-    let limits = Limits::default().discovery();
+/// Whether `live`'s daemon said it has a controller; one that said
+/// nothing of it may have one (#505).
+fn controlled(live: &LiveSession) -> bool {
+    live.state().is_none_or(|state| state.controlled())
+}
+
+/// The passes `limits` bound.
+fn scan(limits: &DiscoveryLimits) -> Scan {
     let positive = |value: u32| NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN);
     Scan {
         limits: MetadataLimits {
@@ -109,7 +116,7 @@ mod tests {
     use super::*;
     use crate::advertise::tests::{id, metadata};
     use climon2_core::hello::{Advertised, HelloExtensions};
-    use climon2_discovery::{Cleanup, LiveSession, Uncertainty};
+    use climon2_discovery::{Cleanup, Uncertainty};
     use std::{fs, time::Instant};
 
     #[test]
@@ -123,26 +130,77 @@ mod tests {
             metadata: metadata(1, "vim"),
             extensions,
         });
-        assert_eq!(found(live), Found::Live(Box::new(metadata(1, "vim"))));
+        let unknown = Live {
+            metadata: metadata(1, "vim"),
+            controlled: true,
+        };
+        assert_eq!(found(live), Found::Live(Box::new(unknown)));
         let uncertain = Outcome::Uncertain(metadata(2, "vim"), Uncertainty::DaemonAlive);
         assert_eq!(found(uncertain), Found::Uncertain(id(2)));
         let stale = Outcome::Stale(metadata(3, "vim"), Cleanup::Retained);
         assert_eq!(found(stale), Found::Stale(id(3)));
     }
 
+    /// The session found live with `reply`'s hello extensions.
+    fn replied(reply: &str) -> Found {
+        found(Outcome::Live(LiveSession {
+            metadata: metadata(1, "vim"),
+            extensions: HelloExtensions::from_body(reply.as_bytes()),
+        }))
+    }
+
+    /// LOSS-06 (#505): a live session is controlled as its daemon's hello
+    /// reply states, and when that states nothing, the relay cannot tell,
+    /// so it counts as controlled.
     #[test]
-    fn passes_keep_the_monitors_default_discovery_bounds() {
-        let defaults = Limits::default().discovery();
-        let scan = scan();
-        assert_eq!(scan.limits.file_bytes, Some(defaults.metadata_file_bytes));
-        assert_eq!(
-            scan.limits.json_depth,
-            Some(defaults.metadata_depth as usize)
-        );
-        assert_eq!(scan.probes.get(), defaults.probes as usize);
-        assert_eq!(scan.batch_records.get(), defaults.batch_records as usize);
-        assert_eq!(scan.batch_bytes, defaults.batch_bytes);
-        assert_eq!(scan.pass_time.as_millis(), u128::from(defaults.pass_ms));
+    fn a_live_session_is_controlled_as_its_hello_states() {
+        let states = [
+            (
+                r#"{"lifecycle":"attached","attachments":1,"controlled":true}"#,
+                true,
+            ),
+            (
+                r#"{"lifecycle":"detached","attachments":0,"controlled":false}"#,
+                false,
+            ),
+        ];
+        for (state, controlled) in states {
+            let reply = format!(r#"{{"capabilities":["state-v1"],"state":{state}}}"#);
+            let Found::Live(live) = replied(&reply) else {
+                panic!("live")
+            };
+            assert_eq!(live.controlled, controlled, "{state}");
+        }
+        let unstated = r#"{"capabilities":[],"state":{"lifecycle":"detached","attachments":0,"controlled":false}}"#;
+        let Found::Live(live) = replied(unstated) else {
+            panic!("live")
+        };
+        assert!(live.controlled, "a state without state-v1 tells nothing");
+    }
+
+    /// The discovery bounds of `relay.limits`' defaults.
+    fn limits() -> DiscoveryLimits {
+        climon2_core::config::RelayLimits::default().discovery()
+    }
+
+    /// LIM-02: passes keep the discovery bounds `relay.limits` sets.
+    #[test]
+    fn passes_keep_the_discovery_bounds_relay_limits_sets() {
+        let limits = DiscoveryLimits {
+            probes: 3,
+            pass_ms: 700,
+            batch_records: 5,
+            batch_bytes: 6000,
+            metadata_file_bytes: 7000,
+            metadata_depth: 9,
+        };
+        let scan = scan(&limits);
+        assert_eq!(scan.limits.file_bytes, Some(7000));
+        assert_eq!(scan.limits.json_depth, Some(9));
+        assert_eq!(scan.probes.get(), 3);
+        assert_eq!(scan.batch_records.get(), 5);
+        assert_eq!(scan.batch_bytes, 6000);
+        assert_eq!(scan.pass_time.as_millis(), 700);
     }
 
     /// Waits until `discovery` has heard `count` things, at most 10 s.
@@ -175,7 +233,7 @@ mod tests {
         fs::write(path, unjudged.to_json().unwrap()).unwrap();
 
         let started = Instant::now();
-        let discovery = Discovery::start(HomeLayout::at(&root).unwrap());
+        let discovery = Discovery::start(HomeLayout::at(&root).unwrap(), &limits());
         assert_eq!(
             hear(&discovery, 2),
             [
@@ -201,7 +259,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(folder.path()).unwrap();
         let home = HomeLayout::at(&root).unwrap();
-        let passing = thread::spawn(move || passes(&home, &scan(), &report, &stopped));
+        let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
         assert_eq!(heard.recv().unwrap(), Heard::Passed { complete: true });
         drop(stop);
         passing.join().unwrap();
@@ -221,7 +279,7 @@ mod tests {
         let root = fs::canonicalize(folder.path()).unwrap();
         let home = HomeLayout::at(&root).unwrap();
         drop(heard);
-        let passing = thread::spawn(move || passes(&home, &scan(), &report, &stopped));
+        let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
         passing.join().unwrap();
     }
 }

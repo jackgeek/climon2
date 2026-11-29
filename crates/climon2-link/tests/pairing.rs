@@ -52,6 +52,32 @@ fn pair_01_pairing_takes_four_messages_on_its_own_connection() {
     );
 }
 
+/// SEL-05 (#199, item 5): each end's suggested name, the relay's host name
+/// that becomes the hub monitor's default name for it, crosses only inside
+/// the pairing's encrypted confirmation, never in the clear.
+#[test]
+fn sel_05_suggested_names_cross_only_encrypted() {
+    let (invitations, pin) = invited();
+    let mut harness = Harness::new(pairing_hub(&pin), pairing_relay(&invitations));
+    harness.run();
+    assert_eq!(
+        harness.hub.pairing(),
+        &PairingRun::Paired(relay_introduction())
+    );
+    for (sent, name) in [
+        (harness.sent_by_hub(), hub_introduction().name().to_owned()),
+        (
+            harness.sent_by_relay(),
+            relay_introduction().name().to_owned(),
+        ),
+    ] {
+        let clear = sent
+            .windows(name.len())
+            .any(|bytes| bytes == name.as_bytes());
+        assert!(!clear, "{name:?} crossed in the clear");
+    }
+}
+
 /// PAIR-01: a PIN is typed with or without its hyphen and with spaces, and
 /// pairs the same either way. Anything but 8 digits is no PIN.
 #[test]
