@@ -3,6 +3,8 @@
 //! with no link yet can show them: what it binds, what it shows, how it
 //! refuses to start and how it stops. Expectations come from the relay
 //! executable resolution (#194) and the command-surface resolution (#478).
+//! The dashboard's states, panes and boxes, RLY-04 to RLY-06, come from the
+//! relay interface resolution (#408) (#510).
 #![cfg(unix)]
 
 use climon2_test_term::{InputTerminal, Isolation, Modes, Terminal, process_command};
@@ -22,13 +24,42 @@ const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
 const TIMEOUT: Duration = Duration::from_secs(20);
 const ROWS: u16 = 10;
 const COLS: u16 = 60;
+/// The key bar of a relay nobody is linked to.
+const KEYS: &str = " p Pair  f Forget  s Stop";
 const USAGE: &str = "climon2: error: usage: c2 exec|x [--headless|-h] [--nested|-n] <command> [args...] | attach|a <session-id> | kill|k <session-id> | list|l [--json] | monitor|m [pair|p <host:port>] | relay|r [--listen <ip>:<port>]\n";
 
 /// The relay in a terminal of its own, in `home`'s climon2 home.
 fn start(home: &Isolation, args: &[&str]) -> Terminal {
+    start_sized(home, args, ROWS, COLS)
+}
+
+/// [`start`] in a terminal of `rows` by `cols`.
+fn start_sized(home: &Isolation, args: &[&str], rows: u16, cols: u16) -> Terminal {
     let mut relay = home.command(RELAY);
     relay.args(args);
-    Terminal::spawn(relay, ROWS, COLS).unwrap()
+    Terminal::spawn(relay, rows, cols).unwrap()
+}
+
+/// Waits for the pair box to show the PIN of a new invitation, with the
+/// listen address as a hint, and gives the PIN. The screen redraws only
+/// the cells that change, so it is read until two reads agree.
+fn pin(terminal: &mut Terminal, address: SocketAddr) -> String {
+    let hint = format!("│ Address {address} (a hint)");
+    terminal.wait_for_text(&hint, TIMEOUT).unwrap();
+    let read = |terminal: &Terminal| {
+        let screen = terminal.screen();
+        let at = screen.find("│ PIN ").expect("the PIN is shown") + "│ PIN ".len();
+        screen[at..at + 9].to_owned()
+    };
+    let mut pin = read(terminal);
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let again = read(terminal);
+        if again == pin {
+            return pin;
+        }
+        pin = again;
+    }
 }
 
 /// The relay with no terminal: stdin from /dev/null, the rest into pipes.
@@ -49,14 +80,16 @@ fn scripted(home: &Isolation, args: &[&str]) -> Output {
 /// first row and the key bar, drawn last, on the last.
 fn drawn(screen: &str) -> bool {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-    rows.first() == Some(&" Listening") && rows.last() == Some(&" p Pair  s Stop")
+    rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
 }
 
 /// Waits for the listening screen and returns the address its detail row
-/// shows.
+/// shows, before the count of hub monitors remembered.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal.wait_for_screen(TIMEOUT, drawn).unwrap();
-    terminal.row(1).trim().parse().unwrap_or_else(|_| {
+    let detail = terminal.row(1);
+    let address = detail.trim().split(" · ").next().unwrap_or_default();
+    address.parse().unwrap_or_else(|_| {
         panic!(
             "the detail row is no listen address:\n{}",
             terminal.screen()
@@ -129,10 +162,7 @@ fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
         0,
         "the screen shows the port actually bound"
     );
-    assert_eq!(
-        terminal.row(ROWS as usize - 1).trim_end(),
-        " p Pair  s Stop"
-    );
+    assert_eq!(terminal.row(ROWS as usize - 1).trim_end(), KEYS);
     assert!(terminal.modes().alternate_screen);
     // The cursor is hidden just after the frame is drawn.
     let deadline = std::time::Instant::now() + TIMEOUT;
@@ -164,9 +194,7 @@ fn the_pair_key_shows_a_pin_and_the_address_to_pair_with() {
     let links = home.climon2_home().canonicalize().unwrap().join("links");
     assert!(links.join("relay-identity.json").is_file());
     terminal.send("p").unwrap();
-    let hint = format!(" Pair with: c2 monitor pair {address}");
-    terminal.wait_for_text(&hint, TIMEOUT).unwrap();
-    let pin = terminal.row(3).trim().trim_start_matches("PIN ").to_owned();
+    let pin = pin(&mut terminal, address);
     assert_eq!(pin.len(), 9, "{}", terminal.screen());
     assert!(
         pin[..4]
@@ -175,7 +203,6 @@ fn the_pair_key_shows_a_pin_and_the_address_to_pair_with() {
             .all(|b| b.is_ascii_digit())
     );
     assert_eq!(&pin[4..5], "-");
-    assert_eq!(terminal.row(4).trim_end(), hint);
     for entry in fs::read_dir(&links).unwrap() {
         let text = fs::read(entry.unwrap().path()).unwrap();
         let text = String::from_utf8_lossy(&text);
@@ -255,7 +282,7 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
     terminal.resize(6, 40).unwrap();
     let redrawn = |screen: &str| {
         let rows: Vec<_> = screen.lines().collect();
-        rows.len() == 6 && rows[5].trim_end() == " p Pair  s Stop" && rows[4].trim().is_empty()
+        rows.len() == 6 && rows[5].trim_end() == KEYS && rows[0].trim_end() == " Listening"
     };
     terminal.wait_for_screen(TIMEOUT, redrawn).unwrap();
     assert_eq!(listening(&mut terminal), address);
@@ -438,7 +465,7 @@ fn the_default_listen_address_is_loopback_7222() {
             && screen
                 .lines()
                 .nth(1)
-                .is_some_and(|row| row.trim() == "127.0.0.1:7222")
+                .is_some_and(|row| row.trim().starts_with("127.0.0.1:7222 · "))
     };
     let refused = "cannot listen on 127.0.0.1:7222: ";
     terminal
@@ -466,6 +493,7 @@ fn an_ipv6_literal_is_listened_on() {
     let address = listening(&mut terminal);
     assert!(address.is_ipv6(), "{address}");
     assert!(terminal.row(1).trim().starts_with("[::1]:"));
+    assert!(terminal.row(1).contains(" · 0 hub monitors remembered"));
     TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
@@ -745,34 +773,23 @@ fn dial_incompatible(address: SocketAddr, purpose: climon2_link::Purpose) -> Soc
 #[test]
 fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let home = Isolation::new();
-    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
     terminal.send("p").unwrap();
-    let hint = format!(" Pair with: c2 monitor pair {address}");
-    terminal.wait_for_text(&hint, TIMEOUT).unwrap();
-    let pin = terminal.row(3);
+    let pin = pin(&mut terminal, address);
 
     let from = dial_incompatible(address, climon2_link::Purpose::Pair);
     let expected = [
-        " Incompatible".to_owned(),
-        format!(" Could not link: {from}, unauthenticated"),
-        " Link revisions: relay 1; hub monitor 2, 3".to_owned(),
-        " Upgrade climon2 on this machine".to_owned(),
-        String::new(),
-        pin.trim_end().to_owned(),
-        hint,
-        String::new(),
+        format!(" Incompatible: {from} (unauthenticated)"),
+        " Link revisions: relay 1, hub monitor 2, 3 · upgrade climon2 on this machine".to_owned(),
     ];
-    let event = format!(
-        "hub monitor at {from} (unauthenticated) shares no link revision \
-         (relay 1; hub monitor 2, 3): upgrade climon2 on this machine"
-    );
-    // The event line, after its time of day, as much of it as fits.
+    let event = format!(" hub monitor at {from} (unauthenticated) shares no link revision");
     let shown = |screen: &str| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        let line = rows[8].get(" 00:00:00 ".len()..).unwrap_or_default();
-        let event = !line.is_empty() && event.starts_with(line);
-        rows[..8] == expected && event && rows[9] == " p Pair  s Stop"
+        rows[..2] == expected
+            && screen.contains(&event)
+            && screen.contains(&format!("│ PIN {pin}"))
+            && rows[23] == KEYS
     };
     if terminal.wait_for_screen(TIMEOUT, shown).is_err() {
         panic!("wanted {expected:#?}\n{}", terminal.screen());
@@ -780,7 +797,7 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let again = dial_incompatible(address, climon2_link::Purpose::Link);
     terminal
         .wait_for_text(
-            &format!(" Could not link: {again}, unauthenticated"),
+            &format!(" Incompatible: {again} (unauthenticated)"),
             TIMEOUT,
         )
         .unwrap();
@@ -791,5 +808,278 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
         "shares no link revision (relay 1; hub monitor 2, 3): upgrade climon2 on this machine";
     assert_eq!(log.matches(line).count(), 1, "{log}");
     assert!(log.contains(&format!("hub monitor at {from} ")), "{log}");
+    home.assert_clean();
+}
+
+/// What forgetting does, as the forget boxes say it.
+const FORGETTING: &str = "Forgetting closes its link now. It needs a new PIN to pair again.";
+
+/// Waits until the screen shows `text`, or fails with the screen.
+fn shows(terminal: &mut Terminal, text: &str) {
+    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+        panic!("{text:?} never shown:\n{}", terminal.screen());
+    }
+}
+
+/// Waits until the screen no longer shows `text`.
+fn hides(terminal: &mut Terminal, text: &str) {
+    if terminal
+        .wait_for_screen(TIMEOUT, |screen| !screen.contains(text))
+        .is_err()
+    {
+        panic!("{text:?} still shown:\n{}", terminal.screen());
+    }
+}
+
+/// The operating system's generator, for a stand-in hub monitor's pairing.
+struct System;
+
+impl climon2_link::Randomness for System {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        climon2_platform::randomness::fill(bytes).unwrap();
+    }
+}
+
+/// A stand-in hub monitor named `name`, with the key `key`, pairs with the
+/// relay at `address` using `pin`; how its run ended.
+fn pair_with(
+    address: SocketAddr,
+    pin: &str,
+    key: [u8; 32],
+    name: &str,
+) -> climon2_link::PairingRun {
+    use climon2_link::{HubEnd, Introduction, Next, Pin, Revisions};
+    let stream = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let introduction = Introduction::new(key, name).unwrap();
+    let pin = Pin::parse(pin).unwrap();
+    let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
+    let mut wire = Dialled(stream, std::time::Instant::now());
+    climon2_link::drive(&mut hub, &mut wire, &mut System, |_| Ok(Next::Wait)).unwrap();
+    hub.pairing().clone()
+}
+
+/// A PIN that is not `pin`.
+fn wrong(pin: &str) -> String {
+    let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
+    let last = (digits.as_bytes()[7] - b'0' + 1) % 10;
+    format!("{}{last}", &digits[..7])
+}
+
+/// Today in UTC, as `2026-11-28`.
+fn today() -> String {
+    let output = std::process::Command::new("date")
+        .args(["-u", "+%Y-%m-%d"])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// RLY-04, RLY-05, PAIR-02 at the Relay layer (X3, RT1-5, RT10, RT12-13):
+/// unlinked, the dashboard shows its three panes, the sessions pane says
+/// the relay is not looking at sessions, and the key bar lists one letter
+/// per action. Pair turns the status bar to Pairing and opens the pair box
+/// with the PIN, the listen address as a hint, the time left and the
+/// attempts left; pair again mints a new PIN; Escape cancels it, closing
+/// the box and leaving an event line. Forget with nobody remembered says
+/// so and what forgetting does, and Escape closes it. With nobody linked,
+/// stop stops at once.
+#[test]
+fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
+    let home = Isolation::new();
+    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let address = listening(&mut terminal);
+    let screen = terminal.screen();
+    for pane in ["┌ Sessions ", "┌ Remembered hub monitors ", "┌ Events "] {
+        assert!(screen.contains(pane), "{screen}");
+    }
+    assert!(screen.contains("│Not looking at sessions"), "{screen}");
+    assert!(
+        screen.contains("│while no hub monitor is linked"),
+        "{screen}"
+    );
+    assert_eq!(
+        terminal.row(1).trim_end(),
+        format!(" {address} · 0 hub monitors remembered")
+    );
+    assert_eq!(terminal.row(23).trim_end(), KEYS);
+
+    terminal.send("p").unwrap();
+    let first = pin(&mut terminal, address);
+    assert_eq!(terminal.row(0).trim_end(), " Pairing");
+    assert_eq!(
+        terminal.row(1).trim_end(),
+        format!(" Invitation open · {address} · 0 hub monitors remembered")
+    );
+    let screen = terminal.screen();
+    let expiry = screen
+        .lines()
+        .find(|row| row.contains("│ Expires in "))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(
+        expiry.contains("│ Expires in 5:00 · 3 attempts left")
+            || expiry.contains("│ Expires in 4:59 · 3 attempts left"),
+        "{expiry}"
+    );
+    terminal.send("p").unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            !screen.contains(&format!("│ PIN {first}"))
+        })
+        .unwrap();
+    pin(&mut terminal, address);
+    terminal.send("\x1b").unwrap();
+    hides(&mut terminal, "│ PIN ");
+    shows(&mut terminal, " invitation cancelled");
+    assert_eq!(terminal.row(0).trim_end(), " Listening");
+
+    terminal.send("f").unwrap();
+    shows(&mut terminal, "┌ Forget a hub monitor ");
+    shows(&mut terminal, "│ No hub monitor is remembered");
+    shows(&mut terminal, FORGETTING);
+    terminal.send("\x1b").unwrap();
+    hides(&mut terminal, "┌ Forget a hub monitor ");
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    home.assert_clean();
+}
+
+/// PAIR-03 at the Relay layer (P10-12, RT10): a bare connection is no
+/// attempt and is not reported. Each failed attempt is reported in the
+/// pair box, with its source address marked unauthenticated, and as an
+/// event line with the attempts left; the third uses the invitation up,
+/// which closes the box and leaves an event line.
+#[test]
+fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
+    let home = Isolation::new();
+    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let address = listening(&mut terminal);
+    terminal.send("p").unwrap();
+    let pin = pin(&mut terminal, address);
+    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    let failed = |run| matches!(run, climon2_link::PairingRun::Failed { counted: true });
+    assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
+    shows(&mut terminal, "│ Expires in ");
+    shows(&mut terminal, " · 2 attempts left");
+    shows(&mut terminal, "│ Attempt failed from 127.0.0.1:");
+    shows(&mut terminal, "(unauthenticated): 2 attempts left");
+    let screen = terminal.screen();
+    assert_eq!(
+        screen.matches("pairing attempt failed").count(),
+        1,
+        "{screen}"
+    );
+    assert!(
+        screen.contains(" pairing attempt failed from 127.0.0.1:"),
+        "{screen}"
+    );
+    assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
+    shows(&mut terminal, " · 1 attempt left");
+    assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
+    shows(&mut terminal, "(unauthenticated): 0 attempts left");
+    shows(&mut terminal, " invitation used up");
+    hides(&mut terminal, "│ PIN ");
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    let log = fs::read_to_string(relay_log(&home)).unwrap();
+    assert_eq!(log.matches("pairing attempt failed").count(), 3, "{log}");
+    assert!(!log.contains(&pin), "{log}");
+    home.assert_clean();
+}
+
+/// STO-07 and RLY-05 at the Relay layer (P23, RT2, RT10, RT12, ST7-8): a
+/// pairing closes the pair box and leaves an event line naming the hub
+/// monitor by name and fingerprint. The remembered pane then shows it by
+/// the name it suggested and its fingerprint, and the forget box by its
+/// pairing day and last link too; nothing offers a rename. Choosing it
+/// asks whether the user is sure, with Cancel chosen, and says what
+/// forgetting does; Cancel keeps it, and Forget forgets it.
+#[test]
+fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
+    let home = Isolation::new();
+    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let address = listening(&mut terminal);
+    terminal.send("p").unwrap();
+    let pin = pin(&mut terminal, address);
+    let run = pair_with(address, &pin, [9; 32], "laptop");
+    assert!(
+        matches!(run, climon2_link::PairingRun::Paired(_)),
+        "{run:?}"
+    );
+    let print = climon2_link::PublicKey::from_bytes([9; 32]).fingerprint();
+    shows(&mut terminal, &format!(" paired with laptop {print}"));
+    hides(&mut terminal, "│ PIN ");
+    shows(&mut terminal, "│laptop · never linked");
+    shows(&mut terminal, &format!("│  {print}"));
+    shows(&mut terminal, " · 1 hub monitor remembered");
+
+    terminal.send("f").unwrap();
+    let listed = format!("│ > laptop · paired {} · never linked", today());
+    shows(&mut terminal, &listed);
+    shows(&mut terminal, &format!("│     {print}"));
+    assert!(!terminal.screen().contains("ename"), "no rename");
+    terminal.send("\r").unwrap();
+    shows(&mut terminal, "┌ Forget laptop? ");
+    shows(&mut terminal, "│ Are you sure you want to forget laptop?");
+    shows(&mut terminal, FORGETTING);
+    shows(&mut terminal, "│ [ Cancel ]     Forget");
+    terminal.send("\r").unwrap();
+    hides(&mut terminal, "┌ Forget laptop? ");
+    assert!(terminal.screen().contains("│laptop · never linked"));
+
+    terminal.send("f").unwrap();
+    shows(&mut terminal, &listed);
+    terminal.send("\r").unwrap();
+    shows(&mut terminal, "┌ Forget laptop? ");
+    terminal.send("\x1b[C").unwrap();
+    shows(&mut terminal, "│   Cancel     [ Forget ]");
+    terminal.send("\r").unwrap();
+    shows(&mut terminal, &format!(" forgot laptop {print}"));
+    shows(&mut terminal, "│None yet: p pairs a hub monitor");
+    shows(&mut terminal, " · 0 hub monitors remembered");
+    let links = home.climon2_home().canonicalize().unwrap().join("links");
+    let remembered = fs::read_to_string(links.join("hub-monitors.json")).unwrap();
+    assert!(!remembered.contains("laptop"), "{remembered}");
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    home.assert_clean();
+}
+
+/// RLY-06 at the Relay layer (X5): nothing controls or queries a running
+/// relay but its own terminal. It holds no socket but its listener, makes
+/// none in its home, and a relay started with a stop, status or forget
+/// command is a usage error that leaves the first running.
+#[test]
+fn rly_06_a_running_relay_has_no_control_surface_but_its_screen() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    #[cfg(target_os = "linux")]
+    {
+        let fds = fs::read_dir(format!("/proc/{}/fd", terminal.pid())).unwrap();
+        let sockets = fds
+            .filter_map(|fd| fs::read_link(fd.unwrap().path()).ok())
+            .filter(|target| target.to_string_lossy().starts_with("socket:"))
+            .count();
+        assert_eq!(sockets, 1, "only the listener");
+    }
+    let mut stack = vec![home.climon2_home().to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            use std::os::unix::fs::FileTypeExt;
+            assert!(!kind.is_socket(), "{}", entry.path().display());
+            if kind.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    for command in ["stop", "status", "forget"] {
+        let output = scripted(&home, &[command]);
+        assert_eq!(output.status.code(), Some(2), "{command}: {output:?}");
+    }
+    assert_eq!(listening(&mut terminal), address);
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
     home.assert_clean();
 }
