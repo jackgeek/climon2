@@ -7,8 +7,15 @@
 /// OSC 0 or 2 title is the body after its `0;` or `2;`, so a title may
 /// have this many bytes.
 pub const MAX_BODY: usize = 4096;
+/// Largest OSC 52 clipboard write body the session daemon's tokenizer
+/// ([`Tokenizer::clipboard`]) keeps (#476): the 87,384 base64 characters of
+/// a 65,536-byte copy, with the usual body's room for `52;` and the
+/// selection besides.
+pub const CLIPBOARD_BODY: usize = MAX_BODY + 87_384;
 /// Introducer bytes held before a body (`ESC [`, `ESC ]`, `ESC P`, ...).
 const LIMIT: usize = MAX_BODY + 2;
+/// The beginning of an OSC 52 clipboard write.
+const CLIPBOARD: &[u8] = b"\x1b]52;";
 /// The beginnings of an OSC that sets the title, whose `0;` or `2;` does
 /// not count against [`MAX_BODY`].
 const TITLES: [&[u8]; 2] = [b"\x1b]0;", b"\x1b]2;"];
@@ -33,6 +40,12 @@ pub enum Kind {
     /// A CSI or control string whose body exceeded [`MAX_BODY`]; it carries
     /// no bytes and must reach neither the engine nor a host.
     Oversized,
+    /// An OSC 52 write whose body exceeded [`CLIPBOARD_BODY`] while its data
+    /// stayed valid [`Base64`]. It carries only the write's selection, the
+    /// bytes between `52;` and the next `;`, and like [`Kind::Oversized`]
+    /// must reach neither the engine nor a host. Only
+    /// [`Tokenizer::clipboard`] makes one.
+    ClipboardOverflow,
 }
 
 /// One complete token. `bytes` are what the engine is fed: escape sequences
@@ -228,11 +241,33 @@ pub struct Tokenizer {
     /// sequence.
     kind: Option<Kind>,
     oversized: bool,
+    /// OSC 52 writes may hold [`CLIPBOARD_BODY`] bytes.
+    clipboard: bool,
+    /// An oversized OSC 52 write that may still be a clipboard overflow.
+    overflow: Option<Overflow>,
+}
+
+/// An OSC 52 write past [`CLIPBOARD_BODY`]: its selection, and its data
+/// checked as it streams, never held.
+#[derive(Debug)]
+struct Overflow {
+    selection: Vec<u8>,
+    data: Base64,
 }
 
 impl Tokenizer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The session daemon's tokenizer, which holds OSC 52 clipboard writes
+    /// up to [`CLIPBOARD_BODY`] and reports a longer one whose data is
+    /// valid base64 as a [`Kind::ClipboardOverflow`].
+    pub fn clipboard() -> Self {
+        Self {
+            clipboard: true,
+            ..Self::default()
+        }
     }
 
     /// Consume one read and return every token it completed, in order.
@@ -319,17 +354,48 @@ impl Tokenizer {
     fn ignore(&mut self, _: u8, _: &mut Vec<Token>) {}
 
     fn hold(&mut self, byte: u8, _: &mut Vec<Token>) {
-        self.oversized |= self.held.len() >= self.limit();
-        if !self.oversized {
-            self.held.push(byte);
+        if !self.oversized && self.held.len() >= self.limit() {
+            self.oversized = true;
+            self.overflow = self.overflowing();
+        }
+        match (self.oversized, &mut self.overflow) {
+            (false, _) => self.held.push(byte),
+            (true, Some(overflow)) => overflow.data.push(byte),
+            (true, None) => {}
         }
     }
 
+    /// Whether OSC 52 writes may hold [`CLIPBOARD_BODY`] bytes and the held
+    /// sequence is one.
+    fn holds_clipboard(&self) -> bool {
+        self.clipboard && self.held.starts_with(CLIPBOARD)
+    }
+
     /// The bytes a held sequence may keep: its introducer and body, and a
-    /// title's `0;` or `2;` besides.
+    /// title's `0;` or `2;` besides, or a clipboard write's own bound.
     fn limit(&self) -> usize {
+        if self.holds_clipboard() {
+            return CLIPBOARD_BODY + 2;
+        }
         let title = TITLES.iter().any(|title| self.held.starts_with(title));
         LIMIT + usize::from(title) * 2
+    }
+
+    /// The held clipboard write that just grew past its bound, unless its
+    /// selection never ended: the data held so far is checked, and the rest
+    /// will be as it streams.
+    fn overflowing(&self) -> Option<Overflow> {
+        let body = self
+            .held
+            .strip_prefix(CLIPBOARD)
+            .filter(|_| self.holds_clipboard())?;
+        let end = body.iter().position(|&byte| byte == b';')?;
+        let mut data = Base64::default();
+        body[end + 1..].iter().for_each(|&byte| data.push(byte));
+        Some(Overflow {
+            selection: body[..end].to_vec(),
+            data,
+        })
     }
 
     fn finish(&mut self, byte: u8, out: &mut Vec<Token>) {
@@ -355,7 +421,16 @@ impl Tokenizer {
     }
 
     fn complete(&mut self, tail: &[u8], out: &mut Vec<Token>) {
-        let token = if self.oversized {
+        let overflow = self
+            .overflow
+            .take()
+            .filter(|overflow| overflow.data.valid());
+        let token = if let Some(overflow) = overflow {
+            Token {
+                kind: Kind::ClipboardOverflow,
+                bytes: overflow.selection,
+            }
+        } else if self.oversized {
             Token {
                 kind: Kind::Oversized,
                 bytes: Vec::new(),
@@ -375,6 +450,60 @@ impl Tokenizer {
         self.held.clear();
         self.kind = None;
         self.oversized = false;
+        self.overflow = None;
+    }
+}
+
+/// Checks base64 as it streams, by the session daemon's rule for every
+/// base64 it decodes (OSC 99 and OSC 52): the standard alphabet, and padding
+/// that is optional but never more than its last group needs. Nothing is
+/// held, so a stream of any length is checked in constant space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Base64 {
+    /// How many data characters came, modulo 4.
+    phase: u8,
+    /// The last data character's value.
+    last: u8,
+    padding: u8,
+    invalid: bool,
+}
+
+impl Base64 {
+    pub fn push(&mut self, byte: u8) {
+        match (value(byte), byte) {
+            (Some(value), _) if self.padding == 0 => {
+                self.phase = (self.phase + 1) % 4;
+                self.last = value;
+            }
+            (None, b'=') => self.padding = self.padding.saturating_add(1),
+            _ => self.invalid = true,
+        }
+    }
+
+    /// Whether everything pushed so far decodes: no character outside the
+    /// alphabet, no data after padding, no lone character in a group, unused
+    /// low bits of a final partial group clear, and at most the padding that
+    /// group needs.
+    pub fn valid(&self) -> bool {
+        let (padding, unused) = match self.phase {
+            0 => (0, 0),
+            2 => (2, 0x0f),
+            3 => (1, 0x03),
+            _ => return false,
+        };
+        !self.invalid && self.padding <= padding && self.last & unused == 0
+    }
+}
+
+/// A standard base64 character's value.
+fn value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
     }
 }
 
