@@ -129,7 +129,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
     lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
     refused(
         &c2(&hub, &["m", "e", "yak", "--name", &host]),
-        &format!("climon2: error: another remembered relay is already named {host}\n"),
+        &format!("climon2: error: another relay is already named {host}\n"),
     );
     assert_eq!(records(&hub)[0]["name"], "yak");
     let usage = c2(&hub, &["m", "e", "yak"]);
@@ -339,7 +339,7 @@ fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
     );
     refused(
         &named,
-        &format!("climon2: error: another remembered relay is already named {host}\n"),
+        &format!("climon2: error: another relay is already named {host}\n"),
     );
     let mut file = links_file(&hub, "relays.json").unwrap();
     let template = file["relays"][0].clone();

@@ -689,12 +689,15 @@ fn pair_09_a_name_in_use_or_unfit_fails_before_anything_is_dialled() {
     assert!(matches!(refused, Unpaired::Name(_)), "{refused:?}");
     assert_eq!(
         refused.to_string(),
-        "another remembered relay is already named buildbox"
+        "another relay is already named buildbox"
     );
-    let refused = pair_named(&home, &address, "lap\ttop", &pin).unwrap_err();
+    let refused = pair_named(&home, &address, " \t ", &pin).unwrap_err();
+    assert_eq!(refused.to_string(), "a relay needs a name");
+    // Taken as an edit takes it: spaces and control characters go first.
+    let refused = pair_named(&home, &address, " build\x07box ", &pin).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "a relay's name is 1 to 64 bytes with no control character"
+        "another relay is already named buildbox"
     );
     assert!(untouched(&second));
     assert_eq!(relays(&home).len(), 1);

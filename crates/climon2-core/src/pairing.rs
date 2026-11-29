@@ -392,29 +392,6 @@ fn damaged(name: &str, reason: &str) -> io::Error {
     )
 }
 
-/// Days from 0000-03-01 to 1970-01-01 in the proleptic Gregorian calendar,
-/// whose years are counted from March so that a leap day ends each one.
-const EPOCH_DAYS: u64 = 719_468;
-/// Days in 400 years, which repeat exactly.
-const ERA_DAYS: u64 = 146_097;
-
-/// The day `wall`, in seconds since the Unix epoch, falls on in UTC, as
-/// `2026-11-28`: how either side shows when a pairing was made or last
-/// linked (RT12, STO-07).
-pub fn utc_day(wall: u64) -> String {
-    let days = wall / 86_400 + EPOCH_DAYS;
-    let (era, day_of_era) = (days / ERA_DAYS, days % ERA_DAYS);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    // Months counted from March, 0 to 11.
-    let from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * from_march + 2) / 5 + 1;
-    let month = (from_march + 2) % 12 + 1;
-    let year = era * 400 + year_of_era + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
 /// A key in a file: 64 lowercase hexadecimal digits.
 fn key_to_hex(bytes: &[u8; KEY_BYTES]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

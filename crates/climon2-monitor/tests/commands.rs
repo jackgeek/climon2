@@ -13,8 +13,8 @@ use climon2_core::{
 };
 use climon2_link::PublicKey;
 use climon2_monitor::{
-    links::Unnamed,
-    remembered::{self, Unchanged},
+    links::{Unchanged, Unnamed},
+    remembered::{self, Refused},
 };
 use climon2_platform::{home_lock, key_storage::KeyStore};
 use std::{sync::mpsc, thread, time::Duration};
@@ -143,14 +143,11 @@ fn cmd_03_reconnecting_a_relay_to_pair_again_says_to_pair() {
     remember(&home, &[forgotten.clone()]);
     let refused = remembered::reconnect(&home, "build").unwrap_err();
     assert!(
-        matches!(refused, Unchanged::Named(Unnamed::None(_))),
+        matches!(refused, Refused::Named(Unnamed::None(_))),
         "{refused:?}"
     );
     let refused = remembered::reconnect(&home, "buildbox").unwrap_err();
-    assert!(
-        matches!(refused, Unchanged::PairAgain { .. }),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Refused::PairAgain { .. }), "{refused:?}");
     assert_eq!(
         refused.to_string(),
         "the relay buildbox no longer remembers this monitor: \
@@ -209,11 +206,11 @@ fn dlg_03_an_edit_keeps_every_name_unique() {
     let (_directory, home) = home();
     remember(&home, &[relay("buildbox", 1), relay("laptop", 2)]);
     let refused = remembered::edit(&home, "buildbox", &edit_name("laptop")).unwrap_err();
-    assert!(matches!(refused, Unchanged::Taken(_)), "{refused:?}");
-    assert_eq!(
-        refused.to_string(),
-        "another remembered relay is already named laptop"
+    assert!(
+        matches!(refused, Refused::Unchanged(Unchanged::Taken(_))),
+        "{refused:?}"
     );
+    assert_eq!(refused.to_string(), "another relay is already named laptop");
     let both = Edit::Both {
         name: "laptop".to_owned(),
         address: "elsewhere:1".to_owned(),
@@ -227,28 +224,34 @@ fn dlg_03_an_edit_keeps_every_name_unique() {
     assert_eq!(records(&home)[0].name, "Laptop");
 }
 
-/// R16: a name is what a relay's name may be: at least one byte, at most
-/// 64, and no control character. Anything else is refused and nothing
-/// changes.
+/// R16, D11: a name is taken as the links dialog takes it, without
+/// surrounding spaces and as a display name: no control character and at
+/// most 64 bytes. One that is empty then is refused and nothing changes;
+/// so is an address of spaces only.
 #[test]
-fn a_name_is_one_to_64_bytes_with_no_control_character() {
+fn a_name_is_kept_as_a_display_name_and_never_empty() {
     let (_directory, home) = home();
     remember(&home, &[relay("buildbox", 1)]);
-    let longest = "é".repeat(32);
-    for bad in ["", "yak\n", "\x1b[2J", &format!("{longest}x")] {
+    for bad in [" ", "\x07", " \t "] {
         let refused = remembered::edit(&home, "buildbox", &edit_name(bad)).unwrap_err();
         assert!(
-            matches!(refused, Unchanged::Name(_)),
+            matches!(refused, Refused::Unchanged(Unchanged::Unnamed)),
             "{bad:?}: {refused:?}"
         );
-        assert_eq!(
-            refused.to_string(),
-            "a relay's name is 1 to 64 bytes with no control character"
-        );
+        assert_eq!(refused.to_string(), "a relay needs a name");
     }
+    let spaces = Edit::Address("  ".to_owned());
+    let refused = remembered::edit(&home, "buildbox", &spaces).unwrap_err();
+    assert_eq!(refused.to_string(), "a relay needs an address");
     assert_eq!(kept(&home), whole(&[relay("buildbox", 1)]));
-    remembered::edit(&home, "buildbox", &edit_name(&longest)).unwrap();
-    assert_eq!(records(&home)[0].name, longest);
+    let longest = "é".repeat(32);
+    let typed = format!(" ya\x1b[2Jk{longest} ");
+    remembered::edit(&home, "buildbox", &edit_name(&typed)).unwrap();
+    let mut expected = format!("ya[2Jk{longest}");
+    while expected.len() > 64 {
+        expected.pop();
+    }
+    assert_eq!(records(&home)[0].name, expected);
 }
 
 /// CM8, CM20 (CMD-02, STO-02): each command needs one relay and a store
@@ -257,7 +260,7 @@ fn a_name_is_one_to_64_bytes_with_no_control_character() {
 #[test]
 fn cmd_02_each_command_needs_one_relay_and_a_sound_store() {
     let (_directory, home) = home();
-    type Command = fn(&HomeLayout, &str) -> Result<(), Unchanged>;
+    type Command = fn(&HomeLayout, &str) -> Result<(), Refused>;
     let commands: [Command; 3] = [
         remembered::disconnect,
         remembered::reconnect,
@@ -266,7 +269,7 @@ fn cmd_02_each_command_needs_one_relay_and_a_sound_store() {
     for command in commands {
         let unnamed = command(&home, "buildbox").unwrap_err();
         assert!(
-            matches!(unnamed, Unchanged::Named(Unnamed::None(_))),
+            matches!(unnamed, Refused::Named(Unnamed::None(_))),
             "{unnamed:?}"
         );
         assert!(!home.links().join("relays.json").exists());
