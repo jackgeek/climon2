@@ -9,13 +9,10 @@ pub mod daemon;
 #[path = "handoff/windows.rs"]
 pub mod handoff;
 pub mod home;
-#[cfg(unix)]
 pub mod home_lock;
-#[cfg(unix)]
 pub mod host_name;
 pub mod key_storage;
 pub mod library;
-#[cfg(unix)]
 pub mod link_socket;
 pub mod logging;
 pub mod native_path;

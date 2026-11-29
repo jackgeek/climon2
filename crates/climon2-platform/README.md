@@ -101,7 +101,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
-  Unix only: monitor links on Windows are not yet specified.
+  On Windows (`src/link_socket/windows.rs`, ADR 0013) a listener sets
+  `SO_EXCLUSIVEADDRUSE` before it binds and is watched through `WSAPoll`.
+  `tests/link_socket_windows.rs` checks WLNK-03 on loopback: no other socket
+  of the account binds the listener's address, with any option, and a port
+  another socket holds is a start failure. The suite's connect deadline uses
+  a listener that never answers, made each platform's way
+  (`tests/support/silent_listener.rs`): a full queue on Unix, conditional
+  accept on Windows, where a full queue refuses at once.
 - `key_storage::KeyStore::open(&Path)` is the owner-only `links/` folder,
   through `private::private_directory`. `store(name, contents)` writes a new
   owner-only temporary file beside the target, flushes it and renames it into
@@ -136,8 +143,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   relay's start, and a killed writer's `.<name>.<random>.tmp` file is never
   read as a record, because the store reads its three names and never lists
   the folder.
-- `host_name::get()` is the machine's host name, as `uname -n` gives it,
-  which each side of a pairing suggests as its name. Unix only.
+- `host_name::get()` is the machine's host name, as `hostname` gives it,
+  which each side of a pairing suggests as its name: `gethostname` on Unix,
+  `GetComputerNameExW(ComputerNameDnsHostname)` on Windows (#545).
 - `randomness::fill(&mut [u8])` fills from the operating system's generator
   through the `getrandom` crate, with no fallback.
 - `clock::monotonic()` is the time since the process first asked, for
@@ -147,7 +155,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
   left through `Held::note`. Dropping the `Held` frees the lock, and the
   operating system frees it for a holder that dies. The relay holds
-  `links/relay.lock` this way. Unix only.
+  `links/relay.lock` this way. On Windows (`src/home_lock/windows.rs`,
+  ADR 0013) the lock is the open itself: the holder opens the private file for
+  writing and lets others only read it, so every other taker is refused with a
+  sharing violation and then reads the note. `tests/home_lock_windows.rs`
+  checks WLNK-07: the holder's child does not hold the lock, and it is free at
+  once after `TerminateProcess`.
 
 ## Processes and startup
 
