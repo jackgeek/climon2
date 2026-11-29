@@ -10,7 +10,7 @@ It was written on 2026-11-29 from:
 - `origin/feature/monitor-links` at `b21a9a99` (spec #488, which lands on `main` when complete);
 - the open issues and PRs on that date.
 
-Terms follow [GLOSSARY.md](GLOSSARY.md).
+Terms follow [GLOSSARY.md](../../GLOSSARY.md).
 
 ## How to read the inventory
 
