@@ -1403,10 +1403,10 @@ pub(crate) mod tests {
         relay.embedding.admitting = Arc::new(Admitting::counting(settings, 1 << 20, || 4096));
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        streams.hear(vec![open(1, 0x50)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [opened()]);
-        streams.hear(vec![open(2, 2)], advertised, &mut link);
+        streams.hear(vec![open(2, 0x51)], advertised, &mut link);
         let short = format!("not enough memory: {CLIENT} bytes needed, 0 bytes available");
         assert_eq!(
             link.on(2),
@@ -1419,7 +1419,7 @@ pub(crate) mod tests {
                 },
             })]
         );
-        let fake = the_fake(1);
+        let fake = the_fake(0x50);
         fake.deliver(vec![display(b"still")]);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [shown(b"still")]);
@@ -1429,7 +1429,7 @@ pub(crate) mod tests {
             streams.idle() && has(link, 1)
         });
         assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
-        streams.hear(vec![open(3, 2)], advertised, &mut link);
+        streams.hear(vec![open(3, 0x51)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(3), [opened()]);
         streams.close();
