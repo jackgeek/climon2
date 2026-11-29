@@ -366,7 +366,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
         let screen = relay.screen();
         assert!(!screen.contains("not served"), "{screen}");
     } else {
-        relay.wait_for(" 2 sessions are not served");
+        relay.wait_for("2 sessions are not served");
     }
 
     leave(monitor);

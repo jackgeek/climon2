@@ -1310,6 +1310,9 @@ silence threshold, both fixed by link revision 1, and redials by itself
   `hooks::link_clock` moves it on by the milliseconds the file named by
   `CLIMON2_MONITOR_LINK_CLOCK` holds, so a packaged scenario can wait out a
   duration over 15 seconds. A contract test gives a clock it moves by hand.
+  A dial's opening waits on the same clock, for at most 10 seconds, so a
+  scenario moves it only while no dial is under way: moved a minute
+  during an opening, it ends that dial as lost, on the backoff.
 - **When to dial again** (`redial.rs`, pure). After link lost, relay
   stopping, relay restarting for an upgrade, superseded or any failed dial,
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
