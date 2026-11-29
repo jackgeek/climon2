@@ -100,7 +100,7 @@ impl Clipboard {
     ) -> Offered {
         match self.mode {
             ClipboardMode::Offer => self.hold(id, copy, label, placement),
-            ClipboardMode::Passthrough => passed(copy, placement),
+            ClipboardMode::Passthrough => passed(id, copy, placement),
         }
     }
 
@@ -149,9 +149,12 @@ impl Clipboard {
 }
 
 /// Passthrough: only a copy from the session on screen reaches the host.
-fn passed(copy: Copy, placement: Placement) -> Offered {
+fn passed(id: &SessionId, copy: Copy, placement: Placement) -> Offered {
     match (copy, placement) {
-        (Copy::Text(text), Placement::OnScreen) => Offered::Write(write(&text)),
+        (Copy::Text(text), Placement::OnScreen) => {
+            tracing::info!(session = %id, bytes = text.len(), "copy sent");
+            Offered::Write(write(&text))
+        }
         _ => Offered::Nothing,
     }
 }
