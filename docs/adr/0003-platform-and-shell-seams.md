@@ -41,7 +41,10 @@ Seams 11 to 16 serve monitor links
 reaches none of them: its callers do, and pass time and randomness in. Each
 has one contract suite, `tests/seam_*.rs` in `climon2-platform`, that every
 platform's implementation passes by itself. Sockets, key storage, the home
-lock and the host name are Unix-only until monitor links on Windows are specified.
+lock and the host name are Unix-only until monitor links on Windows are built.
+[ADR 0013](0013-windows-link-security.md) governs their Windows form (seams
+11, 12, 15 and 16): the private descriptor on `links/`, how a key file is
+replaced, the home lock and the relay's listener.
 
 More seams may emerge after the first release. Everything else counts as platform-neutral.
 
