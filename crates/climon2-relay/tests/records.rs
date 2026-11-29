@@ -142,9 +142,20 @@ fn events(screen: &str) -> Vec<String> {
         .collect()
 }
 
-/// Waits until the events pane holds `count` lines, and gives them.
+/// Whether the events pane on `screen` holds `count` cancellations, each
+/// drawn whole: a pane read mid-redraw has a line cut short.
+fn cancelled(screen: &str, count: usize) -> bool {
+    let shown = events(screen);
+    shown.len() == count
+        && shown
+            .iter()
+            .all(|line| line.ends_with(" invitation cancelled"))
+}
+
+/// Waits until the events pane holds `count` cancellations, each drawn
+/// whole, and gives them.
 fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
-    let held = |screen: &str| events(screen).len() == count;
+    let held = |screen: &str| cancelled(screen, count);
     if terminal.wait_for_screen(TIMEOUT, held).is_err() {
         panic!("not {count} events: {:#?}", events(&terminal.screen()));
     }
@@ -213,13 +224,10 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     assert!(shown[..2].iter().all(|line| dated(line)), "{shown:#?}");
     assert!(shown[0][11..].starts_with("23:59:"), "{shown:#?}");
     assert!(shown[2].starts_with("00:00:0"), "{shown:#?}");
-    assert!(shown[2].ends_with(" invitation cancelled"), "{shown:#?}");
 
     mint_and_cancel(&mut terminal, 200);
-    let newest = |screen: &str| {
-        let shown = events(screen);
-        shown.len() == 200 && shown.iter().all(|line| !dated(line))
-    };
+    let newest =
+        |screen: &str| cancelled(screen, 200) && events(screen).iter().all(|line| !dated(line));
     if terminal.wait_for_screen(TIMEOUT, newest).is_err() {
         panic!("the oldest go first: {:#?}", events(&terminal.screen()));
     }

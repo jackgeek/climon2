@@ -214,6 +214,98 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
     }
 }
 
+/// The `#[cfg(test)]` modules `source` declares that the mutator mutates
+/// as shipped code, by their path in the file. It skips only a module
+/// named `tests` and what is inside one, so another test module's helpers
+/// have their literals and operators mutated, and those mutants survive
+/// (the second catch-up gate on #488's branch found five so).
+fn misnamed_test_modules(source: &str) -> Vec<String> {
+    let parsed = syn::parse_file(source).expect("crate source is Rust");
+    let mut found = Vec::new();
+    misnamed(&parsed.items, "", &mut found);
+    found
+}
+
+/// Adds to `found` each module in `items`, inside the module path
+/// `within`, that is compiled only for tests and the mutator mutates.
+fn misnamed(items: &[syn::Item], within: &str, found: &mut Vec<String>) {
+    for item in items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        let name = module.ident.to_string();
+        if name == "tests" {
+            continue;
+        }
+        let path = format!("{within}{name}");
+        if test_only(&module.attrs) {
+            found.push(path.clone());
+        }
+        if let Some((_, inner)) = &module.content {
+            misnamed(inner, &format!("{path}::"), found);
+        }
+    }
+}
+
+#[test]
+fn test_modules_are_named_tests_or_inside_one() {
+    let repository = repository();
+    let mut found = Vec::new();
+    for file in crate_sources() {
+        // The mutator skips a file in a `tests` folder, or named tests.rs.
+        if tests_path(&file) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("read crate source");
+        let relative = file.strip_prefix(&repository).unwrap();
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        for module in misnamed_test_modules(&source) {
+            found.push(format!("{relative}: {module}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the mutator mutates a test module not named `tests` or inside one: {found:#?}"
+    );
+}
+
+#[test]
+fn test_module_name_guard_names_each_module_the_mutator_mutates() {
+    let source = r#"
+        mod shipped {
+            #[cfg(test)]
+            mod helpers {}
+        }
+        #[cfg(test)]
+        mod logged {
+            #[cfg(test)]
+            mod deeper {}
+        }
+        #[cfg(all(test, unix))]
+        mod replay;
+        #[cfg(any(test, feature = "test-hooks"))]
+        mod hooks {}
+        #[cfg(not(test))]
+        mod real {}
+        #[cfg(test)]
+        mod tests {
+            mod down {}
+            #[cfg(test)]
+            mod nested {}
+        }
+        mod outer {
+            #[cfg(test)]
+            mod tests {
+                mod inner {}
+            }
+        }
+    "#;
+    assert_eq!(
+        misnamed_test_modules(source),
+        ["shipped::helpers", "logged", "logged::deeper", "replay"]
+    );
+}
+
 #[test]
 fn inline_test_guard_names_each_out_of_line_test_module() {
     let source = r#"

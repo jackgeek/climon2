@@ -72,7 +72,9 @@ impl Moved {
             .as_ref()
             .and_then(|file| std::fs::read_to_string(file).ok());
         let millis = held.and_then(|held| held.trim().parse().ok());
-        std::time::Duration::from_millis(millis.unwrap_or(0))
+        millis
+            .map(std::time::Duration::from_millis)
+            .unwrap_or_default()
     }
 }
 

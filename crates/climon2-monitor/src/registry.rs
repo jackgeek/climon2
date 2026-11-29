@@ -1984,142 +1984,141 @@ mod tests {
         assert_eq!(row.label, "vi\\u{1b}[2J \u{fffd}");
         assert_eq!(row.machine.as_deref(), Some("box\\u{1b}[2J"));
     }
-}
 
-#[cfg(test)]
-mod down_tests {
-    //! SEL-02 and REV-02 (pure supplements; #199, item 2; V17): the rows
-    //! of a relay whose link is down.
-    use super::*;
-    use crate::down::Behind;
-    use std::time::Duration;
+    mod down {
+        //! SEL-02 and REV-02 (pure supplements; #199, item 2; V17): the rows
+        //! of a relay whose link is down.
+        use super::*;
+        use crate::down::Behind;
+        use std::time::Duration;
 
-    const FIRST: PublicKey = PublicKey::from_bytes([1; 32]);
-    const SECOND: PublicKey = PublicKey::from_bytes([2; 32]);
+        const FIRST: PublicKey = PublicKey::from_bytes([1; 32]);
+        const SECOND: PublicKey = PublicKey::from_bytes([2; 32]);
 
-    fn at(seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-    }
-
-    fn session(suffix: u8, command: &[u8]) -> Session {
-        Session {
-            id: [suffix; 16],
-            encoding: 1,
-            command: command.to_vec(),
-            arguments: Vec::new(),
-            working_directory: b"/".to_vec(),
-            depth: 1,
-            created_at: *b"2026-11-27T09:30:00.000Z",
-            release: "2.4.0".to_owned(),
+        fn at(seconds: u64) -> SystemTime {
+            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
         }
-    }
 
-    fn remote(relay: PublicKey, suffix: u8) -> SessionAt {
-        SessionAt::remote(relay, SessionId::from_bytes([suffix; 16]))
-    }
-
-    /// Each row as `status|machine|label|since`, in order.
-    fn rows(registry: &Registry) -> Vec<String> {
-        let row = |row: View| {
-            let since = row.since.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-            let machine = row.machine.unwrap();
-            format!("{}|{machine}|{}|{}", row.status, row.label, since.as_secs())
-        };
-        registry.rows().into_iter().map(row).collect()
-    }
-
-    /// The rows of a relay whose link is down say its label since the
-    /// monitor first heard that label, whatever their connection or current
-    /// status, and sort where Disconnected rows sort; a final row keeps its
-    /// outcome, and a confirmed Delete still shows. Each recovers as the
-    /// link's ending says. Another relay's rows are untouched; a new label
-    /// starts its own time, and a link established again ends it.
-    #[test]
-    fn sel_02_a_down_relays_rows_say_its_label_until_it_links_again() {
-        let mut registry = Registry::new(None);
-        registry.relay(FIRST, "buildbox".to_owned());
-        registry.relay(SECOND, "laptop".to_owned());
-        for (suffix, command) in [(1, &b"vim"[..]), (2, b"top"), (3, b"make"), (4, b"htop")] {
-            registry.advertised(FIRST, session(suffix, command), at(1));
+        fn session(suffix: u8, command: &[u8]) -> Session {
+            Session {
+                id: [suffix; 16],
+                encoding: 1,
+                command: command.to_vec(),
+                arguments: Vec::new(),
+                working_directory: b"/".to_vec(),
+                depth: 1,
+                created_at: *b"2026-11-27T09:30:00.000Z",
+                release: "2.4.0".to_owned(),
+            }
         }
-        registry.advertised(SECOND, session(1, b"mutt"), at(1));
-        registry.client(
-            &remote(FIRST, 1),
-            ClientEvent::Opened { status: true },
-            at(2),
-        );
-        let running = Status {
-            state: State::Running,
-            changed: at(2),
-            episode: None,
-        };
-        let report = ClientEvent::Report(Report::Status(running));
-        registry.client(&remote(FIRST, 1), report.clone(), at(2));
-        registry.client(
-            &remote(SECOND, 1),
-            ClientEvent::Opened { status: true },
-            at(2),
-        );
-        registry.client(&remote(SECOND, 1), report, at(2));
-        let done = Final {
-            outcome: Outcome::Exit(0),
-            changed: Some(at(3)),
-        };
-        registry.client(
-            &remote(FIRST, 3),
-            ClientEvent::Report(Report::Final(done)),
-            at(3),
-        );
-        registry.confirm(&remote(FIRST, 4));
 
-        let retrying = Recovery::Retrying("buildbox: incompatible".to_owned());
-        let upgrade = Label::Upgrade(Behind::Monitor);
-        registry.down(FIRST, &retrying, upgrade, at(5));
-        registry.down(FIRST, &retrying, upgrade, at(9));
-        assert_eq!(
-            rows(&registry),
-            [
-                "Running|laptop|mutt|2",
-                "Succeeded|buildbox|make|1",
-                "Upgrade|buildbox|vim|5",
-                "Upgrade|buildbox|top|5",
-                "Terminating|buildbox|htop|5",
-            ]
-        );
-        assert_eq!(registry.eligible(), Some(remote(SECOND, 1)));
-        assert_eq!(registry.recovery(&remote(FIRST, 2)), Some(&retrying));
-        assert_eq!(registry.recovery(&remote(SECOND, 1)), None);
+        fn remote(relay: PublicKey, suffix: u8) -> SessionAt {
+            SessionAt::remote(relay, SessionId::from_bytes([suffix; 16]))
+        }
 
-        let says = |registry: &Registry| -> Vec<String> {
-            let rows = registry.rows().into_iter();
-            let buildbox = rows.filter(|row| row.machine.as_deref() == Some("buildbox"));
-            let at = |row: &View| row.since.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-            buildbox
-                .map(|row| format!("{}|{}", row.status, at(&row).as_secs()))
-                .collect()
-        };
-        let rejected = Recovery::Rejected("buildbox: disconnected".to_owned());
-        for (label, text, now, recovery) in [
-            (Label::LinkLost, "Link lost", 10, &retrying),
-            (Label::OnHold, "On hold", 11, &retrying),
-            (Label::Disconnected, "Disconnected", 12, &rejected),
-        ] {
-            registry.down(FIRST, recovery, label, at(now));
-            let down = format!("{text}|{now}");
-            let terminating = format!("Terminating|{now}");
-            assert_eq!(
-                says(&registry),
-                ["Succeeded|1", &down, &down, &terminating],
-                "{text}"
+        /// Each row as `status|machine|label|since`, in order.
+        fn rows(registry: &Registry) -> Vec<String> {
+            let row = |row: View| {
+                let since = row.since.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+                let machine = row.machine.unwrap();
+                format!("{}|{machine}|{}|{}", row.status, row.label, since.as_secs())
+            };
+            registry.rows().into_iter().map(row).collect()
+        }
+
+        /// The rows of a relay whose link is down say its label since the
+        /// monitor first heard that label, whatever their connection or current
+        /// status, and sort where Disconnected rows sort; a final row keeps its
+        /// outcome, and a confirmed Delete still shows. Each recovers as the
+        /// link's ending says. Another relay's rows are untouched; a new label
+        /// starts its own time, and a link established again ends it.
+        #[test]
+        fn sel_02_a_down_relays_rows_say_its_label_until_it_links_again() {
+            let mut registry = Registry::new(None);
+            registry.relay(FIRST, "buildbox".to_owned());
+            registry.relay(SECOND, "laptop".to_owned());
+            for (suffix, command) in [(1, &b"vim"[..]), (2, b"top"), (3, b"make"), (4, b"htop")] {
+                registry.advertised(FIRST, session(suffix, command), at(1));
+            }
+            registry.advertised(SECOND, session(1, b"mutt"), at(1));
+            registry.client(
+                &remote(FIRST, 1),
+                ClientEvent::Opened { status: true },
+                at(2),
             );
-            assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(recovery));
+            let running = Status {
+                state: State::Running,
+                changed: at(2),
+                episode: None,
+            };
+            let report = ClientEvent::Report(Report::Status(running));
+            registry.client(&remote(FIRST, 1), report.clone(), at(2));
+            registry.client(
+                &remote(SECOND, 1),
+                ClientEvent::Opened { status: true },
+                at(2),
+            );
+            registry.client(&remote(SECOND, 1), report, at(2));
+            let done = Final {
+                outcome: Outcome::Exit(0),
+                changed: Some(at(3)),
+            };
+            registry.client(
+                &remote(FIRST, 3),
+                ClientEvent::Report(Report::Final(done)),
+                at(3),
+            );
+            registry.confirm(&remote(FIRST, 4));
+
+            let retrying = Recovery::Retrying("buildbox: incompatible".to_owned());
+            let upgrade = Label::Upgrade(Behind::Monitor);
+            registry.down(FIRST, &retrying, upgrade, at(5));
+            registry.down(FIRST, &retrying, upgrade, at(9));
+            assert_eq!(
+                rows(&registry),
+                [
+                    "Running|laptop|mutt|2",
+                    "Succeeded|buildbox|make|1",
+                    "Upgrade|buildbox|vim|5",
+                    "Upgrade|buildbox|top|5",
+                    "Terminating|buildbox|htop|5",
+                ]
+            );
+            assert_eq!(registry.eligible(), Some(remote(SECOND, 1)));
+            assert_eq!(registry.recovery(&remote(FIRST, 2)), Some(&retrying));
+            assert_eq!(registry.recovery(&remote(SECOND, 1)), None);
+
+            let says = |registry: &Registry| -> Vec<String> {
+                let rows = registry.rows().into_iter();
+                let buildbox = rows.filter(|row| row.machine.as_deref() == Some("buildbox"));
+                let at = |row: &View| row.since.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+                buildbox
+                    .map(|row| format!("{}|{}", row.status, at(&row).as_secs()))
+                    .collect()
+            };
+            let rejected = Recovery::Rejected("buildbox: disconnected".to_owned());
+            for (label, text, now, recovery) in [
+                (Label::LinkLost, "Link lost", 10, &retrying),
+                (Label::OnHold, "On hold", 11, &retrying),
+                (Label::Disconnected, "Disconnected", 12, &rejected),
+            ] {
+                registry.down(FIRST, recovery, label, at(now));
+                let down = format!("{text}|{now}");
+                let terminating = format!("Terminating|{now}");
+                assert_eq!(
+                    says(&registry),
+                    ["Succeeded|1", &down, &down, &terminating],
+                    "{text}"
+                );
+                assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(recovery));
+            }
+            registry.relinked(FIRST);
+            let labels = ["Link lost", "On hold", "Upgrade"];
+            let rows = registry.rows();
+            let still = rows
+                .iter()
+                .filter(|row| labels.contains(&row.status.as_str()));
+            assert_eq!(still.count(), 0, "a relay linked again: {rows:?}");
         }
-        registry.relinked(FIRST);
-        let labels = ["Link lost", "On hold", "Upgrade"];
-        let rows = registry.rows();
-        let still = rows
-            .iter()
-            .filter(|row| labels.contains(&row.status.as_str()));
-        assert_eq!(still.count(), 0, "a relay linked again: {rows:?}");
     }
 }
