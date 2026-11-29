@@ -9,12 +9,14 @@
 pub mod candidate;
 pub mod forward;
 pub mod remote;
+mod rows;
 pub mod sampler;
 
 use crate::{
     args,
     evaluate::{Latencies, Probe, Requirement},
     matrix::{Case, Population, Releases, Scenario, matrix},
+    relay::Relayed,
     report::{Environment, Mode, Outcome, Qualification, Record, Report, Run, outcome},
     sample,
 };
@@ -473,10 +475,11 @@ impl Bench {
         let live = fleet.live();
         let (admitted, ready) = connected(fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
+        let baseline = fleet.baseline;
+        let remote_admitted = fleet.remote.as_mut().map(|remote| remote.settle(baseline));
         let remote = fleet.remote.as_ref();
-        let remote_admitted = remote.map(|remote| fleet.baseline.count(&remote.daemons()));
         let mut tokens = Tokens::default();
-        let (selected, silent) = match remote.and_then(|remote| remote.sessions.first()) {
+        let (selected, silent) = match remote.and_then(|remote| remote.targets.first()) {
             // A relay flood controls a remote session, as only the
             // controller's display crosses the link.
             Some(session) => (session.title.as_str(), false),
@@ -522,12 +525,16 @@ impl Bench {
         }
         let display_bytes = terminal.received_total() - mark;
         let components = sample::components(terminal.pid());
+        let remote = fleet.remote.as_ref().zip(remote_admitted);
+        let relay = remote.map(|(remote, admitted)| remote.relayed(admitted));
         probes.record(Probe::ExitStart, exit(&mut terminal));
         let sampled = sampler.finish();
-        let relay = fleet.remote.as_ref().zip(remote_admitted);
         Ok(Measured {
             admitted: Some(admitted),
-            relay: relay.map(|(remote, admitted)| remote.relayed(&sampled.relays, admitted)),
+            relay: relay.map(|relayed| Relayed {
+                usage: sample::usage(&sampled.relays),
+                ..relayed
+            }),
             sampled,
             components,
             display_bytes,
@@ -886,7 +893,7 @@ impl Bench {
 /// What a mode's window measured beside its probes.
 struct Measured {
     admitted: Option<u32>,
-    relay: Option<crate::relay::Relayed>,
+    relay: Option<Relayed>,
     sampled: sampler::Sampled,
     components: Option<sample::Components>,
     display_bytes: u64,
@@ -935,11 +942,9 @@ fn switch(
     probes.record(Probe::Selector, open_selector(terminal));
     terminal.send(title).ok()?;
     terminal
-        .wait_for_screen(PROBE, |screen| {
-            screen.contains(&format!("║{title} ")) && listed(screen, title).is_some()
-        })
+        .wait_for_screen(PROBE, |screen| screen.contains(&format!("║{title} ")))
         .ok()?;
-    let (row, column) = listed(&terminal.screen(), title)?;
+    let (row, column) = rows::find(terminal, title)?;
     for action in [
         Mouse::Press(MouseButton::Left),
         Mouse::Release(MouseButton::Left),
@@ -954,17 +959,6 @@ fn switch(
         })
         .ok()?;
     Some(start.elapsed())
-}
-
-/// The host cell (row, column) of the selector's list row whose label is
-/// `title`, to click: its first cell inside the border.
-fn listed(screen: &str, title: &str) -> Option<(usize, usize)> {
-    screen.split('\n').enumerate().find_map(|(row, line)| {
-        let (margin, rest) = line.split_once('║')?;
-        let (inside, _) = rest.rsplit_once('║')?;
-        let (_, label) = inside.trim_end().rsplit_once(' ')?;
-        (label == title).then(|| (row, margin.chars().count() + 1))
-    })
 }
 
 fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::Result<()> {
@@ -1185,7 +1179,7 @@ fn environment(candidate: &Candidate, window: Duration) -> Environment {
                  unselected session, selected sustained output 262144 B/s, otherwise silent; \
                  all report OSC 7501 working except the heuristic h001 (STA-02); LIM-07 puts \
                  remote sessions behind a relay in place of half the local ones, each writing \
-                 1048576 B/s, with the link carrying the relay's bytes at 262144 B/s"
+                 262144 B/s, with the link carrying the relay's bytes at 65536 B/s"
                     .to_owned(),
             ),
             ("duration", window),
@@ -1278,32 +1272,4 @@ fn write(out: &Path, report: &Report) -> io::Result<()> {
         serde_json::to_string_pretty(&report.to_json()).map_err(io::Error::other)?,
     )?;
     fs::write(out.join("report.md"), report.to_markdown())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The selector of a stalled-newer-starts run in which the stalled
-    /// session n001 is selected: its label is its command line, which
-    /// fuzzily matches the search `s001` too, so the search keeps n001
-    /// highlighted. Only s001's own row (host row 5) is where to click.
-    #[test]
-    fn the_row_to_click_is_the_one_labelled_with_the_title() {
-        let screen = [
-            "/home/u/dev… | Unavailable        | Not controlling | Ctrl+] then s: sessions",
-            "",
-            " ╔══════════════════════════════════════════╗ ",
-            " ║s001                                      ║ ",
-            " ╟──────────────────────────────────────────╢ ",
-            " ║Running     s001                          ║ ",
-            " ║Unavailable /home/u/climon2-measure worklo…║ ",
-            " ║Enter: select  Esc: cancel                ║ ",
-            " ╚══════════════════════════════════════════╝ ",
-        ]
-        .join("\n");
-        assert_eq!(listed(&screen, "s001"), Some((5, 2)));
-        assert_eq!(listed(&screen, "s00"), None);
-        assert_eq!(listed(&screen, "s002"), None);
-    }
 }

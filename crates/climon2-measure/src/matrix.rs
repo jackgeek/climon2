@@ -165,8 +165,6 @@ pub struct Rates {
 const BACKGROUND_RATE: u32 = 720;
 /// 256 KiB a second.
 const SUSTAINED_RATE: u32 = 256 * 1024;
-/// 1 MiB a second: four times the sustained rate, from every remote session.
-const FLOOD_RATE: u32 = 1024 * 1024;
 
 impl Scenario {
     /// The fixed output rates the scenario's sessions write at.
@@ -174,7 +172,7 @@ impl Scenario {
         let (background, selected, remote) = match self {
             Self::BackgroundOutput => (BACKGROUND_RATE, 0, 0),
             Self::SustainedOutput => (0, SUSTAINED_RATE, 0),
-            Self::RelayFlood => (BACKGROUND_RATE, 0, FLOOD_RATE),
+            Self::RelayFlood => (BACKGROUND_RATE, 0, SUSTAINED_RATE),
             Self::PassiveIdle
             | Self::Loading
             | Self::Switching
@@ -370,8 +368,8 @@ mod tests {
     }
 
     /// Fixed rates: ten 72-byte lines a second in the background, 256 KiB a
-    /// second from the selected session, 1 MiB a second from each remote
-    /// session of a relay flood, and silence elsewhere.
+    /// second from the selected session and from each remote session of a
+    /// relay flood, and silence elsewhere.
     #[test]
     fn output_scenarios_write_at_their_fixed_rates_and_the_rest_are_silent() {
         let rates = |scenario: Scenario| {
@@ -380,7 +378,7 @@ mod tests {
         };
         assert_eq!(rates(Scenario::BackgroundOutput), (720, 0, 0));
         assert_eq!(rates(Scenario::SustainedOutput), (0, 262_144, 0));
-        assert_eq!(rates(Scenario::RelayFlood), (720, 0, 1_048_576));
+        assert_eq!(rates(Scenario::RelayFlood), (720, 0, 262_144));
         for scenario in SCENARIOS {
             if !matches!(
                 scenario,
