@@ -1,0 +1,42 @@
+{
+  "ImageOS": "win25-vs2026",
+  "ImageVersion": "20261123.321.1",
+  "ProductName": "Windows Server 2025 Datacenter",
+  "DisplayVersion": "24H2",
+  "Build": "26100.33828",
+  "EditionID": "ServerDatacenter",
+  "Hostname": "runnervmop6rv",
+  "Defender": {
+    "RealTimeProtectionEnabled": false,
+    "AMProductVersion": "4.18.26100.4"
+  },
+  "Firewall": [
+    {
+      "Name": "Domain",
+      "Enabled": 1,
+      "DefaultInboundAction": 0,
+      "NotifyOnListen": 0
+    },
+    {
+      "Name": "Private",
+      "Enabled": 1,
+      "DefaultInboundAction": 0,
+      "NotifyOnListen": 0
+    },
+    {
+      "Name": "Public",
+      "Enabled": 1,
+      "DefaultInboundAction": 0,
+      "NotifyOnListen": 0
+    }
+  ],
+  "Profiles": [
+    {
+      "InterfaceAlias": "Ethernet 4",
+      "NetworkCategory": 0
+    }
+  ],
+  "Elevated": true,
+  "User": "runnervmop6rv\\runneradmin",
+  "Session": 2
+}
