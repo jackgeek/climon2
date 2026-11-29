@@ -445,7 +445,7 @@ fn log_06_link_changes_are_logged_and_later_failed_dials_only_at_debug() {
     let served = dialling.relay.serve(dialling.own);
     dialling.until(LinkState::Linked);
     dialling.clock.advance(3 * SECOND);
-    served.drop_link();
+    let (to_hub, from_hub) = served.dropped();
     for wait in [1, 2, 4] {
         dialling.dialled_after(wait * SECOND);
     }
@@ -478,9 +478,43 @@ fn log_06_link_changes_are_logged_and_later_failed_dials_only_at_debug() {
         "{logged}"
     );
     assert!(counters[0].ends_with("violations=0"), "{logged}");
+    let carried = format!("bytes_to_relay={from_hub} bytes_from_relay={to_hub} ");
+    assert!(counters[0].contains(&carried), "{carried}: {logged}");
     for line in &counters {
         assert!(!line.contains("bytes_to_relay=0 "), "{line}");
         assert!(!line.contains("bytes_from_relay=0 "), "{line}");
     }
     dialling.leave();
+}
+
+/// LOG-06 (R14): a monitor that starts with its relay unreachable logs its
+/// first failed dial at INFO, with the error, and the next at DEBUG only.
+#[test]
+fn log_06_the_first_failed_dial_after_the_start_is_info() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (mut stored, _) = record(&relay, "buildbox");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    stored.address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    remember(&root, &[stored]);
+    let clock = Manual::new();
+    let mut monitor = started_logging(&root, STEADY, Arc::new(clock.clone()), "debug");
+    let failed = |level: &str| {
+        let line = format!(" {level} climon2_monitor::remote::hold: relay dial failed");
+        monitor_log(&root).matches(&line).count()
+    };
+    let deadline = Instant::now() + WAIT;
+    while failed("INFO") == 0 {
+        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
+        thread::sleep(Duration::from_millis(10));
+    }
+    clock.advance(SECOND);
+    while failed("DEBUG") == 0 {
+        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(failed("INFO"), 1, "{}", monitor_log(&root));
+    assert!(monitor_log(&root).contains("error=\"Connection refused"));
+    leave(&mut monitor);
 }

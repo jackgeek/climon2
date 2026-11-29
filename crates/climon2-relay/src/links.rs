@@ -1371,8 +1371,14 @@ mod tests {
             streamed.link,
             Link::Ended(Ended::Left(HubClose::Disconnected))
         );
-        let calls = crate::streams::tests::the_fake(0x2e).calls();
-        assert!(calls.contains(&"destroy".to_owned()), "{calls:?}");
+        // The client is destroyed once its owner thread has let it go,
+        // which can come after the link's end on a loaded machine.
+        let fake = crate::streams::tests::the_fake(0x2e);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !fake.calls().contains(&"destroy".to_owned()) {
+            assert!(std::time::Instant::now() < deadline, "{:?}", fake.calls());
+            thread::sleep(TICK);
+        }
     }
 
     /// LOSS-02 (#198, item 1): when a link is lost every stream's client is
