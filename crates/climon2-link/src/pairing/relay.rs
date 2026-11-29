@@ -5,8 +5,8 @@
 use super::invitation::Seat;
 use super::keys::{Confirmed, Sender};
 use super::{
-    Arrived, CONFIRMATION_SIZES, PairingRun, SHARE_SIZES, closing, concluded, cpace, exchange,
-    read_message, share_message,
+    Answer, Arrived, HUB_CONFIRMATION_SIZES, Introduction, PairingRun, SHARE_SIZES, closing,
+    concluded, cpace, exchange, read_message, share_message,
 };
 use crate::opening::Transcript;
 use crate::{Input, Output, Randomness, Time};
@@ -72,7 +72,7 @@ impl RelayRun {
     fn advance(&mut self, now: Time, randomness: &mut dyn Randomness) -> Option<Vec<u8>> {
         let mut sent = Vec::new();
         if self.read_share(&mut sent, randomness)? {
-            let confirmation = self.arrived.message(CONFIRMATION_SIZES);
+            let confirmation = self.arrived.message(HUB_CONFIRMATION_SIZES);
             read_message(confirmation, &mut sent, |body| self.confirm(now, &body))?;
         }
         Some(sent)
@@ -107,14 +107,17 @@ impl RelayRun {
 
     /// Checks the hub monitor's confirmation and opens its box before
     /// anything is sent. On success the invitation is consumed and the
-    /// relay's own confirmation is the answer.
+    /// relay's own confirmation is the answer; a relay that remembers as
+    /// many hub monitors as it can answers so, and keeps its invitation.
     fn confirm(&mut self, now: Time, body: &[u8]) -> Option<Vec<u8>> {
         let confirmed = self.confirmed.as_ref()?;
-        let hub = confirmed.open(Sender::Hub, body)?;
-        let message = confirmed.message(Sender::Relay, &self.seat.relay);
-        self.seat.pair(now, &hub).then(|| {
-            self.outcome = PairingRun::Paired(hub);
-            message
-        })
+        let hub = Introduction::decode(&confirmed.open(Sender::Hub, body)?)?;
+        let answer = self.seat.pair(now, &hub)?;
+        let message = confirmed.message(Sender::Relay, &answer.boxed(&self.seat.relay));
+        self.outcome = match answer {
+            Answer::Paired => PairingRun::Paired(hub),
+            Answer::Full => PairingRun::Full,
+        };
+        Some(message)
     }
 }

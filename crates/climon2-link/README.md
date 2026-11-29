@@ -179,6 +179,11 @@ pages, then closes.
     it. The invitation expires 5 minutes after `now` and survives two failed
     runs; the third uses it up.
   - `cancel()` ends a live invitation.
+  - `set_full(full)` says whether the relay remembers as many hub monitors
+    as it can (64). A full relay answers a hub monitor that proved the PIN
+    with the answer "full" in its confirmation, pins nothing, and keeps its
+    invitation live with every attempt it had (#513, owner decision on
+    PAIR-09, 2026-11-29).
   - `invitation(now)` gives the `Invitation` as it stands: `None`,
     `Live { expires, attempts_left }`, `Paired(introduction)`, `Expired`,
     `UsedUp` or `Cancelled`. An ended invitation stays ended; nothing mints
@@ -190,7 +195,8 @@ pages, then closes.
   pairs. `introduction` holds the public key of a key pair made for this
   pairing alone.
 - `pairing()` on either end gives the `PairingRun`: `Pending`,
-  `Paired(introduction)` with the other end's key and name, or
+  `Paired(introduction)` with the other end's key and name, `Full` when a
+  full relay refused the pairing after the hub monitor proved the PIN, or
   `Failed { counted }`, where `counted` says whether the relay's share had
   crossed the byte stream, the moment from which a failure is one of the
   invitation's attempts. Either way the byte stream closes.
@@ -465,7 +471,7 @@ in-memory byte streams, starting at time zero.
 `tests/transcripts/revision-1/` holds link revision 1's
 [protocol transcripts](../../GLOSSARY.md#testing), one text file each: an
 opening that chooses revision 1 and one with no shared revision, pairing
-with a correct and with a wrong PIN, the handshake with both Hellos, a
+with a correct and with a wrong PIN and with a full relay, the handshake with both Hellos, a
 refusal by Close alone for each of "not paired", "on hold", "busy" and
 "replaced", and a short link. Each file lists, in order, the moments of its
 script, each caller's acts, each batch of bytes one end handed the other, in
