@@ -246,8 +246,11 @@ struct Monitor {
     inspected: BTreeMap<SessionId, Instant>,
 }
 
+/// What a global action does to the monitor.
+type Handler = fn(&mut Monitor);
+
 /// What each global action but exit does with no Delete confirmation open.
-const GLOBAL: [(Action, fn(&mut Monitor)); 4] = [
+const GLOBAL: [(Action, Handler); 4] = [
     (Action::KeyIntroduction, |monitor| {
         monitor.introduction.open()
     }),
