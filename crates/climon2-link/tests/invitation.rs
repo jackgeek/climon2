@@ -178,8 +178,9 @@ fn pair_02_cancelling_ends_only_a_live_invitation() {
     );
 }
 
-/// PAIR-02: an invitation pairs one hub monitor. The same PIN once more
-/// finds no invitation open, and the first pairing stands.
+/// PAIR-02, SEC-09 (T8): an invitation pairs one hub monitor. The same
+/// PIN once more, as its owner tries it after a thief, finds no invitation
+/// open, and the first pairing stands, naming who paired.
 #[test]
 fn pair_02_an_invitation_pairs_one_hub_monitor() {
     let (invitations, pin) = invited();
