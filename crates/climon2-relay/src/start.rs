@@ -6,13 +6,14 @@
 //! the relay it restarts into for an upgrade (#509), which takes them in
 //! place of locking and binding its own.
 use crate::{
+    admit::Admitting,
     discover::Discovery,
     links::{Links, Remembered, Sessions},
     streams::Embedding,
 };
 use climon2_core::{
     SessionId,
-    config::{ConfigSource, Limits, RelayConfig},
+    config::{ConfigSource, RelayConfig, RelayLimits},
     keys::ClientSettings,
     layout::{ExecutableHome, HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
@@ -20,7 +21,7 @@ use climon2_core::{
     session::enclosing_depth,
 };
 use climon2_embed::load::{self, Load, Refusal};
-use climon2_link::{StaticKey, display_name};
+use climon2_link::{Hello, StaticKey, display_name};
 use climon2_platform::{
     handover::{self, Handover},
     home,
@@ -31,7 +32,7 @@ use climon2_platform::{
     link_socket::{self, LinkListener},
     private, randomness, runtime, terminal,
 };
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path, sync::Arc};
 
 /// The lock's file in a home's links folder.
 const LOCK: &str = "relay.lock";
@@ -56,6 +57,8 @@ pub(crate) struct Startup {
     /// What it was started with, which its upgrade restart starts it with
     /// again.
     arguments: RelayArgs,
+    /// `relay.limits`, read once at the start.
+    limits: RelayLimits,
 }
 
 /// A relay that has started: it accepts connections, and holds its home's
@@ -95,22 +98,25 @@ impl Startup {
     ) -> io::Result<Self> {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
-        let address = arguments.listen(&configuration(&home)?);
+        let config = configuration(&home)?;
+        let address = arguments.listen(&config);
         let start = Start {
             arguments,
             own,
             restarted: false,
+            limits: config.limits,
         };
         start.claimed(home, address, handed(environment))
     }
 }
 
-/// What a start is told: its arguments, the session it runs in, and
-/// whether a relay restarting for an upgrade started it.
+/// What a start is told: its arguments, the session it runs in, whether a
+/// relay restarting for an upgrade started it, and `relay.limits`.
 struct Start {
     arguments: RelayArgs,
     own: Option<SessionId>,
     restarted: bool,
+    limits: RelayLimits,
 }
 
 impl Start {
@@ -148,7 +154,7 @@ impl Start {
         listen: impl FnOnce() -> io::Result<(LinkListener, SocketAddr)>,
     ) -> io::Result<Startup> {
         let (identity, remembered) = keys(&home, self.restarted)?;
-        let embedding = embedding(&home)?;
+        let embedding = embedding(&home, &self.limits)?;
         let (listener, address) = listen()?;
         Startup {
             listener,
@@ -159,6 +165,7 @@ impl Start {
             home,
             own: self.own,
             embedding,
+            limits: self.limits,
             arguments: self.arguments,
         }
         .noted()
@@ -178,9 +185,10 @@ impl Startup {
         let name = display_name(&host_name::get().unwrap_or_default());
         let executables = self.embedding.executables.clone();
         let home = self.home;
+        let discovery = self.limits.discovery();
         let sessions = Sessions {
             own: self.own,
-            discover: Box::new(move || Discovery::start(home.clone())),
+            discover: Box::new(move || Discovery::start(home.clone(), &discovery)),
         };
         Serving {
             links: Links::start(
@@ -202,6 +210,11 @@ impl Startup {
     /// the system picked.
     pub(crate) fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// The effective `relay.limits`.
+    pub(crate) fn limits(&self) -> &RelayLimits {
+        &self.limits
     }
 }
 
@@ -231,9 +244,24 @@ fn own_session(environment: &[(OsString, OsString)]) -> Option<SessionId> {
 /// The one configuration snapshot: the `relay` section. Nothing reads the
 /// file again.
 fn configuration(home: &HomeLayout) -> io::Result<RelayConfig> {
-    ConfigSource::read(home)
+    let config = ConfigSource::read(home)
         .and_then(|source| source.relay())
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+    receivable(&config.limits).map(|()| config)
+}
+
+/// Refuses `limits` whose `payload.wire_frame_bytes`, the longest record
+/// the relay's Hello says it accepts, is below the least link revision 1
+/// allows a Hello to state.
+fn receivable(limits: &RelayLimits) -> io::Result<()> {
+    let largest = limits.library().wire_frame_bytes;
+    match Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
+        Some(_) => Ok(()),
+        None => Err(io::Error::other(format!(
+            "config.jsonc is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
+             must be at least 4096, the least record ceiling a link allows"
+        ))),
+    }
 }
 
 /// The home's relay lock, in its owner-only links folder. A home whose relay
@@ -246,15 +274,14 @@ fn lock(home: &HomeLayout) -> io::Result<Held> {
 
 /// What each session stream's client is made from: the releases
 /// installed beside the relay, the home's runtime directory, prepared now,
-/// the default client keys and, until `relay.limits` arrives (#514),
-/// `monitor.limits`' defaults.
-fn embedding(home: &HomeLayout) -> io::Result<Embedding> {
+/// the default client keys and `limits`.
+fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
     let runtime = runtime::RuntimeDirectory::prepare(home.root())?;
     let executables = home::executable_layout(VersionBinary::Relay)?
         .ok()
         .map(|layout| layout.home());
     let keys = ClientSettings::default();
-    let limits = Limits::default();
+    let library = limits.library();
     Ok(Embedding {
         load: executables.clone().map_or_else(uninstalled, load::loader),
         executables,
@@ -262,8 +289,9 @@ fn embedding(home: &HomeLayout) -> io::Result<Embedding> {
         runtime: runtime.path().to_owned(),
         escape: keys.escape_prefix().expect("the default escape prefix"),
         take_control: keys.take_control_key(),
-        limits: limits.library(),
-        stack: limits.admission().stack_bytes,
+        limits: library,
+        admitting: Arc::new(Admitting::new(limits.admission(), library.wire_frame_bytes)),
+        unsent_bytes: limits.queue_bytes_total(),
         filter: std::env::var("CLIMON2_LOG").unwrap_or_else(|_| "info".to_owned()),
     })
 }

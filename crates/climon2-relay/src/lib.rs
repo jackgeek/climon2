@@ -10,6 +10,8 @@
 //! start (`windows.rs`).
 
 #[cfg(unix)]
+mod admit;
+#[cfg(unix)]
 mod advertise;
 #[cfg(unix)]
 mod authority;
@@ -21,6 +23,8 @@ mod dashboard;
 mod desk;
 #[cfg(unix)]
 mod discover;
+#[cfg(unix)]
+mod door;
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
@@ -48,6 +52,8 @@ mod screen;
 mod start;
 #[cfg(unix)]
 mod streams;
+#[cfg(unix)]
+mod unsent;
 #[cfg(unix)]
 mod upgrade;
 
