@@ -349,10 +349,14 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
 #[test]
 fn own_hardware_gates_remove_crate_folders_without_a_manifest() {
     let quality = workflow("quality.yml");
-    let prune = "          for dir in crates/*/; do [ -f \"${dir}Cargo.toml\" ] || rm -rf \"$dir\"; done";
+    let prune =
+        "          for dir in crates/*/; do [ -f \"${dir}Cargo.toml\" ] || rm -rf \"$dir\"; done";
     for name in ["linux", "windows", "macos"] {
         let lines = job(&quality, name);
-        assert!(lines.contains(&"          clean: false"), "{name} keeps its caches");
+        assert!(
+            lines.contains(&"          clean: false"),
+            "{name} keeps its caches"
+        );
         let checkout = lines
             .iter()
             .position(|line| line.contains("uses: actions/checkout@v4"))
@@ -365,7 +369,10 @@ fn own_hardware_gates_remove_crate_folders_without_a_manifest() {
             .iter()
             .position(|line| line.contains("cargo xtask"))
             .expect("a cargo command");
-        assert!(checkout < removal && removal < first_cargo, "{name}: {lines:#?}");
+        assert!(
+            checkout < removal && removal < first_cargo,
+            "{name}: {lines:#?}"
+        );
     }
 }
 
