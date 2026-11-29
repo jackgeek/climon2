@@ -54,7 +54,8 @@ impl Randomness for System {
     }
 }
 
-struct Wire(LinkStream);
+/// One connection, and the bytes the relay sent and received over it.
+struct Wire(LinkStream, Arc<Mutex<(u64, u64)>>);
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
@@ -62,13 +63,18 @@ impl Carrier for Wire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write_all(bytes)
+        self.0.write_all(bytes)?;
+        self.1.lock().unwrap().0 += bytes.len() as u64;
+        Ok(())
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let tick = Duration::from_millis(5);
-        self.0
-            .read(buffer, wait.map_or(tick, |wait| wait.min(tick)))
+        let received = self
+            .0
+            .read(buffer, wait.map_or(tick, |wait| wait.min(tick)))?;
+        self.1.lock().unwrap().1 += received as u64;
+        Ok(received)
     }
 }
 
@@ -148,6 +154,8 @@ pub struct Served {
     script: Sender<Script>,
     ended: JoinHandle<RelayLink>,
     heard: Arc<Mutex<Vec<HubRecord>>>,
+    /// The bytes the relay sent and received over the connection.
+    carried: Arc<Mutex<(u64, u64)>>,
 }
 
 impl TestRelay {
@@ -232,6 +240,8 @@ impl TestRelay {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let book = Arc::clone(&heard);
         let streams = self.streams;
+        let carried = Arc::new(Mutex::new((0, 0)));
+        let counted = Arc::clone(&carried);
         let ended = thread::spawn(move || {
             let stream = listener.accept(WAIT).unwrap();
             let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
@@ -249,13 +259,14 @@ impl TestRelay {
                 let answered = answer(end, streams, &book, &mut generations);
                 Ok(follow(end, &scripted, answered))
             };
-            drive(&mut end, &mut Wire(stream), &mut System, between).unwrap();
+            drive(&mut end, &mut Wire(stream, counted), &mut System, between).unwrap();
             end.link().clone()
         });
         Served {
             script,
             ended,
             heard,
+            carried,
         }
     }
 
@@ -274,7 +285,8 @@ impl TestRelay {
                 Vec::new(),
                 hello,
             );
-            drive(&mut end, &mut Wire(stream), &mut System, |_| Ok(Next::Wait)).unwrap();
+            let mut wire = Wire(stream, Arc::default());
+            drive(&mut end, &mut wire, &mut System, |_| Ok(Next::Wait)).unwrap();
             end.opening().clone()
         })
     }
@@ -568,8 +580,15 @@ impl Served {
 
     /// Drops the connection and waits until its thread has.
     pub fn drop_link(self) {
+        self.dropped();
+    }
+
+    /// [`Served::drop_link`], giving the bytes the relay sent and received
+    /// over the connection.
+    pub fn dropped(self) -> (u64, u64) {
         self.script.send(Script::Drop).unwrap();
         self.ended.join().unwrap();
+        *self.carried.lock().unwrap()
     }
 
     /// How the hub monitor ended the link.

@@ -1059,10 +1059,13 @@ mod hold {
                 stream: 1,
                 record: HubStream::Close,
             });
+            // Unequal numbers of each, so counting the wrong ones shows.
             for heard in [
+                refused(Cause::OutOfResources),
                 refused(Cause::OutOfResources),
                 refused(Cause::NotAdvertised),
                 ended(EndReason::FellBehind),
+                ended(EndReason::ClientEnded),
                 ended(EndReason::ClientEnded),
             ] {
                 counters.heard(&heard);
@@ -1075,7 +1078,7 @@ mod hold {
                     counters.fell_behind,
                     counters.violations
                 ),
-                (2, 1, 1, 2)
+                (2, 2, 1, 2)
             );
             assert!(
                 log.contains(
