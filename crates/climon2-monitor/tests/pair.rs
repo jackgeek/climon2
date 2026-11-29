@@ -649,6 +649,11 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     let names: Vec<_> = relays(&home).into_iter().map(|relay| relay.name).collect();
     assert_eq!(names, ["buildbox", "buildbox-2"]);
     assert_eq!(monitor.relays()[1].address, address);
+    // The new relay's link is held at once: its thread dials it.
+    assert!(
+        relay.listener.accept(WAIT).is_ok(),
+        "the new relay is dialled"
+    );
     common::leave(&mut monitor);
 }
 
@@ -685,5 +690,10 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     assert_eq!(shown, [("yak", "Dialling")], "one entry, dialled at once");
     let [record] = relays(&home).try_into().unwrap();
     assert!(!record.forgotten_by_relay);
+    // Its one link thread dials it, and holds that dial; no second thread
+    // dials beside it.
+    let _dialled = relay.listener.accept(WAIT).unwrap();
+    let second = relay.listener.accept(Duration::from_millis(1500));
+    assert!(second.is_err(), "one thread dials the relay");
     common::leave(&mut monitor);
 }
