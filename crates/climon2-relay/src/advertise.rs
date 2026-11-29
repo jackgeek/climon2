@@ -7,8 +7,9 @@
 //! it ended. An uncertain one stays. Snapshot complete follows the first
 //! pass.
 
+use crate::authority::Served;
 use climon2_core::{SessionId, metadata::SessionMetadata};
-use climon2_link::{Advertisement, Session};
+use climon2_link::{Advertisement, Session, display_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The client interface's native path encoding for native Unix bytes: the
@@ -89,6 +90,19 @@ impl Advertiser {
         }
         self.advertised.insert(id, (session.clone(), live));
         fresh.then_some(Advertisement::Session(session))
+    }
+
+    /// The sessions advertised now, by ID, each with the program it runs
+    /// without control characters (RT2).
+    pub(crate) fn served(&self) -> Vec<Served> {
+        let served = |metadata: &SessionMetadata| Served {
+            id: metadata.session_id.clone(),
+            command: display_name(&metadata.command),
+        };
+        self.advertised
+            .values()
+            .map(|(_, live)| served(&live.metadata))
+            .collect()
     }
 
     /// What the latest pass found of the advertised session `id`, if it is
