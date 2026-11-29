@@ -49,6 +49,8 @@ pub struct StandInRelay {
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
     refused: Arc<AtomicUsize>,
+    /// How many link connections a serving stand-in has taken.
+    dials: Arc<AtomicUsize>,
 }
 
 impl StandInRelay {
@@ -59,6 +61,7 @@ impl StandInRelay {
         let invitations = Invitations::new(introduction);
         let started = Instant::now();
         let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        climon2_test_term::blanket::pin(&pin.to_string());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let linking = match defect {
@@ -86,6 +89,7 @@ impl StandInRelay {
             finishing: Arc::new(AtomicBool::new(false)),
             refusing: Arc::new(AtomicBool::new(false)),
             refused: Arc::new(AtomicUsize::new(0)),
+            dials: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -140,11 +144,13 @@ impl StandInRelay {
         let invitations = Invitations::new(introduction);
         let started = Instant::now();
         let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        climon2_test_term::blanket::pin(&pin.to_string());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let finishing = Arc::new(AtomicBool::new(false));
         let refusing = Arc::new(AtomicBool::new(false));
         let refused = Arc::new(AtomicUsize::new(0));
+        let dials = Arc::new(AtomicUsize::new(0));
         let advertiser = Advertiser {
             listener,
             invitations,
@@ -156,6 +162,7 @@ impl StandInRelay {
             finishing: Arc::clone(&finishing),
             refusing: Arc::clone(&refusing),
             refused: Arc::clone(&refused),
+            dials: Arc::clone(&dials),
         };
         let served = thread::spawn(move || advertiser.serve(&mut randomness));
         Self {
@@ -166,6 +173,7 @@ impl StandInRelay {
             finishing,
             refusing,
             refused,
+            dials,
         }
     }
 
@@ -179,6 +187,12 @@ impl StandInRelay {
     /// How many dials an advertising stand-in has refused.
     pub fn refused(&self) -> usize {
         self.refused.load(Ordering::Relaxed)
+    }
+
+    /// How many link connections a serving stand-in has taken since it
+    /// paired, its pairing's first link among them.
+    pub fn dials(&self) -> usize {
+        self.dials.load(Ordering::Relaxed)
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -221,6 +235,7 @@ struct Advertiser {
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
     refused: Arc<AtomicUsize>,
+    dials: Arc<AtomicUsize>,
 }
 
 impl Advertiser {
@@ -240,6 +255,7 @@ impl Advertiser {
                 continue;
             };
             stream.set_nonblocking(false).unwrap();
+            self.dials.fetch_add(1, Ordering::Relaxed);
             let refusing = self.refusing.load(Ordering::Relaxed);
             let revisions = [Revisions::published(), unshared()][usize::from(refusing)].clone();
             let hello = Hello::new(&self.release, "stand-in", 1_048_576).unwrap();

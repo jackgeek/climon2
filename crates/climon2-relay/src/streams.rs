@@ -30,7 +30,7 @@ use climon2_embed::{
 use climon2_link::{
     Cause, EndReason, HubRecord, HubStream, OpenStream, Refused, RelayRecord, RelayStream,
     RequestRefused, StreamEnded, StreamOpened, StreamRefused,
-    client::{Data, Error, Event},
+    client::{Arguments, Data, Error, Event},
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -322,9 +322,15 @@ impl<'a> Streams<'a> {
         request: &climon2_link::client::Request,
         outbox: &mut dyn Outbox,
     ) {
-        let Some(client) = self.live.get(&stream).and_then(|live| live.client) else {
+        let Some(live) = self.live.get(&stream) else {
             return;
         };
+        let Some(client) = live.client else {
+            return;
+        };
+        if matches!(request.arguments, Arguments::Kill(_)) {
+            tracing::info!(session = %live.id, stream, "hub monitor asked to kill a session");
+        }
         let submitted = records::submitted(request);
         // SAFETY: the native request points into `request` and `submitted`,
         // which outlive the call.
@@ -502,12 +508,19 @@ impl Stream {
 
     /// Control granted or revoked changes whether the client controls its
     /// session.
+    /// Each is recorded by session ID (R7).
     fn heard(&mut self, event: &Event) {
-        match event.data {
-            Data::Granted(_) => self.controls = true,
-            Data::Revoked(_) => self.controls = false,
-            _ => {}
-        }
+        let controls = match event.data {
+            Data::Granted(_) => true,
+            Data::Revoked(_) => false,
+            _ => return,
+        };
+        let what = [
+            "hub monitor lost control of a session",
+            "hub monitor gained control of a session",
+        ];
+        tracing::info!(session = %self.id, "{}", what[usize::from(controls)]);
+        self.controls = controls;
     }
 
     /// A drain found nothing more: the client's end, a failed drain, which
@@ -598,7 +611,7 @@ impl Stream {
         if let Some(owner) = &self.owner {
             owner.release();
         }
-        tracing::info!(session = %self.id, stream, "session stream ended");
+        tracing::info!(session = %self.id, stream, reason = ?ended.reason, "session stream ended");
         send(outbox, stream, RelayStream::Ended(ended));
         true
     }
@@ -687,6 +700,7 @@ pub(crate) mod tests {
     //! native header, not from the code.
     use super::*;
     use crate::advertise::tests::metadata;
+    use crate::logged::logged;
     use climon2_core::metadata::SessionMetadata;
     use climon2_core::native::{
         Bytes, Call, Communication, Control, Created, Delivery, Drained, Instance, Metrics, Record,
@@ -1280,18 +1294,24 @@ pub(crate) mod tests {
         assert_eq!(fake.calls()[0], format!("create generation {GENERATION}"));
         assert_eq!(submits(fake), Vec::<String>::new());
 
-        streams.hear(vec![on(1, monitor_open())], advertised, &mut link);
+        let log = logged(|| streams.hear(vec![on(1, monitor_open())], advertised, &mut link));
         assert_eq!(submits(fake), ["submit tag 4 id 1"]);
+        assert!(!log.contains("kill"), "only a Kill is recorded: {log}");
         fake.deliver(vec![display(b"one"), display(b"two")]);
         fake.deliver(vec![display(b"three")]);
         served(&mut streams, &mut link, |_, link| has(link, 3));
         assert_eq!(link.on(1), [shown(b"one"), shown(b"two"), shown(b"three")]);
 
         streams.hear(vec![on(1, HubStream::Close)], advertised, &mut link);
-        served(&mut streams, &mut link, |streams, link| {
-            streams.idle() && has(link, 1)
+        let log = logged(|| {
+            served(&mut streams, &mut link, |streams, link| {
+                streams.idle() && has(link, 1)
+            });
         });
         assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        // LOG-03 (R7): a stream closed, with the reason it ended.
+        assert!(log.contains("session stream ended"), "{log}");
+        assert!(log.contains("stream=1 reason=ClientEnded"), "{log}");
         let calls = fake.calls();
         let tail = &calls[calls.len() - 3..];
         assert_eq!(
@@ -1535,11 +1555,19 @@ pub(crate) mod tests {
             id: 7,
             arguments: Arguments::Kill(Vec::new()),
         };
-        streams.hear(
-            vec![on(1, HubStream::Request(request))],
-            advertised,
-            &mut link,
+        let log = logged(|| {
+            streams.hear(
+                vec![on(1, HubStream::Request(request))],
+                advertised,
+                &mut link,
+            );
+        });
+        // LOG-03 (R7): a Kill request, by session ID only.
+        let killed = format!(
+            "hub monitor asked to kill a session session={} stream=1",
+            crate::advertise::tests::id(6)
         );
+        assert!(log.contains(&killed), "{log}");
         assert_eq!(
             link.on(1),
             [RelayStream::RequestRefused(RequestRefused {
@@ -1804,11 +1832,17 @@ pub(crate) mod tests {
         assert_eq!(streams.sessions(), [open(19, false), open(20, false)]);
 
         the_fake(19).deliver(vec![plain(native::GRANTED)]);
-        served(&mut streams, &mut link, |_, link| has(link, 3));
+        let log = logged(|| served(&mut streams, &mut link, |_, link| has(link, 3)));
         assert_eq!(streams.sessions(), [open(19, true), open(20, false)]);
+        // LOG-03 (R7): control gained and lost, by session ID only.
+        let gained = format!("hub monitor gained control of a session session={}", id(19));
+        assert!(log.contains(&gained), "{log}");
         the_fake(19).deliver(vec![plain(native::REVOKED), display(b"after")]);
-        served(&mut streams, &mut link, |_, link| has(link, 5));
+        let log = logged(|| served(&mut streams, &mut link, |_, link| has(link, 5)));
         assert_eq!(streams.sessions(), [open(19, false), open(20, false)]);
+        let lost = format!("hub monitor lost control of a session session={}", id(19));
+        assert!(log.contains(&lost), "{log}");
+        assert!(!log.contains("gained"), "{log}");
 
         streams.hear(vec![on(2, HubStream::Close)], advertised, &mut link);
         served(&mut streams, &mut link, |streams, _| {
