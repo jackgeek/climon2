@@ -418,3 +418,68 @@ fn a_bounded_write_to_a_peer_that_reads_nothing_takes_nothing_by_its_deadline() 
     let read = accepted.read(&mut buffer, GENEROUS).unwrap();
     assert!(read > 0 && buffer[..read].iter().all(|byte| *byte == 7));
 }
+
+/// What `stream` takes in a second from a peer that reads nothing,
+/// offered 16 KiB at a time.
+fn taken_unread(stream: &mut LinkStream) -> usize {
+    let chunk = vec![b'x'; 16_384];
+    let mut taken = 0;
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until {
+        let took = stream
+            .write_some(&chunk, Duration::from_millis(1))
+            .expect("the stream takes bytes or none");
+        if took == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        taken += took;
+    }
+    taken
+}
+
+/// A stream whose unsent bytes are limited takes no more than its peer's
+/// receive window, what is in flight and the limit, though the system would
+/// buffer megabytes for it: what it cannot send waits with its caller.
+#[test]
+fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads() {
+    let (mut limited, _peer) = pair();
+    limited
+        .limit_unsent(16_384)
+        .expect("the system limits unsent bytes");
+    let taken = taken_unread(&mut limited);
+    assert!(taken > 0);
+    assert!(taken < 1 << 20, "took {taken} bytes");
+}
+
+/// Waiting to send or read wakes when bytes arrive, saying the stream is
+/// readable, and when there is room to send, saying it is not; with
+/// neither, it gives up at its deadline.
+#[test]
+fn a_stream_waits_until_it_can_send_or_read() {
+    let (mut dialled, mut accepted) = pair();
+    dialled.limit_unsent(16_384).expect("limited");
+    let readable = dialled
+        .wait_to_send_or_read(SHORT)
+        .expect("an idle stream can send");
+    assert!(!readable);
+    while taken_unread(&mut dialled) > 0 {}
+    expires(|| dialled.wait_to_send_or_read(SHORT));
+    accepted.write_all(b"hello").expect("the peer sends");
+    let readable = dialled
+        .wait_to_send_or_read(GENEROUS)
+        .expect("bytes arrived");
+    assert!(readable);
+    let mut drained = vec![0; 1 << 20];
+    let mut emptied = 0;
+    while emptied < 4 << 20 {
+        match accepted.read(&mut drained, Duration::from_millis(50)) {
+            Ok(read) => emptied += read,
+            Err(_) => break,
+        }
+    }
+    assert_eq!(read_exactly(&mut dialled, 5), b"hello");
+    let readable = dialled
+        .wait_to_send_or_read(GENEROUS)
+        .expect("room to send again");
+    assert!(!readable);
+}

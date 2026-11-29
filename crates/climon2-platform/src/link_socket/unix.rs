@@ -1,11 +1,12 @@
-//! Link listeners on Unix: bound as the standard library binds them, and
-//! watched with `poll`.
+//! Link sockets on Unix: listeners bound as the standard library binds
+//! them, sockets watched with `poll`, and unsent bytes limited with
+//! `TCP_NOTSENT_LOWAT`.
 
 use super::LinkListener;
 use crate::waiting::{Interest, Watch};
 use std::{
     io,
-    net::{SocketAddr, TcpListener},
+    net::{SocketAddr, TcpListener, TcpStream},
     os::fd::{AsFd, AsRawFd},
 };
 
@@ -14,9 +15,34 @@ pub(super) fn bind(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(address)
 }
 
-/// A wait slot that is ready when a connection arrives.
-pub(super) fn watch(listener: &TcpListener) -> Watch<'_> {
-    Watch::new(listener.as_fd(), Interest::Read)
+/// A wait slot on `socket` for `interest`.
+pub(super) fn watch(socket: &impl AsFd, interest: Interest) -> Watch<'_> {
+    Watch::new(socket.as_fd(), interest)
+}
+
+/// `TCP_NOTSENT_LOWAT` from macOS's `<netinet/tcp.h>`, which the `libc`
+/// crate does not define for Apple targets.
+#[cfg(target_os = "macos")]
+const NOTSENT_LOWAT: libc::c_int = 0x201;
+#[cfg(not(target_os = "macos"))]
+const NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+
+/// Keeps at most about `bytes` of `stream`'s written but not yet sent bytes
+/// in the system's buffer.
+pub(super) fn limit_unsent(stream: &TcpStream, bytes: u32) -> io::Result<()> {
+    let value = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    // SAFETY: the option is an int, read from `value`, whose size is
+    // given.
+    let result = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            NOTSENT_LOWAT,
+            (&raw const value).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    crate::syscall::checked(result).map(|_| ())
 }
 
 /// A listener can be handed to the program this process becomes by exec

@@ -8,7 +8,7 @@ use crate::waiting::{Interest, Watch};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     io,
-    net::{SocketAddr, TcpListener},
+    net::{SocketAddr, TcpListener, TcpStream},
     os::windows::io::{AsRawSocket, AsSocket},
 };
 use windows_sys::Win32::Networking::WinSock::{
@@ -53,9 +53,19 @@ fn exclusive(socket: SOCKET) -> io::Result<()> {
     Ok(())
 }
 
-/// A wait slot that is ready when a connection arrives.
-pub(super) fn watch(listener: &TcpListener) -> Watch<'_> {
-    Watch::new(listener.as_socket(), Interest::Read)
+/// A wait slot on `socket` for `interest`, watched through `WSAPoll`.
+pub(super) fn watch(socket: &impl AsSocket, interest: Interest) -> Watch<'_> {
+    Watch::new(socket.as_socket(), interest)
+}
+
+/// Windows has no `TCP_NOTSENT_LOWAT`, so nothing is set: a stream's unsent
+/// bytes are left as Windows buffers them. Its nearest, the ideal send
+/// backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and `_CHANGE`), only reports how
+/// much a sender should keep queued and bounds nothing, and a small
+/// `SO_SNDBUF` would limit what is in flight too, slowing a fast peer. #548
+/// decides whether the relay needs a bound of its own here.
+pub(super) fn limit_unsent(_stream: &TcpStream, _bytes: u32) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
