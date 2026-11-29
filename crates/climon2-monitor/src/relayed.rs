@@ -55,32 +55,43 @@ pub(crate) enum Said {
 /// Where a remote client's owner tells the supervisor what happened.
 pub(crate) type Tell = Arc<dyn Fn(Said) + Send + Sync>;
 
-/// Every remembered relay's streams, by its key.
+/// Every remembered relay's streams, by its key. Every clone is the same
+/// set, which grows as the monitor comes to hold more links: a relay paired
+/// while it runs, or every relay once it takes over a home's links (#513).
 #[derive(Clone, Default)]
-pub(crate) struct Relays(BTreeMap<PublicKey, Arc<Relayed>>);
+pub(crate) struct Relays(Arc<Mutex<BTreeMap<PublicKey, Arc<Relayed>>>>);
 
 impl Relays {
+    #[cfg(test)]
     pub(crate) fn new(relays: BTreeMap<PublicKey, Arc<Relayed>>) -> Self {
-        Self(relays)
+        Self(Arc::new(Mutex::new(relays)))
+    }
+
+    fn held(&self) -> MutexGuard<'_, BTreeMap<PublicKey, Arc<Relayed>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many links are held.
     pub(crate) fn len(&self) -> u64 {
-        self.0.len() as u64
+        self.held().len() as u64
+    }
+
+    /// Adds `relay`'s streams, `relayed`, unless it has some already.
+    pub(crate) fn add(&self, relay: PublicKey, relayed: &Arc<Relayed>) {
+        self.held()
+            .entry(relay)
+            .or_insert_with(|| Arc::clone(relayed));
     }
 
     /// Opens a stream to one of `relay`'s sessions, as `opening` says; or
     /// why it cannot open now.
     /// Its owner: what the supervisor releases, or abandons unanswered.
     pub(crate) fn open(&self, relay: &PublicKey, opening: Opening) -> Result<Owner, String> {
-        let relayed = self.0.get(relay).ok_or_else(|| UNLINKED.to_owned())?;
+        let relayed = self.held().get(relay).cloned();
+        let relayed = relayed.ok_or_else(|| UNLINKED.to_owned())?;
         let tell = Arc::clone(&opening.tell);
         let key = relayed.open(opening)?;
-        Ok(Owner {
-            tell,
-            relayed: Arc::clone(relayed),
-            key,
-        })
+        Ok(Owner { tell, relayed, key })
     }
 }
 

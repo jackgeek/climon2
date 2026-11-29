@@ -19,6 +19,8 @@ mod consumer;
 mod delete;
 mod discovery;
 #[cfg(unix)]
+mod hold;
+#[cfg(unix)]
 mod holder;
 // Only macOS and Linux hold links, so on Windows no relay is ever down.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -26,6 +28,8 @@ mod down;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
+#[cfg(unix)]
+mod keeper;
 #[cfg(unix)]
 pub mod links;
 #[cfg(unix)]
