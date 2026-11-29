@@ -46,7 +46,8 @@ the drawer says why: "The session has ended" or "Not connected".
 - Slides up and fades the cells it covers, as [drawers](drawers.md#animation)
   describes.
 
-Tab and Shift+Tab move between the three fields. Each field is saved when
+Tab and Shift+Tab move between the three fields, and clicking a field focuses
+it. Each field is saved when
 focus leaves it and when the drawer closes. Escape saves and closes. There is
 no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert field"
 restores the field's value from when it was focused.

@@ -17,7 +17,8 @@ Three drawers have contents:
 - the **bottom drawer** holds the session's
   [name, colour and note](session-details.md).
 
-The right drawer is a reserved name with no contents yet.
+The right drawer is a reserved name with no contents; there is no right
+drawer yet.
 
 The sides stay clear so the user can copy text from the session with the host
 terminal's own selection: nothing is drawn on the left or right unless the user

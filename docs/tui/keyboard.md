@@ -160,6 +160,7 @@ session is not viewed while it is open.
   ignoring case. Best matches come first; with nothing typed, the most recently
   used come first.
 - Up and Down move the highlight, Enter runs the command, Escape closes.
+  Clicking an entry runs it, as Enter does.
 - A command that cannot run now is shown in bright black with the reason, not
   hidden: "Delete session" with no session, for example.
 

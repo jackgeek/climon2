@@ -82,9 +82,6 @@ fits) and record the answer in the design file it belongs to:
   (`theme.drawer.highlight`, `theme.drawer.active` are named but not their
   fields) and the palette. Drawer borders have no setting: they follow the
   session's colour.
-- **Mouse beyond what is decided**: clicking palette entries and bottom-drawer
-  fields. (Clicking a session in the sessions drawer switches to it.)
-- **The right drawer**: reserved, with no contents.
 
 The relay's TUI is out of scope for now.
 
