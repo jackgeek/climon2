@@ -62,33 +62,31 @@ the owner, before the code that depends on it:
   metadata write-once and puts names in the daemon; record that in an ADR.
 - **The monitor-links spec**: relay streams carry `annotations-v1` (#488's
   successor tickets, or a new one).
+- **#476's prefix `c`**: the copy key is `Ctrl+Y` only; drop prefix `c` from
+  the clipboard work and its hints.
 - **`selector.md`, the key introduction (MON HLP-01), the toast lane
-  (owner decision on #115) and MON INP-01** ("d/h/r add no monitor action":
-  prefix `h` now hides the drawers): rewrite for the sessions drawer, the key
-  bindings screen, toast placement and the new commands.
+  (owner decision on #115), the key hints (MON TRM-03, NOT-02, CFG-01 and the
+  selector footer) and MON INP-01** ("d/h/r add no monitor action": prefix `h`
+  now hides the drawers): rewrite for the sessions drawer, the key bindings
+  screen, toast placement, the single palette hint and the new commands.
 - **`docs/for-humans/guide/`**: move the planned `tui` settings into the live
   configuration page as each ships, and update `monitor.md`.
 
-## Known conflicts to settle with the owner
+## Open questions for the owner
 
-These are gaps or clashes the design did not resolve. Put each to the owner
-(the `grilling` skill fits) and record the answer in the design file it
-belongs to:
+The owner settled most gaps on 2026-11-29 (the copy key, `Ctrl+S`, drawer
+borders, key hints); these remain. Put each to the owner (the `grilling` skill
+fits) and record the answer in the design file it belongs to:
 
-- **Clipboard key.** The design binds `clipboard.copy` to `Ctrl+Y`; #476 (PR
-  #590) ships prefix `c`. Decide whether prefix `c` stays as a second key.
-- **What `sessions.focus` does when the drawer is hidden**: open small and
-  focus it, or open the last state used.
-- **Theme keys not yet named**: drawer borders, titles, the highlight and the
-  active marker (`theme.drawer.highlight`, `theme.drawer.active` are named but
-  not their fields), and the palette.
+- **Theme keys not yet named**: the highlight and the active marker
+  (`theme.drawer.highlight`, `theme.drawer.active` are named but not their
+  fields) and the palette. Drawer borders have no setting: they follow the
+  session's colour.
 - **Mouse beyond what is decided**: clicking rows in the drawers, palette
   entries and bottom-drawer fields.
 - **The right drawer**: reserved, with no contents.
-- **The relay's TUI**: it adopts the palette, settings and `keybindings.json`
-  later; nothing about its layout is decided.
-- **Hints that copy a letter** (see "Stable prefix keys" in monitor-ui.md):
-  the design keeps only the palette hint; confirm every other hint goes.
+
+The relay's TUI is out of scope for now.
 
 ## Suggested order
 

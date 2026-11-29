@@ -40,6 +40,22 @@ and keeps any other input that arrives meanwhile. A terminal that does not
 answer leaves those colours unknown. The values are a snapshot: they can go
 stale when the theme changes.
 
+The bytes, with `ESC` the escape byte and `ST` the string terminator
+`ESC \`:
+
+| Query | Asks for | Example reply |
+|---|---|---|
+| `ESC ] 4 ; 1 ; ? ST` | Palette index 1 (red); one per index 0 to 15 | `ESC ] 4 ; 1 ; rgb:ffff/5555/5555 ST` |
+| `ESC ] 10 ; ? ST` | Default foreground | `ESC ] 10 ; rgb:… ST` |
+| `ESC ] 11 ; ? ST` | Default background | `ESC ] 11 ; rgb:… ST` |
+
+A reply may end in BEL instead of ST. Each channel has 1 to 4 hex digits;
+convert a channel of `n` digits with value `c` to 8 bits as
+`round(c * 255 / (16^n - 1))`, so `ffff/5555/5555` is `#ff5555`. The values are
+the configured colours, not the pixels shown after transparency or compositor
+effects. See the
+[XTerm control sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
 This narrows acceptance scenario TRM-02, which says the host is never queried.
 The new rule: only the TUI's own OSC 4 (indexes 0 to 15), OSC 10 and OSC 11
 colour queries reach the host. The host is never queried on a session's

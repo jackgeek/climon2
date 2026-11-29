@@ -39,7 +39,8 @@ attention. The left drawer never covers the top or bottom drawer.
 The session's label is set into the top border on the left. The only key hint
 is how to open the [command palette](keyboard.md), on the right of the top
 border, shown only while key hints are on and spelled for the current keyboard
-mode. The row inside holds the status (coloured as in [colours](colours.md)),
+mode. It is the TUI's only key hint anywhere: see
+[keyboard](keyboard.md#key-hints). The row inside holds the status (coloured as in [colours](colours.md)),
 the control state, the keyboard mode, and the error slot. The session gets the
 host's rows below the drawer.
 
@@ -73,7 +74,8 @@ returning to hidden widens the session again.
 
 The drawer runs from just below the top drawer (or the status bar) to the
 bottom of the host. It is framed btop style: a rounded border
-(`╭─╮│╰╯`) in bright black, or the active session's [colour](session-details.md#colour), the title ` sessions ` set into the top border,
+(`╭─╮│╰╯`) in the active session's [colour](session-details.md#colour), or
+bright black when it has none, the title ` sessions ` set into the top border,
 and its right border the edge against the session.
 
 ### Small layout
@@ -102,9 +104,9 @@ view.
 
 One line per session, as today's selector: the status column, the machine
 column (with monitor links), then the label. The search field is the first line
-inside the drawer. The monitor-links status strip is at the bottom, and the key
-hints sit in the bottom border. Everything today's selector shows, and every
-action it offers, stays.
+inside the drawer. The monitor-links status strip is at the bottom. There is no
+key-hint footer. Everything else today's selector shows, and every action it
+offers, stays.
 
 ### Highlight and active session
 

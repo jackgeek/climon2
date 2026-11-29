@@ -42,8 +42,7 @@ the drawer says why: "The session has ended" or "Not connected".
 - As tall as the name line, the colour line and the note need, plus its
   border; it grows with the note up to half the host's height, then the note
   scrolls inside it.
-- Framed btop style, with the title ` session ` and its hints in the bottom
-  border.
+- Framed btop style, with the title ` session `.
 - Slides up and fades the cells it covers, as [drawers](drawers.md#animation)
   describes.
 
@@ -79,7 +78,8 @@ them as swatches; Left and Right choose, Enter or Tab confirms.
 The colour paints:
 
 - every drawer's border (top, left, bottom and the palette) while the session
-  is the active one, instead of bright black;
+  is the active one. With no session colour the borders are bright black. There
+  is no theme setting for borders: they always follow the session;
 - the session's own name and title in the small and large sessions drawers,
   whichever session is active;
 - the label in the top drawer and the chrome-off status bar;

@@ -35,7 +35,7 @@ default 1) is the starting mode for a home with nothing saved. The
 | `palette` | Command palette | prefix `p` |
 | `mode.direct` | Direct keys mode | prefix `1` |
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
-| `sessions.focus` | Focus sessions drawer | `Ctrl+S` |
+| `sessions.focus` | Open sessions drawer | `Ctrl+S` |
 | `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `s` |
 | `sessions.next` | Next session | none |
 | `sessions.previous` | Previous session | none |
@@ -53,7 +53,12 @@ default 1) is the starting mode for a home with nothing saved. The
 | `session.note` | Edit session note | none |
 | `session.revert_field` | Revert field | none |
 
-`Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does. The `session.take_control`
+`Ctrl+S` opens the sessions drawer small, with focus in it; with the small
+drawer already open it moves focus into it. `Ctrl+Shift+S` (or prefix `s`)
+opens it large.
+
+`Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
+only default key: today's planned prefix `c` (#476) is not kept. The `session.take_control`
 default comes from `client.take_control_key`, which is still read for it.
 
 ## Compatibility
@@ -132,6 +137,14 @@ Remaps are saved in `<climon2 home>/keybindings.json`, which the TUI writes and
 which overrides `tui.keys.bindings` command by command. climon2 never writes
 `config.jsonc`. The relay's TUI reads the same file. Reset removes the saved
 entry.
+
+## Key hints
+
+The TUI shows one key hint: how to open the command palette, in the top drawer
+(or the chrome-off status bar). Every other hint goes: the selector footer, the
+placeholder's take-control line, the empty screen's exit line, the toast jump
+hint and the bottom drawer's. `monitor.show_key_hints` now controls only the
+palette hint and the first-run toast.
 
 ## First run
 
