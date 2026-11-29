@@ -1183,7 +1183,10 @@ only, like the seams it uses. In order:
 
 Each failure is an `Unpaired` that names the address: unreachable, no link
 invitation open, pairing failed (wrong PIN or interference), no shared link
-revision, or a first link that did not succeed (P25). Nothing is recorded of
+revision, a first link that did not succeed (P25), or a relay that
+remembers as many hub monitors as it can, `the relay at <address>
+remembers too many hub monitors: forget one there` (#513, owner decision on
+PAIR-09). Nothing is recorded of
 a relay that was not paired with. `tests/pair.rs` drives it against a relay
 built from the link code on loopback.
 

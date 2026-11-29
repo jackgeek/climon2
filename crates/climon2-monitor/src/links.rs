@@ -70,6 +70,9 @@ pub enum Refusal {
     Incompatible(Revisions),
     /// The pairing ran, but the first pinned-key link did not succeed.
     FirstLink,
+    /// The relay remembers as many hub monitors as it can (owner decision
+    /// on PAIR-09, 2026-11-29).
+    Full,
 }
 
 impl fmt::Display for Unpaired {
@@ -86,13 +89,26 @@ impl fmt::Display for Unpaired {
 }
 
 impl Refusal {
+    /// What the user is told of this refusal by the relay at `address`.
     fn text(&self, address: &str) -> String {
-        let failed = |why: &str| format!("pairing with the relay at {address} failed: {why}");
         match self {
             Self::NoInvitation => format!("the relay at {address} has no link invitation open"),
-            Self::Failed => failed("wrong PIN or interference"),
-            Self::Incompatible(theirs) => failed(&incompatible(&Revisions::published(), theirs)),
-            Self::FirstLink => failed("its first link did not succeed"),
+            Self::Full => {
+                format!("the relay at {address} remembers too many hub monitors: forget one there")
+            }
+            failure => format!(
+                "pairing with the relay at {address} failed: {}",
+                failure.why()
+            ),
+        }
+    }
+
+    /// Why a pairing that ran failed.
+    fn why(&self) -> String {
+        match self {
+            Self::Incompatible(theirs) => incompatible(&Revisions::published(), theirs),
+            Self::FirstLink => "its first link did not succeed".to_owned(),
+            _ => "wrong PIN or interference".to_owned(),
         }
     }
 }
@@ -573,11 +589,20 @@ fn run_pairing(address: &str, mut end: HubEnd) -> Result<Introduction, Unpaired>
 
 /// What a pairing connection that ended with `opening` and `pairing` gave.
 fn outcome(opening: &Opening, pairing: &PairingRun) -> Result<Introduction, Refusal> {
-    match (opening, pairing) {
-        (_, PairingRun::Paired(relay)) => Ok(relay.clone()),
-        (Opening::PairingUnavailable, _) => Err(Refusal::NoInvitation),
-        (Opening::Incompatible { theirs }, _) => Err(Refusal::Incompatible(theirs.clone())),
-        _ => Err(Refusal::Failed),
+    match pairing {
+        PairingRun::Paired(relay) => Ok(relay.clone()),
+        PairingRun::Full => Err(Refusal::Full),
+        _ => Err(unpaired(opening)),
+    }
+}
+
+/// Why a pairing connection whose opening exchange ended as `opening`
+/// did not pair.
+fn unpaired(opening: &Opening) -> Refusal {
+    match opening {
+        Opening::PairingUnavailable => Refusal::NoInvitation,
+        Opening::Incompatible { theirs } => Refusal::Incompatible(theirs.clone()),
+        _ => Refusal::Failed,
     }
 }
 

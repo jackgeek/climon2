@@ -77,7 +77,11 @@ count of sessions not served come with later tickets.
   connection is not one. Success, expiry, exhaustion and cancellation close
   the box and leave an event line; a pairing's names the hub monitor and its
   key fingerprint, and the relay remembers it in `links/hub-monitors.json`
-  before it sends its confirmation.
+  before it sends its confirmation. A relay that already remembers 64 hub
+  monitors answers one that proved the PIN as full, remembers nothing, keeps
+  its invitation live with every attempt, and leaves the event line
+  `refused a pairing: this relay remembers 64 hub monitors; forget one
+  first` (#513, owner decision on PAIR-09).
 - **Forgetting.** Forgetting a hub monitor deletes its record and closes its
   link now as "not paired", which its next dial gets too; the relay waits
   for it no more. A Hello is admitted under the same lock a forget holds,
