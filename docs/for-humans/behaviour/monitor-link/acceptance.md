@@ -324,7 +324,7 @@ randomness. Link revision 1 has these:
 | Transcript | Exchange |
 |---|---|
 | Opening | An [opening request](../../protocol/monitor-link/opening-request.md) and [reply](../../protocol/monitor-link/opening-reply.md) that choose revision 1, and a refusal with no shared revision. |
-| Pairing | The four pairing messages ([shares](../../protocol/monitor-link/pairing-share.md) and [confirmations](../../protocol/monitor-link/pairing-confirmation.md)) for a correct PIN, and a run that fails on a wrong PIN. |
+| Pairing | The four pairing messages ([shares](../../protocol/monitor-link/pairing-share.md) and [confirmations](../../protocol/monitor-link/pairing-confirmation.md)) for a correct PIN, a run that fails on a wrong PIN, and a full relay's refusal. |
 | Handshake | The pinned-key handshake ([initiation](../../protocol/monitor-link/handshake-initiation.md) and [reply](../../protocol/monitor-link/handshake-reply.md)) and both [Hello](../../protocol/monitor-link/hello.md) records. |
 | Refusal | A handshake answered by [Close](../../protocol/monitor-link/close.md) alone, once for each refusal reason. |
 | Link | A short link: a snapshot, one stream opened, requests, events split into fragments, [credit](../../protocol/monitor-link/credit.md), a [keepalive](../../protocol/monitor-link/keepalive.md), a stream ending and a Close. |

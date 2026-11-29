@@ -6,7 +6,7 @@
 //! remembered relay, asking nothing and printing nothing.
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
-    Error, Startup,
+    Error, Paired, Startup,
     links::{self, Pin},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -15,20 +15,31 @@ const PROMPT: &[u8] = b"PIN: ";
 const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
 /// Pairs with the relay `address` names, as the user typed it: an address,
-/// or a remembered relay to pair again with. Success prints one line to stdout naming the relay
-/// and its key fingerprint, to compare with the relay's screen, and exits
-/// 0. Every failure is the climon2 error code, with its reason.
-/// What it does is recorded in the CLI's general log (R1, R14).
-pub(crate) fn run(address: &str) -> Result<u32, Error> {
+/// or a remembered relay to pair again with, remembering it as `name` when
+/// given. Success prints one line to stdout naming the relay and its key
+/// fingerprint, to compare with the relay's screen, and exits 0. Every
+/// failure is the climon2 error code, with its reason. What it does is
+/// recorded in the CLI's general log (R1, R14).
+pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
     let startup = Startup::read_command()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
     let paired = logged(&startup, || {
-        links::pair(&startup.home, address, pin, largest_record)
+        links::pair(&startup.home, address, name, pin, largest_record)
     })?
     .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
-    println!("{paired}");
+    println!("{}", reported(&paired, name.is_some()));
     Ok(0)
+}
+
+/// The line that reports a pairing, and, when no name was given, the
+/// suggested name a new relay could not have (CM12).
+fn reported(paired: &Paired, named: bool) -> String {
+    let taken = !named && !paired.known && paired.name != paired.suggested;
+    match taken {
+        true => format!("{paired}: another relay is named {}", paired.suggested),
+        false => paired.to_string(),
+    }
 }
 
 /// Forgets the remembered relay `relay` names, and exits 0 once the store
@@ -78,6 +89,36 @@ fn read_pin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paired(name: &str, known: bool) -> Paired {
+        let relay = climon2_monitor::PublicKey::from_bytes([1; 32]);
+        Paired {
+            name: name.to_owned(),
+            fingerprint: relay.fingerprint(),
+            relay,
+            suggested: "buildbox".to_owned(),
+            known,
+        }
+    }
+
+    /// CM12, CM15: a new relay whose suggested name was taken is reported
+    /// under its suffix and the name it could not have; a known relay, or
+    /// one named by `--name`, only by its name.
+    #[test]
+    fn a_pairing_says_when_the_suggested_name_was_taken() {
+        let print = paired("x", false).fingerprint;
+        let line = |name: &str| format!("paired with {name} (key fingerprint {print})");
+        assert_eq!(
+            reported(&paired("buildbox-2", false), false),
+            format!("{}: another relay is named buildbox", line("buildbox-2"))
+        );
+        assert_eq!(
+            reported(&paired("buildbox", false), false),
+            line("buildbox")
+        );
+        assert_eq!(reported(&paired("yak", true), false), line("yak"));
+        assert_eq!(reported(&paired("yak", false), true), line("yak"));
+    }
 
     fn read(terminal: bool, input: &str) -> (String, String) {
         let mut prompt = Vec::new();

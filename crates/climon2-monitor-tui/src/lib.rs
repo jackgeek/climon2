@@ -8,6 +8,11 @@
 //! library offers, and delivers the library's events to the host.
 
 mod attention;
+#[cfg(unix)]
+mod commands;
+#[cfg(windows)]
+#[path = "commands/windows.rs"]
+mod commands;
 mod delete;
 mod failstop;
 mod frames;
@@ -29,7 +34,11 @@ mod screen;
 mod selector;
 mod toast;
 
-use climon2_core::{exit::CLIMON2_ERROR, monitor::MonitorArgs, protocol::TerminalSize};
+use climon2_core::{
+    exit::CLIMON2_ERROR,
+    monitor::{Link, MonitorArgs, Verb},
+    protocol::TerminalSize,
+};
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Startup, System, TICK, Target,
     Verdict, View,
@@ -60,16 +69,34 @@ use std::{
 pub use climon2_monitor::Error;
 
 /// The CLI execs the monitor with the arguments `c2 monitor` was given,
-/// argv[0] excluded: none starts the monitor, `pair <host:port>` pairs
-/// with a relay, `pair <relay>` pairs again with a remembered one, and
-/// `forget <relay>` forgets one. Any other arguments are a usage error.
+/// argv[0] excluded: none starts the monitor, and each verb runs its link
+/// command (CM6): `pair`, `list`, `edit`, `disconnect`, `reconnect` and
+/// `forget`. Any other arguments are a usage error.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
         MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
     match arguments {
         MonitorArgs::Start => start(),
-        MonitorArgs::Pair { relay } => pair::run(&relay),
-        MonitorArgs::Forget { relay } => pair::forget(&relay),
+        MonitorArgs::Link(link) => linked(link),
+    }
+}
+
+/// Runs the link command `link`.
+fn linked(link: Link) -> Result<u32, Error> {
+    match link {
+        Link::Pair { relay, name } => pair::run(&relay, name.as_deref()),
+        Link::List { json } => commands::list(json),
+        Link::Edit { relay, edit } => commands::edit(&relay, &edit),
+        Link::Named { relay, verb } => named(&relay, verb),
+    }
+}
+
+/// Runs `verb` on the remembered relay `relay` names.
+fn named(relay: &str, verb: Verb) -> Result<u32, Error> {
+    match verb {
+        Verb::Disconnect => commands::disconnect(relay),
+        Verb::Reconnect => commands::reconnect(relay),
+        Verb::Forget => pair::forget(relay),
     }
 }
 
@@ -346,9 +373,7 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
         })?;
-        // A hub monitor, remembering a relay, has a status strip (#511).
-        let hub = monitor.strip(None).is_some();
-        let selector = Selector::new(prefix, hints, search).with_strip(hub);
+        let selector = Selector::new(prefix, hints, search);
         let mut interface = Self {
             monitor,
             device: Device {
@@ -557,15 +582,19 @@ impl Interface {
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
         let device = &mut self.device;
+        // A hub monitor, holding a relay's link or told that another
+        // monitor holds them, has a status strip (#511, #513).
+        let strip = self
+            .monitor
+            .strip(device.selector.highlighted(&rows).as_ref());
+        device.selector.show_strip(strip.is_some());
         let scene = Scene {
             introduction: &device.introduction,
             links: &device.links,
             relays: &relays,
             rows: &rows,
             selector: &device.selector,
-            strip: self
-                .monitor
-                .strip(device.selector.highlighted(&rows).as_ref()),
+            strip,
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),

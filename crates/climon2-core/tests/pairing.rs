@@ -4,8 +4,9 @@
 //! from the code under test. The key files are held in memory: the real
 //! folder is the platform's key storage seam, proven by its own suite.
 use climon2_core::pairing::{
-    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, MAX_PAIRINGS, Pairings, PrivateKey,
-    PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings, StoreFull,
+    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, LINKS_STATUS_FILE, LinkStatus,
+    MAX_PAIRINGS, Pairings, PrivateKey, PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay,
+    RelayPairings, StoreFull,
 };
 use std::{cell::RefCell, collections::BTreeMap, io};
 
@@ -658,4 +659,48 @@ fn a_forgotten_pairing_is_removed_and_frees_its_place() {
         panic!("{relays:?}")
     };
     assert_eq!(kept.name, "build box 2");
+}
+
+/// CM22 (CMD-04): the monitor that holds a home's links writes each relay's
+/// live state to `links-status.json` as the crate README describes it, and
+/// `list` reads it back. A home with no such file has no status.
+#[test]
+fn cmd04_the_links_status_file_holds_each_relays_live_state() {
+    let files = Files::default();
+    assert_eq!(pairing::load_links_status(&files).unwrap(), None);
+    let status = [
+        LinkStatus {
+            relay_public_key: PublicKey::new(bytes_a()),
+            state: "Linked".into(),
+            release: Some("1.2.3".into()),
+            why: None,
+        },
+        LinkStatus {
+            relay_public_key: PublicKey::new(bytes_b()),
+            state: "Link lost".into(),
+            release: None,
+            why: Some("link lost".into()),
+        },
+    ];
+    pairing::save_links_status(&files, &status).unwrap();
+    let expected = format!(
+        concat!(
+            r#"{{"version":1,"relays":["#,
+            r#"{{"relay_public_key":"{a}","state":"Linked","release":"1.2.3","why":null}},"#,
+            r#"{{"relay_public_key":"{b}","state":"Link lost","release":null,"why":"link lost"}}"#,
+            "]}}\n"
+        ),
+        a = KEY_A,
+        b = KEY_B
+    );
+    assert_eq!(files.text(LINKS_STATUS_FILE).unwrap(), expected);
+    assert_eq!(
+        pairing::load_links_status(&files).unwrap(),
+        Some(status.to_vec())
+    );
+    let damaged = Files::holding(LINKS_STATUS_FILE, &expected.replace("\"why\":null", ""));
+    assert!(
+        damage(pairing::load_links_status(&damaged))
+            .starts_with("damaged pairing file links-status.json: malformed"),
+    );
 }

@@ -29,7 +29,6 @@ const QUIET: Duration = Duration::from_millis(600);
 const HOUR: Duration = Duration::from_secs(3600);
 /// Why a relay that forgot this hub monitor is never dialled.
 const NOT_PAIRED: LinkState = LinkState::Over("the relay no longer remembers this monitor");
-const FORGOTTEN: LinkState = LinkState::Over("forgotten");
 
 /// A monitor that remembers one relay, on a clock the test moves.
 struct Remembering {
@@ -82,6 +81,18 @@ impl Remembering {
 
     fn leave(mut self) {
         leave(&mut self.monitor);
+    }
+}
+
+/// Steps `monitor` until the relay with key `relay`, forgotten in the
+/// store as `c2 monitor forget` forgets it, is no longer listed or marked
+/// (#513, ST14), as one the links dialog forgets is not.
+fn forgotten(monitor: &mut Monitor, relay: &PublicKey) {
+    let deadline = Instant::now() + WAIT;
+    while monitor.link_state(relay).is_some() || !monitor.relays().is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(relay));
+        monitor.step(&climon2_monitor::System, &Fake);
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -189,7 +200,8 @@ fn sto_04_forgetting_a_linked_relay_closes_its_link_as_forgotten() {
         served.ended(),
         Link::Ended(Ended::Closed(HubClose::Forgotten))
     );
-    remembering.until(FORGOTTEN);
+    let key = remembering.key();
+    forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
     assert!(!remembering.relay.dialled_within(QUIET), "redialled");
     remembering.leave();
@@ -206,7 +218,7 @@ fn sto_04_a_relay_forgotten_while_it_waits_is_never_dialled() {
     let next = climon2_monitor::Clock::now(&remembering.clock) + Duration::from_secs(60);
     remembering.until(LinkState::Redialling { why: "busy", next });
     remember(&remembering.root, &[]);
-    steps_until(&mut remembering.monitor, &key, FORGOTTEN);
+    forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
     assert!(!remembering.relay.dialled_within(QUIET), "redialled");
     remembering.leave();
