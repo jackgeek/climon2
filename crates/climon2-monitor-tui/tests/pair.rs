@@ -142,18 +142,25 @@ const REMEMBERED: &str = concat!(
     "\n"
 );
 
+/// A home under `root` whose `relays.json` holds `relays`; the file.
+fn remembering(root: &Path, relays: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let links = root.join("home/links");
+    std::fs::create_dir_all(&links).unwrap();
+    let file = links.join("relays.json");
+    std::fs::write(&file, relays).unwrap();
+    std::fs::set_permissions(&links, PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    file
+}
+
 /// CM16-18 (STO-04): `forget <relay>` deletes the relay's record, asks
 /// nothing, prints nothing and exits 0.
 #[test]
 fn forget_deletes_the_record_and_prints_nothing() {
     let root = tempfile::tempdir().unwrap();
     let root_path = root.path().canonicalize().unwrap();
-    let links = root_path.join("home/links");
-    std::fs::create_dir_all(&links).unwrap();
-    let file = links.join("relays.json");
-    std::fs::write(&file, REMEMBERED).unwrap();
-    std::fs::set_permissions(&links, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let file = remembering(&root_path, REMEMBERED);
     let output = run_in(&root_path, &["f", "buildbox"], "");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(
@@ -175,4 +182,139 @@ fn forgetting_a_relay_nobody_names_fails_with_125() {
         "climon2: error: no remembered relay is named buildbox \
          or has a key fingerprint starting with it\n"
     );
+}
+
+/// CMD-01, CMD-03 (CM6, CM16-19): `edit`, `disconnect` and `reconnect`, by
+/// full name or shortcut, each change the record, ask nothing, print
+/// nothing and exit 0, also when nothing changes.
+#[test]
+fn cmd_03_edit_disconnect_and_reconnect_change_the_record_silently() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let file = remembering(&root_path, REMEMBERED);
+    let record = || -> String { std::fs::read_to_string(&file).unwrap() };
+    let steps: [(&[&str], &str, &str); 8] = [
+        (
+            &["d", "buildbox"],
+            r#""disconnected":false"#,
+            r#""disconnected":true"#,
+        ),
+        (&["disconnect", "buildbox"], "", ""),
+        (
+            &["r", "buildbox"],
+            r#""disconnected":true"#,
+            r#""disconnected":false"#,
+        ),
+        (&["reconnect", "buildbox"], "", ""),
+        (
+            &["e", "buildbox", "--name", "yak"],
+            r#""name":"buildbox""#,
+            r#""name":"yak""#,
+        ),
+        (
+            &["edit", "yak", "--address", "buildbox.lan:7222"],
+            r#""address":"127.0.0.1:9""#,
+            r#""address":"buildbox.lan:7222""#,
+        ),
+        (&["e", "yak", "--name", "yak"], "", ""),
+        (
+            &[
+                "e",
+                "yak",
+                "--name",
+                "yak",
+                "--address",
+                "buildbox.lan:7222",
+            ],
+            "",
+            "",
+        ),
+    ];
+    for (args, before, after) in steps {
+        let expected = record().replace(before, after);
+        let output = run_in(&root_path, args, "");
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{args:?}: {output:?}"
+        );
+        assert_eq!(record(), expected, "{args:?}");
+    }
+}
+
+/// CM19 (CMD-03): `reconnect` on a relay showing `Pair again` fails with
+/// 125 and says to pair; CM8: a relay nobody names fails with 125; CM7:
+/// `edit` with neither flag is a usage error.
+#[test]
+fn cmd_03_the_link_commands_fail_with_their_reasons() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let forgotten = REMEMBERED.replace(
+        r#""forgotten_by_relay":false"#,
+        r#""forgotten_by_relay":true"#,
+    );
+    let file = remembering(&root_path, &forgotten);
+    let output = run_in(&root_path, &["r", "buildbox"], "");
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    assert_eq!(
+        stderr(&output),
+        "climon2: error: the relay buildbox no longer remembers this monitor: \
+         run c2 monitor pair buildbox to pair with it again\n"
+    );
+    for args in [
+        &["d", "laptop"][..],
+        &["e", "laptop", "--name", "x"],
+        &["r", "laptop"],
+    ] {
+        let output = run_in(&root_path, args, "");
+        assert_eq!(output.status.code(), Some(125), "{args:?}: {output:?}");
+        assert!(stderr(&output).starts_with("climon2: error: no remembered relay is named laptop"));
+    }
+    let output = run_in(&root_path, &["edit", "buildbox"], "");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), forgotten);
+}
+
+/// CMD-04 (CM21, CM23): `list` prints the table and `list --json` one line
+/// of JSON; with no monitor running, a connected relay's state and release
+/// are `-`. A damaged store fails every link command with 125 (CM20).
+#[test]
+fn cmd_04_list_prints_the_remembered_relays() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let file = remembering(&root_path, REMEMBERED);
+    let output = run_in(&root_path, &["l"], "");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let table = String::from_utf8(output.stdout).unwrap();
+    let print = "72cd:6e84:22c4:07fb:6d09:8690:f113:0b7d";
+    assert_eq!(
+        table,
+        format!(
+            "NAME      STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
+             buildbox  -      -        127.0.0.1:9  never        {print}\n"
+        )
+    );
+    let output = run_in(&root_path, &["list", "--json"], "");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let json = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        json.contains(r#""paired_at":1"#) && json.contains(r#""why":null"#),
+        "{json}"
+    );
+
+    std::fs::write(&file, "{broken").unwrap();
+    for args in [
+        &["l"][..],
+        &["e", "buildbox", "--name", "x"],
+        &["d", "buildbox"],
+        &["r", "buildbox"],
+        &["f", "buildbox"],
+    ] {
+        let output = run_in(&root_path, args, "");
+        assert_eq!(output.status.code(), Some(125), "{args:?}: {output:?}");
+        assert!(
+            stderr(&output).starts_with("climon2: error: damaged pairing file relays.json"),
+            "{args:?}: {output:?}"
+        );
+    }
 }

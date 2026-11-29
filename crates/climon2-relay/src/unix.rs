@@ -10,7 +10,7 @@ use crate::{
     upgrade::{Restart, Upgrade},
 };
 use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
-use climon2_link::PublicKey;
+use climon2_link::{PublicKey, Revisions};
 use climon2_platform::{clock, home, logging::LogFile};
 use std::{
     ffi::OsString, io, net::SocketAddr, os::unix::process::CommandExt, path::Path, process::Command,
@@ -25,7 +25,9 @@ use std::{
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments = RelayArgs::parse(arguments).map_err(usage)?;
     let home = home::canonical()?;
-    logged(&LogFile::relay(&home)?, || relay(arguments, &home))
+    let log = LogFile::relay(&home)?;
+    let writer = log.writer();
+    logged(&log, || relay(arguments, &home, &move || writer.capped()))
 }
 
 fn usage(error: UsageError) -> Error {
@@ -47,20 +49,25 @@ fn logged(log: &LogFile, work: impl FnOnce() -> io::Result<u32>) -> Result<u32, 
 /// Starts, serves until an ending, and records how the run went: the
 /// terminal may be gone, so a failure is logged as well as returned for main
 /// to print.
-fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
+fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Result<u32> {
     let served = start::Startup::read(arguments, home).and_then(|startup| {
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
             listen = %startup.address(),
+            revisions = %Revisions::published(),
+            advertised_sessions_most = crate::advertise::SESSIONS_MOST,
+            pairings_most = climon2_core::pairing::MAX_PAIRINGS,
+            control_queue_bytes = climon2_link::CONTROL_QUEUE_BYTES,
+            control_queue_records = climon2_link::CONTROL_QUEUE_RECORDS,
             limits = %startup.limits(),
+            unauthenticated_most = crate::door::UNAUTHENTICATED_MOST,
             "relay started"
         );
-        serve(startup)
+        serve(startup, capped)
     });
-    let status = served
-        .inspect_err(|error| tracing::error!(%error, "relay failed"))?
-        .status();
-    tracing::info!(status, "relay stopped");
+    let ending = served.inspect_err(|error| tracing::error!(%error, "relay failed"))?;
+    let status = ending.status();
+    tracing::info!(status, cause = ending.cause(), "relay stopped");
     Ok(status)
 }
 
@@ -69,7 +76,7 @@ fn relay(arguments: RelayArgs, home: &Path) -> io::Result<u32> {
 /// printed, and the listener and the home's lock go with the relay after
 /// it. A restart for an upgrade returns only if it fails, or if a
 /// termination signal came while it closed the links.
-fn serve(startup: start::Startup) -> io::Result<Ending> {
+fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Ending> {
     let serving = startup.serve();
     let (mut host, size) = Host::enter()?;
     let mut relay = Relay {
@@ -78,6 +85,7 @@ fn serve(startup: start::Startup) -> io::Result<Ending> {
         links: &serving.links,
         over: Over::Nothing,
         upgrade: Upgrade::watching(serving.executables.as_ref()),
+        log: Log::new(capped),
     };
     let mut shown = relay.view();
     let mut screen = screen::Screen::drawn(size, &shown)?;
@@ -162,6 +170,32 @@ struct Relay<'a> {
     /// The box open over the panes, besides the pair box.
     over: Over,
     upgrade: Upgrade,
+    log: Log<'a>,
+}
+
+/// Whether the relay's log has reached its cap, and whether the events
+/// pane has said so (R13).
+struct Log<'a> {
+    capped: &'a dyn Fn() -> bool,
+    told: bool,
+}
+
+impl<'a> Log<'a> {
+    fn new(capped: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            capped,
+            told: false,
+        }
+    }
+
+    /// What the events pane says the first time the log is found capped.
+    fn capped(&mut self) -> Option<&'static str> {
+        if self.told || !(self.capped)() {
+            return None;
+        }
+        self.told = true;
+        Some("the relay's log reached its 8 MiB cap: nothing more is written to it")
+    }
 }
 
 /// What the relay's user does to its links, and what they show.
@@ -210,6 +244,9 @@ impl Relay<'_> {
     /// just did, is an event line.
     fn view(&mut self) -> screen::View {
         self.tell_ending();
+        if let Some(line) = self.log.capped() {
+            self.links.note(line);
+        }
         screen::View {
             address: self.address,
             invitation: self.desk.shown(links::now()),
@@ -407,7 +444,28 @@ mod tests {
             links,
             over: Over::Nothing,
             upgrade: Upgrade::watching(None),
+            log: Log::new(&|| false),
         }
+    }
+
+    /// LOG-05 (R13): a log that reaches its cap is said once in the events
+    /// pane, and not before.
+    #[test]
+    fn log_05_a_capped_log_is_said_once_in_the_events_pane() {
+        let links = Asked::default();
+        let capped = std::cell::Cell::new(false);
+        let reached = || capped.get();
+        let mut relay = relay(&links);
+        relay.log = Log::new(&reached);
+        relay.view();
+        assert_eq!(links.asked(), Vec::<String>::new());
+        capped.set(true);
+        relay.view();
+        relay.view();
+        assert_eq!(
+            links.asked(),
+            ["the relay's log reached its 8 MiB cap: nothing more is written to it"]
+        );
     }
 
     #[test]

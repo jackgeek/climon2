@@ -31,11 +31,12 @@ fn pair_01_pairing_takes_four_messages_on_its_own_connection() {
     let from_relay = pairing_messages(harness.sent_by_relay(), OPENING.1);
     let sizes = |messages: &[Vec<u8>]| messages.iter().map(Vec::len).collect::<Vec<_>>();
     // A share is 32 bytes; a confirmation is 64 bytes and a box of the key,
-    // the name's length, the name and a 16-byte tag.
+    // the name's length, the name and a 16-byte tag, and the relay's box
+    // starts with its one-byte answer.
     assert_eq!(sizes(&from_hub), [32, 64 + 32 + 1 + "laptop".len() + 16]);
     assert_eq!(
         sizes(&from_relay),
-        [32, 64 + 32 + 1 + "büild-box".len() + 16]
+        [32, 64 + 1 + 32 + 1 + "büild-box".len() + 16]
     );
     assert!(harness.hub_closed() && harness.relay_closed());
     assert_eq!(

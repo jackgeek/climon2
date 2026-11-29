@@ -29,7 +29,12 @@ pub struct Terminal {
     pub(crate) screen: SharedScreen,
     pid: Pid,
     exit: Option<i32>,
+    /// What checks the program's output once it is over.
+    on_drop: Option<OutputCheck>,
 }
+
+/// A check of everything a program wrote to its terminal.
+type OutputCheck = Box<dyn FnOnce(&[u8]) + Send>;
 
 /// The `SHELL` every harness spawn carries: the test process's own, or
 /// `/bin/sh` when it has none. A command without `SHELL` makes portable-pty
@@ -105,6 +110,7 @@ impl Terminal {
             screen,
             pid,
             exit: None,
+            on_drop: None,
         })
     }
 
@@ -374,8 +380,22 @@ fn pty_size(rows: u16, cols: u16) -> io::Result<PtySize> {
     })
 }
 
+impl Terminal {
+    /// Runs `check` on the most recent output bytes ([`Terminal::received`])
+    /// when this terminal is dropped, unless the test has already failed:
+    /// the blanket checks of a hub monitor's output (#515).
+    pub fn check_on_drop(&mut self, check: impl FnOnce(&[u8]) + Send + 'static) {
+        self.on_drop = Some(Box::new(check));
+    }
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
+        if let Some(check) = self.on_drop.take()
+            && !thread::panicking()
+        {
+            check(&self.received());
+        }
         if let Err(error) = self.poll_exit() {
             eprintln!("PTY child {} status failed: {error}", self.pid);
         }

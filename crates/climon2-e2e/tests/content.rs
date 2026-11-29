@@ -77,7 +77,9 @@ fn watching(hub: &Package) -> Terminal {
     fs::write(home.join("config.jsonc"), config).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
-    Terminal::spawn(command, 30, 120).unwrap()
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
+    terminal.check_on_drop(move |output| climon2_test_term::blanket::check_output(&home, output));
+    terminal
 }
 
 /// The hub monitor's terminal during one replay.

@@ -98,10 +98,15 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     install_second_release(&relay.package);
     restarted(&mut relay, pid, RELINKED);
     lists(&mut monitor, &[&["yak", RELAYED]]);
-    assert_eq!(
-        links_file(&hub, "relays.json").unwrap()["relays"],
-        paired["relays"]
-    );
+    // The pairing is kept: only when it last linked moves on (#512).
+    let linked = |file: &serde_json::Value| file["relays"][0]["last_linked_at"].as_u64().unwrap();
+    let kept = |mut file: serde_json::Value| {
+        file["relays"][0]["last_linked_at"] = serde_json::Value::Null;
+        file["relays"].clone()
+    };
+    let relinked = links_file(&hub, "relays.json").unwrap();
+    assert!(linked(&relinked) >= linked(&paired));
+    assert_eq!(kept(relinked), kept(paired.clone()));
 
     leave(monitor);
     let log = logged(&relay.package, "relay-");

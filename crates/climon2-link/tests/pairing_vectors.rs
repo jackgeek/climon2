@@ -38,13 +38,20 @@ const HUB_CONFIRMATION: &str = "
     914277c2f97bcc36e382a374361ddad86fcf3981a89b11a11c9fb83888189f91
     280e8b9757570577a5dc538a2520a4538f74fd8d41a1188fc1";
 /// The relay's confirmation message: its Confirmation under the relay
-/// confirmation key, then its key and the name `büild-box` under the relay
-/// box key.
+/// confirmation key, then the answer 0 (paired), its key and the name
+/// `büild-box` under the relay box key.
 const RELAY_CONFIRMATION: &str = "
-    007b783f0a2d6a78bdbfa2c76c816ee6a2ccb55a99e1677ebcc89a53784f7406
+    007c783f0a2d6a78bdbfa2c76c816ee6a2ccb55a99e1677ebcc89a53784f7406
     83e3ef2bc3368505ae211ae82738ec8a47fae012aecdb4325d997477eccc2e95
-    91ce993329b7af0698558f00c312ee24cc615ef4729d96e1740cf61bb07f574c
-    f56e74f58d3b95bbd717406ae6e5ad10aa3626c80494c35b80ebeca844";
+    91ce39322ab6a8079b548001c013e925cf6041f5719c91e0770df91ab37e504d
+    f66fc19d2c4440bedf5e0f67f1bb7e8d45a950babd4474b8bae1ccd37a66";
+/// The confirmation message of a relay that remembers as many hub monitors
+/// as it can: the answer 1 (full) in place of 0.
+const RELAY_FULL_CONFIRMATION: &str = "
+    007c783f0a2d6a78bdbfa2c76c816ee6a2ccb55a99e1677ebcc89a53784f7406
+    83e3ef2bc3368505ae211ae82738ec8a47fae012aecdb4325d997477eccc2e95
+    91ce38322ab6a8079b548001c013e925cf6041f5719c91e0770df91ab37e504d
+    f66fc19d2c4440bedf5e0f67f1bb0537cf04b195d12d5e37de528f58d941";
 
 fn hex(text: &str) -> Vec<u8> {
     let digits: Vec<u8> = text
@@ -87,6 +94,37 @@ fn sec_08_a_pairing_connection_is_the_frozen_bytes() {
         Invitation::Paired(hub_introduction())
     );
     assert!(harness.hub_closed() && harness.relay_closed());
+}
+
+/// PAIR-09 (owner decision, 2026-11-29): a relay that remembers as many hub
+/// monitors as it can answers a hub monitor that proved the PIN with these
+/// bytes: the answer full. Neither end keeps the other, and the invitation
+/// stays live with every attempt, as the PIN was right.
+#[test]
+fn pair_09_a_full_relays_pairing_connection_is_the_frozen_bytes() {
+    let (invitations, pin) = invited();
+    invitations.set_full(true);
+    let mut harness = Harness::new(pairing_hub(&pin), pairing_relay(&invitations));
+
+    harness.run();
+
+    let from_relay = [OPENING.1, RELAY_SHARE, RELAY_FULL_CONFIRMATION].concat();
+    assert_eq!(harness.sent_by_relay(), hex(&from_relay));
+    assert_eq!(harness.hub.pairing(), &PairingRun::Full);
+    assert_eq!(harness.relay.pairing(), &PairingRun::Full);
+    let Invitation::Live { attempts_left, .. } = invitations.invitation(harness.now()) else {
+        panic!("the invitation stays live");
+    };
+    assert_eq!(attempts_left, 3);
+    assert!(harness.hub_closed() && harness.relay_closed());
+
+    invitations.set_full(false);
+    let mut harness = Harness::new(pairing_hub(&pin), pairing_relay(&invitations));
+    harness.run();
+    assert_eq!(
+        harness.hub.pairing(),
+        &PairingRun::Paired(relay_introduction())
+    );
 }
 
 /// SEC-08: the opening exchange is bound into the key exchange. With one
