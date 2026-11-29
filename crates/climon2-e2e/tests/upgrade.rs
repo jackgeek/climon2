@@ -125,7 +125,7 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
         "{hub_log}"
     );
 
-    relay.press("s");
+    relay.press_stop();
     let (status, screen) = relay.exited();
     assert_eq!(status, 0);
     assert!(screen.contains(&restarting_line()), "{screen}");
@@ -163,7 +163,7 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
     leave(monitor);
-    relay.press("s");
+    relay.press_stop();
     assert_eq!(relay.exited().0, 0);
     relay.finish();
     hub.assert_clean();
@@ -204,14 +204,14 @@ fn rev_08_a_hold_survives_the_restart() {
     lists(&mut monitor, &[&["yak", RELAYED]]);
     relay.wait_for(RELINKED);
     leave(monitor);
-    relay.press("s");
+    relay.press_stop();
     assert_eq!(relay.exited().0, 0);
     relay.finish();
     hub.assert_clean();
 }
 
 /// The relay's key bar while it is on hold.
-const HELD: &str = " p Pair  a Accept links  s Stop";
+const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
 
 /// A PIN that is not `pin`, as a line to type.
 fn wrong_pin(pin: &str) -> String {

@@ -73,6 +73,7 @@ fn relay() -> Relay {
         paired_at: 1_795_000_000,
         last_linked_at: None,
         disconnected: true,
+        forgotten_by_relay: false,
     }
 }
 
@@ -154,7 +155,7 @@ fn sto01_links_holds_the_three_files_as_plain_owner_only_files() {
                 "relay_public_key": one, "public_key": three,
                 "private_key": "04".repeat(32),
                 "paired_at": 1_795_000_000_u64, "last_linked_at": null,
-                "disconnected": true,
+                "disconnected": true, "forgotten_by_relay": false,
             }],
         })
     );

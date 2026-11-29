@@ -105,13 +105,16 @@ impl StandInRelay {
         })
     }
 
-    /// An exact stand-in that pairs once and takes the first link after
-    /// it, then refuses every later link connection with `reason`, as a
-    /// relay on hold or busy with another hub monitor does.
-    pub fn refusing(reason: RelayClose) -> Self {
-        Self::serving_as("0.0.0-stand-in", Some(reason), || {
-            Box::new(|end: &mut RelayEnd| advertise(end, &mut None))
-        })
+    /// An exact stand-in that pairs once and takes the first `taken` link
+    /// connections after it, each with a script of its own from `script`,
+    /// then refuses every later one with `reason`, as a relay on hold or
+    /// busy with another hub monitor does.
+    pub fn refusing_after(
+        taken: usize,
+        reason: RelayClose,
+        script: impl Fn() -> Script + Send + 'static,
+    ) -> Self {
+        Self::serving_as("0.0.0-stand-in", Some((taken, reason)), script)
     }
 
     /// An exact stand-in that pairs once, then serves link connections from
@@ -123,11 +126,12 @@ impl StandInRelay {
         Self::serving_as("0.0.0-stand-in", None, script)
     }
 
-    /// [`StandInRelay::serving`], stating `release` in each Hello, and
-    /// refusing every link after the first with `refusal` if one is given.
+    /// [`StandInRelay::serving`], stating `release` in each Hello, and,
+    /// given a `refusal` of how many links to take and why, refusing every
+    /// link after those.
     fn serving_as(
         release: &str,
-        refusal: Option<RelayClose>,
+        refusal: Option<(usize, RelayClose)>,
         script: impl Fn() -> Script + Send + 'static,
     ) -> Self {
         let mut randomness = Seeded::now();
@@ -210,8 +214,9 @@ struct Advertiser {
     identity: StaticKey,
     script: Box<dyn Fn() -> Script + Send>,
     release: String,
-    /// What every link after the first is refused with, if anything.
-    refusal: Option<RelayClose>,
+    /// How many links it takes before it refuses every later one, and
+    /// what with, if it refuses any.
+    refusal: Option<(usize, RelayClose)>,
     started: Instant,
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
@@ -228,7 +233,7 @@ impl Advertiser {
         };
         let remembered = vec![PublicKey::from_bytes(*hub.key())];
         self.listener.set_nonblocking(true).unwrap();
-        let mut linked = false;
+        let mut linked = 0;
         while !self.finishing.load(Ordering::Relaxed) {
             let Ok((stream, _)) = self.listener.accept() else {
                 thread::sleep(Duration::from_millis(10));
@@ -243,10 +248,11 @@ impl Advertiser {
                 remembered.clone(),
                 hello,
             );
-            if let (Some(reason), true) = (self.refusal, linked) {
+            let refused = self.refusal.filter(|&(taken, _)| linked >= taken);
+            if let Some((_, reason)) = refused {
                 link = link.admitting(move |_| Some(reason));
             }
-            linked = true;
+            linked += 1;
             let mut wire = Wire {
                 stream,
                 started: self.started,
