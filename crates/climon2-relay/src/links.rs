@@ -1888,7 +1888,7 @@ mod tests {
     /// the bytes it carried each way.
     #[test]
     fn log_05_an_ended_link_leaves_its_counters_in_the_log() {
-        crate::logged::everywhere();
+        crate::tests::everywhere();
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "counted-laptop");
         let holding = relay.hold(own, "counted-laptop");
@@ -1896,7 +1896,7 @@ mod tests {
         holding.let_go();
         let deadline = std::time::Instant::now() + WAIT;
         let line = loop {
-            let log = crate::logged::everywhere();
+            let log = crate::tests::everywhere();
             let found = log
                 .lines()
                 .find(|line| line.contains("relay link counters hub=\"counted-laptop\""));
@@ -1917,7 +1917,7 @@ mod tests {
         assert!(count("bytes_to_hub_monitor") > 0, "{line}");
         assert!(count("bytes_from_hub_monitor") > 0, "{line}");
         assert_eq!(count("streams_opened"), 0, "{line}");
-        let log = crate::logged::everywhere();
+        let log = crate::tests::everywhere();
         assert!(
             log.contains("relay link up hub=\"counted-laptop\"")
                 && log.contains("revision=1 release=\"9.9.9\""),
