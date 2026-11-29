@@ -5,8 +5,8 @@
 use super::invitation::Seat;
 use super::keys::{Confirmed, Sender};
 use super::{
-    Answer, Arrived, HUB_CONFIRMATION_SIZES, Introduction, PairingRun, SHARE_SIZES, closing,
-    concluded, cpace, exchange, read_message, share_message,
+    Arrived, HUB_CONFIRMATION_SIZES, Introduction, PairingRun, SHARE_SIZES, closing, concluded,
+    cpace, exchange, read_message, share_message,
 };
 use crate::opening::Transcript;
 use crate::{Input, Output, Randomness, Time};
@@ -114,10 +114,7 @@ impl RelayRun {
         let hub = Introduction::decode(&confirmed.open(Sender::Hub, body)?)?;
         let answer = self.seat.pair(now, &hub)?;
         let message = confirmed.message(Sender::Relay, &answer.boxed(&self.seat.relay));
-        self.outcome = match answer {
-            Answer::Paired => PairingRun::Paired(hub),
-            Answer::Full => PairingRun::Full,
-        };
+        self.outcome = answer.outcome(hub);
         Some(message)
     }
 }

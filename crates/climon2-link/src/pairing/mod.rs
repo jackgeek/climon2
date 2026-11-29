@@ -173,6 +173,15 @@ impl Answer {
         [vec![self as u8], relay.encode()].concat()
     }
 
+    /// How the run ends at either end, the other end's introduction being
+    /// `other`.
+    fn outcome(self, other: Introduction) -> PairingRun {
+        match self {
+            Self::Paired => PairingRun::Paired(other),
+            Self::Full => PairingRun::Full,
+        }
+    }
+
     /// The answer and the introduction the relay's box held, or nothing
     /// when it breaks the layout: an answer that is neither 0 nor 1, or an
     /// introduction that breaks its own.

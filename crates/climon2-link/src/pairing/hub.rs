@@ -101,10 +101,8 @@ impl HubRun {
     /// opens to, or the relay refused it as full, and sends nothing more.
     fn finish(&mut self, body: &[u8]) -> Option<Vec<u8>> {
         let plaintext = self.confirmed.as_ref()?.open(Sender::Relay, body)?;
-        self.outcome = match Answer::read(&plaintext)? {
-            (Answer::Paired, relay) => PairingRun::Paired(relay),
-            (Answer::Full, _) => PairingRun::Full,
-        };
+        let (answer, relay) = Answer::read(&plaintext)?;
+        self.outcome = answer.outcome(relay);
         Some(Vec::new())
     }
 
