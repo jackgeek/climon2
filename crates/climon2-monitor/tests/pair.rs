@@ -218,6 +218,64 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     assert_eq!(record.last_linked_at, Some(record.paired_at));
 }
 
+/// Keeps tracing from deciding a callsite's interest by one thread's
+/// dispatcher alone: while only one is registered, a callsite another
+/// test's thread meets first would take that thread's interest, none.
+fn apart() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    tracing::callsite::rebuild_interest_cache();
+}
+
+/// What `pair` logs while it pairs.
+fn logged_pairing(home: &HomeLayout, address: &str, pin: &Pin) -> String {
+    let log = climon2_platform::logging::LogFile::general(home.root()).unwrap();
+    let dispatch = log.dispatch(Some("trace")).unwrap();
+    let _ = tracing::dispatcher::with_default(&dispatch, || {
+        apart();
+        pair(home, address, pin)
+    });
+    std::fs::read_to_string(log.path()).unwrap()
+}
+
+/// LOG-06 (R14, R16): a pairing's result is logged, with the relay's name
+/// and fingerprint when it paired and why when it did not; the PIN never
+/// is.
+#[test]
+fn log_06_a_pairings_result_is_logged_without_its_pin() {
+    let (_directory, home) = home();
+    let (relay, pin) = invited("buildbox");
+    let address = relay.address.to_string();
+    let logged = logged_pairing(&home, &address, &pin);
+    let fingerprint = relay.identity.public().fingerprint();
+    assert!(
+        logged.contains(&format!(
+            "relay paired relay=\"buildbox\" fingerprint=\"{fingerprint}\" address=\"{address}\""
+        )),
+        "{logged}"
+    );
+    let digits: String = pin
+        .to_string()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    assert!(
+        !logged.contains(&digits) && !logged.contains(&pin.to_string()),
+        "{logged}"
+    );
+
+    let (_directory, home) = self::home();
+    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = listener.local_address().unwrap().to_string();
+    drop(listener);
+    let logged = logged_pairing(&home, &address, &pin);
+    assert!(logged.contains("INFO"), "{logged}");
+    assert!(
+        logged.contains(&format!("relay not paired address=\"{address}\" unpaired=")),
+        "{logged}"
+    );
+}
+
 /// P15-16 (PAIR-01): each pairing makes a fresh keypair. Pairing again with
 /// a relay already recorded replaces its record; another relay gets one of
 /// its own.

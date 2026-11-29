@@ -16,12 +16,17 @@ const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 /// one line to stdout naming the relay and its key fingerprint, to compare
 /// with the relay's screen, and exits 0. Every failure is the climon2 error
 /// code, with its reason.
+/// What it does is recorded in the CLI's general log (R1, R14).
 pub(crate) fn run(address: &str) -> Result<u32, Error> {
-    let startup = Startup::read()?;
+    let startup = Startup::read_command()?;
     let pin = typed_pin()?;
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
-    let paired = links::pair(&startup.home, address, pin, largest_record)
-        .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
+    let filter = std::env::var("CLIMON2_LOG").ok();
+    let dispatch = startup.log.dispatch(filter.as_deref())?;
+    let paired = tracing::dispatcher::with_default(&dispatch, || {
+        links::pair(&startup.home, address, pin, largest_record)
+    })
+    .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired));
     Ok(0)
 }

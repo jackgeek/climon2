@@ -24,12 +24,25 @@ impl io::Write for Held {
     }
 }
 
+/// Keeps tracing from deciding a callsite's interest by one thread's
+/// dispatcher alone. While only one dispatcher is registered, a callsite
+/// another test's thread meets first takes that thread's interest, none,
+/// and keeps it; with two registered, every one is asked.
+fn apart() {
+    static SECOND: OnceLock<tracing::Dispatch> = OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    tracing::callsite::rebuild_interest_cache();
+}
+
 /// Runs `work`, and gives what it logged.
 pub(crate) fn logged(work: impl FnOnce()) -> String {
     let held = Held::default();
     let filter = Filter::parse("trace").expect("a valid filter");
     let dispatch = dispatch(CappedWriter::new(held.clone()), filter);
-    tracing::dispatcher::with_default(&dispatch, work);
+    tracing::dispatcher::with_default(&dispatch, || {
+        apart();
+        work();
+    });
     let bytes = held
         .0
         .lock()

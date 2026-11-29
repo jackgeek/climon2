@@ -106,8 +106,29 @@ pub(crate) fn incompatible(ours: &Revisions, theirs: &Revisions) -> String {
 /// pinned-key link and closes it as "hub monitor disconnected". Only then
 /// does it record the relay in `home`'s `relays.json`, connected, under the
 /// name the relay suggested: replacing the record of a relay it already
-/// knew. `largest_record` is the receive ceiling its Hello states.
+/// knew. `largest_record` is the receive ceiling its Hello states. The
+/// result is logged, with the relay's name and fingerprint when it paired
+/// (R14); the PIN never is.
 pub fn pair(
+    home: &HomeLayout,
+    address: &str,
+    pin: Pin,
+    largest_record: u32,
+) -> Result<Paired, Unpaired> {
+    let paired = paired(home, address, pin, largest_record);
+    match &paired {
+        Ok(relay) => tracing::info!(
+            relay = relay.name,
+            fingerprint = relay.fingerprint,
+            address,
+            "relay paired"
+        ),
+        Err(unpaired) => tracing::info!(address, %unpaired, "relay not paired"),
+    }
+    paired
+}
+
+fn paired(
     home: &HomeLayout,
     address: &str,
     pin: Pin,

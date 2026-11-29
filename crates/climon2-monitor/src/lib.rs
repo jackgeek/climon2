@@ -26,6 +26,8 @@ pub mod hooks;
 mod initial;
 #[cfg(unix)]
 pub mod links;
+#[cfg(test)]
+mod logged;
 mod machine;
 mod monitor;
 mod pressure;
