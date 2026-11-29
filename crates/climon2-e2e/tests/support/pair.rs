@@ -227,23 +227,28 @@ impl RelayHome {
         Self::started_in(Package::new(), args)
     }
 
-    /// As [`RelayHome::start`], but its home's session runs for `seconds`.
-    pub fn start_lasting(seconds: u32) -> Self {
-        Self::lasting(
-            Package::new(),
-            &["relay", "--listen", "127.0.0.1:0"],
-            seconds,
-        )
-    }
-
     fn started_in(package: Package, args: &[&str]) -> Self {
         Self::lasting(package, args, 120)
     }
 
     fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
+        Self::launched(package, args, seconds, &[])
+    }
+
+    /// As [`RelayHome::start`], with `env` set for the relay, such as a
+    /// test hook it reads.
+    pub fn start_with(env: &[(&str, &str)]) -> Self {
+        let args = ["relay", "--listen", "127.0.0.1:0"];
+        Self::launched(Package::new(), &args, 120, env)
+    }
+
+    fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
         let session = headless_session(&package, seconds);
         let mut relay = package.command("c2");
         relay.args(args);
+        for (name, value) in env {
+            relay.env(name, value);
+        }
         let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         let listen = listening(&mut terminal);
         Self {

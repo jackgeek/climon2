@@ -19,6 +19,28 @@ const UNIX_BYTES: u32 = 1;
 /// advertises the first 128 it finds; the rest wait for a free place.
 pub(crate) const SESSIONS_MOST: usize = 128;
 
+/// The most sessions a link's advertisement holds: [`SESSIONS_MOST`], or,
+/// in a test build only, fewer when `CLIMON2_RELAY_SESSIONS_MOST` says so,
+/// so that a packaged scenario shows sessions not served with a handful of
+/// them (ADV-06; the owner's decision of 2026-11-29).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn most() -> usize {
+    lowered(std::env::var("CLIMON2_RELAY_SESSIONS_MOST").ok().as_deref())
+}
+
+/// The most sessions a link's advertisement holds: [`SESSIONS_MOST`].
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn most() -> usize {
+    SESSIONS_MOST
+}
+
+/// [`SESSIONS_MOST`], or the fewer `hook` names; never more.
+#[cfg(feature = "test-hooks")]
+fn lowered(hook: Option<&str>) -> usize {
+    let asked = hook.and_then(|hook| hook.parse().ok());
+    asked.map_or(SESSIONS_MOST, |most: usize| most.min(SESSIONS_MOST))
+}
+
 /// What one discovery probe found, as the advertisement needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
@@ -55,12 +77,23 @@ pub(crate) struct Advertiser {
     /// room (#412, item 3).
     unserved: usize,
     complete: bool,
+    /// The most sessions it holds at once.
+    most: usize,
 }
 
 impl Advertiser {
-    /// A link connection's advertisement, which starts with nothing held.
+    /// A link connection's advertisement, which starts with nothing held
+    /// and holds at most 128 sessions.
+    #[cfg(test)]
     pub(crate) fn new(own: Option<SessionId>) -> Self {
+        Self::holding(own, SESSIONS_MOST)
+    }
+
+    /// A link connection's advertisement, which starts with nothing held
+    /// and holds at most `most` sessions at once.
+    pub(crate) fn holding(own: Option<SessionId>, most: usize) -> Self {
         Self {
+            most,
             own,
             advertised: BTreeMap::new(),
             listed: BTreeSet::new(),
@@ -98,7 +131,7 @@ impl Advertiser {
         self.live.insert(id.clone());
         let session = session(&live.metadata);
         let held = self.advertised.get(&id).map(|(held, _)| held);
-        let room = held.is_some() || self.advertised.len() < SESSIONS_MOST;
+        let room = held.is_some() || self.advertised.len() < self.most;
         let fresh = held != Some(&session);
         if !room || self.unsent.get(&id) == Some(&session) {
             return None;
@@ -505,6 +538,29 @@ pub(crate) mod tests {
                 Advertisement::SnapshotComplete,
             ]
         );
+    }
+
+    /// ADV-06 (test builds only): the hook lowers the most sessions held,
+    /// and never raises it past 128; without it, or with no number, 128.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_test_hook_only_lowers_the_most_sessions_held() {
+        assert_eq!(lowered(None), 128);
+        assert_eq!(lowered(Some("8")), 8);
+        assert_eq!(lowered(Some("500")), 128);
+        assert_eq!(lowered(Some("many")), 128);
+    }
+
+    /// ADV-06: an advertisement holding at most two sessions advertises
+    /// the first two and counts the third as not served.
+    #[test]
+    fn an_advertisement_holds_at_most_its_most() {
+        let mut advertiser = Advertiser::holding(None, 2);
+        assert!(advertiser.found(live(1, "vim")).is_some());
+        assert!(advertiser.found(live(2, "vim")).is_some());
+        assert_eq!(advertiser.found(live(3, "vim")), None);
+        advertiser.passed(true);
+        assert_eq!(advertiser.unserved(), 1);
     }
 
     /// LM3: the first 128 sessions found are advertised; a 129th waits
