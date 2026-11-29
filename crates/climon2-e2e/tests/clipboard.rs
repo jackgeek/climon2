@@ -228,11 +228,23 @@ fn chosen(terminal: &mut Terminal, label: &str) {
         .unwrap_or_else(|_| panic!("{label} never selected:\n{}", terminal.screen()));
 }
 
-/// Ends the [`copying`] sessions and waits until none is left.
+/// Ends the [`copying`] sessions and waits until their metadata is gone:
+/// a listing could race a session as it ends.
 fn finish(package: &Package) {
     fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let sessions = package.isolation.climon2_home().join("sessions");
+    let left = || {
+        fs::read_dir(&sessions).map_or(0, |entries| {
+            entries
+                .filter(|entry| {
+                    let path = entry.as_ref().unwrap().path();
+                    path.extension().is_some_and(|extension| extension == "pty")
+                })
+                .count()
+        })
+    };
     let deadline = Instant::now() + TIMEOUT;
-    while !package.list().is_empty() {
+    while left() > 0 {
         assert!(Instant::now() < deadline, "sessions never ended");
         thread::sleep(Duration::from_millis(50));
     }
