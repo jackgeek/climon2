@@ -2,3 +2,6 @@
 /target/
 /.metrics/
 __pycache__/
+
+# Coverage profiles that instrumented test processes write beside their crate.
+*.profraw
