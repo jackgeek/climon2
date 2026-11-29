@@ -450,6 +450,17 @@ the first monitor link, which it closes at once. Each machine's own
 `links/` folder records the pairing. The relay accepts both on its
 listener. On Windows `c2 monitor pair` refuses.
 
+**Current (#513):** `c2 monitor list`, `edit`, `disconnect`, `reconnect` and
+`forget` reach the same executable the same way. None of them dials: each
+reads or changes the hub monitor's `links/relays.json` and returns, and every
+process that changes that file holds the lock on `links/relays.lock` while it
+does. Only one monitor per climon2 home holds its links: the first takes the
+lock on `links/monitor.lock`, dials every relay the file remembers, watches
+the file for changes the commands make, and writes each link's live state to
+`links/links-status.json`, which `list` reads only while that lock is held. A
+later monitor shows local sessions only until the lock is free, then takes the
+links over. On Windows every link command refuses.
+
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session
 through it as it drives a local one through its own client library. The relay
