@@ -264,7 +264,7 @@ impl Links {
             invitations: invitations.clone(),
             remembered: remembered.clone(),
             authority: authority.clone(),
-            connections: AtomicU64::new(1),
+            connections: AtomicU64::default(),
             sessions,
             embedding,
             door: Door::default(),
@@ -414,13 +414,15 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
 
 /// The thread of `stream`, a connection just accepted, while a place is
 /// free for a connection that has not authenticated; otherwise it closes
-/// at once, with nothing sent.
+/// at once, with nothing sent. So does one already gone, whose peer's
+/// address cannot be read any more.
 fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     let place = relay.door.enter()?;
+    let address = stream.peer_address().ok()?;
     let relay = Arc::clone(relay);
     let admitted = relay.embedding.admitting.connection();
     Some(thread::spawn(move || {
-        connection(stream, &relay, &admitted, place);
+        connection(stream, address, &relay, &admitted, place);
     }))
 }
 
@@ -430,13 +432,18 @@ fn rest(error: &io::Error) -> Option<Duration> {
     (error.kind() != io::ErrorKind::TimedOut).then_some(ACCEPT_REST)
 }
 
-/// Runs the relay's end of one connection to its end, then stops every
-/// session stream's client and waits until each is cleaned up and joined.
-/// `admitted` holds the connection's socket and buffers in admission, and
-/// `place` its place until its link is established.
-fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut place: Place) {
+/// Runs the relay's end of one connection from `address` to its end, then
+/// stops every session stream's client and waits until each is cleaned up
+/// and joined. `admitted` holds the connection's socket and buffers in
+/// admission, and `place` its place until its link is established.
+fn connection(
+    stream: LinkStream,
+    address: SocketAddr,
+    relay: &Relay,
+    admitted: &Connection,
+    mut place: Place,
+) {
     let number = relay.connections.fetch_add(1, Ordering::Relaxed);
-    let address = stream.peer_address().ok();
     let remembered = relay.remembered.keys();
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
@@ -518,21 +525,21 @@ fn admission(
     consent.admit(number, *hub, now())
 }
 
-/// Connection `number` from `address` is over as `end` says: the relay's
+/// Connection `number` from `from` is over as `end` says: the relay's
 /// consent learns how its link ended, of a pairing attempt that failed,
 /// and of a hub monitor that could not link, sharing no link revision.
-fn over(end: &RelayEnd, relay: &Relay, number: u64, address: Option<SocketAddr>) {
+fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
     let wall = clock::wall().as_secs();
     let mut authority = relay.authority.lock();
     authority.ended(number, end.link(), wall);
-    if let (PairingRun::Failed { counted: true }, Some(from)) = (end.pairing(), address) {
+    if let PairingRun::Failed { counted: true } = end.pairing() {
         let left = match relay.invitations.invitation(now()) {
             Invitation::Live { attempts_left, .. } => attempts_left,
             _ => 0,
         };
         authority.failed(from, left, wall);
     }
-    if let (Opening::Incompatible { theirs }, Some(from)) = (end.opening(), address) {
+    if let Opening::Incompatible { theirs } = end.opening() {
         let theirs = theirs.clone();
         authority.incompatible(Incompatible { from, theirs }, wall);
     }
@@ -582,14 +589,14 @@ fn stream_sessions(
 struct Held {
     connection: u64,
     /// Where it comes from, unauthenticated.
-    address: Option<SocketAddr>,
+    address: SocketAddr,
     /// The key of the hub monitor it linked, once it has.
     key: Option<PublicKey>,
     sessions: Serving,
 }
 
 impl Held {
-    fn new(connection: u64, address: Option<SocketAddr>) -> Self {
+    fn new(connection: u64, address: SocketAddr) -> Self {
         Self {
             connection,
             address,
@@ -628,7 +635,7 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
         let linked = Linked {
             name: display_name(peer.hello.name()),
             fingerprint: peer.key.fingerprint(),
-            address: held.address.unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0))),
+            address: held.address,
             since: wall,
             release: display_name(peer.hello.release()),
         };
