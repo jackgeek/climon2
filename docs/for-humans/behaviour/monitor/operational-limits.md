@@ -670,7 +670,14 @@ What the relay does within these limits:
   `deadlines.delivery_stall_ms`, a release-constant fraction, is left
   deliberately and ends as fallen behind, before the client library's own
   stall deadline could fail it. The session keeps running, and the hub
-  monitor's passive retry reopens the stream.
+  monitor's passive retry reopens the stream. The wait is a time, but the
+  session daemon also bounds what it queues for one attachment: 16 MiB of
+  live output. A session that writes that much while the relay waits is
+  dropped by its daemon before the relay leaves, as a local client that falls
+  that far behind is. Its stream then ends with its Leave unconfirmed. The
+  owner accepted this on 2026-11-29;
+  [#519](https://github.com/jackgeek/climon2/issues/519) may revisit it with
+  measurements.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
 - **Sending.** A link connection never waits for a hub monitor that reads
