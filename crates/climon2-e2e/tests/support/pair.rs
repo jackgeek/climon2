@@ -92,18 +92,43 @@ pub fn rows(screen: &str) -> Vec<String> {
 /// The selector's rows on `screen` once it is drawn whole: a line between
 /// its separator and its bottom border with one side border only, or no
 /// bottom border yet, is a frame the terminal has only begun to receive.
+/// A hub monitor's status strip (#511) is not a row.
 fn drawn(screen: &str) -> Option<Vec<String>> {
+    let lines = interior(screen)?;
+    Some(
+        lines
+            .into_iter()
+            .filter(|row| !row.is_empty() && !is_strip(row))
+            .collect(),
+    )
+}
+
+/// The status strip of a hub monitor's selector on `screen`, once it is
+/// drawn whole: the line that starts with a relay's state mark (#511).
+pub fn strip(screen: &str) -> Option<String> {
+    interior(screen)?.into_iter().find(|line| is_strip(line))
+}
+
+/// Whether a line inside the selector is its status strip: each starts
+/// with a relay's state mark, which no status does.
+fn is_strip(line: &str) -> bool {
+    line.starts_with(['●', '○'])
+}
+
+/// What lies inside the selector's side borders on each line between its
+/// separator and its bottom border, once it is drawn whole.
+fn interior(screen: &str) -> Option<Vec<String>> {
     let below = screen
         .lines()
         .skip_while(|line| !line.contains('╟'))
         .skip(1);
-    let mut rows = Vec::new();
+    let mut lines = Vec::new();
     for line in below {
         if line.contains('╚') {
-            return Some(rows);
+            return Some(lines);
         }
-        if let Some(row) = inside(line)?.filter(|row| !row.is_empty()) {
-            rows.push(row);
+        if let Some(row) = inside(line)? {
+            lines.push(row);
         }
     }
     None

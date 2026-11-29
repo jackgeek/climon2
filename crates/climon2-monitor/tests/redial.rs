@@ -194,7 +194,7 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     dialling.clock.advance(SECOND);
     dialling.until(LinkState::Linked);
     served.close(RelayClose::Restarting);
-    dialling.redials_in(2 * SECOND, "upgrade");
+    dialling.redials_in(2 * SECOND, "relay restarting for an upgrade");
     dialling.leave();
 }
 

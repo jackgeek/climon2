@@ -6,6 +6,7 @@
 //! and withdraws its remote rows (#502); each gets its client through a
 //! session stream (#503), as a local row gets its client.
 use crate::{
+    down::Label,
     machine::{Machine, SessionAt},
     subject::Subject,
     terminal::Presentation,
@@ -151,10 +152,6 @@ pub enum Recovery {
     /// (owner decision on #116, 2026-11-16).
     Gone,
 }
-
-/// The status of a row whose relay shares no link revision with this
-/// monitor (#199, item 2): one of the two machines must upgrade.
-const UPGRADE: &str = "Upgrade";
 
 /// The top row's error slot for a row whose release is loading slowly
 /// (owner decision on #120, 2026-11-16).
@@ -387,27 +384,30 @@ impl Row {
         self.standing_while(None)
     }
 
-    /// [`Row::standing`], while the row's relay may be down: since when, if
-    /// it is.
-    fn standing_while(&self, down: Option<SystemTime>) -> (Group, SystemTime, String) {
+    /// [`Row::standing`], while the row's relay may be down: what its rows
+    /// say, and since when, if it is.
+    fn standing_while(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, String) {
         let (group, at, status) = self.undeleted(down);
         let deleting = self.deleting.map(|deleting| deleting.label().to_owned());
         (group, at, deleting.unwrap_or(status))
     }
 
     /// The row's ordering group, the time it sorts by within it, and its
-    /// status: a final outcome first, then why its relay is down, since
-    /// `down`, then a connected row's current status, otherwise its
-    /// not-connected condition since the monitor recorded entering it. A
-    /// down relay's rows sort where Disconnected rows sort (#199, item 2).
-    fn undeleted(&self, down: Option<SystemTime>) -> (Group, SystemTime, String) {
+    /// status: a final outcome first, then the label of its relay's link
+    /// being down, since `down`, then a connected row's current status,
+    /// otherwise its not-connected condition since the monitor recorded
+    /// entering it. A down relay's rows sort where Disconnected rows sort
+    /// (#199, item 2).
+    fn undeleted(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, String) {
         let connected = matches!(self.connection, Connection::Connected { .. });
         match (self.ended, down, self.status.filter(|_| connected)) {
             (Some((outcome, at)), ..) => {
                 let (group, label) = outcome.shown();
                 (group, at, label)
             }
-            (None, Some(since), _) => (Group::Disconnected, since, UPGRADE.to_owned()),
+            (None, Some((label, since)), _) => {
+                (Group::Disconnected, since, label.text().to_owned())
+            }
             (None, None, Some(status)) => (
                 Group::Status(status.state),
                 status.changed,
@@ -632,9 +632,9 @@ pub(crate) struct Registry {
     /// The name of each relay this monitor remembers, for the machine
     /// column.
     relays: BTreeMap<PublicKey, String>,
-    /// The relays whose link was refused as incompatible, each since the
-    /// monitor first heard so, until a link to it is established again.
-    incompatible: BTreeMap<PublicKey, SystemTime>,
+    /// The relays whose link is down, each with what its rows say and
+    /// since when, until a link to it is established again (#511).
+    down: BTreeMap<PublicKey, (Label, SystemTime)>,
     /// Why the latest discovery pass was incomplete, if it was.
     incomplete: Option<String>,
 }
@@ -647,7 +647,7 @@ impl Registry {
             rows: BTreeMap::new(),
             dismissed: BTreeSet::new(),
             relays: BTreeMap::new(),
-            incompatible: BTreeMap::new(),
+            down: BTreeMap::new(),
             incomplete: None,
         }
     }
@@ -696,7 +696,7 @@ impl Registry {
     /// previous one advertised is discarded as if withdrawn, before its
     /// fresh snapshot arrives (#195). Returns every session it held.
     pub(crate) fn relinked(&mut self, relay: PublicKey) -> Vec<SessionAt> {
-        self.incompatible.remove(&relay);
+        self.down.remove(&relay);
         let held: Vec<_> = self
             .rows
             .keys()
@@ -707,28 +707,27 @@ impl Registry {
         held
     }
 
-    /// `relay`'s link is down: each of its rows recovers as `recovery`
-    /// says, while the hub monitor redials or for good (#198, item 8).
-    pub(crate) fn down(&mut self, relay: PublicKey, recovery: &Recovery) {
+    /// `relay`'s link is down at `now`: each of its rows recovers as
+    /// `recovery` says, while the hub monitor redials or for good (#198,
+    /// item 8), and every one without a final outcome says `label`, since
+    /// the monitor first heard that label, keeping its history (#199,
+    /// item 2; V17).
+    pub(crate) fn down(
+        &mut self,
+        relay: PublicKey,
+        recovery: &Recovery,
+        label: Label,
+        now: SystemTime,
+    ) {
         let rows = self.rows.iter_mut();
         for (_, row) in rows.filter(|(id, _)| id.machine == Machine::Relay(relay)) {
             row.recover(recovery.clone());
         }
-    }
-
-    /// Whether `relay` refused its link, sharing no link revision with
-    /// this monitor: since `since`, the first time it was heard to, or
-    /// not at all. While it does its rows say `Upgrade`, and keep their
-    /// history (V17).
-    pub(crate) fn incompatible(&mut self, relay: PublicKey, since: Option<SystemTime>) {
-        match since {
-            Some(now) => {
-                self.incompatible.entry(relay).or_insert(now);
-            }
-            None => {
-                self.incompatible.remove(&relay);
-            }
-        }
+        let since = match self.down.get(&relay) {
+            Some(&(said, since)) if said == label => since,
+            _ => now,
+        };
+        self.down.insert(relay, (label, since));
     }
 
     /// `relay` advertised `session`, new or changed: its row lists what
@@ -904,14 +903,14 @@ impl Registry {
             .rows
             .iter()
             .map(|(id, row)| {
-                let (group, at, status) = row.standing_while(self.upgrade_since(id.machine));
+                let (group, at, status) = row.standing_while(self.down_since(id.machine));
                 let view = View {
                     id: id.clone(),
                     status,
                     machine: self.machine(id.machine),
                     label: row.label(),
                     // A not-connected row's status holds since it sorts by:
-                    // its relay's refusal, when that names it.
+                    // its relay's link going down, when that names it.
                     since: [row.since, at][usize::from(group == Group::Disconnected)],
                 };
                 ((group, Reverse(at)), view)
@@ -925,13 +924,10 @@ impl Registry {
 }
 
 impl Registry {
-    /// Since when `machine` is a relay whose link is refused as
-    /// incompatible, if it is.
-    fn upgrade_since(&self, machine: Machine) -> Option<SystemTime> {
-        match machine {
-            Machine::Relay(relay) => self.incompatible.get(&relay).copied(),
-            Machine::Local => None,
-        }
+    /// What `machine`'s rows say while it is a relay whose link is down,
+    /// and since when, if it is.
+    fn down_since(&self, machine: Machine) -> Option<(Label, SystemTime)> {
+        self.down.get(&machine.relay()?).copied()
     }
 
     /// The machine column's text for `machine`, while there is a column.
@@ -1980,10 +1976,11 @@ mod tests {
 }
 
 #[cfg(test)]
-mod upgrade_tests {
-    //! REV-02 (pure supplement; #199, item 2; V17): the rows of a relay
-    //! that refused its link as incompatible.
+mod down_tests {
+    //! SEL-02 and REV-02 (pure supplements; #199, item 2; V17): the rows
+    //! of a relay whose link is down.
     use super::*;
+    use crate::down::Behind;
     use std::time::Duration;
 
     const FIRST: PublicKey = PublicKey::from_bytes([1; 32]);
@@ -2020,14 +2017,14 @@ mod upgrade_tests {
         registry.rows().into_iter().map(row).collect()
     }
 
-    /// The rows of an incompatible relay say `Upgrade` since the monitor
-    /// first heard it refuse, whatever their connection or current status,
-    /// and sort where Disconnected rows sort; a final row keeps its
-    /// outcome, and a confirmed Delete still shows. Another relay's rows
-    /// are untouched, and its link going down for another reason, or a
-    /// link established again, ends it.
+    /// The rows of a relay whose link is down say its label since the
+    /// monitor first heard that label, whatever their connection or current
+    /// status, and sort where Disconnected rows sort; a final row keeps its
+    /// outcome, and a confirmed Delete still shows. Each recovers as the
+    /// link's ending says. Another relay's rows are untouched; a new label
+    /// starts its own time, and a link established again ends it.
     #[test]
-    fn an_incompatible_relays_rows_say_upgrade_until_it_links_again() {
+    fn sel_02_a_down_relays_rows_say_its_label_until_it_links_again() {
         let mut registry = Registry::new(None);
         registry.relay(FIRST, "buildbox".to_owned());
         registry.relay(SECOND, "laptop".to_owned());
@@ -2064,8 +2061,10 @@ mod upgrade_tests {
         );
         registry.confirm(&remote(FIRST, 4));
 
-        registry.incompatible(FIRST, Some(at(5)));
-        registry.incompatible(FIRST, Some(at(9)));
+        let retrying = Recovery::Retrying("buildbox: incompatible".to_owned());
+        let upgrade = Label::Upgrade(Behind::Monitor);
+        registry.down(FIRST, &retrying, upgrade, at(5));
+        registry.down(FIRST, &retrying, upgrade, at(9));
         assert_eq!(
             rows(&registry),
             [
@@ -2077,16 +2076,39 @@ mod upgrade_tests {
             ]
         );
         assert_eq!(registry.eligible(), Some(remote(SECOND, 1)));
+        assert_eq!(registry.recovery(&remote(FIRST, 2)), Some(&retrying));
+        assert_eq!(registry.recovery(&remote(SECOND, 1)), None);
 
-        let upgrading = |registry: &Registry| {
+        let says = |registry: &Registry| -> Vec<String> {
             let rows = registry.rows().into_iter();
-            rows.filter(|row| row.status == UPGRADE).count()
+            let buildbox = rows.filter(|row| row.machine.as_deref() == Some("buildbox"));
+            let at = |row: &View| row.since.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+            buildbox
+                .map(|row| format!("{}|{}", row.status, at(&row).as_secs()))
+                .collect()
         };
-        registry.incompatible(FIRST, None);
-        assert_eq!(upgrading(&registry), 0, "a relay down for another reason");
-        registry.incompatible(FIRST, Some(at(10)));
-        assert_eq!(upgrading(&registry), 2);
+        let rejected = Recovery::Rejected("buildbox: disconnected".to_owned());
+        for (label, text, now, recovery) in [
+            (Label::LinkLost, "Link lost", 10, &retrying),
+            (Label::OnHold, "On hold", 11, &retrying),
+            (Label::Disconnected, "Disconnected", 12, &rejected),
+        ] {
+            registry.down(FIRST, recovery, label, at(now));
+            let down = format!("{text}|{now}");
+            let terminating = format!("Terminating|{now}");
+            assert_eq!(
+                says(&registry),
+                ["Succeeded|1", &down, &down, &terminating],
+                "{text}"
+            );
+            assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(recovery));
+        }
         registry.relinked(FIRST);
-        assert_eq!(upgrading(&registry), 0, "a relay linked again");
+        let labels = ["Link lost", "On hold", "Upgrade"];
+        let rows = registry.rows();
+        let still = rows
+            .iter()
+            .filter(|row| labels.contains(&row.status.as_str()));
+        assert_eq!(still.count(), 0, "a relay linked again: {rows:?}");
     }
 }
