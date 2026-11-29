@@ -322,6 +322,11 @@ fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
     };
     assert_eq!(ended.reason, EndReason::FellBehind, "{said:?}");
     assert_eq!(ended.leave, LEAVE_CONFIRMED, "{ended:?}");
+    assert_eq!(
+        ended.retry,
+        climon2_core::native::RETRY_PASSIVE,
+        "{ended:?}"
+    );
     let events = said
         .iter()
         .filter(|record| matches!(record, RelayStream::Event(_)));
