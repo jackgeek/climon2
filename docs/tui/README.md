@@ -11,6 +11,7 @@ colours are listed, with their `ST-` IDs, in
 
 | File | Decides |
 |---|---|
+| [HANDOFF.md](HANDOFF.md) | For the agent who builds the design: when to start, what to amend first, open conflicts, order of work, and when it is done. |
 | [monitor-ui.md](monitor-ui.md) | Inventory of today's monitor interface and how to wire a new design into the code. |
 | [drawers.md](drawers.md) | The top and sessions drawers, chrome on and off, their states, layout, focus, animation and settings. |
 | [keyboard.md](keyboard.md) | The two key modes, commands and default keys, the kitty keyboard protocol, the command palette, the key bindings screen and remapping. |
