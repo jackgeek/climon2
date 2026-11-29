@@ -44,8 +44,8 @@ pub(crate) struct View {
 fn unserved(view: &View) -> Option<String> {
     match view.unserved {
         0 => None,
-        1 => Some(" 1 session is not served: at most 128 are".to_owned()),
-        count => Some(format!(" {count} sessions are not served: at most 128 are")),
+        1 => Some(" 1 session is not served".to_owned()),
+        count => Some(format!(" {count} sessions are not served")),
     }
 }
 
@@ -356,15 +356,9 @@ mod tests {
         };
         assert_eq!(
             trimmed(&view(3))[3..5],
-            [
-                " 3 sessions are not served: at most 128 are",
-                " PIN 1234-5678"
-            ]
+            [" 3 sessions are not served", " PIN 1234-5678"]
         );
-        assert_eq!(
-            trimmed(&view(1))[3],
-            " 1 session is not served: at most 128 are"
-        );
+        assert_eq!(trimmed(&view(1))[3], " 1 session is not served");
         assert_eq!(trimmed(&view(0))[3], " PIN 1234-5678");
     }
 

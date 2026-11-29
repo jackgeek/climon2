@@ -339,53 +339,34 @@ fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
     hub.assert_clean();
 }
 
-/// The packaged hub monitor in a terminal tall enough to list 130 rows,
-/// with its selector open.
-fn tall_hub_monitor(hub: &Package) -> climon2_test_term::Terminal {
-    let home = hub.isolation.climon2_home();
-    let suppressed = "{\"version\":1,\"suppress_key_introduction\":true}\n";
-    fs::write(home.join("monitor-preferences.json"), suppressed).unwrap();
-    let config = json!({"monitor": {"show_key_hints": false}});
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
-    let mut command = hub.command("c2");
-    command.arg("monitor");
-    let mut terminal = climon2_test_term::Terminal::spawn(command, 150, 120).unwrap();
-    terminal.send("\x1ds").unwrap();
-    terminal.wait_for_text("╟", TIMEOUT).unwrap();
-    terminal
-}
-
-/// ADV-06 at the Relay and Pair layers (LM3, RT2): with 130 live sessions
-/// in its home, the relay advertises 128 and says on its screen that 2 are
-/// not served; the hub monitor lists the 128.
+/// ADV-06 at the Relay and Pair layers (LM3, RT2; the owner's decision of
+/// 2026-11-29): with 10 live sessions in its home and, in a test build,
+/// room to advertise 8 (`CLIMON2_RELAY_SESSIONS_MOST`), the relay
+/// advertises 8 and says on its screen that 2 are not served, and the hub
+/// monitor lists the 8. The real 128 is proven by the unit and Link tests.
+/// A release archive has no test hook: there all 10 are advertised and
+/// listed, and the screen says nothing of sessions not served.
 #[test]
-fn adv_06_a_relay_with_more_than_128_sessions_serves_128_and_says_so() {
-    let mut relay = RelayHome::start_lasting(900);
-    let others: Vec<String> = thread::scope(|scope| {
-        let starting: Vec<_> = (0..8)
-            .map(|lane| {
-                let package = &relay.package;
-                scope.spawn(move || {
-                    let count = 129 / 8 + usize::from(lane < 129 % 8);
-                    let start = || headless(package, &["/bin/sleep", "900"]);
-                    (0..count).map(|_| start()).collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        starting
-            .into_iter()
-            .flat_map(|lane| lane.join().unwrap())
-            .collect()
-    });
-    assert_eq!(others.len(), 129);
+fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
+    let mut relay = RelayHome::start_with(&[("CLIMON2_RELAY_SESSIONS_MOST", "8")]);
+    let others: Vec<String> = (0..9)
+        .map(|_| headless(&relay.package, &["/bin/sleep", "120"]))
+        .collect();
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let mut monitor = tall_hub_monitor(&hub);
-    relay.wait_for(" 2 sessions are not served: at most 128 are");
-    let served = |screen: &str| rows(screen).len() == 128;
+    let mut monitor = hub_monitor_with(&hub, json!({}));
+    let listed = [8, 10][usize::from(support::library::archive())];
+    let served = |screen: &str| rows(screen).len() == listed;
     if monitor.wait_for_screen(TIMEOUT, served).is_err() {
         panic!("{} rows", rows(&monitor.screen()).len());
+    }
+    if support::library::archive() {
+        thread::sleep(Duration::from_secs(2));
+        let screen = relay.screen();
+        assert!(!screen.contains("not served"), "{screen}");
+    } else {
+        relay.wait_for(" 2 sessions are not served");
     }
 
     leave(monitor);
