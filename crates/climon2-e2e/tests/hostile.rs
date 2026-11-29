@@ -389,6 +389,22 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     assert_eq!(monitor.title(), None);
     assert_eq!(monitor.host_requests(), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
+
+    // The links dialog (#512) lists the relay by its name and the release
+    // its Hello stated, each clipped to its column, as text; the forget
+    // confirmation names it whole.
+    monitor.send("\x1dl").unwrap();
+    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…";
+    shows(&mut monitor, listed);
+    monitor.send("\x1b[3~").unwrap();
+    shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
+    // Each bare Escape is taken once a focus report follows it.
+    monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
+    let closed = |screen: &str| !screen.contains("┌ Links ");
+    monitor.wait_for_screen(TIMEOUT, closed).unwrap();
+    assert_eq!(monitor.title(), None);
+    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert!(monitor.modes().alternate_screen);
     leave(monitor);
 
     let logged = logs(&hub);
