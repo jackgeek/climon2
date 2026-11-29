@@ -270,9 +270,9 @@ fn sel_05_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_cho
 }
 
 /// SEL-06 at the Monitor layer (#199, item 6): the selector gains no link
-/// action. Its help names none, and the letters of the links dialog's
-/// actions typed in the selector only search: the relay stays linked and
-/// its record unchanged.
+/// action. Its help names none, past the binding that opens the links
+/// dialog, and the letters of the links dialog's actions typed in the
+/// selector only search: the relay stays linked and its record unchanged.
 #[test]
 fn sel_06_the_selector_has_no_link_actions() {
     let hub = Package::new();
@@ -286,6 +286,12 @@ fn sel_06_the_selector_has_no_link_actions() {
     monitor.send("\x1d?").unwrap();
     shows(&mut monitor, "In the session list:");
     let help = monitor.screen().to_lowercase();
+    // Prefix+l opens the links dialog, which is not the selector (#512).
+    assert!(
+        help.contains("ctrl+] then l  open the links dialog"),
+        "{help}"
+    );
+    let help = help.split("in the session list:").nth(1).unwrap();
     for action in [
         "pair",
         "rename",
