@@ -28,9 +28,17 @@ _Avoid_: Client library, monitor
 The reusable form of a client hosted by another program.
 _Avoid_: Client executable, daemon library
 
+**Client embedding**:
+The running of client library instances inside another program, one for each session it is connected to, as a monitor and a relay both do.
+_Avoid_: Session hosting, hosting (a host is the user's outer terminal)
+
 **Monitor**:
 A program that lets the user interact with one session at a time and switch between sessions through clients it owns.
 _Avoid_: Dashboard, multiplexer, switcher
+
+**Monitor library**:
+The planned reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface and the web monitor are both built.
+_Avoid_: Monitor core, monitor backend, engine
 
 **Virtual terminal**:
 A model of a session's screen, kept current from the session's output; the session daemon's is the source of truth, and a monitor's is a copy.
@@ -319,6 +327,10 @@ _Avoid_: Pause, block, lockout
 A numbered, frozen edition of everything two ends of a monitor link say to each other, from pairing to relayed records.
 _Avoid_: Link version, protocol version
 
+**Pairing**:
+The remembered trust between one hub monitor and one relay, created by a link invitation and ended when either side forgets the other.
+_Avoid_: Trusted device, known host, bond
+
 **Remote session**:
 A session that a hub monitor reaches through a monitor link.
 _Avoid_: Relayed session, foreign session
@@ -419,6 +431,22 @@ _Avoid_: Fake app, mock TUI
 **Client library stand-in**:
 A clearly labelled, test-only client library that is exact or carries one deliberate defect, and is never shipped; carrying a defect, it is a faulty library.
 _Avoid_: Mock library, fake library
+
+**Link peer stand-in**:
+A clearly labelled, test-only program that speaks the monitor link's bytes as a hub monitor or as a relay, exact or carrying one deliberate defect, and is never shipped.
+_Avoid_: Mock relay, fake hub, malicious peer
+
+**On-path proxy**:
+A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.
+_Avoid_: Man in the middle, network simulator
+
+**Protocol transcript**:
+The recorded bytes of one complete exchange in one link revision, made with fixed test keys and fixed randomness, that each end must reproduce exactly and that never changes once that link revision ships.
+_Avoid_: Golden file, wire capture
+
+**Content fixture**:
+A recording of one scripted real session, holding the client interface events it produced and the unencrypted link records they become, that every operating system's test run replays on both ends of a monitor link.
+_Avoid_: Session capture, sample data
 
 **Second-release fixture**:
 A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, and a session daemon with its release compiled in and a private behaviour of its own, so that a call or a connection crossing releases shows. It is never shipped.
