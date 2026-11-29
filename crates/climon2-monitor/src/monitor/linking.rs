@@ -5,7 +5,7 @@
 //! forgotten one's sessions leave the list (story 98).
 use super::{Event, LinkNews, Monitor, ids};
 use crate::{
-    action::Linking,
+    action::{Change, Linking},
     delete,
     down::{self, Label},
     registry::Recovery,
@@ -30,16 +30,19 @@ impl Monitor {
             Linking::Pair { address, pin } => {
                 self.remote.pair(address, pin).err().map(LinkNews::Unpaired)
             }
-            Linking::Edit {
-                relay,
-                name,
-                address,
-            } => changed(self.edit(&relay, name.as_deref(), address.as_deref())),
-            Linking::Disconnect(relay) => changed(self.remote.disconnect(&relay, true)),
-            Linking::Reconnect(relay) => changed(self.reconnect(&relay)),
-            Linking::Forget(relay) => changed(self.forget(relay)),
+            Linking::Relay(relay, change) => changed(self.change(&relay, change)),
         };
         self.tell(news);
+    }
+
+    /// Makes `change` to the remembered relay with key `relay`.
+    fn change(&mut self, relay: &PublicKey, change: Change) -> Result<(), String> {
+        match change {
+            Change::Edit { name, address } => self.edit(relay, name.as_deref(), address.as_deref()),
+            Change::Disconnect => self.remote.disconnect(relay, true),
+            Change::Reconnect => self.reconnect(relay),
+            Change::Forget => self.forget(*relay),
+        }
     }
 
     /// Changes a relay's name and address, and names it so in the machine

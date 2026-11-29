@@ -187,25 +187,25 @@ fn dlg_01_the_highlighted_relay_is_disconnected_or_reconnected_at_once() {
     let key_of = |index: usize| listed[index].relay;
     assert_eq!(
         inputs(&mut dialog, &[key(b"r"), key(b"d")], &listed),
-        [Linking::Disconnect(key_of(0))]
+        [Linking::Relay(key_of(0), Change::Disconnect)]
     );
     let asked = inputs(&mut dialog, &[DOWN, key(b"d"), key(b"r")], &listed);
     assert_eq!(
         asked,
         [
-            Linking::Disconnect(key_of(1)),
-            Linking::Reconnect(key_of(1))
+            Linking::Relay(key_of(1), Change::Disconnect),
+            Linking::Relay(key_of(1), Change::Reconnect)
         ]
     );
     let asked = inputs(&mut dialog, &[DOWN, DOWN, key(b"d"), key(b"r")], &listed);
     assert!(asked.is_empty(), "pair again offers neither");
     let asked = inputs(&mut dialog, &[UP, UP, UP, key(b"d")], &listed);
-    assert_eq!(asked, [Linking::Disconnect(key_of(0))]);
+    assert_eq!(asked, [Linking::Relay(key_of(0), Change::Disconnect)]);
     dialog.input(&DOWN, &listed);
     let reordered = [listed[2].clone(), listed[1].clone()];
     assert_eq!(
         inputs(&mut dialog, &[key(b"d")], &reordered),
-        [Linking::Disconnect(key_of(1))],
+        [Linking::Relay(key_of(1), Change::Disconnect)],
         "the highlight follows its relay"
     );
     let gone = [listed[2].clone()];
@@ -307,10 +307,14 @@ fn pair_09_a_new_relay_is_named_and_a_taken_name_is_asked_for_again() {
     ] {
         assert!(form.contains(&line), "{line:?} in {form:?}");
     }
-    let rename = |name: &str| Linking::Edit {
-        relay: paired(false).relay,
-        name: Some(name.to_owned()),
-        address: None,
+    let rename = |name: &str| {
+        Linking::Relay(
+            paired(false).relay,
+            Change::Edit {
+                name: Some(name.to_owned()),
+                address: None,
+            },
+        )
     };
     assert_eq!(
         inputs(&mut dialog, &[enter()], &listed),
@@ -393,11 +397,13 @@ fn dlg_02_one_form_edits_the_name_and_the_address() {
     keys.extend(typed("!"));
     keys.push(enter());
     let asked = inputs(&mut dialog, &keys, &listed);
-    let edit = Linking::Edit {
-        relay: listed[1].relay,
-        name: Some("yak2!".to_owned()),
-        address: Some("10.0.0.2:7223".to_owned()),
-    };
+    let edit = Linking::Relay(
+        listed[1].relay,
+        Change::Edit {
+            name: Some("yak2!".to_owned()),
+            address: Some("10.0.0.2:7223".to_owned()),
+        },
+    );
     assert_eq!(asked, [edit]);
     dialog.heard(&LinkNews::Refused(
         "another relay is already named yak2!".to_owned(),
@@ -446,7 +452,7 @@ fn dlg_02_forget_asks_first_with_cancel_focused() {
     let (_, reversed) = rendered(&dialog, &listed, 100, 30);
     assert!(reversed.ends_with("[ Forget ]"), "{reversed}");
     let asked = inputs(&mut dialog, &[enter()], &listed);
-    assert_eq!(asked, [Linking::Forget(listed[0].relay)]);
+    assert_eq!(asked, [Linking::Relay(listed[0].relay, Change::Forget)]);
     assert_eq!(dialog.form, None);
     dialog.input(&del, &listed);
     dialog.input(&ESCAPE, &listed);
@@ -584,7 +590,8 @@ fn the_keys_named_follow_the_prefix_and_lines_are_clipped() {
     assert!(in_form(&lines, " Forget the relay ").contains(&"Forget buildbox?".to_owned()));
 }
 
-/// Mouse reports and focus reports do nothing in the dialog.
+/// Focus reports, unknown prefix keys and keypad keys do nothing in the
+/// dialog.
 #[test]
 fn the_dialog_takes_only_keys_and_pastes() {
     let mut dialog = opened();
@@ -592,8 +599,10 @@ fn the_dialog_takes_only_keys_and_pastes() {
     for input in [
         Routed::Focus(true),
         Routed::Unknown(0x1d, Key::Bytes(b"q".to_vec())),
+        Routed::Key(Key::Keypad(b'p')),
     ] {
         assert_eq!(dialog.input(&input, &listed), None);
     }
     assert!(dialog.is_open());
+    assert_eq!(dialog.form, None, "a keypad key is not a letter");
 }

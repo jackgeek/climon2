@@ -70,8 +70,9 @@ pub struct Paste {
 }
 
 /// What the user does to a relay's link (spec #488; the links dialog,
-/// #474). Each change but a pairing is made at once, and an
-/// [`Event::Link`](crate::Event::Link) says what it came to.
+/// #474): pairs with a relay, or changes one already remembered. Each
+/// change is made at once, and an [`Event::Link`](crate::Event::Link) says
+/// what it came to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Linking {
     /// Pairs with the relay at `address` by the PIN of its link invitation
@@ -79,21 +80,27 @@ pub enum Linking {
     /// there. The pairing runs off the consumer's thread, and its outcome
     /// arrives as an event of a later step. One pairing runs at a time.
     Pair { address: String, pin: Pin },
-    /// Changes a remembered relay's name, address or both, with no PIN
-    /// (#474, items 9 and 11): a name another relay has is refused.
+    /// Changes the remembered relay with this key.
+    Relay(PublicKey, Change),
+}
+
+/// A change to a remembered relay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Change {
+    /// Its name, address or both, with no PIN (#474, items 9 and 11): a
+    /// name another relay has is refused.
     Edit {
-        relay: PublicKey,
         name: Option<String>,
         address: Option<String>,
     },
     /// Disconnect: its link closes, and it is not dialled again until it
     /// is reconnected, across restarts (#474, item 12).
-    Disconnect(PublicKey),
+    Disconnect,
     /// Reconnect: a disconnected relay, or one that waits to be dialled
     /// again, is dialled at once, skipping the rest of the wait (#477,
     /// item 11).
-    Reconnect(PublicKey),
-    /// Forgets a remembered relay (#474, item 13): its link closes now,
-    /// its sessions leave the list, and linking again needs a new PIN.
-    Forget(PublicKey),
+    Reconnect,
+    /// Forgets it (#474, item 13): its link closes now, its sessions leave
+    /// the list, and linking again needs a new PIN.
+    Forget,
 }
