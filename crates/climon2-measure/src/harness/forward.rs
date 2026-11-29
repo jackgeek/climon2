@@ -146,8 +146,8 @@ fn paced(
         if read == 0 {
             return Ok(());
         }
-        to.write_all(&buffer[..read])?;
         carried.fetch_add(read as u64, Ordering::Relaxed);
+        to.write_all(&buffer[..read])?;
         // What was allowed but not read goes back.
         pace.tokens += (allowed - read) as u64;
     }

@@ -7,12 +7,14 @@ use super::{
     Probes, SETUP,
     candidate::{Candidate, Session, User},
     forward::Forwarder,
-    options, selector, switch,
+    options,
+    sampler::{Baseline, Streaks},
+    selector, switch,
 };
 use crate::{
     evaluate::Probe,
     relay::{Relayed, Streams, total_bytes},
-    sample::{self, Tick},
+    sample::Usage,
 };
 use climon2_core::config::RelayLimits;
 use climon2_test_term::Terminal;
@@ -25,8 +27,10 @@ use std::{
 };
 
 /// The bytes a second the link carries from the relay to the hub monitor:
-/// the selected session's sustained rate, for every remote session at once.
-pub const LINK_RATE: u32 = 256 * 1024;
+/// a quarter of what one remote session writes.
+pub const LINK_RATE: u32 = 64 * 1024;
+/// How long a remote session must hold a client to be a target.
+const SETTLED: Duration = Duration::from_secs(1);
 const ROWS: u16 = 24;
 const COLS: u16 = 120;
 /// The key bar of a relay nobody is linked to.
@@ -38,6 +42,10 @@ pub struct Remote {
     terminal: Terminal,
     forwarder: Forwarder,
     pub sessions: Vec<Session>,
+    /// The remote sessions with a client once the hub monitor was ready,
+    /// which it takes control of in turn: one waiting for the relay's
+    /// resources is listed by its command line, not its title.
+    pub targets: Vec<Session>,
     user: User,
 }
 
@@ -65,6 +73,7 @@ impl Remote {
                 terminal,
                 forwarder,
                 sessions,
+                targets: Vec::new(),
                 user,
             }),
             Err(error) => {
@@ -78,17 +87,49 @@ impl Remote {
         self.sessions.iter().map(|session| session.daemon).collect()
     }
 
+    /// Records as the targets the remote sessions that have held a client,
+    /// by `baseline`, for [`SETTLED`], once one has or [`SETUP`] has passed,
+    /// and gives how many: the relay connects only briefly to a session it
+    /// then refuses as out of resources, and a loaded hub monitor's streams
+    /// may open after its local sessions' clients.
+    pub fn settle(&mut self, baseline: Baseline) -> u32 {
+        let mut streaks = Streaks::default();
+        let start = Instant::now();
+        loop {
+            let at = start.elapsed();
+            let daemons = self.sessions.iter().map(|session| session.daemon);
+            streaks.observe(
+                at,
+                daemons.map(|daemon| (daemon, baseline.connected(daemon))),
+            );
+            let held = streaks.held(at);
+            let settled: Vec<i32> = held
+                .into_iter()
+                .filter(|(_, began)| at.saturating_sub(*began) >= SETTLED)
+                .map(|(daemon, _)| daemon)
+                .collect();
+            if !settled.is_empty() || at >= SETUP {
+                let sessions = self.sessions.iter();
+                let targets = sessions.filter(|session| settled.contains(&session.daemon));
+                self.targets = targets.cloned().collect();
+                return self.targets.len() as u32;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// The relay's root process.
     pub fn pid(&self) -> i32 {
         self.terminal.pid()
     }
 
-    /// The relay's side of the run: its process tree's `ticks`, and
-    /// `admitted` of its sessions with a client once the hub monitor was
-    /// ready.
-    pub fn relayed(&self, ticks: &[Tick], admitted: u32) -> Relayed {
+    /// The relay's side of the run at the window's end, before the hub
+    /// monitor leaves and so ends every stream: `admitted` of its sessions
+    /// had a client once the hub monitor was ready. Its usage is the
+    /// sampler's, added once the sampler has finished.
+    pub fn relayed(&self, admitted: u32) -> Relayed {
         Relayed {
-            usage: sample::usage(ticks),
+            usage: Usage::default(),
             total_bytes: total_bytes(&RelayLimits::default()),
             link_rate: LINK_RATE,
             link_bytes: self.forwarder.carried(),
@@ -124,15 +165,16 @@ impl Drop for Remote {
 }
 
 /// One second of a relay flood's window: every fifth the hub monitor
-/// selects the next remote session, and so takes control of it, so that its
-/// flood crosses the link; otherwise the selector opens and closes. Typed
-/// input is not probed: its echo scrolls away between frames.
+/// selects the next of the remote targets, and so takes control of it, so
+/// that its flood crosses the link; otherwise the selector opens and
+/// closes. Typed input is not probed: its echo scrolls away between frames.
 pub(super) fn step(remote: &Remote, terminal: &mut Terminal, probes: &mut Probes, second: u32) {
-    if !second.is_multiple_of(5) {
+    let targets = &remote.targets;
+    if !second.is_multiple_of(5) || targets.is_empty() {
         return selector(terminal, probes);
     }
-    let next = (second / 5 + 1) as usize % remote.sessions.len();
-    let switched = switch(terminal, &remote.sessions[next].title, false, probes);
+    let next = (second / 5 + 1) as usize % targets.len();
+    let switched = switch(terminal, &targets[next].title, false, probes);
     probes.record(Probe::Switch, switched);
 }
 

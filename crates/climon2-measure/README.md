@@ -89,14 +89,15 @@ geometry's largest PERF-01 population (100, or the 100 offered for capacity at
 remote, in place of local ones:
 
 1. The newer half, `r006`... for 10 sessions, run in a second isolated user's
-   home and write 1048576 B/s each, four times the sustained rate. The rest,
+   home and write 262144 B/s each, the sustained rate. The rest,
    `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
    does, with the PIN its pair box shows.
 3. The hub monitor dials a loopback forwarder in the harness rather than the
    relay. The forwarder carries the hub monitor's bytes at once and the
-   relay's at 262144 B/s, with a burst of a tenth of a second's worth: the
+   relay's at 65536 B/s, a quarter of one remote session's output, with a
+   burst of a tenth of a second's worth: the
    hub monitor reading slowly, as the relay sees it.
 4. The monitor runs alone, at the default limits: a remote session has no
    standalone client to compare, and LIM-07 sets no target, so no repeat
@@ -120,11 +121,13 @@ The run also records the relay:
 - its `relay.limits.memory.total_bytes`, the default 268435456;
 - the bytes the forwarder carried from the relay to the hub monitor;
 - how many remote sessions had a client once the hub monitor was ready;
-- from the relay's general log, how many session streams opened, fell behind
-  and ended. A stream that ended without falling behind, while its session
-  runs on, was dropped by the session daemon: its client queued more than the
-  daemon's 16 MiB for one attachment before the relay's fall-behind deadline.
-  The owner accepted that on 2026-11-29, and these counts measure it.
+- from the relay's general log at the window's end, before the hub monitor
+  leaves and so ends every stream, how many session streams opened, fell
+  behind and ended. The log does not say why a stream that did not fall
+  behind ended. The cause known for a running session is its daemon dropping
+  the relay's client, which queued more than the daemon's 16 MiB for one
+  attachment before the relay's fall-behind deadline. The owner accepted that
+  on 2026-11-29, and these counts measure it.
 
 A relay flood fails only when the relay's resident memory rises above its
 memory total, or when no remote session had a client at all. Latency, the
@@ -189,7 +192,7 @@ per run. `report.json` keeps every latency sample.
 | LIM-07 outcome: the relay within its memory total and remote sessions measured; no latency or throughput target | `relay::tests::the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured`, `the_memory_total_is_read_from_the_relay_limits`, `report::tests::a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits` |
 | LIM-07 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-07 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
-| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::tests::the_row_to_click_is_the_one_labelled_with_the_title` |
+| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::rows::tests::the_row_to_click_is_the_one_labelled_with_the_title` |
 | Command line | `args::tests::*`; xtask `measure::tests::measure_runs_the_release_harness_with_the_given_flags` |
 | Workflow placement (release candidates and dispatch, three runners, not on pull requests, not gating publication) | `xtask/tests/workflows.rs` |
 
