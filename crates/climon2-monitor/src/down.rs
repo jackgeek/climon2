@@ -85,11 +85,19 @@ pub(crate) fn explained(
     next: Option<Instant>,
     now: Instant,
 ) -> String {
+    format!("{UNLINKED} {relay}: {}", reason(relay, ending, next, now))
+}
+
+/// Why the link to the relay called `relay` is down after `ending`, and
+/// what happens next, dialled again at `next`, if ever, on the links'
+/// clock, which reads `now`: as the strip and the links dialog's detail
+/// strip say it (#474, item 3).
+pub(crate) fn reason(relay: &str, ending: Ending, next: Option<Instant>, now: Instant) -> String {
     let then = match next {
         Some(next) => redialled(relay, ending, next.saturating_duration_since(now)),
         None => stopped(ending).to_owned(),
     };
-    format!("{UNLINKED} {relay}: {}; {then}", ending.why)
+    format!("{}; {then}", ending.why)
 }
 
 /// What happens next to a relay called `relay` dialled again in `wait`

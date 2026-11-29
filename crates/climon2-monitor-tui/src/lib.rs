@@ -14,6 +14,7 @@ mod frames;
 mod host;
 mod introduction;
 mod keys;
+mod links;
 mod mouse;
 mod paint;
 #[cfg(unix)]
@@ -188,6 +189,8 @@ fn also(status: io::Result<u32>, why: &str) -> io::Error {
 struct Device {
     screen: Screen,
     introduction: KeyIntroduction,
+    /// The links dialog (#512).
+    links: links::LinksDialog,
     selector: Selector,
     /// The Delete confirmation, while it is open over the selector (#117).
     deleting: Option<Confirmation>,
@@ -198,9 +201,10 @@ struct Device {
 }
 
 impl Consumer for Device {
-    /// Whether the selector or the key introduction covers the canvas.
+    /// Whether the selector, the links dialog or the key introduction
+    /// covers the canvas.
     fn covered(&self) -> bool {
-        screen::covered(&self.selector, &self.introduction)
+        screen::covered(&self.selector, &self.links, &self.introduction)
     }
 
     fn focused(&self) -> bool {
@@ -247,9 +251,15 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Dismiss)
     // Leaving the selector back to the selected session.
     | library::Action::Look(Look::Acknowledge)
-    // Reconnect in the links dialog, which comes with #512: until then the
-    // user of this interface does not reach it.
-    | library::Action::Link(library::Linking::Reconnect(_)) => {}
+    // Pair, then Enter in its form, in the links dialog.
+    | library::Action::Link(library::Linking::Pair { .. })
+    // Enter in the links dialog's naming or edit form.
+    | library::Action::Link(library::Linking::Edit { .. })
+    // d and r in the links dialog.
+    | library::Action::Link(library::Linking::Disconnect(_))
+    | library::Action::Link(library::Linking::Reconnect(_))
+    // Forget in the links dialog's confirmation.
+    | library::Action::Link(library::Linking::Forget(_)) => {}
 };
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -308,6 +318,7 @@ impl Interface {
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
                 introduction: KeyIntroduction::new(prefix, preference, hints),
+                links: links::LinksDialog::new(prefix),
                 selector,
                 deleting: None,
                 host_focused: true,
@@ -419,6 +430,8 @@ impl Interface {
             .take()
             .filter(|confirmation| monitor.listed(confirmation.target()));
         self.device.selector.update(&self.monitor.rows());
+        let hub = self.monitor.strip(None).is_some();
+        self.device.selector.keep_strip(hub);
     }
 
     /// Delivers the library's `events` to the host and to what the
@@ -437,8 +450,10 @@ impl Interface {
             library::Event::Bell => self.output.queue(BEL),
             library::Event::Selected => {
                 self.device.introduction.close();
+                self.device.links.close();
                 self.device.selector.close();
             }
+            library::Event::Link(news) => self.device.links.heard(&news),
             library::Event::Removed { id, before, after } => {
                 self.device.selector.dismissed(&id, &before, &after);
             }
@@ -512,9 +527,12 @@ impl Interface {
         self.monitor.frame(now, &self.device);
         let titling = self.monitor.titling(now, &self.device);
         let rows = self.monitor.rows();
+        let relays = self.monitor.relays();
         let device = &mut self.device;
         let scene = Scene {
             introduction: &device.introduction,
+            links: &device.links,
+            relays: &relays,
             rows: &rows,
             selector: &device.selector,
             strip: self
@@ -766,6 +784,7 @@ impl Interface {
             Action::KeyIntroduction => self.device.introduction.open(),
             Action::Jump => self.jump(),
             Action::SessionList => self.session_list(),
+            Action::Links => self.links(),
         }
         None
     }
@@ -781,14 +800,14 @@ impl Interface {
                 self.jump();
                 None
             }
-            Action::KeyIntroduction | Action::SessionList => None,
+            Action::KeyIntroduction | Action::SessionList | Action::Links => None,
         }
     }
 
-    /// Prefix+s opens the selector, unless the modal key introduction is
-    /// open.
+    /// Prefix+s opens the selector, unless the modal key introduction or
+    /// the links dialog is open.
     fn session_list(&mut self) {
-        if self.device.introduction.is_open() {
+        if self.device.introduction.is_open() || self.device.links.is_open() {
             return;
         }
         let area = self.device.screen.menu();
@@ -796,6 +815,14 @@ impl Interface {
         self.device
             .selector
             .open(&rows, self.monitor.selected(), area);
+    }
+
+    /// Prefix+l opens the links dialog (#512), unless the modal key
+    /// introduction is open.
+    fn links(&mut self) {
+        if !self.device.introduction.is_open() {
+            self.device.links.open();
+        }
     }
 
     /// Prefix+j (spec #73, "Attention jump target"; #114): the library
@@ -829,6 +856,8 @@ impl Interface {
     fn modal_input(&mut self, input: &Routed) {
         if self.device.introduction.is_open() {
             self.introduction_input(input);
+        } else if self.device.links.is_open() {
+            self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
         } else if self
@@ -844,6 +873,15 @@ impl Interface {
     fn introduction_input(&mut self, input: &Routed) {
         if let Routed::Key(key) = input {
             self.device.introduction.key(key);
+        }
+    }
+
+    /// Input for the open links dialog: what it asks for, the library does,
+    /// and the dialog hears what that came to.
+    fn links_input(&mut self, input: &Routed) {
+        let relays = self.monitor.relays();
+        if let Some(linking) = self.device.links.input(input, &relays) {
+            self.ask(library::Action::Link(linking));
         }
     }
 

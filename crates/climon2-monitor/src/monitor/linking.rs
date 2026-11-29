@@ -1,0 +1,105 @@
+//! What the monitor does for the links dialog (#512; #474): it pairs,
+//! edits, disconnects, reconnects and forgets remembered relays, and tells
+//! its consumer what each came to. A relay paired with is linked at once
+//! and named in the machine column; a renamed one is named anew; a
+//! forgotten one's sessions leave the list (story 98).
+use super::{Event, LinkNews, Monitor, ids};
+use crate::{action::Linking, delete};
+use climon2_link::PublicKey;
+
+/// Why a relay that forgot this hub monitor is not reconnected.
+const PAIR_FIRST: &str = "the relay no longer remembers this monitor: pair with it again";
+
+impl Monitor {
+    /// Does what `linking` asks, and tells its consumer what that came to,
+    /// at once, or for a pairing once it ends.
+    pub(super) fn link(&mut self, linking: Linking) {
+        let done = match linking {
+            Linking::Pair { address, pin } => {
+                let started = self.remote.pair(address, pin);
+                return self.tell(started.err().map(LinkNews::Unpaired));
+            }
+            Linking::Edit {
+                relay,
+                name,
+                address,
+            } => self.edit(&relay, name.as_deref(), address.as_deref()),
+            Linking::Disconnect(relay) => self.remote.disconnect(&relay, true),
+            Linking::Reconnect(relay) => self.reconnect(&relay),
+            Linking::Forget(relay) => self.forget(relay),
+        };
+        self.tell(Some(
+            done.map_or_else(LinkNews::Refused, |()| LinkNews::Changed),
+        ));
+    }
+
+    /// Changes a relay's name and address, and names it so in the machine
+    /// column.
+    fn edit(
+        &mut self,
+        relay: &PublicKey,
+        name: Option<&str>,
+        address: Option<&str>,
+    ) -> Result<(), String> {
+        self.remote.edit(relay, name, address)?;
+        self.rename(relay);
+        Ok(())
+    }
+
+    /// Reconnects a disconnected relay, and dials it at once; a relay that
+    /// forgot this hub monitor needs pairing again first (CM19).
+    fn reconnect(&mut self, relay: &PublicKey) -> Result<(), String> {
+        if self.remote.pairs_again(relay) {
+            return Err(PAIR_FIRST.to_owned());
+        }
+        self.remote.disconnect(relay, false)?;
+        self.remote.reconnect(relay);
+        Ok(())
+    }
+
+    /// Forgets a relay: its sessions' rows go, and nothing retries them.
+    /// A selected one gives its selection up as a removed row does.
+    fn forget(&mut self, relay: PublicKey) -> Result<(), String> {
+        self.remote.forget(&relay)?;
+        let before = self.registry.rows();
+        let gone = self.registry.forget(relay);
+        let after = self.registry.rows();
+        let selected = self.selected.clone().filter(|id| gone.contains(id));
+        if let Some(id) = selected {
+            self.select(delete::fallback(&id, &ids(&before), &ids(&after)));
+        }
+        for id in gone {
+            self.terminals.remove(&id);
+            self.supervisor.forget(id.clone());
+            let (before, after) = (before.clone(), after.clone());
+            self.events.push(Event::Removed { id, before, after });
+        }
+        Ok(())
+    }
+
+    /// The pairing under way, once it ends: a relay paired with is linked
+    /// and named.
+    pub(super) fn pairing(&mut self) {
+        let Some(outcome) = self.remote.paired() else {
+            return;
+        };
+        let news = outcome.and_then(|(paired, record)| {
+            let held = self.remote.remember(&record);
+            held.map_err(|error| format!("paired, but its link cannot be held: {error}"))?;
+            self.rename(&paired.relay);
+            Ok(paired)
+        });
+        self.tell(Some(news.map_or_else(LinkNews::Unpaired, LinkNews::Paired)));
+    }
+
+    /// The machine column names `relay` as it is remembered now.
+    fn rename(&mut self, relay: &PublicKey) {
+        if let Some(known) = self.remote.known(relay) {
+            self.registry.relay(*relay, known.name.clone());
+        }
+    }
+
+    fn tell(&mut self, news: Option<LinkNews>) {
+        self.events.extend(news.map(Event::Link));
+    }
+}
