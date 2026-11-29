@@ -187,3 +187,36 @@ fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
     served.say(session(1, "vim"));
     leave(&mut monitor);
 }
+
+/// Owner decision, 2026-11-29: a Reconnect while the relay waits to be
+/// dialled again shows it as Dialling until that dial ends; this relay
+/// takes the connection but has not answered yet.
+#[test]
+fn a_reconnect_while_a_relay_waits_shows_it_dialling() {
+    use climon2_monitor::{Action, Linking};
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::PLAY);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let slow = r#"{"monitor": {"limits": {"retry":
+        {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}}}"#;
+    let mut monitor = started_with(&root, slow);
+    let served = relay.serve(own.public());
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &[ROW]);
+    served.drop_link();
+    let home = layout(&root);
+    let state = |state: &'static str| {
+        let home = home.clone();
+        move |_: &Monitor| listing::list(&home).unwrap()[0].state.as_deref() == Some(state)
+    };
+    until(&mut monitor, state("Link lost"));
+    let key = relay.identity.public();
+    let reconnect = Action::Link(Linking::Reconnect(key));
+    monitor.act(reconnect, Instant::now(), &Fake);
+    until(&mut monitor, state("Dialling"));
+    let served = relay.serve(own.public());
+    until(&mut monitor, state("Linked"));
+    served.say(session(1, "vim"));
+    leave(&mut monitor);
+}
