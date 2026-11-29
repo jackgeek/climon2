@@ -114,12 +114,17 @@ pub(crate) fn reconnect(relay: &str) -> Result<u32, Error> {
     changed(|home| remembered::reconnect(home, relay))
 }
 
-/// Makes `change` in this home's store: 0 once it is written.
+/// Makes `change` in this home's store, logging what it did to the CLI's
+/// general log, at the level `CLIMON2_LOG` sets (R1, R14): 0 once it is
+/// written.
 fn changed(
     change: impl FnOnce(&climon2_core::layout::HomeLayout) -> Result<(), Refused>,
 ) -> Result<u32, Error> {
-    let startup = Startup::read()?;
-    change(&startup.home).map_err(|unchanged| Error::new(CLIMON2_ERROR, unchanged))?;
+    let startup = Startup::read_command()?;
+    let filter = std::env::var("CLIMON2_LOG").ok();
+    let dispatch = startup.log.dispatch(filter.as_deref())?;
+    tracing::dispatcher::with_default(&dispatch, || change(&startup.home))
+        .map_err(|refused| Error::new(CLIMON2_ERROR, refused))?;
     Ok(0)
 }
 

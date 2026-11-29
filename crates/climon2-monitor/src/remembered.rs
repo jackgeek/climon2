@@ -51,32 +51,60 @@ impl fmt::Display for Refused {
 }
 
 /// Changes the name, the address or both of the remembered relay `relay`
-/// names, as `edit` says (CM7, D11).
+/// names, as `edit` says (CM7, D11). What it did is logged (R14).
 pub fn edit(home: &HomeLayout, relay: &str, edit: &Edit) -> Result<(), Refused> {
-    let key = key(&named(home, relay)?);
-    links::edit(home, &key, edit.name(), edit.address())?;
-    Ok(())
+    let edited = named(home, relay)
+        .map_err(Refused::from)
+        .and_then(|record| {
+            Ok(links::edit(
+                home,
+                &key(&record),
+                edit.name(),
+                edit.address(),
+            )?)
+        });
+    logged("edited", relay, edited)
 }
 
-/// Disconnects the remembered relay `relay` names (CM16, D12, ST10).
+/// Disconnects the remembered relay `relay` names (CM16, D12, ST10). What
+/// it did is logged (R14).
 pub fn disconnect(home: &HomeLayout, relay: &str) -> Result<(), Refused> {
-    let key = key(&named(home, relay)?);
-    links::disconnect(home, &key, true)?;
-    Ok(())
+    let disconnected = named(home, relay)
+        .map_err(Refused::from)
+        .and_then(|record| Ok(links::disconnect(home, &key(&record), true)?));
+    logged("disconnected", relay, disconnected)
 }
 
 /// Reconnects the remembered relay `relay` names (CM16, D12). A relay that
 /// forgot this hub monitor is refused: only pairing again links it (CM19).
+/// What it did is logged (R14).
 pub fn reconnect(home: &HomeLayout, relay: &str) -> Result<(), Refused> {
-    let record = named(home, relay)?;
-    if record.forgotten_by_relay {
-        return Err(Refused::PairAgain {
-            argument: relay.to_owned(),
-            name: record.name,
+    let reconnected = named(home, relay)
+        .map_err(Refused::from)
+        .and_then(|record| {
+            if record.forgotten_by_relay {
+                return Err(Refused::PairAgain {
+                    argument: relay.to_owned(),
+                    name: record.name,
+                });
+            }
+            Ok(links::disconnect(home, &key(&record), false)?)
         });
+    logged("reconnected", relay, reconnected)
+}
+
+/// Logs what a command did, `done` to the relay as it now stands, or why
+/// it did not to the one `argument` named (R14), and says which.
+fn logged(done: &str, argument: &str, result: Result<Relay, Refused>) -> Result<(), Refused> {
+    match &result {
+        Ok(record) => tracing::info!(
+            relay = record.name,
+            fingerprint = key(record).fingerprint(),
+            "relay {done}"
+        ),
+        Err(refused) => tracing::info!(named = argument, %refused, "relay not {done}"),
     }
-    links::disconnect(home, &key(&record), false)?;
-    Ok(())
+    result.map(drop)
 }
 
 /// The record of the one remembered relay `relay` names in `home`. A home
