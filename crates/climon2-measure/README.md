@@ -90,8 +90,7 @@ remote, in place of local ones:
 
 1. The newer half, `r006`... for 10 sessions, run in a second isolated user's
    home and write 1048576 B/s each, four times the sustained rate. The rest,
-   `s001`..., are local: `s001` is selected and silent, and the others write
-   at the background rate.
+   `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
    does, with the PIN its pair box shows.
@@ -101,8 +100,13 @@ remote, in place of local ones:
    hub monitor reading slowly, as the relay sees it.
 4. The monitor runs alone, at the default limits: a remote session has no
    standalone client to compare, and LIM-07 sets no target, so no repeat
-   with a sufficient configuration runs. Each second a typed probe goes to
-   `s001`, and every fifth second the selector opens.
+   with a sufficient configuration runs.
+5. A session daemon sends its display only to the client that controls the
+   session, so passive streams carry little. The hub monitor therefore
+   starts with the first remote session selected, and so controlled, and
+   every fifth second selects the next remote one through the selector
+   (a switch probe). In the other seconds the selector opens and closes.
+   Typed input is not probed: its echo scrolls away between frames.
 
 A remote session counts as connected as a local one does: while its daemon
 holds more descriptors than with no client. The relay's client holds them for
@@ -114,6 +118,7 @@ The run also records the relay:
 - its process tree's processor time, resident memory, threads and
   descriptors, sampled with the others;
 - its `relay.limits.memory.total_bytes`, the default 268435456;
+- the bytes the forwarder carried from the relay to the hub monitor;
 - how many remote sessions had a client once the hub monitor was ready;
 - from the relay's general log, how many session streams opened, fell behind
   and ended. A stream that ended without falling behind, while its session

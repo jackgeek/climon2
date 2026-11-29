@@ -181,6 +181,7 @@ fn relay_json(relayed: &Relayed) -> Value {
         "usage": usage_json(&relayed.usage),
         "memory_total_bytes": relayed.total_bytes,
         "link_rate_bytes_per_second": relayed.link_rate,
+        "link_bytes": relayed.link_bytes,
         "remote_offered": relayed.offered,
         "remote_admitted": relayed.admitted,
         "streams": {
@@ -308,7 +309,7 @@ impl Report {
             }
         }
         text.push_str(&self.qualification_markdown());
-        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Selector p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Selector p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for record in &self.records {
             text.push_str(&record_rows(record));
         }
@@ -324,7 +325,7 @@ impl Report {
         }
         "\n## Relays (LIM-07: within relay.limits, no latency or throughput target)\n\n\
          | Case | Relay CPU % | Relay RSS mean/max MiB | Memory total MiB | Remote admitted | \
-         Link B/s | Streams opened/fell behind/ended | Outcome |\n|---|---|---|---|---|---|---|---|\n"
+         Link B/s | Link MiB | Streams opened/fell behind/ended | Outcome |\n|---|---|---|---|---|---|---|---|---|\n"
             .to_owned()
             + &rows
     }
@@ -390,7 +391,7 @@ fn relay_rows(record: &Record) -> Vec<String> {
         .map(|relayed| {
             let streams = relayed.streams;
             format!(
-                "| `{}` | {:.1} | {}/{} | {} | {}/{} | {} | {}/{}/{} | {} |\n",
+                "| `{}` | {:.1} | {}/{} | {} | {}/{} | {} | {} | {}/{}/{} | {} |\n",
                 record.case,
                 relayed.usage.cpu_percent,
                 mib(relayed.usage.resident_mean),
@@ -399,6 +400,7 @@ fn relay_rows(record: &Record) -> Vec<String> {
                 relayed.admitted,
                 relayed.offered,
                 relayed.link_rate,
+                mib(relayed.link_bytes),
                 streams.opened,
                 streams.fell_behind,
                 streams.ended,
@@ -624,6 +626,7 @@ mod tests {
             },
             total_bytes: 256 << 20,
             link_rate: 262_144,
+            link_bytes: 5 << 20,
             offered: 5,
             admitted: 4,
             streams: crate::relay::Streams {
@@ -676,7 +679,7 @@ mod tests {
         for line in [
             "# PERF-01 and LIM-07 measurement",
             "## Relays (LIM-07: within relay.limits, no latency or throughput target)",
-            "| `LIM-07/80x24/10/relay-flood` | 12.5 | 3.0/4.0 | 256.0 | 4/5 | 262144 | 7/2/3 | met |",
+            "| `LIM-07/80x24/10/relay-flood` | 12.5 | 3.0/4.0 | 256.0 | 4/5 | 262144 | 5.0 | 7/2/3 | met |",
             "| `LIM-07/80x24/10/relay-flood` | monitor | defaults | 9/100 |",
         ] {
             assert!(markdown.contains(line), "{line}\n{markdown}");
@@ -694,6 +697,7 @@ mod tests {
                 },
                 "memory_total_bytes": 256 << 20,
                 "link_rate_bytes_per_second": 262_144,
+                "link_bytes": 5 << 20,
                 "remote_offered": 5,
                 "remote_admitted": 4,
                 "streams": {"opened": 7, "fell_behind": 2, "ended": 3},
