@@ -105,7 +105,7 @@ fn presentation(arguments: &CliArgs) -> String {
 }
 
 /// Runs `command` inside the invocation's climon2 home, once the home is
-/// known to be this host's (ADR 0011), or, with `force`, also when another host
+/// known to be this host's (ADR 0014), or, with `force`, also when another host
 /// owns it or its record cannot be read, with a warning.
 fn logged(
     force: bool,

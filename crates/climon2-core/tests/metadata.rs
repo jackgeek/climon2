@@ -178,7 +178,7 @@ fn adr0005_session_origin_rejects_malformed_machine_ids_and_namespaces() {
     assert!(read(&record).is_err());
 }
 
-/// #133 / ADR 0011: when both origins have a stable machine ID, it alone
+/// #133 / ADR 0014: when both origins have a stable machine ID, it alone
 /// decides whether they are one host, whatever their PID namespaces (WSL2,
 /// LXC/LXD, systemd-nspawn and Flatpak get a new one at every start). Without
 /// one on either side, the PID namespace decides, both ways round.

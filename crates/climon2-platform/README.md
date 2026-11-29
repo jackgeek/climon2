@@ -108,7 +108,7 @@ dispatch or shell-specific logic.
   kept. `origin::{Sources, current_at}` (Linux) read the same from injected
   paths. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
 - `owner::check(home) -> Result<(), Refusal>` is the home owner check of ADR
-  0011, which every command that uses a home and the daemon make first: a
+  0014, which every command that uses a home and the daemon make first: a
   home without an `owner` record is claimed for this host (an owner-only file
   of its own, hard-linked into place, so racing first claims agree); a home
   another host owns is `Refusal::Foreign`; a recorded home this host cannot
@@ -598,7 +598,7 @@ and on CI it fails without the account.
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
 sources.
 
-`tests/owner.rs` (every OS, #133, ADR 0011), with injected origins:
+`tests/owner.rs` (every OS, #133, ADR 0014), with injected origins:
 `issue133_the_first_check_claims_the_home_and_its_host_passes`,
 `issue133_another_machine_or_pid_namespace_is_refused`,
 `issue133_an_unreadable_origin_claims_nothing_and_cannot_pass_an_owner`,

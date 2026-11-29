@@ -114,7 +114,7 @@ fn list_reclaims_a_stale_session_whose_daemon_is_gone() {
     assert!(!socket.exists(), "the stale socket is removed");
 }
 
-/// #133 / ADR 0011: after a forced release, a home can hold sessions its
+/// #133 / ADR 0014: after a forced release, a home can hold sessions its
 /// earlier owner created on another machine, where a daemon's PID means
 /// nothing here. Such a session is kept although its socket refuses and its
 /// PID is gone here; one recorded on this machine is reclaimed as before.

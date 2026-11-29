@@ -2,7 +2,7 @@
 //! the boot ID, and the PID namespace, as the inode of `/proc/self/ns/pid`. A
 //! PID namespace that cannot be read is an error.
 //!
-//! Only a stable machine ID is recorded (ADR 0011). A machine without one (as
+//! Only a stable machine ID is recorded (ADR 0014). A machine without one (as
 //! in many container images), or whose ID does not survive a reboot (the
 //! transient one systemd mounts from `/run/machine-id` over
 //! `/etc/machine-id`, or one on the tmpfs or overlay root of a live system),

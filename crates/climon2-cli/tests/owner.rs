@@ -1,4 +1,4 @@
-//! #133 / ADR 0011: one climon2 home, one host. A command that uses a home
+//! #133 / ADR 0014: one climon2 home, one host. A command that uses a home
 //! another machine or container owns exits 125 with the refusal before it
 //! starts, attaches, lists or kills anything; help and version still answer.
 //! `c2 home` shows the owner without checking or claiming, and `c2 home

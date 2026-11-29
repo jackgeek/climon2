@@ -32,7 +32,7 @@ the daemon it started (`daemon::stop`), as Unix stops it with signals.
 `src/client.rs` holds what `attach` and `kill` share: selecting one live
 session and the session version's client command.
 Every command that uses a climon2 home checks its owner first, in `logged`,
-before it prunes logs or starts, attaches, lists or kills anything (ADR 0011,
+before it prunes logs or starts, attaches, lists or kills anything (ADR 0014,
 #133). A home another machine or container owns exits 125 with the refusal,
 unless `--force` was given (`CliArgs::Forced`; among `exec`'s options, in any
 order with `--headless` and `--nested`, and first for the others). The owner

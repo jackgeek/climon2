@@ -23,14 +23,14 @@ pub enum CliArgs {
     Monitor,
     /// `home`: the climon2 home, its owner and whether this host owns it.
     Home,
-    /// `home release [--force]`: remove the home's owner record (ADR 0011);
+    /// `home release [--force]`: remove the home's owner record (ADR 0014);
     /// `--force` releases it while it holds sessions, this host's or another's.
     HomeRelease {
         force: bool,
     },
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
-    /// is used anyway, unclaimed (ADR 0011).
+    /// is used anyway, unclaimed (ADR 0014).
     Forced(Box<CliArgs>),
     Help,
     Version,
@@ -187,7 +187,7 @@ fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     Ok(forced(exec, options.contains(&ExecOption::Force)))
 }
 
-/// `command`, given `--force` or not (ADR 0011).
+/// `command`, given `--force` or not (ADR 0014).
 fn forced(command: CliArgs, force: bool) -> CliArgs {
     if force {
         CliArgs::Forced(Box::new(command))
@@ -196,7 +196,7 @@ fn forced(command: CliArgs, force: bool) -> CliArgs {
     }
 }
 
-/// exec's options. `--force` (ADR 0011) is one of them, so it goes in any
+/// exec's options. `--force` (ADR 0014) is one of them, so it goes in any
 /// order with the others, as the other commands' only option it comes first.
 #[derive(Clone, Copy, PartialEq)]
 enum ExecOption {

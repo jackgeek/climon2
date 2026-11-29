@@ -489,7 +489,7 @@ tests, which speak no post-hello protocol:
   cannot read its origin warns `session origin unavailable; the metadata
   records none` (`errno=`) and records none.
 - `issue133_a_daemon_refuses_a_home_another_host_owns`: before anything
-  else, a daemon checks the home owner (ADR 0011). In a home another machine
+  else, a daemon checks the home owner (ADR 0014). In a home another machine
   or container owns it reports `this climon2 home belongs to another machine
   or container, or cannot be checked` with 125, logs the full refusal, and
   creates no session files. `issue133_a_forced_daemon_uses_a_home_another_host_owns`:

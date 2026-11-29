@@ -51,7 +51,7 @@ impl LinuxProcessIdentity {
 
 /// Where a process runs (#133): its machine and, on Linux, its PID namespace.
 /// A session daemon records its own as `daemon_origin` for diagnostics (ADR
-/// 0005), and a climon2 home records its owner's (ADR 0011).
+/// 0005), and a climon2 home records its owner's (ADR 0014).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionOrigin {
     /// Absent where the machine has no stable identity to read, as in many
@@ -65,7 +65,7 @@ pub struct SessionOrigin {
 }
 
 impl SessionOrigin {
-    /// Whether two origins are the same host (ADR 0011): when both have a
+    /// Whether two origins are the same host (ADR 0014): when both have a
     /// stable machine ID, it alone decides, since WSL2, LXC/LXD,
     /// systemd-nspawn and Flatpak get a new PID namespace at every start.
     /// Otherwise the PID namespace decides.

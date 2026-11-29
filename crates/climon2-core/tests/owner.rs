@@ -1,4 +1,4 @@
-//! #133 / ADR 0011: the home owner record's format, how an origin reads in a
+//! #133 / ADR 0014: the home owner record's format, how an origin reads in a
 //! diagnostic, and the refusals' messages.
 use climon2_core::{
     metadata::SessionOrigin,
@@ -88,7 +88,7 @@ fn issue133_refusals_name_the_owner_and_the_way_forward() {
     );
 }
 
-/// #133 / ADR 0011: `--force` skips a foreign or unreadable record, handing it
+/// #133 / ADR 0014: `--force` skips a foreign or unreadable record, handing it
 /// back for the warning; without it, and for a host that cannot read its own
 /// origin, the refusal stands.
 #[test]

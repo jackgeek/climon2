@@ -173,7 +173,7 @@ fn daemon_identity() -> io::Result<(u64, Option<climon2_core::metadata::LinuxPro
     Ok((start_time, process::linux_identity(pid)?))
 }
 
-/// Optional and for diagnostics only (#133, ADR 0011), so a failed read is only
+/// Optional and for diagnostics only (#133, ADR 0014), so a failed read is only
 /// a warning.
 fn daemon_origin() -> Option<climon2_core::metadata::SessionOrigin> {
     climon2_platform::origin::current()
@@ -194,7 +194,7 @@ fn inherited_depth() -> NonZeroU32 {
         .unwrap_or(NonZeroU32::MIN)
 }
 
-/// The climon2 home must belong to this host (ADR 0011), unless `exec --force`
+/// The climon2 home must belong to this host (ADR 0014), unless `exec --force`
 /// forced it. The CLI checked it before starting this daemon; the daemon checks
 /// again before anything else, logging why it refuses or what it skips.
 pub fn owned(options: &Options) -> Result<(), Failure> {

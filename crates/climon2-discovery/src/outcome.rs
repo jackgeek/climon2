@@ -51,7 +51,7 @@ pub enum Uncertainty {
     DaemonAlive,
     /// The socket is missing or refuses, but the daemon was created on another host, where its
     /// PID means something else: the home's earlier owner, before a forced release (#133, ADR
-    /// 0011). Never cleaned up here.
+    /// 0014). Never cleaned up here.
     CreatedElsewhere,
     /// The socket is missing or refuses, and the daemon's identity cannot be checked.
     IdentityUnknown(io::Error),
@@ -185,7 +185,7 @@ enum Daemon {
 }
 
 /// A daemon's identity is checked only where it was created: a record whose origin is another
-/// host's (ADR 0011) is never proven gone here. A record without an origin, from an older
+/// host's (ADR 0014) is never proven gone here. A record without an origin, from an older
 /// writer, is checked here as it always was.
 fn daemon(metadata: &SessionMetadata) -> io::Result<Daemon> {
     if created_elsewhere(metadata)? {

@@ -731,7 +731,7 @@ fn linux_daemon_identity_alone_proves_a_session_stale() {
     assert_eq!(files.map(|file| file.exists()), [true, true, false]);
 }
 
-/// #133 / ADR 0011, DSC-04 Contract case (uncertain disappearance): after a forced release, a
+/// #133 / ADR 0014, DSC-04 Contract case (uncertain disappearance): after a forced release, a
 /// home can hold sessions its earlier owner created. With its socket missing and its PID gone
 /// here, a session whose origin is another host's is uncertain, created elsewhere, and kept
 /// even when cleanup is requested. One whose origin is this host's, and one from an older
