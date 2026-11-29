@@ -97,3 +97,44 @@ fn a_note_that_is_not_text_reads_as_no_note() {
     fs::write(&path, [0xff, 0xfe]).unwrap();
     assert_eq!(busy(home_lock::take(&path)), "");
 }
+
+/// #513: a taker that waits gets the lock as soon as its holder lets go,
+/// and not before; a holder that waited is a holder like any other.
+#[test]
+fn a_waiting_taker_holds_the_lock_once_its_holder_lets_go() {
+    use std::{sync::mpsc, thread, time::Duration};
+    let (_folder, path) = folder();
+    let first = held(home_lock::take(&path));
+    let (taken, told) = mpsc::channel();
+    let waiting = path.clone();
+    let waiter = thread::spawn(move || {
+        let held = home_lock::wait(&waiting).unwrap();
+        taken.send(()).unwrap();
+        held
+    });
+    assert!(
+        told.recv_timeout(Duration::from_millis(300)).is_err(),
+        "it waits while the lock is held"
+    );
+    drop(first);
+    told.recv_timeout(Duration::from_secs(10))
+        .expect("it takes the lock once it is free");
+    let _second = waiter.join().unwrap();
+    assert_eq!(busy(home_lock::take(&path)), "");
+    let mode = fs::symlink_metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o600);
+}
+
+/// #513: waiting for a lock never opens it through a link, nor in a
+/// missing folder.
+#[test]
+fn a_waiting_taker_never_opens_a_link_or_a_missing_folder() {
+    let (folder, path) = folder();
+    let elsewhere = folder.path().join("elsewhere");
+    fs::write(&elsewhere, b"kept").unwrap();
+    symlink(&elsewhere, &path).unwrap();
+    assert!(home_lock::wait(&path).is_err());
+    assert_eq!(fs::read(&elsewhere).unwrap(), b"kept");
+    let error = home_lock::wait(&folder.path().join("missing/relay.lock")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+}

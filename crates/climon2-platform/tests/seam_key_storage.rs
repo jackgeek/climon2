@@ -345,3 +345,11 @@ fn only_a_plain_file_name_names_a_key_file() {
     );
     assert_eq!(names(&folder(&home)), [] as [&str; 0]);
 }
+
+/// #513: a store says which folder it keeps, so that a caller can lock
+/// beside its files.
+#[test]
+fn a_store_names_its_folder() {
+    let (home, store) = links();
+    assert_eq!(store.directory(), folder(&home));
+}

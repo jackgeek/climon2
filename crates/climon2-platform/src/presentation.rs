@@ -1,5 +1,7 @@
-//! How `list` shows a time and how wide its table may be.
-pub use native::{columns, local_datetime};
+//! How `list` shows a time and how wide its table may be, and how far the
+//! system's local time is from UTC at an instant, which the relay's events
+//! pane shows its lines in (#515).
+pub use native::{columns, local_datetime, utc_offset};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use unix as native;
@@ -35,6 +37,22 @@ mod unix {
             local.tm_min,
             local.tm_sec
         ))
+    }
+
+    /// How many seconds the system's local time is ahead of UTC at
+    /// `wall`, in seconds since the Unix epoch; behind is negative. An
+    /// instant the system cannot convert is shown in UTC.
+    pub fn utc_offset(wall: u64) -> i64 {
+        let Ok(seconds) = libc::time_t::try_from(wall) else {
+            return 0;
+        };
+        let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+        // localtime_r writes to this exclusively owned buffer.
+        if unsafe { libc::localtime_r(&seconds, local.as_mut_ptr()) }.is_null() {
+            return 0;
+        }
+        // `c_long` is 64 bits on every supported macOS and Linux target.
+        unsafe { local.assume_init() }.tm_gmtoff
     }
 
     pub fn columns() -> usize {
