@@ -17,13 +17,15 @@ pub(crate) const FORGOTTEN: &str = "this relay is no longer remembered";
 pub(crate) const UNSUPPORTED: &str = "monitor links run on macOS and Linux only";
 
 impl Remote {
-    /// Every remembered relay, as the links dialog lists it now.
+    /// Every remembered relay, as the links dialog lists it now: read-only
+    /// and with no live state while another monitor holds the links (D14).
     pub(crate) fn listed(&self) -> Vec<RelayView> {
         let now = self.clock.now();
         let standing = |known: &Known| self.standing(&known.key).unwrap_or(Standing::Dialling);
+        let shown = [relays::live, relays::read_only][usize::from(self.held_elsewhere())];
         let listed = self.relays.iter();
         listed
-            .map(|known| relays::view(known, standing(known), now))
+            .map(|known| shown(relays::view(known, standing(known), now)))
             .collect()
     }
 
@@ -90,7 +92,7 @@ impl Remote {
 
     /// Knows the relay `record` names as it says, keeping the release it
     /// last named; a relay not yet known is listed last.
-    fn know(&mut self, record: &Relay) {
+    pub(super) fn know(&mut self, record: &Relay) {
         let mut known = Known::of(record);
         match self.known_mut(&known.key) {
             Some(before) => {
@@ -116,7 +118,7 @@ impl Remote {
 
     /// The relay with key `relay` is forgotten: it is no longer listed or
     /// marked, and nothing its link still hears reaches the monitor.
-    fn forgotten(&mut self, relay: &PublicKey) {
+    pub(super) fn forgotten(&mut self, relay: &PublicKey) {
         self.relays.retain(|known| &known.key != relay);
         self.states.remove(relay);
         self.links.count(self.relays.len());

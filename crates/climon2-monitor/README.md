@@ -49,7 +49,7 @@ monitor on a home of their own with no terminal.
 
 | Crate | Modules |
 | --- | --- |
-| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remote` (its links to the relays it remembers, #502), `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
+| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows, #513), `holder` (the links lock and the live status file, #513), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
 | [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
@@ -1193,7 +1193,10 @@ only, like the seams it uses. In order:
 
 Each failure is an `Unpaired` that names the address: unreachable, no link
 invitation open, pairing failed (wrong PIN or interference), no shared link
-revision, or a first link that did not succeed (P25). Nothing is recorded of
+revision, a first link that did not succeed (P25), or a relay that
+remembers as many hub monitors as it can, `the relay at <address>
+remembers too many hub monitors: forget one there` (#513, owner decision on
+PAIR-09). Nothing is recorded of
 a relay that was not paired with. `tests/pair.rs` drives it against a relay
 built from the link code on loopback.
 
@@ -1429,7 +1432,8 @@ of #199, items 2 to 6).
   clock; otherwise it marks each remembered relay, filled while linked.
   The terminal interface draws it on the row above the footer, or on the
   selector's last row without key hints; the footer has the first claim on
-  a box too small for both. A monitor that remembers no relay has no strip.
+  a box too small for both. A monitor that holds no relay's link has no
+  strip, unless another monitor holds the home's links (#513).
 - **Selecting a down row.** It opens read-only as a disconnected row does
   (#116): under `Reconnecting...` while its relay is redialled, otherwise
   under `Not reconnecting: <relay>: <why>`. Its status slot says the label
@@ -1456,6 +1460,61 @@ supplements, and the terminal interface's `selector.rs` the strip's row.
 The Monitor and Fault layers of SEL-02 to SEL-06 are in
 `climon2-e2e/tests/link_state.rs`, and SEL-05's Link layer in
 `climon2-link`'s `tests/pairing.rs` and `tests/handshake.rs`.
+## Link commands and more than one process (#513)
+
+Every link command is a verb of `c2 monitor` with a one-letter shortcut
+(the command surface resolution of #478, items 6-23), and only one monitor
+per home holds its links (the storage resolution of #407, items 13-15).
+
+- **Naming and editing** (`remembered.rs` over `links.rs`). `edit`,
+  `disconnect` and `reconnect` name a relay as `forget` does, then make the
+  links dialog's change by key (`links::edit`, `links::disconnect`): only
+  its record changes, nothing is dialled, and each returns once
+  `relays.json` is written. `edit` changes the name, the address or both.
+  A name is taken without surrounding spaces as a display name, and is
+  refused when empty or another relay's; an address is taken without
+  surrounding spaces, refused when empty, and resolved at each dial.
+  `reconnect` refuses a relay that forgot this monitor and says to pair
+  again. A change to the stored values changes nothing and succeeds.
+- **Pairing by command** (`links.rs`). `pair --name` names the relay, taken
+  as an edit takes it; a `--name` another relay has, an empty one, and a
+  store already holding 64 relays, unless pairing again with one of them, fail before
+  anything is dialled. With no `--name`, a suggested name another relay
+  has gets the first free suffix (`-2`, `-3`, shortened to stay within 64
+  bytes), and `Paired::taken` names the one it could not have.
+- **One writer.** Every change to `relays.json`, from any thread of any
+  process of the home, holds the lock on `links/relays.lock`
+  (`home_lock::wait`), so none loses another's change.
+- **The links lock** (`holder.rs`, `remote/watch.rs`). The first monitor
+  to take the lock on `links/monitor.lock` holds every remembered relay's
+  link. A monitor that finds it held holds none: its strip says `○ another
+  monitor holds this home's links: local sessions only`, the links dialog
+  lists the relays read-only with no live state, and every link action is
+  refused (D14). A watcher thread reads the store every quarter second and
+  takes the lock once it is free; the monitor then holds every relay's
+  link and dials each. The operating system frees the lock however its
+  holder ends. What other processes write reaches the links dialog's
+  roster (`remote/roster.rs`) on the monitor's thread: a relay paired by
+  command is held and dialled at once, one renamed is named anew, one
+  reconnected or paired again is dialled at once, and one forgotten loses
+  its rows, as the dialog's own changes do.
+- **Live state** (`remote/watch.rs`, `listing.rs`). While it holds the
+  links, the monitor writes each relay's state, as the links dialog names
+  it, the release its Hello stated and why its link is down to the
+  owner-only `links/links-status.json` whenever they change.
+  `listing::list` trusts the status file only while a monitor holds the
+  links lock; a record that says Disconnected or Pair again overrides it,
+  and with no monitor a connected relay's state and release are unknown.
+- **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
+  CLI's general log (`Startup::read_command`): the store's own record of
+  what it changed, as the links dialog's changes have, or the relay named
+  and why no single one was. `tests/records.rs` reads them back.
+
+`tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs` and the PAIR-09
+tests in `tests/pair.rs` drive these through the library; the terminal
+interface's executable tests run each verb, and the Pair layer is in
+`climon2-e2e/tests/commands.rs`.
+
 ## The links dialog (#512)
 
 What the terminal interface's links dialog asks of the library (the links

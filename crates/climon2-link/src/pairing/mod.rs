@@ -41,9 +41,12 @@ const CHANNEL: &[u8] = b"climon2 link pairing";
 const LENGTH_SIZE: usize = 2;
 /// The sizes a pairing share may state: always one group element.
 const SHARE_SIZES: RangeInclusive<usize> = cpace::SHARE_SIZE..=cpace::SHARE_SIZE;
-/// The sizes a pairing confirmation may state: the confirmation and a box
-/// that holds a key and a name of 0 to 64 bytes.
-const CONFIRMATION_SIZES: RangeInclusive<usize> = 113..=177;
+/// The sizes the hub monitor's pairing confirmation may state: the
+/// confirmation and a box that holds a key and a name of 0 to 64 bytes.
+const HUB_CONFIRMATION_SIZES: RangeInclusive<usize> = 113..=177;
+/// The sizes the relay's pairing confirmation may state: one byte more, its
+/// answer.
+const RELAY_CONFIRMATION_SIZES: RangeInclusive<usize> = 114..=178;
 
 /// The PIN of a link invitation: 8 decimal digits. It is shown as
 /// `1234-5678` and never crosses the byte stream. Its `Debug` form hides
@@ -154,6 +157,41 @@ impl Introduction {
     }
 }
 
+/// What the relay answers a hub monitor that proved the PIN, first in its
+/// confirmation's box (owner decision on PAIR-09, 2026-11-29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// It paired.
+    Paired = 0,
+    /// It remembers as many hub monitors as it can, and paired with none.
+    Full = 1,
+}
+
+impl Answer {
+    /// The plaintext of the relay's box: this answer, then `relay`.
+    fn boxed(self, relay: &Introduction) -> Vec<u8> {
+        [vec![self as u8], relay.encode()].concat()
+    }
+
+    /// How the run ends at either end, the other end's introduction being
+    /// `other`.
+    fn outcome(self, other: Introduction) -> PairingRun {
+        match self {
+            Self::Paired => PairingRun::Paired(other),
+            Self::Full => PairingRun::Full,
+        }
+    }
+
+    /// The answer and the introduction the relay's box held, or nothing
+    /// when it breaks the layout: an answer that is neither 0 nor 1, or an
+    /// introduction that breaks its own.
+    fn read(plaintext: &[u8]) -> Option<(Self, Introduction)> {
+        let (answer, introduction) = plaintext.split_first()?;
+        let answer = [Self::Paired, Self::Full].get(usize::from(*answer))?;
+        Some((*answer, Introduction::decode(introduction)?))
+    }
+}
+
 /// How far one end's pairing run has got, and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairingRun {
@@ -163,6 +201,11 @@ pub enum PairingRun {
     /// The run succeeded: the other end proved it holds the PIN and handed
     /// over its key and name. The connection is closed.
     Paired(Introduction),
+    /// The hub monitor proved the PIN, but the relay remembers as many hub
+    /// monitors as it can: the relay refused the pairing, and the
+    /// connection is closed. Neither end keeps the other, and the
+    /// invitation stays live with every attempt it had.
+    Full,
     /// The run failed and the connection is closed. This end keeps nothing
     /// of the other.
     Failed {
@@ -282,8 +325,9 @@ fn read_message(
 }
 
 /// The output of a step of a run that has got as far as `outcome` and has
-/// `sent` to send, or nothing when the run has failed: a run that paired
-/// sends and closes, and one still pending waits until its deadline.
+/// `sent` to send, or nothing when the run has failed: a run that paired,
+/// or that a full relay refused, sends and closes, and one still pending
+/// waits until its deadline.
 fn concluded(
     outcome: &PairingRun,
     arrived: &Arrived,
@@ -291,7 +335,7 @@ fn concluded(
     sent: Option<Vec<u8>>,
 ) -> Option<Output> {
     let bytes = sent?;
-    if matches!(outcome, PairingRun::Paired(_)) {
+    if matches!(outcome, PairingRun::Paired(_) | PairingRun::Full) {
         return Some(closing(bytes));
     }
     arrived.waiting(now, bytes)

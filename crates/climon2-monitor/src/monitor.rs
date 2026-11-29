@@ -336,6 +336,13 @@ impl Monitor {
         self.remote.listed()
     }
 
+    /// Whether another monitor of this home holds its links (#513, ST13):
+    /// this one then shows local sessions only, and the links dialog lists
+    /// the relays read-only, every action refused (D14).
+    pub fn links_held_elsewhere(&self) -> bool {
+        self.remote.held_elsewhere()
+    }
+
     /// Where the link to the relay with `relay`'s key stands, while the
     /// monitor dials it (#504).
     pub fn link_state(&self, relay: &PublicKey) -> Option<LinkState> {
@@ -712,6 +719,7 @@ impl Monitor {
         self.discover(now, clock);
         self.hear(now);
         self.pairing();
+        self.watched();
         while let Ok((id, event)) = self.supervisor.reports.try_recv() {
             self.work.push(id, event);
         }

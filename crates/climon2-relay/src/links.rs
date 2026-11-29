@@ -83,12 +83,37 @@ pub(crate) struct Remembered(Arc<Mutex<Store>>);
 struct Store {
     files: KeyStore,
     pairings: RelayPairings,
+    /// The invitation told whether the relay is full, once it has one.
+    invitations: Option<Invitations>,
+}
+
+impl Store {
+    /// Tells the invitation whether the relay remembers as many hub monitors
+    /// as it can, so that it refuses a new pairing as full (PAIR-09).
+    fn tell(&self) {
+        let full = self.pairings.hub_monitors.records().len() >= pairing::MAX_PAIRINGS;
+        if let Some(invitations) = &self.invitations {
+            invitations.set_full(full);
+        }
+    }
 }
 
 impl Remembered {
     /// What `files` holds, read once at the relay's start.
     pub(crate) fn new(files: KeyStore, pairings: RelayPairings) -> Self {
-        Self(Arc::new(Mutex::new(Store { files, pairings })))
+        let store = Store {
+            files,
+            pairings,
+            invitations: None,
+        };
+        Self(Arc::new(Mutex::new(store)))
+    }
+
+    /// Keeps `invitations` told, from now on, whether the relay is full.
+    fn told(&self, invitations: &Invitations) {
+        let mut store = self.store();
+        store.invitations = Some(invitations.clone());
+        store.tell();
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -184,6 +209,7 @@ impl Remembered {
         change(&mut pairings)?;
         pairing::save_hub_monitors(&store.files, &pairings)?;
         store.pairings = pairings;
+        store.tell();
         Ok(())
     }
 }
@@ -257,6 +283,7 @@ impl Links {
         let introduction = Introduction::new(*identity.public().as_bytes(), name)
             .expect("a name cut to 64 bytes fits");
         let invitations = Invitations::new(introduction);
+        remembered.told(&invitations);
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(remembered.held()))));
         let relay = Arc::new(Relay {
             identity,
@@ -615,6 +642,7 @@ impl Held {
 /// so no later step sees it paired.
 fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
+    refused_if_full(end, relay, wall);
     if let PairingRun::Paired(hub) = end.pairing() {
         relay.remembered.pin(hub, wall)?;
         let key = PublicKey::from_bytes(*hub.key());
@@ -648,6 +676,19 @@ fn serving(advertising: Option<&Advertising>, streams: &Streams<'_>) -> Serving 
         open: streams.sessions(),
         unserved: advertiser.map_or(0, Advertiser::unserved),
     }
+}
+
+/// A pairing `end` refused because the relay is full is an event line at
+/// `wall` (PAIR-09).
+fn refused_if_full(end: &RelayEnd, relay: &Relay, wall: u64) {
+    if end.pairing() != &PairingRun::Full {
+        return;
+    }
+    let refused = format!(
+        "refused a pairing: this relay remembers {} hub monitors; forget one first",
+        pairing::MAX_PAIRINGS
+    );
+    relay.authority.lock().event(wall, &refused);
 }
 
 /// One link's advertisement: its discovery and what it has advertised.
@@ -1969,6 +2010,47 @@ mod tests {
             crate::authority::State::OnHold(None)
         );
         assert_eq!(relay.link(own, "laptop"), closed(RelayClose::OnHold));
+    }
+
+    /// PAIR-09 (owner decision, 2026-11-29): a relay that remembers 64 hub
+    /// monitors answers a 65th that proved the PIN as full, remembers it
+    /// not, keeps its invitation live with every attempt, and says so in
+    /// its events. Once its user forgets one, the same PIN pairs.
+    #[test]
+    fn pair_09_a_full_relay_refuses_a_new_pairing_until_it_forgets_one() {
+        let mut pairings = RelayPairings::default();
+        for byte in 0..64_u8 {
+            let hub = HubMonitor {
+                public_key: StoredKey::new([byte; 32]),
+                name: format!("hub {byte}"),
+                paired_at: 1,
+                last_linked_at: None,
+            };
+            pairings.hub_monitors.insert(hub).unwrap();
+        }
+        let relay = running_with(pairings);
+        let pin = relay.mint();
+        let (_, refused) = relay.pair(pin.clone(), "laptop");
+        assert_eq!(refused, PairingRun::Full);
+        assert_eq!(relay.links.remembered().len(), 64);
+        let Invitation::Live { attempts_left, .. } = relay.links.invitations().invitation(now())
+        else {
+            panic!("the invitation stays live");
+        };
+        assert_eq!(attempts_left, 3);
+        let events = relay.links.shown().events;
+        assert!(
+            events.last().unwrap().ends_with(
+                " refused a pairing: this relay remembers 64 hub monitors; forget one first"
+            ),
+            "{events:?}"
+        );
+
+        relay.links.forget(&PublicKey::from_bytes([0; 32]));
+        let (own, paired) = relay.pair(pin, "laptop");
+        assert!(matches!(paired, PairingRun::Paired(_)), "{paired:?}");
+        let last = relay.links.remembered().pop().unwrap();
+        assert_eq!(last.public_key.as_bytes(), own.public().as_bytes());
     }
 
     #[test]
