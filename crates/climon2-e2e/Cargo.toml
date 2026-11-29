@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dev-dependencies]
+base64 = "0.22.1"
 climon2-core = { path = "../climon2-core" }
 # Only for monitor Open's families, which the content capture asks for (#518).
 climon2-embed = { path = "../climon2-embed" }

@@ -19,6 +19,7 @@ pub fn vt(cols: u16, rows: u16, max_history_rows: u32) -> Vt {
         VtConfig {
             max_history_rows,
             default_title: TITLE.into(),
+            clipboard: Default::default(),
         },
     )
 }

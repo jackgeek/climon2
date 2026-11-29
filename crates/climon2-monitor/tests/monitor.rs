@@ -36,6 +36,10 @@ impl Consumer for Fake {
         true
     }
 
+    fn highlighted(&self, _: &[climon2_monitor::View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
     fn size(&self) -> Option<TerminalSize> {
         Some(TerminalSize { cols: 80, rows: 24 })
     }

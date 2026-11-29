@@ -65,6 +65,8 @@ pub(crate) enum ClientEvent {
     /// known final or proven gone, and its client is cleaned up and joined,
     /// so its row is dismissed (#117).
     Removed,
+    /// A clipboard copy the session reported (#476): never row state.
+    Copy(crate::clipboard::Copy),
 }
 
 /// A request's answer, as the library reported it.

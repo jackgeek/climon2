@@ -37,6 +37,7 @@ lowercase:
 | --- | --- |
 | `s` | Open the session list (the **selector**) |
 | `j` | Jump to the session that most recently started needing attention |
+| `c` | Send the session's last copy to your clipboard (see [Copies](#copies)) |
 | `?` | Show the keys |
 | `x` | Exit the monitor |
 
@@ -160,33 +161,69 @@ dismiss it.
 your terminal. `monitor.show_key_hints` false removes the key hints from
 toasts and the rest of the screen.
 
+## Copies
+
+When a program in a session copies text, it asks the terminal to put the
+text on the clipboard. Agent CLIs such as Claude Code and Copilot CLI copy
+this way, with an escape sequence called OSC 52. climon2 never lets a
+session set your clipboard by itself. Instead the monitor holds each
+session's last copy and shows a toast naming the session and the copy's
+size, never its text:
+
+- `Copilot: copied 1.2 KiB`, then `Ctrl+] then c sends it to your
+  clipboard`, for the session you are viewing (or the one highlighted in the
+  session list);
+- `select it and press Ctrl+] then c` in place of that line, for any other
+  session.
+
+The escape prefix then `c` writes the copy to your terminal's clipboard. It
+works from anywhere, the session list and the key introduction included, and
+then says `Sent to your terminal's clipboard`. Press it again to copy again.
+With no copy held it does nothing. A newer copy from the same session
+replaces the one it holds; the copy goes when you delete the session or exit
+the monitor. A copy over 64 KiB is not offered: its toast says
+`copy too large to offer (over 64 KiB)`, and the session keeps its previous
+copy.
+
+The monitor cannot tell whether your terminal accepted the copy. Some
+terminals need clipboard writes switched on first; the
+[terminals guide](terminals.md#clipboard-copies) lists them. Plain `c2 exec`
+and `c2 attach` never pass a copy on.
+
+With `client.clipboard` set to `"passthrough"` in the
+[config file](configuration.md), the monitor shows no copy toasts and holds
+nothing: a copy from the session on screen goes straight to your terminal,
+and copies from other sessions are lost.
+
 ## The key introduction
 
 Until you turn it off, the monitor starts by showing its keys, using your
 escape prefix:
 
 ```text
-┌ Keys ───────────────────────────────────────────────────┐
-│ Ctrl+] then x  Exit the monitor                         │
-│ Ctrl+] then s  Open the session list                    │
-│ Ctrl+] then j  Jump to the session that needs attention │
-│ Ctrl+] then ?  Show this dialog                         │
-│                                                         │
-│ In the session list:                                    │
-│ Type or paste  Search by status and title               │
-│ Left, Right, Home, End, Backspace  Edit the search      │
-│ Up, Down, PageUp, PageDown  Move the highlight          │
-│ Enter  Select the highlighted session                   │
-│ Esc  Cancel                                             │
-│ Del  Delete the highlighted session                     │
-│ Click a row  Highlight it                               │
-│ Click outside  Cancel                                   │
-│ Wheel  Scroll the list                                  │
-│                                                         │
-│ [ ] Don't show again (Space)                            │
-│                                                         │
-│ Continue (Enter)                                        │
-└─────────────────────────────────────────────────────────┘
+┌ Keys ─────────────────────────────────────────────────────────┐
+│ Ctrl+] then x  Exit the monitor                               │
+│ Ctrl+] then s  Open the session list                          │
+│ Ctrl+] then j  Jump to the session that needs attention       │
+│ Ctrl+] then l  Open the links dialog                          │
+│ Ctrl+] then c  Send the session's last copy to your clipboard │
+│ Ctrl+] then ?  Show this dialog                               │
+│                                                               │
+│ In the session list:                                          │
+│ Type or paste  Search by status and title                     │
+│ Left, Right, Home, End, Backspace  Edit the search            │
+│ Up, Down, PageUp, PageDown  Move the highlight                │
+│ Enter  Select the highlighted session                         │
+│ Esc  Cancel                                                   │
+│ Del  Delete the highlighted session                           │
+│ Click a row  Highlight it                                     │
+│ Click outside  Cancel                                         │
+│ Wheel  Scroll the list                                        │
+│                                                               │
+│ [ ] Don't show again (Space)                                  │
+│                                                               │
+│ Continue (Enter)                                              │
+└───────────────────────────────────────────────────────────────┘
 ```
 
 - Enter closes it.
