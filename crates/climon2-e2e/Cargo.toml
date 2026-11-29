@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dev-dependencies]
+base64 = "0.22.1"
 climon2-core = { path = "../climon2-core" }
 climon2-fixtures = { path = "../climon2-fixtures" }
 climon2-install = { path = "../climon2-install" }

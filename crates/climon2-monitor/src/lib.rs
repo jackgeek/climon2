@@ -9,6 +9,7 @@
 
 mod attention;
 mod cadence;
+mod clipboard;
 mod delete;
 mod discovery;
 mod failstop;
@@ -40,6 +41,7 @@ use climon2_vt::{
     Limits, Parser,
     view::{self as vt, Modes, MouseReporting},
 };
+use clipboard::{Clipboard, Offered, Placement};
 use delete::{Asking, Confirmation, Decision};
 use discovery::{Discovery, Found};
 use host::{Ending, Event, Host, Output};
@@ -227,6 +229,8 @@ struct Monitor {
     /// The attention state the host last heard.
     host_report: HostReport,
     toasts: Toasts,
+    /// Each session's held clipboard copy and what copies do (#476).
+    clipboard: Clipboard,
     /// Whether a toast rings the host bell as it begins (`monitor.bell`).
     bell: bool,
     /// When the next frame may be painted: at most `ui.fps` a second.
@@ -312,6 +316,7 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(jump),
+            clipboard: Clipboard::new(config.clipboard(), &prefix.to_string(), hints),
             bell: config.settings().bell,
             frames: cadence::Frames::new(limits.cadence().fps),
             output: Output::default(),
@@ -912,6 +917,7 @@ impl Monitor {
         match event {
             ClientEvent::Presentation(presentation) => self.present(id, presentation),
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::Copy(copy) => self.copied(id, copy),
             event => self.client(id, event, now),
         }
     }
@@ -930,6 +936,48 @@ impl Monitor {
         }
     }
 
+    /// A clipboard copy `id` reported (#476): a toast, under passthrough
+    /// a write to the host, or nothing.
+    fn copied(&mut self, id: &SessionId, copy: clipboard::Copy) {
+        let label = self.registry.label(id).unwrap_or_default();
+        match self.clipboard.offer(id, copy, &label, self.placement(id)) {
+            Offered::Toast { label, hint } => self.toasts.copied(label, hint),
+            Offered::Write(bytes) => self.output.queue(&bytes),
+            Offered::Nothing => {}
+        }
+    }
+
+    /// Where `id` is: on screen when selected with the session list
+    /// closed, highlighted while the list is open, or elsewhere.
+    fn placement(&self, id: &SessionId) -> Placement {
+        let active = self.active();
+        match (active.as_ref() == Some(id), self.selector.is_open()) {
+            (false, _) => Placement::Elsewhere,
+            (true, false) => Placement::OnScreen,
+            (true, true) => Placement::Highlighted,
+        }
+    }
+
+    /// The session prefix+c copies from (#476): the session list's
+    /// highlighted row while it is open, else the selected session.
+    fn active(&self) -> Option<SessionId> {
+        if self.selector.is_open() {
+            return self.selector.highlighted(&self.registry.rows());
+        }
+        self.selected.clone()
+    }
+
+    /// Prefix+c (#476): the active session's held copy goes to the host as
+    /// one clipboard write, and the notice says it was sent; with none held,
+    /// nothing happens.
+    fn copy(&mut self) {
+        let sent = self.active().and_then(|id| self.clipboard.send(&id));
+        if let Some(bytes) = sent {
+            self.output.queue(&bytes);
+            self.notice.say(Instant::now(), clipboard::SENT);
+        }
+    }
+
     /// A confirmed Delete is done (#117): the row is dismissed for the run
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
@@ -938,6 +986,7 @@ impl Monitor {
         let before = self.registry.rows();
         self.registry.dismiss(id);
         self.terminals.remove(id);
+        self.clipboard.forget(id);
         let after = self.registry.rows();
         self.selector.dismissed(id, &before, &after);
         if self.selected.as_ref() == Some(id) {
@@ -1218,16 +1267,21 @@ impl Monitor {
             Action::KeyIntroduction => self.introduction.open(),
             Action::Jump => self.jump(),
             Action::SessionList => self.session_list(),
+            Action::Copy => self.copy(),
         }
         None
     }
 
     /// Inside the Delete confirmation (owner decision on #117): prefix+x
-    /// exits, prefix+j cancels it and jumps, and prefix+s and prefix+? do
-    /// nothing.
+    /// exits, prefix+j cancels it and jumps, prefix+c copies (#476) and
+    /// prefix+s and prefix+? do nothing.
     fn confirming(&mut self, action: Action) -> Option<Ending> {
         match action {
             Action::Exit => Some(Ending::Exit),
+            Action::Copy => {
+                self.copy();
+                None
+            }
             Action::Jump => {
                 self.deleting = None;
                 self.jump();
