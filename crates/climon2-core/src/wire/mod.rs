@@ -20,7 +20,7 @@ mod types;
 
 /// Shares the session ID's GUID syntax and validator.
 pub use crate::identity::Guid;
-pub use binary::{Display, Input};
+pub use binary::{Clipboard, Copied, Display, Input};
 pub use catalogue::{Error, ErrorCode, FatalCode, OperationalCode};
 pub use families::{Advertisement, Families, Family, FrameLimits, Requested};
 pub use frame::{Frame, FrameLimit, WireError, read_frame, write_frame};
