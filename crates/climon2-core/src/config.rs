@@ -10,7 +10,7 @@ use crate::{
 };
 pub use limits::{
     Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Lanes, Limits, MandatoryAllocation,
-    MemoryLimits, ModelLimits,
+    MemoryLimits, ModelLimits, RelayLimits,
 };
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -237,12 +237,15 @@ fn optional_key_name<S: Serializer>(
 pub struct RelayConfig {
     /// `relay.listen`: the address to listen on, when the file sets one.
     pub listen: Option<SocketAddr>,
+    /// `relay.limits`.
+    pub limits: RelayLimits,
 }
 
 impl RelayConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<RelayFile>(text).map(|file| Self {
             listen: file.relay.listen,
+            limits: file.relay.limits,
         })
     }
 }
@@ -322,6 +325,8 @@ struct RelayFile {
 struct RelaySettings {
     #[serde(default, deserialize_with = "listen")]
     listen: Option<SocketAddr>,
+    #[serde(default, deserialize_with = "object")]
+    limits: RelayLimits,
 }
 
 const LISTEN: &str = "relay.listen must be an IP address and a port, such as \"127.0.0.1:7222\"";

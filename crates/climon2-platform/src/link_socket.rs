@@ -7,7 +7,8 @@
 //!   than its deadline for a connection.
 //! - [`dial`] connects a [`LinkStream`] within its deadline, and
 //!   [`dial_named`] does the same for an address its user typed.
-//! - [`LinkStream::read`] waits no longer than its deadline for bytes.
+//! - [`LinkStream::read`] waits no longer than its deadline for bytes, and
+//!   [`LinkStream::write_some`] no longer than its deadline to send them.
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
@@ -141,6 +142,18 @@ impl LinkStream {
     /// Sends all of `bytes`, waiting for the other end to take them.
     pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.0.write_all(bytes)
+    }
+
+    /// Sends what of `bytes` the connection takes within `deadline`, and
+    /// gives how many it took: none when the other end has stopped taking
+    /// any, so a caller is never held up by a peer that reads nothing.
+    /// Every other failure is an error.
+    pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
+        self.0.set_write_timeout(Some(deadline))?;
+        match self.0.write(bytes).map_err(expired) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(0),
+            written => written,
+        }
     }
 }
 

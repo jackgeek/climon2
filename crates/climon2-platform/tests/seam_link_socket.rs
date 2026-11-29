@@ -381,3 +381,40 @@ fn a_dial_by_name_takes_a_bracketed_ipv6_literal_when_the_host_has_it() {
         .accept(GENEROUS)
         .expect("the connection is accepted");
 }
+
+/// A write that may wait sends what the connection takes, and gives how
+/// much: all of a short message at once, which arrives whole.
+#[test]
+fn a_bounded_write_sends_what_the_connection_takes() {
+    let (mut dialled, mut accepted) = pair();
+    assert_eq!(dialled.write_some(b"hello", GENEROUS).unwrap(), 5);
+    assert_eq!(read_exactly(&mut accepted, 5), b"hello");
+}
+
+/// A peer that reads nothing never holds a bounded write past its deadline:
+/// once the connection holds all it can, each write takes nothing, within
+/// its deadline, and the stream still works.
+#[test]
+fn a_bounded_write_to_a_peer_that_reads_nothing_takes_nothing_by_its_deadline() {
+    let (mut dialled, mut accepted) = pair();
+    let chunk = vec![7; 65_536];
+    let mut sent = 0;
+    let deadline = Instant::now() + GENEROUS;
+    loop {
+        let started = Instant::now();
+        let taken = dialled.write_some(&chunk, SHORT).unwrap();
+        assert!(
+            started.elapsed() < GENEROUS / 2,
+            "the write waited past its deadline"
+        );
+        if taken == 0 {
+            break;
+        }
+        sent += taken;
+        assert!(Instant::now() < deadline, "the connection never filled");
+    }
+    assert!(sent > 0);
+    let mut buffer = vec![0; 65_536];
+    let read = accepted.read(&mut buffer, GENEROUS).unwrap();
+    assert!(read > 0 && buffer[..read].iter().all(|byte| *byte == 7));
+}

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The pinned mutator, refused while a quality gate runs on this machine.
+# Usage: mutate <mutator arguments...>
+set -u
+. "$(cd "$(dirname "$0")" && pwd)/../lib.sh"
+if [ "$(gate_state)" = running ]; then
+  echo "mutate: a quality gate is running; mutation waits until tools/agents/gate-state.sh says idle" >&2
+  exit 75
+fi
+exec "${CLIMON2_QUALITY_PYTHON:-/home/jack/dev/climon2.worktrees/ml-gate-a/.metrics/tools/venv/bin/python}" -m mutator "$@"
