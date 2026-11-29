@@ -172,5 +172,18 @@ fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
     remembered::disconnect(&home, "buildbox").unwrap();
     let disconnected = listed(&mut monitor, "Disconnected");
     assert_eq!(disconnected.why.as_deref(), Some("disconnected"));
+
+    // Owner decision, 2026-11-29: a dial the user asked for shows as
+    // Dialling until it ends; this relay takes the connection but has not
+    // answered yet. The monitor heard of the disconnect first.
+    let key = relay.identity.public();
+    let over = Some(climon2_monitor::LinkState::Over("disconnected"));
+    until(&mut monitor, |monitor| monitor.link_state(&key) == over);
+    remembered::reconnect(&home, "buildbox").unwrap();
+    let dialling = listed(&mut monitor, "Dialling");
+    assert_eq!(dialling.why, None);
+    let served = relay.serve_release("9.8.7", own.public());
+    listed(&mut monitor, "Linked");
+    served.say(session(1, "vim"));
     leave(&mut monitor);
 }

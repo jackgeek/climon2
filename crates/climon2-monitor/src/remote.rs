@@ -59,6 +59,10 @@ pub(crate) enum Heard {
         name: String,
         first: Option<Standing>,
     },
+    /// The relay is dialled at once, as its user asked: a reconnect, a new
+    /// pairing or Reconnect. It shows as Dialling until the dial ends
+    /// (owner decision, 2026-11-29).
+    Dialling(PublicKey),
     /// A link connection to the relay is established: it starts with
     /// nothing held, so whatever the previous one advertised is gone.
     Linked(PublicKey),
@@ -521,6 +525,7 @@ pub(crate) fn first(relay: &Relay) -> Standing {
 /// Where `heard` moves its relay's link, if it moves one.
 fn state(heard: &Heard) -> Option<(PublicKey, Standing)> {
     match heard {
+        Heard::Dialling(relay) => Some((*relay, Standing::Dialling)),
         Heard::Linked(relay) => Some((*relay, Standing::Linked)),
         Heard::Remembered { .. } | Heard::Advertised(..) => None,
         Heard::Down {

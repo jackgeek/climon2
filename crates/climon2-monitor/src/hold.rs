@@ -61,6 +61,7 @@ pub(crate) fn start(
         relayed: Arc::clone(&kept.relayed),
         wake: Arc::clone(&kept.wake),
         refused: Cell::new(None),
+        asked: Cell::new(false),
         base: clock.now(),
         clock,
     };
@@ -85,6 +86,10 @@ struct Linking {
     /// Why the relay last refused a link, as last logged: a refusal is
     /// logged only when its reason changes.
     refused: Cell<Option<&'static str>>,
+    /// Whether the next dial was asked for: by a reconnect, a new pairing
+    /// or Reconnect, so that the relay shows as Dialling until it ends
+    /// (owner decision, 2026-11-29).
+    asked: Cell<bool>,
     /// The links' clock, and the moment its times count from.
     clock: remote::LinkClock,
     base: Instant,
@@ -149,10 +154,12 @@ impl Linking {
     /// again, unless its record waits for a reconnect or a new pairing.
     fn turn(&mut self, relay: &Relay) -> bool {
         if remote::waits(relay) {
-            // A reconnect or a new pairing is read from the store next
-            // turn.
+            self.waiting_for(relay);
             thread::sleep(REST);
             return true;
+        }
+        if self.asked.take() {
+            let _ = self.report.send(Report::Heard(Heard::Dialling(self.relay)));
         }
         let (ending, up) = self.dial(relay);
         if ending == redial::NOT_PAIRED {
@@ -177,6 +184,24 @@ impl Linking {
         };
         self.rest(next, relay);
         true
+    }
+
+    /// `relay` waits for its record to change, its link down as its record
+    /// says: the monitor hears so once, as the wait begins, and the dial
+    /// that ends it is one its user asked for. A reconnect or a new pairing
+    /// is read from the store next turn.
+    fn waiting_for(&self, relay: &Relay) {
+        if self.asked.replace(true) {
+            return;
+        }
+        if let remote::Standing::Down { ending, next } = remote::first(relay) {
+            let down = Heard::Down {
+                relay: self.relay,
+                ending,
+                next,
+            };
+            let _ = self.report.send(Report::Heard(down));
+        }
     }
 
     /// Records that the relay forgot the pairing `dialled` was dialled
@@ -411,7 +436,9 @@ impl Linking {
 
     /// Whether Reconnect asked for a dial at once.
     fn woken(&self) -> bool {
-        self.wake.swap(false, Ordering::Relaxed)
+        let woken = self.wake.swap(false, Ordering::Relaxed);
+        self.asked.set(self.asked.get() || woken);
+        woken
     }
 
     /// Whether the store no longer holds `relay` as it was dialled:
