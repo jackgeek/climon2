@@ -361,14 +361,7 @@ fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
 /// nothing sent, while none is; rests after the listener failed.
 fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     match accepted {
-        Ok(stream) => {
-            let place = relay.door.enter()?;
-            let relay = Arc::clone(relay);
-            let admitted = relay.embedding.admitting.connection();
-            Some(thread::spawn(move || {
-                connection(stream, &relay, &admitted, place);
-            }))
-        }
+        Ok(stream) => admitted(stream, relay),
         Err(error) => {
             if let Some(rest) = rest(&error) {
                 tracing::warn!(%error, "relay cannot accept a connection");
@@ -377,6 +370,18 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
             None
         }
     }
+}
+
+/// The thread of `stream`, a connection just accepted, while a place is
+/// free for a connection that has not authenticated; otherwise it closes
+/// at once, with nothing sent.
+fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
+    let place = relay.door.enter()?;
+    let relay = Arc::clone(relay);
+    let admitted = relay.embedding.admitting.connection();
+    Some(thread::spawn(move || {
+        connection(stream, &relay, &admitted, place);
+    }))
 }
 
 /// How long to rest after a failed accept: not at all when nothing arrived
