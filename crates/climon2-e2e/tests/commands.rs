@@ -365,3 +365,48 @@ fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
     second.stop();
     hub.assert_clean();
 }
+
+/// PAIR-09 (owner decision, 2026-11-29): a relay that already remembers 64
+/// hub monitors refuses a 65th that typed the right PIN with its own
+/// reason, which `c2 monitor pair` gives with 125; nothing is remembered on
+/// either side and the relay says so in its events.
+#[test]
+fn pair_09_a_full_relay_refuses_with_a_reason_the_command_gives() {
+    let hub = Package::new();
+    let mut relay = RelayHome::start_private_after(|package| {
+        use std::os::unix::fs::PermissionsExt;
+        let links = support::pair::links(package);
+        std::fs::create_dir_all(&links).unwrap();
+        std::fs::set_permissions(&links, PermissionsExt::from_mode(0o700)).unwrap();
+        let remembered: Vec<_> = (0..64_u8)
+            .map(|byte| {
+                json!({
+                    "public_key": format!("{byte:02x}").repeat(32),
+                    "name": format!("hub {byte}"),
+                    "paired_at": 1,
+                    "last_linked_at": null,
+                })
+            })
+            .collect();
+        let file = links.join("hub-monitors.json");
+        let stored = json!({"version": 1, "hold": false, "hub_monitors": remembered});
+        std::fs::write(&file, format!("{stored}\n")).unwrap();
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    });
+    let pin = relay.mint();
+    let address = relay.listen().to_string();
+    let output = pair_piped(&hub, &address, &format!("{pin}\n"), &[]);
+    refused(
+        &output,
+        &format!(
+            "climon2: error: the relay at {address} remembers too many hub monitors: \
+             forget one there\n"
+        ),
+    );
+    assert!(links_file(&hub, "relays.json").is_none_or(|file| file["relays"] == json!([])));
+    relay.wait_for("refused a pairing: this relay remembers 64 hub monitors; forget one first");
+    let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
+    assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 64);
+    relay.stop();
+    hub.assert_clean();
+}

@@ -740,3 +740,35 @@ fn pair_09_a_full_store_fails_before_anything_is_dialled_unless_pairing_again() 
     known.seen();
     assert_eq!(relays(&home).len(), pairing::MAX_PAIRINGS);
 }
+
+/// PAIR-09 (owner decision, 2026-11-29): a relay that already remembers as
+/// many hub monitors as it can refuses the pairing as full once this hub
+/// monitor has proved the PIN. Nothing is remembered and no link is
+/// dialled; the failure says what to do on the relay.
+#[test]
+fn pair_09_a_full_relay_refuses_with_its_own_reason() {
+    let (_directory, home) = home();
+    let (mut relay, pin) = invited("buildbox");
+    relay.invitations.set_full(true);
+    let address = relay.address.to_string();
+    let refused = pair(&home, &address, &pin).unwrap_err();
+    assert!(
+        matches!(refused, Unpaired::Refused(_, Refusal::Full)),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        format!("the relay at {address} remembers too many hub monitors: forget one there")
+    );
+    assert_eq!(
+        relay.seen().paired,
+        Invitation::Live {
+            expires: match relay.invitations.invitation(now()) {
+                Invitation::Live { expires, .. } => expires,
+                other => panic!("the invitation stays live: {other:?}"),
+            },
+            attempts_left: 3,
+        }
+    );
+    assert!(relays(&home).is_empty());
+}
