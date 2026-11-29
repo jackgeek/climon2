@@ -4,11 +4,11 @@
 //! monitor library, ask nothing, dial nothing, print nothing on success and
 //! exit 0 once the store is written. Every failure is the climon2 error
 //! code, with its reason.
-use climon2_core::{exit::CLIMON2_ERROR, monitor::Edit, pairing::utc_day};
+use climon2_core::{calendar, exit::CLIMON2_ERROR, monitor::Edit};
 use climon2_monitor::{
     Error, Startup,
     listing::{self, Listed},
-    remembered::{self, Unchanged},
+    remembered::{self, Refused},
 };
 use std::io::Write;
 use unicode_width::UnicodeWidthStr;
@@ -60,7 +60,7 @@ fn cells(listed: &Listed) -> [String; 6] {
         listed.address.clone(),
         listed
             .last_linked_at
-            .map_or_else(|| "never".to_owned(), utc_day),
+            .map_or_else(|| "never".to_owned(), calendar::date),
         listed.fingerprint.clone(),
     ]
 }
@@ -116,7 +116,7 @@ pub(crate) fn reconnect(relay: &str) -> Result<u32, Error> {
 
 /// Makes `change` in this home's store: 0 once it is written.
 fn changed(
-    change: impl FnOnce(&climon2_core::layout::HomeLayout) -> Result<(), Unchanged>,
+    change: impl FnOnce(&climon2_core::layout::HomeLayout) -> Result<(), Refused>,
 ) -> Result<u32, Error> {
     let startup = Startup::read()?;
     change(&startup.home).map_err(|unchanged| Error::new(CLIMON2_ERROR, unchanged))?;

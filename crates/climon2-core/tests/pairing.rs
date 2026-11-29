@@ -704,36 +704,3 @@ fn cmd04_the_links_status_file_holds_each_relays_live_state() {
             .starts_with("damaged pairing file links-status.json: malformed"),
     );
 }
-
-/// RT12, STO-07: a moment is shown as the day it falls on in UTC. Dates
-/// worked out by hand from the Gregorian rules: the epoch, the ends of
-/// months and years, leap days in a year divisible by 4, by 400 (the last
-/// day of an era) and none in 2100, which only 100 divides.
-#[test]
-fn sto07_a_moment_is_shown_as_its_day_in_utc() {
-    let day = |days: u64| pairing::utc_day(days * 86_400);
-    assert_eq!(pairing::utc_day(0), "1970-01-01");
-    assert_eq!(pairing::utc_day(86_399), "1970-01-01");
-    assert_eq!(pairing::utc_day(86_400), "1970-01-02");
-    for (days, expected) in [
-        (31, "1970-02-01"),
-        (58, "1970-02-28"),
-        (59, "1970-03-01"),
-        (364, "1970-12-31"),
-        (365, "1971-01-01"),
-        (789, "1972-02-29"),
-        (790, "1972-03-01"),
-        (10_956, "1999-12-31"),
-        (10_957, "2000-01-01"),
-        (11_016, "2000-02-29"),
-        (11_017, "2000-03-01"),
-        (20_420, "2025-11-28"),
-        (20_785, "2026-11-28"),
-        (47_540, "2100-02-28"),
-        (47_541, "2100-03-01"),
-        (157_113, "2400-02-29"),
-        (157_114, "2400-03-01"),
-    ] {
-        assert_eq!(day(days), expected, "{days}");
-    }
-}
