@@ -93,16 +93,12 @@ pub fn reconnect(home: &HomeLayout, relay: &str) -> Result<(), Refused> {
     logged("reconnected", relay, reconnected)
 }
 
-/// Logs what a command did, `done` to the relay as it now stands, or why
-/// it did not to the one `argument` named (R14), and says which.
+/// Logs why a command named no relay, or refused it before the store was
+/// asked, `done` not done to the one `argument` named (R14); the store logs
+/// what it did itself, and why it refused.
 fn logged(done: &str, argument: &str, result: Result<Relay, Refused>) -> Result<(), Refused> {
-    match &result {
-        Ok(record) => tracing::info!(
-            relay = record.name,
-            fingerprint = key(record).fingerprint(),
-            "relay {done}"
-        ),
-        Err(refused) => tracing::info!(named = argument, %refused, "relay not {done}"),
+    if let Err(refused @ (Refused::Named(_) | Refused::PairAgain { .. })) = &result {
+        tracing::info!(named = argument, %refused, "relay not {done}");
     }
     result.map(drop)
 }

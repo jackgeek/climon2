@@ -76,7 +76,7 @@ fn listed(relay: &Relay, live: &[LinkStatus]) -> Listed {
 /// says anything: it forgot this hub monitor, or its user disconnected it.
 fn stored(relay: &Relay) -> Option<(&'static str, &'static str)> {
     if relay.forgotten_by_relay {
-        return Some((down::PAIR_AGAIN, redial::NOT_PAIRED.why));
+        return Some((crate::relays::PAIR_AGAIN, redial::NOT_PAIRED.why));
     }
     let disconnected = down::Label::Disconnected.text();
     relay

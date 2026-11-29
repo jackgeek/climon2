@@ -1,7 +1,7 @@
 //! #513 (LOG-06; resolution #479, item 14): what `c2 monitor edit`,
 //! `disconnect` and `reconnect` did is recorded in the log of the process
-//! that ran them, as `pair` and `forget` record theirs: the relay changed,
-//! by name and key fingerprint, or why none was. One test only, so that the
+//! that ran them, as the links dialog's changes are: the relay changed, by
+//! name, address and key fingerprint, or why none was. One test only, so that the
 //! one dispatcher this binary installs sees every callsite.
 #![cfg(unix)]
 
@@ -54,9 +54,13 @@ fn log_06_each_commands_result_is_recorded() {
     let print = PublicKey::from_bytes([1; 32]).fingerprint();
     let said = |line: &str| written.lines().any(|logged| logged.contains(line));
     for line in [
-        format!("relay disconnected relay=\"buildbox\" fingerprint=\"{print}\""),
-        format!("relay reconnected relay=\"buildbox\" fingerprint=\"{print}\""),
-        format!("relay edited relay=\"yak\" fingerprint=\"{print}\""),
+        format!(
+            "relay disconnected relay=\"buildbox\" address=\"127.0.0.1:9\" fingerprint=\"{print}\""
+        ),
+        format!(
+            "relay reconnected relay=\"buildbox\" address=\"127.0.0.1:9\" fingerprint=\"{print}\""
+        ),
+        format!("relay edited relay=\"yak\" address=\"127.0.0.1:9\" fingerprint=\"{print}\""),
         "relay not disconnected named=\"laptop\" refused=no remembered relay is named laptop"
             .to_owned(),
         "relay not edited named=\"laptop\"".to_owned(),

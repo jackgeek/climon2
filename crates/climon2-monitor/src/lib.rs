@@ -19,8 +19,6 @@ mod consumer;
 mod delete;
 mod discovery;
 #[cfg(unix)]
-mod hold;
-#[cfg(unix)]
 mod holder;
 // Only macOS and Linux hold links, so on Windows no relay is ever down.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -28,8 +26,6 @@ mod down;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
-#[cfg(unix)]
-mod keeper;
 #[cfg(unix)]
 pub mod links;
 #[cfg(unix)]
@@ -42,6 +38,7 @@ mod reacquire;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod redial;
 mod registry;
+mod relays;
 #[cfg(unix)]
 pub mod remembered;
 // Only macOS and Linux hold links, so on Windows no stream is opened.
@@ -57,21 +54,25 @@ mod supervisor;
 mod terminal;
 pub mod toast;
 
-pub use action::{Action, Choice, Drive, Linking, Look, Paste};
+pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste};
 pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
 /// The client library loader a monitor is given.
 pub use climon2_embed::load;
+/// A relay's public key, by which a consumer names it, and the PIN of a
+/// relay's link invitation (spec #488).
+pub use climon2_link::{Pin, PublicKey};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
 pub use consumer::Consumer;
 pub use delete::fallback;
 pub use machine::{Machine, SessionAt};
-pub use monitor::{Clock, Event, Inputs, Monitor, System, TICK, Taking, Target};
+pub use monitor::{Clock, Event, Inputs, LinkNews, Monitor, System, TICK, Taking, Target};
 pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
+pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
 pub use shutdown::Verdict;

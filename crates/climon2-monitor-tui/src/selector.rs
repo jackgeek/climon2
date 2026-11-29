@@ -119,6 +119,13 @@ impl Selector {
         self.strip = strip;
     }
 
+    /// Whether it keeps a row for the strip from now on: a monitor that
+    /// pairs with its first relay, or forgets its last, gains or loses
+    /// one (#512).
+    pub(crate) fn keep_strip(&mut self, strip: bool) {
+        self.strip = strip;
+    }
+
     /// A closed selector with `search`, the footer's `hints` and a `strip`
     /// row or not, its list scrolled to the start, nothing highlighted and
     /// no refusal shown: how [`Selector::new`] makes it and
@@ -574,14 +581,14 @@ pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
 
 /// Forward Delete, as the key introduction names it: on macOS the key
 /// most keyboards send it with (owner decision on #117).
-const DELETE_KEY: &str = if cfg!(target_os = "macos") {
+pub(crate) const DELETE_KEY: &str = if cfg!(target_os = "macos") {
     "Del (fn+⌫)"
 } else {
     "Del"
 };
 
 /// What selects: Enter, or the prefix twice when Enter is the prefix.
-fn select_key(prefix: ControlKey) -> String {
+pub(crate) fn select_key(prefix: ControlKey) -> String {
     if prefix.byte() == ENTER {
         format!("{prefix} then {prefix}")
     } else {

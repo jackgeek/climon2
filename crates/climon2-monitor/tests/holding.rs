@@ -193,7 +193,7 @@ fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
 /// takes the connection but has not answered yet.
 #[test]
 fn a_reconnect_while_a_relay_waits_shows_it_dialling() {
-    use climon2_monitor::{Action, Linking};
+    use climon2_monitor::{Action, Change, Linking};
     let (_directory, root) = home();
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
@@ -212,7 +212,7 @@ fn a_reconnect_while_a_relay_waits_shows_it_dialling() {
     };
     until(&mut monitor, state("Link lost"));
     let key = relay.identity.public();
-    let reconnect = Action::Link(Linking::Reconnect(key));
+    let reconnect = Action::Link(Linking::Relay(key, Change::Reconnect));
     monitor.act(reconnect, Instant::now(), &Fake);
     until(&mut monitor, state("Dialling"));
     let served = relay.serve(own.public());

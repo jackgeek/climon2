@@ -32,7 +32,7 @@ use climon2_platform::notifier::Notifier;
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
 
 /// Why a stream with no Stream ended is over: its link ended first.
@@ -56,39 +56,27 @@ pub(crate) enum Said {
 /// Where a remote client's owner tells the supervisor what happened.
 pub(crate) type Tell = Arc<dyn Fn(Said) + Send + Sync>;
 
-/// Every remembered relay's streams, by its key. Every clone is the same
-/// set, which grows as the monitor comes to hold more links: a relay paired
-/// while it runs, or every relay once it takes over a home's links (#513).
+/// Every remembered relay's streams, by its key.
 #[derive(Clone, Default)]
-pub(crate) struct Relays(Arc<Mutex<BTreeMap<PublicKey, Arc<Relayed>>>>);
+pub(crate) struct Relays(Arc<RwLock<BTreeMap<PublicKey, Arc<Relayed>>>>);
 
 impl Relays {
-    #[cfg(test)]
     pub(crate) fn new(relays: BTreeMap<PublicKey, Arc<Relayed>>) -> Self {
-        Self(Arc::new(Mutex::new(relays)))
+        Self(Arc::new(RwLock::new(relays)))
     }
 
-    fn held(&self) -> MutexGuard<'_, BTreeMap<PublicKey, Arc<Relayed>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// How many links are held.
-    pub(crate) fn len(&self) -> u64 {
-        self.held().len() as u64
-    }
-
-    /// Adds `relay`'s streams, `relayed`, unless it has some already.
-    pub(crate) fn add(&self, relay: PublicKey, relayed: &Arc<Relayed>) {
-        self.held()
-            .entry(relay)
-            .or_insert_with(|| Arc::clone(relayed));
+    /// `relay`'s streams, held from now on, for every holder of these
+    /// relays: a relay paired with while the monitor runs (#512).
+    pub(crate) fn insert(&self, relay: PublicKey, relayed: Arc<Relayed>) {
+        let mut relays = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        relays.insert(relay, relayed);
     }
 
     /// The bytes of every relay's advertised sessions' listings, which
     /// count in the memory total (resolution #412, item 3).
     pub(crate) fn listings(&self) -> u64 {
-        let held = self.held();
-        let listed = held.values().map(|relayed| relayed.state().listed());
+        let relays = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let listed = relays.values().map(|relayed| relayed.state().listed());
         listed.fold(0, u64::saturating_add)
     }
 
@@ -96,11 +84,15 @@ impl Relays {
     /// why it cannot open now.
     /// Its owner: what the supervisor releases, or abandons unanswered.
     pub(crate) fn open(&self, relay: &PublicKey, opening: Opening) -> Result<Owner, String> {
-        let relayed = self.held().get(relay).cloned();
-        let relayed = relayed.ok_or_else(|| UNLINKED.to_owned())?;
+        let relays = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let relayed = relays.get(relay).ok_or_else(|| UNLINKED.to_owned())?;
         let tell = Arc::clone(&opening.tell);
         let key = relayed.open(opening)?;
-        Ok(Owner { tell, relayed, key })
+        Ok(Owner {
+            tell,
+            relayed: Arc::clone(relayed),
+            key,
+        })
     }
 }
 
