@@ -5,6 +5,8 @@
 //! `links/relays.json`.
 #![cfg(unix)]
 
+mod common;
+
 use climon2_core::{layout::HomeLayout, pairing};
 use climon2_link::{
     Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next, PublicKey,
@@ -191,6 +193,9 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
         Paired {
             name: "buildbox".to_owned(),
             fingerprint: relay.identity.public().fingerprint(),
+            relay: relay.identity.public(),
+            suggested: "buildbox".to_owned(),
+            known: false,
         }
     );
     let seen = relay.seen();
@@ -511,6 +516,9 @@ fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
             Paired {
                 name: "yak".to_owned(),
                 fingerprint: print.clone(),
+                relay: relay.identity.public(),
+                suggested: "buildbox".to_owned(),
+                known: true,
             },
             "{named}"
         );
@@ -664,4 +672,103 @@ fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
             .to_string()
             .starts_with("damaged pairing file relays.json")
     );
+}
+
+/// Steps `monitor` until it reports what a link action came to.
+fn news(monitor: &mut climon2_monitor::Monitor) -> climon2_monitor::LinkNews {
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let events = monitor.step(&climon2_monitor::System, &common::Fake);
+        for event in events {
+            if let climon2_monitor::Event::Link(news) = event {
+                return news;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "no news");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// PAIR-01 and PAIR-09 from the links dialog (#474, items 6, 8 and 9;
+/// CM12): a running monitor pairs, off its consumer's thread, with a relay
+/// whose suggested name another relay has. The relay is remembered under
+/// the first free suffix, reported with the name it suggested and its
+/// fingerprint, listed at once, and named in the machine column.
+#[test]
+fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
+    use climon2_monitor::{Action, LinkNews, Linking};
+    let (_directory, home) = home();
+    let other = common::TestRelay::new();
+    let (taken, _) = common::record(&other, "buildbox");
+    common::remember(home.root(), &[taken]);
+    let mut monitor = common::started(home.root());
+    let (mut relay, pin) = invited("buildbox");
+    let address = relay.address.to_string();
+    let asked = Action::Link(Linking::Pair {
+        address: address.clone(),
+        pin,
+    });
+    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+
+    let LinkNews::Paired(paired) = news(&mut monitor) else {
+        panic!("the relay pairs");
+    };
+    assert_eq!(
+        paired,
+        Paired {
+            name: "buildbox-2".to_owned(),
+            fingerprint: relay.identity.public().fingerprint(),
+            relay: relay.identity.public(),
+            suggested: "buildbox".to_owned(),
+            known: false,
+        }
+    );
+    let seen = relay.seen();
+    assert!(matches!(seen.paired, Invitation::Paired(_)));
+    let listed: Vec<_> = monitor
+        .relays()
+        .into_iter()
+        .map(|relay| relay.name)
+        .collect();
+    assert_eq!(listed, ["buildbox", "buildbox-2"]);
+    let names: Vec<_> = relays(&home).into_iter().map(|relay| relay.name).collect();
+    assert_eq!(names, ["buildbox", "buildbox-2"]);
+    assert_eq!(monitor.relays()[1].address, address);
+    common::leave(&mut monitor);
+}
+
+/// PAIR-09 from the links dialog (#474, item 10): pairing again, in a
+/// running monitor, with a relay that forgot it keeps the relay's one
+/// entry, its name and its link thread, and dials it at once with the new
+/// pairing.
+#[test]
+fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
+    use climon2_monitor::{Action, LinkNews, Linking};
+    let (_directory, home) = home();
+    let mut relay = TestRelay::named("buildbox");
+    paired_with(&home, &mut relay);
+    rename(&home, &["yak"]);
+    let mut monitor = common::started(home.root());
+    assert_eq!(monitor.relays()[0].state, "Pair again");
+    let identity = relay.identity.clone();
+    relay.serve(identity);
+    let pin = relay.invitations.mint(now(), &mut System);
+    let address = relay.address.to_string();
+    let asked = Action::Link(Linking::Pair { address, pin });
+    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    let LinkNews::Paired(paired) = news(&mut monitor) else {
+        panic!("the relay pairs again");
+    };
+    assert!(paired.known);
+    assert_eq!(paired.name, "yak");
+    relay.seen();
+    let listed = monitor.relays();
+    let shown: Vec<_> = listed
+        .iter()
+        .map(|relay| (relay.name.as_str(), relay.state))
+        .collect();
+    assert_eq!(shown, [("yak", "Dialling")], "one entry, dialled at once");
+    let [record] = relays(&home).try_into().unwrap();
+    assert!(!record.forgotten_by_relay);
+    common::leave(&mut monitor);
 }

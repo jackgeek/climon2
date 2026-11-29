@@ -8,7 +8,7 @@
 mod common;
 
 use climon2_link::{PublicKey, RelayClose};
-use climon2_monitor::{Action, LinkState, Linking, Monitor};
+use climon2_monitor::{Action, Change, LinkState, Linking, Monitor};
 use common::*;
 use std::{
     sync::Arc,
@@ -242,7 +242,7 @@ fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
     let own = dialling.own;
     dialling.relay.refuse(own, RelayClose::Busy);
     dialling.redials_in(60 * SECOND, "busy");
-    let reconnect = Action::Link(Linking::Reconnect(key));
+    let reconnect = Action::Link(Linking::Relay(key, Change::Reconnect));
     dialling
         .monitor
         .act(reconnect.clone(), Instant::now(), &Fake);

@@ -626,7 +626,8 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 }
 
 /// The key introduction's dialog as the selector document specifies it: the
-/// configured `prefix` followed by x, s, j (owner decision on #114) and ?,
+/// configured `prefix` followed by x, s, j (owner decision on #114), l
+/// (#474, item 1) and ?,
 /// the selector's keys (#113), the
 /// Don't show again checkbox,
 /// any `problem` with the saved choice, and the Continue action that Enter
@@ -636,6 +637,7 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         format!("{prefix} then x  Exit the monitor"),
         format!("{prefix} then s  Open the session list"),
         format!("{prefix} then j  Jump to the session that needs attention"),
+        format!("{prefix} then l  Open the links dialog"),
         format!("{prefix} then ?  Show this dialog"),
         String::new(),
         "In the session list:".to_owned(),
