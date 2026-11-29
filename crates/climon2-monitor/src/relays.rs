@@ -79,8 +79,6 @@ pub struct Offers {
     pub pair_again: bool,
 }
 
-/// The state a relay that is dialled shows until it is heard of.
-const DIALLING: &str = "Dialling";
 /// The state of a relay that forgot this hub monitor (#474, item 2).
 const PAIR_AGAIN: &str = "Pair again";
 const LINKED: &str = "Linked";
@@ -112,7 +110,7 @@ pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView
 /// The state a relay's link standing as `standing` shows.
 fn state(standing: Standing) -> &'static str {
     match standing {
-        Standing::Dialling => DIALLING,
+        Standing::Dialling => crate::down::Label::Dialling.text(),
         Standing::Linked => LINKED,
         Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => PAIR_AGAIN,
         Standing::Down { ending, .. } => ending.label.text(),

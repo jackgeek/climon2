@@ -197,7 +197,8 @@ items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/is
 While a relay's link is down, each of its rows without a final outcome
 says why in place of its status, sorting where Disconnected rows sort,
 until a link to it is established again. Every way a link ends maps onto
-one of four labels:
+one of the first four labels, and a dial its user asked for shows the
+fifth until it links or fails:
 
 | Label | The link ended because | What the hub monitor does |
 |---|---|---|
@@ -205,19 +206,22 @@ one of four labels:
 | `On hold` | the relay's user cut the link or holds the relay, or another hub monitor has it or replaced this one | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
 | `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
 
 While the monitor remembers a relay, a **status strip** sits on the row
 above the key-hint footer, or on the box's last row with key hints off. While
 a row whose link is down is highlighted, it names the relay, the reason and
-what happens next: `○ <relay>: <reason>; <next>`, where next is
+what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
+while a dial its user asked for is under way, where next is
 redialling or retrying every minute with the next attempt in whole seconds,
 the machine to upgrade, or that the relay is not dialled until it is
 reconnected or paired again. Otherwise it shows one state mark per relay, `●`
 while linked and `○` while not. Enter on such a row opens its retained
 history read-only as for any disconnected row
 ([below](#confirmed-selection-and-history)): the status slot says the label,
-the error slot `<relay>: <reason>`, and the overlay is `Reconnecting...` while
-the relay is redialled, otherwise `Not reconnecting: <relay>: <reason>`. A
+the error slot `<relay>: <reason>` (`<relay>: dialling` while it is
+dialled), and the overlay is `Reconnecting...` while the relay is redialled
+or dialled, otherwise `Not reconnecting: <relay>: <reason>`. A
 relay's name defaults to the host name it suggests inside the encrypted
 pairing; the name its user chooses never crosses the link. The selector gains
 no link actions: pairing, naming, disconnecting, reconnecting and forgetting

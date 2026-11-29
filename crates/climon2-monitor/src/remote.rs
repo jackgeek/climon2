@@ -301,10 +301,13 @@ impl Remote {
         Some(explained.unwrap_or_else(|| self.summary()))
     }
 
-    /// The strip over a row of `relay`, while its link is down.
+    /// The strip over a row of `relay`, while its link is down or a dial
+    /// of it is under way.
     fn explained(&self, relay: &PublicKey) -> Option<String> {
-        let Standing::Down { ending, next } = self.states.get(relay)? else {
-            return None;
+        let (ending, next) = match self.states.get(relay)? {
+            Standing::Down { ending, next } => (ending, next),
+            Standing::Dialling => return Some(crate::down::dialling(&self.name(relay))),
+            Standing::Linked => return None,
         };
         let now = self.clock.now();
         Some(crate::down::explained(

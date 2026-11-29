@@ -53,6 +53,15 @@ impl Remote {
 fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outcome {
     use crate::links;
     let paired = links::pair_at(home, address, pin, largest_record);
+    match &paired {
+        Ok(paired) => tracing::info!(
+            relay = paired.name,
+            fingerprint = paired.fingerprint,
+            named = address,
+            "relay paired"
+        ),
+        Err(unpaired) => tracing::info!(named = address, %unpaired, "relay not paired"),
+    }
     let paired = paired.map_err(|unpaired| unpaired.to_string())?;
     let record = links::remembered(home, &paired.relay).map_err(|error| error.to_string())?;
     let record = record.ok_or_else(|| super::roster::FORGOTTEN.to_owned())?;

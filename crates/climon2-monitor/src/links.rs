@@ -412,6 +412,16 @@ pub fn edit(
     name: Option<&str>,
     address: Option<&str>,
 ) -> Result<Relay, Unchanged> {
+    recorded(relay, "edited", edited(home, relay, name, address))
+}
+
+/// Edits the relay with key `relay` as [`edit`] does, without its record.
+fn edited(
+    home: &HomeLayout,
+    relay: &PublicKey,
+    name: Option<&str>,
+    address: Option<&str>,
+) -> Result<Relay, Unchanged> {
     let name = name.map(|name| display_name(name.trim()));
     let address = address.map(str::trim);
     if name.as_deref() == Some("") {
@@ -444,20 +454,49 @@ pub fn disconnect(
     relay: &PublicKey,
     disconnected: bool,
 ) -> Result<Relay, Unchanged> {
-    change(home, relay, |_, record| {
+    let changed = change(home, relay, |_, record| {
         record.disconnected = disconnected;
         Ok(())
-    })
+    });
+    let done = ["reconnected", "disconnected"][usize::from(disconnected)];
+    recorded(relay, done, changed)
+}
+
+/// Records what a change to the relay with key `relay`, `done` when it is
+/// made, came to (R14): the relay's name, address and fingerprint, or why
+/// it was refused. No key or PIN is ever recorded.
+fn recorded(
+    relay: &PublicKey,
+    done: &str,
+    changed: Result<Relay, Unchanged>,
+) -> Result<Relay, Unchanged> {
+    let fingerprint = relay.fingerprint();
+    match &changed {
+        Ok(record) => tracing::info!(
+            relay = record.name,
+            address = record.address,
+            fingerprint,
+            "relay {done}"
+        ),
+        Err(unchanged) => tracing::info!(fingerprint, %unchanged, "relay not {done}"),
+    }
+    changed
 }
 
 /// Forgets the remembered relay with key `relay` (D13, ST9), as
 /// [`forget`] does one it names.
 pub fn forget_relay(home: &HomeLayout, relay: &PublicKey) -> Result<(), Unchanged> {
     let store = KeyStore::open(&home.links())?;
-    change_relays(&store, |relays| {
-        relays.remove(&StoredKey::new(*relay.as_bytes()));
-        Ok(())
-    })
+    let forgotten = change_relays(&store, |relays| {
+        Ok::<_, Unchanged>(relays.remove(&StoredKey::new(*relay.as_bytes())))
+    });
+    let fingerprint = relay.fingerprint();
+    match &forgotten {
+        Ok(Some(record)) => tracing::info!(relay = record.name, fingerprint, "relay forgotten"),
+        Ok(None) => {}
+        Err(unchanged) => tracing::info!(fingerprint, %unchanged, "relay not forgotten"),
+    }
+    forgotten.map(drop)
 }
 
 /// Applies `change` to the record of the remembered relay with key

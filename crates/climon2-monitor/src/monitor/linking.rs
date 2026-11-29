@@ -4,8 +4,15 @@
 //! and named in the machine column; a renamed one is named anew; a
 //! forgotten one's sessions leave the list (story 98).
 use super::{Event, LinkNews, Monitor, ids};
-use crate::{action::Linking, delete};
+use crate::{
+    action::Linking,
+    delete,
+    down::{self, Label},
+    registry::Recovery,
+    remote::Standing,
+};
 use climon2_link::PublicKey;
+use std::time::SystemTime;
 
 /// Why a relay that forgot this hub monitor is not reconnected.
 const PAIR_FIRST: &str = "the relay no longer remembers this monitor: pair with it again";
@@ -54,7 +61,21 @@ impl Monitor {
         }
         self.remote.disconnect(relay, false)?;
         self.remote.reconnect(relay);
+        self.dialling(relay);
         Ok(())
+    }
+
+    /// While a dial of `relay` its user asked for is under way, its rows
+    /// say `Dialling` and recover as it is retried (owner decision on #512,
+    /// 2026-11-29).
+    fn dialling(&mut self, relay: &PublicKey) {
+        if self.remote.standing(relay) != Some(Standing::Dialling) {
+            return;
+        }
+        let reason = format!("{}: {}", self.remote.name(relay), down::DIALLING);
+        let recovery = Recovery::Retrying(reason);
+        let now = SystemTime::now();
+        self.registry.down(*relay, &recovery, Label::Dialling, now);
     }
 
     /// Forgets a relay: its sessions' rows go, and nothing retries them.
@@ -87,6 +108,7 @@ impl Monitor {
             let held = self.remote.remember(&record);
             held.map_err(|error| format!("paired, but its link cannot be held: {error}"))?;
             self.rename(&paired.relay);
+            self.dialling(&paired.relay);
             Ok(paired)
         });
         self.tell(Some(news.map_or_else(LinkNews::Unpaired, LinkNews::Paired)));

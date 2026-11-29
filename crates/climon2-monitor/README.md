@@ -1124,9 +1124,9 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
-| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2) | `Link lost`, `On hold`, `Upgrade`, `Disconnected` | `down.rs` |
+| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
 | Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
 | Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
@@ -1438,9 +1438,12 @@ of #199, items 2 to 6).
   inside the encrypted pairing; the name the user gives it lives in
   `relays.json` and never crosses the link. The selector gains no link
   action (SEL-06).
-- **Known gap.** After a Reconnect of a disconnected relay, its rows keep
-  saying Disconnected until the first dial links or fails; its strip
-  mark and the links dialog say it is dialled.
+- **Dialling** (owner decision on #512, 2026-11-29). After a Reconnect, or
+  a pairing again, until the dial links or fails, the relay's rows say
+  `Dialling` and recover as retried, under `Reconnecting...`, the error
+  slot saying `<relay>: dialling`, and the strip over them
+  `○ <relay>: dialling`, as the links dialog does: nothing says
+  Disconnected while a dial is under way.
 
 `tests/link_state.rs` drives each reason, the strip's countdown on a
 hand-moved clock and a selected down row through the library;
@@ -1461,7 +1464,11 @@ change is refused.
   run, its address, the day it last linked and was paired, in UTC, its key
   fingerprint, why its link is down and what happens next, and which of
   disconnect, reconnect and pair again apply. Every text is shown
-  literally. A relay its user disconnected, or that forgot this monitor,
+  literally. Each change is recorded in the monitor's log with the relay's
+  name, address and fingerprint, or why it was refused (R14): `relay
+  edited`, `relay disconnected`, `relay reconnected`, `relay forgotten`,
+  `relay paired`, and `relay not …` with the reason; never a key or a
+  PIN. A relay its user disconnected, or that forgot this monitor,
   says so at once, however its record came to; one being dialled says
   `Dialling` until the dial says how it went. Each link established is
   recorded in the store as when the relay last linked.
