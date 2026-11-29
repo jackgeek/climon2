@@ -1,0 +1,14 @@
+//! Test-only hooks: compiled only with `test-hooks`, which release builds
+//! never enable (ADR 0004).
+
+/// How far the relay's long timers are moved on (#515): by the
+/// milliseconds held in the file `CLIMON2_RELAY_CLOCK` names, so that a
+/// packaged scenario can wait out a minute or a day (monitor-link
+/// acceptance, Durations). Without the variable, or with a file that
+/// holds no number, they are not moved.
+pub(crate) fn moved() -> std::time::Duration {
+    let file = std::env::var_os("CLIMON2_RELAY_CLOCK");
+    let held = file.and_then(|file| std::fs::read_to_string(file).ok());
+    let millis = held.and_then(|held| held.trim().parse().ok());
+    std::time::Duration::from_millis(millis.unwrap_or(0))
+}

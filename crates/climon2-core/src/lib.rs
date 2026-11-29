@@ -1,5 +1,6 @@
 //! Platform-neutral session contracts: parsing and policy, never platform I/O.
 
+pub mod calendar;
 pub mod cli;
 pub mod config;
 pub mod diagnostics;

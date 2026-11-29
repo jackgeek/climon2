@@ -61,9 +61,28 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   more live sessions than the relay may advertise; it never shows arguments or content. The *Remembered hub
   monitors* pane shows each by the name it suggested, its state (linked,
   waiting, or the day it last linked) and its fingerprint. The *Events*
-  pane shows the newest timestamped lines; every event line is written to
-  the relay's log too. The key bar is `p Pair  f Forget  s Stop`, with
+  pane keeps the newest 200 lines, each stamped as it is drawn in the
+  relay machine's local time, with the date once it is from an earlier
+  day; every event line is an INFO record in the relay's log too, whose
+  time stays UTC (#515). The key bar is `p Pair  f Forget  s Stop`, with
   `c Cut the link` while linked and `a Accept links` in its place on hold.
+- **Records** (#515; resolution #479, R1-R18). Beside the event lines,
+  the relay's general log records its start (release, address bound,
+  link revisions, the effective `relay.limits` and the release constants,
+  the 8 unauthenticated connections among them) and its stop with its cause; each
+  mint; each link up with the hub monitor's name, fingerprint, source
+  address, link revision and release; a remembered hub monitor's refusal
+  and a stream violation, each once until the reason changes or it links,
+  with the repeats told in its next line (`repeats.rs`); a Kill request,
+  control gained and lost, and each stream's end with its reason, by
+  session ID only; and one line of counters per ended link
+  (`counters.rs`). Connections that fail before authentication are DEBUG
+  lines only, summed up at most once a minute, and every 24 hours the
+  relay says it is still running. A log that reaches its 8 MiB cap is
+  said once in the events pane. Names a hub monitor suggests are logged
+  without control characters. In a test build the minute and the day run
+  on a clock moved on by the milliseconds held in the file
+  `CLIMON2_RELAY_CLOCK` names (`hooks.rs`).
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
   pair box shows the PIN, the listen address as a hint, the time and
@@ -79,7 +98,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   connection is not one. Success, expiry, exhaustion and cancellation close
   the box and leave an event line; a pairing's names the hub monitor and its
   key fingerprint, and the relay remembers it in `links/hub-monitors.json`
-  before it sends its confirmation.
+  before it sends its confirmation. A relay that already remembers 64 hub
+  monitors answers one that proved the PIN as full, remembers nothing, keeps
+  its invitation live with every attempt, and leaves the event line
+  `refused a pairing: this relay remembers 64 hub monitors; forget one
+  first` (#513, owner decision on PAIR-09).
 - **Forgetting.** Forgetting a hub monitor deletes its record and closes its
   link now as "not paired", which its next dial gets too; the relay waits
   for it no more. A Hello is admitted under the same lock a forget holds,
@@ -195,6 +218,9 @@ for macOS and Linux only.
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
 | `upgrade` | The watch on `current`: when a restart for an upgrade is due, and what the screen says of it. |
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced and superseded, the closes it orders, and what the screen shows of the links. |
+| `counters` | One link's counters, and the connections that fail before authentication with the daily record. |
+| `repeats` | A refusal or a violation recorded once until its reason changes or the hub monitor links. |
+| `hooks` | Test builds only: the clock the long timers are moved on by. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
 | `discover` | Discovery passes for one link, on a thread of their own, reporting each outcome and each pass's end. |
@@ -205,7 +231,7 @@ for macOS and Linux only.
 | `panes` | The dashboard's three panes: sessions, remembered hub monitors and events. |
 | `boxes` | The pair, forget and stop boxes over the panes. |
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
-| `moments` | Spans of time and days in UTC, as the screen gives them. |
+| `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
 | `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
 | `windows` | The refusal on Windows. |
 

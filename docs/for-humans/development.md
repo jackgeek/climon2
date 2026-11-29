@@ -34,8 +34,8 @@ locally the tests are skipped and the skip is reported. On Arch Linux, use
 `CLIMON2_TEST_BASH=/usr/bin/bash`. `install.sh` still works with macOS
 `/bin/bash` 3.2.
 
-On arm64 macOS, add both Rust targets before you run workspace tests, `dist`
-or `install`:
+On macOS, Apple Silicon or Intel, add both Rust targets before you run
+workspace tests, `dist` or `install`:
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 ## What CI runs
@@ -197,8 +197,10 @@ Shared files must not hide macOS-only code that Linux cannot check.
 
 ## Building release archives
 
-`xtask dist` needs either an **arm64 macOS host** with both Rust macOS
-targets, or an **x86_64 GNU/Linux host**.
+`xtask dist` needs either a **macOS host**, Apple Silicon or Intel, with both
+Rust macOS targets, or an **x86_64 GNU/Linux host**. Either Mac builds the
+same universal archive. Published archives are built on Apple Silicon, by the
+`dist` job on `macos-15`.
 
 - macOS builds keep deployment target 15.0, universal binaries and signature
   checks.
