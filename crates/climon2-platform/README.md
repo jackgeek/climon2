@@ -387,8 +387,9 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   `TerminateProcess` and all 32 bits (#327); on Unix it is `_exit`, which
   skips exit handlers.
 - `src/presentation/windows.rs`: `local_datetime` uses the system's offset
-  for the instant; `columns` is the visible console window's width, or 80
-  when stdout is not a console.
+  for the instant, as does `utc_offset`, which the relay's events pane
+  stamps its lines by (#515); `columns` is the visible console window's
+  width, or 80 when stdout is not a console.
 
 For the session daemon and headless `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):
