@@ -140,7 +140,10 @@ count of sessions not served come with later tickets.
   back from the acceptor. The terminal is restored, the line `climon2: relay
   restarting into climon2 <version> for an upgrade` is left on the shell's
   screen, and the relay execs the launcher (`<executable home>/c2 relay`
-  with its original arguments). The listener and the home's lock are handed
+  with its original arguments). The CLI on the way and the new relay keep
+  the process's pid, so a general log either opens within the second the
+  old one opened its own is named with `-2`, `-3` and so on before `.log`
+  (`climon2_platform::logging`). The listener and the home's lock are handed
   over across the exec (`climon2_platform::handover`,
   `CLIMON2_RELAY_HANDOVER`), so the port never closes and no second relay
   can start in between; the new relay takes both over in place of locking

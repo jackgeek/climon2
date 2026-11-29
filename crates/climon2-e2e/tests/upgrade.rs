@@ -21,7 +21,9 @@ use std::{
 use support::{
     Package, TIMEOUT,
     library::{VERSION, install_second_release},
-    pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename},
+    pair::{
+        RelayHome, command_line, hub_monitor, leave, links_file, lists, pair, pair_piped, rename,
+    },
     remote::{RELAYED, logged},
 };
 
@@ -63,7 +65,7 @@ fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
 /// its status bar starts with `state`.
 fn restarted(relay: &mut RelayHome, pid: i32, state: &str) {
     wait_until("the relay restarts into the new version", || {
-        relay.command_line().ends_with(&relay_of(SECOND))
+        command_line(pid).ends_with(&relay_of(SECOND))
     });
     assert_eq!(relay.pid(), pid, "the same process, in the same terminal");
     relay.wait_for_screen(|screen| {
