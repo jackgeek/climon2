@@ -2,7 +2,9 @@
 //! terminal changes: a terminal to own, a session that is not nested, the
 //! one configuration snapshot, the home's lock, the pairing store and the
 //! listener. A relay that started
-//! holds the lock and the bound listener until it ends.
+//! holds the lock and the bound listener until it ends, or hands both to
+//! the relay it restarts into for an upgrade (#509), which takes them in
+//! place of locking and binding its own.
 use crate::{
     admit::Admitting,
     discover::Discovery,
@@ -13,7 +15,7 @@ use climon2_core::{
     SessionId,
     config::{ConfigSource, RelayConfig, RelayLimits},
     keys::ClientSettings,
-    layout::{HomeLayout, VersionBinary},
+    layout::{ExecutableHome, HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
     relay::RelayArgs,
     session::enclosing_depth,
@@ -21,6 +23,7 @@ use climon2_core::{
 use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{Hello, StaticKey, display_name};
 use climon2_platform::{
+    handover::{self, Handover},
     home,
     home_lock::{self, Held, Taken},
     host_name,
@@ -51,6 +54,9 @@ pub(crate) struct Startup {
     own: Option<SessionId>,
     /// What each session stream's client is made from (#503).
     embedding: Embedding,
+    /// What it was started with, which its upgrade restart starts it with
+    /// again.
+    arguments: RelayArgs,
     /// `relay.limits`, read once at the start.
     limits: RelayLimits,
 }
@@ -60,7 +66,20 @@ pub(crate) struct Startup {
 pub(crate) struct Serving {
     pub(crate) links: Links,
     pub(crate) address: SocketAddr,
-    _lock: Held,
+    /// The installation it runs from, if it runs from one.
+    pub(crate) executables: Option<ExecutableHome>,
+    pub(crate) arguments: RelayArgs,
+    lock: Held,
+}
+
+impl Serving {
+    /// Closes every link for an upgrade, as [`Links::restart`] does, and
+    /// gives the listener and the lock up for the relay that takes this
+    /// one's place.
+    pub(crate) fn restart(self) -> io::Result<Handover> {
+        let listener = self.links.restart()?;
+        Ok(Handover::new(listener, self.lock))
+    }
 }
 
 impl Startup {
@@ -72,7 +91,7 @@ impl Startup {
     }
 
     /// The start once a terminal is known to be there, in `environment`.
-    fn in_home(
+    pub(crate) fn in_home(
         arguments: RelayArgs,
         home: &Path,
         environment: &[(OsString, OsString)],
@@ -81,35 +100,79 @@ impl Startup {
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
         let address = arguments.listen(&config);
-        Self::locked(lock(&home)?, home, address, own, config.limits)
+        let start = Start {
+            arguments,
+            own,
+            restarted: false,
+            limits: config.limits,
+        };
+        start.claimed(home, address, handed(environment))
+    }
+}
+
+/// What a start is told: its arguments, the session it runs in, whether a
+/// relay restarting for an upgrade started it, and `relay.limits`.
+struct Start {
+    arguments: RelayArgs,
+    own: Option<SessionId>,
+    restarted: bool,
+    limits: RelayLimits,
+}
+
+impl Start {
+    /// The start once it has claimed the home and a listener: the lock and
+    /// a listener on `address`, or the ones `handed` hands over from the
+    /// relay this one replaces.
+    fn claimed(
+        self,
+        home: HomeLayout,
+        address: SocketAddr,
+        handed: Option<&OsString>,
+    ) -> io::Result<Startup> {
+        match handed {
+            None => self.locked(lock(&home)?, home, || listen(address)),
+            Some(value) => self.taken_over(value, home),
+        }
+    }
+
+    /// The start that takes over what `value` hands over.
+    fn taken_over(self, value: &OsString, home: HomeLayout) -> io::Result<Startup> {
+        let (listener, lock) = take_over(value, &home)?.into_parts();
+        let restarted = Self {
+            restarted: true,
+            ..self
+        };
+        restarted.locked(lock, home, || bound(listener))
     }
 
     /// The start once the home is this relay's: it reads the pairing store
-    /// and binds `address`, to serve within `limits`.
+    /// and gets its listener from `listen`.
     fn locked(
+        self,
         lock: Held,
         home: HomeLayout,
-        address: SocketAddr,
-        own: Option<SessionId>,
-        limits: RelayLimits,
-    ) -> io::Result<Self> {
-        let (identity, remembered) = keys(&home)?;
-        let embedding = embedding(&home, &limits)?;
-        let (listener, address) = listen(address)?;
-        Self {
+        listen: impl FnOnce() -> io::Result<(LinkListener, SocketAddr)>,
+    ) -> io::Result<Startup> {
+        let (identity, remembered) = keys(&home, self.restarted)?;
+        let embedding = embedding(&home, &self.limits)?;
+        let (listener, address) = listen()?;
+        Startup {
             listener,
             address,
             lock,
             identity,
             remembered,
             home,
-            own,
+            own: self.own,
             embedding,
-            limits,
+            limits: self.limits,
+            arguments: self.arguments,
         }
         .noted()
     }
+}
 
+impl Startup {
     /// Notes on the lock, once the listener is bound, what a second start
     /// names.
     fn noted(mut self) -> io::Result<Self> {
@@ -120,6 +183,7 @@ impl Startup {
     /// Starts accepting connections, as the relay serves until it ends.
     pub(crate) fn serve(self) -> Serving {
         let name = display_name(&host_name::get().unwrap_or_default());
+        let executables = self.embedding.executables.clone();
         let home = self.home;
         let discovery = self.limits.discovery();
         let sessions = Sessions {
@@ -137,7 +201,9 @@ impl Startup {
                 self.embedding,
             ),
             address: self.address,
-            _lock: self.lock,
+            executables,
+            arguments: self.arguments,
+            lock: self.lock,
         }
     }
 
@@ -240,19 +306,26 @@ fn uninstalled() -> Load {
 
 /// The relay's identity, made on its first start (ST5), and the hub
 /// monitors it remembers. A relay its user starts always accepts links, so
-/// a recorded hold is lifted (U9, RT14); only the upgrade restart keeps one
-/// (#509). A damaged store refuses the start.
-fn keys(home: &HomeLayout) -> io::Result<(StaticKey, Remembered)> {
+/// a recorded hold is lifted (U9, RT14); only the upgrade restart, which
+/// `restarted` says this start is, keeps one (#509). A damaged store
+/// refuses the start.
+fn keys(home: &HomeLayout, restarted: bool) -> io::Result<(StaticKey, Remembered)> {
     let files = KeyStore::open(&home.links())?;
     let identity = pairing::relay_identity_at_start(&files, new_identity)?;
-    let remembered = lifted(&files, pairing::load_hub_monitors(&files)?)?;
+    let remembered = pairing::load_hub_monitors(&files)?;
+    let remembered = lifted(&files, remembered, restarted)?;
     let identity = StaticKey::from_private(*identity.private_key.expose());
     Ok((identity, Remembered::new(files, remembered)))
 }
 
-/// `remembered`, with any hold it records lifted and written to `files`.
-fn lifted(files: &KeyStore, mut remembered: RelayPairings) -> io::Result<RelayPairings> {
-    if remembered.hold {
+/// `remembered`, with any hold it records lifted and written to `files`,
+/// unless the relay `restarted` for an upgrade.
+fn lifted(
+    files: &KeyStore,
+    mut remembered: RelayPairings,
+    restarted: bool,
+) -> io::Result<RelayPairings> {
+    if remembered.hold && !restarted {
         remembered.hold = false;
         pairing::save_hub_monitors(files, &remembered)?;
     }
@@ -290,6 +363,33 @@ fn already_running(holder: &str) -> String {
         return relay.to_owned();
     }
     format!("{relay} ({holder})")
+}
+
+/// What `environment` hands over from a relay that restarted for an
+/// upgrade, if it was started by one.
+fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
+    let (_, value) = environment
+        .iter()
+        .rev()
+        .find(|(name, _)| name == handover::VARIABLE)?;
+    Some(value)
+}
+
+/// The listener and the lock that `value` hands over to this relay from
+/// the one it replaces. One that is not both is a start failure.
+fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<Handover> {
+    Handover::take(value, &home.links().join(LOCK)).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot take over from the relay that restarted for an upgrade: {error}"),
+        )
+    })
+}
+
+/// A listener handed over, bound already, and the address it is bound to.
+fn bound(listener: LinkListener) -> io::Result<(LinkListener, SocketAddr)> {
+    let address = listener.local_address()?;
+    Ok((listener, address))
 }
 
 /// Binds the listener, once. A bind failure is a start failure that names
@@ -487,6 +587,87 @@ mod tests {
             fs::remove_file(&path).unwrap();
             Startup::in_home(any_port(), home.path(), &[]).expect("the refused start left no lock");
         }
+    }
+
+    /// What a restarting relay hands over, named as its environment names
+    /// it to the relay that takes its place.
+    fn handed_over(serving: Serving) -> Vec<(OsString, OsString)> {
+        let mut command = std::process::Command::new("/bin/true");
+        serving.restart().unwrap().pass(&mut command).unwrap();
+        command
+            .get_envs()
+            .map(|(name, value)| (name.to_owned(), value.unwrap().to_owned()))
+            .collect()
+    }
+
+    /// REV-08 (#509): a relay started by one restarting for an upgrade
+    /// takes over its listener, whatever its own arguments ask for, and its
+    /// home's lock, which it notes as its own.
+    #[test]
+    fn rev_08_a_relay_handed_over_takes_the_listener_and_the_lock() {
+        let home = home();
+        let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
+        let address = first.address();
+        let environment = handed_over(first.serve());
+        assert_eq!(environment[0].0, handover::VARIABLE);
+        let early = TcpStream::connect(address).unwrap();
+
+        let next = Startup::in_home(any_port(), home.path(), &environment).unwrap();
+        assert_eq!(next.address(), address);
+        assert!(
+            next.listener
+                .accept(std::time::Duration::from_secs(5))
+                .is_ok()
+        );
+        drop(early);
+        assert_eq!(
+            refusal(Startup::in_home(any_port(), home.path(), &[])),
+            format!(
+                "a relay is already running in this climon2 home (pid {}, listening on {address})",
+                std::process::id(),
+            )
+        );
+        drop(next);
+        Startup::in_home(any_port(), home.path(), &[]).expect("the home is free again");
+    }
+
+    /// REV-08 (RT14): a hold survives the upgrade restart: the relay
+    /// handed over keeps the hold its store records, and every pairing.
+    #[test]
+    fn rev_08_a_relay_handed_over_keeps_a_recorded_hold() {
+        let home = home();
+        let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
+        let files = KeyStore::open(&home.path().join("links")).unwrap();
+        let mut remembered = pairing::load_hub_monitors(&files).unwrap();
+        remembered.hold = true;
+        let hub = pairing::HubMonitor {
+            public_key: StoredKey::new([5; 32]),
+            name: "laptop".into(),
+            paired_at: 1,
+            last_linked_at: None,
+        };
+        remembered.hub_monitors.insert(hub.clone()).unwrap();
+        pairing::save_hub_monitors(&files, &remembered).unwrap();
+
+        let environment = handed_over(first.serve());
+        drop(Startup::in_home(any_port(), home.path(), &environment).unwrap());
+        let kept = pairing::load_hub_monitors(&files).unwrap();
+        assert!(kept.hold);
+        assert_eq!(kept.hub_monitors.records(), [hub]);
+    }
+
+    /// A hand-over that names no listener and lock refuses the start; it
+    /// never falls back to locking and binding afresh.
+    #[test]
+    fn a_hand_over_that_is_not_one_refuses_the_start() {
+        let home = home();
+        let environment = environment(&[(handover::VARIABLE, "3")]);
+        assert_eq!(
+            refusal(Startup::in_home(any_port(), home.path(), &environment)),
+            "cannot take over from the relay that restarted for an upgrade: \
+             CLIMON2_RELAY_HANDOVER does not name two descriptors: \"3\""
+        );
+        Startup::in_home(any_port(), home.path(), &[]).expect("nothing was locked");
     }
 
     /// AUTH-03 (U9, RT14): a relay its user starts lifts a recorded hold

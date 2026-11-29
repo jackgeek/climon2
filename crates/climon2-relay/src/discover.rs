@@ -6,9 +6,9 @@
 //! be interrupted, and it deletes nothing. With no link there is no
 //! [`Discovery`], so the relay leaves every session daemon alone.
 
-use crate::advertise::Found;
+use crate::advertise::{Found, Live};
 use climon2_core::{config::DiscoveryLimits, layout::HomeLayout};
-use climon2_discovery::{Continuation, MetadataLimits, Outcome, Progress, Scan};
+use climon2_discovery::{Continuation, LiveSession, MetadataLimits, Outcome, Progress, Scan};
 use std::{
     num::NonZeroUsize,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -81,10 +81,19 @@ fn passes(home: &HomeLayout, scan: &Scan, report: &Sender<Heard>, stopped: &Rece
 /// What a probe's outcome means for the advertisement.
 fn found(outcome: Outcome) -> Found {
     match outcome {
-        Outcome::Live(live) => Found::Live(Box::new(live.metadata)),
+        Outcome::Live(live) => Found::Live(Box::new(Live {
+            controlled: controlled(&live),
+            metadata: live.metadata,
+        })),
         Outcome::Uncertain(metadata, _) => Found::Uncertain(metadata.session_id),
         Outcome::Stale(metadata, _) => Found::Stale(metadata.session_id),
     }
+}
+
+/// Whether `live`'s daemon said it has a controller; one that said
+/// nothing of it may have one (#505).
+fn controlled(live: &LiveSession) -> bool {
+    live.state().is_none_or(|state| state.controlled())
 }
 
 /// The passes `limits` bound.
@@ -107,7 +116,7 @@ mod tests {
     use super::*;
     use crate::advertise::tests::{id, metadata};
     use climon2_core::hello::{Advertised, HelloExtensions};
-    use climon2_discovery::{Cleanup, LiveSession, Uncertainty};
+    use climon2_discovery::{Cleanup, Uncertainty};
     use std::{fs, time::Instant};
 
     #[test]
@@ -121,11 +130,52 @@ mod tests {
             metadata: metadata(1, "vim"),
             extensions,
         });
-        assert_eq!(found(live), Found::Live(Box::new(metadata(1, "vim"))));
+        let unknown = Live {
+            metadata: metadata(1, "vim"),
+            controlled: true,
+        };
+        assert_eq!(found(live), Found::Live(Box::new(unknown)));
         let uncertain = Outcome::Uncertain(metadata(2, "vim"), Uncertainty::DaemonAlive);
         assert_eq!(found(uncertain), Found::Uncertain(id(2)));
         let stale = Outcome::Stale(metadata(3, "vim"), Cleanup::Retained);
         assert_eq!(found(stale), Found::Stale(id(3)));
+    }
+
+    /// The session found live with `reply`'s hello extensions.
+    fn replied(reply: &str) -> Found {
+        found(Outcome::Live(LiveSession {
+            metadata: metadata(1, "vim"),
+            extensions: HelloExtensions::from_body(reply.as_bytes()),
+        }))
+    }
+
+    /// LOSS-06 (#505): a live session is controlled as its daemon's hello
+    /// reply states, and when that states nothing, the relay cannot tell,
+    /// so it counts as controlled.
+    #[test]
+    fn a_live_session_is_controlled_as_its_hello_states() {
+        let states = [
+            (
+                r#"{"lifecycle":"attached","attachments":1,"controlled":true}"#,
+                true,
+            ),
+            (
+                r#"{"lifecycle":"detached","attachments":0,"controlled":false}"#,
+                false,
+            ),
+        ];
+        for (state, controlled) in states {
+            let reply = format!(r#"{{"capabilities":["state-v1"],"state":{state}}}"#);
+            let Found::Live(live) = replied(&reply) else {
+                panic!("live")
+            };
+            assert_eq!(live.controlled, controlled, "{state}");
+        }
+        let unstated = r#"{"capabilities":[],"state":{"lifecycle":"detached","attachments":0,"controlled":false}}"#;
+        let Found::Live(live) = replied(unstated) else {
+            panic!("live")
+        };
+        assert!(live.controlled, "a state without state-v1 tells nothing");
     }
 
     /// The discovery bounds of `relay.limits`' defaults.

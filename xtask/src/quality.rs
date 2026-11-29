@@ -947,6 +947,23 @@ fn is_active_source(root: &Path, path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "rs")
         && root.join(path).is_file()
         && native_source_is_active(path)
+        && !is_test_module(path)
+}
+
+/// Whether `path` is a test-only module file under a crate's `src/`: a
+/// `tests.rs`, or any file in a `tests/` folder below `src/`. Each is test
+/// code, as an inline `mod tests` is, which the crapper does not score
+/// either (#518).
+fn is_test_module(path: &Path) -> bool {
+    let below_src: Vec<_> = path
+        .components()
+        .map(|component| component.as_os_str())
+        .skip_while(|component| *component != "src")
+        .skip(1)
+        .collect();
+    below_src.split_last().is_some_and(|(file, folders)| {
+        *file == "tests.rs" || folders.iter().any(|folder| *folder == "tests")
+    })
 }
 
 fn verify_native_coverage(root: &Path, report: &Path) -> io::Result<()> {
@@ -2927,6 +2944,48 @@ No selected line holds a mutation site; nothing to mutate.
                 );
             }
         }
+    }
+
+    /// A test-only module file under `src/` (any `tests.rs`, and anything in
+    /// a `tests/` folder below `src/`) is test code, as an inline `mod tests`
+    /// is, so neither the crapper nor the mutator is given it (#518). Shipped
+    /// files beside them, and ones merely named like tests, still are.
+    #[test]
+    fn test_only_module_files_under_src_are_not_shipped_sources() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        run(Command::new("git")
+            .current_dir(root)
+            .args(["init", "--quiet"]))
+        .unwrap();
+        let sources = [
+            ("crates/climon2-relay/src/records.rs", true),
+            ("crates/climon2-relay/src/records/tests/content.rs", false),
+            (
+                "crates/climon2-relay/src/records/tests/deeper/more.rs",
+                false,
+            ),
+            ("crates/climon2-monitor/src/relayed/tests.rs", false),
+            ("crates/climon2-monitor/src/tests.rs", false),
+            ("crates/climon2-monitor/src/relayed.rs", true),
+            ("crates/climon2-monitor/src/relayed/record.rs", true),
+            ("crates/climon2-monitor/src/contests.rs", true),
+            ("crates/climon2-monitor/src/latests/x.rs", true),
+            ("crates/climon2-monitor/src/tests_support.rs", true),
+        ];
+        for (path, _) in sources {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), "pub fn never_called() { if true {} }").unwrap();
+        }
+        let selected = shipped_sources(root).unwrap();
+        for (path, shipped) in sources {
+            assert_eq!(selected.contains(&PathBuf::from(path)), shipped, "{path}");
+        }
+        commit(root);
+        for (path, _) in sources {
+            fs::write(root.join(path), "pub fn never_called() { if false {} }").unwrap();
+        }
+        assert_eq!(changed_sources(root, OsStr::new("HEAD")).unwrap(), selected);
     }
 
     #[test]

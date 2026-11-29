@@ -9,7 +9,7 @@
 use crate::{
     authority::{self, Incompatible, Linked, Open, State},
     desk::Shown,
-    keys,
+    keys, upgrade,
 };
 use climon2_core::protocol::TerminalSize;
 use climon2_link::Revisions;
@@ -33,6 +33,8 @@ pub(crate) struct View {
     pub(crate) invitation: Shown,
     /// The relay's links.
     pub(crate) links: authority::Shown,
+    /// The upgrade restart that is coming, if one is (#509).
+    pub(crate) upgrade: Option<upgrade::Shown>,
     /// How many live sessions the linked hub monitor is not served, for
     /// want of room (#412, item 3).
     pub(crate) unserved: usize,
@@ -47,8 +49,33 @@ fn unserved(view: &View) -> Option<String> {
     }
 }
 
-/// The status bar's text and colour, and the detail row, for `view`.
+/// The status bar's text and colour, and the detail row, for `view`: once
+/// an upgrade restart is under way, Restarting and the version it is into
+/// (RT9); before that, the links' state.
 fn status(view: &View) -> (String, Color, String) {
+    match &view.upgrade {
+        Some(upgrade) if !upgrade.waiting => (
+            " Restarting".into(),
+            Color::Magenta,
+            format!(" Restarting into climon2 {}", upgrade.into),
+        ),
+        _ => state(view),
+    }
+}
+
+/// The row under the detail that names the version an upgrade restart
+/// waits for the live invitation to end to restart into, if one waits.
+fn waiting(upgrade: Option<&upgrade::Shown>) -> Option<String> {
+    let upgrade = upgrade.filter(|upgrade| upgrade.waiting)?;
+    Some(format!(
+        " Restarting into climon2 {} once the invitation ends",
+        upgrade.into
+    ))
+}
+
+/// The status bar's text and colour, and the detail row, for the links'
+/// state.
+fn state(view: &View) -> (String, Color, String) {
     match &view.links.state {
         State::Listening => (
             " Listening".into(),
@@ -157,6 +184,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let row = |offset: u16| Rect::new(area.x, area.y + offset, area.width, 1);
     buffer.set_style(row(0).intersection(area), bar);
     let mut lines = vec![Line::styled(state, bar), Line::raw(detail)];
+    lines.extend(waiting(view.upgrade.as_ref()).map(Line::raw));
     let refused = incompatible(&view.links.state, &Revisions::published());
     lines.extend(refused.into_iter().map(Line::raw));
     lines.push(Line::raw(""));
@@ -240,7 +268,53 @@ mod tests {
                 state: State::Listening,
                 events: Vec::new(),
             },
+            upgrade: None,
         }
+    }
+
+    fn upgrading(into: &str, waiting: bool) -> Option<upgrade::Shown> {
+        Some(upgrade::Shown {
+            into: into.to_owned(),
+            waiting,
+        })
+    }
+
+    /// REV-08 and RT9: while a live invitation holds an upgrade restart
+    /// back, the relay's state stays on the status bar and the row under
+    /// the detail names the version it waits to restart into; once the
+    /// restart is under way the status bar reads Restarting, in magenta,
+    /// and the detail names the version.
+    #[test]
+    fn rev_08_a_coming_restart_names_the_version_it_is_into() {
+        let waiting = View {
+            upgrade: upgrading("0.0.97", true),
+            invitation: Shown::Live {
+                pin: "1234-5678".into(),
+            },
+            ..linked(Vec::new(), &[])
+        };
+        let rows = trimmed(&waiting);
+        assert!(rows[0].starts_with(" Linked with laptop"), "{rows:?}");
+        assert_eq!(
+            rows[2],
+            " Restarting into climon2 0.0.97 once the invitation ends"
+        );
+        assert_eq!(rows[4], " PIN 1234-5678");
+
+        let now = View {
+            upgrade: upgrading("0.0.97", false),
+            ..linked(Vec::new(), &[])
+        };
+        let rows = trimmed(&now);
+        assert_eq!(
+            rows[..3],
+            [" Restarting", " Restarting into climon2 0.0.97", ""]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&now, area, &mut buffer);
+        assert_eq!(buffer[(0, 0)].bg, Color::Magenta);
+        assert_eq!(buffer[(11, 0)].fg, Color::Black);
     }
 
     fn showing(invitation: Shown) -> View {
