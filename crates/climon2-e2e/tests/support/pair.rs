@@ -400,10 +400,16 @@ impl RelayHome {
 
     /// Stops the relay from its menu, ends the session and checks that
     /// nothing the home ran is left.
-    pub fn stop(mut self) {
+    pub fn stop(self) {
+        drop(self.stopped());
+    }
+
+    /// [`RelayHome::stop`], giving back the home to read what it left.
+    pub fn stopped(mut self) -> Package {
         self.quit();
         kill_session(&self.package, &self.session);
         self.package.assert_clean();
+        self.package
     }
 }
 

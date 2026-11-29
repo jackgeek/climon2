@@ -88,7 +88,20 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
 
     leave(monitor);
     finish(&relay.package);
-    relay.stop();
+    let relay = relay.stopped();
+    // LOG-03 (R7): the relay recorded what the hub monitor did with its
+    // authority, by session ID only.
+    let log = logged(&relay, "relay");
+    for done in [
+        "session stream opened",
+        "hub monitor gained control of a session",
+        "hub monitor asked to kill a session",
+        "session stream ended",
+    ] {
+        let recorded = format!("{done} session={alpha}");
+        assert!(log.contains(&recorded), "{recorded}:\n{log}");
+    }
+    assert!(log.contains("reason=ClientEnded"), "{log}");
     hub.assert_clean();
 }
 
@@ -128,7 +141,33 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
     lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
 
     leave(monitor);
-    relay.stop();
+    let relay = relay.stopped();
+    // STR-02 from the relay's log (owner decision on #503): each link's
+    // stream numbers rise from 1, and the reconnect's stream is a new one.
+    let numbers = |log: &str| -> Vec<u32> {
+        let opened = log
+            .lines()
+            .filter(|line| line.contains("session stream opened"));
+        opened
+            .map(|line| line.split("stream=").nth(1).unwrap().parse().unwrap())
+            .collect()
+    };
+    let mut runs: Vec<_> = relay
+        .logs()
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("relay-")
+        })
+        .collect();
+    runs.sort();
+    let opened: Vec<_> = runs
+        .iter()
+        .map(|run| numbers(&fs::read_to_string(run).unwrap()))
+        .collect();
+    assert_eq!(opened, [[1], [1]], "{runs:?}");
     hub.assert_clean();
 }
 
