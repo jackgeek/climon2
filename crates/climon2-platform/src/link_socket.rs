@@ -19,7 +19,7 @@ use crate::waiting::{self, Interest, Watch};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    os::fd::AsFd,
+    os::fd::{AsFd, AsRawFd},
     time::Duration,
 };
 
@@ -101,6 +101,34 @@ fn host_and_port(address: &str) -> io::Result<(&str, u16)> {
 }
 
 impl LinkListener {
+    /// The listening socket, which stays bound for as long as it stays
+    /// open, in this process or in the one it becomes by exec.
+    pub(crate) fn into_socket(self) -> TcpListener {
+        self.0
+    }
+
+    pub(crate) fn descriptor(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+
+    /// Whether `socket`, a descriptor this process was handed, is a bound,
+    /// listening TCP socket. Nothing about it is changed.
+    pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {
+        if socket.local_addr().is_err() || !listening(socket)? {
+            return Err(io::Error::other(format!(
+                "descriptor {} is not a listening TCP socket",
+                socket.as_raw_fd()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The listener `socket` is, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(socket: TcpListener) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self(socket))
+    }
+
     /// The address this listener is bound to.
     pub fn local_address(&self) -> io::Result<SocketAddr> {
         self.0.local_addr()
@@ -150,6 +178,24 @@ fn expired(error: io::Error) -> io::Error {
         }
         _ => error,
     }
+}
+
+/// Whether `socket` is listening for connections.
+fn listening(socket: &TcpListener) -> io::Result<bool> {
+    let mut accepting = libc::c_int::default();
+    let mut length = size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the option is an int, written into `accepting`, whose size
+    // `length` gives.
+    let result = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            (&raw mut accepting).cast(),
+            &raw mut length,
+        )
+    };
+    crate::syscall::checked(result).map(|_| accepting != 0)
 }
 
 fn watch(listener: &TcpListener) -> Watch<'_> {

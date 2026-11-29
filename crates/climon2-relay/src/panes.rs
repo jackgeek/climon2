@@ -159,6 +159,7 @@ mod tests {
             remembered,
             over: Over::Nothing,
             wall: NOON,
+            upgrade: None,
         }
     }
 
