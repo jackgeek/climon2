@@ -279,11 +279,7 @@ impl RelayHome {
     /// The command line the relay's process runs: its program, as it was
     /// started, and its arguments.
     pub fn command_line(&self) -> String {
-        let output = Command::new("/bin/ps")
-            .args(["-p", &self.pid().to_string(), "-o", "args="])
-            .output()
-            .unwrap();
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        command_line(self.pid())
     }
 
     /// Waits until `done` holds of the relay's whole screen.
@@ -394,6 +390,17 @@ impl RelayHome {
         kill_session(&self.package, &self.session);
         self.package.assert_clean();
     }
+}
+
+/// The command line process `pid` runs: its program, as it was started,
+/// and its arguments. A relay restarting for an upgrade keeps its pid
+/// while the launcher and the CLI run in it on the way to the new relay.
+pub fn command_line(pid: i32) -> String {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// Waits until a relay shows the address it listens on, and gives it.
