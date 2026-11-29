@@ -9,6 +9,8 @@
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
+mod behind;
+
 use crate::{
     admit::{Admitting, Key, Unadmitted},
     advertise::Live,
@@ -391,7 +393,7 @@ impl<'a> Streams<'a> {
         while let Ok((stream, signal)) = self.told.try_recv() {
             sent |= self.signalled(stream, signal, outbox);
         }
-        let behind = behind(self.embedding.limits.delivery_stall_ms);
+        let behind = behind::behind(self.embedding.limits.delivery_stall_ms);
         for (stream, live) in &mut self.live {
             sent |= live.serve(*stream, outbox, now);
             live.fall_behind(*stream, now, behind);
@@ -638,7 +640,7 @@ fn ended(
         },
     };
     let (terminal, retry) = match terminal {
-        Ok((terminal, retry)) => (terminal.clone(), *retry),
+        Ok((terminal, retry)) => (terminal.clone(), behind::retried(reason, *retry)),
         Err(why) => (unproven(why), Retry::Passive),
     };
     let outcome = [native::CLIENT_STOPPED, native::CLIENT_FAILED];
@@ -657,14 +659,6 @@ fn ended(
             message: terminal.error.message,
         },
     }
-}
-
-/// The release constant fraction of the relay's own
-/// `deadlines.delivery_stall_ms` a stream may wait for credit before it
-/// is left (resolution #412, item 11): three quarters, so the relay leaves
-/// before the session daemon's own stall deadline would drop its client.
-fn behind(delivery_stall_ms: u32) -> Duration {
-    Duration::from_millis(u64::from(delivery_stall_ms) * 3 / 4)
 }
 
 fn refusal(cause: Cause, message: String) -> StreamRefused {
@@ -752,7 +746,11 @@ pub(crate) mod tests {
         script: Script,
         state: Mutex<State>,
         changed: Condvar,
+        /// The terminal evidence of a client that ended by itself.
         terminal: native::Terminal,
+        /// That of a client shut down, as the client library reports it:
+        /// a shutdown calls for no retry.
+        left: native::Terminal,
     }
 
     // SAFETY: its records point only at static bytes, and its state is locked.
@@ -838,24 +836,29 @@ pub(crate) mod tests {
         if script.create_fails {
             return call(native::RESOURCE_LIMIT, b"resource_limit", b"no room");
         }
+        let terminal = native::Terminal {
+            generation: startup.generation,
+            client_outcome: native::CLIENT_STOPPED,
+            retry: native::RETRY_PASSIVE,
+            leave: native::LEAVE_CONFIRMED,
+            attachment_detached: 1,
+            connection_closed: 1,
+            reserved: [0; 2],
+            error: native::Error {
+                origin: native::ORIGIN_NONE,
+                reserved: 0,
+                code: NONE,
+                message: NONE,
+            },
+        };
         let fake: &'static Fake = Box::leak(Box::new(Fake {
             script,
             state: Mutex::default(),
             changed: Condvar::new(),
-            terminal: native::Terminal {
-                generation: startup.generation,
-                client_outcome: native::CLIENT_STOPPED,
-                retry: native::RETRY_PASSIVE,
-                leave: native::LEAVE_CONFIRMED,
-                attachment_detached: 1,
-                connection_closed: 1,
-                reserved: [0; 2],
-                error: native::Error {
-                    origin: native::ORIGIN_NONE,
-                    reserved: 0,
-                    code: NONE,
-                    message: NONE,
-                },
+            terminal,
+            left: native::Terminal {
+                retry: native::RETRY_NONE,
+                ..terminal
             },
         }));
         fake.state()
@@ -932,8 +935,9 @@ pub(crate) mod tests {
                 out.count = records.len() as u64;
             }
             Some(Item::Terminal) => {
+                let shut_down = state.calls.iter().any(|call| call == "shutdown");
                 out.kind = native::TERMINAL;
-                out.terminal = &fake.terminal;
+                out.terminal = [&fake.terminal, &fake.left][usize::from(shut_down)];
             }
             None => out.kind = native::EMPTY,
         }
@@ -1233,14 +1237,25 @@ pub(crate) mod tests {
         })
     }
 
-    /// The Stream ended of a client the fake stopped, for `reason`.
+    /// The Stream ended of a client that stopped, for `reason`, asking
+    /// for a passive retry.
     fn stopped(reason: EndReason) -> RelayStream {
+        ended_retried(reason, native::RETRY_PASSIVE)
+    }
+
+    /// The Stream ended of a client the relay shut down, for `reason`: its
+    /// run report asks for no retry.
+    fn closed(reason: EndReason) -> RelayStream {
+        ended_retried(reason, native::RETRY_NONE)
+    }
+
+    fn ended_retried(reason: EndReason, retry: u32) -> RelayStream {
         RelayStream::Ended(StreamEnded {
             reason,
             workers_cleanup: native::CLEANUP_COMPLETE,
             generation: GENERATION,
             client_outcome: native::CLIENT_STOPPED,
-            retry: native::RETRY_PASSIVE,
+            retry,
             leave: native::LEAVE_CONFIRMED,
             attachment_detached: 1,
             connection_closed: 1,
@@ -1308,7 +1323,7 @@ pub(crate) mod tests {
                 streams.idle() && has(link, 1)
             });
         });
-        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
+        assert_eq!(link.on(1), [closed(EndReason::ClientEnded)]);
         // LOG-03 (R7): a stream closed, with the reason it ended.
         assert!(log.contains("session stream ended"), "{log}");
         assert!(log.contains("stream=1 reason=ClientEnded"), "{log}");
@@ -1408,10 +1423,10 @@ pub(crate) mod tests {
         relay.embedding.admitting = Arc::new(Admitting::counting(settings, 1 << 20, || 4096));
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        streams.hear(vec![open(1, 1)], advertised, &mut link);
+        streams.hear(vec![open(1, 0x51)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [opened()]);
-        streams.hear(vec![open(2, 2)], advertised, &mut link);
+        streams.hear(vec![open(2, 0x52)], advertised, &mut link);
         let short = format!("not enough memory: {CLIENT} bytes needed, 0 bytes available");
         assert_eq!(
             link.on(2),
@@ -1424,7 +1439,7 @@ pub(crate) mod tests {
                 },
             })]
         );
-        let fake = the_fake(1);
+        let fake = the_fake(0x51);
         fake.deliver(vec![display(b"still")]);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [shown(b"still")]);
@@ -1433,8 +1448,8 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 1)
         });
-        assert_eq!(link.on(1), [stopped(EndReason::ClientEnded)]);
-        streams.hear(vec![open(3, 2)], advertised, &mut link);
+        assert_eq!(link.on(1), [closed(EndReason::ClientEnded)]);
+        streams.hear(vec![open(3, 0x52)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(3), [opened()]);
         streams.close();
@@ -1665,7 +1680,7 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 1)
         });
-        assert_eq!(link.on(1), [stopped(EndReason::StreamViolation)]);
+        assert_eq!(link.on(1), [closed(EndReason::StreamViolation)]);
 
         streams.hear(
             vec![open(2, 10), on(2, HubStream::Close)],
@@ -1675,7 +1690,7 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, link| {
             streams.idle() && has(link, 2)
         });
-        assert_eq!(link.on(2), [opened(), stopped(EndReason::ClientEnded)]);
+        assert_eq!(link.on(2), [opened(), closed(EndReason::ClientEnded)]);
     }
 
     /// A client that ends by itself, as when its session ends, has its
