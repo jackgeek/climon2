@@ -1,9 +1,11 @@
 //! The hub monitor's side of monitor links (spec #488, ADR 0011). So far:
 //! pairing with a relay by its link invitation, as `c2 monitor pair` does
-//! it (#501). The bytes are the link code's (`climon2-link`); this module
+//! it (#501), pairing again with a remembered relay, and forgetting one
+//! (#507). The bytes are the link code's (`climon2-link`); this module
 //! dials, keeps the store in the home's `links/` folder, and decides when a
 //! relay counts as paired: only once its first pinned-key link succeeds
-//! (P20, ST15).
+//! (P20, ST15). A remembered relay is named by its exact name or by the
+//! start of its key fingerprint (CM8).
 
 use climon2_core::{
     layout::HomeLayout,
@@ -19,7 +21,11 @@ use climon2_platform::{
     link_socket::{self, LinkStream},
     randomness,
 };
-use std::{fmt, io, time::Duration};
+use std::{
+    fmt, io,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 /// The PIN a user types for a relay's link invitation.
 pub use climon2_link::Pin;
@@ -44,6 +50,8 @@ pub struct Paired {
 pub enum Unpaired {
     /// The home's pairing store cannot be read or written.
     Store(io::Error),
+    /// The argument named more than one remembered relay.
+    Named(Unnamed),
     /// Nothing answered at the address, as typed.
     Unreachable(String, io::Error),
     /// The relay at the address, as typed, did not pair (P25).
@@ -58,7 +66,7 @@ pub enum Refusal {
     /// The pairing run failed: a wrong PIN, interference, or no relay.
     Failed,
     /// It shares no link revision with this monitor; these are its own.
-    Incompatible(Vec<u16>),
+    Incompatible(Revisions),
     /// The pairing ran, but the first pinned-key link did not succeed.
     FirstLink,
 }
@@ -67,6 +75,7 @@ impl fmt::Display for Unpaired {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => write!(formatter, "{error}"),
+            Self::Named(unnamed) => write!(formatter, "{unnamed}"),
             Self::Unreachable(address, error) => {
                 write!(formatter, "cannot reach the relay at {address}: {error}")
             }
@@ -81,37 +90,155 @@ impl Refusal {
         match self {
             Self::NoInvitation => format!("the relay at {address} has no link invitation open"),
             Self::Failed => failed("wrong PIN or interference"),
-            Self::Incompatible(theirs) => failed(&incompatible(theirs)),
+            Self::Incompatible(theirs) => failed(&incompatible(&Revisions::published(), theirs)),
             Self::FirstLink => failed("its first link did not succeed"),
         }
     }
 }
 
-fn incompatible(theirs: &[u16]) -> String {
-    let ours = Revisions::published();
+/// Why a relay that supports `theirs` cannot link with this monitor, which
+/// supports `ours`: both lists, and the machine to upgrade (V15).
+pub(crate) fn incompatible(ours: &Revisions, theirs: &Revisions) -> String {
+    let machine = match crate::down::Behind::of(ours, theirs) {
+        crate::down::Behind::Relay => "the relay's machine",
+        crate::down::Behind::Monitor => "this machine",
+    };
     format!(
-        "it shares no link revision with this monitor (relay {theirs:?}, monitor {:?})",
-        ours.as_slice()
+        "it shares no link revision with this monitor (relay {theirs}; monitor {ours}): \
+         upgrade climon2 on {machine}"
     )
 }
 
-/// Pairs with the relay at `address`, a host and a port as the user typed
-/// them, by the `pin` of its link invitation. The hub monitor makes a fresh
-/// keypair for this pairing, runs the pairing, then dials the first
+/// Why no single remembered relay was named.
+#[derive(Debug)]
+pub enum Unnamed {
+    /// The home's pairing store cannot be read or written.
+    Store(io::Error),
+    /// No remembered relay has this name or a fingerprint that starts so.
+    None(String),
+    /// This names each of these remembered relays, given as name and
+    /// fingerprint.
+    Several(String, Vec<(String, String)>),
+}
+
+impl From<io::Error> for Unnamed {
+    fn from(error: io::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl fmt::Display for Unnamed {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(formatter, "{error}"),
+            Self::None(argument) => write!(
+                formatter,
+                "no remembered relay is named {argument} or has a key fingerprint starting with it"
+            ),
+            Self::Several(argument, relays) => {
+                let listed: Vec<_> = relays
+                    .iter()
+                    .map(|(name, print)| format!("{name} ({print})"))
+                    .collect();
+                let listed = listed.join(", ");
+                write!(formatter, "{argument} names more than one relay: {listed}")
+            }
+        }
+    }
+}
+
+/// Pairs with the relay `relay` names, by the `pin` of its link invitation:
+/// a remembered relay, to pair again at its remembered address (CM13), or
+/// else a host and a port as the user typed them. The hub monitor makes a
+/// fresh keypair for this pairing, runs the pairing, then dials the first
 /// pinned-key link and closes it as "hub monitor disconnected". Only then
-/// does it record the relay in `home`'s `relays.json`, connected, under the
-/// name the relay suggested: replacing the record of a relay it already
-/// knew. `largest_record` is the receive ceiling its Hello states.
+/// does it record the relay in `home`'s `relays.json`, connected: replacing
+/// the record of a relay it already knew, under the user's name for it
+/// (CM14), and otherwise under the name the relay suggested.
+/// `largest_record` is the receive ceiling its Hello states.
 pub fn pair(
     home: &HomeLayout,
-    address: &str,
+    relay: &str,
     pin: Pin,
     largest_record: u32,
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let relays = pairing::load_relays(&store).map_err(Unpaired::Store)?;
-    let met = meet(address, pin, largest_record)?;
-    remember(&store, relays, address, met).map_err(Unpaired::Store)
+    let address = address(relays.records(), relay).map_err(Unpaired::Named)?;
+    let met = meet(&address, pin, largest_record)?;
+    remember(&store, &address, met).map_err(Unpaired::Store)
+}
+
+/// The address `relay` names among `relays`: a remembered relay's, to pair
+/// again with it, or else `relay` itself, an address as typed. One that
+/// names several remembered relays names none.
+fn address(relays: &[Relay], relay: &str) -> Result<String, Unnamed> {
+    match one(relays, relay) {
+        Ok(again) => Ok(again.address.clone()),
+        Err(Unnamed::None(_)) => Ok(relay.to_owned()),
+        Err(unnamed) => Err(unnamed),
+    }
+}
+
+/// Forgets the remembered relay `relay` names (CM16-17, ST9): its record,
+/// with the keypair for that pairing, leaves `home`'s `relays.json`. A
+/// running monitor closes its link as "forgotten by the hub monitor"; a
+/// relay that is not linked keeps a stale entry that links nothing. Nothing
+/// is dialled.
+pub fn forget(home: &HomeLayout, relay: &str) -> Result<(), Unnamed> {
+    let store = KeyStore::open(&home.links())?;
+    change_relays(&store, |relays| {
+        let key = one(relays.records(), relay)?.relay_public_key;
+        relays.remove(&key);
+        Ok(())
+    })
+}
+
+/// The one remembered relay of `relays` that `argument` names (CM8).
+fn one<'a>(relays: &'a [Relay], argument: &str) -> Result<&'a Relay, Unnamed> {
+    match named(relays, argument).as_slice() {
+        [one] => Ok(one),
+        [] => Err(Unnamed::None(argument.to_owned())),
+        several => {
+            let listed = several
+                .iter()
+                .map(|relay| (relay.name.clone(), print(relay)));
+            Err(Unnamed::Several(argument.to_owned(), listed.collect()))
+        }
+    }
+}
+
+/// The remembered relays of `relays` that `argument` names: those it is the
+/// exact name of, and only if there are none, those whose key fingerprint
+/// starts with it, case and separators ignored.
+fn named<'a>(relays: &'a [Relay], argument: &str) -> Vec<&'a Relay> {
+    let exact: Vec<_> = relays
+        .iter()
+        .filter(|relay| relay.name == argument)
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let Some(prefix) = fingerprint_prefix(argument) else {
+        return Vec::new();
+    };
+    let starts = |relay: &&Relay| print(relay).replace(':', "").starts_with(&prefix);
+    relays.iter().filter(starts).collect()
+}
+
+/// `argument` as the start of a key fingerprint, in lowercase without
+/// separators, if it is one: at least one hexadecimal digit, and nothing
+/// else but colons, hyphens and spaces.
+fn fingerprint_prefix(argument: &str) -> Option<String> {
+    let separator = |character: &char| matches!(character, ':' | '-' | ' ');
+    let bare: String = argument.chars().filter(|c| !separator(c)).collect();
+    let hexadecimal = !bare.is_empty() && bare.chars().all(|c| c.is_ascii_hexdigit());
+    hexadecimal.then(|| bare.to_ascii_lowercase())
+}
+
+/// The key fingerprint of a remembered relay.
+fn print(relay: &Relay) -> String {
+    PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint()
 }
 
 /// A relay that paired and then linked: its introduction, and this hub
@@ -144,18 +271,24 @@ fn meet(address: &str, pin: Pin, largest_record: u32) -> Result<Met, Unpaired> {
     })
 }
 
-/// Records the relay `met` at `address`, connected and linked now, in
-/// `relays`, and writes them to `store`.
-fn remember(
-    store: &KeyStore,
-    mut relays: Pairings<Relay>,
-    address: &str,
-    met: Met,
-) -> io::Result<Paired> {
+/// Records the relay `met` at `address`, connected and linked now, in the
+/// relays `store` keeps: under the user's name for it when it is already
+/// remembered, and otherwise under the name it suggested.
+fn remember(store: &KeyStore, address: &str, met: Met) -> io::Result<Paired> {
+    change_relays(store, |relays| record(relays, address, met))
+}
+
+/// Records the relay `met` at `address` in `relays`, and says so.
+fn record(relays: &mut Pairings<Relay>, address: &str, met: Met) -> io::Result<Paired> {
     let now = clock::wall().as_secs();
     let relay_key = PublicKey::from_bytes(*met.relay.key());
+    let known = |record: &&Relay| record.relay_public_key.as_bytes() == relay_key.as_bytes();
+    let name = relays.records().iter().find(known).map_or_else(
+        || display_name(met.relay.name()),
+        |known| known.name.clone(),
+    );
     let record = Relay {
-        name: display_name(met.relay.name()),
+        name,
         address: address.to_owned(),
         relay_public_key: StoredKey::new(*relay_key.as_bytes()),
         public_key: StoredKey::new(*met.own.public().as_bytes()),
@@ -163,14 +296,34 @@ fn remember(
         paired_at: now,
         last_linked_at: Some(now),
         disconnected: false,
+        forgotten_by_relay: false,
     };
     let paired = Paired {
         name: record.name.clone(),
         fingerprint: relay_key.fingerprint(),
     };
     relays.insert(record).map_err(|_| full())?;
-    pairing::save_relays(store, &relays)?;
     Ok(paired)
+}
+
+/// Held while this process changes `relays.json`, so that no two of its
+/// threads lose each other's change.
+static RELAYS: Mutex<()> = Mutex::new(());
+
+/// Reads the relays `store` keeps, applies `change` and writes them back:
+/// one change at a time in this process. A change that fails writes
+/// nothing.
+pub(crate) fn change_relays<T, E: From<io::Error>>(
+    store: &KeyStore,
+    change: impl FnOnce(&mut Pairings<Relay>) -> Result<T, E>,
+) -> Result<T, E> {
+    // Nothing is written until the change is whole, so a panic elsewhere
+    // leaves nothing half-done.
+    let _one = RELAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut relays = pairing::load_relays(store)?;
+    let changed = change(&mut relays)?;
+    pairing::save_relays(store, &relays)?;
+    Ok(changed)
 }
 
 fn full() -> io::Error {
@@ -182,7 +335,7 @@ fn full() -> io::Error {
 
 /// A new static keypair, and its private key as the store keeps it.
 fn fresh_key() -> (StaticKey, PrivateKey) {
-    let mut private = [0; 32];
+    let mut private = <[u8; 32]>::default();
     System.fill(&mut private);
     (StaticKey::from_private(private), PrivateKey::new(private))
 }
@@ -206,9 +359,7 @@ fn outcome(opening: &Opening, pairing: &PairingRun) -> Result<Introduction, Refu
     match (opening, pairing) {
         (_, PairingRun::Paired(relay)) => Ok(relay.clone()),
         (Opening::PairingUnavailable, _) => Err(Refusal::NoInvitation),
-        (Opening::Incompatible { theirs }, _) => {
-            Err(Refusal::Incompatible(theirs.as_slice().to_vec()))
-        }
+        (Opening::Incompatible { theirs }, _) => Err(Refusal::Incompatible(theirs.clone())),
         _ => Err(Refusal::Failed),
     }
 }
@@ -268,5 +419,30 @@ struct System;
 impl Randomness for System {
     fn fill(&mut self, bytes: &mut [u8]) {
         randomness::fill(bytes).expect("the operating system's generator gives bytes");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn revisions(list: &[u16]) -> Revisions {
+        Revisions::new(list).unwrap()
+    }
+
+    /// V15: the machine to upgrade is the one whose newest revision is the
+    /// older, whichever end that is.
+    #[test]
+    fn an_incompatible_relay_is_told_apart_by_the_machine_to_upgrade() {
+        assert_eq!(
+            incompatible(&revisions(&[2, 3]), &revisions(&[1])),
+            "it shares no link revision with this monitor (relay 1; monitor 2, 3): \
+             upgrade climon2 on the relay's machine"
+        );
+        assert_eq!(
+            incompatible(&revisions(&[1]), &revisions(&[2])),
+            "it shares no link revision with this monitor (relay 2; monitor 1): \
+             upgrade climon2 on this machine"
+        );
     }
 }

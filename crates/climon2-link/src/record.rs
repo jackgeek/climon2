@@ -3,6 +3,7 @@
 //! are those of the protocol's Hello and Close pages.
 
 use crate::layout::{self, Field, layout};
+use std::fmt;
 
 /// The tag of a Hello record.
 pub(crate) const HELLO: u8 = 0x01;
@@ -173,6 +174,29 @@ impl Reason for RelayClose {
     }
 }
 
+/// How each relay reason reads, as the Close page names it, by code from 1.
+const RELAY_NAMES: [&str; 9] = [
+    "cut by the relay's user",
+    "relay stopping",
+    "relay restarting for an upgrade",
+    "not paired",
+    "on hold",
+    "busy with another hub monitor",
+    "replaced by a newly paired hub monitor",
+    VIOLATION,
+    "superseded by its own new connection",
+];
+
+/// The reason as the Close page names it.
+impl fmt::Display for RelayClose {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(RELAY_NAMES[usize::from(self.code()) - 1])
+    }
+}
+
+/// How "protocol violation" reads, from either end.
+const VIOLATION: &str = "protocol violation";
+
 /// Why a hub monitor ends a link. Each reason's value is its code on the
 /// wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,5 +224,17 @@ impl Reason for HubClose {
 
     fn code(self) -> u16 {
         self as u16
+    }
+}
+
+/// The reason as the Close page names it.
+impl fmt::Display for HubClose {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::ProtocolViolation => VIOLATION,
+            Self::Disconnected => "hub monitor disconnected by its user",
+            Self::Forgotten => "forgotten by the hub monitor",
+            Self::Stopped => "hub monitor stopped",
+        })
     }
 }

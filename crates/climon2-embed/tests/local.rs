@@ -506,7 +506,7 @@ impl Running {
 
     fn stopped(&self) -> (Result<(), (String, Retry)>, Result<(), String>) {
         match self.signal() {
-            Signal::Stopped(ran, workers) => (ran, workers),
+            Signal::Stopped(ran, workers) => (ran, workers.result()),
             _ => panic!("run's return is signalled next"),
         }
     }
@@ -663,6 +663,12 @@ fn a_monitoring_instance_runs_from_create_to_destroy_in_order() {
             leave: Leave::Confirmed,
             detached: true,
             closed: true,
+            generation: GENERATION,
+            error: climon2_embed::instance::Error {
+                origin: native::ORIGIN_DAEMON,
+                code: "io_error".into(),
+                message: "connection reset".into(),
+            },
         }
     );
     // The owner waits for the release: nothing is destroyed before it.
@@ -708,6 +714,55 @@ fn a_kill_only_instance_submits_its_kill_and_never_opens() {
     assert_eq!(local.release(&running.id), Ok(()));
     running.owner.release();
     assert_eq!(running.done(), Ok(()));
+}
+
+/// STR-02 (over the fake library, #503): a relay's instance submits
+/// nothing first; each request its hub monitor sends goes in as it stands,
+/// under the generation it names, and a refusal comes back with the
+/// library's result code and error.
+#[test]
+fn a_relayed_instance_submits_nothing_first_and_passes_requests_on() {
+    let running = start(30, Role::Relayed, Script::default());
+    let (local, refused) = running.published();
+    assert_eq!(refused, None);
+    assert_eq!(running.fake().calls(), ["create"]);
+    let acquire = native::Request {
+        tag: native::ACQUIRE,
+        reserved: 0,
+        request_id: 1,
+        args: native::RequestArgs { generation: 99 },
+    };
+    // SAFETY: the request points at nothing.
+    assert_eq!(unsafe { local.submit_native(&acquire) }, Ok(()));
+    assert_eq!(
+        running.fake().calls()[1],
+        "submit tag 4 id 1 reserved 0: generation 99"
+    );
+    local.shutdown();
+    assert_eq!(running.stopped(), (Ok(()), Ok(())));
+    assert_eq!(local.release(&running.id), Ok(()));
+    running.owner.release();
+    assert_eq!(running.done(), Ok(()));
+
+    let script = Script {
+        submit_fails: true,
+        ..Script::default()
+    };
+    let running = start(31, Role::Relayed, script);
+    let (local, refused) = running.published();
+    assert_eq!(refused, None);
+    // SAFETY: as above.
+    let refusal = unsafe { local.submit_native(&acquire) }.unwrap_err();
+    assert_eq!(refusal.code, native::BUSY);
+    assert_eq!(
+        refusal.error,
+        climon2_embed::instance::Error {
+            origin: native::ORIGIN_LIBRARY,
+            code: "busy".into(),
+            message: "still in use".into(),
+        }
+    );
+    local.shutdown();
 }
 
 /// COM-05 (over the fake library): a first request the library refuses is

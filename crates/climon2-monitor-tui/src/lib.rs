@@ -58,14 +58,16 @@ use std::{
 pub use climon2_monitor::Error;
 
 /// The CLI execs the monitor with the arguments `c2 monitor` was given,
-/// argv[0] excluded: none starts the monitor, and `pair <host:port>` pairs
-/// with a relay. Arguments that are neither are a usage error.
+/// argv[0] excluded: none starts the monitor, `pair <host:port>` pairs
+/// with a relay, `pair <relay>` pairs again with a remembered one, and
+/// `forget <relay>` forgets one. Any other arguments are a usage error.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
         MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
     match arguments {
         MonitorArgs::Start => start(),
-        MonitorArgs::Pair { address } => pair::run(&address),
+        MonitorArgs::Pair { relay } => pair::run(&relay),
+        MonitorArgs::Forget { relay } => pair::forget(&relay),
     }
 }
 
@@ -244,7 +246,10 @@ const _: fn(&library::Action) = |action| match action {
     // A click on the toast.
     | library::Action::Look(Look::Dismiss)
     // Leaving the selector back to the selected session.
-    | library::Action::Look(Look::Acknowledge) => {}
+    | library::Action::Look(Look::Acknowledge)
+    // Reconnect in the links dialog, which comes with #512: until then the
+    // user of this interface does not reach it.
+    | library::Action::Link(library::Linking::Reconnect(_)) => {}
 };
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -293,13 +298,17 @@ impl Interface {
             own: library::own_session(),
             filter,
             dispatch,
+            link_clock: link_clock(),
         })?;
+        // A hub monitor, remembering a relay, has a status strip (#511).
+        let hub = monitor.strip(None).is_some();
+        let selector = Selector::new(prefix, hints, search).with_strip(hub);
         let mut interface = Self {
             monitor,
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
                 introduction: KeyIntroduction::new(prefix, preference, hints),
-                selector: Selector::new(prefix, hints, search),
+                selector,
                 deleting: None,
                 host_focused: true,
             },
@@ -508,6 +517,9 @@ impl Interface {
             introduction: &device.introduction,
             rows: &rows,
             selector: &device.selector,
+            strip: self
+                .monitor
+                .strip(device.selector.highlighted(&rows).as_ref()),
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),
@@ -676,8 +688,8 @@ impl Interface {
         let (idle, area) = (self.gestures.idle(), self.device.screen.overlay());
         let shown = self.monitor.toasts().shown();
         let taken = toast::take(shown, mouse, idle, area);
-        if taken == toast::Taken::Dismissing {
-            self.ask(library::Action::Look(Look::Dismiss));
+        if let Some(look) = taken.asks() {
+            self.ask(library::Action::Look(look));
         }
         taken.taken()
     }
@@ -889,6 +901,15 @@ impl Interface {
 
 /// The open Delete confirmation, its row as `rows` show it now and what
 /// `monitor` offers for it now.
+/// The clock the relays' links run on: the system's, or in a test build
+/// the one a packaged scenario moves on (#504).
+fn link_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::link_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
 fn asking<'a>(
     confirmation: Option<&'a Confirmation>,
     monitor: &Monitor,

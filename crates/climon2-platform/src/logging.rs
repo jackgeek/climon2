@@ -22,6 +22,9 @@ use unix as native;
 mod native;
 
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// The most general logs one process opens in one role within one second:
+/// once per program it becomes by exec.
+const APART: u32 = 100;
 
 #[derive(Clone, Copy)]
 pub enum Role {
@@ -63,6 +66,19 @@ pub fn timestamp() -> io::Result<Timestamp> {
         ))
         .map_err(io::Error::other)?;
     text.parse().map_err(io::Error::other)
+}
+
+/// Whether `opened` failed because its name is another log's.
+fn taken(opened: &io::Result<LogFile>) -> bool {
+    opened
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
+}
+
+/// `name`, a log's file name, with `-<number>` before its `.log`.
+fn numbered(name: &str, number: u32) -> String {
+    let stem = name.strip_suffix(".log").unwrap_or(name);
+    format!("{stem}-{number}.log")
 }
 
 fn file_stamp(at: SystemTime) -> io::Result<String> {
@@ -155,9 +171,26 @@ impl LogFile {
     }
 
     fn general_as(home: &Path, role: Role) -> io::Result<Self> {
+        Self::general_named(home, role, SystemTime::now(), std::process::id())
+    }
+
+    /// The general log of process `pid` in `role`, opened at `at`. A
+    /// process keeps its pid when it becomes another program by exec, as
+    /// the relay does when it restarts for an upgrade (#509), so within one
+    /// second the same name may be taken: the next of `-2`, `-3` and so on
+    /// before `.log` that is free is used instead, and no log is reopened.
+    fn general_named(home: &Path, role: Role, at: SystemTime, pid: u32) -> io::Result<Self> {
         crate::private::private_directory(&home.join("logs"))?;
-        let name = general_log_name(role, SystemTime::now(), std::process::id())?;
-        Self::open(&home.join("logs/general"), &name, role)
+        let name = general_log_name(role, at, pid)?;
+        let directory = home.join("logs/general");
+        let mut opened = Self::open(&directory, &name, role);
+        for number in 2..=APART {
+            if !taken(&opened) {
+                break;
+            }
+            opened = Self::open(&directory, &numbered(&name, number), role);
+        }
+        opened
     }
 
     pub fn session(
@@ -325,5 +358,66 @@ fn prune_root(home: &Path, root: &Path, now: SystemTime) -> io::Result<()> {
 pub fn prune(home: &Path, now: SystemTime) {
     if let Err(error) = prune_logs(home, now) {
         tracing::warn!(errno = error.raw_os_error(), "log pruning failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #509: a process that becomes another climon2 program by exec keeps
+    /// its pid, as the relay's upgrade restart does through the launcher
+    /// and the CLI. Within one second each general log the same pid opens
+    /// in a role is named apart, never reopened, and keeps its own header.
+    #[test]
+    fn a_pid_that_opens_its_general_log_again_within_a_second_gets_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        for (role, prefix) in [(Role::Cli, ""), (Role::Relay, "relay-")] {
+            let opened: Vec<_> = (0..3)
+                .map(|_| LogFile::general_named(home.path(), role, at, 41).unwrap())
+                .collect();
+            let names: Vec<_> = opened
+                .iter()
+                .map(|log| log.path().file_name().unwrap().to_str().unwrap().to_owned())
+                .collect();
+            let stamp = format!("{prefix}20270115T080000Z-41");
+            assert_eq!(
+                names,
+                [
+                    format!("{stamp}.log"),
+                    format!("{stamp}-2.log"),
+                    format!("{stamp}-3.log")
+                ]
+            );
+            for log in &opened {
+                let header = fs::read_to_string(log.path()).unwrap();
+                assert_eq!(header.lines().count(), 1, "{header}");
+                assert!(
+                    header.contains(&format!("role={} pid=", role.name())),
+                    "{header}"
+                );
+            }
+        }
+    }
+
+    /// One second's names run out after the hundredth: then the open
+    /// fails as taken, and no log is reopened.
+    #[test]
+    fn a_hundred_general_logs_in_one_second_are_the_most_one_pid_opens() {
+        let home = tempfile::tempdir().unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        for _ in 0..100 {
+            LogFile::general_named(home.path(), Role::Relay, at, 41).unwrap();
+        }
+        let last = home
+            .path()
+            .join("logs/general/relay-20270115T080000Z-41-100.log");
+        let before = fs::read(&last).unwrap();
+        let error = LogFile::general_named(home.path(), Role::Relay, at, 41)
+            .err()
+            .expect("no name is left");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&last).unwrap(), before);
     }
 }

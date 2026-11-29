@@ -97,9 +97,13 @@ impl Field for OpenStream {
 
 layout! {
     /// The client started: the capability list of its library's
-    /// description, unchanged.
+    /// description, unchanged, and whether the relay found the session
+    /// with a controller (#505).
     pub struct StreamOpened {
         pub capabilities: Vec<String>,
+        /// The relay's latest discovery found the session with a
+        /// controller, or could not tell.
+        pub controlled: bool,
     }
 }
 
@@ -244,6 +248,23 @@ tagged! {
     }
 }
 
+impl Advertisement {
+    /// The record's length, tag included: what a hub monitor holds of an
+    /// advertised session's listing (#514).
+    pub fn length(&self) -> usize {
+        layout::record(self).len()
+    }
+}
+
+impl RelayStream {
+    /// The record's length, tag included: what an Event uses of its
+    /// stream's credit, and so what a hub monitor grants back once it has
+    /// drained it (#503).
+    pub fn length(&self) -> usize {
+        layout::record(self).len()
+    }
+}
+
 /// One record a hub monitor sends: every one is on a session stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubRecord {
@@ -258,6 +279,36 @@ pub struct HubRecord {
 pub enum RelayRecord {
     Advertisement(Advertisement),
     Stream { stream: u32, record: RelayStream },
+}
+
+impl HubRecord {
+    /// The stream the record crosses on and its bytes, tag included, as
+    /// the link carries it before framing and encryption: what a content
+    /// fixture holds (#518).
+    pub fn plaintext(&self) -> (u32, Vec<u8>) {
+        self.encode()
+    }
+
+    /// The record `bytes` are on `stream`, or none when they break its
+    /// layout or are not one the hub monitor sends there.
+    pub fn from_plaintext(stream: u32, bytes: &[u8]) -> Option<Self> {
+        Self::decode(stream, bytes)
+    }
+}
+
+impl RelayRecord {
+    /// The stream the record crosses on and its bytes, tag included, as
+    /// the link carries it before framing and encryption: what a content
+    /// fixture holds (#518).
+    pub fn plaintext(&self) -> (u32, Vec<u8>) {
+        self.encode()
+    }
+
+    /// The record `bytes` are on `stream`, or none when they break its
+    /// layout or are not one the relay sends there.
+    pub fn from_plaintext(stream: u32, bytes: &[u8]) -> Option<Self> {
+        Self::decode(stream, bytes)
+    }
 }
 
 /// A record one end sends after Hello, as it crosses the link.

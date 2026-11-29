@@ -1,6 +1,6 @@
 # Stream ended — `0x24`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its reasons and its order; the relay ends each stream with it, with reason 2 once the stream has fallen behind under `relay.limits` ([#514](https://github.com/jackgeek/climon2/issues/514)). The hub monitor reads its run report as a local client's (#503); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that a stream's
 client has ended. It is always the stream's last record. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),
@@ -27,9 +27,12 @@ values the [client interface](../monitor-client/README.md) defines.
 
 - **1, the client ended.** By itself, or after
   [Close stream](stream-close.md).
-- **2, the stream fell behind.** The stream had no [credit](credit.md) for
-  three quarters of the relay's delivery stall deadline. The relay sent a
-  deliberate Leave so that a slow link never ends a busy session. The
+- **2, the stream fell behind.** The events the relay had taken from the
+  client waited for [credit](credit.md), so that the client was not drained,
+  for three quarters of the relay's delivery stall deadline. Credit for only
+  some of them does not end the wait; it ends once all of them have gone.
+  The relay sent a deliberate Leave so that a slow link never ends a busy
+  session. The
   [hub monitor](../../../../GLOSSARY.md#monitor-links)'s ordinary passive
   retry opens a new stream.
 - **3, stream violation.** The hub monitor broke a rule of this stream. See

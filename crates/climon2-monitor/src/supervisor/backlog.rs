@@ -3,16 +3,16 @@
 //! of the bytes moves to the UI thread and so does their accounting: each
 //! report is charged to its session's backlog (client embedding's
 //! `Backlog`), by the allocation it holds, until the UI has processed it.
+use crate::machine::SessionAt;
 use crate::{
     registry::{Answer, ClientEvent, Recovery, Report, Termination, Verdict},
     terminal::{Presentation, Request},
 };
-use climon2_core::SessionId;
 
 /// The allocation one report for `id` holds: the report itself, its
 /// session ID, and the text, bytes or input it carries.
-pub(crate) fn footprint(id: &SessionId, event: &ClientEvent) -> usize {
-    size_of::<(SessionId, ClientEvent)>() + id.as_str().len() + carried(event)
+pub(crate) fn footprint(id: &SessionAt, event: &ClientEvent) -> usize {
+    size_of::<(SessionAt, ClientEvent)>() + id.id.as_str().len() + carried(event)
 }
 
 /// What a report carries beyond itself.
@@ -63,15 +63,14 @@ mod tests {
     use super::*;
     use crate::terminal::{Authority, Paste};
 
-    fn id(index: u8) -> SessionId {
-        format!("0d5c0000-0000-4000-8000-0000000000{index:02x}")
-            .parse()
-            .unwrap()
+    fn id(index: u8) -> SessionAt {
+        let id = format!("0d5c0000-0000-4000-8000-0000000000{index:02x}");
+        SessionAt::local(id.parse().unwrap())
     }
 
     /// The fixed part of every report: the report and its 36-byte ID.
     fn record() -> usize {
-        size_of::<(SessionId, ClientEvent)>() + 36
+        size_of::<(SessionAt, ClientEvent)>() + 36
     }
 
     fn text(capacity: usize) -> String {

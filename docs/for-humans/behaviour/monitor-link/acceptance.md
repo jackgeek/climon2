@@ -434,7 +434,8 @@ run. Struck through are those that exist:
   loopback~~ (#501, likewise);
 - the test-build clock hook for the relay, and the same for the monitor's
   redial timer;
-- the capture command for content fixtures;
+- ~~the capture command for content fixtures~~ (#518, `cargo run -p
+  climon2-e2e --example capture_content`);
 - ~~the extension of the `cargo metadata` workspace test~~ (#492).
 
 The monitor's
