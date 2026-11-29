@@ -1,11 +1,12 @@
 //! The socket seam's contract suite (ONE-03): every platform's sockets pass
 //! these by themselves, over loopback, with no link code and no second
 //! machine. A listener honours its deadlines: for a connection to arrive,
-//! for a dial to connect and for bytes to be read.
-//!
-//! Unix only for now: the seam suites on Windows wait until monitor links
-//! on Windows are specified, and a full accept queue refuses there.
-#![cfg(unix)]
+//! for a dial to connect and for bytes to be read. Only the silent listener
+//! a connect deadline needs is made each platform's way
+//! (`support/silent_listener.rs`).
+
+#[path = "support/silent_listener.rs"]
+mod silent_listener;
 
 use climon2_platform::link_socket::{self, LinkListener, LinkStream};
 use std::{
@@ -285,36 +286,13 @@ fn a_dial_to_a_port_nobody_listens_on_is_refused() {
     assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
 }
 
-/// A listener whose queue of unaccepted connections is full answers no
-/// further dial, on Linux and macOS alike, so a dial to it can only expire.
+/// A listener that answers no dial, so a dial to it can only expire.
 #[test]
 fn a_dial_honours_a_connect_deadline() {
-    let silent =
-        socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).expect("a socket");
-    silent.bind(&loopback().into()).expect("loopback binds");
-    silent
-        .listen(0)
-        .expect("it listens with the shortest queue");
-    let address = silent
-        .local_addr()
-        .expect("a bound socket has an address")
-        .as_socket()
-        .expect("an internet address");
-    let fillers: Vec<_> = (0..8)
-        .map(|_| {
-            let filler = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
-                .expect("a socket");
-            filler
-                .set_nonblocking(true)
-                .expect("a dial that does not wait");
-            let _ = filler.connect(&address.into());
-            filler
-        })
-        .collect();
-    thread::sleep(Duration::from_millis(100));
+    let (silent, address) = silent_listener::silent_listener();
 
     expires(|| link_socket::dial(address, SHORT));
-    drop(fillers);
+    drop(silent);
 }
 
 #[test]

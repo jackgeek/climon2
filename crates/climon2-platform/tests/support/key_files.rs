@@ -104,6 +104,13 @@ mod native {
     pub fn file_link(target: &Path, link: &Path) {
         symlink(target, link).expect("a link");
     }
+
+    /// Writes `bytes` into a held lock file from outside the lock: possible
+    /// on Unix, where the lock is advisory.
+    pub fn write_behind_the_lock(path: &Path, bytes: &[u8]) -> bool {
+        fs::write(path, bytes).expect("the lock file is written");
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -179,6 +186,12 @@ mod native {
     /// A symbolic link at `link` to the file `target`, which may not exist.
     pub fn file_link(target: &Path, link: &Path) {
         symlink_file(target, link).expect("a file link (needs an administrator or developer mode)");
+    }
+
+    /// Nothing outside the lock can write a held lock file on Windows: the
+    /// lock is the holder's refusal to share write access.
+    pub fn write_behind_the_lock(_path: &Path, _bytes: &[u8]) -> bool {
+        false
     }
 
     fn icacls(path: &Path, arguments: &[&str]) {

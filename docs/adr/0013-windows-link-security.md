@@ -77,10 +77,14 @@ below, and the rejected forms are under Considered options.
    of retries is enough for it.
 
 5. **The home locks.** The relay's lock and the hub monitor's link lock are
-   private files in `links/`. Each lock is an open of its file with share
-   mode 0: while one process holds that handle, every other open of the file
-   fails with a sharing violation (32), which means the home is taken.
-   `LockFileEx` is not used. The creation helper makes the lock file the
+   private files in `links/`. Each lock is an open of its file for writing
+   that lets others only read it: while one process holds that handle, every
+   other taker, which asks for write access, fails with a sharing violation
+   (32), which means the home is taken. It then opens the file for reading
+   alone, which the holder allows, to read the note naming the running
+   relay (WLNK-07). The owner's decision was share mode 0; sharing read
+   access is what lets the note be read, and refuses every taker the same
+   way (#547). `LockFileEx` is not used. The creation helper makes the lock file the
    first time. After that it is opened with `FILE_FLAG_OPEN_REPARSE_POINT`
    and checked as a key file is. Windows closes the handle when the process
    ends, however it ends, so no stale lock survives a crash. Every climon2

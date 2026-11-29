@@ -127,6 +127,20 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "pairing_store",
         "--test",
         "key_storage_windows",
+        "--test",
+        "seam_link_socket",
+        "--test",
+        "seam_home_lock",
+        "--test",
+        "seam_host_name",
+        "--test",
+        "seam_clock",
+        "--test",
+        "seam_randomness",
+        "--test",
+        "link_socket_windows",
+        "--test",
+        "home_lock_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
@@ -910,6 +924,9 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         Some("crates/climon2-platform/src/home/windows.rs")
         | Some("crates/climon2-platform/src/private/windows.rs")
         | Some("crates/climon2-platform/src/key_storage/windows.rs")
+        | Some("crates/climon2-platform/src/link_socket/windows.rs")
+        | Some("crates/climon2-platform/src/home_lock/windows.rs")
+        | Some("crates/climon2-platform/src/host_name/windows.rs")
         | Some("crates/climon2-launcher/src/handoff/windows.rs")
         | Some("crates/climon2-cli/src/windows.rs")
         | Some("crates/climon2-platform/src/process/windows.rs")
@@ -3074,6 +3091,18 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/key_storage/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/link_socket/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/home_lock/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/host_name/windows.rs",
                 cfg!(windows),
             ),
             (
