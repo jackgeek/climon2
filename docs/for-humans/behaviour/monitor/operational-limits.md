@@ -624,7 +624,7 @@ the one number a link states is the largest record each end accepts, its own
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
-| `payload` | every field | `wire_frame_bytes` must be at least 4096, the least record ceiling a link allows. |
+| `payload` | every field | `wire_frame_bytes` must be at least 4096, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
 | `scheduling` | every field | None. |
 | `discovery` | every field | None. |
 | `deadlines` | every field | None. |
@@ -673,6 +673,11 @@ What the relay does within these limits:
   monitor's passive retry reopens the stream.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
+- **Sending.** A link connection never waits for a hub monitor that reads
+  nothing. What its socket does not take at once waits, at most
+  `memory.queue_bytes_total` bytes, since it is the clients' events on their
+  way out; a connection that would hold more is over. So a stream's fall
+  behind and the link's 15-second silence are still noticed.
 - **Discovery.** The relay's discovery passes keep `scheduling.probes` and
   the `discovery` group.
 
