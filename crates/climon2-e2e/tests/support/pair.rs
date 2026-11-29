@@ -17,8 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ROWS: u16 = 12;
-const COLS: u16 = 100;
+const ROWS: u16 = 24;
+const COLS: u16 = 120;
+/// The key bar of a relay nobody is linked to.
+const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 120;
@@ -240,8 +242,7 @@ impl RelayHome {
     /// listened on: every link to it drops, and its hub monitors redial.
     /// `between` runs while it is stopped.
     pub fn restart(&mut self, between: impl FnOnce(&Package)) {
-        self.terminal.send("s").unwrap();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        self.quit();
         between(&self.package);
         let mut relay = self.package.command("c2");
         relay.args(["relay", "--listen", &self.listen.to_string()]);
@@ -311,33 +312,54 @@ impl RelayHome {
         self.listen
     }
 
-    /// Presses the pair key and gives the PIN the screen shows: a new one,
-    /// as minting again revokes the PIN shown before.
+    /// Presses the pair key and gives the PIN the pair box shows, over
+    /// the listen address as a hint: a new one, as minting again revokes
+    /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let before = self.row(3);
+        let before = pin_shown(&self.screen());
         self.terminal.send("p").unwrap();
-        let hint = format!(" Pair with: c2 monitor pair {}", self.listen);
+        let hint = format!("│ Address {} (a hint)", self.listen);
         let minted = |screen: &str| {
-            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            rows.get(4) == Some(&hint.as_str())
-                && rows
-                    .get(3)
-                    .is_some_and(|row| row.starts_with(" PIN ") && *row != before)
+            screen.contains(&hint)
+                && pin_shown(screen).is_some_and(|pin| Some(&pin) != before.as_ref())
         };
-        self.terminal.wait_for_screen(TIMEOUT, minted).unwrap();
-        // The screen redraws only the cells that change, so a row read
-        // while it is drawn can hold a PIN half old, half new: it is read
-        // until two reads apart agree.
-        let mut pin = self.row(3);
+        if self.terminal.wait_for_screen(TIMEOUT, minted).is_err() {
+            panic!("no new PIN shown:\n{}", self.screen());
+        }
+        // The screen redraws only the cells that change, so a PIN read
+        // while it is drawn can be half old, half new: it is read until two
+        // reads apart agree.
+        let mut pin = pin_shown(&self.screen());
         loop {
             thread::sleep(Duration::from_millis(100));
-            let again = self.row(3);
+            let again = pin_shown(&self.screen());
             if again == pin {
                 break;
             }
             pin = again;
         }
-        pin.trim().strip_prefix("PIN ").unwrap().to_owned()
+        pin.unwrap()
+    }
+
+    /// Stops the relay from its menu, confirming the stop while a hub
+    /// monitor is linked (RT13), and waits for it to exit cleanly.
+    fn quit(&mut self) {
+        self.press_stop();
+        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    }
+
+    /// Presses the stop key, and confirms the stop if the relay asks,
+    /// as it does while a hub monitor is linked (RT13).
+    pub fn press_stop(&mut self) {
+        self.terminal.send("s").unwrap();
+        let asked =
+            |screen: &str| screen.contains("┌ Stop the relay? ") || !screen.contains(" s Stop");
+        self.terminal.wait_for_screen(TIMEOUT, asked).unwrap();
+        if self.screen().contains("┌ Stop the relay? ") {
+            self.terminal.send("\x1b[C").unwrap();
+            self.wait_for("│   Cancel     [ Stop ]");
+            self.terminal.send("\r").unwrap();
+        }
     }
 
     /// Row `row` of the relay's screen, without trailing blanks.
@@ -353,14 +375,15 @@ impl RelayHome {
 
     /// Forgets, from the relay's forget box, the hub monitor whose key
     /// fingerprint starts with `print`: opens the box, moves the highlight
-    /// down to it, chooses it and confirms.
+    /// down to it, chooses it, moves to Forget and confirms.
     pub fn forget(&mut self, print: &str) {
         self.press("f");
-        self.wait_for(" Forget which hub monitor?");
+        self.wait_for("┌ Forget a hub monitor ");
         let highlighted = |screen: &str| {
-            screen
-                .lines()
-                .any(|line| line.starts_with('>') && line.contains(print))
+            let lines: Vec<_> = screen.lines().collect();
+            lines
+                .windows(2)
+                .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
         let deadline = Instant::now() + TIMEOUT;
         while !highlighted(&self.screen()) {
@@ -369,9 +392,15 @@ impl RelayHome {
             thread::sleep(Duration::from_millis(300));
         }
         self.press("\r");
-        self.wait_for(" Its link closes now, and it needs a new PIN to pair again.");
-        self.press("y");
-        self.wait_for(" f Forget  s Stop");
+        self.wait_for("│ Are you sure you want to forget ");
+        self.press("\x1b[C");
+        self.wait_for("│   Cancel     [ Forget ]");
+        self.press("\r");
+        let deadline = Instant::now() + TIMEOUT;
+        while self.screen().contains("Are you sure") {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Types `keys` at the relay's terminal.
@@ -391,8 +420,7 @@ impl RelayHome {
     /// Stops the relay from its menu, ends the session and checks that
     /// nothing the home ran is left.
     pub fn stop(mut self) {
-        self.terminal.send("s").unwrap();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        self.quit();
         kill_session(&self.package, &self.session);
         self.package.assert_clean();
     }
@@ -403,10 +431,24 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
             let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-            rows.first() == Some(&" Listening") && rows.last() == Some(&" p Pair  f Forget  s Stop")
+            rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
         })
         .unwrap();
-    terminal.row(1).trim().parse().unwrap()
+    listen_address(&terminal.row(1))
+}
+
+/// The listen address a relay's detail row starts with.
+pub fn listen_address(detail: &str) -> SocketAddr {
+    let address = detail.trim().split(" · ").next().unwrap_or_default();
+    address
+        .parse()
+        .unwrap_or_else(|_| panic!("no address: {detail:?}"))
+}
+
+/// The PIN the pair box on `screen` shows, if it is open.
+fn pin_shown(screen: &str) -> Option<String> {
+    let at = screen.find("│ PIN ")? + "│ PIN ".len();
+    screen.get(at..at + 9).map(str::to_owned)
 }
 
 /// A headless session that runs for at most two minutes: a real session

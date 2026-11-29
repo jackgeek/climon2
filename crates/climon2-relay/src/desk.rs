@@ -1,27 +1,27 @@
-//! The relay's link invitation as its user handles it (P6-8, X6): the pair
-//! key mints one, and the screen shows its PIN while it is live, then how
-//! it ended. The PIN is shown here and nowhere else (P26).
+//! The relay's link invitation as its user handles it (P6-8, X6, RT10): the
+//! pair key mints one, and the pair box shows its PIN, the time it has left
+//! and the attempts left while it is live. How it ended is told once, for
+//! an event line. The PIN is shown here and nowhere else (P26).
 
 use crate::links::System;
-use climon2_link::{Invitation, Invitations, Pin, PublicKey, Time, display_name};
+use climon2_link::{Invitation, Invitations, Pin, Time};
+use std::time::Duration;
 
-/// What the screen shows of the invitation.
+/// A live invitation, as the pair box shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Shown {
-    /// None was minted.
-    Nothing,
-    /// A hub monitor holding this PIN can pair.
-    Live { pin: String },
-    /// A hub monitor paired: its name and key fingerprint (P23).
-    Paired { name: String, fingerprint: String },
-    /// It ended unused: why.
-    Ended(&'static str),
+pub(crate) struct Live {
+    pub(crate) pin: String,
+    /// How long until it expires.
+    pub(crate) left: Duration,
+    pub(crate) attempts_left: u8,
 }
 
 /// The relay's invitation and the PIN of the one it minted last.
 pub(crate) struct Desk {
     invitations: Invitations,
     pin: Option<Pin>,
+    /// Whether how the latest invitation ended was told.
+    told: bool,
 }
 
 impl Desk {
@@ -29,36 +29,53 @@ impl Desk {
         Self {
             invitations,
             pin: None,
+            told: false,
         }
     }
 
     /// Mints an invitation at `now`, revoking any before it.
     pub(crate) fn mint(&mut self, now: Time) {
         self.pin = Some(self.invitations.mint(now, &mut System));
+        self.told = false;
     }
 
-    /// What the invitation shows at `now`.
-    pub(crate) fn shown(&self, now: Time) -> Shown {
-        match self.invitations.invitation(now) {
-            Invitation::None => Shown::Nothing,
-            Invitation::Live { .. } => Shown::Live {
-                pin: self.pin.as_ref().map(Pin::to_string).unwrap_or_default(),
-            },
-            Invitation::Paired(hub) => Shown::Paired {
-                name: display_name(hub.name()),
-                fingerprint: PublicKey::from_bytes(*hub.key()).fingerprint(),
-            },
-            ended => Shown::Ended(ending(&ended)),
-        }
+    /// The relay's user cancels the invitation (P7).
+    pub(crate) fn cancel(&self) {
+        self.invitations.cancel();
+    }
+
+    /// The invitation at `now`, while it is live.
+    pub(crate) fn shown(&self, now: Time) -> Option<Live> {
+        let Invitation::Live {
+            expires,
+            attempts_left,
+        } = self.invitations.invitation(now)
+        else {
+            return None;
+        };
+        Some(Live {
+            pin: self.pin.as_ref().map(Pin::to_string).unwrap_or_default(),
+            left: expires.elapsed().saturating_sub(now.elapsed()),
+            attempts_left,
+        })
+    }
+
+    /// How the invitation ended unused, by `now`, the first time this is
+    /// asked after it did: expired, used up or cancelled. A pairing is
+    /// told where it happens, with the hub monitor that paired.
+    pub(crate) fn ending(&mut self, now: Time) -> Option<&'static str> {
+        let ending = ending(&self.invitations.invitation(now))?;
+        (!std::mem::replace(&mut self.told, true)).then_some(ending)
     }
 }
 
 /// How an invitation that ended unused ended.
-fn ending(invitation: &Invitation) -> &'static str {
+fn ending(invitation: &Invitation) -> Option<&'static str> {
     match invitation {
-        Invitation::Expired => "The invitation expired",
-        Invitation::UsedUp => "The invitation was used up",
-        _ => "The invitation was cancelled",
+        Invitation::Expired => Some("invitation expired"),
+        Invitation::UsedUp => Some("invitation used up"),
+        Invitation::Cancelled => Some("invitation cancelled"),
+        _ => None,
     }
 }
 
@@ -66,7 +83,6 @@ fn ending(invitation: &Invitation) -> &'static str {
 mod tests {
     use super::*;
     use climon2_link::{End, HubEnd, Input, Introduction, RelayEnd, Revisions};
-    use std::time::Duration;
 
     /// A hub monitor named `name` runs pairing with `pin` against `desk`'s
     /// relay, in memory, at second 1.
@@ -105,27 +121,31 @@ mod tests {
         ))
     }
 
-    fn pin(shown: Shown) -> String {
-        let Shown::Live { pin } = shown else {
-            panic!("a live invitation: {shown:?}");
-        };
-        pin
+    fn pin(desk: &Desk, now: Time) -> String {
+        desk.shown(now).expect("a live invitation").pin
     }
 
     #[test]
-    fn nothing_is_shown_until_an_invitation_is_minted() {
-        assert_eq!(desk().shown(at(0)), Shown::Nothing);
-    }
-
-    /// P5: the PIN is shown as `1234-5678` while the invitation is live.
-    #[test]
-    fn a_minted_invitation_shows_its_pin() {
+    fn nothing_is_shown_or_told_until_an_invitation_is_minted() {
         let mut desk = desk();
-        desk.mint(at(0));
-        let shown = pin(desk.shown(at(1)));
-        assert_eq!(shown.len(), 9, "{shown}");
-        assert_eq!(&shown[4..5], "-");
-        assert!(Pin::parse(&shown).is_some(), "{shown}");
+        assert_eq!(desk.shown(at(0)), None);
+        assert_eq!(desk.ending(at(0)), None);
+    }
+
+    /// P5, RT10: the PIN is shown as `1234-5678` while the invitation is
+    /// live, with the time it has left and its attempts left.
+    #[test]
+    fn a_minted_invitation_shows_its_pin_time_left_and_attempts() {
+        let mut desk = desk();
+        desk.mint(at(10));
+        let live = desk.shown(at(11)).unwrap();
+        assert_eq!(live.pin.len(), 9, "{}", live.pin);
+        assert_eq!(&live.pin[4..5], "-");
+        assert!(Pin::parse(&live.pin).is_some(), "{}", live.pin);
+        assert_eq!(live.left, Duration::from_secs(299));
+        assert_eq!(live.attempts_left, 3);
+        assert_eq!(desk.shown(at(10)).unwrap().left, Duration::from_secs(300));
+        assert_eq!(desk.ending(at(11)), None, "a live one has not ended");
     }
 
     /// P7: minting again revokes the old invitation, and the new PIN shows.
@@ -135,61 +155,61 @@ mod tests {
         let mut pins = Vec::new();
         for second in 0..8 {
             desk.mint(at(second));
-            pins.push(pin(desk.shown(at(second))));
+            pins.push(pin(&desk, at(second)));
         }
         pins.sort();
         pins.dedup();
         assert!(pins.len() > 1, "eight mints gave one PIN: {pins:?}");
     }
 
-    /// P9: an invitation expires 5 minutes after it was minted.
+    /// P9: an invitation expires 5 minutes after it was minted, and that
+    /// is told once.
     #[test]
-    fn an_expired_invitation_says_so() {
+    fn an_expired_invitation_is_told_once() {
         let mut desk = desk();
         desk.mint(at(0));
-        assert_eq!(desk.shown(at(300)), Shown::Ended("The invitation expired"));
+        assert_eq!(desk.shown(at(300)), None);
+        assert_eq!(desk.ending(at(300)), Some("invitation expired"));
+        assert_eq!(desk.ending(at(301)), None);
     }
 
+    /// P7, RT10: a cancelled invitation is told once, and a new one is
+    /// told afresh.
     #[test]
-    fn a_cancelled_invitation_says_so() {
+    fn a_cancelled_invitation_is_told_once_per_invitation() {
         let mut desk = desk();
         desk.mint(at(0));
-        desk.invitations.cancel();
-        assert_eq!(
-            desk.shown(at(1)),
-            Shown::Ended("The invitation was cancelled")
-        );
+        desk.cancel();
+        assert_eq!(desk.shown(at(1)), None);
+        assert_eq!(desk.ending(at(1)), Some("invitation cancelled"));
+        assert_eq!(desk.ending(at(1)), None);
+        desk.mint(at(2));
+        desk.cancel();
+        assert_eq!(desk.ending(at(2)), Some("invitation cancelled"));
     }
 
-    /// P23: a hub monitor that paired is shown by its name and its key's
-    /// fingerprint, the name without control characters.
+    /// P23: a pairing is told where it happens, not here.
     #[test]
-    fn a_paired_invitation_shows_the_hub_monitors_name_and_fingerprint() {
+    fn a_paired_invitation_shows_nothing_and_is_not_told_here() {
         let mut desk = desk();
         desk.mint(at(0));
-        let pin = pin(desk.shown(at(0)));
-        pair(&desk, &pin, "lap\x1btop");
-        assert_eq!(
-            desk.shown(at(2)),
-            Shown::Paired {
-                name: "laptop".into(),
-                fingerprint: PublicKey::from_bytes([9; 32]).fingerprint(),
-            }
-        );
+        let pin = pin(&desk, at(0));
+        pair(&desk, &pin, "laptop");
+        assert_eq!(desk.shown(at(2)), None);
+        assert_eq!(desk.ending(at(2)), None);
     }
 
-    /// P11: the third failed run uses the invitation up.
+    /// P11: each failed run takes an attempt, and the third uses the
+    /// invitation up.
     #[test]
-    fn a_used_up_invitation_says_so() {
+    fn a_used_up_invitation_is_told() {
         let mut desk = desk();
         desk.mint(at(0));
-        let wrong = other(&pin(desk.shown(at(0))));
-        for _ in 0..3 {
-            pair(&desk, &wrong, "laptop");
-        }
-        assert_eq!(
-            desk.shown(at(2)),
-            Shown::Ended("The invitation was used up")
-        );
+        let wrong = other(&pin(&desk, at(0)));
+        pair(&desk, &wrong, "laptop");
+        assert_eq!(desk.shown(at(2)).unwrap().attempts_left, 2);
+        pair(&desk, &wrong, "laptop");
+        pair(&desk, &wrong, "laptop");
+        assert_eq!(desk.ending(at(2)), Some("invitation used up"));
     }
 }
