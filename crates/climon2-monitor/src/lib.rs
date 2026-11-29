@@ -246,6 +246,16 @@ struct Monitor {
     inspected: BTreeMap<SessionId, Instant>,
 }
 
+/// What each global action but exit does with no Delete confirmation open.
+const GLOBAL: [(Action, fn(&mut Monitor)); 4] = [
+    (Action::KeyIntroduction, |monitor| {
+        monitor.introduction.open()
+    }),
+    (Action::Jump, Monitor::jump),
+    (Action::SessionList, Monitor::session_list),
+    (Action::Copy, Monitor::copy),
+];
+
 /// A session under the authority it takes input with.
 type Target = (SessionId, Authority);
 
@@ -1262,12 +1272,12 @@ impl Monitor {
 
     /// A global action with no Delete confirmation open.
     fn global(&mut self, action: Action) -> Option<Ending> {
-        match action {
-            Action::Exit => return Some(Ending::Exit),
-            Action::KeyIntroduction => self.introduction.open(),
-            Action::Jump => self.jump(),
-            Action::SessionList => self.session_list(),
-            Action::Copy => self.copy(),
+        if action == Action::Exit {
+            return Some(Ending::Exit);
+        }
+        let handler = GLOBAL.iter().find(|(known, _)| *known == action);
+        if let Some((_, handle)) = handler {
+            handle(self);
         }
         None
     }

@@ -1,5 +1,5 @@
 use crate::{
-    classify::{Clear, classify},
+    classify::{Clear, Policy, classify},
     derive::{Cache, derive},
     engine::Engine,
     geometry::{Geometry, STEP},
@@ -88,6 +88,21 @@ fn clipboard_write(token: &Token) -> bool {
     body.and_then(|body| body.strip_prefix(b"52;"))
         .and_then(|rest| rest.splitn(2, |&byte| byte == b';').nth(1))
         .is_some_and(|data| data != b"?")
+}
+
+/// Whether a token of `kind` was dropped whole: oversized, or a clipboard
+/// overflow, which carries only its selection.
+fn dropped(kind: Kind) -> bool {
+    matches!(kind, Kind::Oversized | Kind::ClipboardOverflow)
+}
+
+/// What the engine executes of `token`: none of a clipboard overflow's
+/// selection.
+fn engine_input(token: &Token) -> &[u8] {
+    if token.kind == Kind::ClipboardOverflow {
+        return &[];
+    }
+    &token.bytes
 }
 
 /// The result of feeding PTY output.
@@ -336,28 +351,32 @@ impl Vt {
     /// Executes one token and applies its live output policy; returns the
     /// history it cleared.
     fn token(&mut self, token: &Token, now: Instant, fed: &mut Fed) -> Clear {
-        if token.kind == Kind::ClipboardOverflow {
-            fed.dropped += 1;
-            return Clear::Nothing;
-        }
-        fed.dropped += u32::from(token.kind == Kind::Oversized);
+        fed.dropped += u32::from(dropped(token.kind));
         let policy = classify(token);
         let title = self.engine.title().map(str::to_owned);
         let reporting = self.focus_reporting();
-        self.execute(&token.bytes, policy.clear, &mut fed.replies);
+        self.execute(engine_input(token), policy.clear, &mut fed.replies);
         fed.focus_enabled |= !reporting && self.focus_reporting();
         self.latch.observe(policy.sync, now);
-        let passed = self.clipboard == ClipboardWrites::Passed && clipboard_write(token);
-        fed.live.extend_from_slice(if passed {
-            &token.bytes
-        } else {
-            policy.forwarded(token)
-        });
+        fed.live.extend_from_slice(self.live(token, &policy));
         if self.engine.title() != title.as_deref() {
             fed.live.extend(self.title());
             fed.titles.push(self.application_title().map(str::to_owned));
         }
         policy.clear
+    }
+
+    /// What `token` sends a Direct controller: nothing for a clipboard
+    /// overflow, a clipboard write unchanged under passthrough (#476), and
+    /// otherwise what the live output policy forwards.
+    fn live<'a>(&self, token: &'a Token, policy: &'a Policy) -> &'a [u8] {
+        match token.kind {
+            Kind::ClipboardOverflow => &[],
+            _ if self.clipboard == ClipboardWrites::Passed && clipboard_write(token) => {
+                &token.bytes
+            }
+            _ => policy.forwarded(token),
+        }
     }
 
     fn execute(&mut self, bytes: &[u8], clear: Clear, replies: &mut Vec<u8>) {

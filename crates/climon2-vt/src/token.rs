@@ -358,10 +358,18 @@ impl Tokenizer {
             self.oversized = true;
             self.overflow = self.overflowing();
         }
-        match (self.oversized, &mut self.overflow) {
-            (false, _) => self.held.push(byte),
-            (true, Some(overflow)) => overflow.data.push(byte),
-            (true, None) => {}
+        if self.oversized {
+            self.overflowed(byte);
+        } else {
+            self.held.push(byte);
+        }
+    }
+
+    /// A byte past the bound: checked if it belongs to a clipboard write's
+    /// data, otherwise dropped.
+    fn overflowed(&mut self, byte: u8) {
+        if let Some(overflow) = &mut self.overflow {
+            overflow.data.push(byte);
         }
     }
 

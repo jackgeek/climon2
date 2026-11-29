@@ -277,7 +277,9 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
 /// over the session list sends the highlighted session's copy, as one
 /// OSC 52 write the host stores, and says so. A newer copy replaces the
 /// session's own, another session's copy does not, a too-large report keeps
-/// the previous copy and says so, and pressing prefix+c twice copies twice.
+/// the previous copy and says so, and pressing prefix+c twice copies twice;
+/// it copies over the key introduction and the Delete confirmation too, and
+/// Enter on the confirmation's focused Cancel then deletes nothing.
 #[test]
 fn the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c() {
     let package = Package::new();
@@ -311,13 +313,26 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c() {
     terminal.send("\x1dc").unwrap();
     terminal.send("\x1dc").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer"]);
+    terminal.send("\x1d?").unwrap();
+    shows(&mut terminal, &["Continue (Enter)"]);
+    terminal.send("\x1dc").unwrap();
+    stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer"]);
+    terminal.send("\r").unwrap();
+    terminal.send(format!("\x1ds{other}\x1b[3~")).unwrap();
+    shows(&mut terminal, &["Delete session", "[ Cancel ]"]);
+    terminal.send("\x1dc").unwrap();
+    stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer", "Newer"]);
+    terminal.send("\r").unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| !screen.contains("Delete session"))
+        .unwrap();
     let screen = terminal.screen();
     for text in ["Hello", "World", "Newer"] {
         assert!(!screen.contains(text), "{text} drawn:\n{screen}");
     }
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(stores(&terminal).len(), 3);
+    assert_eq!(stores(&terminal).len(), 5);
     finish(&package);
     package.assert_clean();
 }
