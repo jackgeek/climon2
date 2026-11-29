@@ -254,10 +254,23 @@ pub(crate) struct Context {
     pub(crate) outside: u64,
     /// The remembered relays' session streams (#503).
     pub(crate) relays: Relays,
-    /// What the links to them hold, beside every admitted reservation:
-    /// their descriptors and buffers count against the same limits
-    /// (resolution #412, item 2).
-    pub(crate) links: Amount,
+    /// What one link to them holds, beside every admitted reservation:
+    /// the descriptors and buffers of every link held count against the
+    /// same limits (resolution #412, item 2).
+    pub(crate) link: Amount,
+}
+
+impl Context {
+    /// What the links held now hold together: one link's share for each
+    /// relay whose link is held, which grows as the monitor holds more
+    /// (#513).
+    fn links(&self) -> Amount {
+        let count = self.relays.len();
+        Amount {
+            bytes: self.link.bytes.saturating_mul(count),
+            descriptors: self.link.descriptors.saturating_mul(count),
+        }
+    }
 }
 
 enum Command {
@@ -1187,7 +1200,7 @@ impl State {
         let reserved = self
             .admitted
             .bytes()
-            .saturating_add(self.context.links.bytes);
+            .saturating_add(self.context.links().bytes);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1286,7 +1299,7 @@ impl State {
     /// descriptor limit, read afresh, less `resources.descriptor_headroom`.
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
-        let links = self.context.links;
+        let links = self.context.links();
         let outside = self.context.outside.saturating_add(links.bytes);
         let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
@@ -3229,7 +3242,7 @@ mod tests {
             admission: climon2_core::config::Limits::default().admission(),
             outside: 0,
             relays: Relays::default(),
-            links: Amount::default(),
+            link: Amount::default(),
         };
         let mut context = context;
         adjust(&mut context);
@@ -5643,10 +5656,11 @@ mod tests {
     fn the_links_held_count_against_admission() {
         let id = session(0x71, 1);
         let mut supervised = adjusted(8, fake_library(), |context| {
-            context.links = Amount {
-                bytes: 1000,
+            context.link = Amount {
+                bytes: 500,
                 descriptors: u64::MAX,
             };
+            context.relays = two_relays();
         });
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
@@ -5664,10 +5678,11 @@ mod tests {
             .total_bytes;
         let mut supervised = adjusted(8, fake_library(), |context| {
             context.outside = 1;
-            context.links = Amount {
+            context.link = Amount {
                 bytes: total - 1,
                 descriptors: 0,
             };
+            context.relays = Relays::new(BTreeMap::from([relay(1)]));
         });
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
@@ -5678,6 +5693,45 @@ mod tests {
         };
         assert!(why.ends_with(", 0 bytes available"), "{why}");
         supervisor.stop();
+    }
+
+    /// A relay with key bytes `byte`, and its streams.
+    fn relay(byte: u8) -> (climon2_link::PublicKey, Arc<crate::relayed::Relayed>) {
+        let relayed = Arc::new(crate::relayed::Relayed::new().unwrap());
+        (climon2_link::PublicKey::from_bytes([byte; 32]), relayed)
+    }
+
+    fn two_relays() -> Relays {
+        Relays::new(BTreeMap::from([relay(1), relay(2)]))
+    }
+
+    /// LIM-01 (#513): a link the monitor comes to hold while it runs, a
+    /// relay paired meanwhile or every relay once it takes over the links,
+    /// counts as one held from the start does, and only once.
+    #[test]
+    fn a_link_held_later_counts_against_admission_too() {
+        let relays = Relays::default();
+        let held = relays.clone();
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.link = Amount {
+                bytes: 500,
+                descriptors: u64::MAX,
+            };
+            context.relays = relays;
+        });
+        let (key, relayed) = relay(3);
+        held.add(key, &relayed);
+        held.add(key, &relay(3).1);
+        let supervisor = &mut supervised.supervisor;
+        let id = session(0x72, 1);
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let why = "not enough file descriptors: 4 needed, 0 available";
+        assert_eq!(
+            next(supervisor),
+            (id, ClientEvent::AwaitingResources(why.into()))
+        );
+        supervisor.stop();
+        assert_eq!(supervisor.reserved(), 500);
     }
 
     /// DSC-02 (Monitor, Fault: one release stalled) and the owner decision

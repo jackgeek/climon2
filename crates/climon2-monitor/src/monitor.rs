@@ -33,10 +33,7 @@ use climon2_core::{
     layout::HomeLayout,
 };
 use climon2_discovery::{Batch, Incomplete, Outcome, Progress};
-use climon2_embed::{
-    admission::{self, Amount},
-    load::Load,
-};
+use climon2_embed::{admission, load::Load};
 use climon2_link::{Advertisement, PublicKey};
 use climon2_vt::{
     Limits, Parser,
@@ -729,6 +726,7 @@ impl Monitor {
     /// Applies one thing a relay's link heard at `now`.
     fn heard(&mut self, heard: Heard, now: SystemTime) {
         match heard {
+            Heard::Remembered { relay, name, .. } => self.registry.relay(relay, name),
             Heard::Linked(relay) => self.relinked(relay),
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
@@ -1232,18 +1230,9 @@ fn context(
         first: first_identifiers(),
         admission: limits.admission(),
         outside: Parser::BYTES as u64,
-        links: links(&limits.library(), relays.len()),
+        link: admission::link(&limits.library()),
         relays,
     })
-}
-
-/// What `count` monitor links hold together (#503).
-fn links(limits: &climon2_core::native::Limits, count: u64) -> Amount {
-    let link = admission::link(limits);
-    Amount {
-        bytes: link.bytes.saturating_mul(count),
-        descriptors: link.descriptors.saturating_mul(count),
-    }
 }
 
 /// Where the monitor's identifiers start: as test hooks ask (LIM-05).

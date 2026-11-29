@@ -32,3 +32,9 @@ pub(crate) fn live(store: &KeyStore) -> io::Result<Option<Vec<LinkStatus>>> {
     }
     pairing::load_links_status(store)
 }
+
+/// Writes `statuses` as the live link states in the `links/` folder at
+/// `links`, owner-only and whole (CM22).
+pub(crate) fn publish(links: &std::path::Path, statuses: &[LinkStatus]) -> io::Result<()> {
+    pairing::save_links_status(&KeyStore::open(links)?, statuses)
+}
