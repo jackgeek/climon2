@@ -9,16 +9,23 @@
 //!   [`dial_named`] does the same for an address its user typed.
 //! - [`LinkStream::read`] waits no longer than its deadline for bytes, and
 //!   [`LinkStream::write_some`] no longer than its deadline to send them.
+//! - [`LinkStream::limit_unsent`] keeps the system's buffer of written but
+//!   unsent bytes short (`TCP_NOTSENT_LOWAT`), and
+//!   [`LinkStream::wait_to_send_or_read`] waits until the stream can take
+//!   more or has bytes. Windows has no `TCP_NOTSENT_LOWAT`; its nearest is
+//!   the ideal send backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and
+//!   `SIO_IDEAL_SEND_BACKLOG_CHANGE`), for #548.
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
 //!
-//! The deadline rules are shared. Only binding a listener and watching it
-//! for a connection are each platform's: on Windows the listener claims its
-//! port with `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), and is
-//! watched through `WSAPoll`.
+//! The deadline rules are shared. Binding a listener, watching a socket and
+//! limiting unsent bytes are each platform's: on Windows the listener claims
+//! its port with `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), sockets
+//! are watched through `WSAPoll`, and unsent bytes are left as Windows
+//! buffers them (`link_socket/windows.rs`).
 
-use crate::waiting;
+use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
@@ -111,7 +118,7 @@ impl LinkListener {
     /// The next connection made to this listener, in the order they were
     /// made, or `TimedOut` when none arrives within `deadline`.
     pub fn accept(&self, deadline: Duration) -> io::Result<LinkStream> {
-        let mut watches = [native::watch(&self.0)];
+        let mut watches = [native::watch(&self.0, Interest::Read)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
@@ -142,6 +149,25 @@ impl LinkStream {
     /// Sends all of `bytes`, waiting for the other end to take them.
     pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.0.write_all(bytes)
+    }
+
+    /// Keeps at most about `bytes` written but not yet sent in the
+    /// system's buffer (`TCP_NOTSENT_LOWAT`). It limits nothing in flight,
+    /// so a fast peer is not slowed; to a slow one, what the system does
+    /// not take waits with the caller, who may still reorder or drop it.
+    pub fn limit_unsent(&self, bytes: u32) -> io::Result<()> {
+        native::limit_unsent(&self.0, bytes)
+    }
+
+    /// Waits no longer than `deadline` until bytes have arrived or the
+    /// connection can take more, and says whether bytes have arrived. With
+    /// neither, the wait is `TimedOut`.
+    pub fn wait_to_send_or_read(&self, deadline: Duration) -> io::Result<bool> {
+        let mut watches = [native::watch(&self.0, Interest::ReadWrite)];
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Err(expired(io::ErrorKind::TimedOut.into()));
+        }
+        Ok(watches[0].readable())
     }
 
     /// Sends what of `bytes` the connection takes within `deadline`, and

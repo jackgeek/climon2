@@ -28,9 +28,13 @@ values the [client interface](../monitor-client/README.md) defines.
 - **1, the client ended.** By itself, or after
   [Close stream](stream-close.md).
 - **2, the stream fell behind.** The events the relay had taken from the
-  client waited for [credit](credit.md), so that the client was not drained,
-  for three quarters of the relay's delivery stall deadline. Credit for only
-  some of them does not end the wait; it ends once all of them have gone.
+  client waited to be sent, for [credit](credit.md) or for room on the link
+  (see [flow control](README.md#flow-control)), so that the client was not
+  drained, for three quarters of the relay's delivery stall deadline. The
+  wait starts when the first of them cannot be sent at once. Sending only
+  some of them does not end it; it ends once all of them have gone. The
+  events still waiting are dropped, and Stream ended goes ahead of any
+  other stream's waiting events.
   The relay sent a deliberate Leave so that a slow link never ends a busy
   session. The
   [hub monitor](../../../../GLOSSARY.md#monitor-links)'s ordinary passive

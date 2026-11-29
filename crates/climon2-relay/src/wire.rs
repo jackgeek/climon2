@@ -1,0 +1,265 @@
+//! One link connection's socket as the link code is driven over it (#514;
+//! the owner's decisions of 2026-11-29 on #488). The relay never waits for
+//! a hub monitor that reads nothing, and keeps what the link holds ahead of
+//! its next record short: the socket keeps at most
+//! [`turns::UNSENT`](crate::streams::turns::UNSENT) bytes unsent, and the
+//! streams give the link events only while nothing waits here.
+use crate::{links::now, unsent::Unsent};
+use climon2_link::{Carrier, Time};
+use climon2_platform::link_socket::LinkStream;
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// The longest one wait for bytes lasts, so that what discovery found and
+/// what a session's client delivered go out within it.
+pub(crate) const TICK: Duration = Duration::from_millis(10);
+/// The longest one send waits for the socket to take bytes.
+const WRITE_WAIT: Duration = Duration::from_millis(1);
+/// How long what a connection has still to send may take once its link
+/// is over.
+const FINISH: Duration = Duration::from_secs(1);
+
+/// One TCP connection and this process's clock, as the link code is
+/// driven over them, and the bytes sent and received over it (R11).
+/// What it sends goes to the socket as far as the socket takes it at once,
+/// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
+/// hub monitor that reads nothing never holds the connection's thread.
+pub(crate) struct Wire {
+    stream: LinkStream,
+    unsent: Unsent,
+    /// Whether nothing waits in `unsent`, as the streams see it: they hand
+    /// the link events only then.
+    clear: Arc<AtomicBool>,
+    pub(crate) sent: u64,
+    pub(crate) received: u64,
+}
+
+impl Wire {
+    /// `stream`, holding at most `most` bytes it has not sent, and saying
+    /// in `clear` whether it holds any: none yet.
+    pub(crate) fn new(stream: LinkStream, most: u64, clear: Arc<AtomicBool>) -> Self {
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        clear.store(true, Ordering::Relaxed);
+        Self {
+            stream,
+            unsent: Unsent::new(most),
+            clear,
+            sent: 0,
+            received: 0,
+        }
+    }
+
+    /// Once the link is over, what still waits goes out within
+    /// [`FINISH`], so that a hub monitor still reading gets the relay's
+    /// Close; to one that reads nothing, nothing more.
+    pub(crate) fn finish(&mut self) {
+        let deadline = Instant::now() + FINISH;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        while !self.unsent.waiting().is_empty() && !left().is_zero() {
+            if self.flush().is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Hands the socket what waits, as far as it takes it at once.
+    fn flush(&mut self) -> io::Result<()> {
+        let stream = &mut self.stream;
+        let flushed = self
+            .unsent
+            .send(|bytes| stream.write_some(bytes, WRITE_WAIT));
+        let clear = self.unsent.waiting().is_empty();
+        self.clear.store(clear, Ordering::Relaxed);
+        flushed
+    }
+
+    /// While bytes wait for the socket, waits no longer than `wait` for
+    /// it to take more or for bytes to arrive, and hands it what waits.
+    /// Once the socket takes more and no bytes have arrived, the wait is
+    /// over, `TimedOut` as a wait for bytes is, so the streams can give the
+    /// link more.
+    fn ready(&mut self, wait: Duration) -> io::Result<()> {
+        if self.clear.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let readable = self.stream.wait_to_send_or_read(wait)?;
+        self.flush()?;
+        arrived(readable)
+    }
+}
+
+/// A wait that ended with bytes `readable`, or, with none, because the
+/// socket took more: `TimedOut`, as a wait for bytes that found none is.
+fn arrived(readable: bool) -> io::Result<()> {
+    if readable {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the socket took more",
+    ))
+}
+
+impl Carrier for Wire {
+    fn now(&mut self) -> Time {
+        now()
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.unsent.hold(bytes)?;
+        self.sent += bytes.len() as u64;
+        self.flush()
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        self.flush()?;
+        let wait = wait.map_or(TICK, |wait| wait.min(TICK));
+        self.ready(wait)?;
+        let received = self.stream.read(buffer, wait)?;
+        self.received += received as u64;
+        Ok(received)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use climon2_platform::link_socket;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// A wire over one end of a loopback connection whose socket keeps
+    /// 16 KiB unsent, and the other end, which reads only when told.
+    fn wired() -> (Wire, LinkStream, Arc<AtomicBool>) {
+        let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.local_address().unwrap();
+        let peer = link_socket::dial(address, WAIT).unwrap();
+        let stream = listener.accept(WAIT).unwrap();
+        stream.limit_unsent(16_384).unwrap();
+        let clear = Arc::default();
+        (Wire::new(stream, u64::MAX, Arc::clone(&clear)), peer, clear)
+    }
+
+    fn timed_out(received: io::Result<usize>) -> bool {
+        received.is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
+    }
+
+    /// What the socket does not take waits on the wire, which says so; a
+    /// wait for bytes then ends as soon as the socket takes more, and once
+    /// it has taken everything the wire is clear again. Bytes that arrive
+    /// meanwhile are read.
+    #[test]
+    fn a_wire_holds_what_its_socket_does_not_take_and_says_so() {
+        let (mut wire, mut peer, clear) = wired();
+        let mut buffer = [0; 64];
+        wire.send(b"hello").unwrap();
+        assert!(clear.load(Ordering::Relaxed));
+        assert_eq!(peer.read(&mut buffer, WAIT).unwrap(), 5);
+        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        assert!(!clear.load(Ordering::Relaxed), "the socket took it all");
+        assert_eq!(wire.sent, 5 + (4 << 20));
+        let started = Instant::now();
+        assert!(timed_out(wire.receive(&mut buffer, Some(WAIT))));
+        assert!(started.elapsed() < WAIT, "{:?}", started.elapsed());
+        assert!(!clear.load(Ordering::Relaxed));
+        let mut drained = vec![0; 1 << 20];
+        let waiting = wire.unsent.waiting().len();
+        let mut taken = peer.read(&mut drained, WAIT).unwrap();
+        let started = Instant::now();
+        assert!(timed_out(wire.receive(&mut buffer, Some(WAIT))));
+        assert!(started.elapsed() < TICK * 2, "{:?}", started.elapsed());
+        assert!(
+            wire.unsent.waiting().len() < waiting,
+            "the socket took more"
+        );
+        assert!(!clear.load(Ordering::Relaxed), "4 MiB do not go at once");
+
+        peer.write_all(b"hi").unwrap();
+        let deadline = Instant::now() + WAIT;
+        let read = loop {
+            if let Ok(read) = wire.receive(&mut buffer, Some(WAIT)) {
+                break read;
+            }
+            assert!(Instant::now() < deadline);
+        };
+        assert_eq!((read, wire.received), (2, 2));
+
+        while !clear.load(Ordering::Relaxed) {
+            taken += peer.read(&mut drained, WAIT).unwrap();
+            let _ = wire.receive(&mut buffer, Some(Duration::from_millis(1)));
+        }
+        assert!(taken > 0);
+    }
+
+    /// A wire whose bytes wait for the socket stops waiting as soon as the
+    /// socket takes more, long before its deadline, and says so.
+    #[test]
+    fn a_waiting_wire_stops_waiting_once_its_socket_takes_more() {
+        let (mut wire, mut peer, clear) = wired();
+        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        assert!(!clear.load(Ordering::Relaxed));
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let mut drained = vec![0; 1 << 20];
+            peer.read(&mut drained, WAIT).unwrap();
+            peer
+        });
+        let started = Instant::now();
+        let error = wire.ready(WAIT).unwrap_err();
+        assert_eq!(error.to_string(), "the socket took more");
+        assert!(started.elapsed() < WAIT / 2, "{:?}", started.elapsed());
+        drop(reader.join().unwrap());
+    }
+
+    /// A clear wire waits for bytes no longer than its tick.
+    #[test]
+    fn a_clear_wire_waits_for_bytes_no_longer_than_its_tick() {
+        let (mut wire, _peer, clear) = wired();
+        assert!(clear.load(Ordering::Relaxed), "a new wire holds nothing");
+        let mut buffer = [0; 64];
+        let started = Instant::now();
+        assert!(timed_out(wire.receive(&mut buffer, None)));
+        let waited = started.elapsed();
+        assert!(waited >= TICK && waited < WAIT, "{waited:?}");
+        assert!(clear.load(Ordering::Relaxed));
+    }
+
+    /// Once the link is over, a hub monitor that reads nothing is given
+    /// up on after `FINISH`, what waits unsent.
+    #[test]
+    fn a_finished_wire_gives_up_on_a_peer_that_reads_nothing() {
+        let (mut wire, _peer, clear) = wired();
+        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        let started = Instant::now();
+        wire.finish();
+        let took = started.elapsed();
+        assert!(took >= FINISH && took < FINISH * 3, "{took:?}");
+        assert!(!clear.load(Ordering::Relaxed));
+    }
+
+    /// Once the link is over, what still waits goes to a hub monitor that
+    /// reads it.
+    #[test]
+    fn a_finished_wire_sends_what_waits_to_a_reader() {
+        let (mut wire, mut peer, clear) = wired();
+        wire.send(&vec![b'x'; 1 << 20]).unwrap();
+        assert!(!clear.load(Ordering::Relaxed));
+        let reader = std::thread::spawn(move || {
+            let mut drained = vec![0; 1 << 20];
+            let mut taken = 0;
+            while taken < 1 << 20 {
+                taken += peer.read(&mut drained, WAIT).unwrap();
+            }
+            taken
+        });
+        wire.finish();
+        assert!(clear.load(Ordering::Relaxed));
+        assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+}
