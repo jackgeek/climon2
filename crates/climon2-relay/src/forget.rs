@@ -65,7 +65,7 @@ pub(crate) struct Forget {
 
 /// What a key in the box leads to.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Outcome {
+pub(crate) enum Chosen {
     /// The box stays open, as this.
     Open(Forget),
     /// The box closes, having forgotten nobody.
@@ -97,16 +97,16 @@ impl Forget {
     /// What `key` does: in the list, the arrows move the highlight, Enter
     /// chooses and Escape closes; once chosen, `y` forgets and `n` or
     /// Escape goes back to the list.
-    pub(crate) fn press(self, key: BoxKey) -> Outcome {
+    pub(crate) fn press(self, key: BoxKey) -> Chosen {
         match (self.confirming, key) {
-            (false, BoxKey::Cancel) => Outcome::Closed,
-            (true, BoxKey::Cancel) => Outcome::Open(Self {
+            (false, BoxKey::Cancel) => Chosen::Closed,
+            (true, BoxKey::Cancel) => Chosen::Open(Self {
                 confirming: false,
                 ..self
             }),
-            (true, BoxKey::Yes) => Outcome::Forgotten(key_of(&self.hubs[self.highlighted])),
-            (false, key) => Outcome::Open(self.listed(key)),
-            (true, _) => Outcome::Open(self),
+            (true, BoxKey::Yes) => Chosen::Forgotten(key_of(&self.hubs[self.highlighted])),
+            (false, key) => Chosen::Open(self.listed(key)),
+            (true, _) => Chosen::Open(self),
         }
     }
 
@@ -223,9 +223,9 @@ mod tests {
         ])
     }
 
-    fn open(outcome: Outcome) -> Forget {
-        let Outcome::Open(forget) = outcome else {
-            panic!("the box stays open: {outcome:?}");
+    fn open(chosen: Chosen) -> Forget {
+        let Chosen::Open(forget) = chosen else {
+            panic!("the box stays open: {chosen:?}");
         };
         forget
     }
@@ -301,7 +301,7 @@ mod tests {
             }
         );
         let empty = open(empty.press(BoxKey::Choose));
-        assert_eq!(empty.press(BoxKey::Cancel), Outcome::Closed);
+        assert_eq!(empty.press(BoxKey::Cancel), Chosen::Closed);
     }
 
     #[test]
@@ -336,13 +336,13 @@ mod tests {
             }
         );
         for key in [BoxKey::Up, BoxKey::Down, BoxKey::Choose] {
-            assert_eq!(chosen.clone().press(key), Outcome::Open(chosen.clone()));
+            assert_eq!(chosen.clone().press(key), Chosen::Open(chosen.clone()));
         }
         let back = open(chosen.clone().press(BoxKey::Cancel));
         assert_eq!(back.shown().highlighted, Some(1), "back to the list");
         assert_eq!(
             chosen.press(BoxKey::Yes),
-            Outcome::Forgotten(PublicKey::from_bytes([2; 32]))
+            Chosen::Forgotten(PublicKey::from_bytes([2; 32]))
         );
     }
 
@@ -356,6 +356,6 @@ mod tests {
 
     #[test]
     fn escape_closes_the_list() {
-        assert_eq!(two().press(BoxKey::Cancel), Outcome::Closed);
+        assert_eq!(two().press(BoxKey::Cancel), Chosen::Closed);
     }
 }

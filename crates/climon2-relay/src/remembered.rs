@@ -80,6 +80,12 @@ impl Remembered {
         })
     }
 
+    /// Whether the store records a hold, which only the upgrade restart
+    /// has kept by the time the links start (#509).
+    pub(crate) fn held(&self) -> bool {
+        self.store().pairings.hold
+    }
+
     /// Records whether the relay is on hold, which only its upgrade restart
     /// keeps (#509).
     pub(crate) fn hold(&self, hold: bool) -> io::Result<()> {

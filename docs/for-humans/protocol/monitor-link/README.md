@@ -101,7 +101,7 @@ Records on a session stream:
 | Record | Tag | Direction | Purpose |
 |---|---|---|---|
 | [Open stream](stream-open.md) | `0x20` | Hub monitor -> relay | Ask the relay to start a client for one session. |
-| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities. |
+| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities and whether the session had a controller. |
 | [Stream refused](stream-refused.md) | `0x22` | Relay -> hub monitor | Report the client could not start. |
 | [Close stream](stream-close.md) | `0x23` | Hub monitor -> relay | Ask the relay to stop the client. |
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |

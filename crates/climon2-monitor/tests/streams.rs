@@ -87,8 +87,14 @@ struct Playing {
 }
 
 fn playing() -> Playing {
+    playing_beside(|_| {})
+}
+
+/// [`playing`], in a home `prepare` has prepared.
+fn playing_beside(prepare: impl FnOnce(&std::path::Path)) -> Playing {
     let (directory, root) = home();
-    let relay = TestRelay::answering(Streams::Play);
+    prepare(&root);
+    let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
@@ -181,7 +187,7 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
 }
 
 /// STR-02 and ADV-04 through the library: when the link drops, the stream
-/// ends with it and the row is Disconnected; once the relay links again
+/// ends with it and the row says `Link lost` (#511); once the relay links again
 /// and advertises the session afresh, a new stream, again stream 1 of the
 /// new connection, opens in the next generation.
 #[test]
@@ -197,10 +203,7 @@ fn str_02_a_dropped_link_ends_its_streams_and_a_new_link_opens_new_ones() {
     until(&mut monitor, running);
     served.drop_link();
     until(&mut monitor, |monitor| {
-        monitor
-            .rows()
-            .iter()
-            .any(|row| row.status == "Disconnected")
+        monitor.rows().iter().any(|row| row.status == "Link lost")
     });
     let again = relay.serve(own);
     again.say(session(1, "vim"));
@@ -318,8 +321,8 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
 }
 
 /// LOSS-05 through the library (L8): when the link drops while the
-/// monitor shows a remote session it controls, the row becomes
-/// Disconnected and keeps its history read-only under the overlay of a
+/// monitor shows a remote session it controls, the row says `Link lost`
+/// (#511) and keeps its history read-only under the overlay of a
 /// retry while the relay is redialled. Input typed and a Delete's Kill
 /// sent as it drops are never replayed: the new stream of the next link
 /// hears neither.
@@ -345,7 +348,7 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
         shown.is_some_and(|session| {
             matches!(
                 session.canvas,
-                Canvas::Retained(_, Some(Recovery::Retrying(why))) if why == "link lost"
+                Canvas::Retained(_, Some(Recovery::Retrying(why))) if why == "buildbox: link lost"
             )
         })
     });
@@ -368,4 +371,171 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
         assert!(!replayed, "{request:?}");
     }
     assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// Whether `heard` holds a take-control request.
+fn takes_control(heard: &[HubRecord]) -> bool {
+    requests(heard)
+        .iter()
+        .any(|request| matches!(request.arguments, client::Arguments::TakeControl(_)))
+}
+
+/// Whether the selected session shows the non-controller placeholder.
+fn shows_placeholder(monitor: &Monitor) -> bool {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows);
+    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+}
+
+/// Whether the selected session is Disconnected, its history shown while
+/// its relay is redialled.
+fn redialled(monitor: &Monitor) -> bool {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows);
+    session.is_some_and(|session| {
+        matches!(
+            session.canvas,
+            Canvas::Retained(_, Some(Recovery::Retrying(_)))
+        )
+    })
+}
+
+/// Rounds for a second more, so anything the monitor was going to do by
+/// itself has been done.
+fn settle(monitor: &mut Monitor) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        round(monitor);
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// LOSS-06 through the library (L9): when the link drops while the
+/// monitor controls its selected remote session, and the relay, linked
+/// again, found the session with no controller, the monitor takes control
+/// of it again by itself, once its new client is open.
+#[test]
+fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay,
+        own,
+        served,
+        remote,
+    } = playing();
+    until(&mut monitor, taking);
+    served.drop_link();
+    until(&mut monitor, redialled);
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    until(&mut monitor, taking);
+    assert_eq!(monitor.selected(), Some(&remote));
+    assert!(shows_view(&monitor));
+    assert!(takes_control(&again.heard()));
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// After the reconnect, recovery is passive: the selected session shows
+/// the placeholder, and nothing on the new link takes control.
+fn passive(monitor: &mut Monitor, again: &Served) {
+    until(monitor, running);
+    settle(monitor);
+    assert!(!taking(monitor));
+    assert!(shows_placeholder(monitor));
+    assert!(!takes_control(&again.heard()), "{:?}", again.heard());
+}
+
+/// LOSS-06 through the library: a session whose control was revoked
+/// before the link dropped is not taken back.
+#[test]
+fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay,
+        own,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, taking);
+    let revoked = client::Revoked {
+        period: 1,
+        restoration_id: 1,
+        reason: climon2_core::native::TAKEOVER,
+    };
+    let event = client::Event {
+        generation: 1,
+        data: client::Data::Revoked(revoked),
+    };
+    served.send(1, climon2_link::RelayStream::Event(event));
+    until(&mut monitor, shows_placeholder);
+    served.drop_link();
+    until(&mut monitor, redialled);
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    passive(&mut monitor, &again);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// LOSS-06 through the library: a session the relay, linked again, found
+/// with a controller, as when a local client took control during the gap,
+/// is not taken back.
+#[test]
+fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
+    let Playing {
+        _directory,
+        mut monitor,
+        mut relay,
+        own,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, taking);
+    served.drop_link();
+    until(&mut monitor, redialled);
+    relay.answer(Streams::Play { controlled: true });
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    passive(&mut monitor, &again);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// LOSS-06 through the library: when another row is selected at the
+/// drop, or the selection moves away and back during the gap, the
+/// session is not taken back. The other row is a local session whose
+/// daemon cannot be judged, which Enter selects without acquiring.
+#[test]
+fn loss_06_a_selection_change_leaves_recovery_passive() {
+    for away_and_back in [false, true] {
+        let Playing {
+            _directory,
+            mut monitor,
+            relay,
+            own,
+            served,
+            remote,
+        } = playing_beside(|root| uncertain(root, &id(2), "top"));
+        until(&mut monitor, taking);
+        assert_eq!(monitor.selected(), Some(&remote));
+        let local = SessionAt::local(id(2));
+        let select = |id: &SessionAt| Action::Choose(Choice::Select(id.clone()));
+        if !away_and_back {
+            monitor.act(select(&local), Instant::now(), &Fake);
+        }
+        served.drop_link();
+        until(&mut monitor, |monitor| !running(monitor));
+        if away_and_back {
+            monitor.act(select(&local), Instant::now(), &Fake);
+            monitor.act(select(&remote), Instant::now(), &Fake);
+        }
+        let again = relay.serve(own);
+        again.say(session(1, "vim"));
+        until(&mut monitor, running);
+        settle(&mut monitor);
+        assert!(!taking(&monitor), "{away_and_back}");
+        assert!(!takes_control(&again.heard()), "{:?}", again.heard());
+        assert_eq!(shows_placeholder(&monitor), away_and_back);
+        assert_eq!(leave(&mut monitor), Verdict::Clean, "{away_and_back}");
+    }
 }

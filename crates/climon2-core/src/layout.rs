@@ -132,6 +132,16 @@ impl ExecutableHome {
         &self.0
     }
 
+    /// `<home>/current`: the one line naming the current version (ADR 0002).
+    pub fn current(&self) -> PathBuf {
+        self.0.join("current")
+    }
+
+    /// `<home>/c2`, `c2.exe` on Windows: the launcher every version shares.
+    pub fn launcher(&self) -> PathBuf {
+        self.0.join(format!("c2{}", std::env::consts::EXE_SUFFIX))
+    }
+
     /// `<home>/<version>/<library file>`: the version folder, not the file
     /// name, carries the release.
     pub fn client_library(&self, version: &VersionName) -> PathBuf {
