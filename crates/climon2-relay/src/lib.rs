@@ -72,7 +72,7 @@ pub use native::run;
 /// records a closure makes on this thread, at every level, as the relay's
 /// log file would hold them.
 #[cfg(test)]
-mod logged {
+mod tests {
     use climon2_core::diagnostics::{CappedWriter, Filter, dispatch};
     use std::{
         io,

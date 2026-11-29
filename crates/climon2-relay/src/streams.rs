@@ -696,7 +696,7 @@ pub(crate) mod tests {
     //! native header, not from the code.
     use super::*;
     use crate::advertise::tests::metadata;
-    use crate::logged::logged;
+    use crate::tests::logged;
     use climon2_core::metadata::SessionMetadata;
     use climon2_core::native::{
         Bytes, Call, Communication, Control, Created, Delivery, Drained, Instance, Metrics, Record,
