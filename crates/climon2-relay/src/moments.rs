@@ -32,9 +32,8 @@ pub(crate) fn left(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The day `wall`, in seconds since the Unix epoch, falls on in UTC, as
-/// `2026-11-28`: as the hub monitor's `c2 monitor list` shows it too.
-pub(crate) use climon2_core::pairing::utc_day as date;
+/// The day a moment falls on in UTC, as `2026-11-28`.
+pub(crate) use climon2_core::calendar::date;
 
 #[cfg(test)]
 mod tests {
