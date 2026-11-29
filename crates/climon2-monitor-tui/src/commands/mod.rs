@@ -123,7 +123,7 @@ fn changed(
     let startup = Startup::read_command()?;
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = startup.log.dispatch(filter.as_deref())?;
-    tracing::dispatcher::with_default(&dispatch, || change(&startup.home))
+    crate::logging::everywhere(&dispatch, || change(&startup.home))
         .map_err(|refused| Error::new(CLIMON2_ERROR, refused))?;
     Ok(0)
 }
