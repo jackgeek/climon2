@@ -27,7 +27,9 @@
 //! An action is `{"send": {"type": n, "json": value}}` (a JSON body in which
 //! the string `"$open"`, `"$leave"` or another request kind's name is that
 //! request's latest ID) or
-//! `{"send": {"type": n, "hex": body}}`, `{"raw": hex}` (bytes as they are),
+//! `{"send": {"type": n, "hex": body}}` (with `"fill": [byte, count]`, the
+//! body is followed by `count` copies of that byte, for bodies too long to
+//! spell in an argument), `{"raw": hex}` (bytes as they are),
 //! `{"together": [action, ...]}` (several actions' bytes in one write),
 //! `{"bytewise": action}` (an action's bytes one at a time),
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
@@ -413,10 +415,15 @@ impl Serving {
         }
         let send = &action["send"];
         let code = send["type"].as_u64().expect("a frame type") as u8;
-        let body = match send["hex"].as_str() {
+        let mut body = match send["hex"].as_str() {
             Some(hex) => from_hex(hex),
             None => self.substitute(&send["json"]).to_string().into_bytes(),
         };
+        if let Some([byte, count]) = send["fill"].as_array().map(Vec::as_slice) {
+            let byte = byte.as_u64().expect("a fill byte") as u8;
+            let count = count.as_u64().expect("a fill count") as usize;
+            body.resize(body.len() + count, byte);
+        }
         frame(code, &body)
     }
 
