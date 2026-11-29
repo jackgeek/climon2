@@ -1381,7 +1381,10 @@ silence threshold, both fixed by link revision 1, and redials by itself
   changes, an incompatible one with both link revision lists and the
   machine to upgrade. `links::pair` logs its result, with the relay's
   name and fingerprint, and never the PIN; `c2 monitor pair` writes it to
-  the CLI's general log (`Startup::read_command`).
+  the CLI's general log (`Startup::read_command`). The terminal interface makes its
+  log every thread's default, process-wide (`logging.rs`), so a record
+  whose callsite is first met on a thread that set no log of its own is
+  still written.
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in

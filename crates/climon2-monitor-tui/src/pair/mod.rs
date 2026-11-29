@@ -46,7 +46,7 @@ pub(crate) fn forget(relay: &str) -> Result<u32, Error> {
 fn logged<T>(startup: &Startup, work: impl FnOnce() -> T) -> Result<T, Error> {
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = startup.log.dispatch(filter.as_deref())?;
-    Ok(tracing::dispatcher::with_default(&dispatch, work))
+    Ok(crate::logging::everywhere(&dispatch, work))
 }
 
 /// The PIN the user types: at an echoing prompt on a terminal, or as one
