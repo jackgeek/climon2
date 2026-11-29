@@ -61,8 +61,10 @@ decides how hard you may build:
   `llvm-cov` and the mutator then. Without a gate it uses the job count you
   set.
 - `tools/agents/gate-state.sh` prints `running` or `idle`. When a step needs
-  the machine and a gate is running, report with that step pending, rather
-  than waiting.
+  the machine and a gate is running, start `tools/agents/gate-wait.sh` in the
+  background, do any light work meanwhile, and carry on with that step when
+  it ends. Report only when the ticket is done or you are truly stuck, not
+  to say you are waiting.
 - **Wait in the foreground** for any run under ten minutes. Report once there
   is a result, so a background wait doesn't end your turn with nothing to say.
 
