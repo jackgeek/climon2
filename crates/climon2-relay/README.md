@@ -62,6 +62,9 @@ relay come with later tickets.
 - **Links.** Every connection gets a thread running the link code's relay
   end while fewer than 8 connections have yet to authenticate
   (`door.rs`); any further one is closed at once, sending nothing. A
+  connection never waits for a hub monitor that reads nothing: what its
+  socket does not take at once waits (`unsent.rs`), at most
+  `memory.queue_bytes_total` bytes. A
   remembered hub monitor links with no prompt, and the relay records
   when, under the name its Hello suggests; any other key gets Close "not
   paired". Who may link is decided in one place (`authority.rs`), when a
