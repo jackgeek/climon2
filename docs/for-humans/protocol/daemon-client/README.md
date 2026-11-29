@@ -15,9 +15,9 @@ Use the [overview](../README.md), [domain glossary](../../../../GLOSSARY.md),
 and [technical terms](../TERMS.md) alongside each message page.
 
 An encoder and validator for the [framing](../TERMS.md#frame), the shared
-types and all eleven [request](../TERMS.md#request) and fourteen server
-messages of this revision, including the binary [Input](request-input.md)
-and [Display](event-display.md) records, now exists in
+types and all eleven [request](../TERMS.md#request) and fifteen server
+messages of this revision, including the binary [Input](request-input.md),
+[Display](event-display.md) and [Clipboard](event-clipboard.md) records, now exists in
 [`climon2-core`](../../../../crates/climon2-core/README.md). Its tests decode
 every [JSON](../TERMS.md#json) and binary example published on the message
 pages and re-encode it to identical [bytes](../TERMS.md#byte).
@@ -35,7 +35,8 @@ acquire and inherit control
 output-driven status detection from [OSC](../TERMS.md#osc) 7501 program status and OSC 133
 shell markers ([#92](https://github.com/jackgeek/climon2/issues/92)),
 `notification-v1` and `progress-v1` from OSC 9, OSC 99, OSC 777 and OSC 9;4
-([#98](https://github.com/jackgeek/climon2/issues/98)), and
+([#98](https://github.com/jackgeek/climon2/issues/98)), `clipboard-v1` from
+OSC 52 ([#476](https://github.com/jackgeek/climon2/issues/476)), and
 keeps that traffic within its [bounds](#implemented-bounds) with counters
 that never wrap ([#90](https://github.com/jackgeek/climon2/issues/90)): the
 [hello advertisement](hello-reply.md#revision-1-advertisement), framing and
@@ -115,13 +116,11 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are eleven request types and fourteen server types, including Response.
-Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4d`.
-Input and Display bodies are binary; every other body is a UTF-8 JSON object.
-The hello reply advertises each direction's frame-length ceiling.
-Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4d`.
-Input and Display bodies are binary; every other body is a UTF-8 JSON object.
-The hello reply advertises each direction's frame-length ceiling.
+There are eleven request types and fifteen server types, including Response.
+Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4e`.
+Input, Display and Clipboard bodies are binary; every other body is a UTF-8
+JSON object. The hello reply advertises each direction's frame-length
+ceiling.
 Examples are wire bodies, not native declarations or conformance evidence.
 Session daemons implement every request and server message of this
 revision: Open in both modes, Leave for
@@ -131,8 +130,9 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 ([#91](https://github.com/jackgeek/climon2/issues/91)), Break on Windows
 ([#326](https://github.com/jackgeek/climon2/issues/326)), Response, Initial metadata, Title changed, Status changed,
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
-records, Display, Geometry, Command final with the final status and Fatal
-error; each page states what is implemented.
+records, Display, Geometry, Command final with the final status, Fatal
+error and Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476));
+each page states what is implemented.
 
 | Code | Message | Direction | Purpose |
 |---|---|---|---|
@@ -161,6 +161,7 @@ error; each page states what is implemented.
 | `0x4b` | [Geometry](event-geometry.md) | Daemon -> client | Actual daemon geometry. |
 | `0x4c` | [Command final](event-command-final.md) | Daemon -> client | Authoritative exit/signal and selected terminal status. |
 | `0x4d` | [Fatal error](event-fatal-error.md) | Daemon -> client | Best-effort connection failure diagnostic. |
+| `0x4e` | [Clipboard](event-clipboard.md) | Daemon -> client | One clipboard copy by value, or too large (#476 amendment). |
 
 ## Transport and startup
 
@@ -281,6 +282,7 @@ Session daemons keep that distinction
 | `progress-v1` | Retained normalized progress and changes. |
 | `focus-v1` | Optional non-user core [application Focus](request-focus.md), with truthful state/forwarding outcomes; #63 amendment. |
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
+| `clipboard-v1` | Optional [Clipboard](event-clipboard.md) copies reported by value; stands alone; #476 amendment. |
 
 Core support is implicit in a revision-1 request; monitor support is implicit
 in monitor mode. Unknown optional requested families are not selected.

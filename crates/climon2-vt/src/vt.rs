@@ -1,5 +1,5 @@
 use crate::{
-    classify::{Clear, classify},
+    classify::{Clear, Policy, classify},
     derive::{Cache, derive},
     engine::Engine,
     geometry::{Geometry, STEP},
@@ -22,6 +22,21 @@ pub struct VtConfig {
     pub max_history_rows: u32,
     /// Shown when the application has not set a title.
     pub default_title: String,
+    /// What live output does with OSC 52 clipboard writes
+    /// (`client.clipboard`, #476).
+    pub clipboard: ClipboardWrites,
+}
+
+/// What the live output policy does with an OSC 52 clipboard write. Reads
+/// (`52;<selection>;?`) are stripped either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardWrites {
+    /// Stripped, like every other OSC: the session offers its copies instead.
+    #[default]
+    Stripped,
+    /// Forwarded exactly as the command wrote them, while they are held
+    /// whole: a write too long to hold is still dropped.
+    Passed,
 }
 
 /// A sequence the session daemon interprets before filtering, as the engine
@@ -33,6 +48,9 @@ pub enum Signal<'a> {
     Osc { body: &'a [u8], length: usize },
     /// `ESC c`, a full reset.
     FullReset,
+    /// An OSC 52 write too long to hold whose data was valid base64, by its
+    /// selection (#476): the engine and the host never receive it.
+    ClipboardOverflow { selection: &'a [u8] },
 }
 
 impl<'a> Signal<'a> {
@@ -41,6 +59,9 @@ impl<'a> Signal<'a> {
             (Kind::Osc, _) => Some(Self::Osc {
                 body: osc_body(&token.bytes),
                 length: token.bytes.len(),
+            }),
+            (Kind::ClipboardOverflow, _) => Some(Self::ClipboardOverflow {
+                selection: &token.bytes,
             }),
             (_, Clear::Reset) => Some(Self::FullReset),
             _ => None,
@@ -58,6 +79,30 @@ fn osc_body(bytes: &[u8]) -> &[u8] {
         + 1;
     let terminator = if bytes.ends_with(b"\x07") { 1 } else { 2 };
     &bytes[start..bytes.len() - terminator]
+}
+
+/// Whether `token` is an OSC 52 clipboard write, `52;<selection>;<data>`,
+/// and not a read, whose data is `?`.
+fn clipboard_write(token: &Token) -> bool {
+    let body = (token.kind == Kind::Osc).then(|| osc_body(&token.bytes));
+    body.and_then(|body| body.strip_prefix(b"52;"))
+        .and_then(|rest| rest.splitn(2, |&byte| byte == b';').nth(1))
+        .is_some_and(|data| data != b"?")
+}
+
+/// Whether a token of `kind` was dropped whole: oversized, or a clipboard
+/// overflow, which carries only its selection.
+fn dropped(kind: Kind) -> bool {
+    matches!(kind, Kind::Oversized | Kind::ClipboardOverflow)
+}
+
+/// What the engine executes of `token`: none of a clipboard overflow's
+/// selection.
+fn engine_input(token: &Token) -> &[u8] {
+    if token.kind == Kind::ClipboardOverflow {
+        return &[];
+    }
+    &token.bytes
 }
 
 /// The result of feeding PTY output.
@@ -85,6 +130,7 @@ pub struct Vt {
     ledger: Ledger,
     geometry: Geometry,
     default_title: String,
+    clipboard: ClipboardWrites,
 }
 
 impl Vt {
@@ -92,11 +138,12 @@ impl Vt {
         let ledger = Ledger::new(config.max_history_rows as usize, geometry.push_bound());
         Self {
             engine: Engine::new(geometry, ledger.capacity()),
-            tokenizer: Tokenizer::new(),
+            tokenizer: Tokenizer::clipboard(),
             latch: Latch::default(),
             ledger,
             geometry,
             default_title: config.default_title,
+            clipboard: config.clipboard,
         }
     }
 
@@ -304,19 +351,32 @@ impl Vt {
     /// Executes one token and applies its live output policy; returns the
     /// history it cleared.
     fn token(&mut self, token: &Token, now: Instant, fed: &mut Fed) -> Clear {
-        fed.dropped += u32::from(token.kind == Kind::Oversized);
+        fed.dropped += u32::from(dropped(token.kind));
         let policy = classify(token);
         let title = self.engine.title().map(str::to_owned);
         let reporting = self.focus_reporting();
-        self.execute(&token.bytes, policy.clear, &mut fed.replies);
+        self.execute(engine_input(token), policy.clear, &mut fed.replies);
         fed.focus_enabled |= !reporting && self.focus_reporting();
         self.latch.observe(policy.sync, now);
-        fed.live.extend_from_slice(policy.forwarded(token));
+        fed.live.extend_from_slice(self.live(token, &policy));
         if self.engine.title() != title.as_deref() {
             fed.live.extend(self.title());
             fed.titles.push(self.application_title().map(str::to_owned));
         }
         policy.clear
+    }
+
+    /// What `token` sends a Direct controller: nothing for a clipboard
+    /// overflow, a clipboard write unchanged under passthrough (#476), and
+    /// otherwise what the live output policy forwards.
+    fn live<'a>(&self, token: &'a Token, policy: &'a Policy) -> &'a [u8] {
+        match token.kind {
+            Kind::ClipboardOverflow => &[],
+            _ if self.clipboard == ClipboardWrites::Passed && clipboard_write(token) => {
+                &token.bytes
+            }
+            _ => policy.forwarded(token),
+        }
     }
 
     fn execute(&mut self, bytes: &[u8], clear: Clear, replies: &mut Vec<u8>) {

@@ -107,7 +107,7 @@ fn hello_advertises_revision1_beside_the_frozen_tokens_and_state() {
             r#"{{"session_id":"{}","climon2_version":"{}","protocol":1,"#,
             r#""capabilities":["attach","kill","state-v1","client-startup-v1","#,
             r#""daemon-wire-v1","monitor-v1","title-v1","status-v1","notification-v1","#,
-            r#""progress-v1","focus-v1"],"#,
+            r#""progress-v1","focus-v1","clipboard-v1"],"#,
             r#""state":{{"lifecycle":"starting","attachments":0,"controlled":false}},"#,
             r#""daemon_wire_v1":{{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}}}}"#
         ),

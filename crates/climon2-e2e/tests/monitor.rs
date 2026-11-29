@@ -362,10 +362,11 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
 /// docs/for-humans/behaviour/monitor/operational-limits.md: its 4,850,887-byte current model and
 /// the 12,115,200-byte history chunk that holds its recent page, beside its
 /// client library's 3,407,872-byte default share of the client's budget
-/// (#119), and beside them, in the aggregate budget only, the monitor's one
-/// 2 MiB parser (#166).
-const MODEL_AND_PAGE: u64 = 20_373_959;
-const WITH_PARSER: u64 = 22_471_111;
+/// (#119) and the session's 65,536-byte clipboard copy (#476), and beside
+/// them, in the aggregate budget only, the monitor's one 2 MiB parser
+/// (#166).
+const MODEL_AND_PAGE: u64 = 20_439_495;
+const WITH_PARSER: u64 = 22_536_647;
 const PAGE: u64 = 12_115_200;
 
 /// Memory limits of `total` bytes, `client` bytes per client, `history`
@@ -403,11 +404,11 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
     for (limits, expected) in [
         (
             [WITH_PARSER - 1, MODEL_AND_PAGE, PAGE, PAGE],
-            "the parser and the current model and recent page of a 500x200 session and its client library's share (22471111) may not exceed monitor.limits.memory.total_bytes (22471110)",
+            "the parser and the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (22536647) may not exceed monitor.limits.memory.total_bytes (22536646)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE - 1, PAGE, PAGE],
-            "the current model and recent page of a 500x200 session and its client library's share (20373959) may not exceed monitor.limits.memory.client_bytes (20373958)",
+            "the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (20439495) may not exceed monitor.limits.memory.client_bytes (20439494)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE, PAGE - 1, PAGE - 1],
@@ -493,12 +494,12 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
 /// [`installed_monitor_logs_its_effective_configuration`]: its four settings
 /// and every other default, written out from the operational limits document.
 const EFFECTIVE: &str = r#"{
-  "client": {"escape_prefix": "Ctrl+]", "take_control_key": null},
+  "client": {"escape_prefix": "Ctrl+]", "take_control_key": null, "clipboard": "offer"},
   "monitor": {
     "show_key_hints": true,
     "bell": false,
     "limits": {
-      "memory": {"total_bytes": 603979776, "client_bytes": 67108864, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
+      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
       "history": {"max_rows": 200},
       "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 8, "descriptors_per_load": 4, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},
@@ -636,6 +637,7 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         format!("{prefix} then x  Exit the monitor"),
         format!("{prefix} then s  Open the session list"),
         format!("{prefix} then j  Jump to the session that needs attention"),
+        format!("{prefix} then c  Send the session's last copy to your clipboard"),
         format!("{prefix} then ?  Show this dialog"),
         String::new(),
         "In the session list:".to_owned(),
@@ -6614,7 +6616,8 @@ fn a_contained_panic_is_retried_on_its_own_row() {
 
 /// The memory limits that admit the largest session at exactly its
 /// mandatory allocation (#167): a session's model may hold 16,966,087
-/// bytes, its client budget less the library's share; quick, unjittered
+/// bytes, its client budget less the library's share and the held copy
+/// (#476); quick, unjittered
 /// retries; and operations the fakes never answer, and deliveries a loaded
 /// host applies slowly, waiting as long as a test may.
 fn tight_model(package: &Package) {
