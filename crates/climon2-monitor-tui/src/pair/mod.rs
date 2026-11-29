@@ -6,8 +6,8 @@
 //! remembered relay, asking nothing and printing nothing.
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
-    Error, Startup,
-    links::{self, Paired, Pin},
+    Error, Paired, Startup,
+    links::{self, Pin},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -25,8 +25,18 @@ pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
     let paired = links::pair(&startup.home, address, name, pin, largest_record)
         .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
-    println!("{}", reported(&paired));
+    println!("{}", reported(&paired, name.is_some()));
     Ok(0)
+}
+
+/// The line that reports a pairing, and, when no name was given, the
+/// suggested name a new relay could not have (CM12).
+fn reported(paired: &Paired, named: bool) -> String {
+    let taken = !named && !paired.known && paired.name != paired.suggested;
+    match taken {
+        true => format!("{paired}: another relay is named {}", paired.suggested),
+        false => paired.to_string(),
+    }
 }
 
 /// Forgets the remembered relay `relay` names, and exits 0 once the store
@@ -63,22 +73,39 @@ fn read_pin(
     Ok(typed.strip_suffix('\r').unwrap_or(typed).to_owned())
 }
 
-/// The line that reports a pairing, and the suggested name it could not
-/// have (CM12).
-fn reported(paired: &Paired) -> String {
-    let line = format!(
-        "paired with {} (key fingerprint {})",
-        paired.name, paired.fingerprint
-    );
-    match &paired.taken {
-        Some(taken) => format!("{line}: another relay is named {taken}"),
-        None => line,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paired(name: &str, known: bool) -> Paired {
+        let relay = climon2_monitor::PublicKey::from_bytes([1; 32]);
+        Paired {
+            name: name.to_owned(),
+            fingerprint: relay.fingerprint(),
+            relay,
+            suggested: "buildbox".to_owned(),
+            known,
+        }
+    }
+
+    /// CM12, CM15: a new relay whose suggested name was taken is reported
+    /// under its suffix and the name it could not have; a known relay, or
+    /// one named by `--name`, only by its name.
+    #[test]
+    fn a_pairing_says_when_the_suggested_name_was_taken() {
+        let print = paired("x", false).fingerprint;
+        let line = |name: &str| format!("paired with {name} (key fingerprint {print})");
+        assert_eq!(
+            reported(&paired("buildbox-2", false), false),
+            format!("{}: another relay is named buildbox", line("buildbox-2"))
+        );
+        assert_eq!(
+            reported(&paired("buildbox", false), false),
+            line("buildbox")
+        );
+        assert_eq!(reported(&paired("yak", true), false), line("yak"));
+        assert_eq!(reported(&paired("yak", false), true), line("yak"));
+    }
 
     fn read(terminal: bool, input: &str) -> (String, String) {
         let mut prompt = Vec::new();
@@ -105,26 +132,5 @@ mod tests {
         assert_eq!(read(false, "12345678").0, "12345678");
         assert_eq!(read(false, "").0, "");
         assert_eq!(read(false, "1234\r5678\n").0, "1234\r5678");
-    }
-
-    /// CM15: the success line names the relay and its fingerprint.
-    #[test]
-    fn a_pairing_is_reported_with_the_relays_name_and_fingerprint() {
-        let mut paired = Paired {
-            name: "buildbox".into(),
-            fingerprint: "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f".into(),
-            taken: None,
-        };
-        assert_eq!(
-            reported(&paired),
-            "paired with buildbox (key fingerprint 630d:cd29:66c4:3366:9112:5448:bbb2:5b4f)"
-        );
-        paired.name = "buildbox-2".into();
-        paired.taken = Some("buildbox".into());
-        assert_eq!(
-            reported(&paired),
-            "paired with buildbox-2 (key fingerprint 630d:cd29:66c4:3366:9112:5448:bbb2:5b4f): \
-             another relay is named buildbox"
-        );
     }
 }

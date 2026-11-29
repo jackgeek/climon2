@@ -25,7 +25,8 @@ It holds what belongs to a terminal and to no other device: checking that
 stdin and stdout are terminals, entering and releasing the host, decoding the
 host's input (the client escape prefix, key bindings, SGR mouse reports,
 bracketed pastes and focus reports) into the library's actions, the
-selector's navigation, the key introduction and its preference file, where a
+selector's navigation, the key introduction and its preference file, the
+links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
 a second, writing the host attention reports and the bell, the exit status,
 and the fail-stop when the library's verdict demands it.
