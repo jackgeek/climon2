@@ -780,6 +780,33 @@ mod tests {
         );
     }
 
+    /// ST13: a damaged store changes and forgets nothing, and says why.
+    #[test]
+    fn a_damaged_store_is_refused_by_every_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let home = stored(&root, &[relay("buildbox", 1)]);
+        std::fs::write(home.links().join("relays.json"), b"{").unwrap();
+        let first = PublicKey::from_bytes([1; 32]);
+        let edited = edit(&home, &first, Some("pi"), None).unwrap_err();
+        assert!(matches!(edited, Unchanged::Store(_)), "{edited:?}");
+        let damaged = edited.to_string();
+        assert!(
+            damaged.starts_with("damaged pairing file relays.json"),
+            "{damaged}"
+        );
+        let forgotten = forget_relay(&home, &first).unwrap_err();
+        assert_eq!(forgotten.to_string(), damaged);
+        assert!(matches!(
+            disconnect(&home, &first, true),
+            Err(Unchanged::Store(_))
+        ));
+        assert_eq!(
+            std::fs::read(home.links().join("relays.json")).unwrap(),
+            b"{"
+        );
+    }
+
     /// D12 and D13: a disconnect and a reconnect are kept in the store,
     /// and a forgotten relay leaves it; a relay no longer remembered is
     /// refused, and forgetting it again does nothing.
