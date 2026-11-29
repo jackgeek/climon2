@@ -92,18 +92,43 @@ pub fn rows(screen: &str) -> Vec<String> {
 /// The selector's rows on `screen` once it is drawn whole: a line between
 /// its separator and its bottom border with one side border only, or no
 /// bottom border yet, is a frame the terminal has only begun to receive.
+/// A hub monitor's status strip (#511) is not a row.
 fn drawn(screen: &str) -> Option<Vec<String>> {
+    let lines = interior(screen)?;
+    Some(
+        lines
+            .into_iter()
+            .filter(|row| !row.is_empty() && !is_strip(row))
+            .collect(),
+    )
+}
+
+/// The status strip of a hub monitor's selector on `screen`, once it is
+/// drawn whole: the line that starts with a relay's state mark (#511).
+pub fn strip(screen: &str) -> Option<String> {
+    interior(screen)?.into_iter().find(|line| is_strip(line))
+}
+
+/// Whether a line inside the selector is its status strip: each starts
+/// with a relay's state mark, which no status does.
+fn is_strip(line: &str) -> bool {
+    line.starts_with(['●', '○'])
+}
+
+/// What lies inside the selector's side borders on each line between its
+/// separator and its bottom border, once it is drawn whole.
+fn interior(screen: &str) -> Option<Vec<String>> {
     let below = screen
         .lines()
         .skip_while(|line| !line.contains('╟'))
         .skip(1);
-    let mut rows = Vec::new();
+    let mut lines = Vec::new();
     for line in below {
         if line.contains('╚') {
-            return Some(rows);
+            return Some(lines);
         }
-        if let Some(row) = inside(line)?.filter(|row| !row.is_empty()) {
-            rows.push(row);
+        if let Some(row) = inside(line)? {
+            lines.push(row);
         }
     }
     None
@@ -177,7 +202,15 @@ impl RelayHome {
     /// As [`RelayHome::start`], in an installation of its own, which the
     /// test may break without disturbing any other.
     pub fn start_private() -> Self {
-        Self::started_in(Package::private(), &["relay", "--listen", "127.0.0.1:0"])
+        Self::start_private_after(|_| ())
+    }
+
+    /// As [`RelayHome::start_private`], once `prepare` has changed the
+    /// installation.
+    pub fn start_private_after(prepare: impl FnOnce(&Package)) -> Self {
+        let package = Package::private();
+        prepare(&package);
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
     fn started(args: &[&str]) -> Self {
@@ -235,6 +268,42 @@ impl RelayHome {
         relay.args(["relay", "--listen", &self.listen.to_string()]);
         self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         assert_eq!(listening(&mut self.terminal), self.listen);
+    }
+
+    /// The relay's process, by its ID.
+    pub fn pid(&self) -> i32 {
+        self.package.pid_of("climon2-relay")
+    }
+
+    /// The command line the relay's process runs: its program, as it was
+    /// started, and its arguments.
+    pub fn command_line(&self) -> String {
+        let output = Command::new("/bin/ps")
+            .args(["-p", &self.pid().to_string(), "-o", "args="])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Waits until `done` holds of the relay's whole screen.
+    pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
+        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+            panic!("the relay's screen is {:?}", self.screen());
+        }
+    }
+
+    /// Waits until the relay's terminal closes, and gives its status and
+    /// what is left on its screen.
+    pub fn exited(&mut self) -> (i32, String) {
+        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        (status, self.terminal.screen())
+    }
+
+    /// Ends the home's session, once the relay has ended, and checks that
+    /// nothing the home ran is left.
+    pub fn finish(self) {
+        kill_session(&self.package, &self.session);
+        self.package.assert_clean();
     }
 
     /// The address the relay listens on, as its screen shows it.

@@ -99,7 +99,10 @@ impl Refusal {
 /// Why a relay that supports `theirs` cannot link with this monitor, which
 /// supports `ours`: both lists, and the machine to upgrade (V15).
 pub(crate) fn incompatible(ours: &Revisions, theirs: &Revisions) -> String {
-    let machine = ["the relay's machine", "this machine"][usize::from(ours.is_behind(theirs))];
+    let machine = match crate::down::Behind::of(ours, theirs) {
+        crate::down::Behind::Relay => "the relay's machine",
+        crate::down::Behind::Monitor => "this machine",
+    };
     format!(
         "it shares no link revision with this monitor (relay {theirs}; monitor {ours}): \
          upgrade climon2 on {machine}"

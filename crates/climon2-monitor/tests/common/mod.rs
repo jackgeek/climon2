@@ -118,11 +118,17 @@ pub enum Streams {
     /// Answers none: a relay that is slow, or hostile.
     Ignore,
     /// Plays a client of a running session titled `remote-title`
-    /// ([`answers`]).
-    Play,
-    /// Plays as [`Streams::Play`] does, but never answers Close stream
+    /// ([`answers`]), whose Stream opened says the relay found the
+    /// session `controlled` or not (#505).
+    Play { controlled: bool },
+    /// Plays as [`Streams::PLAY`] does, but never answers Close stream
     /// with Stream ended: a relay that withholds a session's departure.
     Withhold,
+}
+
+impl Streams {
+    /// Plays clients of sessions the relay found with no controller.
+    pub const PLAY: Self = Self::Play { controlled: false };
 }
 
 /// A relay made from the link code that serves link connections from one
@@ -159,6 +165,12 @@ impl TestRelay {
             listener: Arc::new(listener),
             streams,
         }
+    }
+
+    /// Answers the session streams of the connections it serves from now
+    /// on as `streams` says.
+    pub fn answer(&mut self, streams: Streams) {
+        self.streams = streams;
     }
 
     /// On a fresh port, with the same identity: the relay restarted
@@ -308,7 +320,7 @@ fn answers(
 ) -> Vec<RelayStream> {
     match (streams, &record.record) {
         (Streams::Withhold, HubStream::Close) => Vec::new(),
-        (Streams::Withhold, _) => answers(Streams::Play, record, generations),
+        (Streams::Withhold, _) => answers(Streams::PLAY, record, generations),
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
             cause,
             error: client::Error {
@@ -317,20 +329,21 @@ fn answers(
                 message: "no client here".into(),
             },
         })],
-        (Streams::Play, HubStream::Open(open)) => {
+        (Streams::Play { controlled }, HubStream::Open(open)) => {
             generations.insert(record.stream, open.generation);
             vec![RelayStream::Opened(StreamOpened {
                 capabilities: vec!["status-v1".into()],
+                controlled,
             })]
         }
-        (Streams::Play, HubStream::Request(request)) => {
+        (Streams::Play { .. }, HubStream::Request(request)) => {
             let generation = generations[&record.stream];
             played(request, generation)
                 .into_iter()
                 .map(|data| RelayStream::Event(Record { generation, data }))
                 .collect()
         }
-        (Streams::Play, HubStream::Close) => vec![RelayStream::Ended(StreamEnded {
+        (Streams::Play { .. }, HubStream::Close) => vec![RelayStream::Ended(StreamEnded {
             reason: EndReason::ClientEnded,
             workers_cleanup: native::CLEANUP_COMPLETE,
             generation: generations[&record.stream],

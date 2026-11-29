@@ -300,12 +300,15 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
         })?;
+        // A hub monitor, remembering a relay, has a status strip (#511).
+        let hub = monitor.strip(None).is_some();
+        let selector = Selector::new(prefix, hints, search).with_strip(hub);
         let mut interface = Self {
             monitor,
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
                 introduction: KeyIntroduction::new(prefix, preference, hints),
-                selector: Selector::new(prefix, hints, search),
+                selector,
                 deleting: None,
                 host_focused: true,
             },
@@ -514,6 +517,9 @@ impl Interface {
             introduction: &device.introduction,
             rows: &rows,
             selector: &device.selector,
+            strip: self
+                .monitor
+                .strip(device.selector.highlighted(&rows).as_ref()),
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),

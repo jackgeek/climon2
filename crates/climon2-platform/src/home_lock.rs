@@ -4,6 +4,8 @@
 //!
 //! - [`take`] holds the lock, or reports the note its holder left.
 //! - [`Held::note`] leaves that note.
+//! - A held lock can be handed to the program this process becomes by
+//!   exec (`handover.rs`): the lock stays with the open file across it.
 //!
 //! The lock goes when its [`Held`] is dropped, and the operating system
 //! drops it for a process that ends any other way, so no stale lock
@@ -13,9 +15,12 @@
 //! Unix only, as the other monitor link seams are.
 
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::Path,
 };
 
@@ -66,12 +71,48 @@ impl Held {
         Ok(Self(file))
     }
 
+    /// The open file that holds the lock, which keeps it for as long as it
+    /// stays open, in this process or in the one it becomes by exec.
+    pub(crate) fn into_file(self) -> File {
+        self.0
+    }
+
+    pub(crate) fn descriptor(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+
+    /// Whether `file`, a descriptor this process was handed, is open on the
+    /// file at `path` and holds its lock; it takes the lock when nobody
+    /// holds it. Nothing else about it is changed.
+    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+        if !same_file(file, path)? || !lock(file)? {
+            return Err(io::Error::other(format!(
+                "descriptor {} does not hold the lock on {}",
+                file.as_raw_fd(),
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The lock `file` holds, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(file: File) -> Self {
+        Self(file)
+    }
+
     /// Replaces the note a later taker is given.
     pub fn note(&mut self, text: &str) -> io::Result<()> {
         self.0.set_len(0)?;
         self.0.seek(SeekFrom::Start(0))?;
         self.0.write_all(text.as_bytes())
     }
+}
+
+/// Whether `file` is open on the file at `path`, which is never followed
+/// through a link.
+fn same_file(file: &File, path: &Path) -> io::Result<bool> {
+    let (open, named) = (file.metadata()?, fs::symlink_metadata(path)?);
+    Ok(open.dev() == named.dev() && open.ino() == named.ino())
 }
 
 /// Whether `file` is now locked by this open of it; false when another
