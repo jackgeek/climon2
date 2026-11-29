@@ -25,6 +25,10 @@ pub(crate) enum Label {
     Disconnected,
 }
 
+/// The state the links dialog and `c2 monitor list` give a relay that
+/// forgot this hub monitor (D2, CM21), which its rows label Disconnected.
+pub(crate) const PAIR_AGAIN: &str = "Pair again";
+
 impl Label {
     pub(crate) fn text(self) -> &'static str {
         match self {

@@ -5,7 +5,7 @@
 //! disconnected it or it forgot this hub monitor. The monitor holding the
 //! links gives the rest, through its status file, while it holds them.
 
-use crate::{holder, redial};
+use crate::{down, holder, redial};
 use climon2_core::{
     layout::HomeLayout,
     pairing::{self, LinkStatus, Relay},
@@ -76,13 +76,10 @@ fn listed(relay: &Relay, live: &[LinkStatus]) -> Listed {
 /// says anything: it forgot this hub monitor, or its user disconnected it.
 fn stored(relay: &Relay) -> Option<(&'static str, &'static str)> {
     if relay.forgotten_by_relay {
-        return Some((PAIR_AGAIN, redial::NOT_PAIRED.why));
+        return Some((down::PAIR_AGAIN, redial::NOT_PAIRED.why));
     }
+    let disconnected = down::Label::Disconnected.text();
     relay
         .disconnected
-        .then_some((DISCONNECTED, redial::DISCONNECTED.why))
+        .then_some((disconnected, redial::DISCONNECTED.why))
 }
-
-/// The state of a relay that forgot this hub monitor (D2).
-pub(crate) const PAIR_AGAIN: &str = "Pair again";
-const DISCONNECTED: &str = "Disconnected";

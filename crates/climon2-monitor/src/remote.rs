@@ -152,7 +152,7 @@ impl Standing {
             Self::Dialling => ("Dialling", None),
             Self::Linked => ("Linked", None),
             Self::Down { ending, .. } if ending == crate::redial::NOT_PAIRED => {
-                (crate::listing::PAIR_AGAIN, Some(ending.why))
+                (crate::down::PAIR_AGAIN, Some(ending.why))
             }
             Self::Down { ending, .. } => (ending.label.text(), Some(ending.why)),
         }
@@ -202,7 +202,7 @@ pub(crate) struct Remote {
 #[derive(Default)]
 pub(crate) struct Holding {
     /// The links lock, while this monitor holds it.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     pub(crate) lock: Option<climon2_platform::home_lock::Held>,
     /// Each relay's link thread and what it shares with the monitor.
     pub(crate) links: BTreeMap<PublicKey, Hold>,
@@ -337,7 +337,7 @@ impl Remote {
         if statuses == self.published {
             return;
         }
-        match crate::holder::publish(&self.links, &statuses) {
+        match publish(&self.links, &statuses) {
             Ok(()) => self.published = statuses,
             Err(error) => tracing::warn!(%error, "links status not written"),
         }
@@ -453,6 +453,19 @@ impl Drop for Remote {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+}
+
+/// Writes `statuses` as the live link states in the `links/` folder at
+/// `links`.
+#[cfg(unix)]
+fn publish(links: &std::path::Path, statuses: &[LinkStatus]) -> io::Result<()> {
+    crate::holder::publish(links, statuses)
+}
+
+/// No monitor holds links on Windows, so none writes their state.
+#[cfg(not(unix))]
+fn publish(_: &std::path::Path, _: &[LinkStatus]) -> io::Result<()> {
+    Ok(())
 }
 
 /// Starts the keeper in `home`: its first turn now, so that a store that
