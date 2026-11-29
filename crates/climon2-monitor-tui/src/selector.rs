@@ -4,7 +4,8 @@
 //! the always-focused search; a single separator joins the side borders with
 //! U+255F and U+2562; below it the rows that match the search list in row
 //! order, never by score, as borderless status and label columns with a
-//! distinct reversed highlight; and, with key hints on, a footer names the
+//! distinct reversed highlight; a hub monitor's status strip under them
+//! (#511; #199, item 3); and, with key hints on, a footer names the
 //! select, cancel and help bindings. Its keys come from the input router
 //! (#109): typing, Backspace, Left, Right, Home and End edit the search, Up,
 //! Down, PageUp and PageDown move the highlight without wrapping, Enter
@@ -76,6 +77,8 @@ pub(crate) struct Selector {
     top: usize,
     /// The footer's key hints, unless key hints are off.
     hints: Option<String>,
+    /// Whether a row above the footer holds a hub monitor's status strip.
+    strip: bool,
     /// The latest search edit was refused for its length.
     refused: bool,
 }
@@ -88,6 +91,8 @@ struct Layout {
     /// The separator's row, unless the box has no room for it.
     separator: Rect,
     list: Rect,
+    /// The status strip's row, while there is a strip and room for it.
+    strip: Rect,
     /// The footer's row, while there is a footer and room for it.
     footer: Rect,
 }
@@ -96,19 +101,27 @@ impl Selector {
     /// A closed selector whose footer names `prefix`'s bindings while
     /// `hints` is on, and whose search holds at most `limit` bytes.
     pub(crate) fn new(prefix: ControlKey, hints: bool, limit: usize) -> Self {
-        Self::closed(Search::new(limit), hints.then(|| key_hints(prefix)))
+        Self::closed(Search::new(limit), hints.then(|| key_hints(prefix)), false)
     }
 
-    /// A closed selector with `search` and the footer's `hints`, its list
-    /// scrolled to the start, nothing highlighted and no refusal shown:
-    /// how [`Selector::new`] makes it and [`Selector::open`] starts again.
-    fn closed(search: Search, hints: Option<String>) -> Self {
+    /// This selector, with a row for a hub monitor's status strip above its
+    /// footer when `strip` says so (#199, item 3).
+    pub(crate) fn with_strip(self, strip: bool) -> Self {
+        Self { strip, ..self }
+    }
+
+    /// A closed selector with `search`, the footer's `hints` and a `strip`
+    /// row or not, its list scrolled to the start, nothing highlighted and
+    /// no refusal shown: how [`Selector::new`] makes it and
+    /// [`Selector::open`] starts again.
+    fn closed(search: Search, hints: Option<String>, strip: bool) -> Self {
         Self {
             open: false,
             search,
             highlight: None,
             top: 0,
             hints,
+            strip,
             refused: false,
         }
     }
@@ -123,7 +136,7 @@ impl Selector {
         let search = Search::new(self.search.limit());
         *self = Self {
             open: true,
-            ..Self::closed(search, self.hints.take())
+            ..Self::closed(search, self.hints.take(), self.strip)
         };
         let index = selected
             .and_then(|id| rows.iter().position(|row| &row.id == id))
@@ -363,16 +376,23 @@ impl Selector {
     }
 
     /// The selector's parts in `area`, one cell in from each edge: the
-    /// border, the search line, the separator, the list and the footer, each
-    /// empty where there is no room for it.
+    /// border, the search line, the separator, the list, the strip and the
+    /// footer, each empty where there is no room for it. The footer has
+    /// the first claim on room, then the strip.
     fn parts(&self, area: Rect) -> Layout {
         let outer = area.inner(Margin::new(1, 1));
         let inner = outer.inner(Margin::new(1, 1));
         let below = inner.height.saturating_sub(2);
         let footer = u16::from(self.footer().is_some()).min(below);
+        let strip = u16::from(self.strip).min(below - footer);
         let list = Rect {
             y: inner.y + 2,
-            height: below - footer,
+            height: below - footer - strip,
+            ..inner
+        };
+        let strip = Rect {
+            y: list.bottom(),
+            height: strip,
             ..inner
         };
         Layout {
@@ -387,8 +407,9 @@ impl Selector {
                 ..outer
             },
             list,
+            strip,
             footer: Rect {
-                y: list.bottom(),
+                y: strip.bottom(),
                 height: footer,
                 ..inner
             },
@@ -404,10 +425,12 @@ impl Selector {
             .or_else(|| self.hints.clone())
     }
 
-    /// Draws the open selector over `area`; returns the search cursor.
+    /// Draws the open selector over `area`, its strip row saying `strip`;
+    /// returns the search cursor.
     pub(crate) fn render(
         &self,
         rows: &[View],
+        strip: Option<&str>,
         area: Rect,
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
@@ -418,6 +441,9 @@ impl Selector {
             .render(layout.outer, buffer);
         separator(layout.separator, buffer);
         self.list(rows, layout.list, buffer);
+        for row in layout.strip.rows() {
+            text_at(buffer, row, strip.unwrap_or_default(), Style::new());
+        }
         for row in layout.footer.rows() {
             text_at(
                 buffer,
@@ -712,8 +738,18 @@ mod tests {
         rows: &[View],
         area: Rect,
     ) -> (Vec<String>, Vec<u16>, Option<HostCursor>) {
+        drawn_with(selector, rows, None, area)
+    }
+
+    /// [`drawn`], the strip saying `strip`.
+    fn drawn_with(
+        selector: &Selector,
+        rows: &[View],
+        strip: Option<&str>,
+        area: Rect,
+    ) -> (Vec<String>, Vec<u16>, Option<HostCursor>) {
         let mut buffer = Buffer::empty(area);
-        let cursor = selector.render(rows, area, &mut buffer);
+        let cursor = selector.render(rows, strip, area, &mut buffer);
         (lines(&buffer), highlighted(&buffer), cursor)
     }
 
@@ -828,6 +864,71 @@ mod tests {
             footer("Ctrl+]", true, Rect::new(0, 0, 50, 8)),
             ["a", "Enter: select  Esc: cancel  Ctrl+] then ?: he…"]
         );
+    }
+
+    /// SEL-03 (pure supplement; #199, item 3): a hub monitor's selector
+    /// has a status strip on the row above the footer, or on the last row
+    /// without key hints, which costs the list one row and keeps the
+    /// highlight in view; it ends in "…" when too long and is blank when
+    /// there is nothing to say. The footer has the first claim on a box
+    /// too small for both.
+    #[test]
+    fn sel_03_a_hub_monitors_strip_sits_above_the_footer() {
+        let rows = letters(4);
+        let area = Rect::new(0, 0, 51, 9);
+        let inside = |lines: &[String]| -> Vec<String> {
+            lines[4..lines.len() - 2]
+                .iter()
+                .map(|line| line.trim_matches([' ', '║']).to_owned())
+                .collect()
+        };
+        let shown = |hints: bool, strip: Option<&str>, area: Rect| {
+            let mut selector = selector("Ctrl+]", hints).with_strip(true);
+            selector.open(&rows, None, area);
+            let (lines, ..) = drawn_with(&selector, &rows, strip, area);
+            inside(&lines)
+        };
+        assert_eq!(
+            shown(true, Some("● buildbox  ○ yak"), area),
+            [
+                "a",
+                "● buildbox  ○ yak",
+                "Enter: select  Esc: cancel  Ctrl+] then ?: help"
+            ]
+        );
+        assert_eq!(
+            shown(false, Some("○ yak: link lost"), area),
+            ["a", "b", "○ yak: link lost"]
+        );
+        assert_eq!(shown(false, None, area), ["a", "b", ""]);
+        let long = "○ buildbox: on hold; retrying every minute, next attempt in 60s";
+        assert_eq!(
+            shown(false, Some(long), area)[2],
+            "○ buildbox: on hold; retrying every minute, ne…"
+        );
+        let tight = Rect::new(0, 0, 51, 7);
+        assert_eq!(
+            shown(true, Some("● buildbox"), tight),
+            ["Enter: select  Esc: cancel  Ctrl+] then ?: help"]
+        );
+        let mut plain = selector("Ctrl+]", false).with_strip(false);
+        let mut selector = selector("Ctrl+]", false).with_strip(true);
+        selector.open(&rows, None, area);
+        typed(&mut selector, &[DOWN, DOWN], &rows, area);
+        let (lines, highlighted, _) = drawn_with(&selector, &rows, None, area);
+        assert_eq!(inside(&lines), ["b", "c", ""]);
+        assert_eq!(highlighted, [5]);
+        selector.close();
+        selector.open(&rows, None, area);
+        let (lines, ..) = drawn_with(&selector, &rows, Some("● yak"), area);
+        assert_eq!(
+            inside(&lines),
+            ["a", "b", "● yak"],
+            "reopened, a strip still"
+        );
+        plain.open(&rows, None, area);
+        let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
+        assert_eq!(inside(&lines), ["a", "b", "c"], "no strip without relays");
     }
 
     /// HLP-02 and SEL-02 (pure supplement; owner decision on #113, "help

@@ -1,11 +1,14 @@
 //! The home lock on Unix: `flock` on an owner-only file, never opened
 //! through a link.
 
-use super::Lock;
+use super::{Held, Lock};
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::Path,
 };
 
@@ -24,6 +27,46 @@ pub(super) fn lock(path: &Path) -> io::Result<Lock> {
         true => Ok(Lock::Held(file)),
         false => Ok(Lock::Busy(file)),
     }
+}
+
+/// A held lock can be handed to the program this process becomes by exec
+/// (`handover.rs`, #509): the lock stays with the open file across it.
+impl Held {
+    /// The open file that holds the lock, which keeps it for as long as it
+    /// stays open, in this process or in the one it becomes by exec.
+    pub(crate) fn into_file(self) -> File {
+        self.0
+    }
+
+    pub(crate) fn descriptor(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+
+    /// Whether `file`, a descriptor this process was handed, is open on the
+    /// file at `path` and holds its lock; it takes the lock when nobody
+    /// holds it. Nothing else about it is changed.
+    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+        if !same_file(file, path)? || !locked(file)? {
+            return Err(io::Error::other(format!(
+                "descriptor {} does not hold the lock on {}",
+                file.as_raw_fd(),
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The lock `file` holds, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(file: File) -> Self {
+        Self(file)
+    }
+}
+
+/// Whether `file` is open on the file at `path`, which is never followed
+/// through a link.
+fn same_file(file: &File, path: &Path) -> io::Result<bool> {
+    let (open, named) = (file.metadata()?, fs::symlink_metadata(path)?);
+    Ok(open.dev() == named.dev() && open.ino() == named.ino())
 }
 
 /// Whether `file` is now locked by this open of it; false when another

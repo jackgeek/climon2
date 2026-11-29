@@ -1,0 +1,791 @@
+//! Who may link, and who is linked (#506; resolution #197, U4-15): the
+//! relay's consent, decided in one place for every connection. A
+//! remembered hub monitor links with no prompt while the relay accepts
+//! links. One hub monitor is linked at a time: another is refused as busy,
+//! and the same one's new connection supersedes its old one. Cutting the
+//! link puts the relay on hold, refusing everyone until its user accepts
+//! links again. A new pairing lifts a hold, replaces the current link and
+//! admits only the newly paired hub monitor, refusing the rest as
+//! replaced, until its own monitor has linked or the 30-second handshake
+//! deadline passes. The pairing command's own first link, which it closes
+//! as "hub monitor disconnected", does not end that reservation.
+//!
+//! Each connection is known by its number. A connection that must close
+//! is given the reason by [`Authority::order`], which it asks between two
+//! steps. The screen reads [`Authority::shown`]: what is linked and the
+//! timestamped event lines (U13, U15). A hub monitor that dials sharing no
+//! link revision with the relay is shown as incompatible until a hub
+//! monitor links or pairs (#508, RT9).
+
+use climon2_core::SessionId;
+use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose, Revisions, Time};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    net::SocketAddr,
+    time::Duration,
+};
+
+/// How long a newly paired hub monitor has the relay to itself (U11): the
+/// handshake deadline.
+pub(crate) const RESERVED: Duration = Duration::from_secs(30);
+/// How many event lines are kept, newest last.
+const EVENTS: usize = 32;
+
+/// The relay's consent and what it shows of its links.
+pub(crate) struct Authority {
+    consent: Consent,
+    /// Connections that must close now, and why.
+    orders: BTreeMap<u64, RelayClose>,
+    /// Why every connection closes, once the relay stops or restarts.
+    ending: Option<RelayClose>,
+    /// The hub monitor whose link was lost, which the relay waits for
+    /// until a link is established or its user acts (U19).
+    lost: Option<String>,
+    /// The latest hub monitor that could not link, sharing no link
+    /// revision, until a hub monitor links or pairs.
+    incompatible: Option<Incompatible>,
+    events: VecDeque<String>,
+}
+
+/// Whether the relay accepts links, and from whom.
+enum Consent {
+    Accepting {
+        /// The hub monitor linked now.
+        linked: Option<Holder>,
+        /// A newly paired hub monitor, the only one admitted until then.
+        reserved: Option<(PublicKey, Time)>,
+    },
+    /// Every remembered hub monitor is refused (U8).
+    OnHold,
+}
+
+impl Consent {
+    /// Accepting links, with none held and nobody reserved.
+    const OPEN: Self = Self::Accepting {
+        linked: None,
+        reserved: None,
+    };
+}
+
+/// The connection that holds the link.
+struct Holder {
+    connection: u64,
+    key: PublicKey,
+    /// How it is shown, once its Hello has named it.
+    shown: Option<Linked>,
+    sessions: Vec<Open>,
+}
+
+/// The hub monitor linked now, as the screen shows it (U13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Linked {
+    pub(crate) name: String,
+    pub(crate) fingerprint: String,
+    /// Where its connection comes from, which nothing authenticates.
+    pub(crate) address: SocketAddr,
+    /// When it linked, in seconds since the Unix epoch.
+    pub(crate) since: u64,
+}
+
+/// A hub monitor that could not link, sharing no link revision with this
+/// relay: where it dialled from, which nothing authenticates, and the
+/// link revisions it supports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Incompatible {
+    pub(crate) from: SocketAddr,
+    pub(crate) theirs: Revisions,
+}
+
+impl Incompatible {
+    /// The machine to upgrade, as this relay, supporting `ours`, names it
+    /// (V15).
+    pub(crate) fn upgrade(&self, ours: &Revisions) -> &'static str {
+        ["the hub monitor's machine", "this machine"][usize::from(ours.is_behind(&self.theirs))]
+    }
+}
+
+/// A session the linked hub monitor has a session stream open to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Open {
+    pub(crate) id: SessionId,
+    /// Whether the hub monitor's client controls it.
+    pub(crate) controls: bool,
+}
+
+/// The state the relay's links are in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    /// No hub monitor is linked.
+    Listening,
+    /// A hub monitor is linked, with the sessions it has open.
+    Linked(Linked, Vec<Open>),
+    /// The link with the hub monitor of this name was lost, and the relay
+    /// waits for it, listening; it never dials (U19).
+    Lost(String),
+    /// The relay refuses every hub monitor.
+    OnHold,
+    /// A hub monitor could not link, sharing no link revision (RT9).
+    Incompatible(Incompatible),
+}
+
+/// What the screen shows of the relay's links.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) state: State,
+    /// Timestamped event lines, oldest first.
+    pub(crate) events: Vec<String>,
+}
+
+impl Authority {
+    /// A relay starting, on hold when `hold`: one its user starts accepts
+    /// links (U9); only one restarted for an upgrade keeps a hold (RT14).
+    pub(crate) fn starting(hold: bool) -> Self {
+        Self {
+            consent: if hold { Consent::OnHold } else { Consent::OPEN },
+            orders: BTreeMap::new(),
+            ending: None,
+            lost: None,
+            incompatible: None,
+            events: VecDeque::new(),
+        }
+    }
+
+    /// The Hello of the remembered hub monitor `hub` arrived at `now` on
+    /// `connection`: the reason it is refused, or none, and it holds the
+    /// link. The same hub monitor's older connection is told to close.
+    pub(crate) fn admit(
+        &mut self,
+        connection: u64,
+        hub: PublicKey,
+        now: Time,
+    ) -> Option<RelayClose> {
+        let Consent::Accepting { linked, reserved } = &mut self.consent else {
+            return Some(RelayClose::OnHold);
+        };
+        if let Some(reason) = refusal(linked.as_ref(), *reserved, &hub, now) {
+            return Some(reason);
+        }
+        if let Some(holder) = linked.take() {
+            self.orders
+                .insert(holder.connection, RelayClose::Superseded);
+        }
+        self.lost = None;
+        *linked = Some(Holder {
+            connection,
+            key: hub,
+            shown: None,
+            sessions: Vec::new(),
+        });
+        None
+    }
+
+    /// The hub monitor that holds the link on `connection` named itself:
+    /// it is shown as `linked`, and an event line at `wall` records it
+    /// (U15). Nothing rings and nothing is written into a session.
+    pub(crate) fn linked(&mut self, connection: u64, linked: Linked, wall: u64) {
+        let line = format!(
+            "linked to {} {} from {}",
+            linked.name, linked.fingerprint, linked.address
+        );
+        let Some(holder) = self.holder(connection) else {
+            return;
+        };
+        holder.shown = Some(linked);
+        self.incompatible = None;
+        self.event(wall, &line);
+    }
+
+    /// The hub monitor `refused` could not link at `wall`, sharing no link
+    /// revision: the screen shows it, and an event line, with both lists
+    /// and the machine to upgrade, records it when its list differs from
+    /// the one shown, so one that redials every minute is recorded once.
+    pub(crate) fn incompatible(&mut self, refused: Incompatible, wall: u64) {
+        let shown = self.incompatible.as_ref().map(|shown| &shown.theirs);
+        if shown != Some(&refused.theirs) {
+            let ours = Revisions::published();
+            let line = format!(
+                "hub monitor at {} (unauthenticated) shares no link revision \
+                 (relay {ours}; hub monitor {}): upgrade climon2 on {}",
+                refused.from,
+                refused.theirs,
+                refused.upgrade(&ours)
+            );
+            self.event(wall, &line);
+        }
+        self.incompatible = Some(refused);
+    }
+
+    /// The sessions the hub monitor on `connection` has open now.
+    pub(crate) fn sessions(&mut self, connection: u64, sessions: Vec<Open>) {
+        if let Some(holder) = self.holder(connection) {
+            holder.sessions = sessions;
+        }
+    }
+
+    fn holder(&mut self, connection: u64) -> Option<&mut Holder> {
+        let Consent::Accepting {
+            linked: Some(holder),
+            ..
+        } = &mut self.consent
+        else {
+            return None;
+        };
+        (holder.connection == connection).then_some(holder)
+    }
+
+    /// Why `connection` must close now, if it must.
+    pub(crate) fn order(&self, connection: u64) -> Option<RelayClose> {
+        self.ending
+            .or_else(|| self.orders.get(&connection).copied())
+    }
+
+    /// The link on `connection` ended as `link` says, at `wall`. If it held
+    /// the link, nobody does now and an event line says why; one a newer
+    /// link superseded says so. A drop sets no hold and lifts none (U20).
+    pub(crate) fn ended(&mut self, connection: u64, link: &Link<RelayClose, HubClose>, wall: u64) {
+        let order = self.orders.remove(&connection);
+        let Some(holder) = self.holder(connection) else {
+            if order == Some(RelayClose::Superseded) {
+                self.event(
+                    wall,
+                    "hub monitor's link superseded by its own new connection",
+                );
+            }
+            return;
+        };
+        let (name, key) = (name(holder), holder.key);
+        let line = format!("link to {name} ended: {}", why(link));
+        self.lost = (*link == Link::Ended(Ended::Lost)).then_some(name);
+        if let Consent::Accepting { linked, reserved } = &mut self.consent {
+            *linked = None;
+            *reserved = reserved.filter(|(newly, _)| still_reserved(newly, &key, link));
+        }
+        self.event(wall, &line);
+    }
+
+    /// The relay's user cuts the link at `wall` (U8): it closes and the
+    /// relay goes on hold. Whether there was a link to cut: an idle relay
+    /// cannot be put on hold (RT11).
+    pub(crate) fn cut(&mut self, wall: u64) -> bool {
+        if !self.release(RelayClose::Cut, wall) {
+            return false;
+        }
+        self.consent = Consent::OnHold;
+        self.event(
+            wall,
+            "on hold: refusing every hub monitor, keeping every pairing",
+        );
+        true
+    }
+
+    /// The link closes as `reason`, at `wall`, and an event line says so.
+    /// Whether a hub monitor held it.
+    fn release(&mut self, reason: RelayClose, wall: u64) -> bool {
+        let Consent::Accepting {
+            linked: Some(holder),
+            ..
+        } = &mut self.consent
+        else {
+            return false;
+        };
+        let line = format!("link to {} ended: {reason}", name(holder));
+        self.orders.insert(holder.connection, reason);
+        self.consent = Consent::OPEN;
+        self.event(wall, &line);
+        true
+    }
+
+    /// The relay's user accepts links again at `wall` (U9). Whether the
+    /// relay was on hold.
+    pub(crate) fn accept(&mut self, wall: u64) -> bool {
+        if !matches!(self.consent, Consent::OnHold) {
+            return false;
+        }
+        self.consent = Consent::OPEN;
+        self.event(wall, "accepting links");
+        true
+    }
+
+    /// The hub monitor `hub` has just paired, at `now` and `wall` (U11): a
+    /// hold is lifted, the current link closes as replaced, and only `hub`
+    /// is admitted until it links or [`RESERVED`] passes.
+    pub(crate) fn paired(&mut self, hub: PublicKey, now: Time, wall: u64) {
+        self.release(RelayClose::Replaced, wall);
+        let until = Time::since_start(now.elapsed() + RESERVED);
+        self.lost = None;
+        self.incompatible = None;
+        self.consent = Consent::Accepting {
+            linked: None,
+            reserved: Some((hub, until)),
+        };
+    }
+
+    /// The relay is stopping: every connection closes as "relay stopping".
+    pub(crate) fn stop(&mut self) {
+        self.ending = Some(RelayClose::Stopping);
+    }
+
+    /// The relay is restarting for an upgrade (#509): every connection
+    /// closes as "restarting for an upgrade".
+    pub(crate) fn restart(&mut self) {
+        self.ending = Some(RelayClose::Restarting);
+    }
+
+    /// What the screen shows now.
+    pub(crate) fn shown(&self) -> Shown {
+        Shown {
+            state: self.state(),
+            events: self.events.iter().cloned().collect(),
+        }
+    }
+
+    fn state(&self) -> State {
+        match &self.consent {
+            Consent::OnHold => State::OnHold,
+            Consent::Accepting {
+                linked:
+                    Some(Holder {
+                        shown: Some(shown),
+                        sessions,
+                        ..
+                    }),
+                ..
+            } => State::Linked(shown.clone(), sessions.clone()),
+            Consent::Accepting { .. } => self.idle(),
+        }
+    }
+
+    /// What a relay accepting links shows with nobody linked: a hub monitor
+    /// that could not link, then the one whose link was lost, otherwise
+    /// listening.
+    fn idle(&self) -> State {
+        if let Some(refused) = &self.incompatible {
+            return State::Incompatible(refused.clone());
+        }
+        self.lost.clone().map_or(State::Listening, State::Lost)
+    }
+
+    /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
+    /// it to the relay's log as well (story 109).
+    fn event(&mut self, wall: u64, line: &str) {
+        tracing::info!(event = line, "relay link event");
+        if self.events.len() == EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(format!("{} {line}", clock(wall)));
+    }
+}
+
+/// Why the remembered hub monitor `hub` is refused at `now`, if it is:
+/// busy while another hub monitor holds the link, and replaced while the
+/// relay is reserved for a newly paired one.
+fn refusal(
+    linked: Option<&Holder>,
+    reserved: Option<(PublicKey, Time)>,
+    hub: &PublicKey,
+    now: Time,
+) -> Option<RelayClose> {
+    if linked.is_some_and(|holder| holder.key != *hub) {
+        return Some(RelayClose::Busy);
+    }
+    let (newly, until) = reserved?;
+    (newly != *hub && now < until).then_some(RelayClose::Replaced)
+}
+
+/// Whether the relay stays reserved for the newly paired hub monitor
+/// `newly` once a link of the hub monitor `key` ended as `link`: unless it
+/// was `newly`'s own and ended other than as "hub monitor disconnected",
+/// which is how `c2 monitor pair` closes its first link. So the pairing
+/// command's link does not end the reservation; the new hub monitor's own
+/// monitor linking, then ending its link, does (owner decision on #506).
+fn still_reserved(newly: &PublicKey, key: &PublicKey, link: &Link<RelayClose, HubClose>) -> bool {
+    newly != key || *link == Link::Ended(Ended::Closed(HubClose::Disconnected))
+}
+
+/// The name the holder's Hello gave, or its key's fingerprint before that.
+fn name(holder: &Holder) -> String {
+    holder
+        .shown
+        .as_ref()
+        .map_or_else(|| holder.key.fingerprint(), |shown| shown.name.clone())
+}
+
+/// Why a link ended: the reason either end gave, or "link lost".
+fn why(link: &Link<RelayClose, HubClose>) -> String {
+    match link {
+        Link::Ended(Ended::Left(reason)) => reason.to_string(),
+        Link::Ended(Ended::Closed(reason)) => reason.to_string(),
+        _ => "link lost".to_owned(),
+    }
+}
+
+/// `wall`, in seconds since the Unix epoch, as the time of day in UTC.
+pub(crate) fn clock(wall: u64) -> String {
+    let day = wall % 86_400;
+    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    // The relay's consent, decided for each connection (#506). Expectations
+    // come from the authority resolution (#197, U4-15), the relay interface
+    // resolution (#408, RT11) and the Close page.
+    use super::*;
+    use climon2_link::HubClose;
+    use std::net::Ipv4Addr;
+
+    fn hub(byte: u8) -> PublicKey {
+        PublicKey::from_bytes([byte; 32])
+    }
+
+    fn at(seconds: u64) -> Time {
+        Time::since_start(Duration::from_secs(seconds))
+    }
+
+    /// 12:00:00 UTC on some day.
+    const NOON: u64 = 20_000 * 86_400 + 12 * 3600;
+
+    fn shown(name: &str) -> Linked {
+        Linked {
+            name: name.to_owned(),
+            fingerprint: format!("{name}-print"),
+            address: (Ipv4Addr::new(10, 0, 0, 7), 50_123).into(),
+            since: NOON,
+        }
+    }
+
+    fn session(last: u8) -> SessionId {
+        format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
+            .parse()
+            .unwrap()
+    }
+
+    /// An authority whose connection 1 holds the link for hub monitor 0x11,
+    /// named "laptop".
+    fn linked() -> Authority {
+        let mut authority = Authority::starting(false);
+        assert_eq!(authority.admit(1, hub(0x11), at(0)), None);
+        authority.linked(1, shown("laptop"), NOON);
+        authority
+    }
+
+    fn ended(reason: RelayClose) -> Link<RelayClose, HubClose> {
+        Link::Ended(Ended::Left(reason))
+    }
+
+    /// AUTH-01 (U4): a relay its user started admits a remembered hub monitor
+    /// with no prompt, and shows it linked once its Hello names it.
+    #[test]
+    fn auth_01_a_started_relay_admits_a_remembered_hub_monitor() {
+        let mut authority = Authority::starting(false);
+        assert_eq!(authority.shown().state, State::Listening);
+        assert_eq!(authority.admit(1, hub(0x11), at(0)), None);
+        assert_eq!(authority.shown().state, State::Listening, "not named yet");
+        authority.linked(1, shown("laptop"), NOON);
+        assert_eq!(
+            authority.shown().state,
+            State::Linked(shown("laptop"), Vec::new())
+        );
+        assert_eq!(authority.order(1), None);
+        assert_ne!(authority.shown().state, State::OnHold);
+    }
+
+    /// AUTH-02 (U6): while one hub monitor is linked another is refused as
+    /// busy, and the link stays; once the link ends, the other links.
+    #[test]
+    fn auth_02_a_second_hub_monitor_is_refused_as_busy() {
+        let mut authority = linked();
+        assert_eq!(authority.admit(2, hub(0x22), at(1)), Some(RelayClose::Busy));
+        assert_eq!(authority.order(1), None);
+        assert!(matches!(authority.shown().state, State::Linked(..)));
+        authority.ended(2, &ended(RelayClose::Busy), NOON);
+        assert!(matches!(authority.shown().state, State::Linked(..)));
+
+        authority.ended(1, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.shown().state, State::Lost("laptop".into()));
+        assert_eq!(authority.admit(3, hub(0x22), at(2)), None);
+    }
+
+    /// U7 (LOSS-09): the linked hub monitor's new connection takes the link,
+    /// and its old one is told it is superseded; the old one's end changes
+    /// nothing.
+    #[test]
+    fn the_same_hub_monitors_new_connection_supersedes_its_old_one() {
+        let mut authority = linked();
+        assert_eq!(authority.admit(2, hub(0x11), at(1)), None);
+        assert_eq!(authority.order(1), Some(RelayClose::Superseded));
+        assert_eq!(authority.order(2), None);
+        authority.linked(2, shown("laptop-2"), NOON);
+        authority.ended(1, &ended(RelayClose::Superseded), NOON);
+        let events = authority.shown().events;
+        assert_eq!(
+            events.last().unwrap(),
+            "12:00:00 hub monitor's link superseded by its own new connection"
+        );
+        assert_eq!(authority.order(1), None, "an ended connection's order goes");
+        assert_eq!(
+            authority.shown().state,
+            State::Linked(shown("laptop-2"), Vec::new())
+        );
+        assert_eq!(authority.admit(3, hub(0x22), at(2)), Some(RelayClose::Busy));
+    }
+
+    /// AUTH-03 (U8-9, RT11): cutting closes the link as cut and puts the
+    /// relay on hold, refusing every remembered hub monitor, until its user
+    /// accepts links again. An idle relay cannot be put on hold, and accepting
+    /// links when not on hold does nothing.
+    #[test]
+    fn auth_03_a_cut_holds_the_relay_until_its_user_accepts_links() {
+        let mut idle = Authority::starting(false);
+        assert!(!idle.cut(NOON));
+        assert_eq!(idle.shown().state, State::Listening);
+        assert!(!idle.accept(NOON));
+        assert!(idle.shown().events.is_empty());
+
+        let mut authority = linked();
+        assert!(authority.cut(NOON));
+        assert_eq!(authority.order(1), Some(RelayClose::Cut));
+        assert_eq!(authority.shown().state, State::OnHold);
+        assert_eq!(authority.shown().state, State::OnHold);
+        for (connection, key) in [(2, 0x11), (3, 0x22)] {
+            let refused = authority.admit(connection, hub(key), at(1));
+            assert_eq!(refused, Some(RelayClose::OnHold));
+        }
+        authority.ended(1, &ended(RelayClose::Cut), NOON);
+        assert_eq!(
+            authority.shown().state,
+            State::OnHold,
+            "the end keeps the hold"
+        );
+        assert!(!authority.cut(NOON), "nothing to cut on hold");
+
+        assert!(authority.accept(NOON));
+        assert_ne!(authority.shown().state, State::OnHold);
+        assert_eq!(authority.shown().state, State::Listening);
+        assert_eq!(authority.admit(4, hub(0x22), at(2)), None);
+    }
+
+    /// LOSS-09 (U19): once the linked hub monitor's link is lost the relay
+    /// shows that it waits for it, until a link is established; a link
+    /// that closes leaves nothing to wait for, and a new pairing ends the
+    /// wait.
+    #[test]
+    fn loss_09_a_lost_link_is_waited_for_until_a_link_is_established() {
+        let mut authority = linked();
+        authority.ended(1, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.shown().state, State::Lost("laptop".into()));
+        authority.admit(2, hub(0x22), at(1));
+        assert_eq!(authority.shown().state, State::Listening, "not named yet");
+        authority.ended(2, &Link::Ended(Ended::Closed(HubClose::Stopped)), NOON);
+        assert_eq!(authority.shown().state, State::Listening);
+
+        let mut paired = linked();
+        paired.ended(1, &Link::Ended(Ended::Lost), NOON);
+        paired.paired(hub(0x33), at(2), NOON);
+        assert_eq!(paired.shown().state, State::Listening);
+    }
+
+    /// U20: a lost link neither sets a hold nor lifts one.
+    #[test]
+    fn a_lost_link_changes_no_consent() {
+        let mut authority = linked();
+        authority.ended(1, &Link::Ended(Ended::Lost), NOON);
+        assert_ne!(authority.shown().state, State::OnHold);
+        assert_eq!(authority.admit(2, hub(0x22), at(1)), None);
+    }
+
+    /// PAIR-08, the Link-layer part (U10-12): a new pairing lifts a hold,
+    /// closes the current link as replaced, and admits only the newly paired
+    /// hub monitor, refusing the rest as replaced, until it links or 30
+    /// seconds pass. Once it links, the rest are busy.
+    #[test]
+    fn pair_08_a_new_pairing_replaces_the_link_and_reserves_the_relay() {
+        let mut authority = linked();
+        authority.paired(hub(0x33), at(10), NOON);
+        assert_eq!(authority.order(1), Some(RelayClose::Replaced));
+        assert_eq!(authority.shown().state, State::Listening);
+        authority.ended(1, &ended(RelayClose::Replaced), NOON);
+        let refused = authority.admit(2, hub(0x11), at(39));
+        assert_eq!(refused, Some(RelayClose::Replaced), "until 30 seconds pass");
+        assert_eq!(authority.admit(3, hub(0x33), at(39)), None);
+        assert_eq!(
+            authority.admit(4, hub(0x11), at(41)),
+            Some(RelayClose::Busy)
+        );
+        authority.ended(3, &Link::Ended(Ended::Closed(HubClose::Disconnected)), NOON);
+        assert_eq!(
+            authority.admit(5, hub(0x11), at(41)),
+            None,
+            "its link ended"
+        );
+
+        let mut held = linked();
+        assert!(held.cut(NOON));
+        held.paired(hub(0x33), at(10), NOON);
+        assert_eq!(
+            held.shown().state,
+            State::Listening,
+            "a new pairing lifts the hold"
+        );
+        let refused = held.admit(2, hub(0x11), at(20));
+        assert_eq!(refused, Some(RelayClose::Replaced));
+
+        let mut lapsed = Authority::starting(false);
+        lapsed.paired(hub(0x33), at(10), NOON);
+        assert_eq!(
+            lapsed.admit(1, hub(0x11), at(40)),
+            None,
+            "30 seconds passed"
+        );
+        assert_eq!(lapsed.admit(2, hub(0x33), at(41)), Some(RelayClose::Busy));
+    }
+
+    /// PAIR-08 (U11, owner decision on #506): the pairing command's first
+    /// link, which it closes as "hub monitor disconnected", does not end
+    /// the reservation: the displaced hub monitor is still refused as
+    /// replaced until the newly paired one's own monitor links and that
+    /// link ends otherwise, or 30 seconds pass.
+    #[test]
+    fn pair_08_the_pairing_commands_first_link_keeps_the_relay_reserved() {
+        let mut authority = linked();
+        authority.paired(hub(0x33), at(10), NOON);
+        authority.ended(1, &ended(RelayClose::Replaced), NOON);
+        assert_eq!(
+            authority.admit(2, hub(0x33), at(11)),
+            None,
+            "the first link"
+        );
+        let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
+        authority.ended(2, &disconnected, NOON);
+        let refused = authority.admit(3, hub(0x11), at(12));
+        assert_eq!(refused, Some(RelayClose::Replaced), "still reserved");
+
+        assert_eq!(authority.admit(4, hub(0x33), at(13)), None, "its monitor");
+        authority.ended(4, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.admit(5, hub(0x11), at(14)), None, "it linked");
+
+        let mut other = linked();
+        other.paired(hub(0x33), at(10), NOON);
+        other.admit(2, hub(0x22), at(11));
+        other.ended(2, &Link::Ended(Ended::Lost), NOON);
+        let refused = other.admit(3, hub(0x11), at(12));
+        assert_eq!(refused, Some(RelayClose::Replaced), "another's end");
+    }
+
+    /// X8, AUTH-04: a stopping relay closes every connection as "relay
+    /// stopping".
+    #[test]
+    fn a_stopping_relay_closes_every_connection() {
+        let mut authority = linked();
+        authority.stop();
+        assert_eq!(authority.order(1), Some(RelayClose::Stopping));
+        assert_eq!(authority.order(9), Some(RelayClose::Stopping));
+    }
+
+    /// REV-08 (RT14, #509): a relay restarted for an upgrade while on hold
+    /// is still on hold: it refuses every hub monitor until its user
+    /// accepts links. One restarted with no hold accepts them.
+    #[test]
+    fn rev_08_a_relay_restarted_on_hold_stays_on_hold() {
+        let mut held = Authority::starting(true);
+        assert_eq!(held.shown().state, State::OnHold);
+        assert_eq!(held.admit(1, hub(0x11), at(0)), Some(RelayClose::OnHold));
+        assert!(held.accept(NOON));
+        assert_eq!(held.admit(2, hub(0x11), at(1)), None);
+
+        let mut open = Authority::starting(false);
+        assert_eq!(open.shown().state, State::Listening);
+        assert_eq!(open.admit(1, hub(0x11), at(0)), None);
+    }
+
+    /// REV-08, AUTH-04 (#509): a relay restarting for an upgrade closes
+    /// every connection as "restarting for an upgrade", over any order a
+    /// connection had before.
+    #[test]
+    fn rev_08_a_restarting_relay_closes_every_connection() {
+        let mut authority = linked();
+        authority.cut(1);
+        authority.restart();
+        assert_eq!(authority.order(1), Some(RelayClose::Restarting));
+        assert_eq!(authority.order(9), Some(RelayClose::Restarting));
+    }
+
+    /// U13, AUTH-06: the sessions the linked hub monitor has open are shown,
+    /// marking those it controls; another connection's say is ignored.
+    #[test]
+    fn auth_06_the_linked_hub_monitors_open_sessions_are_shown() {
+        let mut authority = linked();
+        let open = vec![
+            Open {
+                id: session(1),
+                controls: true,
+            },
+            Open {
+                id: session(2),
+                controls: false,
+            },
+        ];
+        authority.sessions(1, open.clone());
+        authority.sessions(2, Vec::new());
+        authority.linked(2, shown("stranger"), NOON);
+        assert_eq!(
+            authority.shown().state,
+            State::Linked(shown("laptop"), open)
+        );
+    }
+
+    /// U15, AUTH-06, AUTH-05: a timestamped event line records each link,
+    /// each end with its reason, a cut and accepting links. A refusal and a
+    /// connection that never held the link record nothing.
+    #[test]
+    fn events_record_each_link_and_how_it_ended() {
+        let mut authority = linked();
+        authority.admit(2, hub(0x22), at(1));
+        authority.ended(2, &ended(RelayClose::Busy), NOON + 1);
+        let lost = Link::Ended(Ended::Closed(HubClose::Disconnected));
+        authority.ended(1, &lost, NOON + 61);
+        authority.admit(3, hub(0x11), at(2));
+        authority.ended(3, &Link::Ended(Ended::Lost), NOON + 62);
+        authority.admit(4, hub(0x11), at(3));
+        authority.linked(4, shown("laptop"), NOON + 3599);
+        authority.cut(NOON + 3600);
+        authority.accept(NOON + 3601);
+        authority.paired(hub(0x33), at(4), NOON + 3602);
+        assert_eq!(
+            authority.shown().events,
+            [
+                "12:00:00 linked to laptop laptop-print from 10.0.0.7:50123",
+                "12:01:01 link to laptop ended: hub monitor disconnected by its user",
+                &format!(
+                    "12:01:02 link to {} ended: link lost",
+                    hub(0x11).fingerprint()
+                ),
+                "12:59:59 linked to laptop laptop-print from 10.0.0.7:50123",
+                "13:00:00 link to laptop ended: cut by the relay's user",
+                "13:00:00 on hold: refusing every hub monitor, keeping every pairing",
+                "13:00:01 accepting links",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_newest_event_lines_are_kept() {
+        let mut authority = Authority::starting(false);
+        for second in 0..40 {
+            authority.admit(second, hub(0x11), at(second));
+            authority.linked(second, shown("laptop"), NOON + second);
+        }
+        let events = authority.shown().events;
+        assert_eq!(events.len(), 32);
+        assert!(events[0].starts_with("12:00:08 "), "{}", events[0]);
+        assert!(events[31].starts_with("12:00:39 "), "{}", events[31]);
+    }
+
+    #[test]
+    fn a_moment_reads_as_its_time_of_day_in_utc() {
+        assert_eq!(clock(0), "00:00:00");
+        assert_eq!(clock(NOON + 3661), "13:01:01");
+        assert_eq!(clock(86_399), "23:59:59");
+        assert_eq!(clock(86_400 + 59), "00:00:59");
+    }
+}

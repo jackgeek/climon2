@@ -18,6 +18,9 @@ mod cadence;
 mod consumer;
 mod delete;
 mod discovery;
+// Only macOS and Linux hold links, so on Windows no relay is ever down.
+#[cfg_attr(not(unix), allow(dead_code))]
+mod down;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
@@ -26,6 +29,7 @@ pub mod links;
 mod machine;
 mod monitor;
 mod pressure;
+mod reacquire;
 // Only macOS and Linux hold links, so on Windows nothing is redialled.
 #[cfg_attr(not(unix), allow(dead_code))]
 mod redial;

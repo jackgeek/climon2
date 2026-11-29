@@ -1,8 +1,16 @@
 //! The relay's screen: a status bar naming its state, a detail row under it,
-//! the link invitation under that, and a key bar on the last row. The
+//! the link invitation under that, the sessions a linked hub monitor has
+//! open, the newest event lines, and a key bar on the last row. The
 //! dashboard's panes come later (#510); this is the least that says what is
-//! bound, how to pair and how to stop.
-use crate::{current, desk::Shown, keys, links::Incompatible};
+//! bound, who is linked and what they have open (U13), how to pair, cut
+//! and stop. It never shows session content. A hub monitor that could not
+//! link, sharing no link revision, is named with both ends' revisions and
+//! the machine to upgrade (#508, RT9).
+use crate::{
+    authority::{self, Incompatible, Linked, Open, State},
+    desk::Shown,
+    keys, upgrade,
+};
 use climon2_core::protocol::TerminalSize;
 use climon2_link::Revisions;
 use ratatui::{
@@ -16,9 +24,6 @@ use ratatui::{
 };
 use std::{fs::File, io, net::SocketAddr};
 
-const LISTENING: &str = " Listening";
-const INCOMPATIBLE: &str = " Incompatible";
-
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct View {
@@ -26,42 +31,115 @@ pub(crate) struct View {
     pub(crate) address: SocketAddr,
     /// The link invitation.
     pub(crate) invitation: Shown,
-    /// The relay's current link (#504).
-    pub(crate) link: current::Shown,
-    /// The latest hub monitor that could not link, sharing no link
-    /// revision with this relay, until a link or a pairing succeeds.
-    pub(crate) incompatible: Option<Incompatible>,
+    /// The relay's links.
+    pub(crate) links: authority::Shown,
+    /// The upgrade restart that is coming, if one is (#509).
+    pub(crate) upgrade: Option<upgrade::Shown>,
 }
 
-/// The row under the invitation that names the relay's link, if it has
-/// one to name (U19).
-fn link(view: &View) -> Option<String> {
-    match &view.link {
-        current::Shown::Nothing => None,
-        current::Shown::Linked(name) => Some(format!(" Linked with {name}")),
-        current::Shown::Lost(name) => Some(format!(" Link lost, waiting for {name}")),
+/// The status bar's text and colour, and the detail row, for `view`: once
+/// an upgrade restart is under way, Restarting and the version it is into
+/// (RT9); before that, the links' state.
+fn status(view: &View) -> (String, Color, String) {
+    match &view.upgrade {
+        Some(upgrade) if !upgrade.waiting => (
+            " Restarting".into(),
+            Color::Magenta,
+            format!(" Restarting into climon2 {}", upgrade.into),
+        ),
+        _ => state(view),
     }
 }
 
-/// The rows under the address that say why a hub monitor could not link
-/// (RT9): where it dialled from, which only it claims, both ends' link
-/// revisions and the machine to upgrade.
-fn incompatible(ours: &Revisions, refused: &Incompatible) -> [String; 3] {
-    [
-        format!(" Could not link: {}, unauthenticated", refused.from),
-        format!(
-            " Link revisions: relay {ours}; hub monitor {}",
-            refused.theirs
+/// The row under the detail that names the version an upgrade restart
+/// waits for the live invitation to end to restart into, if one waits.
+fn waiting(upgrade: Option<&upgrade::Shown>) -> Option<String> {
+    let upgrade = upgrade.filter(|upgrade| upgrade.waiting)?;
+    Some(format!(
+        " Restarting into climon2 {} once the invitation ends",
+        upgrade.into
+    ))
+}
+
+/// The status bar's text and colour, and the detail row, for the links'
+/// state.
+fn state(view: &View) -> (String, Color, String) {
+    match &view.links.state {
+        State::Listening => (
+            " Listening".into(),
+            Color::Green,
+            format!(" {}", view.address),
         ),
+        State::Linked(linked, _) => (
+            format!(" Linked with {}", linked.name),
+            Color::Cyan,
+            detail(linked),
+        ),
+        State::Lost(name) => (
+            format!(" Link lost, waiting for {name}"),
+            Color::Red,
+            format!(" {}", view.address),
+        ),
+        refusing => refused(refusing),
+    }
+}
+
+/// The status bar's text and colour, and the detail row, while the relay
+/// refuses hub monitors: on hold, or after one that shares no link
+/// revision with it.
+fn refused(state: &State) -> (String, Color, String) {
+    let State::Incompatible(refused) = state else {
+        return (
+            " On hold".into(),
+            Color::Yellow,
+            " Refusing every hub monitor; every pairing is kept".into(),
+        );
+    };
+    (
+        " Incompatible".into(),
+        Color::Yellow,
+        format!(" Could not link: {}, unauthenticated", refused.from),
+    )
+}
+
+/// The rows under the detail that say why a hub monitor could not link
+/// (RT9): both ends' link revisions, this relay's being `ours`, and the
+/// machine to upgrade.
+fn incompatible(state: &State, ours: &Revisions) -> Vec<String> {
+    let State::Incompatible(refused) = state else {
+        return Vec::new();
+    };
+    let Incompatible { theirs, .. } = refused;
+    vec![
+        format!(" Link revisions: relay {ours}; hub monitor {theirs}"),
         format!(" Upgrade climon2 on {}", refused.upgrade(ours)),
     ]
 }
 
-/// The status bar's text and colour: Incompatible while a hub monitor
-/// could not link, otherwise Listening.
-fn status(view: &View) -> (&'static str, Color) {
-    [(LISTENING, Color::Green), (INCOMPATIBLE, Color::Yellow)]
-        [usize::from(view.incompatible.is_some())]
+/// The linked hub monitor's key fingerprint, where its connection comes
+/// from, which nothing authenticates, and since when it has been linked.
+fn detail(linked: &Linked) -> String {
+    format!(
+        " {} from {} (unauthenticated), since {} UTC",
+        linked.fingerprint,
+        linked.address,
+        authority::clock(linked.since)
+    )
+}
+
+/// The rows that list the sessions a linked hub monitor has open, marking
+/// those it controls: by session ID, never their content.
+fn sessions(state: &State) -> Vec<String> {
+    let State::Linked(_, open) = state else {
+        return Vec::new();
+    };
+    let row = |open: &Open| {
+        let controls = [" open", " open, controlled"][usize::from(open.controls)];
+        format!(" {}{controls}", open.id)
+    };
+    let mut rows = vec![format!(" Sessions open: {}", open.len())];
+    rows.extend(open.iter().map(row));
+    rows
 }
 
 /// The rows that show the invitation. A live one gives its PIN and the
@@ -82,36 +160,37 @@ fn invitation(view: &View) -> Vec<String> {
     }
 }
 
-/// Draws `view` over the whole of `area`: the status bar, the address and
-/// the invitation from the top, and the key bar on the last row, which the
-/// rows above never cover. A terminal of one row shows the status bar.
+/// Draws `view` over the whole of `area`: the status bar, the detail, the
+/// invitation and the sessions from the top, then as many of the newest
+/// event lines as fit, and the key bar on the last row, which the rows
+/// above never cover. A terminal of one row shows the status bar.
 pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
-    let (state, colour) = status(view);
+    let (state, colour, detail) = status(view);
     let bar = Style::new().fg(Color::Black).bg(colour);
     let keyed = area.height > 1;
-    let above = area.height - u16::from(keyed);
+    let above = usize::from(area.height - u16::from(keyed));
     let row = |offset: u16| Rect::new(area.x, area.y + offset, area.width, 1);
     buffer.set_style(row(0).intersection(area), bar);
-    let mut lines = vec![
-        Line::styled(state, bar),
-        Line::raw(format!(" {}", view.address)),
-    ];
-    let ours = Revisions::published();
-    let refused = view
-        .incompatible
-        .iter()
-        .flat_map(|refused| incompatible(&ours, refused));
-    lines.extend(refused.map(Line::raw));
+    let mut lines = vec![Line::styled(state, bar), Line::raw(detail)];
+    lines.extend(waiting(view.upgrade.as_ref()).map(Line::raw));
+    let refused = incompatible(&view.links.state, &Revisions::published());
+    lines.extend(refused.into_iter().map(Line::raw));
     lines.push(Line::raw(""));
     lines.extend(invitation(view).into_iter().map(Line::raw));
-    if let Some(link) = link(view) {
-        lines.extend([Line::raw(""), Line::raw(link)]);
+    lines.extend(sessions(&view.links.state).into_iter().map(Line::raw));
+    let events = &view.links.events;
+    let room = above.saturating_sub(lines.len() + 1);
+    if room > 0 && !events.is_empty() {
+        lines.push(Line::raw(""));
+        let newest = &events[events.len().saturating_sub(room)..];
+        lines.extend(newest.iter().map(|event| Line::raw(format!(" {event}"))));
     }
-    for (offset, line) in (0..above).zip(lines) {
+    for (offset, line) in (0..).zip(lines.into_iter().take(above)) {
         line.render(row(offset), buffer);
     }
     if keyed {
-        Line::raw(keys::BAR).render(row(area.height - 1), buffer);
+        let keys = keys::bar(&view.links.state);
+        Line::raw(keys).render(row(area.height - 1), buffer);
     }
 }
 
@@ -171,70 +250,56 @@ mod tests {
         View {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
             invitation: Shown::Nothing,
-            link: current::Shown::Nothing,
-            incompatible: None,
+            links: authority::Shown {
+                state: State::Listening,
+                events: Vec::new(),
+            },
+            upgrade: None,
         }
     }
 
-    fn refused(theirs: &[u16]) -> Option<Incompatible> {
-        Some(Incompatible {
-            from: SocketAddr::from((Ipv4Addr::new(192, 168, 1, 9), 50_123)),
-            theirs: Revisions::new(theirs).unwrap(),
+    fn upgrading(into: &str, waiting: bool) -> Option<upgrade::Shown> {
+        Some(upgrade::Shown {
+            into: into.to_owned(),
+            waiting,
         })
     }
 
-    /// REV-02 and RT9: a hub monitor that shares no link revision turns the
-    /// status bar to Incompatible. The rows under it name where the dial
-    /// came from, marked unauthenticated, both ends' link revisions and
-    /// the machine to upgrade; a live invitation still shows below them.
+    /// REV-08 and RT9: while a live invitation holds an upgrade restart
+    /// back, the relay's state stays on the status bar and the row under
+    /// the detail names the version it waits to restart into; once the
+    /// restart is under way the status bar reads Restarting, in magenta,
+    /// and the detail names the version.
     #[test]
-    fn an_incompatible_hub_monitor_is_named_with_both_lists_and_the_machine_to_upgrade() {
-        let view = View {
-            incompatible: refused(&[2, 3]),
+    fn rev_08_a_coming_restart_names_the_version_it_is_into() {
+        let waiting = View {
+            upgrade: upgrading("0.0.97", true),
             invitation: Shown::Live {
                 pin: "1234-5678".into(),
             },
-            ..loopback()
+            ..linked(Vec::new(), &[])
         };
+        let rows = trimmed(&waiting);
+        assert!(rows[0].starts_with(" Linked with laptop"), "{rows:?}");
         assert_eq!(
-            rows(&view, 60, 10)
-                .iter()
-                .map(|row| row.trim_end())
-                .collect::<Vec<_>>(),
-            [
-                " Incompatible",
-                " 127.0.0.1:7222",
-                " Could not link: 192.168.1.9:50123, unauthenticated",
-                " Link revisions: relay 1; hub monitor 2, 3",
-                " Upgrade climon2 on this machine",
-                "",
-                " PIN 1234-5678",
-                " Pair with: c2 monitor pair 127.0.0.1:7222",
-                "",
-                " p Pair  s Stop",
-            ]
+            rows[2],
+            " Restarting into climon2 0.0.97 once the invitation ends"
         );
-    }
+        assert_eq!(rows[4], " PIN 1234-5678");
 
-    /// The machine to upgrade is the hub monitor's when its newest
-    /// revision is the older.
-    #[test]
-    fn a_hub_monitor_behind_the_relay_is_the_machine_to_upgrade() {
-        let lines = incompatible(&Revisions::new(&[2]).unwrap(), &refused(&[1]).unwrap());
-        assert_eq!(lines[1], " Link revisions: relay 2; hub monitor 1");
-        assert_eq!(lines[2], " Upgrade climon2 on the hub monitor's machine");
-    }
-
-    #[test]
-    fn the_incompatible_status_bar_is_yellow() {
-        let view = View {
-            incompatible: refused(&[2]),
-            ..loopback()
+        let now = View {
+            upgrade: upgrading("0.0.97", false),
+            ..linked(Vec::new(), &[])
         };
+        let rows = trimmed(&now);
+        assert_eq!(
+            rows[..3],
+            [" Restarting", " Restarting into climon2 0.0.97", ""]
+        );
         let area = Rect::new(0, 0, 12, 4);
         let mut buffer = Buffer::empty(area);
-        render(&view, area, &mut buffer);
-        assert_eq!(buffer[(0, 0)].bg, Color::Yellow);
+        render(&now, area, &mut buffer);
+        assert_eq!(buffer[(0, 0)].bg, Color::Magenta);
         assert_eq!(buffer[(11, 0)].fg, Color::Black);
     }
 
@@ -308,36 +373,6 @@ mod tests {
         assert_eq!(rows[4], "");
     }
 
-    /// LOSS-09 (U19): under the invitation the screen names the linked
-    /// hub monitor, or says it waits for the one whose link was lost.
-    #[test]
-    fn loss_09_the_screen_names_the_link_and_waits_for_a_lost_one() {
-        let linked = View {
-            link: current::Shown::Linked("laptop".into()),
-            ..showing(Shown::Live {
-                pin: "1234-5678".into(),
-            })
-        };
-        assert_eq!(
-            trimmed(&linked),
-            [
-                " Listening",
-                " 127.0.0.1:7222",
-                "",
-                " PIN 1234-5678",
-                " Pair with: c2 monitor pair 127.0.0.1:7222",
-                "",
-                " Linked with laptop",
-                " p Pair  s Stop",
-            ]
-        );
-        let lost = View {
-            link: current::Shown::Lost("laptop".into()),
-            ..loopback()
-        };
-        assert_eq!(trimmed(&lost)[3..5], ["", " Link lost, waiting for laptop"]);
-    }
-
     #[test]
     fn an_ipv6_address_is_shown_in_brackets_with_its_port() {
         let view = View {
@@ -361,6 +396,209 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_terminal_too_short_for_every_row_keeps_the_status_bar() {
+        assert_eq!(rows(&loopback(), 12, 1), [" Listening  "]);
+    }
+
+    fn linked(open: Vec<Open>, events: &[&str]) -> View {
+        let linked = Linked {
+            name: "laptop".into(),
+            fingerprint: "630d:cd29".into(),
+            address: SocketAddr::from((Ipv4Addr::new(10, 0, 0, 7), 50123)),
+            since: 3600 + 120 + 3,
+        };
+        View {
+            links: authority::Shown {
+                state: State::Linked(linked, open),
+                events: events.iter().map(|event| (*event).to_owned()).collect(),
+            },
+            ..loopback()
+        }
+    }
+
+    fn session(last: u8, controls: bool) -> Open {
+        let id = format!("0d5c0000-0000-4000-8000-0000000000{last:02x}");
+        Open {
+            id: id.parse().unwrap(),
+            controls,
+        }
+    }
+
+    /// AUTH-06 (U13, RT6): a linked hub monitor is named on the status bar,
+    /// with its fingerprint, its source address marked unauthenticated and
+    /// since when it is linked under it, then the sessions it has open,
+    /// marking those it controls, and the newest event lines. The key bar
+    /// offers the cut.
+    #[test]
+    fn auth_06_a_linked_hub_monitor_is_shown_with_what_it_has_open() {
+        let view = linked(
+            vec![session(1, true), session(2, false)],
+            &["01:02:03 linked to laptop 630d:cd29 from 10.0.0.7:50123"],
+        );
+        assert_eq!(
+            rows(&view, 80, 10)
+                .iter()
+                .map(|row| row.trim_end())
+                .collect::<Vec<_>>(),
+            [
+                " Linked with laptop",
+                " 630d:cd29 from 10.0.0.7:50123 (unauthenticated), since 01:02:03 UTC",
+                "",
+                " Sessions open: 2",
+                " 0d5c0000-0000-4000-8000-000000000001 open, controlled",
+                " 0d5c0000-0000-4000-8000-000000000002 open",
+                "",
+                " 01:02:03 linked to laptop 630d:cd29 from 10.0.0.7:50123",
+                "",
+                " p Pair  c Cut the link  s Stop",
+            ]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Cyan);
+    }
+
+    /// AUTH-03 (RT8, RT11): on hold the status bar says so, and the key bar
+    /// offers accept links.
+    #[test]
+    fn auth_03_on_hold_the_screen_says_so_and_offers_accept_links() {
+        let view = View {
+            links: authority::Shown {
+                state: State::OnHold,
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows = trimmed(&view);
+        assert_eq!(rows[0], " On hold");
+        assert_eq!(
+            rows[1],
+            " Refusing every hub monitor; every pairing is kept"
+        );
+        assert_eq!(rows[7], " p Pair  a Accept links  s Stop");
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Yellow);
+    }
+
+    /// LOSS-09 (U19, RT7): once the link is lost the status bar says the
+    /// relay waits for its hub monitor, over the address it listens on.
+    #[test]
+    fn loss_09_a_lost_link_says_the_relay_waits_for_its_hub_monitor() {
+        let view = View {
+            links: authority::Shown {
+                state: State::Lost("laptop".into()),
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows = trimmed(&view);
+        assert_eq!(rows[0], " Link lost, waiting for laptop");
+        assert_eq!(rows[1], " 127.0.0.1:7222");
+        assert_eq!(rows[7], " p Pair  s Stop");
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Red);
+    }
+
+    fn refused(theirs: &[u16]) -> Incompatible {
+        Incompatible {
+            from: SocketAddr::from((Ipv4Addr::new(192, 168, 1, 9), 50_123)),
+            theirs: Revisions::new(theirs).unwrap(),
+        }
+    }
+
+    /// REV-02 and RT9: a hub monitor that shares no link revision turns the
+    /// status bar to a yellow Incompatible. The detail row names where the
+    /// dial came from, marked unauthenticated, and the rows under it both
+    /// ends' link revisions and the machine to upgrade; a live invitation
+    /// still shows below them, and the key bar offers no cut.
+    #[test]
+    fn rev_02_an_incompatible_hub_monitor_is_named_with_both_lists_and_the_machine() {
+        let view = View {
+            invitation: Shown::Live {
+                pin: "1234-5678".into(),
+            },
+            links: authority::Shown {
+                state: State::Incompatible(refused(&[2, 3])),
+                events: Vec::new(),
+            },
+            ..loopback()
+        };
+        let rows: Vec<_> = rows(&view, 60, 9)
+            .iter()
+            .map(|row| row.trim_end().to_owned())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                " Incompatible",
+                " Could not link: 192.168.1.9:50123, unauthenticated",
+                " Link revisions: relay 1; hub monitor 2, 3",
+                " Upgrade climon2 on this machine",
+                "",
+                " PIN 1234-5678",
+                " Pair with: c2 monitor pair 127.0.0.1:7222",
+                "",
+                " p Pair  s Stop",
+            ]
+        );
+        let area = Rect::new(0, 0, 12, 4);
+        let mut buffer = Buffer::empty(area);
+        render(&view, area, &mut buffer);
+        assert_eq!(buffer[(11, 0)].bg, Color::Yellow);
+        assert_eq!(buffer[(0, 1)].bg, Color::Reset);
+    }
+
+    /// The machine to upgrade is the hub monitor's when its newest
+    /// revision is the older, and no other state has these rows.
+    #[test]
+    fn a_hub_monitor_behind_the_relay_is_the_machine_to_upgrade() {
+        let state = State::Incompatible(refused(&[1]));
+        let lines = incompatible(&state, &Revisions::new(&[2]).unwrap());
+        assert_eq!(
+            lines,
+            [
+                " Link revisions: relay 2; hub monitor 1",
+                " Upgrade climon2 on the hub monitor's machine",
+            ]
+        );
+        assert!(incompatible(&State::OnHold, &Revisions::published()).is_empty());
+    }
+
+    /// U15: the newest event lines that fit are shown, oldest first, under
+    /// a blank row; a screen with no room for one shows none.
+    #[test]
+    fn the_newest_event_lines_that_fit_are_shown() {
+        let view = View {
+            links: authority::Shown {
+                state: State::Listening,
+                events: vec!["one".into(), "two".into(), "three".into()],
+            },
+            ..loopback()
+        };
+        assert_eq!(
+            rows(&view, 8, 7),
+            [
+                " Listeni", " 127.0.0", "        ", "        ", " two    ", " three  ", " p Pair ",
+            ]
+        );
+        assert_eq!(rows(&view, 8, 4)[3], " p Pair ");
+        assert_eq!(rows(&view, 8, 4)[2], "        ");
+        let full = rows(&view, 8, 8);
+        assert_eq!(full[4], " one    ");
+    }
+
+    #[test]
+    fn a_screen_covers_its_whole_terminal() {
+        let size = TerminalSize { cols: 80, rows: 24 };
+        assert_eq!(area(size), Rect::new(0, 0, 80, 24));
+    }
+
     /// The rows above never cover the key bar: on a terminal too short for
     /// the invitation, the last row shows the keys and nothing else.
     #[test]
@@ -371,16 +609,5 @@ mod tests {
         let rows = rows(&view, 60, 5);
         assert_eq!(rows[3].trim_end(), " PIN 1234-5678");
         assert_eq!(rows[4].trim_end(), " p Pair  s Stop");
-    }
-
-    #[test]
-    fn a_terminal_too_short_for_every_row_keeps_the_status_bar() {
-        assert_eq!(rows(&loopback(), 12, 1), [" Listening  "]);
-    }
-
-    #[test]
-    fn a_screen_covers_its_whole_terminal() {
-        let size = TerminalSize { cols: 80, rows: 24 };
-        assert_eq!(area(size), Rect::new(0, 0, 80, 24));
     }
 }

@@ -87,7 +87,7 @@ dispatch or shell-specific logic.
 
 ## Monitor links
 
-Six seams for monitor links (#491, #499, #501), each with one contract suite that every
+Seven seams for monitor links (#491, #499, #501, #509), each with one contract suite that every
 platform's implementation passes by itself (`tests/seam_*.rs`, ONE-03). The
 link code uses none of them: its callers do, and pass time and randomness in.
 
@@ -161,6 +161,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
   sharing violation and then reads the note. `tests/home_lock_windows.rs`
   checks WLNK-07: the holder's child does not hold the lock, and it is free at
   once after `TerminateProcess`.
+- `handover::Handover` is a relay's listener and its home's lock on their
+  way to the relay that replaces it for an upgrade (#509).
+  `Handover::pass(&mut Command)` gives both up, open across exec, and names
+  their descriptors in the command's environment as `CLIMON2_RELAY_HANDOVER`
+  (`<listener>,<lock>`). `Handover::take(value, lock path)` takes them in
+  the next program once the first is a listening TCP socket and the second
+  holds the lock on that file, and makes both close on exec again; any other
+  value is an error that leaves every descriptor it named open and
+  untouched. The port never closes and the home stays locked throughout.
+  Unix only; Windows hands the same two over in #551.
 
 ## Processes and startup
 

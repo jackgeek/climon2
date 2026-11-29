@@ -196,11 +196,15 @@ fn monitor_logged(package: &Package, text: &str) {
 #[test]
 fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     let hub = Package::new();
-    let mut relay = RelayHome::start_private();
+    // Installed before the relay starts, which would otherwise restart
+    // into it (#509).
+    let mut relay = RelayHome::start_private_after(|package| {
+        let current = package.executable_home().join("current");
+        let named = fs::read(&current).unwrap();
+        install_second_release(package);
+        fs::write(&current, &named).unwrap();
+    });
     let executables = relay.package.executable_home();
-    let current = fs::read(executables.join("current")).unwrap();
-    install_second_release(&relay.package);
-    fs::write(executables.join("current"), &current).unwrap();
     let second = second_release_session(&relay.package);
     assert!(!hub.executable_home().join(SECOND).exists());
     pair(&hub, &mut relay);

@@ -17,6 +17,16 @@ pub enum Machine {
     Relay(PublicKey),
 }
 
+impl Machine {
+    /// The relay's key, when it is a relay's machine.
+    pub fn relay(self) -> Option<PublicKey> {
+        match self {
+            Self::Local => None,
+            Self::Relay(relay) => Some(relay),
+        }
+    }
+}
+
 /// One session, by its machine and its session ID there. Ordered by
 /// session ID first, so rows that tie on everything else keep the
 /// existing session ID order.

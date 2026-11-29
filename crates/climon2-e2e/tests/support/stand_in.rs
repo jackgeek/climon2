@@ -244,7 +244,7 @@ impl Advertiser {
                 hello,
             );
             if let (Some(reason), true) = (self.refusal, linked) {
-                link = link.refusing(remembered[0], reason);
+                link = link.admitting(move |_| Some(reason));
             }
             linked = true;
             let mut wire = Wire {
