@@ -44,6 +44,16 @@ pub fn rename(hub: &Package, names: &[&str]) {
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
 }
 
+/// Marks the relay `hub` remembers at `index`, in the order they were
+/// paired, disconnected or not, as the links dialog and `c2 monitor
+/// disconnect` and `reconnect` will (#512, #513): the store is where that
+/// decision lives, and a running monitor acts on it.
+pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    file["relays"][index]["disconnected"] = Value::from(disconnected);
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
 /// The packaged hub monitor in a terminal of its own, without its key
 /// introduction or key hints, with its selector open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
@@ -82,18 +92,43 @@ pub fn rows(screen: &str) -> Vec<String> {
 /// The selector's rows on `screen` once it is drawn whole: a line between
 /// its separator and its bottom border with one side border only, or no
 /// bottom border yet, is a frame the terminal has only begun to receive.
+/// A hub monitor's status strip (#511) is not a row.
 fn drawn(screen: &str) -> Option<Vec<String>> {
+    let lines = interior(screen)?;
+    Some(
+        lines
+            .into_iter()
+            .filter(|row| !row.is_empty() && !is_strip(row))
+            .collect(),
+    )
+}
+
+/// The status strip of a hub monitor's selector on `screen`, once it is
+/// drawn whole: the line that starts with a relay's state mark (#511).
+pub fn strip(screen: &str) -> Option<String> {
+    interior(screen)?.into_iter().find(|line| is_strip(line))
+}
+
+/// Whether a line inside the selector is its status strip: each starts
+/// with a relay's state mark, which no status does.
+fn is_strip(line: &str) -> bool {
+    line.starts_with(['●', '○'])
+}
+
+/// What lies inside the selector's side borders on each line between its
+/// separator and its bottom border, once it is drawn whole.
+fn interior(screen: &str) -> Option<Vec<String>> {
     let below = screen
         .lines()
         .skip_while(|line| !line.contains('╟'))
         .skip(1);
-    let mut rows = Vec::new();
+    let mut lines = Vec::new();
     for line in below {
         if line.contains('╚') {
-            return Some(rows);
+            return Some(lines);
         }
-        if let Some(row) = inside(line)?.filter(|row| !row.is_empty()) {
-            rows.push(row);
+        if let Some(row) = inside(line)? {
+            lines.push(row);
         }
     }
     None
@@ -167,7 +202,15 @@ impl RelayHome {
     /// As [`RelayHome::start`], in an installation of its own, which the
     /// test may break without disturbing any other.
     pub fn start_private() -> Self {
-        Self::started_in(Package::private(), &["relay", "--listen", "127.0.0.1:0"])
+        Self::start_private_after(|_| ())
+    }
+
+    /// As [`RelayHome::start_private`], once `prepare` has changed the
+    /// installation.
+    pub fn start_private_after(prepare: impl FnOnce(&Package)) -> Self {
+        let package = Package::private();
+        prepare(&package);
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
     fn started(args: &[&str]) -> Self {
@@ -227,17 +270,69 @@ impl RelayHome {
         assert_eq!(listening(&mut self.terminal), self.listen);
     }
 
+    /// The relay's process, by its ID.
+    pub fn pid(&self) -> i32 {
+        self.package.pid_of("climon2-relay")
+    }
+
+    /// The command line the relay's process runs: its program, as it was
+    /// started, and its arguments.
+    pub fn command_line(&self) -> String {
+        command_line(self.pid())
+    }
+
+    /// Waits until `done` holds of the relay's whole screen.
+    pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
+        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+            panic!("the relay's screen is {:?}", self.screen());
+        }
+    }
+
+    /// Waits until the relay's terminal closes, and gives its status and
+    /// what is left on its screen.
+    pub fn exited(&mut self) -> (i32, String) {
+        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        (status, self.terminal.screen())
+    }
+
+    /// Ends the home's session, once the relay has ended, and checks that
+    /// nothing the home ran is left.
+    pub fn finish(self) {
+        kill_session(&self.package, &self.session);
+        self.package.assert_clean();
+    }
+
     /// The address the relay listens on, as its screen shows it.
     pub fn listen(&self) -> SocketAddr {
         self.listen
     }
 
-    /// Presses the pair key and gives the PIN the screen shows.
+    /// Presses the pair key and gives the PIN the screen shows: a new one,
+    /// as minting again revokes the PIN shown before.
     pub fn mint(&mut self) -> String {
+        let before = self.row(3);
         self.terminal.send("p").unwrap();
         let hint = format!(" Pair with: c2 monitor pair {}", self.listen);
-        self.terminal.wait_for_text(&hint, TIMEOUT).unwrap();
-        let pin = self.row(3);
+        let minted = |screen: &str| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            rows.get(4) == Some(&hint.as_str())
+                && rows
+                    .get(3)
+                    .is_some_and(|row| row.starts_with(" PIN ") && *row != before)
+        };
+        self.terminal.wait_for_screen(TIMEOUT, minted).unwrap();
+        // The screen redraws only the cells that change, so a row read
+        // while it is drawn can hold a PIN half old, half new: it is read
+        // until two reads apart agree.
+        let mut pin = self.row(3);
+        loop {
+            thread::sleep(Duration::from_millis(100));
+            let again = self.row(3);
+            if again == pin {
+                break;
+            }
+            pin = again;
+        }
         pin.trim().strip_prefix("PIN ").unwrap().to_owned()
     }
 
@@ -247,7 +342,19 @@ impl RelayHome {
     }
 
     pub fn wait_for(&mut self, text: &str) {
-        self.terminal.wait_for_text(text, TIMEOUT).unwrap();
+        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+            panic!("{text:?} never shown:\n{}", self.terminal.screen());
+        }
+    }
+
+    /// Types `keys` at the relay's terminal.
+    pub fn press(&mut self, keys: &str) {
+        self.terminal.send(keys).unwrap();
+    }
+
+    /// The last `bytes` bytes the relay wrote to its terminal.
+    pub fn written(&self, bytes: usize) -> Vec<u8> {
+        self.terminal.received_tail(bytes)
     }
 
     pub fn screen(&self) -> String {
@@ -262,6 +369,17 @@ impl RelayHome {
         kill_session(&self.package, &self.session);
         self.package.assert_clean();
     }
+}
+
+/// The command line process `pid` runs: its program, as it was started,
+/// and its arguments. A relay restarting for an upgrade keeps its pid
+/// while the launcher and the CLI run in it on the way to the new relay.
+pub fn command_line(pid: i32) -> String {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// Waits until a relay shows the address it listens on, and gives it.

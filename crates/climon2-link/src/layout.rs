@@ -95,6 +95,21 @@ impl Field for u8 {
     }
 }
 
+/// A flag: one byte, 0 or 1. Any other value breaks the layout.
+impl Field for bool {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.push(u8::from(*self));
+    }
+
+    fn take(reader: &mut Reader<'_>) -> Option<Self> {
+        match u8::take(reader)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+}
+
 impl Field for u16 {
     fn put(&self, out: &mut Vec<u8>) {
         out.extend(self.to_be_bytes());
