@@ -25,8 +25,11 @@ use crate::{
     counters::{self, Counted, Counters, Unauthenticated},
     discover::{Discovery, Heard},
     door::{Door, Place},
-    streams::{Embedding, Outbox, Streams},
-    unsent::Unsent,
+    streams::{
+        Embedding, Outbox, Streams,
+        turns::{self, Paced},
+    },
+    wire::{TICK, Wire},
 };
 use climon2_core::{
     SessionId,
@@ -34,8 +37,8 @@ use climon2_core::{
 };
 use climon2_link::HubRecord;
 use climon2_link::{
-    Advertisement, Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
-    Next, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord, Revisions,
+    Advertisement, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next,
+    Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord, Revisions,
     StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
@@ -61,14 +64,6 @@ use std::{
 const ACCEPT_TICK: Duration = Duration::from_millis(50);
 /// How long the acceptor rests after the listener fails to accept.
 const ACCEPT_REST: Duration = Duration::from_millis(100);
-/// The longest one wait for bytes lasts, so that what discovery found and
-/// what a session's client delivered go out within it.
-const TICK: Duration = Duration::from_millis(10);
-/// The longest one send waits for the socket to take bytes.
-const WRITE_WAIT: Duration = Duration::from_millis(1);
-/// How long what a connection has still to send may take once its link
-/// is over.
-const FINISH: Duration = Duration::from_secs(1);
 /// The longest record the tests' hub monitors accept.
 #[cfg(test)]
 const LARGEST_RECORD: u32 = 1_048_576;
@@ -517,21 +512,26 @@ fn connection(
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());
+    if let Err(error) = stream.limit_unsent(turns::UNSENT) {
+        tracing::warn!(%error, "the link's socket keeps what it has not sent");
+    }
+    let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
         let heard = (end.records(), end.violations());
         held.violated(&relay.authority, heard.1.len());
+        let mut paced = Paced::new(end, clear.load(Ordering::Relaxed));
         let mut counted = Counted {
-            outbox: end,
+            outbox: &mut paced,
             counters: &mut held.counters,
         };
         let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
-    let mut wire = Wire::new(stream, relay.embedding.unsent_bytes);
+    let mut wire = Wire::new(stream, relay.embedding.unsent_bytes, Arc::clone(&clear));
     if let Err(error) = drive(&mut end, &mut wire, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
@@ -894,70 +894,6 @@ fn advertise(
     advertising.tell(end)
 }
 
-/// One TCP connection and this process's clock, as the link code is
-/// driven over them, and the bytes sent and received over it (R11).
-/// What it sends goes to the socket as far as the socket takes it at once,
-/// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
-/// hub monitor that reads nothing never holds the connection's thread.
-struct Wire {
-    stream: LinkStream,
-    unsent: Unsent,
-    sent: u64,
-    received: u64,
-}
-
-impl Wire {
-    /// `stream`, holding at most `most` bytes it has not sent.
-    fn new(stream: LinkStream, most: u64) -> Self {
-        let most = usize::try_from(most).unwrap_or(usize::MAX);
-        Self {
-            stream,
-            unsent: Unsent::new(most),
-            sent: 0,
-            received: 0,
-        }
-    }
-
-    /// Once the link is over, what still waits goes out within
-    /// [`FINISH`], so that a hub monitor still reading gets the relay's
-    /// Close; to one that reads nothing, nothing more.
-    fn finish(&mut self) {
-        let deadline = Instant::now() + FINISH;
-        while !self.unsent.waiting().is_empty() && Instant::now() < deadline {
-            if self.flush().is_err() {
-                return;
-            }
-        }
-    }
-
-    /// Hands the socket what waits, as far as it takes it at once.
-    fn flush(&mut self) -> io::Result<()> {
-        let stream = &mut self.stream;
-        self.unsent
-            .send(|bytes| stream.write_some(bytes, WRITE_WAIT))
-    }
-}
-
-impl Carrier for Wire {
-    fn now(&mut self) -> Time {
-        now()
-    }
-
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.unsent.hold(bytes)?;
-        self.sent += bytes.len() as u64;
-        self.flush()
-    }
-
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        self.flush()?;
-        let wait = wait.map_or(TICK, |wait| wait.min(TICK));
-        let received = self.stream.read(buffer, wait)?;
-        self.received += received as u64;
-        Ok(received)
-    }
-}
-
 /// The time now on the clock the relay's long timers run on (R8, R12):
 /// this process's, moved on in a test build as `hooks::moved` says, so
 /// that a packaged scenario can wait out a minute or a day.
@@ -986,6 +922,7 @@ mod tests {
         tests::{id, live},
     };
     use crate::authority::State;
+    use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -1101,7 +1038,11 @@ mod tests {
         }
 
         fn dial(&self) -> Wire {
-            Wire::new(link_socket::dial(self.address, WAIT).unwrap(), u64::MAX)
+            Wire::new(
+                link_socket::dial(self.address, WAIT).unwrap(),
+                u64::MAX,
+                Arc::default(),
+            )
         }
 
         /// A hub monitor named `name` pairs with `pin`; its key, and the

@@ -10,6 +10,7 @@
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread.
 mod behind;
+pub(crate) mod turns;
 
 use crate::{
     admit::{Admitting, Key, Unadmitted},
@@ -70,6 +71,12 @@ pub(crate) struct Embedding {
 /// Where the relay sends what its streams say: its end of the link.
 pub(crate) trait Outbox {
     fn send(&mut self, record: &RelayRecord) -> Result<(), Refused>;
+
+    /// How many bytes of events the link takes in this pass: any, unless
+    /// what it was given before still waits for its socket.
+    fn room(&self) -> usize {
+        usize::MAX
+    }
 }
 
 impl Outbox for climon2_link::RelayEnd {
@@ -89,6 +96,9 @@ pub(crate) struct Streams<'a> {
     tell: Sender<Said>,
     told: Receiver<Said>,
     live: BTreeMap<u32, Stream>,
+    /// The stream whose turn at the link's room comes first; none, the
+    /// first stream.
+    next: Option<u32>,
 }
 
 /// One stream's client instance, from its owner thread's start until that
@@ -132,6 +142,7 @@ impl<'a> Streams<'a> {
             tell,
             told,
             live: BTreeMap::new(),
+            next: None,
         }
     }
 
@@ -392,9 +403,17 @@ impl<'a> Streams<'a> {
             sent |= self.signalled(stream, signal, outbox);
         }
         let behind = behind::behind(self.embedding.limits.delivery_stall_ms);
-        for (stream, live) in &mut self.live {
-            sent |= live.serve(*stream, outbox, now);
-            live.fall_behind(*stream, now, behind);
+        let mut room = outbox.room();
+        // A link with no room to begin with gives no stream a turn.
+        let mut ran_out = room == 0;
+        for stream in turns::order(self.live.keys().copied(), self.next) {
+            let live = self.live.get_mut(&stream).expect("a live stream");
+            sent |= live.serve(stream, outbox, now, &mut room);
+            live.fall_behind(stream, now, behind);
+            if room == 0 && !ran_out {
+                ran_out = true;
+                self.next = Some(turns::after(stream));
+            }
         }
         self.live.retain(|_, live| live.owner.is_some());
         sent
@@ -468,22 +487,28 @@ impl Stream {
         }
     }
 
-    /// Drains the client while nothing waits for credit, sends what
-    /// credit allows, and ends the stream once its client is over: from
-    /// then on it holds no client to serve.
-    fn serve(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
+    /// Drains the client while nothing waits to be sent, sends what room
+    /// and credit allow, and ends the stream once its client is
+    /// over: from then on it holds no client to serve.
+    fn serve(
+        &mut self,
+        stream: u32,
+        outbox: &mut dyn Outbox,
+        now: Instant,
+        room: &mut usize,
+    ) -> bool {
         let Some(client) = self.client else {
             return false;
         };
         if self.pending.is_empty() && self.terminal.is_none() {
             self.drain(client);
         }
-        let sent = self.flush(stream, outbox, now);
+        let sent = self.flush(stream, outbox, now, room);
         sent | self.finish(stream, client, outbox)
     }
 
-    /// Leaves a stream whose events have waited for credit for `behind`
-    /// by `now`: its client is shut down, which attempts a deliberate
+    /// Leaves a stream whose events have waited, for credit or room, for
+    /// `behind` by `now`: its client is shut down, which attempts a deliberate
     /// Leave, and the stream ends as fallen behind, its session running.
     fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
         let waited = self
@@ -547,27 +572,38 @@ impl Stream {
         }
     }
 
-    /// Sends the events waiting, in order, while the stream's credit
-    /// covers each; one longer than the hub monitor accepts is dropped.
-    /// A stream ended for another reason than its client drops them all.
-    /// The first event the link will not take for want of credit marks,
-    /// at `now`, since when the stream has waited; the wait ends only once
-    /// every event drained has gone, as the client is drained again only
-    /// then.
-    fn flush(&mut self, stream: u32, outbox: &mut dyn Outbox, now: Instant) -> bool {
+    /// Sends the events waiting, in order, while the link has `room` and
+    /// the stream's credit covers each; one longer than the hub monitor
+    /// accepts is dropped. A stream ended for another reason than its
+    /// client drops them all. The first event that cannot go, for want of
+    /// room or of credit, marks, at `now`, since when the stream has
+    /// waited; the wait ends only once every event drained has gone, as
+    /// the client is drained again only then.
+    fn flush(
+        &mut self,
+        stream: u32,
+        outbox: &mut dyn Outbox,
+        now: Instant,
+        room: &mut usize,
+    ) -> bool {
         if self.reason.is_some() {
             self.pending.clear();
         }
         let mut sent = false;
         while let Some(event) = self.pending.front() {
-            let record = RelayRecord::Stream {
-                stream,
-                record: RelayStream::Event(event.clone()),
-            };
-            let Some(taken) = self.taken(outbox.send(&record), stream) else {
+            let record = RelayStream::Event(event.clone());
+            let length = record.length();
+            let record = RelayRecord::Stream { stream, record };
+            let taken = (*room > 0)
+                .then(|| self.taken(outbox.send(&record), stream))
+                .flatten();
+            let Some(taken) = taken else {
                 self.starved.get_or_insert(now);
                 return sent;
             };
+            if taken {
+                *room = room.saturating_sub(length);
+            }
             sent |= taken;
             self.pending.pop_front();
         }
@@ -1074,9 +1110,15 @@ pub(crate) mod tests {
         /// The longest record the hub monitor accepts.
         largest: Option<usize>,
         linked_off: bool,
+        /// The bytes of events the link takes in each pass; any when none.
+        room: Option<usize>,
     }
 
     impl Outbox for Link {
+        fn room(&self) -> usize {
+            self.room.unwrap_or(usize::MAX)
+        }
+
         fn send(&mut self, record: &RelayRecord) -> Result<(), Refused> {
             if self.linked_off {
                 return Err(Refused::NotLinked);
@@ -1646,6 +1688,84 @@ pub(crate) mod tests {
         assert_eq!(link.on(1), [shown(b"two"), shown(b"three")]);
         streams.close();
         served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// The link takes only as many bytes of events in a pass as it has
+    /// room for, and the streams take turns: the one that ran out of room
+    /// goes after the others in the next pass. With no room, events wait,
+    /// while Stream opened, a control record, still goes.
+    #[test]
+    fn events_go_as_far_as_the_link_has_room_and_streams_take_turns() {
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x61), open(2, 0x62)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        link.room = Some(0);
+        the_fake(0x61).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
+        the_fake(0x62).deliver(vec![display(b"ten"), display(b"won")]);
+        for _ in 0..20 {
+            streams.serve(&mut link, Instant::now());
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(link.sent.is_empty(), "{:?}", link.sent);
+        streams.hear(vec![open(3, 0x63)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        assert_eq!(link.on(3), [opened()]);
+
+        link.room = Some(2 * EVENT);
+        streams.serve(&mut link, Instant::now());
+        assert_eq!(link.on(1), [shown(b"one"), shown(b"two")]);
+        assert_eq!(link.on(2), []);
+        link.room = Some(0);
+        streams.serve(&mut link, Instant::now());
+        assert!(link.sent.is_empty(), "a pass with no room is no turn");
+        link.room = Some(2 * EVENT);
+        streams.serve(&mut link, Instant::now());
+        assert_eq!(link.on(2), [shown(b"ten"), shown(b"won")]);
+        assert_eq!(link.on(1), []);
+        link.room = Some(1);
+        streams.serve(&mut link, Instant::now());
+        assert_eq!(link.on(1), [shown(b"six")], "any room takes one event");
+        streams.close();
+        link.room = None;
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// LIM-05 (L4, LM11): events that wait for room on the link start the
+    /// fall-behind clock as events waiting for credit do. Once they have
+    /// waited three quarters of `deadlines.delivery_stall_ms`, the stream
+    /// is left, its waiting events are dropped and its Stream ended goes
+    /// though the link still has no room for events.
+    #[test]
+    fn lim_05_a_stream_whose_events_wait_for_the_link_falls_behind_and_drops_them() {
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x64)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.sent.clear();
+        link.room = Some(0);
+        let busy = the_fake(0x64);
+        busy.deliver(vec![display(b"one"), display(b"two")]);
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        served_at(&mut streams, &mut link, start, |_, _| {
+            busy.state().queue.is_empty()
+        });
+        streams.serve(&mut link, at(2999));
+        assert!(!shut_down(busy), "left early");
+        streams.serve(&mut link, at(3000));
+        assert!(shut_down(busy), "the wait for the link is a wait");
+        served_at(&mut streams, &mut link, at(3000), |_, link| has(link, 1));
+        assert_eq!(link.on(1), [stopped(EndReason::FellBehind)]);
+        streams.close();
+        served_at(&mut streams, &mut link, at(4000), |streams, _| {
+            streams.idle()
+        });
     }
 
     fn event(bytes: &'static [u8]) -> Event {

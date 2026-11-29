@@ -72,6 +72,10 @@ impl Outbox for Counted<'_> {
         }
         sent
     }
+
+    fn room(&self) -> usize {
+        self.outbox.room()
+    }
 }
 
 /// Whether a connection whose opening exchange ended as `opening`, its
@@ -264,6 +268,12 @@ mod tests {
         };
         let refusal = counted.send(&on(opened()));
         assert_eq!(refusal, Err(Refused::Credit));
+        let mut busy = crate::streams::turns::Paced::new(&mut full, false);
+        let counted = Counted {
+            outbox: &mut busy,
+            counters: &mut counters,
+        };
+        assert_eq!(counted.room(), 0, "counting passes the link's room on");
         assert_eq!(
             counters,
             Counters {

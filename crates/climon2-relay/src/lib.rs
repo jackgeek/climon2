@@ -62,6 +62,8 @@ mod streams;
 mod unsent;
 #[cfg(unix)]
 mod upgrade;
+#[cfg(unix)]
+mod wire;
 
 /// A one-line diagnostic that the thin main prints, after the terminal is
 /// restored, with its exit status.
