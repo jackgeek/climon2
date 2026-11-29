@@ -19,6 +19,10 @@
 //! link as "not paired", and each pairing and failed pairing attempt is an
 //! event line (#510, RT10, RT12).
 
+use crate::{
+    moments::{Offset, stamp},
+    repeats::Repeats,
+};
 use climon2_core::SessionId;
 use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose, Revisions, Time};
 use std::{
@@ -30,8 +34,8 @@ use std::{
 /// How long a newly paired hub monitor has the relay to itself (U11): the
 /// handshake deadline.
 pub(crate) const RESERVED: Duration = Duration::from_secs(30);
-/// How many event lines are kept, newest last.
-const EVENTS: usize = 32;
+/// How many event lines are kept, newest last (R4).
+const EVENTS: usize = 200;
 
 /// The relay's consent and what it shows of its links.
 pub(crate) struct Authority {
@@ -49,7 +53,12 @@ pub(crate) struct Authority {
     /// The latest hub monitor that could not link, sharing no link
     /// revision, until a hub monitor links or pairs.
     incompatible: Option<Incompatible>,
-    events: VecDeque<String>,
+    /// Each event line, newest last, with when it happened in seconds
+    /// since the Unix epoch.
+    events: VecDeque<(u64, String)>,
+    /// What was last recorded about each hub monitor, so that a repeat
+    /// is counted rather than recorded (R9).
+    repeats: Repeats,
 }
 
 /// Whether the relay accepts links, and from whom.
@@ -198,6 +207,7 @@ impl Authority {
             failed: None,
             incompatible: None,
             events: VecDeque::new(),
+            repeats: Repeats::default(),
         }
     }
 
@@ -233,6 +243,7 @@ impl Authority {
     /// The hub monitor that holds the link on `connection` named itself:
     /// it is shown as `linked`, and an event line at `wall` records it
     /// (U15). Nothing rings and nothing is written into a session.
+    /// The repeats of what was last recorded about it are told (R9).
     pub(crate) fn linked(&mut self, connection: u64, linked: Linked, wall: u64) {
         let line = format!(
             "linked to {} {} from {}",
@@ -241,9 +252,34 @@ impl Authority {
         let Some(holder) = self.holder(connection) else {
             return;
         };
+        let key = holder.key;
         holder.shown = Some(linked);
         self.incompatible = None;
-        self.event(wall, &line);
+        let told = self.repeats.linked(&key);
+        self.event(wall, &format!("{line}{told}"));
+    }
+
+    /// The remembered hub monitor `hub`, named `name`, was refused at
+    /// `wall` for `reason` (R6): an event line says so the first time, and
+    /// again only once the reason changes or it has linked (R9).
+    pub(crate) fn refused(&mut self, hub: &PublicKey, name: &str, reason: RelayClose, wall: u64) {
+        if let Some(told) = self.repeats.again(hub, &reason.to_string()) {
+            let line = format!("refused {name} {}: {reason}{told}", hub.fingerprint());
+            self.event(wall, &line);
+        }
+    }
+
+    /// The hub monitor that holds the link on `connection` broke a rule
+    /// of `kind` at `wall` (R6): an event line says so, recorded once
+    /// while it repeats (R9).
+    pub(crate) fn violated(&mut self, connection: u64, kind: &str, wall: u64) {
+        let Some(holder) = self.holder(connection) else {
+            return;
+        };
+        let (name, key) = (name(holder), holder.key);
+        if let Some(told) = self.repeats.again(&key, kind) {
+            self.event(wall, &format!("{name} broke the protocol: {kind}{told}"));
+        }
     }
 
     /// The hub monitor `refused` could not link at `wall`, sharing no link
@@ -385,6 +421,7 @@ impl Authority {
 
     /// The relay's user minted an invitation: no attempt at it failed yet.
     pub(crate) fn minted(&mut self) {
+        tracing::info!("relay invitation minted");
         self.failed = None;
     }
 
@@ -426,12 +463,29 @@ impl Authority {
         self.ending = Some(RelayClose::Restarting);
     }
 
-    /// What the screen shows now.
-    pub(crate) fn shown(&self) -> Shown {
+    /// What the screen shows at `now`, in seconds since the Unix epoch,
+    /// each event line stamped in the local time `offset` gives (R5).
+    pub(crate) fn shown_at(&self, now: u64, offset: Offset) -> Shown {
+        let stamped = self
+            .events
+            .iter()
+            .map(|(wall, line)| format!("{} {line}", stamp(*wall, now, offset)));
         Shown {
             state: self.state(),
-            events: self.events.iter().cloned().collect(),
+            events: stamped.collect(),
             failed: self.failed,
+        }
+    }
+
+    /// How the links stand, in a few words, for the "still running"
+    /// record (R12).
+    pub(crate) fn described(&self) -> String {
+        match self.state() {
+            State::Listening => "listening".to_owned(),
+            State::Linked(linked, _) => format!("linked to {}", linked.name),
+            State::Lost(lost) => format!("waiting for {}", lost.name),
+            State::OnHold(_) => "on hold".to_owned(),
+            State::Incompatible(_) => "incompatible".to_owned(),
         }
     }
 
@@ -459,13 +513,13 @@ impl Authority {
     }
 
     /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
-    /// it to the relay's log as well (story 109).
+    /// it to the relay's log as well, as an INFO record (story 109, R4).
     pub(crate) fn event(&mut self, wall: u64, line: &str) {
         tracing::info!(event = line, "relay link event");
         if self.events.len() == EVENTS {
             self.events.pop_front();
         }
-        self.events.push_back(format!("{} {line}", clock(wall)));
+        self.events.push_back((wall, line.to_owned()));
     }
 }
 
@@ -512,12 +566,6 @@ fn why(link: &Link<RelayClose, HubClose>) -> String {
     }
 }
 
-/// `wall`, in seconds since the Unix epoch, as the time of day in UTC.
-pub(crate) fn clock(wall: u64) -> String {
-    let day = wall % 86_400;
-    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
-}
-
 #[cfg(test)]
 mod tests {
     // The relay's consent, decided for each connection (#506). Expectations
@@ -537,6 +585,13 @@ mod tests {
 
     /// 12:00:00 UTC on some day.
     const NOON: u64 = 20_000 * 86_400 + 12 * 3600;
+
+    impl Authority {
+        /// What the screen shows on the day of [`NOON`], in UTC.
+        fn shown(&self) -> Shown {
+            self.shown_at(NOON, |_| 0)
+        }
+    }
 
     fn shown(name: &str) -> Linked {
         Linked {
@@ -984,24 +1039,92 @@ mod tests {
         );
     }
 
+    /// LOG-03, LOG-04 (R6, R9): a refusal is an event line with its
+    /// reason, once until the reason changes; the repeats are told with the
+    /// next line about that hub monitor, which may be its link.
     #[test]
-    fn only_the_newest_event_lines_are_kept() {
+    fn log_04_a_repeated_refusal_is_recorded_once_and_its_repeats_told() {
         let mut authority = Authority::starting(false);
-        for second in 0..40 {
+        let print = hub(0x11).fingerprint();
+        for _ in 0..3 {
+            authority.refused(&hub(0x11), "laptop", RelayClose::Busy, NOON);
+        }
+        authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 1);
+        authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 2);
+        authority.admit(1, hub(0x11), at(0));
+        authority.linked(1, shown("laptop"), NOON + 3);
+        assert_eq!(
+            authority.shown().events,
+            [
+                format!("12:00:00 refused laptop {print}: busy with another hub monitor"),
+                format!(
+                    "12:00:01 refused laptop {print}: on hold \
+                     (busy with another hub monitor 2 more times before)"
+                ),
+                "12:00:03 linked to laptop laptop-print from 10.0.0.7:50123 \
+                 (on hold 1 more time before)"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    /// LOG-03 (R6, R9): a violation by the linked hub monitor is an event
+    /// line with its kind, once while it repeats; another connection's
+    /// is not recorded.
+    #[test]
+    fn log_03_a_violation_is_recorded_with_its_kind_once_while_it_repeats() {
+        let mut authority = linked();
+        authority.violated(2, "stream violation", NOON + 1);
+        authority.violated(1, "stream violation", NOON + 1);
+        authority.violated(1, "stream violation", NOON + 2);
+        assert_eq!(
+            authority.shown().events[1..],
+            ["12:00:01 laptop broke the protocol: stream violation"]
+        );
+    }
+
+    /// LOG-05 (R12): how the links stand reads in a few words.
+    #[test]
+    fn the_links_state_is_described_for_the_daily_record() {
+        let mut authority = Authority::starting(false);
+        assert_eq!(authority.described(), "listening");
+        authority.admit(1, hub(0x11), at(0));
+        authority.linked(1, shown("laptop"), NOON);
+        assert_eq!(authority.described(), "linked to laptop");
+        authority.ended(1, &Link::Ended(Ended::Lost), NOON);
+        assert_eq!(authority.described(), "waiting for laptop");
+        let theirs = Revisions::new(&[2]).unwrap();
+        let from = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+        authority.incompatible(Incompatible { from, theirs }, NOON);
+        assert_eq!(authority.described(), "incompatible");
+        assert_eq!(Authority::starting(true).described(), "on hold");
+    }
+
+    /// LOG-02 (R4): the pane keeps the newest 200 lines.
+    #[test]
+    fn only_the_newest_200_event_lines_are_kept() {
+        let mut authority = Authority::starting(false);
+        for second in 0..210 {
             authority.admit(second, hub(0x11), at(second));
             authority.linked(second, shown("laptop"), NOON + second);
         }
         let events = authority.shown().events;
-        assert_eq!(events.len(), 32);
-        assert!(events[0].starts_with("12:00:08 "), "{}", events[0]);
-        assert!(events[31].starts_with("12:00:39 "), "{}", events[31]);
+        assert_eq!(events.len(), 200);
+        assert!(events[0].starts_with("12:00:10 "), "{}", events[0]);
+        assert!(events[199].starts_with("12:03:29 "), "{}", events[199]);
     }
 
+    /// LOG-02 (R5): each line is stamped in local time as the screen is
+    /// drawn, with its date once it is from an earlier day.
     #[test]
-    fn a_moment_reads_as_its_time_of_day_in_utc() {
-        assert_eq!(clock(0), "00:00:00");
-        assert_eq!(clock(NOON + 3661), "13:01:01");
-        assert_eq!(clock(86_399), "23:59:59");
-        assert_eq!(clock(86_400 + 59), "00:00:59");
+    fn event_lines_are_stamped_in_local_time_when_shown() {
+        let mut authority = Authority::starting(false);
+        authority.accept(NOON);
+        authority.cut(NOON);
+        authority.event(NOON, "noted");
+        let tokyo = authority.shown_at(NOON, |_| 9 * 3600).events;
+        assert_eq!(tokyo, ["21:00:00 noted"]);
+        let tomorrow = authority.shown_at(NOON + 86_400, |_| 0).events;
+        assert_eq!(tomorrow, ["2024-10-04 12:00:00 noted"]);
     }
 }

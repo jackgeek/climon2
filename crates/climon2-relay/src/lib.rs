@@ -16,17 +16,23 @@ mod authority;
 #[cfg(unix)]
 mod boxes;
 #[cfg(unix)]
+mod counters;
+#[cfg(unix)]
 mod dashboard;
 #[cfg(unix)]
 mod desk;
 #[cfg(unix)]
 mod discover;
+#[cfg(all(unix, feature = "test-hooks"))]
+mod hooks;
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod keys;
 #[cfg(unix)]
 mod links;
+#[cfg(test)]
+mod logged;
 #[cfg(unix)]
 mod moments;
 #[cfg(unix)]
@@ -42,6 +48,8 @@ mod panes;
 #[cfg(any(unix, test))]
 #[cfg_attr(not(unix), allow(dead_code))]
 mod records;
+#[cfg(unix)]
+mod repeats;
 #[cfg(unix)]
 mod screen;
 #[cfg(unix)]

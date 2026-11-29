@@ -1,7 +1,8 @@
 //! How the relay's screen gives moments and spans of time: how long a hub
 //! monitor has been linked or a link has been lost (RT6-8), how long an
 //! invitation has left (RT10), and the day a hub monitor paired or last
-//! linked (RT12), in UTC.
+//! linked (RT12), in UTC; and when each event line happened, in the relay
+//! machine's local time (R5).
 
 /// Each unit a span is given in, largest first, with the unit under it.
 const UNITS: [(u64, &str, u64, &str); 3] = [
@@ -54,6 +55,25 @@ pub(crate) fn date(wall: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// How many seconds local time is ahead of UTC at a moment, in seconds
+/// since the Unix epoch; behind is negative.
+pub(crate) type Offset = fn(u64) -> i64;
+
+/// When an event line at `wall` happened, as the events pane shows it at
+/// `now` (R5): its local time of day, `HH:MM:SS`, after its local date when
+/// that is earlier than today's, both in seconds since the Unix epoch
+/// with `offset` the local time's.
+pub(crate) fn stamp(wall: u64, now: u64, offset: Offset) -> String {
+    let local = |at: u64| at.saturating_add_signed(offset(at));
+    let (then, today) = (local(wall), local(now));
+    let day = then % 86_400;
+    let time = format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60);
+    if then / 86_400 < today / 86_400 {
+        return format!("{} {time}", date(then));
+    }
+    time
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +99,38 @@ mod tests {
         assert_eq!(left(61), "1:01");
         assert_eq!(left(9), "0:09");
         assert_eq!(left(0), "0:00");
+    }
+
+    /// 23:59:59 UTC on 2026-11-28.
+    const LATE: u64 = 20_785 * 86_400 + 86_399;
+
+    /// LOG-02 (R5): a line of today shows its time; one of an earlier day,
+    /// its date too, each in local time, however far ahead of or behind
+    /// UTC that is.
+    #[test]
+    fn an_event_line_shows_its_local_time_and_its_date_once_a_day_has_passed() {
+        let utc: Offset = |_| 0;
+        assert_eq!(stamp(LATE, LATE, utc), "23:59:59");
+        assert_eq!(stamp(LATE, LATE + 1, utc), "2026-11-28 23:59:59");
+        assert_eq!(stamp(LATE + 1, LATE + 1, utc), "00:00:00");
+        let tokyo: Offset = |_| 9 * 3600;
+        assert_eq!(stamp(LATE, LATE, tokyo), "08:59:59");
+        assert_eq!(stamp(LATE - 9 * 3600, LATE - 9 * 3600, tokyo), "23:59:59");
+        assert_eq!(
+            stamp(LATE - 9 * 3600, LATE - 9 * 3600 + 1, tokyo),
+            "2026-11-28 23:59:59"
+        );
+        let new_york: Offset = |_| -5 * 3600;
+        assert_eq!(stamp(LATE, LATE, new_york), "18:59:59");
+        assert_eq!(
+            stamp(LATE, LATE + 5 * 3600 + 1, new_york),
+            "2026-11-28 18:59:59"
+        );
+        // The offset is each moment's own: a line from before a change of
+        // summer time keeps the time it had.
+        let changed: Offset = |at| if at < LATE { 3600 } else { 0 };
+        assert_eq!(stamp(LATE - 7200, LATE, changed), "22:59:59");
+        assert_eq!(stamp(0, 0, |_| -3600), "00:00:00", "never before the epoch");
     }
 
     /// Dates worked out by hand from the Gregorian rules: the epoch, the
