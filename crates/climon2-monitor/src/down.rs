@@ -23,16 +23,26 @@ pub(crate) enum Label {
     Upgrade(Behind),
     /// It is not dialled: its user disconnected it, or the pairing is over.
     Disconnected,
+    /// A dial its user asked for, or a pairing again, is under way (owner
+    /// decision on #512, 2026-11-29): nothing says Disconnected meanwhile.
+    Dialling,
 }
+
+/// What each label but Upgrade says.
+const TEXTS: [(Label, &str); 4] = [
+    (Label::LinkLost, "Link lost"),
+    (Label::OnHold, "On hold"),
+    (Label::Disconnected, "Disconnected"),
+    (Label::Dialling, "Dialling"),
+];
 
 impl Label {
     pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::LinkLost => "Link lost",
-            Self::OnHold => "On hold",
-            Self::Upgrade(_) => "Upgrade",
-            Self::Disconnected => "Disconnected",
+        if let Self::Upgrade(_) = self {
+            return "Upgrade";
         }
+        let said = TEXTS.iter().find(|(label, _)| *label == self);
+        said.expect("every label but Upgrade has its text").1
     }
 }
 
@@ -85,11 +95,29 @@ pub(crate) fn explained(
     next: Option<Instant>,
     now: Instant,
 ) -> String {
+    format!("{UNLINKED} {relay}: {}", reason(relay, ending, next, now))
+}
+
+/// The strip while a row of the relay called `relay` is highlighted, a
+/// dial of it under way.
+pub(crate) fn dialling(relay: &str) -> String {
+    format!("{UNLINKED} {relay}: {DIALLING}")
+}
+
+/// Why a row of a relay being dialled is not live, as its top row and its
+/// overlay say.
+pub(crate) const DIALLING: &str = "dialling";
+
+/// Why the link to the relay called `relay` is down after `ending`, and
+/// what happens next, dialled again at `next`, if ever, on the links'
+/// clock, which reads `now`: as the strip and the links dialog's detail
+/// strip say it (#474, item 3).
+pub(crate) fn reason(relay: &str, ending: Ending, next: Option<Instant>, now: Instant) -> String {
     let then = match next {
         Some(next) => redialled(relay, ending, next.saturating_duration_since(now)),
         None => stopped(ending).to_owned(),
     };
-    format!("{UNLINKED} {relay}: {}; {then}", ending.why)
+    format!("{}; {then}", ending.why)
 }
 
 /// What happens next to a relay called `relay` dialled again in `wait`
@@ -159,6 +187,14 @@ mod tests {
 
     /// V15: the machine to upgrade is the one whose newest revision is the
     /// older, named as the hub monitor's user knows it.
+    /// Owner decision on #512 (2026-11-29): a dial its user asked for
+    /// says `Dialling` in the rows, and the strip over them names it.
+    #[test]
+    fn a_relay_being_dialled_says_so_in_its_rows_and_strip() {
+        assert_eq!(Label::Dialling.text(), "Dialling");
+        assert_eq!(dialling("buildbox"), "○ buildbox: dialling");
+    }
+
     #[test]
     fn the_machine_to_upgrade_is_the_one_behind() {
         let behind = Behind::of(&revisions(&[2, 3]), &revisions(&[1]));

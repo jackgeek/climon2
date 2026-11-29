@@ -1124,9 +1124,9 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
-| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2) | `Link lost`, `On hold`, `Upgrade`, `Disconnected` | `down.rs` |
+| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
 | Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
 | Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
@@ -1134,7 +1134,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Top-row label or selector row that overflows its cells (#112, owner decision 2026-11-16) | `<text, truncated>…` | `registry.rs` |
 | Top row's error slot: a paste the input queue refused partway (#111, owner decision 2026-11-16) | `Paste truncated` | `terminal.rs` |
 | Selector footer, key hints on (#113, owner decision: only select, cancel and help) | `Enter: select  Esc: cancel  <prefix> then ?: help`; with Ctrl+[ as the prefix `Enter: select  <prefix> then ?: help`; with Ctrl+M as the prefix `<prefix> then <prefix>: select  Esc: cancel  <prefix> then ?: help` | `selector.rs` |
-| Key introduction (#105; prefix+j by owner decision on #114) | `<prefix> then x  Exit the monitor`, `<prefix> then s  Open the session list`, `<prefix> then j  Jump to the session that needs attention`, `<prefix> then ?  Show this dialog`, `[ ] Don't show again (Space)` (`[x]` once saved), `Continue (Enter)`, titled `Keys` | `keys.rs`, `introduction.rs` |
+| Key introduction (#105; prefix+j by owner decision on #114; prefix+l, #474, item 1) | `<prefix> then x  Exit the monitor`, `<prefix> then s  Open the session list`, `<prefix> then j  Jump to the session that needs attention`, `<prefix> then l  Open the links dialog`, `<prefix> then ?  Show this dialog`, `[ ] Don't show again (Space)` (`[x]` once saved), `Continue (Enter)`, titled `Keys` | `keys.rs`, `introduction.rs` |
 | Key introduction, the selector's keys (#113, owner decision: help lists what the footer leaves out) | `In the session list:`, `Type or paste  Search by status and title`, `Left, Right, Home, End, Backspace  Edit the search`, `Up, Down, PageUp, PageDown  Move the highlight`, `Enter  Select the highlighted session` (`<prefix> then <prefix>  …` with Ctrl+M as the prefix), `Esc  Cancel` (left out with Ctrl+[ as the prefix), `Click a row  Highlight it`, `Click outside  Cancel`, `Wheel  Scroll the list` | `selector.rs` |
 | Selector footer's row, search refused for its length (#113) | `Search is limited to <N> bytes` | `selector.rs` |
 | Selector rows and footer too long for the box (#113, owner decision on #112) | the text that fits, then `…` | `selector.rs` |
@@ -1158,6 +1158,16 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
 | Key introduction, Delete (#117, owner decision: fn+⌫ on macOS) | `Del  Delete the highlighted session`; on macOS `Del (fn+⌫)  Delete the highlighted session` | `selector.rs` |
+| Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
+| Links dialog's key bar (#474, item 4) | `p Pair` (`p Pair again` for a relay that forgot this monitor), `d Disconnect`, `r Reconnect`, `e Edit`, `Del Forget` (`Del (fn+⌫) Forget` on macOS), `Esc Close` (`<prefix> then <prefix> Close` with Ctrl+[ as the prefix), each only while it applies | the terminal interface's `links/draw.rs` |
+| Links dialog with no relays (#474, item 5) | `No relays are remembered.`, `A relay serves another machine's sessions to this monitor.`, `To pair with one, run c2 relay on that machine and press p there`, `for a PIN, then press p here and type the relay's address and PIN.` | `links/draw.rs` |
+| Links dialog's pair form (#474, items 6, 7 and 10), titled `Pair with a relay`, or `Pair again` | `Address  <typed>`, `PIN      <one • per character typed>`, `Pair again with <relay> at <address>`, `Pairing with the relay at <address>...`, `<Enter> Pair  Tab Next field  <Esc> Cancel`; refusals `type the address that reaches the relay`, `a PIN is 8 digits; hyphens and spaces are ignored`, `a pairing is already under way`, and the pairing's own: `cannot reach the relay at <address>: <error>`, `the relay at <address> has no link invitation open`, `pairing with the relay at <address> failed: <why>` | `links/forms.rs`, `links.rs`, `remote/pairing.rs` |
+| Links dialog's naming form (#474, items 8 and 9), titled `Name the relay` | `Paired. The relay suggests the name <name>.`, `Its key fingerprint is <fingerprint>:`, `compare it with the relay's screen.`, `Name  <typed>`, `<Enter> Keep this name  <Esc> Keep <name remembered>` | `links/draw.rs` |
+| Links dialog's edit form (#474, item 11), titled `Edit the relay` | `Name     <typed>`, `Address  <typed>`, `<Enter> Save  Tab Next field  <Esc> Cancel` | `links/draw.rs` |
+| Links dialog's forget confirmation (#474, item 13), titled `Forget the relay`, Cancel focused | `Forget <relay>?`, `Its link closes now if one is up, its sessions leave the list,`, `and linking with it again needs a new PIN.`, `[ Cancel ]`, `[ Forget ]` | `links/draw.rs` |
+| Links dialog, a change refused (#474, items 9 and 11) | `another relay is already named <name>`, `a relay needs a name`, `a relay needs an address`, `this relay is no longer remembered`, or the store's own error | `links.rs` |
+| Links dialog, a relay paired with again, and `c2 monitor pair` on success (CM15) | `paired with <relay> (key fingerprint <fingerprint>)` | `relays.rs` |
 
 ## Pairing with a relay (#501)
 
@@ -1356,7 +1366,7 @@ silence threshold, both fixed by link revision 1, and redials by itself
   60 seconds with the same jitter, with no growth. After "not paired" (the
   relay forgot this monitor) and the monitor's own disconnect, never.
 - **Dialling sooner.** A starting monitor dials every relay that is not
-  disconnected at once. `Action::Link(Linking::Reconnect)` dials a relay
+  disconnected at once. `Linking::Relay(relay, Change::Reconnect)` dials a relay
   that waits at once, and so does an edit of its address in the store,
   read every quarter second while it waits; neither resets the backoff.
   Nothing treats sleep specially: a pending redial keeps the wait it had
@@ -1428,8 +1438,16 @@ of #199, items 2 to 6).
   inside the encrypted pairing; the name the user gives it lives in
   `relays.json` and never crosses the link. The selector gains no link
   action (SEL-06).
-- **Known gap.** After a Reconnect of a disconnected relay, its rows and
-  strip keep saying Disconnected until the first dial links or fails.
+- **Dialling** (owner decision on #512, 2026-11-29). From the start, for
+  each relay the monitor dials then (not a disconnected one, nor one that
+  forgot this monitor), and after a Reconnect or a pairing again, until
+  that dial links or fails, the links dialog says `Dialling`; after a
+  Reconnect or a pairing again, the relay's rows say
+  `Dialling` and recover as retried, under `Reconnecting...`, the error
+  slot saying `<relay>: dialling`, and the strip over them
+  `○ <relay>: dialling`: nothing says Disconnected while a dial is under
+  way. A relay has no rows at the start until it links. Redials on the
+  backoff after a loss keep saying `Link lost`.
 
 `tests/link_state.rs` drives each reason, the strip's countdown on a
 hand-moved clock and a selected down row through the library;
@@ -1438,6 +1456,57 @@ supplements, and the terminal interface's `selector.rs` the strip's row.
 The Monitor and Fault layers of SEL-02 to SEL-06 are in
 `climon2-e2e/tests/link_state.rs`, and SEL-05's Link layer in
 `climon2-link`'s `tests/pairing.rs` and `tests/handshake.rs`.
+## The links dialog (#512)
+
+What the terminal interface's links dialog asks of the library (the links
+dialog resolution of #474). Unix only, like the link seams; elsewhere each
+change is refused.
+
+- **Listing** (`relays.rs`, pure). `Monitor::relays` gives every
+  remembered relay as a `RelayView`, in the store's order: its name, its
+  link's state, the release its relay's Hello named on its last link this
+  run, its address, the day it last linked and was paired, in UTC, its key
+  fingerprint, why its link is down and what happens next, and which of
+  disconnect, reconnect and pair again apply. Every text is shown
+  literally. Each change is recorded in the monitor's log with the relay's
+  name, address and fingerprint, or why it was refused (R14): `relay
+  edited`, `relay disconnected`, `relay reconnected`, `relay forgotten`,
+  `relay paired`, and `relay not …` with the reason; never a key or a
+  PIN. A relay its user disconnected, or that forgot this monitor,
+  says so at once, however its record came to; one being dialled says
+  `Dialling` until the dial says how it went. Each link established is
+  recorded in the store as when the relay last linked.
+- **Changes** (`Action::Link(Linking::Relay(relay, change))`). `Change::Edit`
+  changes a relay's name,
+  address or both with no PIN, a name another relay has refused (D9), and
+  the machine column takes the new name at once. `Disconnect` closes the
+  link and is kept across restarts; `Reconnect` reconnects a disconnected
+  relay in the store and dials it, or a waiting one, at once. `Forget`
+  deletes the record and its keypair: the link closes, its rows go with an
+  `Event::Removed` each, and nothing its link still hears reaches the
+  monitor (story 98). Each answers at once with an `Event::Link`:
+  `LinkNews::Changed`, or `Refused` with why.
+- **Pairing** (`remote/pairing.rs`). `Linking::Pair` pairs with the relay
+  at an address by a PIN off the consumer's thread, one at a time, as
+  `c2 monitor pair` does; a later step's `LinkNews::Paired` or `Unpaired`
+  says how it went. A new relay is remembered under the name it suggests,
+  with the first free suffix (`buildbox-2`) when another relay has that
+  name (CM12), held at once, and named in the machine column; one paired
+  with again keeps its name and is dialled at once.
+- **The hold of links.** The client supervisor counts one link's hold for
+  every relay remembered now, so a relay paired with or forgotten while
+  the monitor runs changes it (resolution #412, item 2).
+
+`tests/dialog.rs` drives listing, editing, disconnecting, reconnecting,
+forgetting and a failed pairing against relays built from the link code,
+and `tests/pair.rs` a dialog pairing; `src/relays.rs`, `src/links.rs` and
+`src/remote/roster.rs` hold their pure supplements. The terminal
+interface's `links/` module holds the dialog and its tests, and the
+Monitor and Pair layers of DLG-01, DLG-02, the dialog's parts of PAIR-01,
+PAIR-04 and PAIR-09, REV-05 and LOSS-08 are in
+`climon2-e2e/tests/links_dialog.rs`, HOS-01's dialog part in
+`climon2-e2e/tests/hostile.rs`.
+
 ## Specification mapping
 
 Monitor-layer tests drive the installed product from `climon2-e2e`'s

@@ -249,6 +249,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   non-boolean choice, a known field twice) is `MalformedPreferences`,
   `monitor-preferences.json is malformed: <reason>`. Reading and writing the
   file belong to the monitor.
+- `calendar::date(seconds)`: the day in UTC, as `2026-11-28`, that a moment
+  in seconds since the Unix epoch falls on, as the relay's screen and the
+  hub monitor's links dialog show when a pairing was made or last linked.
 - `pairing` (spec #488 Storage, #500): the pairing store each side of a
   monitor link keeps in the `links/` folder of a climon2 home. It does no
   I/O: files are read and replaced through the `KeyFiles` trait, which the
