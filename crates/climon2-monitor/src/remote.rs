@@ -869,6 +869,7 @@ mod hold {
         fn record(&self, connection: u64, record: RelayRecord, counters: &mut Counters) {
             match record {
                 RelayRecord::Advertisement(advertisement) => {
+                    self.relayed.advertised(&advertisement);
                     let advertised = Heard::Advertised(self.relay, advertisement);
                     let _ = self.report.send(advertised);
                 }

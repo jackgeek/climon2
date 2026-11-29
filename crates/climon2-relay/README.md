@@ -17,8 +17,8 @@ links one hub monitor at a time, and its user can cut the link and hold;
 every deliberate close carries its reason (#506). When the current version
 changes it restarts itself into it in the same terminal (#509). Its screen
 is the dashboard, with panes for sessions, remembered hub monitors and
-events, and boxes to pair, forget and stop (#510). `relay.limits` and the
-count of sessions not served come with later tickets.
+events, and boxes to pair, forget and stop (#510). All of it runs within
+`relay.limits` (#514).
 
 ## What it does
 
@@ -30,7 +30,8 @@ count of sessions not served come with later tickets.
 - **Start.** In order, before the terminal changes: a usage error exits 2
   without touching the climon2 home. Then the relay opens its general log
   (`logs/general/relay-*.log`), needs a terminal, refuses to start inside a
-  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration,
+  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration
+  (`relay.listen` and `relay.limits`, logged on the "relay started" line),
   takes the home's relay lock (`links/relay.lock`, owner-only, in the
   owner-only `links/` folder), reads its pairing store (making its identity
   in `links/relay-identity.json` on its first start) and binds its listener
@@ -56,7 +57,8 @@ count of sessions not served come with later tickets.
   offers. The *Sessions* pane says the relay is not looking at sessions
   until a hub monitor is linked, then lists every session served by ID and
   program, marking those open (◇) and controlled (◆) under a line that
-  counts them; it never shows arguments or content. The *Remembered hub
+  counts them, and says how many sessions are not served when the home holds
+  more live sessions than the relay may advertise; it never shows arguments or content. The *Remembered hub
   monitors* pane shows each by the name it suggested, its state (linked,
   waiting, or the day it last linked) and its fingerprint. The *Events*
   pane keeps the newest 200 lines, each stamped as it is drawn in the
@@ -66,7 +68,8 @@ count of sessions not served come with later tickets.
   `c Cut the link` while linked and `a Accept links` in its place on hold.
 - **Records** (#515; resolution #479, R1-R18). Beside the event lines,
   the relay's general log records its start (release, address bound,
-  link revisions and release constants) and its stop with its cause; each
+  link revisions, the effective `relay.limits` and the release constants,
+  the 8 unauthenticated connections among them) and its stop with its cause; each
   mint; each link up with the hub monitor's name, fingerprint, source
   address, link revision and release; a remembered hub monitor's refusal
   and a stream violation, each once until the reason changes or it links,
@@ -104,7 +107,12 @@ count of sessions not served come with later tickets.
   monitor that closes its link as "forgotten by the hub monitor" has its
   record deleted the same way, and an event line says so (#507).
 - **Links.** Every connection gets a thread running the link code's relay
-  end. A remembered hub monitor links with no prompt, and the relay records
+  end while fewer than 8 connections have yet to authenticate
+  (`door.rs`); any further one is closed at once, sending nothing. A
+  connection never waits for a hub monitor that reads nothing: what its
+  socket does not take at once waits (`unsent.rs`), at most
+  `memory.queue_bytes_total` bytes. A
+  remembered hub monitor links with no prompt, and the relay records
   when, under the name its Hello suggests; any other key gets Close "not
   paired". Who may link is decided in one place (`authority.rs`), when a
   remembered hub monitor's Hello arrives: while another is linked it is
@@ -124,9 +132,11 @@ count of sessions not served come with later tickets.
   stopping".
 - **Advertisement.** Once a link is established, discovery passes run over
   the relay's climon2 home on a thread of their own, one a second after the
-  last, with `monitor.limits`' default discovery bounds until `relay.limits`
-  arrives. The first pass's live sessions are advertised, then Snapshot
-  complete, then each session that appears or changes. A session is
+  last, within `relay.limits`' discovery bounds. The first pass's live
+  sessions are advertised, then Snapshot complete, then each session that
+  appears or changes, at most one change per session while stream 0 still
+  has records to send. A session longer than the hub monitor accepts is not
+  advertised until it changes. A session is
   withdrawn once a probe proves it stale, or once a complete pass no longer
   lists it because its metadata went when it ended; an uncertain one is
   not. The relay's own session (`CLIMON2_SESSION_ID`) is never advertised,
@@ -135,14 +145,21 @@ count of sessions not served come with later tickets.
 - **Session streams.** Open stream for an advertised session loads that
   session's own release's client library, once per release, from the
   installation the relay runs from, and starts one client instance in the
-  hub monitor's generation; its startup limits are `monitor.limits`'
-  defaults until `relay.limits` arrives (#514). Stream opened passes the
+  hub monitor's generation, with its startup limits from `relay.limits`.
+  First admission (`admit.rs`) reserves the release and the client within
+  `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
+  refused as out of resources. Stream opened passes the
   library's capabilities on. A session that is not advertised, a missing
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.
   Events go out in order while the stream's credit covers each, and the
-  client is not drained while one waits. Close stream, a stream violation
+  client is not drained while one waits. A stream that has waited for
+  three quarters of `deadlines.delivery_stall_ms` ends as fallen behind;
+  a session that floods its daemon's 16 MiB live queue first is dropped by
+  its daemon instead, as the operational limits' "The relay's limits"
+  records.
+  Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its
   run report. Nothing is retried. However a link ends, every stream's

@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_test_term::Terminal;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::PathBuf,
@@ -297,11 +297,37 @@ const STREAM: u64 = 262_144 + EVENTS + 1_048_576;
 /// `wire_frame_bytes`.
 const LINK: u64 = 16_384 + 1_048_576;
 
+/// The bytes of the Session records a relay in `package`'s home
+/// advertises for its live sessions, as the Session page lays each out:
+/// tag, ID, encoding, command, arguments, working directory, depth,
+/// creation time and release (ADV-06: the hub monitor counts them).
+fn listings(package: &Package) -> u64 {
+    let directory = package.isolation.climon2_home().join("sessions");
+    let counted = |text: &Value| 4 + text.as_str().unwrap().len() as u64;
+    let listing = |metadata: Value| {
+        let arguments = metadata["args"].as_array().unwrap();
+        let arguments: u64 = 4 + arguments.iter().map(counted).sum::<u64>();
+        let fixed = 1 + 16 + 4 + 4 + 24;
+        fixed
+            + counted(&metadata["command"])
+            + arguments
+            + counted(&metadata["cwd"])
+            + counted(&metadata["climon2_version"])
+    };
+    fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "pty"))
+        .map(|path| listing(serde_json::from_slice(&fs::read(path).unwrap()).unwrap()))
+        .sum()
+}
+
 /// LIM-01 at the Pair layer (LM1-2): remote sessions count against
 /// `monitor.limits` as local ones do, with no budget of their own: each
 /// stream reserves its queues and one frame and nothing for a client
-/// library, and the link holds its buffers beside them, so with room for
-/// the parser, the link and two streams, the third remote session waits as
+/// library, and the link holds its buffers beside them, as the advertised
+/// listings do (ADV-06), so with room for the parser, the link, the
+/// listings and two streams, the third remote session waits as
 /// `Awaiting resources`, saying what is short.
 #[test]
 fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
@@ -309,7 +335,7 @@ fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
     watched(&relay.package, "Alpha");
     watched(&relay.package, "Beta");
     let memory = json!({
-        "total_bytes": PARSER + LINK + 3 * STREAM - 1,
+        "total_bytes": PARSER + LINK + listings(&relay.package) + 3 * STREAM - 1,
         "client_bytes": 41_943_040,
         "history_bytes_total": 16_777_216,
         "history_bytes_per_session": 16_777_216,

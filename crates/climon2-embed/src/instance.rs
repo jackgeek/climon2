@@ -80,6 +80,10 @@ pub enum Retry {
     /// Rejected for good: a missing revision-1 interface or capability,
     /// or invalid configuration.
     Permanent,
+    /// Resource-blocked where the client would run, as a relay out of
+    /// resources is (#514): a fresh instance once admission is
+    /// reconsidered, its row `Awaiting resources` meanwhile.
+    Admission,
 }
 
 impl Retry {
@@ -88,7 +92,7 @@ impl Retry {
     pub fn code(self) -> u32 {
         match self {
             Self::None => native::RETRY_NONE,
-            Self::Passive => native::RETRY_PASSIVE,
+            Self::Passive | Self::Admission => native::RETRY_PASSIVE,
             Self::Permanent => native::RETRY_PERMANENT,
         }
     }
