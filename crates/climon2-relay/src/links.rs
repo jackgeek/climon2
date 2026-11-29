@@ -407,9 +407,7 @@ fn connection(stream: LinkStream, relay: &Relay, admitted: &Connection, mut plac
     let mut streams = Streams::new(&relay.embedding, admitted.id());
     let between = |end: &mut RelayEnd| {
         keep(end, relay, &mut held)?;
-        if held.linked {
-            place.authenticated();
-        }
+        place.settled(held.linked);
         let next = advertise(end, &relay.sessions, &mut advertising);
         let sent = stream_sessions(end, &mut streams, advertising.as_ref());
         held.sessions(&relay.authority, streams.sessions());
