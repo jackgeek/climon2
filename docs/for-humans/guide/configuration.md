@@ -10,7 +10,8 @@ defaults:
   "client": {
     // Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
     "escape_prefix": "Ctrl+]",     // null disables escape interception in ordinary attach; the monitor refuses null
-    "take_control_key": "Ctrl+T"   // null disables keyboard takeover
+    "take_control_key": "Ctrl+T",  // null disables keyboard takeover
+    "clipboard": "offer"           // "passthrough" lets a session's clipboard writes reach your terminal
   },
   "scrollback": {
     "max_rows": 10000
@@ -21,7 +22,7 @@ defaults:
     "limits": {
       "memory": {
         "total_bytes": 603979776,
-        "client_bytes": 67108864,
+        "client_bytes": 67174400,
         "history_bytes_per_session": 16777216,
         "history_bytes_total": 268435456,
         "queue_bytes_total": 67108864
