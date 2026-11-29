@@ -56,6 +56,7 @@ fn pin(terminal: &mut Terminal, address: SocketAddr) -> String {
         std::thread::sleep(Duration::from_millis(100));
         let again = read(terminal);
         if again == pin {
+            climon2_test_term::blanket::pin(&pin);
             return pin;
         }
         pin = again;

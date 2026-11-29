@@ -80,6 +80,9 @@ pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -
         command.env(name, value);
     }
     let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let checked = hub.isolation.climon2_home();
+    terminal
+        .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1ds").unwrap();
     terminal.wait_for_text("╟", TIMEOUT).unwrap();
     terminal
@@ -334,7 +337,9 @@ impl RelayHome {
             }
             pin = again;
         }
-        pin.unwrap()
+        let pin = pin.unwrap();
+        climon2_test_term::blanket::pin(&pin);
+        pin
     }
 
     /// Stops the relay from its menu, confirming the stop while a hub
