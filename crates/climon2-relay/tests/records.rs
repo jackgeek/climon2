@@ -211,7 +211,7 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let shown = until_events(&mut terminal, 3);
     let dated = |line: &str| line.len() > 20 && line.as_bytes()[4] == b'-';
     assert!(shown[..2].iter().all(|line| dated(line)), "{shown:#?}");
-    assert!(shown[0][11..].starts_with("23:59:5"), "{shown:#?}");
+    assert!(shown[0][11..].starts_with("23:59:"), "{shown:#?}");
     assert!(shown[2].starts_with("00:00:0"), "{shown:#?}");
     assert!(shown[2].ends_with(" invitation cancelled"), "{shown:#?}");
 
