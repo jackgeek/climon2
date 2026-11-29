@@ -29,17 +29,20 @@ use windows_sys::Win32::{
 pub(super) fn lock(path: &Path) -> io::Result<Lock> {
     create(path)?;
     match open(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ) {
-        Ok(file) => plain(file, path).map(Lock::Held),
-        Err(error) if busy(&error) => {
-            let file = open(
-                path,
-                GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            )?;
-            plain(file, path).map(Lock::Busy)
-        }
-        Err(error) => Err(error),
+        Err(error) if busy(&error) => reader(path).map(Lock::Busy),
+        opened => plain(opened?, path).map(Lock::Held),
     }
+}
+
+/// The held lock file at `path`, opened to read the holder's note, which the
+/// holder's sharing allows.
+fn reader(path: &Path) -> io::Result<File> {
+    let file = open(
+        path,
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    )?;
+    plain(file, path)
 }
 
 /// A new, private lock file at `path`, unless something is there already.
