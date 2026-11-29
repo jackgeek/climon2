@@ -177,7 +177,15 @@ impl RelayHome {
     /// As [`RelayHome::start`], in an installation of its own, which the
     /// test may break without disturbing any other.
     pub fn start_private() -> Self {
-        Self::started_in(Package::private(), &["relay", "--listen", "127.0.0.1:0"])
+        Self::start_private_after(|_| ())
+    }
+
+    /// As [`RelayHome::start_private`], once `prepare` has changed the
+    /// installation.
+    pub fn start_private_after(prepare: impl FnOnce(&Package)) -> Self {
+        let package = Package::private();
+        prepare(&package);
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
     fn started(args: &[&str]) -> Self {
@@ -235,6 +243,42 @@ impl RelayHome {
         relay.args(["relay", "--listen", &self.listen.to_string()]);
         self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         assert_eq!(listening(&mut self.terminal), self.listen);
+    }
+
+    /// The relay's process, by its ID.
+    pub fn pid(&self) -> i32 {
+        self.package.pid_of("climon2-relay")
+    }
+
+    /// The command line the relay's process runs: its program, as it was
+    /// started, and its arguments.
+    pub fn command_line(&self) -> String {
+        let output = Command::new("/bin/ps")
+            .args(["-p", &self.pid().to_string(), "-o", "args="])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Waits until `done` holds of the relay's whole screen.
+    pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
+        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+            panic!("the relay's screen is {:?}", self.screen());
+        }
+    }
+
+    /// Waits until the relay's terminal closes, and gives its status and
+    /// what is left on its screen.
+    pub fn exited(&mut self) -> (i32, String) {
+        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        (status, self.terminal.screen())
+    }
+
+    /// Ends the home's session, once the relay has ended, and checks that
+    /// nothing the home ran is left.
+    pub fn finish(self) {
+        kill_session(&self.package, &self.session);
+        self.package.assert_clean();
     }
 
     /// The address the relay listens on, as its screen shows it.
