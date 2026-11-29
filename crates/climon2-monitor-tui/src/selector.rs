@@ -106,8 +106,24 @@ impl Selector {
 
     /// This selector, with a row for a hub monitor's status strip above its
     /// footer when `strip` says so (#199, item 3).
-    pub(crate) fn with_strip(self, strip: bool) -> Self {
-        Self { strip, ..self }
+    #[cfg(test)]
+    pub(crate) fn with_strip(mut self, strip: bool) -> Self {
+        self.show_strip(strip);
+        self
+    }
+
+    /// Keeps a row for a hub monitor's status strip above the footer while
+    /// `strip` says there is one: a monitor comes to have one once it holds
+    /// a relay's link, or learns that another monitor holds them (#513).
+    pub(crate) fn show_strip(&mut self, strip: bool) {
+        self.strip = strip;
+    }
+
+    /// Whether it keeps a row for the strip from now on: a monitor that
+    /// pairs with its first relay, or forgets its last, gains or loses
+    /// one (#512).
+    pub(crate) fn keep_strip(&mut self, strip: bool) {
+        self.strip = strip;
     }
 
     /// A closed selector with `search`, the footer's `hints` and a `strip`
@@ -565,14 +581,14 @@ pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
 
 /// Forward Delete, as the key introduction names it: on macOS the key
 /// most keyboards send it with (owner decision on #117).
-const DELETE_KEY: &str = if cfg!(target_os = "macos") {
+pub(crate) const DELETE_KEY: &str = if cfg!(target_os = "macos") {
     "Del (fn+⌫)"
 } else {
     "Del"
 };
 
 /// What selects: Enter, or the prefix twice when Enter is the prefix.
-fn select_key(prefix: ControlKey) -> String {
+pub(crate) fn select_key(prefix: ControlKey) -> String {
     if prefix.byte() == ENTER {
         format!("{prefix} then {prefix}")
     } else {
@@ -929,6 +945,12 @@ mod tests {
         plain.open(&rows, None, area);
         let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
         assert_eq!(inside(&lines), ["a", "b", "c"], "no strip without relays");
+        plain.show_strip(true);
+        let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
+        assert_eq!(inside(&lines), ["a", "b", "● yak"], "a relay held later");
+        plain.show_strip(false);
+        let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
+        assert_eq!(inside(&lines), ["a", "b", "c"], "and let go");
     }
 
     /// HLP-02 and SEL-02 (pure supplement; owner decision on #113, "help

@@ -15,6 +15,8 @@ use std::{
     io,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    thread,
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE},
@@ -31,6 +33,21 @@ pub(super) fn lock(path: &Path) -> io::Result<Lock> {
     match open(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ) {
         Err(error) if busy(&error) => reader(path).map(Lock::Busy),
         opened => plain(opened?, path).map(Lock::Held),
+    }
+}
+
+/// How long a waiting taker pauses before it tries the lock again: Windows
+/// has no wait for another open to close.
+const PAUSE: Duration = Duration::from_millis(10);
+
+/// The lock file at `path`, taken as [`lock`] takes it, once this process
+/// holds the lock: it tries again each [`PAUSE`] while another holder has it.
+pub(super) fn wait(path: &Path) -> io::Result<File> {
+    loop {
+        if let Lock::Held(file) = lock(path)? {
+            return Ok(file);
+        }
+        thread::sleep(PAUSE);
     }
 }
 

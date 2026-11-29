@@ -4,9 +4,9 @@
 //! session; breaking it is a protocol violation.
 
 /// The most stream-0 records the queue holds.
-const RECORDS_MOST: usize = 1_024;
+pub const RECORDS_MOST: usize = 1_024;
 /// The most bytes, tags included, the queue holds.
-const BYTES_MOST: usize = 1_048_576;
+pub const BYTES_MOST: usize = 1_048_576;
 
 /// The stream-0 records received and not yet taken: how many, and their
 /// bytes.
