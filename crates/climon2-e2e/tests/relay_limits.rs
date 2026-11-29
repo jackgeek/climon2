@@ -297,7 +297,10 @@ fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, 
 
 /// LIM-05 at the Fault layer (L4, LM11): see [`starved`]. The run report
 /// that ends the stream proves the client left deliberately: its Leave
-/// was confirmed, so the session keeps running.
+/// was confirmed, so the session keeps running. The session writes about
+/// 1.3 MB a second, busy but within what its daemon queues for one
+/// attachment (16 MiB) in the 1.5 seconds the relay waits: a flood that
+/// fills that sooner is dropped by the daemon first.
 #[test]
 fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
@@ -307,7 +310,7 @@ fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
         &[
             "/bin/bash",
             "-c",
-            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; done",
+            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
         ],
     );
     let hub = Package::new();
