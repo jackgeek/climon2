@@ -9,6 +9,8 @@
 //! the harness creates directly with the product's pinned ConPTY, configured as a
 //! qualified host does (#320, `windows`).
 
+#[cfg(unix)]
+pub mod blanket;
 mod cell;
 #[cfg(unix)]
 mod exit;

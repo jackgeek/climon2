@@ -26,6 +26,9 @@ mod rules;
 mod stream;
 mod unit;
 
+/// The control queue's bounds, release constants a relay logs at its start
+/// (#479, R10).
+pub use backlog::{BYTES_MOST as CONTROL_QUEUE_BYTES, RECORDS_MOST as CONTROL_QUEUE_RECORDS};
 pub use drive::{Carrier, Next, drive};
 pub use hub::HubEnd;
 pub use keys::{PublicKey, StaticKey};

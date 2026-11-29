@@ -10,15 +10,23 @@ With no arguments it is the monitor. With `pair <host:port>` (#501), which
 `c2 monitor pair` and `c2 m p` hand it, it reads the relay's PIN, prompting
 `PIN: ` on stderr when stdin is a terminal, which echoes the typing, and
 otherwise reading one line of stdin; pairs through the monitor library; and
-prints `paired with <name> (key fingerprint <fingerprint>)`. A PIN that is
-not 8 digits, and every pairing failure, exit 125. On Windows pairing
-refuses (`src/pair/windows.rs`).
+prints `paired with <name> (key fingerprint <fingerprint>)`, adding
+`: another relay is named <suggested>` when the relay's suggested name was
+taken and a suffix given. `pair --name <name>` names the relay. A PIN that
+is not 8 digits, and every pairing failure, exit 125. `forget`, `edit`,
+`disconnect` and `reconnect` (#507, #513) change a remembered relay,
+print nothing and exit 0; `list` prints NAME, STATE, VERSION, ADDRESS,
+LAST LINKED and FINGERPRINT, `-` for what is not known and the last link
+as a day in UTC, and `list --json` one line of JSON with the pairing date
+and why a link is down (`src/commands/mod.rs`). On Windows every link
+command refuses (`src/pair/windows.rs`, `src/commands/windows.rs`).
 
 It holds what belongs to a terminal and to no other device: checking that
 stdin and stdout are terminals, entering and releasing the host, decoding the
 host's input (the client escape prefix, key bindings, SGR mouse reports,
 bracketed pastes and focus reports) into the library's actions, the
-selector's navigation, the key introduction and its preference file, where a
+selector's navigation, the key introduction and its preference file, the
+links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
 a second, writing the host attention reports and the bell, the exit status,
 and the fail-stop when the library's verdict demands it.

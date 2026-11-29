@@ -22,7 +22,8 @@ struct BuiltPayload {
 
 fn host_platform() -> io::Result<Platform> {
     match (env::consts::OS, env::consts::ARCH) {
-        ("macos", "aarch64") => Ok(Platform {
+        // Either Mac builds both slices of the universal binaries.
+        ("macos", "aarch64" | "x86_64") => Ok(Platform {
             suffix: "macos-universal",
             targets: &["aarch64-apple-darwin", "x86_64-apple-darwin"],
         }),
@@ -31,7 +32,7 @@ fn host_platform() -> io::Result<Platform> {
             targets: &["x86_64-unknown-linux-gnu"],
         }),
         _ => Err(io::Error::other(
-            "dist requires an arm64 macOS or x86_64 GNU/Linux host",
+            "dist requires a macOS or x86_64 GNU/Linux host",
         )),
     }
 }
