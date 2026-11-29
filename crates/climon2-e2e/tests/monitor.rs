@@ -1609,10 +1609,11 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
 /// A headless session running `script` in bash: its full session ID. Each
 /// script holds until `$HOME/<finish>` exists, giving up after two minutes,
 /// so a failed test leaves nothing running for long. Its daemon reads the
-/// status clock [`clock`] gives it.
+/// status clock [`clock`] gives it. A release archive's daemon has no clock
+/// hook, so there it is given none and reads the real clock ([`settled`]).
 fn headless(package: &Package, script: &str, finish: &str) -> String {
     let at = clock(package, None);
-    headless_on(package, script, finish, &at)
+    headless_on(package, script, finish, (!archive()).then_some(&at))
 }
 
 /// The [`T0`] of the daemons' controllable status clock,
@@ -1642,17 +1643,22 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
     path
 }
 
-/// [`headless`], with the daemon reading its status clock from `clock`.
-fn headless_on(package: &Package, script: &str, finish: &str, clock: &Path) -> String {
+/// [`headless`], with the daemon reading its status clock from `clock`,
+/// if one is given.
+fn headless_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
     let script = format!(
         "{script}\nuntil [ -e \"$HOME/{finish}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
     );
+    let mut hooks = Vec::new();
+    if let Some(clock) = clock {
+        hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
+    }
     let output = support::scripted_with(
         package,
         "c2",
         &["exec", "--headless", "/bin/bash", "-c", &script],
         std::process::Stdio::piped(),
-        &[("CLIMON2_DAEMON_CLOCK", clock)],
+        &hooks,
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
@@ -2598,7 +2604,11 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     let package = Package::new();
     without_introduction(&package);
     let mut elsewhere = package.command("c2");
-    elsewhere.env("CLIMON2_DAEMON_CLOCK", clock(&package, None));
+    // A release archive's daemon has no clock hook.
+    let at = clock(&package, None);
+    if !archive() {
+        elsewhere.env("CLIMON2_DAEMON_CLOCK", at);
+    }
     elsewhere.args(["exec", "/bin/bash", "-c", &quiet_hold("Elsewhere")]);
     let mut elsewhere = Terminal::spawn(elsewhere, ROWS, COLS).unwrap();
     // The controlled session's metadata, not a listing that could race its
@@ -5437,7 +5447,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     ];
     for (name, millis, steps) in sessions {
         let at = clock(&package, Some(millis));
-        headless_on(&package, &stepped(name, steps), "finish", &at);
+        headless_on(&package, &stepped(name, steps), "finish", Some(&at));
         clocks.insert(name, at);
     }
     let mut terminal = outer(&package, "c2 monitor");
@@ -9414,8 +9424,11 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
 fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     let package = Package::new();
     without_introduction(&package);
+    // A release archive's daemons have no clock hook: there Asking reads
+    // the real clock, on which its attention comes later than Calm's.
     let asking_clock = clock(&package, None);
-    headless_on(&package, &watched("Asking"), "finish", &asking_clock);
+    let hooked = (!archive()).then_some(asking_clock.as_path());
+    headless_on(&package, &watched("Asking"), "finish", hooked);
     headless(&package, &watched("Calm"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Calm", RUNNING, "29 120");
@@ -9436,8 +9449,7 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     not_asking(&terminal);
     listed_with(&terminal, ATTENTION, "Calm");
 
-    // Asking's attention is the newer (a release archive's daemons use the
-    // real clock, on which it is later anyway).
+    // Asking's attention is the newer.
     set_clock(&asking_clock, T0 + 10_000);
     report_state(&package, "Asking", "idle");
     listed_with(&terminal, ATTENTION, "Asking");

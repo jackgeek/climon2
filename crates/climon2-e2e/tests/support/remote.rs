@@ -4,6 +4,7 @@
 
 use super::{
     Package, TIMEOUT,
+    library::archive,
     pair::{RelayHome, links, links_file, lists, pair, rename},
 };
 use climon2_test_term::Terminal;
@@ -18,8 +19,10 @@ pub const RELAYED: &str = "/bin/bash -c until";
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
 /// The take-control key, Ctrl+T.
 pub const TAKE_CONTROL: &str = "\x14";
-/// The status clock's time every session here reads: nothing advances it,
-/// so only what an application reports changes its status.
+/// The status clock's time every session here reads in a test build:
+/// nothing advances it, so only what an application reports changes its
+/// status. A release archive's daemon has no clock hook, so there no
+/// session is given one and each reads the real clock.
 pub const T0: u64 = 1_800_000_000_000;
 
 /// A session on `package`'s machine titled `title` that reports `working`,
@@ -60,7 +63,9 @@ pub fn ordinary(package: &Package, title: &str) -> String {
     fs::write(&clock, T0.to_string()).unwrap();
     let mut command = package.command("c2");
     command.args(["exec", "/bin/bash", "-c", &watching(title)]);
-    command.env("CLIMON2_DAEMON_CLOCK", &clock);
+    if !archive() {
+        command.env("CLIMON2_DAEMON_CLOCK", &clock);
+    }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     terminal.wait_for_text("SIZE 24 80", TIMEOUT).unwrap();
     let id = package
@@ -83,16 +88,20 @@ pub fn listed(package: &Package) -> Vec<String> {
 }
 
 /// A headless session running `script` in bash on `package`'s machine,
-/// its daemon reading a status clock nothing advances.
+/// its daemon reading a status clock nothing advances ([`T0`]).
 pub fn headless(package: &Package, script: &str) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
+    let mut hooks = Vec::new();
+    if !archive() {
+        hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
+    }
     let output = super::scripted_with(
         package,
         "c2",
         &["exec", "--headless", "/bin/bash", "-c", script],
         std::process::Stdio::piped(),
-        &[("CLIMON2_DAEMON_CLOCK", &clock)],
+        &hooks,
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
