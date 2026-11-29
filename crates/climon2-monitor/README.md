@@ -1445,18 +1445,19 @@ Every link command is a verb of `c2 monitor` with a one-letter shortcut
 (the command surface resolution of #478, items 6-23), and only one monitor
 per home holds its links (the storage resolution of #407, items 13-15).
 
-- **Naming and editing** (`remembered.rs`). `edit`, `disconnect` and
-  `reconnect` name a relay as `forget` does, change only its record, dial
-  nothing and return once `relays.json` is written. `edit` changes the
-  name, the address or both. A name is 1 to 64 bytes with no control
-  character, and no other relay may have it, exactly as typed; an address
-  is kept as typed and resolved at each dial. `reconnect` refuses a relay
-  that forgot this monitor and says to pair again. A change to the stored
-  values changes nothing and succeeds. The links dialog's actions can call
-  the same functions.
-- **Pairing by command** (`links.rs`). `pair --name` names the relay; a
-  `--name` another relay has, one no relay can have, and a store already
-  holding 64 relays, unless pairing again with one of them, fail before
+- **Naming and editing** (`remembered.rs` over `links.rs`). `edit`,
+  `disconnect` and `reconnect` name a relay as `forget` does, then make the
+  links dialog's change by key (`links::edit`, `links::disconnect`): only
+  its record changes, nothing is dialled, and each returns once
+  `relays.json` is written. `edit` changes the name, the address or both.
+  A name is taken without surrounding spaces as a display name, and is
+  refused when empty or another relay's; an address is taken without
+  surrounding spaces, refused when empty, and resolved at each dial.
+  `reconnect` refuses a relay that forgot this monitor and says to pair
+  again. A change to the stored values changes nothing and succeeds.
+- **Pairing by command** (`links.rs`). `pair --name` names the relay, taken
+  as an edit takes it; a `--name` another relay has, an empty one, and a
+  store already holding 64 relays, unless pairing again with one of them, fail before
   anything is dialled. With no `--name`, a suggested name another relay
   has gets the first free suffix (`-2`, `-3`, shortened to stay within 64
   bytes), and `Paired::taken` names the one it could not have.
