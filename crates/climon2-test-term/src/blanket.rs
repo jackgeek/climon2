@@ -20,7 +20,6 @@
 use climon2_core::pairing::{RELAY_IDENTITY_FILE, RELAYS_FILE};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -173,8 +172,17 @@ fn is_key_file(file: &Path) -> bool {
         .is_some_and(|name| name == RELAY_IDENTITY_FILE || name == RELAYS_FILE)
 }
 
+/// Asserts that `path` has exactly the permissions `mode`. Windows has no
+/// modes: #550 checks each descriptor in `links/` there (ADR 0013).
+#[cfg(not(unix))]
+fn owner_only(path: &Path, _mode: u32) {
+    assert!(path.exists(), "{} is missing", path.display());
+}
+
 /// Asserts that `path` has exactly the permissions `mode`.
+#[cfg(unix)]
 fn owner_only(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
     let metadata = fs::symlink_metadata(path).expect("a checked path exists");
     let found = metadata.permissions().mode() & 0o7777;
     assert_eq!(
@@ -238,6 +246,8 @@ fn windows<'a>(bytes: &'a [u8], wanted: &'a [u8]) -> impl Iterator<Item = usize>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_pin_is_found_shown_typed_or_spaced_but_not_inside_a_longer_number() {
@@ -280,6 +290,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let links = home.path().join("links");
         fs::create_dir(&links).unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
         let identity = format!(r#"{{"version":1,"private_key":"{private}"}}"#);
         for (name, text) in [
@@ -288,6 +299,7 @@ mod tests {
         ] {
             let file = links.join(name);
             fs::write(&file, text).unwrap();
+            #[cfg(unix)]
             fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let logs = home.path().join("logs/general");
@@ -305,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_home_passes_and_a_leaked_secret_or_loose_file_fails() {
+    fn a_clean_home_passes_and_a_leaked_secret_fails() {
         let clean = home("c0ffee", "INFO relay started\n");
         check(clean.path());
 
@@ -322,7 +334,12 @@ mod tests {
         let terminal = home("c0ffee", "");
         assert!(fails(|| check_output(terminal.path(), b"PIN 8642 1357")).contains("a PIN"));
         check_output(terminal.path(), b"no secret here");
+    }
 
+    /// Unix modes; #550 checks Windows' descriptors.
+    #[cfg(unix)]
+    #[test]
+    fn a_loose_file_or_folder_fails() {
         let loose = home("c0ffee", "");
         let store = loose.path().join("links/hub-monitors.json");
         fs::set_permissions(&store, fs::Permissions::from_mode(0o644)).unwrap();

@@ -470,6 +470,7 @@ dependencies = [
  "climon2-embed",
  "climon2-link",
  "climon2-platform",
+ "climon2-relay",
  "climon2-test-term",
  "nix 0.31.3",
  "ratatui",
