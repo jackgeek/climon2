@@ -1,3 +1,6 @@
+//! The Unix runtime directory and its sockets: their modes, owners and
+//! refresh against tmp cleanup. Windows has no runtime directory of sockets.
+#![cfg(unix)]
 use climon2_core::SessionId;
 use climon2_platform::{peer, runtime};
 use std::{fs, os::unix::fs::PermissionsExt};

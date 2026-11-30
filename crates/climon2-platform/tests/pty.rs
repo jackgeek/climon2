@@ -1,3 +1,6 @@
+//! Concurrent PTY allocation through `openpty`. Windows has no PTY: its
+//! consoles are ConPTY, tested with the terminal.
+#![cfg(unix)]
 use climon2_platform::pty;
 use std::{
     env,
