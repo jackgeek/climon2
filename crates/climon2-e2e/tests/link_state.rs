@@ -291,7 +291,9 @@ fn sel_06_the_selector_has_no_link_actions() {
         help.contains("ctrl+] then l  open the links dialog"),
         "{help}"
     );
+    // The session list's keys end where the links dialog's keys begin.
     let help = help.split("in the session list:").nth(1).unwrap();
+    let help = help.split("in the links dialog:").next().unwrap();
     for action in [
         "pair",
         "rename",

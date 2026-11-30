@@ -3,7 +3,7 @@
 //! selector's own keys (owner decision on #113), the **Don't show again**
 //! checkbox showing the saved choice, and the Continue
 //! action that Enter takes. It opens at startup or on prefix+?.
-use crate::{keys::BINDINGS, preference::Preference, router::Key, selector};
+use crate::{keys::BINDINGS, links, preference::Preference, router::Key, selector};
 use climon2_core::keys::ControlKey;
 use ratatui::{
     buffer::Buffer,
@@ -15,6 +15,7 @@ use ratatui::{
 /// The key introduction, open or closed, and the choice it shows.
 pub(crate) struct KeyIntroduction {
     prefix: ControlKey,
+    take_control: Option<ControlKey>,
     preference: Preference,
     open: bool,
 }
@@ -22,10 +23,16 @@ pub(crate) struct KeyIntroduction {
 impl KeyIntroduction {
     /// At startup the key introduction opens only when key hints are on and
     /// **Don't show again** is not saved.
-    pub(crate) fn new(prefix: ControlKey, preference: Preference, hints: bool) -> Self {
+    pub(crate) fn new(
+        prefix: ControlKey,
+        take_control: Option<ControlKey>,
+        preference: Preference,
+        hints: bool,
+    ) -> Self {
         let open = hints && !preference.suppressed();
         Self {
             prefix,
+            take_control,
             preference,
             open,
         }
@@ -70,7 +77,7 @@ impl KeyIntroduction {
         if !self.open {
             return;
         }
-        let lines = self.lines();
+        let lines = fitted(self.lines(), usize::from(area.height));
         // Each side has a border and a column of space.
         let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
         let height = lines.len() + 2;
@@ -94,8 +101,14 @@ impl KeyIntroduction {
                 Line::from(format!("{prefix} then {key}  {}", binding.label))
             })
             .collect();
+        lines.extend(
+            self.take_control
+                .map(|key| Line::from(format!("{key}  Take control of the session"))),
+        );
         lines.push(Line::default());
         lines.extend(selector::help(prefix).into_iter().map(Line::from));
+        lines.push(Line::default());
+        lines.extend(links::help(prefix).into_iter().map(Line::from));
         let mark = if self.preference.suppressed() {
             'x'
         } else {
@@ -114,6 +127,66 @@ impl KeyIntroduction {
     }
 }
 
+/// `lines` as they fit `room` rows with the dialog's border: the blank
+/// separators go when the lines would not otherwise fit.
+fn fitted(lines: Vec<Line<'static>>, room: usize) -> Vec<Line<'static>> {
+    if lines.len() + 2 <= room {
+        return lines;
+    }
+    lines.into_iter().filter(|line| line.width() > 0).collect()
+}
+
 fn length(cells: usize) -> Constraint {
     Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(name: &str) -> ControlKey {
+        ControlKey::from_name(name).unwrap()
+    }
+
+    fn introduction(take_control: Option<ControlKey>) -> KeyIntroduction {
+        let home = tempfile::tempdir().unwrap();
+        let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
+        let preference = Preference::read(&layout);
+        KeyIntroduction::new(key("Ctrl+]"), take_control, preference, true)
+    }
+
+    fn text(lines: &[Line<'_>]) -> Vec<String> {
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// Help lists everything (owner decision on #113): the take-control
+    /// key, when one is set, right after the prefix actions, and the links
+    /// dialog's keys after the session list's.
+    #[test]
+    fn help_lists_the_take_control_key_and_the_links_dialogs_keys() {
+        let shown = text(&introduction(Some(key("Ctrl+T"))).lines());
+        assert_eq!(shown[5], "Ctrl+] then ?  Show this dialog");
+        assert_eq!(shown[6], "Ctrl+T  Take control of the session");
+        assert_eq!(shown[7], "");
+        let links = shown.iter().position(|line| line == "In the links dialog:");
+        let at = links.unwrap();
+        assert_eq!(shown[at + 1], "p Pair  d Disconnect  r Reconnect");
+        assert!(shown[at + 2].starts_with("e Edit  Del"));
+        assert!(shown[at + 2].ends_with("Forget  Esc Close"));
+        let without = text(&introduction(None).lines());
+        assert_eq!(without[6], "");
+        assert!(!without.iter().any(|line| line.contains("Take control")));
+    }
+
+    /// The dialog keeps its last lines on a short terminal by dropping its
+    /// blank separators, and only then.
+    #[test]
+    fn a_short_terminal_drops_the_blank_lines_and_a_tall_one_keeps_them() {
+        let lines = introduction(Some(key("Ctrl+T"))).lines();
+        let rows = lines.len() + 2;
+        let blanks = lines.iter().filter(|line| line.width() == 0).count();
+        assert_eq!(fitted(lines.clone(), rows).len(), lines.len());
+        assert_eq!(fitted(lines.clone(), rows - 1).len(), lines.len() - blanks);
+        assert_eq!(fitted(lines.clone(), 0).len(), lines.len() - blanks);
+    }
 }

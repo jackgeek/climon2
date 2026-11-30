@@ -1,7 +1,8 @@
 # Commands
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
-sessions, and showing or releasing the climon2 home's owner.
+sessions, running a relay and linking monitors, and showing or releasing the
+climon2 home's owner.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -12,6 +13,9 @@ c2 kill 3f2a9c1e
 c2 list
 c2 list --json
 c2 monitor
+c2 monitor pair buildbox.lan:7222
+c2 monitor list
+c2 relay
 c2 home
 c2 home release
 c2 home release --force
@@ -27,7 +31,13 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `kill` | `k` |
 | `list` | `l` |
 | `monitor` | `m` |
+| `relay` | `r` |
 | `home` | `h` |
+
+`c2 monitor` also takes verbs, each with a shortcut of its own: `pair` (`p`),
+`list` (`l`), `edit` (`e`), `disconnect` (`d`), `reconnect` (`r`) and `forget`
+(`f`). `c2 relay` takes `--listen <ip>:<port>`. See
+[Sessions on other machines](links.md).
 
 ```sh
 c2 x vim
@@ -292,7 +302,8 @@ owner runs may then be judged ended here, so use it with care.
 Give each machine and container a climon2 home of its own, with
 `CLIMON2_HOME` if their home directories are shared. To watch sessions on
 another machine from here, run `c2 relay` on that machine and pair this
-monitor with it: `c2 monitor pair <host:port>`.
+monitor with it: `c2 monitor pair <host:port>`. See
+[Sessions on other machines](links.md).
 
 `c2 home` shows the home, its owner and whether this computer is the owner. It
 works whoever owns the home, and changes nothing:
