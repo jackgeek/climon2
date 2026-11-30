@@ -356,7 +356,7 @@ fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     leave(&mut monitor);
 }
 
-/// Owner decision on #512 (2026-11-29; SEL-02 to SEL-04, LOSS-08): while a
+/// Owner decision on #512 (2026-11-29; SEL-05 to SEL-07, LOSS-08): while a
 /// dial its user asked for is under way, a relay's rows say `Dialling`,
 /// recover as retried, and the strip over them says so, where they said
 /// Disconnected before; once it links they are live again.
