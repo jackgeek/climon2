@@ -402,7 +402,9 @@ dependencies = [
  "climon2-link",
  "climon2-platform",
  "climon2-test-term",
+ "libc",
  "snow",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
