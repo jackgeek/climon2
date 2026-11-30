@@ -26,6 +26,10 @@ In both documents, the sentence above each diagram states its scope; keep every
 diagram within it. Keep current and planned relationships distinct, and keep
 both documents linked from `docs/for-humans/development.md`.
 
+When who climon2 trusts, an adversary, a security goal or what a party can
+see or do across a trust boundary changes, update
+`docs/for-humans/threat-model.md` in the same change.
+
 ## Agent skills
 
 ### Issue tracker
