@@ -40,6 +40,9 @@ pub struct Heard {
     pub advertised: Vec<Session>,
     pub said: Vec<RelayStream>,
     pub after: Duration,
+    /// When each record the stream said arrived, after it opened, and how
+    /// many bytes it was.
+    pub arrived: Vec<(Duration, usize)>,
 }
 
 /// Links with the relay at `relay` as the hub monitor whose private key for
@@ -67,7 +70,8 @@ pub fn read(
     let started = Instant::now();
     let mut advertised = Vec::new();
     let mut said = Vec::new();
-    let mut opened = None;
+    let mut opened: Option<Instant> = None;
+    let mut arrived = Vec::new();
     let between = |end: &mut HubEnd| {
         assert!(
             started.elapsed() < wait,
@@ -118,6 +122,8 @@ pub fn read(
                         });
                     }
                     let over = matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
+                    let since = opened.map_or(Duration::ZERO, |opened| opened.elapsed());
+                    arrived.push((since, record.length()));
                     said.push(record);
                     if over {
                         end.close(HubClose::Disconnected).unwrap();
@@ -136,6 +142,7 @@ pub fn read(
         advertised,
         said,
         after,
+        arrived,
     }
 }
 

@@ -318,7 +318,21 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
                 grants: true,
                 rate: Some(65_536),
             };
-            let heard = reader::read(relay.listen(), own, relay_key, id(&flood), slow, TIMEOUT);
+            let heard = reader::read(
+                relay.listen(),
+                own,
+                relay_key,
+                id(&flood),
+                slow,
+                TIMEOUT * 2,
+            );
+            // What the stand-in read in each second after the stream opened:
+            // a slow end tells a relay that never felt the link's
+            // backpressure from a session that wrote too little to cause it.
+            let mut read = std::collections::BTreeMap::<u64, usize>::new();
+            for (at, bytes) in &heard.arrived {
+                *read.entry(at.as_secs()).or_default() += bytes;
+            }
             let Some(RelayStream::Ended(ended)) = heard.said.last() else {
                 panic!("{:?}", heard.said);
             };
@@ -328,7 +342,11 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
             // connection's send buffer up as it is used, so more of the
             // stream is in flight before the relay feels it than on Unix,
             // whose suite holds this to 6 seconds: about 7 here.
-            assert!(heard.after < Duration::from_secs(10), "{:?}", heard.after);
+            assert!(
+                heard.after < Duration::from_secs(10),
+                "ended after {:?}; bytes read in each second: {read:?}",
+                heard.after
+            );
             relay.stop();
         },
     );
