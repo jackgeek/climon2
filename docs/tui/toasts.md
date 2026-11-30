@@ -82,21 +82,16 @@ as viewed, which the centre positions make more likely.
 
 ## Settings
 
-```jsonc
-"tui": {
-  "toast": {
-    "position": "bottom-right",
-    "margin": { "rows": 1, "columns": 2 }
-  },
-  "theme": {
-    "toast": {
-      "copy":     { "color": "cyan" },
-      "overflow": { "color": "bright-black" },
-      "notice":   { "color": "bright-black" },
-      "hint":     { "color": "magenta" }
-    }
-  }
-}
+```toml
+[tui.toast]
+position = "bottom-right"
+margin = { rows = 1, columns = 2 }
+
+[tui.theme.toast]
+copy     = { color = "cyan" }
+overflow = { color = "bright-black" }
+notice   = { color = "bright-black" }
+hint     = { color = "magenta" }
 ```
 
 Each margin value is 0 to 10.

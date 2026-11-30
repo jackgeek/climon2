@@ -2,7 +2,7 @@
 
 Pure contracts for platform, CLI, daemon and client callers. Core performs no
 process/terminal access and contains no platform selection; its only
-filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
+filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 `test_hook_marker!` is preserved.
 
 ## Public boundaries
@@ -188,13 +188,13 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   case; anything else is a `UsageError`. `select` picks exactly one candidate by
   unique prefix or full ID; no match or ambiguity (listing every full ID) is a
   `SelectionError`.
-- `config`: `ConfigSource::read` reads `config.jsonc` once (absent reads as
+- `config`: `ConfigSource::read` reads `config.toml` once (absent reads as
   `{}`, so every setting takes its default; unreadable is an error). `exec()`
   validates the whole file into `ExecConfig` (scrollback `MaxRows`, an integer
   0..=100000, default 10000, client settings, and the daemon's notification
   `Assembly` limits read from the validated `monitor` section, #98); `attach()` validates only the `client` section into
   `AttachConfig`; `monitor()` validates `client` and `monitor` into
-  `MonitorConfig`, ignoring `scrollback`. JSONC comments and trailing commas are
+  `MonitorConfig`, ignoring `scrollback`. TOML comments are
   accepted; unknown fields are ignored; errors name their class.
   - `MonitorConfig` (spec #73 Configuration model) exists only with an escape
     prefix (`client.escape_prefix may not be null for c2 monitor`); its
@@ -241,7 +241,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     Operating-system limits are left to admission (#120).
 - `preferences::MonitorPreferences` (spec #73 Introduction preference): the
   schema of `monitor-preferences.json` (`FILE_NAME`), which keeps the key
-  introduction's **Don't show again** choice apart from `config.jsonc`.
+  introduction's **Don't show again** choice apart from `config.toml`.
   `to_json` writes version 1, `{"version":1,"suppress_key_introduction":<bool>}`
   and a newline. The schema is additive, so `parse` reads any version from 1
   to the largest `u32`, ignoring unknown fields; anything else (broken JSON,

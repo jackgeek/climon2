@@ -19,12 +19,14 @@ In one write, the same one that enters the alternate screen, the TUI sends:
 1. OSC 4 for indexes 0 to 15, OSC 10 and OSC 11, for the
    [colours](colours.md#querying-the-terminals-colours);
 2. `CSI ? u`, the kitty keyboard protocol query;
-3. `CSI c`, primary device attributes, last.
+3. `CSI ? 1036 $ p`, which asks whether Alt sends Escape (see
+   [Alt sends Escape](#alt-sends-escape));
+4. `CSI c`, primary device attributes, last.
 
 The colour queries are left out when nothing needs RGB values: with
 `tui.color` `"never"` or `NO_COLOR` set, or with `tui.animations` false and
 `tui.theme.drawer.background` set to a colour rather than `"auto"` (the
-[drawer tint](colours.md#the-drawer-tint) needs them). The kitty and
+[drawer tint](colours.md#the-drawer-tint) needs them). The kitty, Alt and
 primary device attributes queries are always sent; no setting turns them off.
 The queries go once per run.
 
@@ -62,6 +64,16 @@ asks for it gets the daemon's answer, and its request never reaches the host.
 
 On a kitty host the TUI can tell Escape from Alt and uses the distinction
 (INP-02); on a legacy host the accepted ambiguity stays.
+
+## Alt sends Escape
+
+xterm in a UTF-8 locale drops Alt by default, so `Alt+T` arrives as `T` and
+`Alt` key bindings never fire. When the reply to `CSI ? 1036 $ p` says the
+mode is reset (`CSI ? 1036 ; 2 $ y`), the TUI sends `CSI ? 1036 h` with the
+kitty push and `CSI ? 1036 l` with the kitty pop, in every release path. Any
+other reply, or none, leaves the mode alone. With the mode set, a session
+receives `Alt` keys as Escape and the key, as most terminals send them, rather
+than without the Alt the host would have dropped.
 
 ## Hosts that answer less
 

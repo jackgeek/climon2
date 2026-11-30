@@ -159,36 +159,33 @@ stays bold. Colour transitions are not attempted.
 
 ## Settings
 
-The settings live in a top-level `tui` section of `config.jsonc`, shared by the
+The settings live in a top-level `tui` section of `config.toml`, shared by the
 monitor and, later, the relay's TUI. Config keys spell it `color`; prose spells
 it colour.
 
-```jsonc
-"tui": {
-  "animations": true,          // false: nothing moves, and the terminal is not queried
-  "color": "auto",             // "auto" | "never"
-  "theme": {
-    "status": {
-      "needs_attention":    { "color": "yellow", "bold": true, "inverted": true },
-      "acknowledged":       { "color": "cyan", "inverted": true },
-      "running":            { "color": "blue", "inverted": true },
-      "idle":               { "color": "default", "inverted": true },
-      "failed":             { "color": "red" },
-      "succeeded":          { "color": "green" },
-      "starting":           { "color": "bright-black" },
-      "awaiting_resources": { "color": "bright-black" },
-      "unavailable":        { "color": "red" },
-      "disconnected":       { "color": "bright-black" },
-      "link_lost":          { "color": "red" },
-      "on_hold":            { "color": "bright-black" },
-      "upgrade":            { "color": "magenta" },
-      "link_disconnected":  { "color": "bright-black" },
-      "dialling":           { "color": "cyan" },
-      "terminating":        { "color": "red" },
-      "removing":           { "color": "bright-black" }
-    }
-  }
-}
+```toml
+[tui]
+animations = true   # false: nothing moves, and the terminal is not queried
+color = "auto"      # "auto" | "never"
+
+[tui.theme.status]
+needs_attention    = { color = "yellow", bold = true, inverted = true }
+acknowledged       = { color = "cyan", inverted = true }
+running            = { color = "blue", inverted = true }
+idle               = { color = "default", inverted = true }
+failed             = { color = "red" }
+succeeded          = { color = "green" }
+starting           = { color = "bright-black" }
+awaiting_resources = { color = "bright-black" }
+unavailable        = { color = "red" }
+disconnected       = { color = "bright-black" }
+link_lost          = { color = "red" }
+on_hold            = { color = "bright-black" }
+upgrade            = { color = "magenta" }
+link_disconnected  = { color = "bright-black" }
+dialling           = { color = "cyan" }
+terminating        = { color = "red" }
+removing           = { color = "bright-black" }
 ```
 
 Each state takes `color`, `bold`, `inverted` and `italic`; a missing one takes
@@ -201,27 +198,24 @@ Every other themed element takes the same shape, `{ "color", "bold",
 background colour: `inverted` keeps the background following the theme, where
 a fixed background would break switching between light and dark.
 
-```jsonc
-"theme": {
-  "drawer": {
-    "highlight": { "inverted": true },                 // the browsing cursor
-    "selected":  { "color": "magenta", "bold": true }, // marker colour when the session has none; bold title
-    "title":     { "bold": true },                     // border titles; their colour follows the border
-    "separator": { "color": "bright-black" },
-    "background": "auto"                               // chrome off only: the tint, or a colour
-  },
-  "palette": {
-    "match":       { "color": "yellow", "bold": true }, // the typed letters within each name
-    "highlight":   { "inverted": true },
-    "keys":        { "color": "default" },               // the key column
-    "unavailable": { "italic": true }                    // with its reason
-  },
-  "bar": {                                              // status drawer and chrome-off status bar
-    "control": { "color": "default" },
-    "mode":    { "color": "cyan" },
-    "error":   { "color": "red" }
-  }
-}
+```toml
+[tui.theme.drawer]
+highlight  = { inverted = true }                # the browsing cursor
+selected   = { color = "magenta", bold = true } # marker colour when the session has none; bold title
+title      = { bold = true }                    # border titles; their colour follows the border
+separator  = { color = "bright-black" }
+background = "auto"                             # chrome off only: the tint, or a colour
+
+[tui.theme.palette]
+match       = { color = "yellow", bold = true } # the typed letters within each name
+highlight   = { inverted = true }
+keys        = { color = "default" }             # the key column
+unavailable = { italic = true }                 # with its reason
+
+[tui.theme.bar]                                 # status drawer and chrome-off status bar
+control = { color = "default" }
+mode    = { color = "cyan" }
+error   = { color = "red" }
 ```
 
 Toast borders are under `theme.toast` ([toasts](toasts.md#border-colour)).

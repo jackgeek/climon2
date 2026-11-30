@@ -196,7 +196,8 @@ monitor-local and bypass shortcut detection and real-user application input.
 The monitor's only queries to the host are its own start-up ones: OSC 4 for
 indexes 0 to 15, OSC 10 and OSC 11 (the colours), the
 [kitty keyboard protocol](TERMS.md#kitty-keyboard-protocol) query `CSI ? u`,
-and last [primary device attributes](TERMS.md#primary-device-attributes)
+the Alt-sends-Escape mode report request `CSI ? 1036 $ p`, and last
+[primary device attributes](TERMS.md#primary-device-attributes)
 (`CSI c`), sent once per run and never on a session's behalf. The monitor
 recognises their replies at any time and drops them, so a late reply never
 reaches a session or a shortcut. The
@@ -413,14 +414,16 @@ and a session's request for another keyboard protocol never reaches the host.
 The monitor alone may switch on the kitty keyboard protocol's disambiguate
 flag on its host, when the host answers `CSI ? u`; it then re-encodes every
 key a session receives into exactly the legacy bytes that host would have sent
-without the flag, honouring the session's cursor and keypad modes. Ordinary
-attach never queries the host and never switches the flag on.
+without the flag, honouring the session's cursor and keypad modes. Likewise,
+when the host reports Alt-sends-Escape (mode 1036) reset, the monitor alone
+sets it, and restores it wherever it pops the flag; a session then receives
+Alt keys as Escape and the key. Ordinary attach never queries the host and
+never switches the flag or the mode on.
 
 Use the shared `client.escape_prefix` and `client.take_control_key`, existing
 defaults and [C0](TERMS.md#c0)-key vocabulary from
 [#64's resolution](https://github.com/jackgeek/climon2/issues/64#issuecomment-6599174136).
-The monitor rejects a null prefix before entering the terminal; null takeover is
-allowed. Ordinary attach semantics are unchanged.
+Both keys always exist; a missing one takes its default. Ordinary attach semantics are unchanged.
 Lowercase prefix+s opens the selector (no-op if already open);
 prefix+x requests exit; prefix+? opens the
 [key introduction/help dialog](../behaviour/monitor/selector.md#key-introduction-and-help),

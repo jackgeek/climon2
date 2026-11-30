@@ -16,7 +16,7 @@ between runs. The **preferences file** is
 `<climon2 home>/monitor-preferences.toml`, and the **saved key bindings file**
 is `<climon2 home>/keybindings.toml`. Both are [TOML](https://toml.io/en/v1.0.0)
 files the monitor writes; a user may edit them too. climon2 never writes
-`config.jsonc`, and the settings there never change these files.
+`config.toml`, and the settings there never change these files.
 
 ## The preferences file
 

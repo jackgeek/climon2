@@ -19,5 +19,5 @@ logs: `~/.climon2`, or the folder `CLIMON2_HOME` names.
 | [install.md](install.md) | Supported platforms and every way to install climon2. |
 | [monitor.md](monitor.md) | Using the monitor: switching sessions, attention, toasts and keys. |
 | [commands.md](commands.md) | Every `c2` command: start, attach, detach, kill and list sessions. |
-| [configuration.md](configuration.md) | Every setting in `config.jsonc`, with defaults and allowed values. |
+| [configuration.md](configuration.md) | Every setting in `config.toml`, with defaults and allowed values. |
 | [terminals.md](terminals.md) | Supported terminals and shells, known limitations, and logs. |

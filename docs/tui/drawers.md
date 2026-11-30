@@ -246,23 +246,18 @@ end state at once: a key pressed while the drawer opens goes to the drawer.
 
 ## Settings
 
-```jsonc
-"tui": {
-  "chrome_dimensions": {
-    "session_drawer": {
-      "small": { "width": "20%" },
-      "large": { "width": "80%" }
-    }
-  },
-  "animation_ms": {
-    "drawer_slide": 150,
-    "drawer_text_fade_out": 100,
-    "drawer_text_fade_in": 100,
-    "toast_border": 400,
-    "toast_hold": 2000,
-    "toast_fade": 300
-  }
-}
+```toml
+[tui.chrome_dimensions.session_drawer]
+small = { width = "20%" }
+large = { width = "80%" }
+
+[tui.animation_ms]
+drawer_slide = 150
+drawer_text_fade_out = 100
+drawer_text_fade_in = 100
+toast_border = 400
+toast_hold = 2000
+toast_fade = 300
 ```
 
 Each `animation_ms` value is 0 to 5000; 0 makes that step immediate. The toast

@@ -143,13 +143,14 @@ waits for another key:
 - the prefix: `This is the prefix`;
 - a key that cannot be bound, with its reason: `Ctrl+I is Tab`;
 - `Ctrl+Alt` with a letter: `Ctrl+Alt is AltGr on Windows`;
+- `Alt+Shift+O`: `Alt+Shift+O looks like the start of another key`;
 - `session.take_control`'s key: `Set client.take_control_key instead`;
 - a key outside the binding vocabulary, such as an F-key:
   `The monitor cannot bind this key`.
 
 A plain character, or `Shift` with a letter, becomes a prefix command. A key
-with `Alt` and a letter is marked: `May not work on macOS without Option as
-Meta, or in the web monitor`. On a legacy host a key the kitty
+with `Alt` and a letter is marked: `May not work on macOS unless Option sends
+Alt`. On a legacy host a key the kitty
 protocol would tell apart is named as sent: `Your terminal sends this as
 Ctrl+S`. When another command has the key, a confirmation asks first, Cancel
 focused, as the [keyboard design](../../../tui/keyboard.md#key-bindings-screen)

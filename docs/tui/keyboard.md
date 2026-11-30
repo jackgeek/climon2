@@ -240,7 +240,7 @@ To remap:
 
 Remaps are saved in `<climon2 home>/keybindings.toml`, which the TUI writes and
 which overrides `tui.keys.bindings` command by command. climon2 never writes
-`config.jsonc`. The relay's TUI reads the same file. Reset removes the saved
+`config.toml`. The relay's TUI reads the same file. Reset removes the saved
 entry.
 
 ## Key hints
@@ -261,26 +261,25 @@ only the status drawer's hint remains. `first_run_hint_shown` in
 
 ## Settings
 
-```jsonc
-"tui": {
-  "keys": {
-    "mode": "direct",
-    "bindings": {
-      "sessions.large": ["Ctrl+Shift+S", "s"],
-      "clipboard.copy": "Ctrl+Y",
-      "session.delete": null
-    }
-  }
-}
+```toml
+[tui.keys]
+mode = "direct"
+
+[tui.keys.bindings]
+"sessions.large" = ["Ctrl+Shift+S", "S"]
+"clipboard.copy" = "Ctrl+Y"
+"session.delete" = []
 ```
 
-`bindings` maps a command ID to a key, a list of up to two keys, or `null` for
-none; a command left out keeps its defaults. Key names ignore case, a letter
+`bindings` maps a command ID, in quotes, to a key, a list of up to two keys,
+or `[]` for none; a command left out keeps its defaults. Key names ignore case, a letter
 names its key (`t` and `T` are one key; an upper-case T is `Shift+T`), and the
 TUI shows keys as Ctrl, Alt, Shift, then the key in upper case. Modifiers
 `Ctrl`, `Ctrl+Shift`, `Alt` and `Alt+Shift` go with letters, `Shift` alone with
 letters as a prefix command, and `Ctrl` or `Alt` with the named navigation
-keys; `Ctrl+Alt` is refused as AltGr on Windows. The full vocabulary, the
+keys; `Ctrl+Alt` is refused as AltGr on Windows, and `Alt+Shift+O` because it
+looks like the start of another key. On xterm the TUI turns on Alt sending
+Escape ([host queries](terminal-queries.md#alt-sends-escape)). The full vocabulary, the
 layering of defaults, settings and saved keys, and every error message are in
 the [configuration guide](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface);
 the saved file is in

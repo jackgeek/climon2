@@ -2,106 +2,116 @@
 
 Every setting in the config file, its default and its allowed values.
 
-climon2 reads an optional `<climon2 home>/config.jsonc`. These are the
+climon2 reads an optional `<climon2 home>/config.toml`. These are the
 defaults:
 
-```jsonc
-{
-  "client": {
-    // Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
-    "escape_prefix": "Ctrl+]",     // null disables escape interception in ordinary attach; the monitor refuses null
-    "take_control_key": "Ctrl+T"   // null disables keyboard takeover
-  },
-  "scrollback": {
-    "max_rows": 10000
-  },
-  "monitor": {
-    "show_key_hints": true,        // false hides the monitor's implicit key hints, never a binding
-    "bell": true,                  // false: no host bell when a toast's title first shows
-    "limits": {
-      "memory": {
-        "total_bytes": 603979776,
-        "client_bytes": 67108864,
-        "history_bytes_per_session": 16777216,
-        "history_bytes_total": 268435456,
-        "queue_bytes_total": 67108864
-      },
-      "history": { "max_rows": 10000 },
-      "resources": {
-        "stack_bytes": 2097152,
-        "max_workers_per_client": 2,
-        "descriptors_per_client": 8,
-        "descriptors_per_load": 4,
-        "descriptor_headroom": 64,
-        "release_bytes": 67108864
-      },
-      "queues": {
-        "request_bytes": 262144,
-        "request_records": 64,
-        "event_bytes": 1048576,
-        "event_records": 1024,
-        "progress_bytes": 65536,
-        "progress_records": 32,
-        "deliveries": 8,
-        "operations": 16
-      },
-      "transfer": { "chunk_bytes": 65536, "drain_records": 64, "drain_payload_bytes": 65536 },
-      "payload": {
-        "wire_frame_bytes": 1048576,
-        "metadata_record_bytes": 16384,
-        "title_bytes": 4096,
-        "notification_title_bytes": 4096,
-        "notification_body_bytes": 8192,
-        "assembly_records": 32,
-        "assembly_bytes": 65536
-      },
-      "scheduling": { "probes": 8, "loads": 2, "starts": 8, "newer_start_burst": 8 },
-      "discovery": {
-        "pass_ms": 30000,
-        "stall_ms": 5000,
-        "batch_records": 128,
-        "batch_bytes": 1048576,
-        "metadata_file_bytes": 262144,
-        "metadata_depth": 32
-      },
-      "deadlines": {
-        "load_ms": 10000,
-        "start_ms": 10000,
-        "operation_ms": 5000,
-        "kill_ms": 10000,
-        "restoration_stall_ms": 5000,
-        "restoration_total_ms": 60000,
-        "delivery_stall_ms": 5000,
-        "leave_ms": 5000,
-        "cleanup_ms": 10000,
-        "shutdown_ms": 10000,
-        "final_host_ms": 1000,
-        "assembly_ms": 5000
-      },
-      "retry": { "initial_ms": 1000, "cap_ms": 30000, "jitter_percent": 20, "admission_ms": 1000 },
-      "ui": {
-        "fps": 30,
-        "client_quantum_ms": 2,
-        "background_quantum_ms": 8,
-        "search_bytes": 4096
-      }
-    }
-  },
-}
+```toml
+[client]
+# Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
+escape_prefix = "Ctrl+]"
+take_control_key = "Ctrl+T"
+
+[scrollback]
+max_rows = 10000
+
+[monitor]
+show_key_hints = true   # false hides the monitor's implicit key hints, never a binding
+bell = true             # false: no host bell when a toast's title first shows
+
+[monitor.limits.memory]
+total_bytes = 603979776
+client_bytes = 67108864
+history_bytes_per_session = 16777216
+history_bytes_total = 268435456
+queue_bytes_total = 67108864
+
+[monitor.limits.history]
+max_rows = 10000
+
+[monitor.limits.resources]
+stack_bytes = 2097152
+max_workers_per_client = 2
+descriptors_per_client = 8
+descriptors_per_load = 4
+descriptor_headroom = 64
+release_bytes = 67108864
+
+[monitor.limits.queues]
+request_bytes = 262144
+request_records = 64
+event_bytes = 1048576
+event_records = 1024
+progress_bytes = 65536
+progress_records = 32
+deliveries = 8
+operations = 16
+
+[monitor.limits.transfer]
+chunk_bytes = 65536
+drain_records = 64
+drain_payload_bytes = 65536
+
+[monitor.limits.payload]
+wire_frame_bytes = 1048576
+metadata_record_bytes = 16384
+title_bytes = 4096
+notification_title_bytes = 4096
+notification_body_bytes = 8192
+assembly_records = 32
+assembly_bytes = 65536
+
+[monitor.limits.scheduling]
+probes = 8
+loads = 2
+starts = 8
+newer_start_burst = 8
+
+[monitor.limits.discovery]
+pass_ms = 30000
+stall_ms = 5000
+batch_records = 128
+batch_bytes = 1048576
+metadata_file_bytes = 262144
+metadata_depth = 32
+
+[monitor.limits.deadlines]
+load_ms = 10000
+start_ms = 10000
+operation_ms = 5000
+kill_ms = 10000
+restoration_stall_ms = 5000
+restoration_total_ms = 60000
+delivery_stall_ms = 5000
+leave_ms = 5000
+cleanup_ms = 10000
+shutdown_ms = 10000
+final_host_ms = 1000
+assembly_ms = 5000
+
+[monitor.limits.retry]
+initial_ms = 1000
+cap_ms = 30000
+jitter_percent = 20
+admission_ms = 1000
+
+[monitor.limits.ui]
+fps = 30
+client_quantum_ms = 2
+background_quantum_ms = 8
+search_bytes = 4096
 ```
 
-**The file format.** It is JSON that also allows `//` and `/* */` comments
-and trailing commas. A comment counts as a space: it can split two tokens but
-never joins them. So `1/* c */0000` is an error, not `10000`.
+**The file format.** It is [TOML](https://toml.io/en/v1.0.0): `# ` starts a
+comment, and a key may be set only once. A `[section]` line starts a table, so
+`[monitor.limits.memory]` holds `monitor.limits.memory.total_bytes`.
 
 **Missing and unknown settings.** A missing file, object or field means the
 default. Fields climon2 does not know are ignored.
 
 **Keys.** A key setting can be `Ctrl+A` to `Ctrl+Z`, `Ctrl+[`, `Ctrl+\`,
-`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. `null` turns the binding off.
-`take_control_key` cannot be `Ctrl+[` (that is Escape), and the two bindings
-cannot be the same key. If `escape_prefix` is `null`, there is no detach key,
-so closing the last client ends the session.
+`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. Both keys always exist: leave
+one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
+Escape), and the two bindings cannot be the same key.
 
 **Scrollback.** `scrollback.max_rows` (0 to 100000, default 10000) is how many
 rows of normal-screen history a session keeps for redrawing. It is set when the
@@ -136,7 +146,7 @@ Each limit is a whole number in this range:
   more.
 - Everything else: at least 1. The upper bound is 4294967295 for counts, for
   `transfer.chunk_bytes`, and for the `payload` byte limits other than
-  `assembly_bytes`. Other byte limits go up to 18446744073709551615.
+  `assembly_bytes`. Other byte limits go up to 9223372036854775807.
 
 The limits must also fit together:
 
@@ -188,12 +198,11 @@ with the parser, plus the library's share). The monitor redraws whenever the
 session changes size.
 
 **Who reads what.** `exec` checks the whole file before it starts the session.
-`attach` checks only `client`. The monitor checks `client` and `monitor`, and
-refuses a `null` `escape_prefix`. `list` and `kill` do not read the file.
+`attach` checks only `client`. The monitor checks `client` and `monitor`.
+`list` and `kill` do not read the file.
 
-Any error exits 125 before anything starts. Errors include: bad JSONC,
-repeated keys, wrong types, `null` for a setting that cannot be turned off,
-bad key names, two bindings on one key, values out of range, limits that do
+Any error exits 125 before anything starts. Errors include: bad TOML,
+repeated keys, wrong types, bad key names, two bindings on one key, values out of range, limits that do
 not fit together, and, for the monitor, limits too small for its terminal
 model.
 
@@ -209,79 +218,78 @@ No command reads these settings yet. They belong to the redesigned monitor
 interface, whose design is in [`docs/tui/`](../../tui/README.md), and the
 relay's interface will share them. They sit in a new top-level `tui` section:
 
-```jsonc
-"tui": {
-  "show_key_hints": true,        // false hides the command palette hint and the first-run toast
-  "chrome_dimensions": {
-    "session_drawer": {
-      "small": { "width": "20%" },  // cells, or "N%" of the terminal's width
-      "large": { "width": "80%" }
-    }
-  },
-  "animations": true,            // false: nothing moves, and colours are not queried
-  "animation_ms": {
-    "drawer_slide": 150,
-    "drawer_text_fade_out": 100,
-    "drawer_text_fade_in": 100,
-    "toast_border": 400,
-    "toast_hold": 2000,
-    "toast_fade": 300
-  },
-  "toast": {
-    "position": "bottom-right",  // top, center or bottom, then -left, -middle or -right
-    "margin": { "rows": 1, "columns": 2 }
-  },
-  "color": "auto",               // "never": no colour (NO_COLOR also does this)
-  "theme": {
-    "status": {
-      "needs_attention":    { "color": "yellow", "bold": true, "inverted": true },
-      "acknowledged":       { "color": "cyan", "inverted": true },
-      "running":            { "color": "blue", "inverted": true },
-      "idle":               { "color": "default", "inverted": true },
-      "failed":             { "color": "red" },
-      "succeeded":          { "color": "green" },
-      "starting":           { "color": "bright-black" },
-      "awaiting_resources": { "color": "bright-black" },
-      "unavailable":        { "color": "red" },
-      "disconnected":       { "color": "bright-black" },
-      "link_lost":          { "color": "red" },
-      "on_hold":            { "color": "bright-black" },
-      "upgrade":            { "color": "magenta" },
-      "link_disconnected":  { "color": "bright-black" },
-      "dialling":           { "color": "cyan" },
-      "terminating":        { "color": "red" },
-      "removing":           { "color": "bright-black" }
-    },
-    "toast": {
-      "copy":     { "color": "cyan" },
-      "overflow": { "color": "bright-black" },
-      "notice":   { "color": "bright-black" },
-      "hint":     { "color": "magenta" }
-    },
-    "drawer": {
-      "highlight": { "inverted": true },
-      "selected":  { "color": "magenta", "bold": true },
-      "title":     { "bold": true },
-      "separator": { "color": "bright-black" },
-      "background": "auto"
-    },
-    "palette": {
-      "match":       { "color": "yellow", "bold": true },
-      "highlight":   { "inverted": true },
-      "keys":        { "color": "default" },
-      "unavailable": { "italic": true }
-    },
-    "bar": {
-      "control": { "color": "default" },
-      "mode":    { "color": "cyan" },
-      "error":   { "color": "red" }
-    }
-  },
-  "keys": {
-    "mode": "direct",            // "direct": commands on their own keys; "prefixed": every command needs the prefix
-    "bindings": {}               // command ID to a key, up to two keys, or null
-  }
-}
+```toml
+[tui]
+show_key_hints = true      # false hides the command palette hint and the first-run toast
+animations = true          # false: nothing moves, and colours are not queried
+color = "auto"             # "never": no colour (NO_COLOR also does this)
+
+[tui.chrome_dimensions.session_drawer]
+small = { width = "20%" }  # cells, or "N%" of the terminal's width
+large = { width = "80%" }
+
+[tui.animation_ms]
+drawer_slide = 150
+drawer_text_fade_out = 100
+drawer_text_fade_in = 100
+toast_border = 400
+toast_hold = 2000
+toast_fade = 300
+
+[tui.toast]
+position = "bottom-right"  # top, center or bottom, then -left, -middle or -right
+margin = { rows = 1, columns = 2 }
+
+[tui.theme.status]
+needs_attention    = { color = "yellow", bold = true, inverted = true }
+acknowledged       = { color = "cyan", inverted = true }
+running            = { color = "blue", inverted = true }
+idle               = { color = "default", inverted = true }
+failed             = { color = "red" }
+succeeded          = { color = "green" }
+starting           = { color = "bright-black" }
+awaiting_resources = { color = "bright-black" }
+unavailable        = { color = "red" }
+disconnected       = { color = "bright-black" }
+link_lost          = { color = "red" }
+on_hold            = { color = "bright-black" }
+upgrade            = { color = "magenta" }
+link_disconnected  = { color = "bright-black" }
+dialling           = { color = "cyan" }
+terminating        = { color = "red" }
+removing           = { color = "bright-black" }
+
+[tui.theme.toast]
+copy     = { color = "cyan" }
+overflow = { color = "bright-black" }
+notice   = { color = "bright-black" }
+hint     = { color = "magenta" }
+
+[tui.theme.drawer]
+highlight  = { inverted = true }
+selected   = { color = "magenta", bold = true }
+title      = { bold = true }
+separator  = { color = "bright-black" }
+background = "auto"
+
+[tui.theme.palette]
+match       = { color = "yellow", bold = true }
+highlight   = { inverted = true }
+keys        = { color = "default" }
+unavailable = { italic = true }
+
+[tui.theme.bar]
+control = { color = "default" }
+mode    = { color = "cyan" }
+error   = { color = "red" }
+
+[tui.keys]
+mode = "direct"            # "direct": commands on their own keys; "prefixed": every command needs the prefix
+
+[tui.keys.bindings]        # command ID, in quotes, to a key or a list of up to two keys
+# "clipboard.copy" = "Ctrl+Y"
+# "sessions.large" = ["Ctrl+Shift+S", "S"]
+# "session.delete" = []
 ```
 
 **Who reads it.** The monitor checks `client`, `monitor` and `tui`. `exec`
@@ -341,7 +349,7 @@ ANSI names follow your terminal's theme; the others do not.
 `theme`, takes `color` and the true-or-false styles `bold`, `inverted` and
 `italic`: the session list's highlighted row, selected session, titles and
 separators (`drawer`), the command palette (`palette`) and the status bar's
-slots (`bar`). A missing field takes the default above; `null` is an error. A
+slots (`bar`). A missing field takes the default above. A
 toast border under `theme.toast` reads only `color`. Borders follow the
 session's own colour and have no setting. `drawer.background` colours the
 drawers with chrome off: `"auto"` blends your terminal's own background
@@ -352,7 +360,8 @@ paints it.
 until you switch it in the monitor, which remembers your choice.
 `keys.bindings` changes a command's keys; the
 [keyboard design](../../tui/keyboard.md) lists every command and its default.
-Each value is a key, a list of up to two keys, or `null` for none.
+Each command ID is written in quotes, because it contains dots, and its value
+is a key, a list of up to two keys, or `[]` for none.
 
 A key is written as its modifiers and its key joined by `+`. Names ignore
 case and modifiers may come in any order, so `ctrl+t` and `Ctrl+T` are the
@@ -369,8 +378,10 @@ upper case. A key is one of:
 - `Ctrl+`, `Ctrl+Shift+`, `Alt+` or `Alt+Shift+` and a letter.
   `Ctrl+Shift+` keys work only in terminals with the
   [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol).
-  `Alt+` keys may not work on macOS unless the terminal sends Option as Meta,
-  or in the web monitor.
+  `Alt+` keys may not work on macOS unless the terminal sends Option as Alt
+  (Meta), or in the web monitor; Zellij's default keys take `Alt+F`, `N`,
+  `I`, `O`, `H`, `J`, `K`, `L` and `P`, and `Alt+Shift+P`. `Alt+Shift+O` cannot
+  be bound, because it looks like the start of another key.
 - `Ctrl+` or `Alt+` and `Up`, `Down`, `Left`, `Right`, `PageUp`, `PageDown`,
   `Home` or `End`.
 - `Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. `Ctrl+5`, `Ctrl+6` and
@@ -393,12 +404,12 @@ win over this setting, and take their key from any command that had it.
 **The take-control key.** `client.take_control_key` will default to `t`, in
 the monitor and in `c2 attach`, which takes control only while the session is
 shown as controlled elsewhere or not controlled here. It is a key as above
-other than an unmodified named key, or `null` to turn it off. A plain
+other than an unmodified named key; it cannot be turned off. A plain
 character or `Shift` and a letter never clashes with anything, because typed
 keys reach no session while the placeholder shows. With `Ctrl` or `Alt` it
 cannot be the prefix or any command's key, nor a key that cannot be bound.
 
-**Error messages.** Each starts `config.jsonc is invalid:` and names the
+**Error messages.** Each starts `config.toml is invalid:` and names the
 setting by its full path. The first error found is reported:
 
 - `tui.animation_ms.toast_hold must be an integer from 0 to 5000`
@@ -418,4 +429,5 @@ setting by its full path. The first error found is reported:
 The reasons for keys that cannot be bound are `Ctrl+C is interrupt`,
 `Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
 `Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
-`Ctrl+M is Enter`, `Ctrl+[ is Escape` and `Ctrl+Alt is AltGr on Windows`.
+`Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows` and
+`Alt+Shift+O looks like the start of another key`.

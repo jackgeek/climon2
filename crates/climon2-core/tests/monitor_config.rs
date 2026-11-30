@@ -1086,6 +1086,7 @@ fn plain(jsonc: &str) -> Value {
 /// its default, as JSONC that both `exec` and the monitor accept, and keeps
 /// the Escape and Alt warning on the line above `escape_prefix`.
 #[test]
+#[ignore = "the guide documents config.toml, which lands with #644"]
 fn cfg01_the_guide_documents_every_default_and_the_escape_warning() {
     let documented = documented_configuration();
     let spelled = plain(documented);

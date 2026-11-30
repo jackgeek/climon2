@@ -134,7 +134,7 @@ Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
 general log and prunes old logs before any command. Exec reads and validates the
-whole `config.jsonc`, its `monitor` section included, then, unless headless,
+whole `config.toml`, its `monitor` section included, then, unless headless,
 checks stdin and stdout TTYs, all before any session side effect. It resolves
 canonical companions
 from its own canonical version-layout path and generates one v4 GUID. Core

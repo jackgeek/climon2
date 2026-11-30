@@ -86,8 +86,8 @@ the owner, before the code that depends on it:
   with SET-01 to SET-08: types, ranges and messages, case-insensitive keys
   with `Shift`, `Alt` and `Alt+Shift`, `tui.show_key_hints`, and
   `monitor-preferences.toml` and `keybindings.toml` replacing the JSON files.
-  Whether `config.jsonc` itself becomes TOML is
-  [its own issue](https://github.com/jackgeek/climon2/issues/644).
+  The config file itself becomes `config.toml`
+  ([its own issue](https://github.com/jackgeek/climon2/issues/644)).
 - **Done:** the [annotations drawer specification](../for-humans/behaviour/monitor/annotations.md)
   with ANN-01 to ANN-08.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single

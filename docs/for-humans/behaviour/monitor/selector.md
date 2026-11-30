@@ -307,7 +307,7 @@ first shown, once that frame has been written to the host, including initial
 and queued presentations, not every frame, resize, hint change, dismissal or
 coalesced request, and not for a toast dismissed before its title showed. Missing file/object/field uses the default.
 Read one [climon2-home](../../../../GLOSSARY.md#installation)
-[JSONC](../../protocol/TERMS.md#jsonc) snapshot before terminal setup; wrong types/null,
+[TOML](../../protocol/TERMS.md#toml) snapshot before terminal setup; wrong types/null,
 duplicate known fields or unreadable/malformed input fail explicitly.
 Unknown/unrelated settings are ignored. There is no live reload.
 Disabling bell changes neither visual toasts nor host program-status reports.

@@ -21,11 +21,10 @@ No session selected
                      Press Ctrl+] then x to exit.
 ```
 
-Before it touches your terminal, it reads `config.jsonc` once: your
+Before it touches your terminal, it reads `config.toml` once: your
 `client.escape_prefix` and `client.take_control_key` settings (or their
 defaults) and the `monitor` section. See [configuration](configuration.md).
-Every monitor action starts with the escape prefix, so the monitor refuses a
-`null` prefix. A bad setting is reported, with status 125, before your
+A bad setting is reported, with status 125, before your
 terminal changes. Editing the file while the monitor runs has no effect.
 
 ## Keys
@@ -203,7 +202,7 @@ escape prefix:
   prefix, so it cannot.
 
 Your choice is saved in `<climon2 home>/monitor-preferences.json`, apart from
-`config.jsonc`: `{"version":1,"suppress_key_introduction":true}`. Every
+`config.toml`: `{"version":1,"suppress_key_introduction":true}`. Every
 release can read it. The monitor writes it only when you change the box: it
 writes a new file that only you can read, then renames it over the old one.
 If the file cannot be read or is broken, the dialog opens and says why. If

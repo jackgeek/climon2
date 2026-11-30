@@ -27,7 +27,7 @@ The operation comes from the `CLIMON2_CLIENT_STARTUP` startup envelope (core
 `startup_envelope`, at most 4096 bytes), which the CLI sets: `attach` with the
 exact validated client settings, or `kill`. A present envelope is used exactly
 or rejected. Without one, a directly started client reads and validates the
-`client` section of `config.jsonc` and attaches.
+`client` section of `config.toml` and attaches.
 
 Both operations go through this release's own
 [client library](#client-library-libclimon2_clientdylib-libclimon2_clientso-climon2_clientdll)

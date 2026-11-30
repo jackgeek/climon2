@@ -87,7 +87,7 @@ the implementation obligations below.
 ## Configuration and communication of limits
 
 Operational settings live in the existing
-[climon2-home](../../../../GLOSSARY.md#installation) [JSONC](../../protocol/TERMS.md#jsonc)
+[climon2-home](../../../../GLOSSARY.md#installation) [TOML](../../protocol/TERMS.md#toml)
 configuration, under `monitor.limits`. Read and validate one snapshot before
 changing the [host](../../../../GLOSSARY.md#sessions) terminal. No live reload is implied.
 Tables below name fields relative to `monitor.limits`; omitted fields use their

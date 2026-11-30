@@ -226,10 +226,11 @@ JavaScript Object Notation, a text format for objects, arrays, strings, numbers,
 booleans, and null. JSON wire examples in this reference show message bodies,
 not their length prefixes or type bytes.
 
-## JSONC
+## TOML
 
-JSON with `//` and `/* */` comments and trailing commas. Comments separate tokens
-but never join them. It is used for local startup configuration, not daemon wire bodies.
+[Tom's Obvious Minimal Language](https://toml.io/en/v1.0.0), a text format of
+tables and key-value pairs with `#` comments. It is used for local startup
+configuration and the monitor's saved files, not daemon wire bodies.
 
 ## Kitty keyboard protocol
 

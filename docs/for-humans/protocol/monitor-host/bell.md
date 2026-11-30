@@ -16,7 +16,7 @@ b"\x07"
 
 Startup boolean `monitor.bell` defaults to true. Validate one
 [climon2-home](../../../../GLOSSARY.md#installation)
-[JSONC](../TERMS.md#jsonc) snapshot before terminal setup; missing file/object/field uses the default,
+[TOML](../TERMS.md#toml) snapshot before terminal setup; missing file/object/field uses the default,
 wrong types/null and duplicate known fields fail, and there is no live reload.
 Unknown/unrelated settings are ignored. False suppresses this byte, not the
 toast or [OSC](../TERMS.md#osc) 7501 reporting.
