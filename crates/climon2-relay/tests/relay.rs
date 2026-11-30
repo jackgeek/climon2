@@ -644,14 +644,14 @@ fn assert_links_are_private(home: &Path) {
     }
 }
 
-/// LIM-02 at the Relay layer (LM5-6, CM25): the relay reads `relay.limits`
+/// LLIM-02 at the Relay layer (LM5-6, CM25): the relay reads `relay.limits`
 /// once, at its start, and logs the effective values there: a 268435456-byte
 /// memory total by default, the values the file sets, and none of the
 /// fields that exist only for the monitor, which it ignores whatever they
 /// hold. A file changed while it runs changes nothing until the next start,
 /// which refuses the file's invalid limits explicitly.
 #[test]
-fn lim_02_relay_limits_are_read_once_at_the_start_and_logged() {
+fn llim_02_relay_limits_are_read_once_at_the_start_and_logged() {
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     listening(&mut terminal);
@@ -715,12 +715,12 @@ fn refusal(home: &Isolation) -> String {
     rows.concat()
 }
 
-/// LIM-02 at the Relay layer (LM5): invalid `relay.limits` is a start
+/// LLIM-02 at the Relay layer (LM5): invalid `relay.limits` is a start
 /// failure, 125, that names the settings and the log, and the relay binds
 /// and locks nothing: a setting out of its range, settings that disagree,
 /// a wrong type, and a record ceiling below the least a link allows.
 #[test]
-fn lim_02_invalid_relay_limits_are_a_start_failure() {
+fn llim_02_invalid_relay_limits_are_a_start_failure() {
     for (limits, reason) in [
         (
             r#"{"queues": {"event_records": 0}}"#,

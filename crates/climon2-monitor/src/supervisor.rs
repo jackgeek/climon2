@@ -5809,11 +5809,11 @@ mod tests {
         supervisor.stop();
     }
 
-    /// LIM-01 (#503; resolution #412, item 2): the links held to relays
+    /// LLIM-01 (#503; resolution #412, item 2): the links held to relays
     /// count against the same limits as every client: their descriptors
     /// and their bytes leave the rest, and their bytes are reserved.
     ///
-    /// LIM-01 (Monitor): a link's cost counts against local admission.
+    /// LLIM-01 (Monitor): a link's cost counts against local admission.
     #[test]
     fn the_links_held_count_against_admission() {
         let id = session(0x71, 1);

@@ -1,6 +1,6 @@
 //! The PERF-01 workload matrix (docs/for-humans/behaviour/monitor/acceptance.md, PERF-01): the
 //! evidence points, the scenarios each runs and the fixed output rates each
-//! scenario's sessions write at; and LIM-07's relay flood
+//! scenario's sessions write at; and LLIM-07's relay flood
 //! (docs/for-humans/behaviour/monitor-link/acceptance.md), the same job with
 //! remote sessions in place of half the local ones.
 
@@ -117,7 +117,7 @@ pub enum Scenario {
     ContinuousArrivals,
     /// The newest sessions' daemons never answer while older ones start.
     StalledNewerStarts,
-    /// LIM-07: half the sessions are remote, behind a relay, and flood it
+    /// LLIM-07: half the sessions are remote, behind a relay, and flood it
     /// while the hub monitor reads the link slowly.
     RelayFlood,
 }
@@ -210,11 +210,13 @@ impl Case {
 }
 
 impl fmt::Display for Case {
-    /// The case's stable ID: a relay flood is LIM-07's, of one release.
+    /// The case's stable ID: a relay flood is LLIM-07's, of one release.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (geometry, population) = (self.geometry, self.population);
         match self.scenario {
-            Scenario::RelayFlood => write!(formatter, "LIM-07/{geometry}/{population}/relay-flood"),
+            Scenario::RelayFlood => {
+                write!(formatter, "LLIM-07/{geometry}/{population}/relay-flood")
+            }
             scenario => write!(
                 formatter,
                 "PERF-01/{geometry}/{population}/{}/{scenario}",
@@ -237,7 +239,7 @@ fn populations(geometry: Geometry) -> [Population; 3] {
 
 /// Every case at the given geometries, in matrix order: geometry, then
 /// population, then releases, then scenario; after each geometry's PERF-01
-/// cases, its LIM-07 relay floods of many sessions, 10 and the largest.
+/// cases, its LLIM-07 relay floods of many sessions, 10 and the largest.
 pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
     let mut cases = Vec::new();
     for &geometry in geometries {
@@ -313,7 +315,7 @@ mod tests {
         );
     }
 
-    /// LIM-07: each geometry floods a relay from many sessions, 10 and its
+    /// LLIM-07: each geometry floods a relay from many sessions, 10 and its
     /// largest population, once each, with one release; half of them,
     /// rounded down, are remote. PERF-01's cases have none.
     #[test]
@@ -328,15 +330,15 @@ mod tests {
         assert_eq!(
             ids(GEOMETRIES[0]),
             [
-                ("LIM-07/80x24/10/relay-flood".to_owned(), 5),
-                ("LIM-07/80x24/100/relay-flood".to_owned(), 50),
+                ("LLIM-07/80x24/10/relay-flood".to_owned(), 5),
+                ("LLIM-07/80x24/100/relay-flood".to_owned(), 50),
             ]
         );
         assert_eq!(
             ids(GEOMETRIES[2]),
             [
-                ("LIM-07/500x200/10/relay-flood".to_owned(), 5),
-                ("LIM-07/500x200/capacity/relay-flood".to_owned(), 50),
+                ("LLIM-07/500x200/10/relay-flood".to_owned(), 5),
+                ("LLIM-07/500x200/capacity/relay-flood".to_owned(), 50),
             ]
         );
         let cases = matrix(&GEOMETRIES);

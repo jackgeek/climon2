@@ -260,12 +260,12 @@ mod tests {
         );
     }
 
-    /// LOSS-07 (K6, K8, K10) and SEL-02 (#199, item 2): how each ending
+    /// LOSS-07 (K6, K8, K10) and LSEL-02 (#199, item 2): how each ending
     /// goes on, the word its rows' diagnostic gives, and what its rows say
     /// while the link is down: every close reason maps onto one of the
     /// four labels.
     #[test]
-    fn loss_07_and_sel_02_each_ending_has_its_pace_and_its_rows_label() {
+    fn loss_07_and_lsel_02_each_ending_has_its_pace_and_its_rows_label() {
         use Label::{Disconnected, LinkLost, OnHold};
         let paces = [
             (RelayClose::Cut, Pace::Slow, "cut", OnHold),

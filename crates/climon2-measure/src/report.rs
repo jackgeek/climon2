@@ -55,7 +55,7 @@ pub struct Run {
     pub display_bytes: u64,
     /// The most sessions seen waiting to start or for resources.
     pub backlog_max: Option<u32>,
-    /// The relay of a LIM-07 relay flood.
+    /// The relay of a LLIM-07 relay flood.
     pub relay: Option<Relayed>,
     pub notes: Vec<String>,
 }
@@ -71,7 +71,7 @@ pub enum Outcome {
 }
 
 /// The outcome `runs` show: the monitor's findings, or a relay flood's
-/// relay findings alone, as LIM-07 sets no latency or throughput target.
+/// relay findings alone, as LLIM-07 sets no latency or throughput target.
 /// Standalone runs are the comparison and set no target.
 pub fn outcome(case: &Case, runs: &[Run]) -> Outcome {
     let monitors = runs.iter().filter(|run| run.mode == Mode::Monitor);
@@ -272,7 +272,7 @@ impl Report {
     /// The readable summary: environment, the failed cases needing a
     /// disposition, the qualification and one row per run.
     pub fn to_markdown(&self) -> String {
-        let mut text = String::from("# PERF-01 and LIM-07 measurement\n\n## Environment\n\n");
+        let mut text = String::from("# PERF-01 and LLIM-07 measurement\n\n## Environment\n\n");
         for (name, value) in &self.environment.entries {
             let _ = writeln!(text, "- **{name}:** {value}");
         }
@@ -323,7 +323,7 @@ impl Report {
         if rows.is_empty() {
             return rows;
         }
-        "\n## Relays (LIM-07: within relay.limits, no latency or throughput target)\n\n\
+        "\n## Relays (LLIM-07: within relay.limits, no latency or throughput target)\n\n\
          | Case | Relay CPU % | Relay RSS mean/max MiB | Memory total MiB | Remote admitted | \
          Link B/s | Link MiB | Streams opened/fell behind/ended | Outcome |\n|---|---|---|---|---|---|---|---|---|\n"
             .to_owned()
@@ -637,7 +637,7 @@ mod tests {
         }
     }
 
-    /// LIM-07 sets no latency or throughput target: a relay flood's run is
+    /// LLIM-07 sets no latency or throughput target: a relay flood's run is
     /// held only to its relay's findings, whatever its latencies and
     /// admission show.
     #[test]
@@ -677,10 +677,10 @@ mod tests {
         };
         let markdown = report.to_markdown();
         for line in [
-            "# PERF-01 and LIM-07 measurement",
-            "## Relays (LIM-07: within relay.limits, no latency or throughput target)",
-            "| `LIM-07/80x24/10/relay-flood` | 12.5 | 3.0/4.0 | 256.0 | 4/5 | 262144 | 5.0 | 7/2/3 | met |",
-            "| `LIM-07/80x24/10/relay-flood` | monitor | defaults | 9/100 |",
+            "# PERF-01 and LLIM-07 measurement",
+            "## Relays (LLIM-07: within relay.limits, no latency or throughput target)",
+            "| `LLIM-07/80x24/10/relay-flood` | 12.5 | 3.0/4.0 | 256.0 | 4/5 | 262144 | 5.0 | 7/2/3 | met |",
+            "| `LLIM-07/80x24/10/relay-flood` | monitor | defaults | 9/100 |",
         ] {
             assert!(markdown.contains(line), "{line}\n{markdown}");
         }

@@ -1201,7 +1201,7 @@ mod tests {
         assert_eq!(terminal.error(), None);
     }
 
-    /// SEL-04 and REC-02 (pure supplement): an Acquire the end of the
+    /// LSEL-04 and REC-02 (pure supplement): an Acquire the end of the
     /// connection gave up, answered as refused after it because there was
     /// no client left to submit it to, is the loss's symptom too and not
     /// shown, so the row's diagnostic says why. One asked for after the end

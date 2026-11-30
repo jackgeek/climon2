@@ -1,4 +1,4 @@
-//! LIM-07 (docs/for-humans/behaviour/monitor-link/acceptance.md; resolution
+//! LLIM-07 (docs/for-humans/behaviour/monitor-link/acceptance.md; resolution
 //! #412, items 2, 5, 6 and 11): what a relay flood shows of the relay. The
 //! relay stays within `relay.limits`, and the hub monitor's measured totals
 //! count remote sessions as local ones. No latency or throughput target is
@@ -117,7 +117,7 @@ mod tests {
         }
     }
 
-    /// LIM-07: resident memory up to the memory total is within it, a byte
+    /// LLIM-07: resident memory up to the memory total is within it, a byte
     /// more is not; a flood with no remote session measured is a finding.
     #[test]
     fn the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured() {

@@ -53,11 +53,11 @@ fn pair_01_pairing_takes_four_messages_on_its_own_connection() {
     );
 }
 
-/// SEL-05 (#199, item 5): each end's suggested name, the relay's host name
+/// LSEL-05 (#199, item 5): each end's suggested name, the relay's host name
 /// that becomes the hub monitor's default name for it, crosses only inside
 /// the pairing's encrypted confirmation, never in the clear.
 #[test]
-fn sel_05_suggested_names_cross_only_encrypted() {
+fn lsel_05_suggested_names_cross_only_encrypted() {
     let (invitations, pin) = invited();
     let mut harness = Harness::new(pairing_hub(&pin), pairing_relay(&invitations));
     harness.run();

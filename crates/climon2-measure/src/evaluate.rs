@@ -132,10 +132,10 @@ pub enum Finding {
     NotAdmitted { admitted: u32, offered: u32 },
     /// A measured requirement without 25% headroom below the embedded one.
     Requirement(Requirement),
-    /// LIM-07: the relay's resident memory rose above its
+    /// LLIM-07: the relay's resident memory rose above its
     /// `relay.limits.memory.total_bytes`.
     RelayMemory { resident_max: u64, total_bytes: u64 },
-    /// LIM-07: no remote session had a client once the hub monitor was
+    /// LLIM-07: no remote session had a client once the hub monitor was
     /// ready, so nothing remote was measured.
     NoRemote { offered: u32 },
 }

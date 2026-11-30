@@ -1,4 +1,4 @@
-//! #514 (spec #488): LIM-02 at the Contract layer. The relay reads a
+//! #514 (spec #488): LLIM-02 at the Contract layer. The relay reads a
 //! `relay.limits` section with `monitor.limits`' field names, defaults and
 //! validation wherever a field applies (queues, transfers, payloads,
 //! discovery, scheduling, resources, deadlines and a memory total), a
@@ -219,7 +219,7 @@ fn at(path: &str, value: u64) -> (&str, Value) {
     (path, json!(value))
 }
 
-/// LIM-02 (LM5-6): a missing file, section, object or field means the
+/// LLIM-02 (LM5-6): a missing file, section, object or field means the
 /// documented default for every setting, the memory total 268435456 bytes.
 #[test]
 fn lim02_missing_objects_and_fields_mean_every_documented_default() {
@@ -237,7 +237,7 @@ fn lim02_missing_objects_and_fields_mean_every_documented_default() {
     }
 }
 
-/// LIM-02 (LM5): every setting accepts each end of its range, as the
+/// LLIM-02 (LM5): every setting accepts each end of its range, as the
 /// monitor's does, with the totals at their highest. The ends a rule
 /// between settings refuses are checked against those rules below.
 #[test]
@@ -277,7 +277,7 @@ fn lim02_every_setting_accepts_each_end_of_its_range() {
     }
 }
 
-/// LIM-02 (LM5): one past either end of every range is refused in the
+/// LLIM-02 (LM5): one past either end of every range is refused in the
 /// monitor's shape, naming the setting by its `relay.limits` path.
 #[test]
 fn lim02_one_past_every_range_is_refused_by_its_relay_name() {
@@ -305,7 +305,7 @@ fn lim02_one_past_every_range_is_refused_by_its_relay_name() {
     }
 }
 
-/// LIM-02 (LM5): null, wrong types and duplicate known fields are errors
+/// LLIM-02 (LM5): null, wrong types and duplicate known fields are errors
 /// for every setting and every group.
 #[test]
 fn lim02_null_wrong_types_and_duplicates_are_errors() {
@@ -333,7 +333,7 @@ fn lim02_null_wrong_types_and_duplicates_are_errors() {
     }
 }
 
-/// LIM-02 (LM5): the monitor's fields for terminal models, history and the
+/// LLIM-02 (LM5): the monitor's fields for terminal models, history and the
 /// UI do not exist for the relay, so they are ignored as any unknown field
 /// is, whatever their value; so is an unknown field.
 #[test]
@@ -353,7 +353,7 @@ fn lim02_fields_that_exist_only_for_the_monitor_are_ignored() {
     assert_eq!(effective(text), defaults());
 }
 
-/// LIM-02 (LM5-6): the queue total and every other byte budget fit the
+/// LLIM-02 (LM5-6): the queue total and every other byte budget fit the
 /// memory total; each client's queues fit the queue total; accepted at the
 /// limit and refused one past it, naming both settings.
 #[test]
@@ -400,7 +400,7 @@ fn lim02_budgets_fit_the_memory_total_and_queues_the_queue_total() {
     }
 }
 
-/// LIM-02 (LM5): the client library's whole share, its request and event
+/// LLIM-02 (LM5): the client library's whole share, its request and event
 /// queues, one wire frame and its 1048576-byte instance allocation, fits
 /// the memory total.
 #[test]
@@ -429,7 +429,7 @@ fn lim02_the_client_library_share_fits_the_memory_total() {
     );
 }
 
-/// LIM-02 (LM5): the monitor's rules between one client's queues,
+/// LLIM-02 (LM5): the monitor's rules between one client's queues,
 /// transfers and payloads hold for the relay, by its own names.
 #[test]
 fn lim02_the_rules_between_queues_transfers_and_payloads_hold() {
@@ -459,7 +459,7 @@ fn lim02_the_rules_between_queues_transfers_and_payloads_hold() {
     }
 }
 
-/// LIM-02 (LM1, LM5): the relay's settings set the startup limits of the
+/// LLIM-02 (LM1, LM5): the relay's settings set the startup limits of the
 /// client instances it creates, each from the setting the native contract
 /// names, the library's share as its client budget; and its admission
 /// works within its own memory total.

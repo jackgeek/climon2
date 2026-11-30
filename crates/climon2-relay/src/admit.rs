@@ -254,11 +254,11 @@ mod tests {
     /// One connection's buffers.
     const BUFFERS: u64 = 16_384 + MIB;
 
-    /// LIM-03 (pure): with room for one release and one client, the first
+    /// LLIM-03 (pure): with room for one release and one client, the first
     /// stream's client is admitted with the configured stack and the second
     /// is short, saying what is; freeing the first admits it.
     #[test]
-    fn lim_03_a_client_past_the_total_is_short_until_one_is_freed() {
+    fn llim_03_a_client_past_the_total_is_short_until_one_is_freed() {
         let admitting = admitting(RELEASE + CLIENT + 2 * CLIENT - 1);
         let release = admitting.release(&version("2.4.0"), || loaded(requirements()));
         assert!(release.is_ok());
@@ -285,10 +285,10 @@ mod tests {
         );
     }
 
-    /// LIM-03 (pure): each open connection's buffers come out of the total,
+    /// LLIM-03 (pure): each open connection's buffers come out of the total,
     /// until it closes.
     #[test]
-    fn lim_03_open_connections_hold_their_buffers_outside_admission() {
+    fn llim_03_open_connections_hold_their_buffers_outside_admission() {
         let admitting = admitting(RELEASE + BUFFERS);
         let first = admitting.connection();
         let second = admitting.connection();
@@ -308,10 +308,10 @@ mod tests {
         assert_eq!(admitting.connection().id(), 2);
     }
 
-    /// LIM-03 (pure): descriptors are admitted within the operating
+    /// LLIM-03 (pure): descriptors are admitted within the operating
     /// system's limit less the headroom, the listener and each connection.
     #[test]
-    fn lim_03_descriptors_fit_the_limit_less_headroom_listener_and_connections() {
+    fn llim_03_descriptors_fit_the_limit_less_headroom_listener_and_connections() {
         let settings = RelayLimits::default().admission();
         // 64 of headroom, the listener, one connection and a release's 4
         // leave 7 of 77 for a client that needs 8.
@@ -328,10 +328,10 @@ mod tests {
         );
     }
 
-    /// LIM-03 (pure): a release reserves its configured amount before it
+    /// LLIM-03 (pure): a release reserves its configured amount before it
     /// loads, and the greater qualified amount once it has.
     #[test]
-    fn lim_03_a_release_is_reserved_before_and_raised_after_it_loads() {
+    fn llim_03_a_release_is_reserved_before_and_raised_after_it_loads() {
         let admitting = admitting(RELEASE + MIB);
         let mut greater = requirements();
         greater.release_bytes = RELEASE + MIB + 1;
@@ -354,10 +354,10 @@ mod tests {
         );
     }
 
-    /// LIM-03 (pure): a release whose handle never opened frees its
+    /// LLIM-03 (pure): a release whose handle never opened frees its
     /// reservation; one whose handle opened keeps it, as the handle stays.
     #[test]
-    fn lim_03_only_a_release_whose_handle_opened_keeps_its_reservation() {
+    fn llim_03_only_a_release_whose_handle_opened_keeps_its_reservation() {
         let admitting = admitting(2 * RELEASE);
         let missing = Refusal::Library(Failure::MissingLibrary, "gone".into());
         let refused = admitting.release(&version("2.5.0"), || Err(missing.clone()));
@@ -374,10 +374,10 @@ mod tests {
         );
     }
 
-    /// LIM-03 (pure): a qualified release is never reserved below its
+    /// LLIM-03 (pure): a qualified release is never reserved below its
     /// qualified amount again, so a later stream of it needs no more room.
     #[test]
-    fn lim_03_a_qualified_release_needs_no_more_room_for_a_later_stream() {
+    fn llim_03_a_qualified_release_needs_no_more_room_for_a_later_stream() {
         let mut greater = requirements();
         greater.release_bytes = RELEASE + MIB;
         let admitting = admitting(RELEASE + MIB + CLIENT);
@@ -389,10 +389,10 @@ mod tests {
         assert!(again.is_ok(), "{:?}", again.err());
     }
 
-    /// LIM-03 (pure): a release whose requirements the limits never admit
+    /// LLIM-03 (pure): a release whose requirements the limits never admit
     /// is refused, not short.
     #[test]
-    fn lim_03_an_unqualified_release_is_refused() {
+    fn llim_03_an_unqualified_release_is_refused() {
         let admitting = admitting(1 << 40);
         let mut workers = requirements();
         workers.workers = 3;

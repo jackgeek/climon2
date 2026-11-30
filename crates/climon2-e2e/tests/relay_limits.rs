@@ -1,4 +1,4 @@
-//! #514 (spec #488): the Pair, Relay and Fault layers of LIM-03, LIM-05,
+//! #514 (spec #488): the Pair, Relay and Fault layers of LLIM-03, LLIM-05,
 //! ADV-06 and LOSS-03. A packaged relay runs within `relay.limits`, real
 //! session daemons behind it, and a packaged hub monitor links to it over
 //! loopback. Expectations come from the limits (#412), link loss (#198),
@@ -102,14 +102,14 @@ fn monitor_process(hub: &Package) -> Pid {
     Pid::from_raw(monitors[0])
 }
 
-/// LIM-03 at the Pair layer (LM7, W12): with room in `relay.limits` for
+/// LLIM-03 at the Pair layer (LM7, W12): with room in `relay.limits` for
 /// the release and one client beside the link's buffers, the second
 /// session's stream is refused as "relay out of resources": the hub
 /// monitor shows that row `Awaiting resources` while the first carries on.
 /// Once the first session ends and its client is joined, the hub monitor's
 /// next attempt, at its admission rate, is admitted.
 #[test]
-fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
+fn llim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     let total = RELEASE + BUFFERS + 2 * CLIENT - 1;
     let config = relay_limits(json!({"memory": {"total_bytes": total}}));
     let mut relay = RelayHome::start_configured(&config);
@@ -274,7 +274,7 @@ fn key(hex: &Value) -> [u8; 32] {
     key
 }
 
-/// LIM-05 at the Fault layer (L4, LM11): a link peer stand-in plays the
+/// LLIM-05 at the Fault layer (L4, LM11): a link peer stand-in plays the
 /// hub monitor `hub` paired as and takes control of `flood`, which floods,
 /// reading everything the relay sends but granting no credit past the
 /// stream's first 16 KiB.
@@ -407,7 +407,7 @@ fn flooding(relay: &RelayHome) -> String {
     )
 }
 
-/// LIM-05 and the relay's sending rule at the Fault layer (LM11): a
+/// LLIM-05 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
 /// queue and grants back what it reads, as a hub monitor does, but reads
 /// only 64 KiB a second. The relay hands the link no more than it takes,
@@ -415,7 +415,7 @@ fn flooding(relay: &RelayHome) -> String {
 /// falls behind, and its Stream ended arrives within seconds, not after
 /// the mebibyte of events its credit allows had crossed the slow link.
 #[test]
-fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
+fn llim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
     let mut relay = RelayHome::start_configured(&config);
     let flood = flooding(&relay);
@@ -438,14 +438,14 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     hub.assert_clean();
 }
 
-/// LIM-05 at the Fault layer (L4, LM11): see [`starved`]. The run report
+/// LLIM-05 at the Fault layer (L4, LM11): see [`starved`]. The run report
 /// that ends the stream proves the client left deliberately: its Leave
 /// was confirmed, so the session keeps running. The session writes about
 /// 1.3 MB a second, busy but within what its daemon queues for one
 /// attachment (16 MiB) in the 1.5 seconds the relay waits: a flood that
 /// fills that sooner is dropped by the daemon first.
 #[test]
-fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
+fn llim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
     let mut relay = RelayHome::start_configured(&config);
     let flood = flooding(&relay);
