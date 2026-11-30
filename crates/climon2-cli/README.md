@@ -244,12 +244,15 @@ the home and reads its configuration itself.
 Kill never reads configuration. It selects one live session the same way,
 requires the `kill` and `client-startup-v1` capabilities, and spawns that
 session's version of the client with a `kill` envelope and null stdin/stdout.
-One ten-second deadline runs from selection to confirmation; the client's own
-status is returned (0 after confirmed termination). On expiry the CLI kills and
-reaps only its own helper and fails with 125
+One thirty-second backstop runs from selection to confirmation; the client's
+own status is returned (0 after confirmed termination). On expiry the CLI kills
+and reaps only its own helper and fails with 125
 `termination of session <id> was not confirmed`. The client kills through its
-version folder's client library (#100), whose `kill_ms` equals this bound and
-reports an expiry with the same message. Ordinary attach goes through the same
+version folder's client library (#100), whose ten-second `kill_ms` runs from
+submitting the Kill and reports an expiry with the same message. The CLI cannot
+see when its client has started, so the backstop is the client's twenty-second
+start-up bound (launch, library load and instance creation, which a virus scan
+of a cold first launch slows) plus `kill_ms` (#470). Ordinary attach goes through the same
 library (#101). The exec tests' private installation therefore carries the
 library beside the client, and a test that wraps the real client keeps it as
 `climon2-client` in a folder of its release, beside that library.
@@ -297,7 +300,10 @@ resizes it (#437).
   `never_ready_daemon_is_killed_after_real_five_seconds`
 - `kill_terminates_a_detached_session_silently_after_cleanup`,
   `kill_while_attached_gives_the_client_the_signal_status`,
-  `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`
+  `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`,
+  `kill_through_a_slow_starting_client_is_still_confirmed`,
+  `a_client_that_never_starts_is_stopped_at_the_backstop` (#470; a shell
+  script stands in for the client and starts the real one late or never)
 - `attach_overwrites_an_inherited_kill_envelope`
 - `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon`
   (uses `CLIMON2_CLI_HOLD`; also LIM-01, exec-provided assembly limits: a
@@ -370,6 +376,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): `list` discovery, stale cleanup, probing, ordering and output are unchanged after discovery moved into `climon2-discovery` | `tests/list.rs`: `malformed_metadata_is_hidden_warned_and_never_deleted`, `stale_cleanup_requires_connection_refusal_and_proven_dead_identity`, `uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained` (Linux), `already_missing_stale_socket_does_not_report_cleanup_failure`, `gone_pid_is_stale_but_wrong_or_malformed_hello_never_is`, `list_args_fit_the_real_stdout_terminal_width`, `live_daemon_list_preserves_the_controlling_session_and_json_arguments`, `failed_hello_retains_artifacts_under_a_single_two_second_deadline`, `stalled_partial_hello_does_not_block_past_the_discovery_deadline`, `stale_metadata_cannot_unlink_a_regular_file_as_a_socket`, `frozen_probes_are_concurrent_and_sort_newest_first`, `malformed_hello_extensions_are_logged_and_the_session_stays_live` |
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
 | DSC-06 (CLI part): `attach` and `kill` of real sessions, with their statuses and cleanup, are unchanged | `tests/exec.rs`: `packaged_client_can_detach_and_reattach_to_a_live_session`, `kill_terminates_a_detached_session_silently_after_cleanup`, `kill_while_attached_gives_the_client_the_signal_status`, `attach_overwrites_an_inherited_kill_envelope`, `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper` |
+| #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `tests/exec.rs`: `kill_through_a_slow_starting_client_is_still_confirmed`, `a_client_that_never_starts_is_stopped_at_the_backstop` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a headless session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_headless_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_headless_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
