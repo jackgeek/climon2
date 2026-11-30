@@ -1,4 +1,4 @@
-//! A hub monitor that reads slowly (LIM-07): a loopback forwarder the hub
+//! A hub monitor that reads slowly (LIM-13): a loopback forwarder the hub
 //! monitor dials in place of the relay. It carries the hub monitor's bytes
 //! to the relay at once, and the relay's to the hub monitor at a fixed rate,
 //! so the relay's socket takes its bytes no faster than that.
