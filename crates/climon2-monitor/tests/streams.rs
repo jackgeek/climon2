@@ -4,7 +4,6 @@
 //! play a client of each session the monitor opens a stream to; the
 //! monitor's registry, view and control logic treat what they deliver as a
 //! local client's.
-#![cfg(unix)]
 
 mod common;
 

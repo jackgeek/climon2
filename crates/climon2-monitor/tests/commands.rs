@@ -4,7 +4,6 @@
 //! interface, as `c2 monitor edit`, `disconnect` and `reconnect` and the
 //! links dialog's actions use it. Each reads and writes the home's
 //! `links/relays.json` and nothing else.
-#![cfg(unix)]
 
 use climon2_core::{
     layout::HomeLayout,

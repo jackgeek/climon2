@@ -3,7 +3,6 @@
 //! here from the link code listen on loopback and advertise what each test
 //! scripts; the monitor dials the relays its home's `links/relays.json`
 //! remembers and lists their sessions beside its local ones.
-#![cfg(unix)]
 
 mod common;
 

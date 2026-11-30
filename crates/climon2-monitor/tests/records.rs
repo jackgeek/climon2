@@ -3,7 +3,6 @@
 //! that ran them, as the links dialog's changes are: the relay changed, by
 //! name, address and key fingerprint, or why none was. One test only, so that the
 //! one dispatcher this binary installs sees every callsite.
-#![cfg(unix)]
 
 use climon2_core::{
     layout::HomeLayout,

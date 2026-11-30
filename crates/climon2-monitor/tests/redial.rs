@@ -3,7 +3,6 @@
 //! links on a clock the test moves by hand, so every wait is proven
 //! exactly however long it is; relays made from the link code listen on
 //! loopback, link, refuse or merely accept, as each test says.
-#![cfg(unix)]
 
 mod common;
 
@@ -515,6 +514,16 @@ fn log_06_the_first_failed_dial_after_the_start_is_info() {
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(failed("INFO"), 1, "{}", monitor_log(&root));
-    assert!(monitor_log(&root).contains("error=\"Connection refused"));
+    // Each system words a refused connection its own way.
+    let refused = if cfg!(unix) {
+        "error=\"Connection refused"
+    } else {
+        "error=\"No connection could be made because the target machine actively refused it"
+    };
+    assert!(
+        monitor_log(&root).contains(refused),
+        "{}",
+        monitor_log(&root)
+    );
     leave(&mut monitor);
 }

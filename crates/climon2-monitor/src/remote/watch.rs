@@ -23,11 +23,7 @@ use std::{
 };
 
 /// The links lock, while this monitor holds it.
-#[cfg(unix)]
 pub(super) type Held = climon2_platform::home_lock::Held;
-/// No monitor holds links on Windows.
-#[cfg(not(unix))]
-pub(super) type Held = ();
 
 /// The links lock, shared by the monitor's [`Remote`], which lets it go as
 /// it stops, and the watcher, which takes it once it is free.
@@ -47,7 +43,6 @@ pub(crate) const HELD_ELSEWHERE: &str =
 
 /// Who holds a home's links (ST13).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Holder {
     /// Nobody: the home has no `links/` folder, so nothing is remembered.
     #[default]
@@ -59,7 +54,6 @@ pub(crate) enum Holder {
 }
 
 /// What the watcher tells the monitor's [`Remote`].
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Watched {
     /// Who holds the links now.
     Holder(Holder),
@@ -100,7 +94,6 @@ fn seen(relays: &[Relay]) -> Vec<Seen> {
 }
 
 /// The watcher's thread and what it shares: the lock, while it holds it.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) struct Watcher {
     links: std::path::PathBuf,
     lock: Lock,
@@ -111,7 +104,6 @@ pub(super) struct Watcher {
 }
 
 /// Who holds `links`, taking the lock if nobody does, and the lock taken.
-#[cfg(unix)]
 pub(super) fn holder(links: &std::path::Path) -> io::Result<(Holder, Option<Held>)> {
     if !links.exists() {
         return Ok((Holder::Nobody, None));
@@ -122,16 +114,9 @@ pub(super) fn holder(links: &std::path::Path) -> io::Result<(Holder, Option<Held
     Ok((holder, lock))
 }
 
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-pub(super) fn holder(_: &std::path::Path) -> io::Result<(Holder, Option<Held>)> {
-    Ok((Holder::Nobody, None))
-}
-
 impl Watcher {
     /// A watcher of `links`, held as `holder` with `lock`, which has seen
     /// `relays`; and where it tells what it sees.
-    #[cfg(unix)]
     pub(super) fn new(
         links: std::path::PathBuf,
         (holder, lock): (Holder, &Lock),
@@ -153,7 +138,6 @@ impl Watcher {
 
     /// Watches every [`REST`] on a thread of its own until the monitor
     /// stops, logging to `dispatch`; a read that fails is tried again.
-    #[cfg(unix)]
     pub(super) fn spawn(
         mut self,
         dispatch: tracing::Dispatch,
@@ -174,7 +158,6 @@ impl Watcher {
 
     /// One look: once the home has a `links/` folder, takes its lock if
     /// nobody holds it, and tells of the store's relays when they changed.
-    #[cfg(unix)]
     fn turn(&mut self) -> io::Result<()> {
         if !self.links.exists() {
             return Ok(());
@@ -187,7 +170,6 @@ impl Watcher {
     }
 
     /// Tells of the store's `relays` when they changed since last told.
-    #[cfg(unix)]
     fn tell(&mut self, relays: Vec<Relay>) {
         let now = seen(&relays);
         if now != self.sent {
@@ -198,7 +180,6 @@ impl Watcher {
 
     /// Takes the lock if nobody holds it and the monitor is not stopping,
     /// and tells when that changes who holds the links.
-    #[cfg(unix)]
     fn hold(&mut self, store: &climon2_platform::key_storage::KeyStore) -> io::Result<()> {
         use std::sync::atomic::Ordering;
         let mut lock = locked(&self.lock);
@@ -259,7 +240,7 @@ impl Remote {
     fn reconcile(&mut self, relays: &[Relay]) -> Vec<Stored> {
         let mut stored: Vec<_> = relays
             .iter()
-            .filter_map(|relay| self.restore(relay))
+            .flat_map(|relay| self.restore(relay))
             .collect();
         let kept = |key: &PublicKey| relays.iter().any(|relay| named(relay).0 == *key);
         let gone: Vec<_> = self
@@ -277,18 +258,18 @@ impl Remote {
 
     /// The roster comes to know `record` as it is: a relay newly
     /// remembered is held while this monitor holds the links; one no
-    /// longer waiting for a reconnect or a new pairing is dialled at once.
-    fn restore(&mut self, record: &Relay) -> Option<Stored> {
+    /// longer waiting for a reconnect or a new pairing is dialled at once,
+    /// and one renamed as well is named anew too (CMD-03).
+    fn restore(&mut self, record: &Relay) -> Vec<Stored> {
         let key = named(record).0;
         let Some(before) = self.known(&key).cloned() else {
-            return Some(self.added(record));
+            return vec![self.added(record)];
         };
         self.changed(record);
         let now = Known::of(record);
-        if waits_known(&before) && !waits(record) {
-            return Some(self.redialled(&key));
-        }
-        (before.name != now.name).then_some(Stored::Renamed(key))
+        let renamed = (before.name != now.name).then_some(Stored::Renamed(key));
+        let dialled = (waits_known(&before) && !waits(record)).then(|| self.redialled(&key));
+        renamed.into_iter().chain(dialled).collect()
     }
 
     /// `record` is newly remembered: held while this monitor holds the
@@ -352,22 +333,49 @@ fn waits_known(known: &Known) -> bool {
 
 /// Writes `statuses` as the live link states in the `links/` folder at
 /// `links`.
-#[cfg(unix)]
 fn write(links: &std::path::Path, statuses: &[LinkStatus]) -> io::Result<()> {
     crate::holder::publish(links, statuses)
 }
 
-/// No monitor holds links on Windows, so none writes their state.
-#[cfg(not(unix))]
-fn write(_: &std::path::Path, _: &[LinkStatus]) -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use climon2_core::layout::HomeLayout;
     use climon2_platform::key_storage::KeyStore;
+
+    /// CMD-03: a relay reconnected and renamed in the store between two
+    /// looks is both dialled and named anew: one change does not hide the
+    /// other.
+    #[test]
+    fn a_relay_reconnected_and_renamed_at_one_look_is_dialled_and_renamed() {
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        let disconnected = Relay {
+            name: "denizen".to_owned(),
+            address: "127.0.0.1:9".to_owned(),
+            relay_public_key: StoredKey::new([3; 32]),
+            public_key: StoredKey::new([4; 32]),
+            private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
+            paired_at: 1,
+            last_linked_at: None,
+            disconnected: true,
+            forgotten_by_relay: false,
+        };
+        let key = named(&disconnected).0;
+        remote.know(&disconnected);
+        remote
+            .states
+            .insert(key, super::super::first(&disconnected));
+        let reconnected = Relay {
+            name: "yak".to_owned(),
+            disconnected: false,
+            ..disconnected
+        };
+        assert_eq!(
+            remote.reconcile(&[reconnected]),
+            [Stored::Renamed(key), Stored::Dialled(key)]
+        );
+        assert_eq!(remote.name(&key), "yak");
+    }
 
     /// A live state that cannot be written is not taken as written: the
     /// next publish writes it, once it can.

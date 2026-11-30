@@ -9,10 +9,6 @@
 
 mod attention;
 mod clipboard;
-#[cfg(unix)]
-mod commands;
-#[cfg(windows)]
-#[path = "commands/windows.rs"]
 mod commands;
 mod delete;
 mod failstop;
@@ -24,10 +20,6 @@ mod links;
 mod logging;
 mod mouse;
 mod paint;
-#[cfg(unix)]
-mod pair;
-#[cfg(windows)]
-#[path = "pair/windows.rs"]
 mod pair;
 mod preference;
 mod router;
