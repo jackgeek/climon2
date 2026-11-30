@@ -160,13 +160,33 @@ and recorded in
 - The web monitor always starts, and states for each public address who can
   read its traffic and, where known, whether anyone can reach the port.
 
+## How a browser is paired
+
+Decided on
+[Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236)
+and recorded in
+[ADR 0016](../adr/0016-web-credential-is-a-non-exportable-signing-key.md):
+
+- The credential is a signing key that the browser generates and cannot
+  export. The web monitor stores only its public key and has the browser sign
+  a fresh challenge on every connection.
+- Pairing uses a **pairing code**: a one-time code started on the serving
+  machine or in a paired browser, valid for two minutes, cancelled after five
+  wrong guesses, typed or scanned as a QR code.
+- Each pairing is confirmed where it was started by comparing a **check
+  number**: a short number derived from the new key that both sides show.
+  Someone who saw or phished the code cannot complete the pairing.
+- A passkey, opted into after pairing, lets a browser pair again without a
+  code. The web monitor stores only its public part.
+- A pairing ends after 30 days without use. The user can list and revoke
+  paired browsers on the serving machine and in any web view, and revoke all
+  of them even when the web monitor is not responding.
+- Pairing by authenticator-app code (TOTP) is not offered, so THR-15 has no
+  exception today.
+
 ## Decisions still open
 
-These goals constrain tickets that are not yet resolved:
+These goals constrain a ticket that is not yet resolved:
 
-- [Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236)
-  chooses the pairing methods and the credential. THR-02, THR-06, THR-11 and
-  THR-15 rule out a credential that is only a stored secret sent as-is, and
-  the browser must never send it automatically.
 - [Define the transport plugin contract](https://github.com/jackgeek/climon2/issues/654)
   limits what a faulty plugin can do.
