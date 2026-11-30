@@ -179,6 +179,11 @@ pub fn print(relay: &RelayHome, title: &str, bytes: &[u8]) {
     hand(relay, &format!("{title}.copy"), bytes);
 }
 
+/// Forgets what the [`watched`] session `title` has received so far.
+pub fn forget_received(relay: &RelayHome, title: &str) {
+    fs::write(relay.work().join(format!("{title}.got")), "").unwrap();
+}
+
 /// Waits until the [`watched`] session `title` has received exactly
 /// `expected`.
 pub fn received_by(relay: &RelayHome, title: &str, expected: &str) {
