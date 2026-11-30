@@ -31,7 +31,7 @@ selector's Enter rules: see [Enter and history](#enter-and-history).
 
 `Ctrl+S` opens the drawer small with the keyboard focus in it; with the small
 drawer already open it moves focus into it; with focus already in it, it closes
-the drawer. `Ctrl+Shift+S`, or prefix `s`, opens it large. Any state can move
+the drawer. `Ctrl+Shift+S`, or prefix `S`, opens it large. Any state can move
 to any other. Opening goes to the state last used, or small on first use.
 
 The large drawer keeps the small state's narrowing, so moving between small and
@@ -39,7 +39,7 @@ large never resizes the session. Opening large from hidden first narrows the
 session to its small-drawer width. Closing the large drawer returns it to the
 state it was opened from, small or hidden.
 
-The drawer's state is saved in `<climon2 home>/monitor-preferences.json`,
+The drawer's state is saved in `<climon2 home>/monitor-preferences.toml`,
 written each time it changes: only `hidden` or `small`. A large drawer saves
 the state it was opened from. While every drawer is hidden (see
 [chrome](chrome.md#hiding-every-drawer)), the state saved is the one the drawer
@@ -120,7 +120,7 @@ highlight never switches sessions: only Enter or a click does.
 
 When the prefix is `Ctrl+[`, a bare Escape is taken by the prefix and cannot
 return focus or close the drawer; this limitation, accepted for the selector,
-stays. Prefix `x` still exits and prefix `j` still jumps (see
+stays. Prefix `X` still exits and prefix `J` still jumps (see
 [attention](#focus-viewing-and-attention)).
 
 ## Mouse
@@ -186,13 +186,13 @@ Attention that is pending on the selected session is acknowledged when focus
 returns from the drawer to it, or the large drawer closes back to it, once it
 is ready and unobstructed, as the selector's close did.
 
-The attention jump, prefix `j`, first closes a large drawer back to its previous
+The attention jump, prefix `J`, first closes a large drawer back to its previous
 state, or moves focus from a small drawer to the session, which leaves the
 drawer open; then it jumps as today.
 
 ## Delete
 
-Delete, and the command "Delete session" (prefix `k`), open the
+Delete, and the command "Delete session" (prefix `K`), open the
 [selector's Delete confirmation](selector.md#delete-terminate-and-remove) for
 the highlighted row while the drawer has focus, and for the selected session
 otherwise. Everything in that section applies as written, in both layouts:

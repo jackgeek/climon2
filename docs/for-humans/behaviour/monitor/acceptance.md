@@ -295,15 +295,15 @@ monitor action".
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
 | KEY-01 | In each mode press every bound Ctrl and Alt key alone and after the prefix, bound and unbound plain characters after the prefix, and the prefix twice. | Each follows the routing table exactly; an unbound key after the prefix sends both; the doubled prefix sends one. | Monitor |
-| KEY-02 | Bind `R` and `r` to different commands; type `J` after the prefix. | Plain bindings are case-sensitive; unbound uppercase stays inert and is sent with the prefix. | Monitor |
+| KEY-02 | Bind `r` and `Shift+R` to different commands; bind `R` and `r` to two commands in settings; type `J` and `Shift+J` after the prefix. | `r` and `R` are one binding (the settings are refused as a shared key), `Shift+R` is another; an unbound key after the prefix is sent with the prefix; every key shows its letter in upper case. | Monitor |
 | KEY-03 | Use `Ctrl+[` as the prefix on legacy and kitty hosts with the palette, drawers and dialogs open. | On legacy hosts a bare Escape is the prefix and cannot close; on kitty hosts Escape closes. | Monitor |
 | KEY-04 | Open each modal element and press every command's key in both modes. | Only exit and the jump act, the jump closing the element first (saving annotations, cancelling confirmations); other keys reach no session. | Monitor |
 | KEY-05 | Run session commands from keys and the palette with the drawer focused, unfocused and with no session. | They act on the highlighted row with the drawer focused, else the selected session; from the palette, on what was current when it opened; with none, unavailable with `No session selected`. | Monitor |
 | KEY-06 | Switch modes by key and palette, to the same and the other mode; restart. | The switch is immediate, saved and shown in the key-mode slot and hint; the same mode does nothing; no toast. | Monitor |
 | KEY-07 | Type, edit and paste palette queries; empty query after running commands; click entries and outside; Enter on unavailable commands. | Ordered-subsequence matching by name, score order with table-order ties, recent-first empty list for this run only, 12 visible entries scrolling, unavailable entries italic with reasons; Enter there and outside clicks do nothing. | Monitor |
-| KEY-08 | Open the key bindings screen on legacy and kitty hosts with default, settings and saved keys; navigate, delete and reset one and all. | Header, column widths (source 9, command to the longest name, Direct and Prefixed sharing the rest, cut keys shown in full on the reason line), sources, markers and highlighted reasons are correct; reset all asks first; changes are saved to `keybindings.json`. | Monitor |
-| KEY-09 | Capture the prefix, unbindable keys, F-keys, Alt with a letter, a paste, Escape, a plain character, a kitty-only key on a legacy host and a key used by another command. | Each refusal names its reason and capture continues; Escape (and the prefix where it is `Ctrl+[` on legacy hosts) cancels; a paste is ignored; replacement asks with Cancel focused. | Monitor |
-| KEY-10 | Start fresh homes with key hints on and off, with the preference false, missing and true; restart. | The toast shows once, only with hints on and the preference not true, spelled for the actual prefix; afterwards the preference is true. | Monitor, Fault |
+| KEY-08 | Open the key bindings screen on legacy and kitty hosts with default, settings and saved keys; navigate, delete and reset one and all. | Header, column widths (source 9, command to the longest name, Direct and Prefixed sharing the rest, cut keys shown in full on the reason line), sources, markers and highlighted reasons are correct; reset all asks first; changes are saved to `keybindings.toml`. | Monitor |
+| KEY-09 | Capture the prefix, unbindable keys, `Ctrl+Alt` with a letter, `Alt` and `Alt+Shift` with a letter, `Shift` with a letter after nothing else, F-keys, take control's key, a paste, Escape, a plain character, a kitty-only key on a legacy host and a key used by another command. | Each refusal names its reason and capture continues; `Alt` keys are captured and marked; `Shift` with a letter becomes a prefix command; Escape (and the prefix where it is `Ctrl+[` on legacy hosts) cancels; a paste is ignored; replacement asks with Cancel focused. | Monitor |
+| KEY-10 | Start fresh homes with key hints on and off, with `first_run_hint_shown` false, missing and true; restart. | The toast shows once, only with hints on and the preference not true, spelled for the actual prefix; afterwards the preference is true. | Monitor, Fault |
 
 ## Toasts (redesigned interface)
 
@@ -336,6 +336,25 @@ Sources: [annotations drawer](annotations.md). Agreed, not implemented.
 | ANN-06 | Make saves fail (terminating session, unsupported family, rejection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Monitor, Fault |
 | ANN-07 | Change the focused field and other fields from another monitor; save and revert. | The focused draft stays with `Changed on another monitor`; saving overwrites; Revert restores the new value; other fields update in place. | Monitor, Contract |
 | ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft. | Read-only with the matching reason; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close; acknowledgement waits for ready, unobstructed presentation. | Monitor, Fault |
+
+
+## Settings and saved files (redesigned interface)
+
+Sources: [configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface),
+[files the monitor saves](saved-files.md). Agreed, not implemented. When the
+redesign ships, CFG-01 also covers the `tui` section and moves
+`monitor.show_key_hints` to `tui.show_key_hints`.
+
+| ID | Setup and action | Required observable result | Layers |
+|---|---|---|---|
+| SET-01 | Give every `tui` setting its limits, one beyond, a wrong type and `null`; start the monitor, `exec` and `attach`. | Limits pass; each fault exits 125 with the listed message naming the full path, the first error only; `exec` checks `tui`, `attach` ignores it. | Config, Monitor |
+| SET-02 | Omit fields, add unknown statuses and command IDs; run with `color` `"never"`, with `NO_COLOR` set, and with `NO_COLOR` and an invalid `color`. | Defaults apply and unknown names are ignored; without colour no colour query is sent, every `color` and the tint are ignored, styles stay, edges and the reversed bar show; the invalid `color` still fails. | Config, Monitor |
+| SET-03 | Write keys in mixed case and modifier order, `Ctrl+5`/`6`/`7`, `Shift`, `Alt`, `Alt+Shift`, `Ctrl+Shift` and `Ctrl+Alt` with letters, named keys, and every key that cannot be bound with and without Shift. | Spellings of one key are equal and shown Ctrl, Alt, Shift with upper-case letters; aliases show as `Ctrl+5`/`6`/`7`; refusals name their reasons. | Config, Monitor |
+| SET-04 | Bind two commands to one key and a command to the prefix in settings; bind a default's key to another command; set the prefix to a default key; save a key that settings use; bind `session.take_control`. | The first two and the last fail at start-up; a setting takes the key from the default; the default equal to the prefix is dropped; the saved key takes it from the setting. | Config, Monitor |
+| SET-05 | Set `client.take_control_key` to `t`, `T`, `Shift+T`, `Ctrl+T`, `Alt+T`, the prefix, a command's key, an unbindable key and `null`; use it on the placeholder in the monitor and `c2 attach`. | Letters ignore case and `Shift+T` differs; Ctrl and Alt clashes and unbindable keys fail; `null` turns it off; it acts only on the placeholder. | Config, Monitor, CLI |
+| SET-06 | Change every preference and restart; then start with the preferences file missing, not TOML, without a valid `version`, with bad fields and with `small_width` removed. | Each choice survives; a broken file or field falls back to defaults with one notice toast; removing `small_width` brings back the setting. | Monitor, Fault |
+| SET-07 | Edit both files by hand with comments and unknown keys; change choices from two monitors on one home; make the home unwritable. | Comments, layout and unknown keys survive; each monitor changes only its own field; files are user-only and replaced by rename; a failed write shows its toast and keeps the choice for the run. | Monitor, Fault |
+| SET-08 | Save bindings that are invalid, unbindable, shared between entries, the current prefix and for `session.take_control`; reset one. | Each bad entry falls back with one notice toast and the source column shows `settings` or `default`; the prefix key is dropped; reset removes the entry. | Monitor, Fault |
 
 ## Daemon activity and attention
 

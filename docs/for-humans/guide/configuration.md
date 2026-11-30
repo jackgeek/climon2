@@ -203,13 +203,15 @@ a command runs.
 
 ## Planned: settings for the redesigned interface
 
-These settings are not read by any command yet. They belong to the
-redesigned monitor interface, whose design is in
-[`docs/tui/`](../../tui/README.md), and the relay's interface will share
-them. They will sit in a new top-level `tui` section:
+**Agreed specification, not implemented**, from
+[Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614).
+No command reads these settings yet. They belong to the redesigned monitor
+interface, whose design is in [`docs/tui/`](../../tui/README.md), and the
+relay's interface will share them. They sit in a new top-level `tui` section:
 
 ```jsonc
 "tui": {
+  "show_key_hints": true,        // false hides the command palette hint and the first-run toast
   "chrome_dimensions": {
     "session_drawer": {
       "small": { "width": "20%" },  // cells, or "N%" of the terminal's width
@@ -282,51 +284,138 @@ them. They will sit in a new top-level `tui` section:
 }
 ```
 
-**Bell.** `monitor.bell` will be removed: the monitor's "Toggle bell" command
-turns the bell on or off and remembers your choice.
+**Who reads it.** The monitor checks `client`, `monitor` and `tui`. `exec`
+goes on checking the whole file, `tui` included, so a mistake shows up at the
+first `c2` command that starts a session. `attach` still checks only
+`client`. As elsewhere in the file, a missing field takes its default, a name
+climon2 does not know is ignored (a status or command ID included), and any
+error exits 125 before anything starts.
 
-**Chrome.** There is no setting for it: the monitor's "Toggle chrome" command
-switches between a framed box for the session's status at the top of the
-screen and a single status row with borderless drawers, and remembers your
-choice. With chrome off, `theme.drawer.background` colours the drawers'
-background: `"auto"` blends your terminal's own background slightly toward
-its text colour, or give any colour.
+**Settings that move or go.** `monitor.show_key_hints` becomes
+`tui.show_key_hints`. `monitor.bell` is removed: the monitor's "Toggle bell"
+command turns the bell on or off and remembers your choice. There is no chrome
+setting: the "Toggle chrome" command switches between a framed box for the
+session's status at the top of the screen and a single status row with
+borderless drawers, and remembers your choice. What the monitor remembers is
+in [the files the monitor saves](../behaviour/monitor/saved-files.md).
+
+**Key hints.** `tui.show_key_hints` (default true) shows how to open the
+command palette in the status drawer, and the one-off first-run toast. False
+hides both and never hides a binding.
 
 **Session drawer widths.** The session list opens as a drawer on the left, in
-a small or a large size. A width is a number of cells, or `"N%"` of the
-terminal's width (N from 1 to 100). Either way it stays between 8 cells and
-the terminal's width minus 10. You can also change the small width in the
-monitor; your choice is remembered and replaces the setting.
+a small or a large size. A width is a whole number of cells from 8 to 65535,
+or exactly `"N%"` of the terminal's width, N a whole number from 1 to 100 with
+no spaces, decimals or leading zeros. The result stays between 8 cells and the
+terminal's width minus 10, and the large drawer is never narrower than the
+small one. You can change the small width in the monitor; your choice is
+remembered and replaces the setting until you remove it from the preferences
+file.
 
-**Animations.** `animations` turns every animation on or off. Each
-`animation_ms` value is 0 to 5000 milliseconds; 0 makes that step immediate.
+**Animations.** `animations` (true or false) turns every animation on or off.
+Each `animation_ms` value is a whole number from 0 to 5000 milliseconds; 0
+makes that step immediate.
 
 **Toasts.** `toast.position` is one of nine places: `top`, `center` or
 `bottom`, then `-left`, `-middle` or `-right`. `toast.margin` keeps toasts
-away from the edges, 0 to 10 rows and columns.
+away from the edges: `rows` and `columns` are whole numbers from 0 to 10.
 
 **Colours.** `color` is `"auto"` or `"never"`. Setting the `NO_COLOR`
-environment variable to anything nonempty is the same as `"never"`. Bold and
-inverted styles still apply without colour. Each status under `theme.status`
-takes `color`, `bold`, `inverted` and `italic`, and so does every other element under
-`theme`: the session list's highlighted row, selected session, titles and separators
-(`drawer`), the command palette (`palette`) and the status bar's slots
-(`bar`). A toast border under `theme.toast` takes `color`. Borders follow the
-session's own colour and have no setting. A colour is `default`, an ANSI name
-(`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, or
-`bright-` and one of those), `"color(N)"` for a 256-colour index, or
-`"#rrggbb"`. ANSI names follow your terminal's theme; the others do not.
+environment variable to anything nonempty is the same as `"never"`, though a
+`color` that is neither value is still an error. Without colour the monitor
+sends no colour queries, ignores every `color` in `theme` and
+`drawer.background`, and keeps `bold`, `inverted` and `italic`; drawers then
+show their edges with lines and the status bar is reversed.
 
-**Keys.** `keys.mode` is the starting key mode until you switch it in the
-monitor, which remembers your choice. `keys.bindings` changes a command's
-keys; the [keyboard design](../../tui/keyboard.md) lists every command and its
-default. Keys you change in the monitor's key bindings screen are saved in
-`<climon2 home>/keybindings.json` and win over this setting. The monitor
-names the default prefix `Ctrl+5`, which sends the same as `Ctrl+]` and is
-easier to press on layouts where `]` needs AltGr; either spelling works in
-settings. `client.take_control_key` will default to `t`, in the monitor and in
-`c2 attach`, which takes control only while the session is shown as
-controlled elsewhere or not controlled here.
+A colour is one of:
 
-An unknown colour or key, a wrong type or a value out of range will stop the
-monitor before it starts, as other settings do.
+- `default`, the terminal's own text colour;
+- an ANSI name in lower case: `black`, `red`, `green`, `yellow`, `blue`,
+  `magenta`, `cyan`, `white`, or `bright-` and one of those;
+- `"color(N)"`, written exactly so, for a 256-colour index N from 0 to 255;
+- `"#rrggbb"`, with hex digits in either case.
+
+ANSI names follow your terminal's theme; the others do not.
+
+**Theme.** Each status under `theme.status`, and every other element under
+`theme`, takes `color` and the true-or-false styles `bold`, `inverted` and
+`italic`: the session list's highlighted row, selected session, titles and
+separators (`drawer`), the command palette (`palette`) and the status bar's
+slots (`bar`). A missing field takes the default above; `null` is an error. A
+toast border under `theme.toast` reads only `color`. Borders follow the
+session's own colour and have no setting. `drawer.background` colours the
+drawers with chrome off: `"auto"` blends your terminal's own background
+slightly toward its text colour, `"default"` draws no tint, and any colour
+paints it.
+
+**Keys.** `keys.mode`, `"direct"` or `"prefixed"`, is the starting key mode
+until you switch it in the monitor, which remembers your choice.
+`keys.bindings` changes a command's keys; the
+[keyboard design](../../tui/keyboard.md) lists every command and its default.
+Each value is a key, a list of up to two keys, or `null` for none.
+
+A key is written as its modifiers and its key joined by `+`. Names ignore
+case and modifiers may come in any order, so `ctrl+t` and `Ctrl+T` are the
+same key, as are `Shift+Ctrl+T` and `Ctrl+Shift+T`. With a modifier a letter's case does not matter; Shift is
+always written out, so `Ctrl+Shift+T` is a different key from `Ctrl+T`. The
+monitor shows every key one way: Ctrl, Alt, Shift, then the key, letters in
+upper case. A key is one of:
+
+- **A prefix command**, run after the prefix: one printable character other
+  than a space; `Shift+` and a letter; or `Up`, `Down`, `Left`, `Right`,
+  `PageUp`, `PageDown`, `Home` or `End`. A letter names its key, so `t` and
+  `T` are the same key and an upper-case T is `Shift+T`. Other characters,
+  such as `?` and `+`, are written as they are, never with Shift.
+- `Ctrl+`, `Ctrl+Shift+`, `Alt+` or `Alt+Shift+` and a letter.
+  `Ctrl+Shift+` keys work only in terminals with the
+  [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol).
+  `Alt+` keys may not work on macOS unless the terminal sends Option as Meta,
+  or in the web monitor.
+- `Ctrl+` or `Alt+` and `Up`, `Down`, `Left`, `Right`, `PageUp`, `PageDown`,
+  `Home` or `End`.
+- `Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. `Ctrl+5`, `Ctrl+6` and
+  `Ctrl+7` are the same keys as `Ctrl+]`, `Ctrl+^` and `Ctrl+_`, and the
+  monitor shows them that way, because they are easier to press on many
+  keyboard layouts. No other `Ctrl+<digit>` is a key.
+
+These cannot be bound, with or without Shift, because they belong to the
+terminal or the shell: `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H`
+(Backspace), `Ctrl+I` (Tab), `Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[`
+(Escape). Neither can `Ctrl+Alt` with a letter, which is AltGr on Windows,
+nor `session.take_control`, whose key is `client.take_control_key`.
+
+No command may use the prefix, and two commands in this file may not share a
+key. A binding here takes its key from another command's default, and a
+default that is the prefix is dropped: with the prefix `Ctrl+P`, the palette
+keeps only prefix `P`. Keys you change in the monitor's key bindings screen
+win over this setting, and take their key from any command that had it.
+
+**The take-control key.** `client.take_control_key` will default to `t`, in
+the monitor and in `c2 attach`, which takes control only while the session is
+shown as controlled elsewhere or not controlled here. It is a key as above
+other than an unmodified named key, or `null` to turn it off. A plain
+character or `Shift` and a letter never clashes with anything, because typed
+keys reach no session while the placeholder shows. With `Ctrl` or `Alt` it
+cannot be the prefix or any command's key, nor a key that cannot be bound.
+
+**Error messages.** Each starts `config.jsonc is invalid:` and names the
+setting by its full path. The first error found is reported:
+
+- `tui.animation_ms.toast_hold must be an integer from 0 to 5000`
+- `tui.chrome_dimensions.session_drawer.small.width must be 8 to 65535 cells or "1%" to "100%"`
+- `tui.toast.position must be one of top-left, top-middle, top-right, center-left, center-middle, center-right, bottom-left, bottom-middle, bottom-right`
+- `tui.color must be "auto" or "never"`
+- `tui.theme.status.running.color is not a colour: "blu"`
+- `tui.theme.drawer.highlight.bold must be true or false`
+- `tui.keys.mode must be "direct" or "prefixed"`
+- `tui.keys.bindings.exit: invalid key string "Ctrl+F1"`
+- `tui.keys.bindings.exit: Ctrl+C cannot be bound: Ctrl+C is interrupt`
+- `tui.keys.bindings.palette: Ctrl+] is the prefix`
+- `tui.keys.bindings.exit and tui.keys.bindings.palette both use Ctrl+E`
+- `tui.keys.bindings.session.take_control: set client.take_control_key instead`
+- `tui.keys.bindings.palette has more than two keys`
+
+The reasons for keys that cannot be bound are `Ctrl+C is interrupt`,
+`Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
+`Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
+`Ctrl+M is Enter`, `Ctrl+[ is Escape` and `Ctrl+Alt is AltGr on Windows`.

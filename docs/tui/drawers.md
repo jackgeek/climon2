@@ -40,7 +40,7 @@ drawers draw a bright black `│` edge against the session and the status bar is
 reversed. Toasts keep their borders.
 
 The command "Toggle chrome" (palette only, no default key) switches between
-them and saves the choice in `<climon2 home>/monitor-preferences.json`. A home
+them and saves the choice in `<climon2 home>/monitor-preferences.toml`. A home
 with nothing saved starts with chrome on. There is no setting; the earlier
 `tui.show_chrome` is dropped.
 
@@ -76,7 +76,7 @@ state can move to any other, hidden to large included; which moves have keys is
 decided in [keyboard](keyboard.md). Opening goes to the state last used, or
 small on first use.
 
-The state, `hidden` or `small`, is saved in `monitor-preferences.json` each
+The state, `hidden` or `small`, is saved in `monitor-preferences.toml` each
 time it changes; a large drawer saves the state it came from. The monitor
 starts in the saved state: a saved small drawer starts with the session at its
 narrowed width and slides in with the status drawer, focus in the session. The
@@ -195,8 +195,9 @@ its right border also changes it: the drawer follows the mouse, and the session
 is resized once, when the drag ends. The width stays within the
 [limits](#widths).
 
-The chosen width is saved in `<climon2 home>/monitor-preferences.json`, beside
-the key introduction's "Don't show again", and survives restarts. The setting
+The chosen width is saved in `<climon2 home>/monitor-preferences.toml` (see
+[the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md)),
+and survives restarts. The setting
 is only the starting width until the user changes it. Only the small width can
 be changed this way; the large width comes from the setting.
 

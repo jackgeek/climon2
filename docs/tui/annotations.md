@@ -114,10 +114,10 @@ status drawer, and its first line is not used as a summary.
 
 | ID | Name | Default keys |
 |---|---|---|
-| `session.annotations` | Edit annotations | prefix `d` |
-| `session.rename` | Rename session | prefix `r` |
-| `session.colour` | Colour session | prefix `c` |
-| `session.note` | Edit session note | prefix `n` |
+| `session.annotations` | Edit annotations | prefix `D` |
+| `session.rename` | Rename session | prefix `R` |
+| `session.colour` | Colour session | prefix `C` |
+| `session.note` | Edit session note | prefix `N` |
 | `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
 
 `session.annotations` opens the drawer; the next three open it with their field

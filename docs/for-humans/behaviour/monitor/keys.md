@@ -34,9 +34,12 @@ confirmations and the links dialog.
 | Prefix, then the prefix | Sends one prefix | The same |
 | Any other key | Goes to the session | The same |
 
-Plain-character bindings match the exact character, so they are
-case-sensitive: `J` is not `j`. These rules from today's monitor are kept
-unchanged:
+Key names ignore case, and a letter names its key, so `j` and `J` are the
+same binding; an upper-case J after the prefix is `Shift+J`, a different
+binding. The monitor always shows a letter in upper case and modifiers in the
+order Ctrl, Alt, Shift. The spellings are in the
+[configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface).
+These rules from today's monitor are kept unchanged:
 
 - A lone prefix waits for the next key, with no timer, however the host splits
   reads.
@@ -75,13 +78,13 @@ with the reason `No session selected`.
 ## Key modes
 
 Prefix `1` (Direct) and prefix `2` (Prefixed), or their palette commands,
-switch the mode at once and save it in `<climon2 home>/monitor-preferences.json`.
+switch the mode at once and save it in `<climon2 home>/monitor-preferences.toml`.
 The status drawer's key-mode slot and the palette hint's wording change with
 it; no toast is shown. Choosing the mode already in use does nothing.
 
 ## Command palette
 
-`Ctrl+P` (Direct mode) or prefix `p` (either mode) opens it, unless a modal
+`Ctrl+P` (Direct mode) or prefix `P` (either mode) opens it, unless a modal
 element is open; in Direct mode, prefix then `Ctrl+P` sends `Ctrl+P` to the
 session. A box just below the
 status drawer or status bar, centred, 60% of the host width, titled
@@ -128,8 +131,8 @@ highlighted row's line below shows them in full.
 | Up, Down, PageUp, PageDown | Move the highlight |
 | Enter | Captures a new key for the highlighted command |
 | Delete | Removes one of its keys |
-| `r` | Resets its keys to the default |
-| `R` | Resets every command's keys, after a confirmation |
+| `R` | Resets its keys to the default |
+| `Shift+R` | Resets every command's keys, after a confirmation |
 | Escape | Closes |
 
 **Capturing a key.** The screen asks for the key and records exactly what the
@@ -139,30 +142,33 @@ waits for another key:
 
 - the prefix: `This is the prefix`;
 - a key that cannot be bound, with its reason: `Ctrl+I is Tab`;
-- a key outside the binding vocabulary, such as an F-key or Alt with a letter:
+- `Ctrl+Alt` with a letter: `Ctrl+Alt is AltGr on Windows`;
+- `session.take_control`'s key: `Set client.take_control_key instead`;
+- a key outside the binding vocabulary, such as an F-key:
   `The monitor cannot bind this key`.
 
-A plain character becomes a prefix command. On a legacy host a key the kitty
+A plain character, or `Shift` with a letter, becomes a prefix command. A key
+with `Alt` and a letter is marked: `May not work on macOS without Option as
+Meta, or in the web monitor`. On a legacy host a key the kitty
 protocol would tell apart is named as sent: `Your terminal sends this as
 Ctrl+S`. When another command has the key, a confirmation asks first, Cancel
 focused, as the [keyboard design](../../../tui/keyboard.md#key-bindings-screen)
-words it. Saved keys go to `<climon2 home>/keybindings.json`.
+words it. Saved keys go to `<climon2 home>/keybindings.toml`.
 
 ## Key hints and the first-run toast
 
 The only key hint is the command palette's, in the status drawer or status
-bar, shown while `monitor.show_key_hints` is on. The selector footer, the
+bar, shown while `tui.show_key_hints` is on. The selector footer, the
 placeholder's take-control line, the empty screen's exit line and the toast
 jump hint go.
 
 There is no key introduction. Instead, at the first start of a
 [climon2 home](../../../../GLOSSARY.md#installation) where
-`suppress_key_introduction` in `monitor-preferences.json` is false or missing,
-and only while key hints are on, one toast says `Press Ctrl+P for commands`
-in Direct mode, or `Press Ctrl+5 then p for commands` in Prefixed mode,
-spelled for the actual prefix. Once it has shown, the monitor sets
-`suppress_key_introduction` to true; an older release then no longer shows its
-key introduction either.
+`first_run_hint_shown` in the [preferences file](saved-files.md) is false or
+missing, and only while key hints are on, one toast says
+`Press Ctrl+P for commands` in Direct mode, or
+`Press Ctrl+5 then P for commands` in Prefixed mode, spelled for the actual
+prefix. Once it has shown, the monitor sets `first_run_hint_shown` to true.
 
 ## Acceptance
 

@@ -45,7 +45,7 @@ stale until the monitor restarts.
 
 The command "Toggle chrome", in the command palette and with no default key,
 switches between them. The choice is saved in
-`<climon2 home>/monitor-preferences.json`; a home with nothing saved starts
+`<climon2 home>/monitor-preferences.toml`; a home with nothing saved starts
 with chrome on. There is no configuration setting for it.
 
 ## Status drawer or status bar
@@ -72,7 +72,7 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 shows only the title; with no title, the command and arguments, as today. With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
-(`Ctrl+P: commands` in Direct mode, `Ctrl+5 then p: commands` in Prefixed
+(`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
 mode, for the actual prefix), while key hints are on. When the border cannot fit both, the hint goes first;
 then the title is cut, ending with `…`; the name is cut last. Nothing
 marquees.
@@ -116,7 +116,7 @@ that shrinks the session resizes the selected controlled session.
 
 ## Hiding every drawer
 
-The command "Hide all drawers" (prefix `h` by default) hides the status drawer
+The command "Hide all drawers" (prefix `H` by default) hides the status drawer
 or status bar and a small sessions drawer, and gives the session the whole
 host. While a modal drawer is open (the large sessions drawer or the
 annotations drawer) the command is unavailable, and the command palette says
@@ -125,7 +125,7 @@ why.
 Running it again, or any command that opens a drawer, brings every hidden
 drawer back as it was.
 
-The hidden state is saved in `<climon2 home>/monitor-preferences.json` with
+The hidden state is saved in `<climon2 home>/monitor-preferences.toml` with
 each drawer's state from before it, and survives restarts. A monitor that
 starts hidden gives the session the whole host from its first frame, without
 sliding, and shows one notice toast, `Drawers hidden: <keys> shows them`, with

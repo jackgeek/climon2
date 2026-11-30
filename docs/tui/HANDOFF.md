@@ -71,7 +71,7 @@ the owner, before the code that depends on it:
   `wire_examples.rs`.
 - **The monitor-links spec**: relay streams carry `annotations-v1` (#488's
   successor tickets, or a new one).
-- **#476's prefix `c`**: the copy key is `Ctrl+Y` only; drop prefix `c` from
+- **#476's prefix `C`**: the copy key is `Ctrl+Y` only; drop prefix `C` from
   the clipboard work and its hints.
 - **Done:** the [keys specification](../for-humans/behaviour/monitor/keys.md)
   with KEY-01 to KEY-10, replacing HLP-01 and HLP-02 and amending INP-01 when
@@ -80,6 +80,14 @@ the owner, before the code that depends on it:
   with TST-01 to TST-08, replacing #115's toast lane and amending NOT-02 and
   CFG-01 when the redesign ships; `monitor.bell` is removed for the saved
   "Toggle bell".
+- **Done:** the `tui` settings in the
+  [configuration guide](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface)
+  and [the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md),
+  with SET-01 to SET-08: types, ranges and messages, case-insensitive keys
+  with `Shift`, `Alt` and `Alt+Shift`, `tui.show_key_hints`, and
+  `monitor-preferences.toml` and `keybindings.toml` replacing the JSON files.
+  Whether `config.jsonc` itself becomes TOML is
+  [its own issue](https://github.com/jackgeek/climon2/issues/644).
 - **Done:** the [annotations drawer specification](../for-humans/behaviour/monitor/annotations.md)
   with ANN-01 to ANN-08.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single
@@ -119,14 +127,13 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
 5. The small sessions drawer (shrink, focus and viewing). Toast placement and
    colours.
 6. The large sessions drawer with search, replacing the selector. The key
-   bindings screen, remapping and `keybindings.json`.
+   bindings screen, remapping and `keybindings.toml`.
 7. `annotations-v1` in the daemon, client library and native record. Then the
    annotations drawer. Then relay support.
 8. Hide all drawers, the chrome toggle and drawer tint, the first-run toast,
-   and the saved mode, width, drawer state, chrome and hidden state. Older
-   releases rewrite `monitor-preferences.json` with only
-   `suppress_key_introduction`, which they require: keep writing it with its
-   value, and fall back to defaults when the new fields are gone.
+   and the saved mode, width, drawer state, chrome and hidden state, in the
+   TOML files the monitor saves. Today's `monitor-preferences.json` is no
+   longer read or written.
 
 ## How you know you are done
 

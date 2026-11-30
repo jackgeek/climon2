@@ -17,7 +17,7 @@ or only after the prefix.
 |---|---|---|
 | A modified key bound to a command (`Ctrl+S`) | Runs the command | Goes to the session |
 | Prefix + that key | Sends the key to the session | Runs the command |
-| Prefix + a plain character bound to a command (`p`, `x`) | Runs the command | Runs the command |
+| Prefix + a plain character bound to a command (`P`, `X`) | Runs the command | Runs the command |
 | Prefix + prefix | Sends the prefix | Sends the prefix |
 | Any other key | Goes to the session | Goes to the session |
 
@@ -27,7 +27,7 @@ therefore always **prefix commands**, the same in both modes.
 
 The mode is global to the monitor, not per session. Prefix+1 (Direct) and prefix+2 (Prefixed)
 switch it, and the palette has a command for each. The last mode used is saved
-in `<climon2 home>/monitor-preferences.json`; `tui.keys.mode` (`"direct"` or
+in `<climon2 home>/monitor-preferences.toml`; `tui.keys.mode` (`"direct"` or
 `"prefixed"`, default `"direct"`) is the starting mode for a home with nothing saved. The
 [status drawer](drawers.md#the-status-drawer-and-the-status-bar) shows `Direct` or
 `Prefixed`, so the user can always tell what a Ctrl key will do.
@@ -43,34 +43,34 @@ Keys that work only in one place are not commands: see
 
 | ID | Name | Default keys |
 |---|---|---|
-| `palette` | Command palette | `Ctrl+P`, prefix `p` |
+| `palette` | Command palette | `Ctrl+P`, prefix `P` |
 | `mode.direct` | Direct keys mode | prefix `1` |
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
-| `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `s` |
+| `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `S` |
 | `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
 | `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
-| `attention.jump` | Jump to session needing attention | prefix `j` |
+| `attention.jump` | Jump to session needing attention | prefix `J` |
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
-| `session.take_control` | Take control | `t`, on the placeholder only |
-| `session.delete` | Delete session | prefix `k` |
-| `session.annotations` | Edit annotations | prefix `d` |
-| `session.rename` | Rename session | prefix `r` |
-| `session.colour` | Colour session | prefix `c` |
-| `session.note` | Edit session note | prefix `n` |
+| `session.take_control` | Take control | `T`, on the placeholder only |
+| `session.delete` | Delete session | prefix `K` |
+| `session.annotations` | Edit annotations | prefix `D` |
+| `session.rename` | Rename session | prefix `R` |
+| `session.colour` | Colour session | prefix `C` |
+| `session.note` | Edit session note | prefix `N` |
 | `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
 | `session.send_prefix` | Send prefix to session | prefix prefix |
 | `session.send_key` | Send next key to session | prefix, then the key |
-| `drawers.toggle` | Hide all drawers | prefix `h` |
+| `drawers.toggle` | Hide all drawers | prefix `H` |
 | `chrome.toggle` | Toggle chrome | none; palette only |
 | `bell.toggle` | Toggle bell | none; palette only |
 | `keys.list` | Key bindings | prefix `?` |
-| `links.open` | Monitor links | prefix `l` |
-| `exit` | Exit the monitor | prefix `x` |
+| `links.open` | Monitor links | prefix `L` |
+| `exit` | Exit the monitor | prefix `X` |
 
 `Ctrl+S` opens the sessions drawer small, with focus in it; with the small
 drawer already open it moves focus into it, and with focus already in it, it
-closes the drawer. `Ctrl+Shift+S` (or prefix `s`) opens it large.
+closes the drawer. `Ctrl+Shift+S` (or prefix `S`) opens it large.
 
 `sessions.next` and `sessions.previous` switch sessions in the sessions
 drawer's order. Browsers keep `Ctrl+PageUp` and `Ctrl+PageDown` for their own
@@ -88,13 +88,13 @@ confirmation.
 palette, it waits for one key and sends it to the session unchanged.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
-only default key: today's planned prefix `c` (#476) is not kept; prefix `c`
+only default key: today's planned prefix `C` (#476) is not kept; prefix `C`
 colours the session.
 
 `session.take_control` acts only while the selected session shows the
 placeholder for a session this monitor does not control. Typed keys do not
-reach a session then, so the plain `t` is never stolen from it; with the
-monitor in control, `t` is an ordinary key. Its key comes from
+reach a session then, so the plain `T` is never stolen from it; with the
+monitor in control, `T` is an ordinary key. Its key comes from
 `client.take_control_key`, which now defaults to `t` and accepts a plain
 character, for `c2 attach` as well as the monitor: its placeholder passes no
 input either; the [keys that cannot be bound](#keys-that-cannot-be-bound) apply
@@ -118,7 +118,7 @@ listed here so the design has them in one place:
 | Annotations drawer | Tab / Shift+Tab | Next or previous field |
 | | Escape | Saves and closes |
 | Key bindings screen | Enter / Delete | Change or remove the key |
-| | `r` / `R` | Reset this command's keys / reset all |
+| | `R` / `Shift+R` | Reset this command's keys / reset all |
 | | Escape | Closes |
 | Confirmations | Enter | Runs the focused button |
 | | Escape | Cancels |
@@ -144,7 +144,7 @@ To keep the keys intuitive and working everywhere:
 
 1. **Every default works in legacy encoding.** Where an intuitive key needs the
    kitty protocol, the command also has a key that does not: `sessions.large`
-   has `Ctrl+Shift+S` and prefix `s`, today's session-list key.
+   has `Ctrl+Shift+S` and prefix `S`, today's session-list key.
 2. **A command has up to two keys**, so an enhanced key can sit beside a
    legacy one.
 3. **Remapping records what the terminal sends.** The user presses the key
@@ -159,7 +159,7 @@ To keep the keys intuitive and working everywhere:
 
 A planned web monitor will run the monitor in a browser. It uses the same
 command registry and the same default keys, and reads the same
-`keybindings.json`, so a key never means different things in the terminal and
+`keybindings.toml`, so a key never means different things in the terminal and
 in the browser. A host may add a key for a command, never change one. The
 defaults are chosen for an ordinary browser tab in Chrome, Edge, Firefox and
 Safari, the case that lets the page receive the fewest keys; an installed app
@@ -238,7 +238,7 @@ To remap:
 4. Delete removes a key. "Reset to default" restores one command's keys;
    "Reset all" restores every command's, after its own confirmation.
 
-Remaps are saved in `<climon2 home>/keybindings.json`, which the TUI writes and
+Remaps are saved in `<climon2 home>/keybindings.toml`, which the TUI writes and
 which overrides `tui.keys.bindings` command by command. climon2 never writes
 `config.jsonc`. The relay's TUI reads the same file. Reset removes the saved
 entry.
@@ -248,16 +248,16 @@ entry.
 The TUI shows one key hint: how to open the command palette, in the status drawer
 (or the chrome-off status bar). Every other hint goes: the selector footer, the
 placeholder's take-control line, the empty screen's exit line, the toast jump
-hint and the annotations drawer's. `monitor.show_key_hints` now controls only the
+hint and the annotations drawer's. `tui.show_key_hints` (formerly `monitor.show_key_hints`) controls only the
 palette hint and the first-run toast.
 
 ## First run
 
 Instead of the key introduction opening at start-up, a one-off toast says
-"Press Ctrl+P for commands" in Direct mode, or "Press Ctrl+5 then p for
+"Press Ctrl+P for commands" in Direct mode, or "Press Ctrl+5 then P for
 commands" in Prefixed mode, spelled for the actual prefix. After that
-only the status drawer's hint remains. The preference that recorded "Don't show
-again" now records that this toast was shown.
+only the status drawer's hint remains. `first_run_hint_shown` in
+`monitor-preferences.toml` records that this toast was shown.
 
 ## Settings
 
@@ -275,12 +275,13 @@ again" now records that this toast was shown.
 ```
 
 `bindings` maps a command ID to a key, a list of up to two keys, or `null` for
-none; a command left out keeps its defaults. A key is a plain character (a
-prefix command), `Ctrl+<letter>`, `Ctrl+Shift+<letter>`, `Ctrl+` or `Alt+`
-with `PageUp`, `PageDown`, `Home`, `End`, `Up`, `Down`, `Left` or `Right`
-(which xterm-style legacy terminals send distinctly), or one of today's
-`Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`, except the
-keys that cannot be bound. `Ctrl+5`, `Ctrl+6` and `Ctrl+7` are accepted as
-`Ctrl+]`, `Ctrl+^` and `Ctrl+_`; no other `Ctrl+<digit>` is, because legacy
-terminals send them as other keys or as plain digits. Two commands may not share a key, and no
-command may use the prefix.
+none; a command left out keeps its defaults. Key names ignore case, a letter
+names its key (`t` and `T` are one key; an upper-case T is `Shift+T`), and the
+TUI shows keys as Ctrl, Alt, Shift, then the key in upper case. Modifiers
+`Ctrl`, `Ctrl+Shift`, `Alt` and `Alt+Shift` go with letters, `Shift` alone with
+letters as a prefix command, and `Ctrl` or `Alt` with the named navigation
+keys; `Ctrl+Alt` is refused as AltGr on Windows. The full vocabulary, the
+layering of defaults, settings and saved keys, and every error message are in
+the [configuration guide](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface);
+the saved file is in
+[the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md).

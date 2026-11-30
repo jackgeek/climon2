@@ -111,7 +111,7 @@ overflow toasts never ring.
 
 The command "Toggle bell", in the command palette with no default key, turns
 the bell on or off and saves the choice in
-`<climon2 home>/monitor-preferences.json`; a home with nothing saved has it on.
+`<climon2 home>/monitor-preferences.toml`; a home with nothing saved has it on.
 The palette names the current state, `Toggle bell (on)`, and toggling shows a
 notice toast, `Bell on` or `Bell off`. The `monitor.bell` setting is removed.
 Turning the bell off changes neither the toasts nor the monitor's

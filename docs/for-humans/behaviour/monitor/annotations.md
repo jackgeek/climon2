@@ -29,10 +29,10 @@ session. With none, its commands are unavailable.
 
 | Command | Default keys | Opens on |
 |---|---|---|
-| Edit annotations | prefix `d`, or a click on the status drawer's label | The name |
-| Rename session | prefix `r` | The name |
-| Colour session | prefix `c` | The colour |
-| Edit session note | prefix `n` | The note |
+| Edit annotations | prefix `D`, or a click on the status drawer's label | The name |
+| Rename session | prefix `R` | The name |
+| Colour session | prefix `C` | The colour |
+| Edit session note | prefix `N` | The note |
 
 It slides up from the bottom and fades the cells it covers; with animations
 off it appears at once. It is modal and covers the session, which is not

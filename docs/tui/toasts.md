@@ -71,7 +71,7 @@ values are known, and otherwise follows the one-step rule in
 ## Bell
 
 "Toggle bell" (palette only) turns the bell on or off and saves it in
-`monitor-preferences.json`; `monitor.bell` is removed. Only attention and
+`monitor-preferences.toml`; `monitor.bell` is removed. Only attention and
 final-outcome toasts ring.
 
 ## Unchanged
