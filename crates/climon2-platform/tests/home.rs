@@ -49,6 +49,8 @@ fn this_binary() -> PathBuf {
 /// #155: `CLIMON2_HOME` names the climon2 home, whatever `HOME` is; without
 /// it, the home is `.climon2` in `HOME`. The home must be absolute, so a
 /// relative override or a missing `HOME` is refused. Nothing is created.
+/// Unix only: `home_windows.rs` holds the Windows contract.
+#[cfg(unix)]
 #[test]
 fn issue155_the_environment_names_the_climon2_home() {
     let found = || home::named().map(|layout| layout.root().to_owned());
@@ -79,6 +81,8 @@ fn issue155_the_environment_names_the_climon2_home() {
 /// #313: without `--dir`, an installer's executable home is
 /// `.local/share/climon2` in `HOME`, which must be absolute. `CLIMON2_HOME`
 /// does not move it. Nothing is created.
+/// Unix only: `home_windows.rs` holds the Windows contract.
+#[cfg(unix)]
 #[test]
 fn issue313_the_environment_names_the_default_executable_home() {
     if as_child(home::default_executable_home) {
@@ -103,7 +107,9 @@ fn issue313_the_environment_names_the_default_executable_home() {
 }
 
 /// #155: the canonical climon2 home is created when missing, and is the real
-/// path of the named home: symbolic links in it are resolved.
+/// path of the named home: symbolic links in it are resolved. Unix only:
+/// a symlink needs a privilege on Windows.
+#[cfg(unix)]
 #[test]
 fn issue155_the_canonical_climon2_home_is_created_and_resolved() {
     if as_child(home::canonical) {
