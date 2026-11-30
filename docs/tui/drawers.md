@@ -107,20 +107,20 @@ border and sits on the tint.
 Each session takes three lines:
 
 ```text
-│vim notes│
-│ Running │
-│─────────│
-│make test│
-│ Failed  │
-│─────────│
+│ Running   laptop│
+│vim notes        │
+│─────────────────│
+│Failed (exit 2)  │
+│make test        │
+│─────────────────│
 ```
 
-1. The start of the title, cut to fit and ending in `…` when cut.
-2. The status line: for a remote session the machine name and two spaces,
-   then the status label. An inverted label takes its own width plus one space
-   on each side, not the whole line. The machine name is cut first, then the
-   label, with `…`, so `Awaiting resources` becomes, for example,
-   `Awaiting…`.
+1. The status line: the status label on the left and, for a remote session,
+   the machine name aligned right, with at least one space between. An
+   inverted label takes its own width plus one space on each side, not the
+   whole line. The machine name is cut first, then the label, with `…`, so
+   `Awaiting resources` becomes, for example, `Awaiting…`.
+2. The start of the title, cut to fit and ending in `…` when cut.
 3. A `─` separator in bright black.
 
 A local session shows no machine name (owner decisions on the look prototype,
@@ -157,7 +157,8 @@ inside the drawer there is no right half, and the list takes the whole width. (O
   bar takes the session's [colour](annotations.md#colour), or magenta when
   it has none.
 
-A named session has an extra first line in the small layout and shows
+A named session has an extra line, between the status line and the title, in
+the small layout and shows
 `name • title` in the large one; see [annotations](annotations.md#name).
 
 Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.selected`

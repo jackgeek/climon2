@@ -55,13 +55,14 @@ with `+`, `-` or by dragging the drawer's right border; the
 
 ## What a row shows
 
-**Small layout.** Each row takes three lines: the start of the title, the
-status line, and a `─` separator in bright black. A named session adds its
-name as a first line. The status line is the status label; for a remote
-session it starts with the machine name and two spaces (`laptop  Running`),
-and a local session shows no machine. An inverted label takes only its own
-width plus one space on each side, never the whole line. When space is short
-the machine name is cut first, then the label, each with `…`.
+**Small layout.** Each row takes three lines: the status line, the start of
+the title, and a `─` separator in bright black. A named session adds its name
+on a line between the status line and the title. The status line holds the
+status label on the left and, for a remote session, the machine name aligned
+to the right (`Running    laptop`); a local session shows no machine. An
+inverted label takes only its own width plus one space on each side, never the
+whole line. At least one space separates label and machine; when space is
+short the machine name is cut first, then the label, each with `…`.
 
 **Large layout.** One line per row, as in the selector: the status column, the
 machine column while a relay is remembered, then `name • title`, or the title

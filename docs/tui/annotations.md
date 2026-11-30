@@ -66,7 +66,7 @@ as titles.
 
 Where a name shows:
 
-- **Small sessions drawer:** an extra first line holds the name, in the
+- **Small sessions drawer:** an extra line after the status line holds the name, in the
   session's colour and cut with `…`, so a named session takes four lines.
 - **Large sessions drawer:** the label column shows `name • title`, with
   U+2022 between them.
