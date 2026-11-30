@@ -75,7 +75,9 @@ pub(super) fn bootstrap(path: &Path) -> Result<Bootstrap, Refusal> {
 /// What `load` gives, run while this thread lets Windows show no hard-error
 /// or open-file dialog; the thread's own mode is restored after.
 fn without_dialogs<T>(load: impl FnOnce() -> T) -> T {
-    let mut before: THREAD_ERROR_MODE = 0;
+    // Overwritten with the thread's mode before it is read; spelled
+    // `default()`, as a literal here would be a mutant no test could tell.
+    let mut before = THREAD_ERROR_MODE::default();
     // SAFETY: only this thread's error mode changes, and `before` receives
     // the one it had.
     unsafe { SetThreadErrorMode(NO_DIALOGS, &mut before) };
