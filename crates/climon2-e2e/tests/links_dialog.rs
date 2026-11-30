@@ -243,10 +243,19 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         })
     };
     open(&mut monitor);
-    if monitor.wait_for_screen(TIMEOUT, today).is_err() {
+    // The lines come from the very screen the wait matched.
+    let matched = std::cell::RefCell::new(Vec::new());
+    let shown = |screen: &str| {
+        let whole = today(screen);
+        if whole {
+            *matched.borrow_mut() = dialog(screen).unwrap();
+        }
+        whole
+    };
+    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
         panic!("{}", monitor.screen());
     }
-    let lines = dialog(&monitor.screen()).unwrap();
+    let lines = matched.into_inner();
     let last = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
     let linked_on = last(&lines[1]);
     assert_eq!(linked_on.len(), 10, "a day: {linked_on}");

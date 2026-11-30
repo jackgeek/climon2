@@ -20,17 +20,26 @@ fn git(repository: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
+/// The file URL of `path`, a canonical path. Git refuses Windows' verbatim
+/// `\\?\` prefix and its backslashes, so a drive path becomes
+/// `file:///C:/…`; a Unix path already starts with `/`.
+fn file_url(path: &str) -> String {
+    match path.strip_prefix(r"\\?\") {
+        Some(drive) => format!("file:///{}", drive.replace('\\', "/")),
+        None => format!("file://{path}"),
+    }
+}
+
 /// A private clone with the repository's whole history; `extra` adds clone options.
 fn clone(directory: &Path, extra: &[&str]) -> PathBuf {
-    let source = format!(
-        "file://{}",
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .display()
-    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .display()
+        .to_string();
+    let source = file_url(&root);
     let target = directory.join("clone");
     let mut args = vec!["clone", "--quiet", "--no-local"];
     args.extend(extra);
@@ -99,4 +108,12 @@ fn metadata_fixture_check_fails_closed_on_shallow_history() {
         String::from_utf8_lossy(&output.stderr).contains("full git history"),
         "{output:?}"
     );
+}
+
+/// A file URL git accepts for a canonical path: a Windows verbatim path
+/// (`\\?\C:\…`) becomes `file:///C:/…`; a Unix path is used as it is.
+#[test]
+fn a_canonical_path_becomes_a_file_url_git_accepts() {
+    assert_eq!(file_url(r"\\?\C:\git\climon2"), "file:///C:/git/climon2");
+    assert_eq!(file_url("/home/me/climon2"), "file:///home/me/climon2");
 }
