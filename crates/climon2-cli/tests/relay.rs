@@ -45,13 +45,16 @@ fn recording(cli: &Path, name: &str, record: &Path) {
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Runs `cli` with `args` in a cleared environment but `home`. A coverage
+/// run's profile path is kept, so what the CLI ran before handing off, or
+/// failing to, is counted.
 fn run(cli: &Path, home: &Path, args: &[&str]) -> Output {
-    Command::new(cli)
-        .args(args)
-        .env_clear()
-        .env("CLIMON2_HOME", home)
-        .output()
-        .unwrap()
+    let mut command = Command::new(cli);
+    command.args(args).env_clear().env("CLIMON2_HOME", home);
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command.output().unwrap()
 }
 
 #[test]
