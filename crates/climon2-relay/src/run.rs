@@ -210,6 +210,7 @@ impl Relay<'_> {
             over: self.over.clone(),
             wall: clock::wall().as_secs(),
             upgrade: self.upgrade.shown(),
+            firewall: crate::native::firewall_may_block(self.address),
         }
     }
 
