@@ -1963,7 +1963,9 @@ mod tests {
     }
 
     /// ST5: a forgetting the store cannot write is not kept: the hub
-    /// monitor stays remembered, and an event line says why.
+    /// monitor stays remembered, and an event line says why. A read-only
+    /// folder is a Unix mode.
+    #[cfg(unix)]
     #[test]
     fn a_forgetting_the_store_cannot_write_is_reported_and_not_kept() {
         use std::os::unix::fs::PermissionsExt;

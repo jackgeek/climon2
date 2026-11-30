@@ -1,14 +1,15 @@
 //! The terminal while the relay owns it, through the platform terminal seam:
-//! termios and signals there, the relay's own screen modes here.
+//! raw mode, signals and console events there, the relay's own screen modes
+//! here. Its input is the platform's bridged console on every platform, as
+//! the monitor's is (#548): on Windows that reads the console's VT input on
+//! a thread of its own.
 use climon2_core::{exit::TERMINAL_GONE, protocol::TerminalSize};
 use climon2_platform::{
-    terminal::{self, RawModeGuard, Signals},
-    waiting::{self, Interest, Watch},
+    terminal::{self, Bridged, RawModeGuard, Signals},
+    waiting,
 };
 use std::{
-    fs::File,
     io::{self, Read, Write},
-    os::fd::AsFd,
     time::Duration,
 };
 
@@ -19,13 +20,18 @@ const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
 /// How long one wait for input lasts before signals are checked again.
 const TICK: Duration = Duration::from_millis(20);
 const READ_BYTES: usize = 256;
+/// The signal a Ctrl+Break console event stands for: an interrupt, as a
+/// Ctrl+C event is (RLY-02-W).
+const INTERRUPT: u32 = 2;
 
 /// Why the relay stops. Every ending is clean.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ending {
     /// Stop, from the relay's own menu.
     Stopped,
-    /// A catchable termination signal.
+    /// A catchable termination signal, or on Windows the console event
+    /// that stands for one: 1 for a closed console, a sign-out or a
+    /// shutdown, 2 for Ctrl+C or Ctrl+Break.
     Signal(u32),
     /// The terminal's input closed.
     TerminalClosed,
@@ -64,7 +70,7 @@ pub(crate) enum Event<'a> {
 pub(crate) struct Host {
     _raw: RawModeGuard,
     signals: Signals,
-    input: File,
+    terminal: Bridged,
     buffer: [u8; READ_BYTES],
 }
 
@@ -78,13 +84,13 @@ impl Host {
     }
 
     /// Owns `input` in raw mode, on the relay's own screen.
-    fn raw(input: File) -> io::Result<Self> {
+    fn raw(input: std::fs::File) -> io::Result<Self> {
         let signals = Signals::client()?;
         let raw = RawModeGuard::new(&input)?;
         let host = Self {
             _raw: raw,
             signals,
-            input,
+            terminal: Bridged::new(input)?,
             buffer: [u8::default(); READ_BYTES],
         };
         write(ENTER)?;
@@ -96,7 +102,7 @@ impl Host {
     /// ends the relay, if one came: the upgrade restart takes no event
     /// while it closes the links (#509).
     pub(crate) fn release(self) -> Option<Ending> {
-        self.signals.termination_signal().map(Ending::Signal)
+        signalled_ending(self.signals.termination_signal(), self.signals.take_break())
     }
 
     /// The next thing to act on: a termination signal, then a resize, then
@@ -110,13 +116,14 @@ impl Host {
 
     /// A termination signal, then a resize, if either came.
     fn signalled(&mut self) -> io::Result<Option<Event<'static>>> {
-        if let Some(signal) = self.signals.termination_signal() {
-            return Ok(Some(Event::End(Ending::Signal(signal))));
+        let signal = self.signals.termination_signal();
+        if let Some(ending) = signalled_ending(signal, self.signals.take_break()) {
+            return Ok(Some(Event::End(ending)));
         }
         if !self.signals.take_resize() {
             return Ok(None);
         }
-        terminal::size(&self.input).map(|size| Some(Event::Resize(size)))
+        self.terminal.size().map(|size| Some(Event::Resize(size)))
     }
 
     /// Input, waiting one tick for it.
@@ -124,17 +131,25 @@ impl Host {
         if !self.readable()? {
             return Ok(Event::Idle);
         }
-        Ok(read(self.input.read(&mut self.buffer), &self.buffer))
+        Ok(read(self.terminal.read(&mut self.buffer), &self.buffer))
     }
 
     /// Waits one tick for input and says whether any is ready. A wait that a
     /// signal interrupts finds none, and the caller checks signals before
     /// waiting again.
     fn readable(&self) -> io::Result<bool> {
-        let mut watches = [Watch::new(self.input.as_fd(), Interest::Read)];
+        let mut watches = [self.terminal.watch_input()];
         let wait = waiting::wait(&mut watches, TICK);
         waited(wait.map(|_| watches[0].ready()))
     }
+}
+
+/// How the relay ends after a termination signal, or a Ctrl+Break event,
+/// came: the signal comes first.
+fn signalled_ending(signal: Option<u32>, broke: bool) -> Option<Ending> {
+    signal
+        .or_else(|| broke.then_some(INTERRUPT))
+        .map(Ending::Signal)
 }
 
 /// What one tick's wait for input means: whether input is ready, with an
@@ -165,9 +180,18 @@ impl Drop for Host {
 fn read(count: io::Result<usize>, buffer: &[u8]) -> Event<'_> {
     match count {
         Ok(count) if count > 0 => Event::Input(&buffer[..count]),
-        Err(error) if error.kind() == io::ErrorKind::Interrupted => Event::Idle,
+        Err(error) if later(&error) => Event::Idle,
         _ => Event::End(Ending::TerminalClosed),
     }
+}
+
+/// A read that found nothing for now: interrupted, or, on a console slot
+/// that reported ready without holding input, one that would block.
+fn later(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+    )
 }
 
 fn write(bytes: &[u8]) -> io::Result<()> {
@@ -189,6 +213,18 @@ mod tests {
         assert_eq!(Ending::Signal(1).status(), 129);
         assert_eq!(Ending::Signal(2).status(), 130);
         assert_eq!(Ending::TerminalClosed.status(), 129);
+    }
+
+    /// RLY-02-W: a Ctrl+Break event stops the relay as a Ctrl+C does, with
+    /// 130; a termination signal comes first, and with neither nothing
+    /// ends.
+    #[test]
+    fn a_break_ends_the_relay_as_an_interrupt() {
+        assert_eq!(signalled_ending(None, true), Some(Ending::Signal(2)));
+        assert_eq!(Ending::Signal(2).status(), 130);
+        assert_eq!(signalled_ending(Some(1), true), Some(Ending::Signal(1)));
+        assert_eq!(signalled_ending(Some(15), false), Some(Ending::Signal(15)));
+        assert_eq!(signalled_ending(None, false), None);
     }
 
     /// LOG-03 (R6): the stop record names its cause.
@@ -258,5 +294,12 @@ mod tests {
     fn an_interrupted_read_is_idle() {
         let interrupted = io::Error::from(io::ErrorKind::Interrupted);
         assert!(matches!(read(Err(interrupted), &[0; 4]), Event::Idle));
+    }
+
+    /// A console slot may report ready and hold no input after all.
+    #[test]
+    fn a_read_that_would_block_is_idle() {
+        let empty = io::Error::from(io::ErrorKind::WouldBlock);
+        assert!(matches!(read(Err(empty), &[0; 4]), Event::Idle));
     }
 }
