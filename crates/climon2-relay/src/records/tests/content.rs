@@ -337,6 +337,16 @@ impl Arena {
             native::DIAGNOSTIC => native::RecordData {
                 diagnostic: self.error(&event["diagnostic"]),
             },
+            native::CLIPBOARD => {
+                let value = &event["clipboard"];
+                native::RecordData {
+                    clipboard: native::Clipboard {
+                        kind: number(&value["kind"]),
+                        reserved: 0,
+                        bytes: self.hex(&value["bytes"]),
+                    },
+                }
+            }
             tag => panic!("no record kind has tag {tag}"),
         }
     }

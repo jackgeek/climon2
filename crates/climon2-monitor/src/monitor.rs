@@ -9,6 +9,7 @@ use crate::{
     action::{Action, Choice, Drive, Look, Paste as Part},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
+    clipboard::Clipboard,
     consumer::Consumer,
     delete,
     discovery::{Discovery, Found},
@@ -111,6 +112,9 @@ pub enum Event {
     },
     /// What a link action its consumer asked for came to (#512).
     Link(LinkNews),
+    /// Bytes for the user's clipboard, exactly as a session copied them
+    /// (#476): sent by prefix+c, and by nothing else.
+    Clipboard(Box<[u8]>),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -141,6 +145,7 @@ pub const TICK: Duration = Duration::from_millis(20);
 /// moves its end. The grace costs time only while the report is late.
 const HANDOVER: Duration = Duration::from_millis(200);
 
+mod copying;
 mod linking;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
@@ -176,6 +181,8 @@ pub struct Monitor {
     /// The attention state the host last heard.
     host_report: HostReport,
     toasts: Toasts,
+    /// Each session's held clipboard copy and what copies do (#476).
+    clipboard: Clipboard,
     /// Whether a toast rings the bell as it begins (`monitor.bell`).
     bell: bool,
     /// Client reports waiting to be applied, in fair turns within the work
@@ -268,6 +275,7 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(jump),
+            clipboard: Clipboard::new(&prefix.to_string(), hints),
             bell: config.settings().bell,
             work: work(limits.cadence()),
             memory: limits.memory(),
@@ -307,6 +315,7 @@ impl Monitor {
             Choice::Select(id) => self.enter(id, now, consumer),
             Choice::Jump => self.jump(now, consumer),
             Choice::Delete(id) => self.delete(&id),
+            Choice::Copy => self.copy(now, consumer),
         }
     }
 
@@ -816,7 +825,7 @@ impl Monitor {
 
     /// Control and display go to the session's terminal, a confirmed
     /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::client`].
+    /// [`Monitor::beside`].
     fn report(
         &mut self,
         id: &SessionAt,
@@ -827,7 +836,23 @@ impl Monitor {
         match event {
             ClientEvent::Presentation(presentation) => self.present(id, presentation, consumer),
             ClientEvent::Removed => self.dismiss(id),
+            event => self.beside(id, event, now, consumer),
+        }
+    }
+
+    /// Whether the session had a controller goes to the take-back after a
+    /// reconnect (#505), a clipboard copy to the clipboard (#476), and
+    /// every other event to [`Monitor::client`].
+    fn beside(
+        &mut self,
+        id: &SessionAt,
+        event: ClientEvent,
+        now: SystemTime,
+        consumer: &dyn Consumer,
+    ) {
+        match event {
             ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
+            ClientEvent::Copy(copy) => self.copied(id, copy, consumer),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -877,6 +902,7 @@ impl Monitor {
         let before = self.registry.rows();
         self.registry.dismiss(id);
         self.terminals.remove(id);
+        self.clipboard.forget(id);
         let after = self.registry.rows();
         if self.selected.as_ref() == Some(id) {
             self.select(delete::fallback(id, &ids(&before), &ids(&after)));
@@ -913,7 +939,8 @@ impl Monitor {
         if let Some(metadata) = self.registry.discovered(metadata, found, now) {
             let id = SessionAt::local(metadata.session_id.clone());
             self.initial.started(id, clock.now());
-            self.supervisor.start_client(Subject::Local(metadata));
+            self.supervisor
+                .start_client(Subject::Local(Box::new(metadata)));
         }
     }
 

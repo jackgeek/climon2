@@ -24,7 +24,7 @@ type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
 /// What the supervisor reads from each record kind; every other kind is
 /// ignored until a later ticket needs it.
 // SAFETY (every reader): the tag names the active member.
-const READERS: [(u32, Reader); 12] = [
+const READERS: [(u32, Reader); 13] = [
     (native::RESPONSE, |_, record| {
         response(unsafe { &record.data.response })
     }),
@@ -73,6 +73,13 @@ const READERS: [(u32, Reader); 12] = [
         presented(geometry(changed.geometry).map(Presentation::Geometry))
     }),
     (native::DIAGNOSTIC, diagnostic),
+    (native::CLIPBOARD, |_, record| {
+        let clipboard = unsafe { &record.data.clipboard };
+        crate::clipboard::Copy::of(clipboard)
+            .map(ClientEvent::Copy)
+            .into_iter()
+            .collect()
+    }),
 ];
 
 /// What `record`, delivered for `id`, reports.

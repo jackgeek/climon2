@@ -1,5 +1,5 @@
 use crate::{
-    classify::{Clear, classify},
+    classify::{Clear, Policy, classify},
     derive::{Cache, derive},
     engine::Engine,
     geometry::{Geometry, STEP},
@@ -33,6 +33,9 @@ pub enum Signal<'a> {
     Osc { body: &'a [u8], length: usize },
     /// `ESC c`, a full reset.
     FullReset,
+    /// An OSC 52 write too long to hold whose data was valid base64, by its
+    /// selection (#476): the engine and the host never receive it.
+    ClipboardOverflow { selection: &'a [u8] },
 }
 
 impl<'a> Signal<'a> {
@@ -41,6 +44,9 @@ impl<'a> Signal<'a> {
             (Kind::Osc, _) => Some(Self::Osc {
                 body: osc_body(&token.bytes),
                 length: token.bytes.len(),
+            }),
+            (Kind::ClipboardOverflow, _) => Some(Self::ClipboardOverflow {
+                selection: &token.bytes,
             }),
             (_, Clear::Reset) => Some(Self::FullReset),
             _ => None,
@@ -58,6 +64,30 @@ fn osc_body(bytes: &[u8]) -> &[u8] {
         + 1;
     let terminator = if bytes.ends_with(b"\x07") { 1 } else { 2 };
     &bytes[start..bytes.len() - terminator]
+}
+
+/// Whether a token of `kind` was dropped whole: oversized, or a clipboard
+/// overflow, which carries only its selection.
+fn dropped(kind: Kind) -> bool {
+    matches!(kind, Kind::Oversized | Kind::ClipboardOverflow)
+}
+
+/// What the engine executes of `token`: none of a clipboard overflow's
+/// selection.
+fn engine_input(token: &Token) -> &[u8] {
+    if token.kind == Kind::ClipboardOverflow {
+        return &[];
+    }
+    &token.bytes
+}
+
+/// What `token` sends a Direct controller: nothing for a clipboard
+/// overflow, and otherwise what the live output policy forwards.
+fn live<'a>(token: &'a Token, policy: &'a Policy) -> &'a [u8] {
+    if token.kind == Kind::ClipboardOverflow {
+        return &[];
+    }
+    policy.forwarded(token)
 }
 
 /// The result of feeding PTY output.
@@ -92,7 +122,7 @@ impl Vt {
         let ledger = Ledger::new(config.max_history_rows as usize, geometry.push_bound());
         Self {
             engine: Engine::new(geometry, ledger.capacity()),
-            tokenizer: Tokenizer::new(),
+            tokenizer: Tokenizer::clipboard(),
             latch: Latch::default(),
             ledger,
             geometry,
@@ -304,14 +334,14 @@ impl Vt {
     /// Executes one token and applies its live output policy; returns the
     /// history it cleared.
     fn token(&mut self, token: &Token, now: Instant, fed: &mut Fed) -> Clear {
-        fed.dropped += u32::from(token.kind == Kind::Oversized);
+        fed.dropped += u32::from(dropped(token.kind));
         let policy = classify(token);
         let title = self.engine.title().map(str::to_owned);
         let reporting = self.focus_reporting();
-        self.execute(&token.bytes, policy.clear, &mut fed.replies);
+        self.execute(engine_input(token), policy.clear, &mut fed.replies);
         fed.focus_enabled |= !reporting && self.focus_reporting();
         self.latch.observe(policy.sync, now);
-        fed.live.extend_from_slice(policy.forwarded(token));
+        fed.live.extend_from_slice(live(token, &policy));
         if self.engine.title() != title.as_deref() {
             fed.live.extend(self.title());
             fed.titles.push(self.application_title().map(str::to_owned));

@@ -117,6 +117,7 @@ pub const RESTORATION_COMPLETE: u32 = 11;
 pub const FINAL: u32 = 12;
 pub const GEOMETRY: u32 = 13;
 pub const DIAGNOSTIC: u32 = 14;
+pub const CLIPBOARD: u32 = 15;
 
 pub const ATTACH: u32 = 1;
 pub const TAKE_CONTROL: u32 = 2;
@@ -127,6 +128,8 @@ pub const SESSION_ENDING: u32 = 2;
 pub const OSC9: u32 = 1;
 pub const OSC99: u32 = 2;
 pub const OSC777: u32 = 3;
+pub const COPIED: u32 = 1;
+pub const COPY_TOO_LARGE: u32 = 2;
 
 pub const DELIVERY: u32 = 1;
 pub const EMPTY: u32 = 2;
@@ -587,6 +590,16 @@ pub struct Final {
     pub status: AvailableStatus,
 }
 
+/// A clipboard copy (#476): [`COPIED`] with its bytes, or
+/// [`COPY_TOO_LARGE`] with none.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Clipboard {
+    pub kind: u32,
+    pub reserved: u32,
+    pub bytes: Bytes,
+}
+
 /// The active data member named by [`Record::tag`].
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -605,6 +618,7 @@ pub union RecordData {
     pub geometry: GeometryEvent,
     pub r#final: Final,
     pub diagnostic: Error,
+    pub clipboard: Clipboard,
 }
 
 #[repr(C)]

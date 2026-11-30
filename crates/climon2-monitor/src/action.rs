@@ -27,6 +27,12 @@ pub enum Choice {
     /// A confirmed Delete (#117): kills the session first while its row
     /// offers that, then removes it.
     Delete(SessionAt),
+    /// Prefix+c (#476): the active session's held clipboard copy goes to
+    /// the user's clipboard, as an [`Event::Clipboard`](crate::Event::Clipboard).
+    /// The active session is the row its consumer's session list highlights
+    /// while the list is open, else the selected one. With none held,
+    /// nothing happens.
+    Copy,
 }
 
 /// What drives the selected session: its control, its application's
