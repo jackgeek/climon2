@@ -17,6 +17,9 @@
 //! terminal is not checked, and a hub monitor has no PIN prompt until the
 //! links dialog (#512) gives it one.
 
+#[cfg(windows)]
+mod descriptor;
+
 use climon2_core::pairing::{RELAY_IDENTITY_FILE, RELAYS_FILE};
 use std::{
     fs,
@@ -144,12 +147,12 @@ fn unhex(hex: &str) -> Vec<u8> {
 /// The blanket checks of the climon2 home `home`, once a scenario is over:
 /// `links/` and every file in it are owner-only, and no secret is in a log
 /// or in a file under `links/` that is not a key file.
-pub(crate) fn check(home: &Path) {
+pub fn check(home: &Path) {
     let links = home.join("links");
-    owner_only(&links, 0o700);
+    owner_only(&links, Owned::Folder);
     let mut scanned = files(&home.join("logs"));
     for file in files(&links) {
-        owner_only(&file, 0o600);
+        owner_only(&file, Owned::File);
         if !is_key_file(&file) {
             scanned.push(file);
         }
@@ -172,17 +175,33 @@ fn is_key_file(file: &Path) -> bool {
         .is_some_and(|name| name == RELAY_IDENTITY_FILE || name == RELAYS_FILE)
 }
 
-/// Asserts that `path` has exactly the permissions `mode`. Windows has no
-/// modes: #550 checks each descriptor in `links/` there (ADR 0013).
-#[cfg(not(unix))]
-fn owner_only(path: &Path, _mode: u32) {
-    assert!(path.exists(), "{} is missing", path.display());
+/// What an owner-only path is: `links/` or a file in it.
+#[derive(Clone, Copy)]
+enum Owned {
+    Folder,
+    File,
 }
 
-/// Asserts that `path` has exactly the permissions `mode`.
+/// Asserts that `path` is owner-only: on Windows it holds the private
+/// descriptor (ADR 0013).
+#[cfg(windows)]
+fn owner_only(path: &Path, owned: Owned) {
+    let kind = match owned {
+        Owned::Folder => descriptor::Kind::Folder,
+        Owned::File => descriptor::Kind::File,
+    };
+    descriptor::assert_private(path, kind);
+}
+
+/// Asserts that `path` is owner-only: `0700` for `links/`, `0600` for a
+/// file in it.
 #[cfg(unix)]
-fn owner_only(path: &Path, mode: u32) {
+fn owner_only(path: &Path, owned: Owned) {
     use std::os::unix::fs::PermissionsExt;
+    let mode = match owned {
+        Owned::Folder => 0o700,
+        Owned::File => 0o600,
+    };
     let metadata = fs::symlink_metadata(path).expect("a checked path exists");
     let found = metadata.permissions().mode() & 0o7777;
     assert_eq!(
@@ -289,18 +308,26 @@ mod tests {
     fn home(private: &str, logged: &str) -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         let links = home.path().join("links");
-        fs::create_dir(&links).unwrap();
         #[cfg(unix)]
-        fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
+        {
+            fs::create_dir(&links).unwrap();
+            fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        #[cfg(windows)]
+        descriptor::create_private(&links, descriptor::Kind::Folder, b"");
         let identity = format!(r#"{{"version":1,"private_key":"{private}"}}"#);
         for (name, text) in [
             (RELAY_IDENTITY_FILE, identity.as_str()),
             ("hub-monitors.json", "{}"),
         ] {
             let file = links.join(name);
-            fs::write(&file, text).unwrap();
             #[cfg(unix)]
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+            {
+                fs::write(&file, text).unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            #[cfg(windows)]
+            descriptor::create_private(&file, descriptor::Kind::File, text.as_bytes());
         }
         let logs = home.path().join("logs/general");
         fs::create_dir_all(&logs).unwrap();
@@ -336,7 +363,7 @@ mod tests {
         check_output(terminal.path(), b"no secret here");
     }
 
-    /// Unix modes; #550 checks Windows' descriptors.
+    /// Unix modes.
     #[cfg(unix)]
     #[test]
     fn a_loose_file_or_folder_fails() {
@@ -348,6 +375,26 @@ mod tests {
         let links = open.path().join("links");
         fs::set_permissions(&links, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(fails(|| check(open.path())).contains("is 755, not owner-only 700"));
+    }
+
+    /// Windows descriptors (ADR 0013): a file or folder that inherits its
+    /// parent's DACL is not private.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_or_folder_without_the_private_descriptor_fails() {
+        let loose = home("c0ffee", "");
+        let store = loose.path().join("links").join("hub-monitors.json");
+        fs::remove_file(&store).unwrap();
+        fs::write(&store, "{}").unwrap();
+        let failure = fails(|| check(loose.path()));
+        assert!(
+            failure.contains("hub-monitors.json does not hold"),
+            "{failure}"
+        );
+        let open = tempfile::tempdir().unwrap();
+        fs::create_dir(open.path().join("links")).unwrap();
+        let failure = fails(|| check(open.path()));
+        assert!(failure.contains("links does not hold"), "{failure}");
     }
 
     #[test]
