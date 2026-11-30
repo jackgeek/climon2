@@ -13,7 +13,10 @@ use crate::private::create_new_file;
 use std::{
     fs::{File, OpenOptions},
     io,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::Path,
     thread,
     time::Duration,
@@ -21,8 +24,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE},
     Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetFileInformationByHandle, READ_CONTROL,
     },
 };
 
@@ -106,9 +110,94 @@ fn busy(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
 }
 
+/// A held lock can be handed to the relay the upgrade restart starts
+/// (`handover/windows.rs`, #551; ADR 0013, decision 5): the lock is the open
+/// itself, so it stays held while any process keeps the handle.
+impl super::Held {
+    /// The open file that holds the lock, which keeps it for as long as it
+    /// stays open, in this process or in one it is handed to.
+    pub(crate) fn into_file(self) -> File {
+        self.0
+    }
+
+    /// Whether `file`, a handle this process was handed, is open on the
+    /// lock file at `path` while the lock is held. Nothing about it is
+    /// changed.
+    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+        let named = reader(path)?;
+        let held = matches!(lock(path)?, Lock::Busy(_));
+        if identity(file)? != identity(&named)? || !held {
+            return Err(io::Error::other(format!(
+                "handle {} does not hold the lock on {}",
+                file.as_raw_handle() as usize,
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The lock `file` holds, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(file: File) -> Self {
+        Self(file)
+    }
+}
+
+/// The volume and the file index `file` is open on: the same for every open
+/// of one file.
+fn identity(file: &File) -> io::Result<(u32, u32, u32)> {
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // The handle is open; the call fills the one structure it is given.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        information.dwVolumeSerialNumber,
+        information.nFileIndexHigh,
+        information.nFileIndexLow,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lock file `name` in a new private folder, and that folder.
+    fn lock_file(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let links = folder.path().join("links");
+        crate::private::private_directory(&links).unwrap();
+        let path = links.join(name);
+        (folder, path)
+    }
+
+    /// REV-08-W (#551; ADR 0013, decision 5): the holder's own open of the
+    /// lock file is a handed lock; an open of another file, or of the file
+    /// while nobody holds it, is not.
+    #[test]
+    fn only_an_open_of_the_held_lock_file_is_a_handed_lock() {
+        let (_folder, path) = lock_file("relay.lock");
+        let Lock::Held(held) = lock(&path).unwrap() else {
+            panic!("the lock was free");
+        };
+        super::super::Held::check_handed(&held, &path).unwrap();
+        let (_other_folder, other) = lock_file("other.lock");
+        let Lock::Held(elsewhere) = lock(&other).unwrap() else {
+            panic!("the other lock was free");
+        };
+        let error = super::super::Held::check_handed(&elsewhere, &path).unwrap_err();
+        assert!(
+            error.to_string().contains("does not hold the lock"),
+            "{error}"
+        );
+        let taken = super::super::Held::from_handed(held).into_file();
+        drop(taken);
+        let note = reader(&path).unwrap();
+        let error = super::super::Held::check_handed(&note, &path).unwrap_err();
+        assert!(
+            error.to_string().contains("does not hold the lock"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn only_a_sharing_violation_means_another_holder() {
