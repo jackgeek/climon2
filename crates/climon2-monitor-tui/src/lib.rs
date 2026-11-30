@@ -8,6 +8,7 @@
 //! library offers, and delivers the library's events to the host.
 
 mod attention;
+mod clipboard;
 mod commands;
 mod delete;
 mod failstop;
@@ -224,14 +225,15 @@ struct Device {
 type Opens = fn(&mut Interface);
 
 /// What each global action but exit opens or does: the key introduction,
-/// the attention jump, the selector and the links dialog.
-const OPENED: [(Action, Opens); 4] = [
+/// the attention jump, the selector, the links dialog and the copy (#476).
+const OPENED: [(Action, Opens); 5] = [
     (Action::KeyIntroduction, |interface| {
         interface.device.introduction.open();
     }),
     (Action::Jump, Interface::jump),
     (Action::SessionList, Interface::session_list),
     (Action::Links, Interface::links),
+    (Action::Copy, Interface::copy),
 ];
 
 impl Device {
@@ -250,7 +252,7 @@ impl Device {
             library::Event::Removed { id, before, after } => {
                 self.selector.dismissed(&id, &before, &after);
             }
-            library::Event::Attention(_) | library::Event::Bell => {}
+            library::Event::Attention(_) | library::Event::Bell | library::Event::Clipboard(_) => {}
         }
     }
 }
@@ -260,6 +262,11 @@ impl Consumer for Device {
     /// covers the canvas.
     fn covered(&self) -> bool {
         screen::covered(&self.selector, &self.links, &self.introduction)
+    }
+
+    fn highlighted(&self, rows: &[View]) -> Option<Option<library::SessionAt>> {
+        let selector = &self.selector;
+        selector.is_open().then(|| selector.highlighted(rows))
     }
 
     fn focused(&self) -> bool {
@@ -292,6 +299,8 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Choose(Choice::Jump)
     // Remove in the Delete confirmation.
     | library::Action::Choose(Choice::Delete(_))
+    // Prefix+c (#476).
+    | library::Action::Choose(Choice::Copy)
     // The take-control key on the non-controller placeholder.
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
@@ -501,6 +510,7 @@ impl Interface {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.output.queue(BEL),
+            library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
             event => self.device.delivered(event),
         }
     }
@@ -839,11 +849,15 @@ impl Interface {
     }
 
     /// Inside the Delete confirmation (owner decision on #117): prefix+x
-    /// exits, prefix+j cancels it and jumps, and prefix+s and prefix+? do
-    /// nothing.
+    /// exits, prefix+j cancels it and jumps, prefix+c copies (#476), and
+    /// prefix+s, prefix+l and prefix+? do nothing.
     fn confirming(&mut self, action: Action) -> Option<Ending> {
         match action {
             Action::Exit => Some(Ending::Exit),
+            Action::Copy => {
+                self.copy();
+                None
+            }
             Action::Jump => {
                 self.device.deleting = None;
                 self.jump();

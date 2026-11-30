@@ -288,7 +288,7 @@ shown.
 A front filter that mirrors vte 0.15.0's state machine splits PTY output into complete tokens (text never split inside a UTF-8 sequence; partial tokens held across reads up to a 4096-byte body, oversized tokens dropped from engine and output). Every token updates the engine; one policy decides what reaches the controller's host:
 
 - supported queries (DA1/DA2/DECID, DSR 5/6, DECRQM, `CSI 18 t`) are answered by the engine's replies to the PTY and stripped;
-- every other host-dependent request, keyboard-protocol negotiation, OSC 52, OSC 8, every other OSC and every DCS/SOS/PM/APC is stripped; the host is never asked anything in-band;
+- every other host-dependent request, keyboard-protocol negotiation, OSC 52, OSC 8, every other OSC and every DCS/SOS/PM/APC is stripped; the host is never asked anything in-band (a session reports OSC 52 writes by value instead, [below](#clipboard-copies-reported-by-value));
 - titles are tracked by value and re-emitted as a safely encoded `OSC 2`;
 - `CSI ? 47/1047 h/l` parameters are removed, because the engine does not implement them and the host must not diverge from it;
 - `CSI ? 9001 h/l` (win32-input-mode) parameters are removed on every platform (agreed, not implemented; [#211](https://github.com/jackgeek/climon2/issues/211)). ConPTY requests the mode at startup, and input stays plain VT, so no host may switch to it. ConPTY's DA1 is answered like any other query, and its `CSI ? 1004 h/l` is ordinary output;
@@ -297,6 +297,38 @@ A front filter that mirrors vte 0.15.0's state machine splits PTY output into co
 A token is classified by the sequence vte dispatches for it. Between `ESC` and the introducer, vte executes C0 controls without leaving its escape state, so they never change a token's kind ([#152](https://github.com/jackgeek/climon2/issues/152)); CAN and SUB, however, cancel the sequence, and ESC restarts it. The policy reads each escape sequence, CSI sequence and control string with vte once. When it strips a token or removes screen modes from it, the C0 controls vte executed in that token still reach the host, in order.
 
 The engine is fed in steps of at most 64 bytes of text and C0 controls; every escape sequence is its own step(s).
+
+### Clipboard copies reported by value
+
+**Amendment ([#414](https://github.com/jackgeek/climon2/issues/414),
+implemented by [#476](https://github.com/jackgeek/climon2/issues/476)).**
+Agent CLIs copy text with OSC 52 writes, which the policy above strips, so
+a copy made in a session never reached the user. The daemon now reads OSC 52
+writes before filtering and reports each one by value to clients that
+select the optional `clipboard-v1` family: the decoded bytes, up to a
+65,536-byte release constant, or a "too large" report with no content.
+Reads (`52;<selection>;?`), writes aimed only at the primary selection,
+empty writes and invalid base64 report nothing. The live output policy
+still strips every OSC 52 from host output. "The host is never asked
+anything in-band" still holds for the daemon: only a monitor writes a
+clipboard sequence to its host, and only after the user presses its
+consent key (prefix+c). Direct attach (`c2 exec`, `c2 attach`) has no
+consent step, so it keeps stripping every clipboard write.
+
+The front filter's 4,096-byte bound would drop most copies, so the
+session daemon's tokenizer alone holds an OSC 52 body of up to 91,480
+bytes: the base64 of the largest copy with the usual body's room besides.
+A longer write is checked as it streams, never held, and reported as too
+large only when its data stays valid base64. Monitor models keep the
+4,096-byte bound for every token, so the model's fixed 32 KiB reserve and
+the outcome above are unchanged.
+
+There is no way to let a session's clipboard writes through to a host.
+An earlier `client.clipboard` `"passthrough"` setting did that; the owner
+removed it on 2026-11-30
+([decision](https://github.com/jackgeek/climon2/issues/476#issuecomment-7269237628)),
+so every copy, from a local or a remote session, is held by its session and
+reaches the host's clipboard only through prefix+c.
 
 ### Agreed terminal-status extension
 

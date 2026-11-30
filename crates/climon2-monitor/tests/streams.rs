@@ -7,7 +7,8 @@
 
 mod common;
 
-use climon2_link::{Cause, HubRecord, HubStream, OpenStream, client};
+use climon2_core::native;
+use climon2_link::{Cause, HubRecord, HubStream, OpenStream, RelayStream, client};
 use climon2_monitor::{
     Action, Canvas, Choice, Drive, Event, Monitor, Recovery, SessionAt, System as Clock, Verdict,
 };
@@ -91,13 +92,18 @@ fn playing() -> Playing {
 
 /// [`playing`], in a home `prepare` has prepared.
 fn playing_beside(prepare: impl FnOnce(&std::path::Path)) -> Playing {
+    playing_with(prepare, CONFIG)
+}
+
+/// [`playing_beside`], configured as `config` says.
+fn playing_with(prepare: impl FnOnce(&std::path::Path), config: &str) -> Playing {
     let (directory, root) = home();
     prepare(&root);
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let monitor = started(&root);
+    let monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     let remote = SessionAt::remote(relay.identity.public(), id(1));
     Playing {
@@ -679,4 +685,213 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         assert_eq!(shows_placeholder(&monitor), away_and_back);
         assert_eq!(leave(&mut monitor), Verdict::Clean, "{away_and_back}");
     }
+}
+
+/// A Clipboard event on `generation` 1 for the stream 1 of `served`.
+fn copying(served: &Served, kind: u32, bytes: &[u8]) {
+    let data = client::Data::Clipboard(client::Clipboard {
+        kind,
+        bytes: bytes.to_vec(),
+    });
+    served.send(
+        1,
+        RelayStream::Event(client::Event {
+            generation: 1,
+            data,
+        }),
+    );
+}
+
+/// The shown toast's label and hint, once there is one.
+fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
+    let mut events = Vec::new();
+    until(monitor, |monitor| monitor.toasts().shown().is_some());
+    events.extend(round(monitor));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Clipboard(_)))
+    );
+    let shown = monitor.toasts().shown().unwrap();
+    (shown.label.clone(), shown.hint.clone())
+}
+
+/// STR-02 (C11): a hub monitor asks for `clipboard-v1` over a link, as it
+/// does for a local session, so the relay's client reports copies.
+#[test]
+fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, running);
+    let first = &requests(&served.heard())[0];
+    let client::Arguments::Open(open) = &first.arguments else {
+        panic!("{first:?}");
+    };
+    assert_eq!(
+        open.optional,
+        [
+            "title-v1",
+            "status-v1",
+            "notification-v1",
+            "progress-v1",
+            "focus-v1",
+            "clipboard-v1"
+        ]
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// STR-07 (C11, #476 item 5): a copy made in a remote session arrives as
+/// an ordinary session-stream record and raises a toast that names the
+/// session, its machine and the size, never the text. The hub monitor
+/// applies its own 65,536-byte bound: the largest copy is offered and one
+/// byte more is too large, with the previous copy kept. Nothing is sent to
+/// the user's clipboard until prefix+c, which then sends the copy exactly.
+#[test]
+fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
+    let cases: [(&[u8], &str, bool); 4] = [
+        (b"Hello", "remote-title on buildbox: copied 5 B", true),
+        (
+            &[b'x'; 65_536],
+            "remote-title on buildbox: copied 64 KiB",
+            true,
+        ),
+        (
+            &[b'x'; 65_537],
+            "remote-title on buildbox: copy too large to offer (over 64 KiB)",
+            false,
+        ),
+        (&[0, 255, 7], "remote-title on buildbox: copied 3 B", true),
+    ];
+    for (bytes, label, held) in cases {
+        let Playing {
+            _directory,
+            mut monitor,
+            served,
+            ..
+        } = playing();
+        until(&mut monitor, taking);
+        copying(&served, native::COPIED, bytes);
+        let (shown, hint) = toasted(&mut monitor);
+        assert_eq!(shown, label);
+        let hint = hint.unwrap_or_default();
+        assert_eq!(
+            hint.contains("then c sends it to your clipboard"),
+            held,
+            "{hint}"
+        );
+        let copy = Action::Choose(Choice::Copy);
+        let sent = monitor.act(copy, Instant::now(), &Fake);
+        let expected: Vec<Event> = if held {
+            vec![Event::Clipboard(bytes.into())]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(sent, expected);
+        assert_eq!(leave(&mut monitor), Verdict::Clean);
+    }
+}
+
+/// STR-07: a too-large copy keeps the session's previous copy, which
+/// prefix+c still sends.
+#[test]
+fn str_07_a_too_large_remote_copy_keeps_the_previous_one() {
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, taking);
+    copying(&served, native::COPIED, b"first");
+    toasted(&mut monitor);
+    copying(&served, native::COPIED, &[b'x'; 65_537]);
+    until(&mut monitor, |monitor| {
+        let shown = monitor.toasts().shown();
+        shown.is_some_and(|toast| toast.label.contains("copied 5 B"))
+    });
+    monitor.toasts().shown().unwrap();
+    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    assert_eq!(sent, [Event::Clipboard(b"first"[..].into())]);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// STR-07: a copy made while the link is down is lost: the relay cannot
+/// send it, the new link's stream is a new client that reports none, and
+/// prefix+c has nothing to send.
+#[test]
+fn str_07_a_copy_during_a_link_gap_is_lost() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay,
+        own,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, running);
+    served.drop_link();
+    until(&mut monitor, |monitor| {
+        monitor.rows().iter().any(|row| row.status == "Link lost")
+    });
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    until(&mut monitor, running);
+    for _ in 0..20 {
+        round(&mut monitor);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(monitor.toasts().shown().is_none());
+    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    assert_eq!(sent, []);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// HOS-03 (T9, C11): copy records sent repeatedly and at every size, an
+/// empty one and unknown kinds among them, never reach the user's
+/// clipboard without prefix+c and never show their text in a toast. No
+/// setting lets them through (pass-through was removed on 2026-11-30).
+#[test]
+fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
+    const SECRET: &[u8] = b"SECRET-TEXT-0123";
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = playing_with(|_| {}, CONFIG);
+    until(&mut monitor, taking);
+    let mut events = Vec::new();
+    let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
+    sizes.extend([1, 65_536]);
+    for size in sizes {
+        let mut bytes = vec![b'x'; size];
+        bytes[..SECRET.len().min(size)].copy_from_slice(&SECRET[..SECRET.len().min(size)]);
+        copying(&served, native::COPIED, &bytes);
+        copying(&served, native::COPIED, b"");
+        copying(&served, 3, SECRET);
+        copying(&served, native::COPY_TOO_LARGE, SECRET);
+        let deadline = Instant::now() + Duration::from_millis(60);
+        while Instant::now() < deadline {
+            events.extend(round(&mut monitor));
+            if let Some(toast) = monitor.toasts().shown() {
+                let text = format!("{} {:?}", toast.label, toast.hint);
+                assert!(!text.contains("SECRET"), "{text}");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Clipboard(_))),
+        "nothing is written unasked"
+    );
+    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    assert!(matches!(&sent[..], [Event::Clipboard(_)]), "{sent:?}");
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
 }

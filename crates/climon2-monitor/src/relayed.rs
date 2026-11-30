@@ -420,7 +420,9 @@ impl Relayed {
 }
 
 /// The first request a stream's client submits once it is opened:
-/// monitor Open, as for a local session, or a Kill-only client's Kill.
+/// monitor Open, with the families a local monitor asks for (clipboard
+/// copies cross a link as ordinary records, #517), or a Kill-only
+/// client's Kill.
 fn first(kill_only: bool) -> client::Request {
     if kill_only {
         return client::Request {
@@ -1049,6 +1051,7 @@ mod tests {
                     "notification-v1",
                     "progress-v1",
                     "focus-v1",
+                    "clipboard-v1",
                 ]
                 .map(String::from)
                 .to_vec(),

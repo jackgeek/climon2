@@ -57,6 +57,10 @@ fn library_share_name(section: &str) -> String {
     )
 }
 
+/// What the monitor keeps for each session's held clipboard copy (#476),
+/// beside the client library's share of `memory.client_bytes`.
+const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
+
 /// Local history rows, 200 through 100,000.
 const HISTORY_ROWS: Range = Range {
     min: 200,
@@ -78,7 +82,7 @@ impl Default for Memory {
     fn default() -> Self {
         Self {
             total_bytes: 603_979_776,
-            client_bytes: 67_108_864,
+            client_bytes: 67_174_400,
             history_bytes_per_session: 16_777_216,
             history_bytes_total: 268_435_456,
             queue_bytes_total: 67_108_864,
@@ -477,11 +481,12 @@ impl Limits {
     }
 
     /// Each session's terminal model: `memory.client_bytes` less the
-    /// client library's share ([`Limits::library`]), with its staged
-    /// restoration, and `history.max_rows` rows.
+    /// client library's share ([`Limits::library`]) and the session's held
+    /// clipboard copy (#476), with its staged restoration, and
+    /// `history.max_rows` rows.
     pub fn model(&self) -> ModelLimits {
         ModelLimits {
-            bytes: self.0.memory.client_bytes - self.0.shared().library_share(),
+            bytes: self.0.memory.client_bytes - self.0.session_share(),
             history_rows: self.0.history.max_rows,
         }
     }
@@ -854,6 +859,14 @@ impl Groups {
         }
     }
 
+    /// What a session's client budget holds beside its terminal model: the
+    /// client library's share and the session's held clipboard copy (#476).
+    fn session_share(&self) -> u64 {
+        self.shared()
+            .library_share()
+            .saturating_add(HELD_COPY_BYTES)
+    }
+
     /// The first rule these limits break: a setting outside its range, or
     /// else settings that disagree.
     fn violation(&self) -> Option<String> {
@@ -921,8 +934,11 @@ impl Groups {
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
         let share = Named {
-            name: library_share_name(section),
-            value: shared.library_share(),
+            name: format!(
+                "{} and its {HELD_COPY_BYTES}-byte clipboard copy",
+                library_share_name(section)
+            ),
+            value: self.session_share(),
         };
         let totals = [
             at_most(&client, &total),
@@ -1199,14 +1215,12 @@ impl Limits {
         let TerminalSize { cols, rows } = mandatory.size;
         let session = format!("a {cols}x{rows} session");
         let model_and_page = format!(
-            "the current model and recent page of {session} and its client library's share"
+            "the current model and recent page of {session}, its client library's share and its clipboard copy"
         );
         let with_parser = format!("the parser and {model_and_page}");
         let recent_page = format!("the recent page of {session}");
         let model_and_page = Named {
-            value: mandatory.current_model
-                + mandatory.recent_page
-                + self.0.shared().library_share(),
+            value: mandatory.current_model + mandatory.recent_page + self.0.session_share(),
             name: model_and_page,
         };
         let with_parser = Named {

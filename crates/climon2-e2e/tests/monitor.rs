@@ -33,7 +33,7 @@ const COLS: u16 = 120;
 const TITLE: &str = "OUTER-TITLE";
 const BEFORE: &[u8] = b"BEFORE-MONITOR\r\n";
 const DONE: &[u8] = b"OUTER-DONE=";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--headless|-h] [--nested|-n] <command> [args...] | attach|a <session-id> | kill|k <session-id> | list|l [--json] | monitor|m [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--listen <ip>:<port>]\r\n";
+const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--headless|-h] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\r\n";
 const NO_TERMINAL: &str = "climon2: error: c2 monitor needs a terminal\r\n";
 /// Three bracketed pastes with the default prefix: one holding prefix+x, one
 /// after a typed prefix and followed by a typed x, and one holding the prefix
@@ -153,12 +153,18 @@ fn refusal(terminal: &mut Terminal) -> String {
 }
 
 /// Derived scenario: monitor argument refusal (INP-01 refusals, Monitor layer).
-/// Any argument after `monitor` or its shortcut `m` exits 2 with the usage
-/// line before a monitor starts, and so does the removed alias `mon` (#287).
+/// Any argument after `monitor` or its shortcut `m` but a first `--force`
+/// (ADR 0014) exits 2 with the usage line before a monitor starts, and so does
+/// the removed alias `mon` (#287).
 #[test]
 fn installed_monitor_arguments_are_a_usage_error() {
     let package = Package::new();
-    for command in ["c2 monitor extra", "c2 m --help", "c2 mon"] {
+    for command in [
+        "c2 monitor extra",
+        "c2 m --help",
+        "c2 m --force --force",
+        "c2 mon",
+    ] {
         let mut terminal = outer(&package, command);
         assert_eq!(refusal(&mut terminal), USAGE);
         assert_released(&package, &mut terminal, 2);
@@ -272,7 +278,8 @@ const PATIENT: [(&str, u32); 5] = [
 
 /// The climon2 home holds the choice `suppressed` exactly as a release saves
 /// it, readable and writable only by its owner, and nothing else a save could
-/// have left there.
+/// have left there: beside it only the logs and the home's owner record (ADR
+/// 0014).
 fn assert_saved(package: &Package, suppressed: bool) {
     let path = preferences_file(package);
     assert_eq!(
@@ -283,7 +290,10 @@ fn assert_saved(package: &Package, suppressed: bool) {
         fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
-    assert_eq!(home_entries(package), ["logs", "monitor-preferences.json"]);
+    assert_eq!(
+        home_entries(package),
+        ["logs", "monitor-preferences.json", "owner"]
+    );
 }
 
 /// The names in the test's climon2 home, sorted.
@@ -362,10 +372,11 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
 /// docs/for-humans/behaviour/monitor/operational-limits.md: its 4,850,887-byte current model and
 /// the 12,115,200-byte history chunk that holds its recent page, beside its
 /// client library's 3,407,872-byte default share of the client's budget
-/// (#119), and beside them, in the aggregate budget only, the monitor's one
-/// 2 MiB parser (#166).
-const MODEL_AND_PAGE: u64 = 20_373_959;
-const WITH_PARSER: u64 = 22_471_111;
+/// (#119) and the session's 65,536-byte clipboard copy (#476), and beside
+/// them, in the aggregate budget only, the monitor's one 2 MiB parser
+/// (#166).
+const MODEL_AND_PAGE: u64 = 20_439_495;
+const WITH_PARSER: u64 = 22_536_647;
 const PAGE: u64 = 12_115_200;
 
 /// Memory limits of `total` bytes, `client` bytes per client, `history`
@@ -403,11 +414,11 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
     for (limits, expected) in [
         (
             [WITH_PARSER - 1, MODEL_AND_PAGE, PAGE, PAGE],
-            "the parser and the current model and recent page of a 500x200 session and its client library's share (22471111) may not exceed monitor.limits.memory.total_bytes (22471110)",
+            "the parser and the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (22536647) may not exceed monitor.limits.memory.total_bytes (22536646)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE - 1, PAGE, PAGE],
-            "the current model and recent page of a 500x200 session and its client library's share (20373959) may not exceed monitor.limits.memory.client_bytes (20373958)",
+            "the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (20439495) may not exceed monitor.limits.memory.client_bytes (20439494)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE, PAGE - 1, PAGE - 1],
@@ -498,7 +509,7 @@ const EFFECTIVE: &str = r#"{
     "show_key_hints": true,
     "bell": false,
     "limits": {
-      "memory": {"total_bytes": 603979776, "client_bytes": 67108864, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
+      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
       "history": {"max_rows": 200},
       "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 8, "descriptors_per_load": 4, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},
@@ -627,7 +638,7 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 
 /// The key introduction's dialog as the selector document specifies it: the
 /// configured `prefix` followed by x, s, j (owner decision on #114), l
-/// (#474, item 1) and ?,
+/// (#474, item 1), c (#476) and ?,
 /// the selector's keys (#113), the
 /// Don't show again checkbox,
 /// any `problem` with the saved choice, and the Continue action that Enter
@@ -638,6 +649,7 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         format!("{prefix} then s  Open the session list"),
         format!("{prefix} then j  Jump to the session that needs attention"),
         format!("{prefix} then l  Open the links dialog"),
+        format!("{prefix} then c  Send the session's last copy to your clipboard"),
         format!("{prefix} then ?  Show this dialog"),
         String::new(),
         "In the session list:".to_owned(),
@@ -1175,9 +1187,10 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     shows(&mut hidden, &opened);
     let monitor = monitor_process(&package).0;
     read_alone(&mut hidden, monitor, b"\x1d?");
-    // The dialog's 21 rows, with Delete listed (#117), leave one spare.
-    hidden.resize(23, 71).unwrap();
-    let small = empty_monitor(23, 71, &[EMPTY]);
+    // The dialog's 23 rows, with Delete (#117), prefix+l (#474) and
+    // prefix+c (#476) listed, leave one spare below the top row.
+    hidden.resize(25, 71).unwrap();
+    let small = empty_monitor(25, 71, &[EMPTY]);
     let still_open = overlaid(&small, &key_introduction("Ctrl+]", false, None));
     shows(&mut hidden, &still_open);
     hidden.send(b"\r").unwrap();
@@ -1487,7 +1500,10 @@ fn a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing() {
         &key_introduction("Ctrl+]", false, Some(not_replaced)),
     );
     shows(&mut replaced, &reported);
-    assert_eq!(home_entries(&package), ["logs", "monitor-preferences.json"]);
+    assert_eq!(
+        home_entries(&package),
+        ["logs", "monitor-preferences.json", "owner"]
+    );
     replaced.send(b"\x1dx").unwrap();
     assert_released(&package, &mut replaced, 0);
     assert!(preferences_file(&package).is_dir());
@@ -3632,7 +3648,9 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
     without_introduction(&package);
-    let script = r#"printf '\033]2;Queries\007\033[6n'; IFS= read -rs -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
+    // Echo is off before the query: `read -s` turns it off only once it starts, so a quick
+    // reply would otherwise be echoed onto the row first (as continuity.rs does).
+    let script = r#"stty -echo; printf '\033]2;Queries\007\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
     headless(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Queries, the only session (#266).
@@ -6639,7 +6657,8 @@ fn a_contained_panic_is_retried_on_its_own_row() {
 
 /// The memory limits that admit the largest session at exactly its
 /// mandatory allocation (#167): a session's model may hold 16,966,087
-/// bytes, its client budget less the library's share; quick, unjittered
+/// bytes, its client budget less the library's share and the held copy
+/// (#476); quick, unjittered
 /// retries; and operations the fakes never answer, and deliveries a loaded
 /// host applies slowly, waiting as long as a test may.
 fn tight_model(package: &Package) {

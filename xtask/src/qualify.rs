@@ -1070,7 +1070,8 @@ mod tests {
     }
 
     /// DOC-02 (Docs, traceability): the acceptance matrix is the complete
-    /// 73-scenario matrix with every layer named, followed by the Windows
+    /// 76-scenario matrix with every layer named (CLP-01 to CLP-03 since
+    /// #476), followed by the Windows
     /// scenarios (#330), WIN-01 to WIN-11 in the Contract layer and the
     /// checklist, WINM-01 to WINM-16 in the Host manual layer, each for both
     /// hosts but WINM-12, VS Code's alone. Every scenario-to-test row in a
@@ -1079,15 +1080,15 @@ mod tests {
     #[test]
     fn the_matrix_readmes_and_owner_records_are_consistent() {
         let scenarios = matrix(root()).unwrap();
-        assert_eq!(scenarios.len(), 100);
-        let (shared, windows) = scenarios.split_at(73);
+        assert_eq!(scenarios.len(), 103);
+        let (shared, windows) = scenarios.split_at(76);
         assert!(
             shared
                 .iter()
                 .all(|scenario| scenario.platforms == Platform::ALL)
         );
         let cases: usize = shared.iter().map(|scenario| scenario.layers.len()).sum();
-        assert_eq!(cases, 174);
+        assert_eq!(cases, 181);
         let hosts = ["Windows Terminal".to_owned(), "VS Code".to_owned()];
         for (index, scenario) in windows.iter().enumerate() {
             assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);

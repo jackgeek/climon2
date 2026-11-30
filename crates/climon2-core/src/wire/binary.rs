@@ -1,6 +1,7 @@
-//! Binary records: Input `0x31` and Display `0x49`. A header of nonzero
-//! big-endian u64 counters comes first; the payload after it is exact bytes,
-//! never text: a NUL does not end it and its UTF-8 is never checked.
+//! Binary records: Input `0x31` and Display `0x49`, where a header of
+//! nonzero big-endian u64 counters comes first, and Clipboard `0x4e`, where
+//! a kind byte does. The payload after it is exact bytes, never text: a NUL
+//! does not end it and its UTF-8 is never checked.
 use super::{AuthorityIds, Counter, FatalCode, Frame, record::correlated};
 use std::array;
 
@@ -72,6 +73,65 @@ impl Display {
             },
             payload: payload.to_vec(),
         })
+    }
+}
+
+/// The bytes of one copy (#476): at least one, and at most
+/// [`Clipboard::MAX_BYTES`].
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Copied(Vec<u8>);
+
+impl Copied {
+    pub fn new(bytes: Vec<u8>) -> Option<Self> {
+        (1..=Clipboard::MAX_BYTES)
+            .contains(&bytes.len())
+            .then_some(Self(bytes))
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+/// Clipboard `0x4e` (`clipboard-v1`, #476): one clipboard write the
+/// session's command made, by value, or the report that it was too large to
+/// offer.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Clipboard {
+    Copy(Copied),
+    TooLarge,
+}
+
+/// Clipboard's kind byte for a copy, which its bytes follow.
+const COPY: u8 = 0x01;
+/// Clipboard's kind byte for a write too large to offer, which nothing
+/// follows.
+const TOO_LARGE: u8 = 0x02;
+
+impl Clipboard {
+    pub const CODE: u8 = 0x4e;
+    /// The most bytes one copy holds: a release constant.
+    pub const MAX_BYTES: usize = 65_536;
+
+    pub fn to_frame(&self) -> Frame {
+        let body = match self {
+            Self::Copy(copied) => [&[COPY][..], copied.bytes()].concat(),
+            Self::TooLarge => vec![TOO_LARGE],
+        };
+        Frame::new(Self::CODE, body)
+    }
+
+    pub(crate) fn decode(body: &[u8]) -> Result<Self, FatalCode> {
+        match body.split_first() {
+            Some((&COPY, bytes)) => Copied::new(bytes.to_vec()).map(Self::Copy),
+            Some((&TOO_LARGE, [])) => Some(Self::TooLarge),
+            _ => None,
+        }
+        .ok_or(FatalCode::InvalidRecord)
     }
 }
 

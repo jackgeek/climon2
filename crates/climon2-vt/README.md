@@ -32,8 +32,9 @@ host Direct/Derived presentation below is unchanged.
   counting headroom beyond `max_history_rows`.
 - `Vt::new(geometry, VtConfig { max_history_rows, default_title })`.
 - `Vt::feed(bytes, now) -> Fed { live, replies, dropped, titles, focus_enabled }`: the front filter
-  holds partial tokens across reads (4096-byte body cap; oversized tokens are
-  dropped and only counted), feeds complete tokens to the engine in steps of
+  holds partial tokens across reads (4096-byte body cap, or `CLIPBOARD_BODY`,
+  91,480 bytes, for an OSC 52 write; oversized tokens are dropped and only
+  counted), feeds complete tokens to the engine in steps of
   at most 64 bytes, and applies the live output policy: write `replies` to
   the PTY; `live` is the filtered output for a Direct controller (queries,
   host-dependent requests, keyboard negotiation, OSC 52, OSC 8 and every
@@ -59,7 +60,10 @@ host Direct/Derived presentation below is unchanged.
   as the engine receives them: never, and once complete. What `observe`
   appends to `replies` reaches the program in order with the engine's own
   replies. The session daemon interprets OSC 7501 and OSC 133 this way
-  (#92); the strings stay stripped from `live`.
+  (#92), and OSC 52 clipboard writes (#476); the strings stay stripped from
+  `live`. An OSC 52 write past `CLIPBOARD_BODY` whose data stayed valid
+  base64 (`token::Base64`, checked as it streams) is observed as
+  `Signal::ClipboardOverflow { selection }`, never reaching the engine.
 - `Vt::application_title()`: the application's current title, `None` while
   unset; the session daemon reports it as inert core metadata.
 - `Vt::viewport_characters()`: the active screen's characters, every cell of each line
@@ -108,7 +112,9 @@ host Direct/Derived presentation below is unchanged.
   region and origin mode can home the cursor, so release ends with absolute
   positioning, not a cursor save/restore that could reinstate application modes.
 - `token::Tokenizer`: the front filter's tokenizer, public for differential
-  testing against vte.
+  testing against vte. `Tokenizer::clipboard()` is the session daemon's,
+  which holds OSC 52 writes up to `CLIPBOARD_BODY`; monitor models use
+  `Tokenizer::new()` and keep the 4096-byte bound for every token.
 
 ## Monitor models
 

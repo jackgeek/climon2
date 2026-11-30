@@ -65,6 +65,8 @@ pub(crate) enum ClientEvent {
     /// known final or proven gone, and its client is cleaned up and joined,
     /// so its row is dismissed (#117).
     Removed,
+    /// A clipboard copy the session reported (#476): never row state.
+    Copy(crate::clipboard::Copy),
 }
 
 /// A request's answer, as the library reported it.
@@ -309,7 +311,7 @@ impl Listing {
     /// What a client of the session on `machine` is for.
     fn subject(&self, machine: Machine) -> Subject {
         match (self, machine) {
-            (Self::Local(metadata), _) => Subject::Local(metadata.clone()),
+            (Self::Local(metadata), _) => Subject::Local(Box::new(metadata.clone())),
             (Self::Remote(session), Machine::Relay(relay)) => {
                 Subject::Remote(relay, Box::new(session.clone()))
             }
