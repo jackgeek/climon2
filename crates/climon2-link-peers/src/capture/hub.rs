@@ -3,8 +3,8 @@
 //! in order every record it sends and every record of the recorded session
 //! it receives, with the client interface event each Event carries.
 
+use super::event;
 use crate::content::Entry;
-use crate::event;
 use climon2_link::{
     Advertisement, Carrier, Hello, HubClose, HubEnd, HubRecord, Introduction, Link, Next,
     PairingRun, Pin, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,

@@ -13,9 +13,6 @@ pub mod passive;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
-/// Only the content fixtures' hub-side replay uses it (#518).
-#[allow(dead_code)]
-pub mod replay;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
@@ -23,7 +20,7 @@ pub mod status;
 /// The on-path proxy and the link peer stand-in, which build on every
 /// platform (#550). Only the Pair-layer suites use them.
 #[allow(unused_imports)]
-pub use climon2_link_peers::{hostile, played, proxy, stand_in};
+pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
 use climon2_test_term::{Isolation, Modes, Terminal, bin_path, process_command};
