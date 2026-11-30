@@ -10,11 +10,59 @@ use windows_sys::Win32::{
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
+            TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
         },
-        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+        Threading::{
+            OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
+        },
     },
 };
+
+/// Suspends every thread of process `pid`, as `SIGSTOP` stops a process
+/// on Unix: it stays alive and answers nothing.
+pub fn suspend(pid: u32) {
+    each_thread(pid, |thread| {
+        // The handle is open with suspend access.
+        unsafe { SuspendThread(thread) };
+    });
+}
+
+/// Resumes every thread [`suspend`] suspended in process `pid`.
+pub fn resume(pid: u32) {
+    each_thread(pid, |thread| {
+        // The handle is open with resume access.
+        unsafe { ResumeThread(thread) };
+    });
+}
+
+/// Runs `act` on a handle to each thread of process `pid`.
+fn each_thread(pid: u32, act: impl Fn(windows_sys::Win32::Foundation::HANDLE)) {
+    // Taking a snapshot has no preconditions.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    assert_ne!(raw, INVALID_HANDLE_VALUE, "a thread snapshot");
+    // A new handle nothing else owns.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = THREADENTRY32 {
+        dwSize: u32::try_from(size_of::<THREADENTRY32>()).unwrap(),
+        ..THREADENTRY32::default()
+    };
+    // The snapshot is open and `entry` names its own size.
+    let mut more = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == pid {
+            // Opening by thread ID has no preconditions.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if !thread.is_null() {
+                // A new handle nothing else owns.
+                let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+                act(thread.as_raw_handle());
+            }
+        }
+        // As for the first entry.
+        more = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+}
 
 /// The running processes whose executable is `name` in `folder` or a
 /// folder under it.

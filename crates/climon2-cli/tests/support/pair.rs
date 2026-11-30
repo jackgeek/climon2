@@ -72,6 +72,8 @@ pub struct RelayHome {
     pub home: Home,
     pwsh: PathBuf,
     model: HostModel,
+    /// What the outer `pwsh` runs to start the relay, before `--listen`.
+    program: &'static str,
     listen: SocketAddr,
     session: String,
 }
@@ -91,20 +93,55 @@ impl RelayHome {
 
     /// As [`RelayHome::start`], in the home `home`, listening on `listen`.
     pub fn start_in(model: HostModel, home: Home, listen: &str) -> Option<Self> {
+        Self::started(model, home, "c2 relay", listen)
+    }
+
+    /// As [`RelayHome::start`], but the relay runs inside a session of its
+    /// own at depth 1, as `c2 exec c2 relay` starts it.
+    pub fn start_in_session(model: HostModel) -> Option<Self> {
+        Self::started(model, Home::new(), "c2 exec c2 relay", "127.0.0.1:0")
+    }
+
+    fn started(model: HostModel, home: Home, program: &'static str, listen: &str) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
         let package = Package::new();
         fs::create_dir_all(work(&home)).unwrap();
         let session = headless(&package, &home, &pwsh, SESSION);
-        let (terminal, listen) = relay(&package, &home, &pwsh, model, listen);
+        let launched = Launch {
+            package: &package,
+            home: &home,
+            pwsh: &pwsh,
+            model,
+            program,
+        };
+        let (terminal, listen) = launched.relay(listen);
         Some(Self {
             terminal,
             package,
             home,
             pwsh,
             model,
+            program,
             listen,
             session,
         })
+    }
+
+    /// Where the home's session programs keep their files: each gets it as
+    /// its one argument.
+    pub fn work(&self) -> PathBuf {
+        work(&self.home)
+    }
+
+    /// `pwsh` in the relay's home, outside any session, with the prompt
+    /// `<prompt>> ` and the package on `PATH`.
+    pub fn shell(&self, prompt: &str) -> portable_pty::CommandBuilder {
+        self.home.pwsh(&self.package, &self.pwsh, prompt)
+    }
+
+    /// The host model the relay runs under.
+    pub fn model(&self) -> HostModel {
+        self.model
     }
 
     /// The headless session the home started with.
@@ -128,7 +165,14 @@ impl RelayHome {
     /// Starts the relay again, once it has stopped, listening on `listen`,
     /// as a relay moved to another address is.
     pub fn start_again_on(&mut self, listen: &str) {
-        let (terminal, address) = relay(&self.package, &self.home, &self.pwsh, self.model, listen);
+        let launched = Launch {
+            package: &self.package,
+            home: &self.home,
+            pwsh: &self.pwsh,
+            model: self.model,
+            program: self.program,
+        };
+        let (terminal, address) = launched.relay(listen);
         self.terminal = terminal;
         self.listen = address;
     }
@@ -325,39 +369,46 @@ impl RelayHome {
     }
 }
 
-/// `c2 relay --listen <listen>`, run by an outer `pwsh` under `model`,
-/// which then says what it exited with, once the relay has drawn its
-/// listening screen; and the address that screen shows.
-fn relay(
-    package: &Package,
-    home: &Home,
-    pwsh: &Path,
+/// What starting a relay needs.
+struct Launch<'a> {
+    package: &'a Package,
+    home: &'a Home,
+    pwsh: &'a Path,
     model: HostModel,
-    listen: &str,
-) -> (Terminal, SocketAddr) {
-    let shell = home.pwsh(package, pwsh, "OUTER");
-    let mut terminal =
-        Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), hosted(model)).unwrap();
-    wait(&mut terminal, home, "OUTER> ");
-    enter(
-        &mut terminal,
-        &format!("c2 relay --listen {listen}; \"OUTER-STATUS=$LASTEXITCODE\""),
-    );
-    // The address comes from the very screen the wait matched: the
-    // pseudoconsole may repaint before a second read, and can draw the key
-    // bar before the detail row.
-    let shown = Cell::new(None);
-    let whole = |screen: &str| {
-        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        let drawn = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-        let address = rows.get(1).and_then(|detail| listen_address(detail));
-        shown.set(address.filter(|_| drawn));
-        shown.get().is_some()
-    };
-    if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
-        panic!("{error}\nLOGS:\n{}", home.logs());
+    program: &'a str,
+}
+
+impl Launch<'_> {
+    /// The relay's program with `--listen <listen>`, run by an outer `pwsh`
+    /// under the model, which then says what it exited with, once the relay
+    /// has drawn its listening screen; and the address that screen shows.
+    fn relay(&self, listen: &str) -> (Terminal, SocketAddr) {
+        let shell = self.home.pwsh(self.package, self.pwsh, "OUTER");
+        let settings = hosted(self.model);
+        let mut terminal =
+            Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), settings).unwrap();
+        wait(&mut terminal, self.home, "OUTER> ");
+        let line = format!(
+            "{} --listen {listen}; \"OUTER-STATUS=$LASTEXITCODE\"",
+            self.program
+        );
+        enter(&mut terminal, &line);
+        // The address comes from the very screen the wait matched: the
+        // pseudoconsole may repaint before a second read, and can draw the
+        // key bar before the detail row.
+        let shown = Cell::new(None);
+        let whole = |screen: &str| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            let drawn = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+            let address = rows.get(1).and_then(|detail| listen_address(detail));
+            shown.set(address.filter(|_| drawn));
+            shown.get().is_some()
+        };
+        if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+            panic!("{error}\nLOGS:\n{}", self.home.logs());
+        }
+        (terminal, shown.get().expect("the matched screen showed it"))
     }
-    (terminal, shown.get().expect("the matched screen showed it"))
 }
 
 /// The listen address a relay's detail row starts with.
