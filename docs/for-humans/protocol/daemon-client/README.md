@@ -100,12 +100,6 @@ length counts the type byte and body, not itself. Hello is type `0x01` in
 both directions, its frame length is 1 to 1,048,576, and its body is a JSON
 object.
 
-Every daemon-client frame, hello and later, is a four-byte
-[big-endian](../TERMS.md#big-endian) length, a one-byte type and a body. The
-length counts the type byte and body, not itself. Hello is type `0x01` in
-both directions, its frame length is 1 to 1,048,576, and its body is a JSON
-object.
-
 The [post-hello page](post-hello.md) states what follows hello:
 daemon wire revision 1 only.
 
@@ -115,11 +109,10 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are eleven request types and fourteen server types, including Response.
-Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4d`.
-Input and Display bodies are binary; every other body is a UTF-8 JSON object.
-The hello reply advertises each direction's frame-length ceiling.
-Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4d`.
+There are eleven request types and fourteen server types, including Response,
+plus the agreed and unimplemented `annotations-v1` pair: Set annotations and
+Annotations changed ([#607](https://github.com/jackgeek/climon2/issues/607)).
+Requests use types `0x30` to `0x3b` and server messages `0x40` to `0x4e`.
 Input and Display bodies are binary; every other body is a UTF-8 JSON object.
 The hello reply advertises each direction's frame-length ceiling.
 Examples are wire bodies, not native declarations or conformance evidence.
@@ -132,7 +125,8 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 ([#326](https://github.com/jackgeek/climon2/issues/326)), Response, Initial metadata, Title changed, Status changed,
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
 records, Display, Geometry, Command final with the final status and Fatal
-error; each page states what is implemented.
+error; each page states what is implemented. No session daemon implements
+Set annotations or Annotations changed yet.
 
 | Code | Message | Direction | Purpose |
 |---|---|---|---|
@@ -147,6 +141,7 @@ error; each page states what is implemented.
 | `0x38` | [Kill](request-kill.md) | Client -> daemon | Standalone termination with daemon-cleanup confirmation. |
 | `0x39` | [Focus](request-focus.md) | Client -> daemon | Optional non-user core application focus (#63 amendment). |
 | `0x3a` | [Break](request-break.md) | Client -> daemon | Ctrl+Break for the command's console, Windows only (#326 amendment). |
+| `0x3b` | [Set annotations](request-set-annotations.md) | Client -> daemon | Change the session's name, colour or note; agreed, not implemented (#607 amendment). |
 | `0x40` | [Response](response.md) | Daemon -> client | Correlated explicit outcome/result/error. |
 | `0x41` | [Initial metadata](event-initial-metadata.md) | Daemon -> client | Atomic current availability/state before gap-free changes. |
 | `0x42` | [Title changed](event-title-changed.md) | Daemon -> client | Inert [Unicode](../TERMS.md#unicode-and-utf-8) title. |
@@ -161,6 +156,7 @@ error; each page states what is implemented.
 | `0x4b` | [Geometry](event-geometry.md) | Daemon -> client | Actual daemon geometry. |
 | `0x4c` | [Command final](event-command-final.md) | Daemon -> client | Authoritative exit/signal and selected terminal status. |
 | `0x4d` | [Fatal error](event-fatal-error.md) | Daemon -> client | Best-effort connection failure diagnostic. |
+| `0x4e` | [Annotations changed](event-annotations-changed.md) | Daemon -> client | Whole current annotations, right after Initial metadata and after each change; agreed, not implemented (#607 amendment). |
 
 ## Transport and startup
 
@@ -245,6 +241,7 @@ the [glossary](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
 | `Status` | `{"state":<enum>,"changed_at":<Utc>,"episode_id":<Counter or null>}`. |
 | `Progress` | `{"state":<enum>,"percent":<integer 0..100 or null>}`. |
 | `Available<T>` ([availability](../TERMS.md#availability)) | `{"available":<bool>,"value":<T or null>}`. Unavailable requires null. Available status/progress require a value; available title permits null (unset), empty string, or nonempty string. |
+| `Annotations` | `{"name":<string or null>,"color":<colour token or null>,"note":<string or null>}`, the session's [annotations](../../../../GLOSSARY.md#annotations); null is unset, never an empty string. Limits and tokens are in [Set annotations](request-set-annotations.md#values). Agreed, not implemented. |
 | `Error` | `{"code":<nonempty stable code>,"message":<diagnostic string>}`. Unknown codes remain explicit non-successes; never imply retry. Text is not terminal output. |
 
 `Status.state` is `idle`, `running`, `needs_attention`, `acknowledged`,
@@ -281,6 +278,7 @@ Session daemons keep that distinction
 | `progress-v1` | Retained normalized progress and changes. |
 | `focus-v1` | Optional non-user core [application Focus](request-focus.md), with truthful state/forwarding outcomes; #63 amendment. |
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
+| `annotations-v1` | Optional core session annotations: [Annotations changed](event-annotations-changed.md) right after Initial metadata and after each change, and [Set annotations](request-set-annotations.md) from any connection that selected it; depends on no other family. #607 amendment, agreed and not implemented. |
 
 Core support is implicit in a revision-1 request; monitor support is implicit
 in monitor mode. Unknown optional requested families are not selected.
@@ -291,6 +289,9 @@ unsupported title is not a fabricated supported empty title.
 Missing `focus-v1` keeps a session usable with an explicit focus limitation.
 It is advertised in the existing optional hello capability array and selected
 by Open; no new frozen-hello field or plugin negotiation is introduced.
+`annotations-v1` is advertised and selected the same way. Without it, no
+Annotations changed follows Initial metadata, the Open's selected
+capabilities show annotations unavailable, and a client shows them read-only.
 
 ## Correlation and context
 
@@ -374,7 +375,10 @@ Delete's removal ([#117](https://github.com/jackgeek/climon2/issues/117)) and co
 
 Successful Open response precedes an atomic
 [Initial metadata](event-initial-metadata.md) capture/subscription, followed
-gap-free by changes. Interactive grant/
+gap-free by changes. With `annotations-v1` selected, an
+[Annotations changed](event-annotations-changed.md) carrying the current
+annotations follows Initial metadata directly, and the two form the
+initial barrier. Interactive grant/
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) follows that report.
 Metadata works while passive, background or revoked, independently of
 [readiness](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
@@ -395,8 +399,11 @@ Ready requires complete [restoration](../../../../GLOSSARY.md#restoration-and-pr
 sent and applied by the client.
 Viewing true additionally requires readiness; false can clear viewing during
 restoration. Later immediate causal changes precede their correlated success
-response. Deferred resize acceptance does not pretend actual geometry has
-already been reported.
+response; a successful [Set annotations](request-set-annotations.md) sends
+its [Annotations changed](event-annotations-changed.md) before answering.
+Set annotations needs no attachment, control, authority IDs or readiness.
+Deferred resize
+acceptance does not pretend actual geometry has already been reported.
 
 Monitor-mode Display/restoration is always serialized at effective session
 geometry, including promotion/background grants, not host/requested geometry.

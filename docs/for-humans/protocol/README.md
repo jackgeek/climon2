@@ -399,10 +399,19 @@ the earlier title-plugin release requirement is superseded. Older daemons
 without title support remain usable by the monitor with command/arguments
 fallback; lack of title support must not block takeover.
 
-Users do not set terminal titles through climon2. User-assigned persisted session
-names and renaming remain future work; a name will appear alongside a non-empty
-terminal title, not replace or change it. Persisting renames would
-require revisiting the [write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md).
+Users do not set terminal titles through climon2. A user names a session
+through its [annotations](../../../GLOSSARY.md#annotations), with a colour and a
+note, which the session daemon holds for the session's life outside the
+[write-once metadata](../../adr/0005-frozen-session-metadata-core.md)
+([ADR 0012](../../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+A name appears alongside a non-empty terminal title, never replacing or
+changing it. The optional core family `annotations-v1` carries them: the
+wire's [Set annotations](daemon-client/README.md) and Annotations changed,
+and the native Set annotations request and Annotations record of
+[revision 1](monitor-client/README.md). It is an agreed specification, not
+implemented ([#607](https://github.com/jackgeek/climon2/issues/607)), and
+[monitor links](monitor-link/README.md) do not carry it yet
+([#616](https://github.com/jackgeek/climon2/issues/616)).
 
 ## Retained control
 

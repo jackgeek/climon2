@@ -139,3 +139,7 @@ otherwise usable session; it is not a plugin extension or release-number claim.
 No new hello field, required field change, or frozen limit change is introduced.
 The [#326 amendment](request-break.md) adds optional core `break-v1` in the
 same way, selecting [Break](request-break.md) through Open.
+The [#607 amendment](request-set-annotations.md), agreed and not
+implemented, adds optional core `annotations-v1` in the same way, selecting
+Set annotations and Annotations changed through Open. No daemon advertises it
+yet, so it is absent from the example above.

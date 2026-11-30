@@ -61,12 +61,14 @@ the owner, before the code that depends on it:
   ships), the chrome toggle, the drawer tint and CHR-08, and saved drawer
   state and hidden state. `selector.md` carries a banner; retire it when the
   redesign ships.
-- **The daemon wire**: the `annotations-v1` capability (Set request, Changed
-  event, native record). Invoke the `protocol-docs` skill.
-- **Session naming**: `session-status.md` ("Titles and notifications") calls
-  user-assigned names deferred, pending a revisit of
-  [ADR 0005](../adr/0005-frozen-session-metadata-core.md). The design keeps the
-  metadata write-once and puts names in the daemon; record that in an ADR.
+- **Done:** the daemon wire's `annotations-v1` family (Set annotations `0x3b`,
+  Annotations changed `0x4e`, the native `CM1_ANNOTATIONS` record and
+  `CM1_SET_ANNOTATIONS` request, declared in `client-v1-planned.h` until they
+  ship), its limits, and
+  [ADR 0012](../adr/0012-session-annotations-live-in-the-session-daemon.md)
+  for session naming. With the code: move the declarations into
+  `client-v1.h`, label the new pages' JSON examples `json` and register them in
+  `wire_examples.rs`.
 - **The monitor-links spec**: relay streams carry `annotations-v1` (#488's
   successor tickets, or a new one).
 - **#476's prefix `c`**: the copy key is `Ctrl+Y` only; drop prefix `c` from

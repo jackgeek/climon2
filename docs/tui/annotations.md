@@ -11,13 +11,15 @@ The session daemon holds the name, colour and note in memory for the
 session's whole life and sends them, and every change, to every connected
 client, as it does the title. They survive monitors coming and going, not the
 session ending. They are never written to the session metadata file, which
-stays write-once ([ADR 0005](../adr/0005-frozen-session-metadata-core.md)).
+stays write-once ([ADR 0005](../adr/0005-frozen-session-metadata-core.md),
+[ADR 0012](../adr/0012-session-annotations-live-in-the-session-daemon.md)).
 
 When sessions persist across reboots (not yet designed), these fields must be
 persisted to disk with them.
 
 This needs a new optional daemon capability, `annotations-v1`, with a Set
-request, a Changed event and a matching native record. When a session's daemon
+request, a Changed event and a matching native record, published in the
+[daemon wire reference](../for-humans/protocol/daemon-client/README.md). When a session's daemon
 lacks it, the drawer is read-only and says "This session's daemon cannot store
 a name, colour or note."
 
@@ -74,8 +76,12 @@ An unnamed session looks as it does today.
 
 None, or one of red, green, yellow, blue, magenta and cyan, or the bright
 variant of any of them: twelve colours and none. Black, white and the greys
-are left out because they vanish on one theme or another. The colour line shows
-them as swatches; Left and Right choose, Enter or Tab confirms.
+are left out because they vanish on one theme or another. The colour field is
+a **colour picker**: the arrow keys cycle through none and the twelve colours
+in this order (owner decision, 2026-11-30); Enter or Tab confirms. Its exact
+look, wrapping and whether the drawer previews the colour as it cycles are
+settled with the annotations drawer
+([#613](https://github.com/jackgeek/climon2/issues/613)).
 
 The colour paints:
 

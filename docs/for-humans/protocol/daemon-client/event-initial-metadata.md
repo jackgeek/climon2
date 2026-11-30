@@ -40,7 +40,13 @@ Optional title/status/
 progress availability reflects selected `title-v1`/`status-v1`/`progress-v1`;
 it must not fabricate empty title, cleared
 [attention](../../../../GLOSSARY.md#status-and-attention) or no-progress for
-unsupported families.
+unsupported families. This record has no member for the session's
+[annotations](../../../../GLOSSARY.md#annotations): with `annotations-v1`
+selected, an [Annotations changed](event-annotations-changed.md) follows this
+record directly, nothing between them, and the two form the initial barrier.
+Without it, annotations are unavailable and a client shows them read-only.
+That family is agreed, not implemented
+([#607](https://github.com/jackgeek/climon2/issues/607)).
 
 The report works while passive, background or revoked, without
 [readiness](../../../../GLOSSARY.md#protocol-and-plugin-concepts). It does not
@@ -53,7 +59,8 @@ preserve the report or explicitly fail, never silently skip the barrier.
 Numeric bounds/policy remain #69.
 Related: [Title changed](event-title-changed.md),
 [Status changed](event-status-changed.md),
-[Progress changed](event-progress-changed.md), [Command final](event-command-final.md).
+[Progress changed](event-progress-changed.md), [Command final](event-command-final.md),
+[Annotations changed](event-annotations-changed.md).
 
 ## Implemented behavior
 

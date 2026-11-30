@@ -683,10 +683,16 @@ truncating overflowing label text statically, ending with `…` at a
 marquees); status/control/error remain stationary. Full details
 stay in the selector. Never change the host title.
 
-Users do not set terminal titles through climon2. Future user-assigned,
-persisted session names are separate and will appear alongside a non-empty
-terminal title. Naming remains deferred, including revisiting the
-[write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md).
+Users do not set terminal titles through climon2. A user-assigned
+[session name](../../../GLOSSARY.md#annotations) is separate and appears
+alongside a non-empty terminal title. It is one of the session's
+[annotations](../../../GLOSSARY.md#annotations), with its colour and note,
+which the session daemon holds for the session's life; the
+[write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md)
+stands ([ADR 0012](../../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+Their wire family, `annotations-v1`, is an
+[agreed specification](../protocol/daemon-client/request-set-annotations.md),
+not implemented ([#607](https://github.com/jackgeek/climon2/issues/607)).
 
 Show one [toast](../protocol/TERMS.md#toast) for an unviewed attention episode or a
 confirmed unviewed completion/failure. Acknowledgement and activity-only changes

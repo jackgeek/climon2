@@ -427,6 +427,29 @@ the completed notification must also fit its text and metadata-record ceilings.
 Charge serialized daemon parsing allocations to the client budget; this does not
 prescribe a serialized monitor-client parser.
 
+## Annotations
+
+**Status: agreed specification, not implemented
+([#607](https://github.com/jackgeek/climon2/issues/607)).** A session's
+[annotations](../../../../GLOSSARY.md#annotations) have fixed bounds, the same
+in every release and not configurable:
+
+| Value | Bound |
+|---|---:|
+| Name | 64 [Unicode scalar values](../../protocol/TERMS.md#unicode-scalar-value), so at most 256 [UTF-8](../../protocol/TERMS.md#unicode-and-utf-8) bytes |
+| Note | 4096 UTF-8 bytes |
+| [Annotations changed](../../protocol/daemon-client/event-annotations-changed.md) body | 8494 bytes |
+
+The event body limit is the worst case. A full name and note that need no
+escaping take 4,398 bytes; 8,494 bytes is reached when
+[JSON](../../protocol/TERMS.md#json) doubles every quote, backslash, line
+feed and tab of a full note. A value over its bound is rejected, never
+clamped or truncated. Annotations travel in their own record, never inside
+Initial metadata, so they add nothing to that record, and every annotations
+record fits the default `payload.metadata_record_bytes` alone. The session
+daemon and the client library never log annotation values, as they never
+log titles.
+
 ## Discovery, loading and start scheduling
 
 | Field | Default |

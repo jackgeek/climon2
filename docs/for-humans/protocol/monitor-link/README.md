@@ -276,6 +276,9 @@ none.
 
 Link capabilities are separate from the client library's capabilities, which
 [Stream opened](stream-opened.md) passes through for each session.
+Link revision 1 does not carry the planned `annotations-v1` family, so a hub
+monitor does not select it on a session stream
+([#616](https://github.com/jackgeek/climon2/issues/616)).
 
 ## Unresolved details
 

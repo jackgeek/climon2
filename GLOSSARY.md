@@ -250,6 +250,24 @@ _Avoid_: Capped, omitted, queued, evicted
 A session command's authoritative result, its exact exit code or signal, which a monitor row shows as Succeeded for exit zero and Failed otherwise, and keeps after the connection ends.
 _Avoid_: Completion status, exit status, disconnection
 
+## Annotations
+
+**Annotations**:
+A session's name, colour and note, set by the user from any monitor and held by its session daemon for the session's life; never part of session metadata.
+_Avoid_: Details, labels, tags, metadata
+
+**Session name**:
+A user's short name for a session, shown before its title.
+_Avoid_: Title (what the session's program sets), label (a row's title or command), alias
+
+**Session colour**:
+The colour a user gives a session, painting its name and title and, while it is the selected session, every drawer's border.
+_Avoid_: Tag, theme colour
+
+**Session note**:
+A user's free text about a session, shown only in the annotations drawer.
+_Avoid_: Description, comment, memo
+
 ## Restoration and presentation
 
 **Restoration**:

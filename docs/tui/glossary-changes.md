@@ -99,7 +99,10 @@ A monitor's brief framed notice, one at a time, raised by attention, a final out
 _Avoid_: Notification (the host's desktop notice), popup, banner
 ```
 
-A new section, "Annotations", after "Status and attention":
+A new section, "Annotations", after "Status and attention". **Applied** to
+`/GLOSSARY.md` with the `annotations-v1` specification
+([#607](https://github.com/jackgeek/climon2/issues/607)), which links these
+terms; the rest of this page is not yet applied:
 
 ```markdown
 **Annotations**:

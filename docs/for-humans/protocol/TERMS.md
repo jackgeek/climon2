@@ -67,6 +67,11 @@ layout used to call functions across a native-library seam.
 The control-byte range `00` through `1f`. Several key chords can have the same
 encoding in a legacy terminal; their spelling does not make them distinguishable.
 
+## C1 and DEL
+
+DEL is the control character U+007F. C1 is the control range U+0080 through
+U+009F. With [C0](#c0) they make up Unicode's control characters.
+
 ## Canonical decimal string
 
 An [unsigned integer](#unsigned-integer) written as decimal digits in one unambiguous form:
@@ -417,6 +422,12 @@ User interface: a program's user-facing presentation and controls.
 Unicode represents text, including non-Latin writing and emoji.
 UTF-8 encodes Unicode text as bytes; one character may require several bytes.
 Arbitrary terminal bytes need not be valid UTF-8.
+
+## Unicode scalar value
+
+One Unicode character number other than a surrogate: the unit
+[UTF-8](#unicode-and-utf-8) encodes, in one to four bytes. Counting scalar
+values counts characters, not bytes or display cells.
 
 ## Unsigned integer
 
