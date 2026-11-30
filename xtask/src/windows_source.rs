@@ -46,6 +46,7 @@ const WINDOWS_TRIGGERS: &[&str] = &[
     "crates/climon2-cli/tests/pair_windows.rs",
     "crates/climon2-cli/tests/records_windows.rs",
     "crates/climon2-cli/tests/remote_windows.rs",
+    "crates/climon2-cli/tests/revisions_windows.rs",
     "crates/climon2-cli/tests/security_windows.rs",
     "crates/climon2-cli/tests/streams_windows.rs",
     "crates/climon2-cli/tests/support/",
