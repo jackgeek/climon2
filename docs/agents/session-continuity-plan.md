@@ -243,11 +243,15 @@ Implement as a pure input filter in the client.
   attach accepted before the kill is terminated by it; an attach after shutdown
   begins fails.
 - Kill result: silent `0` only after the daemon confirms the command terminated
-  **and** cleanup (metadata and socket removal) finished. One monotonic **10-second
-  overall deadline** in the CLI covers selection, probing, helper startup, request
-  and completion waiting. On expiry: 125 "termination of session <id> was not
-  confirmed" (do not claim it is still running); an accepted shutdown continues.
-  The CLI may stop and reap only the helper process it spawned.
+  **and** cleanup (metadata and socket removal) finished. Helper start-up (launch,
+  library load and instance creation, up to submitting the Kill) has its own
+  **20-second bound**, and the client's 10-second `kill_ms` bounds everything from
+  submitting the Kill (#470). The CLI cannot see when its helper is up, so one
+  monotonic **30-second overall backstop** in the CLI, the sum of the two, covers
+  selection, probing, helper start-up, request and completion waiting. On expiry:
+  125 "termination of session <id> was not confirmed" (do not claim it is still
+  running); an accepted shutdown continues. The CLI may stop and reap only the
+  helper process it spawned.
 - Clients attached during kill receive the command's actual (signal-derived)
   status if delivered; connection loss before a terminal result is 125.
 - Killing the enclosing session is allowed without a prompt.
@@ -370,7 +374,7 @@ ordinary meaning.
 | Per-attachment outbound queue | 16 MiB; overflow disconnects that attachment as an unexpected departure |
 | Restoration delivery | no write progress for 5 s, or not fully written within `30 s + restore_bytes / 4 MiB/s`: disconnect as unexpected departure |
 | Initial attachment | 5 s after readiness |
-| Kill operation | 10 s overall (CLI) |
+| Kill operation | 20 s helper start-up + 10 s `kill_ms` from submitting the Kill; 30 s overall backstop (CLI) |
 | Connections | 64 (existing `MAX_CONNECTIONS`) |
 | Startup envelope | 4096 bytes |
 
@@ -771,7 +775,7 @@ Also reset input-filter state (pending prefix, partial paste marker) on every
   - attach: TTY check, self-attach check, `config` client snapshot, `exec` the
     client with the envelope.
   - kill: spawn the client with the kill envelope (stdin/stdout/stderr suitable for
-    a non-TTY), wait until the 10-second deadline, kill and reap only that child on
+    a non-TTY), wait until the 30-second backstop, kill and reap only that child on
     expiry.
 - `exec.rs`: load config (client + scrollback) first; pass `--scrollback-max-rows`;
   strip `CLIMON2_CLIENT_STARTUP` from the daemon/application environment
