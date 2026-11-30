@@ -7,7 +7,6 @@ fn vt() -> Vt {
         VtConfig {
             max_history_rows: 100,
             default_title: "c2 exec bash".into(),
-            clipboard: Default::default(),
         },
     )
 }

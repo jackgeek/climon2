@@ -19,7 +19,6 @@ use crate::{
     },
 };
 use climon2_core::{
-    config::ClipboardMode,
     hello::{SessionState, advertise_revision1},
     protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
     title::default_title,
@@ -33,7 +32,7 @@ use climon2_platform::{
     runtime::{SocketFreshness, SocketListener, SocketStream},
     terminal::Signals,
 };
-use climon2_vt::{ClipboardWrites, Geometry, Signal, Vt, VtConfig};
+use climon2_vt::{Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
 use delivery::{DISPLAY_CHUNK, Delivery, Out};
 use paste::PasteTracker;
@@ -152,10 +151,6 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     let config = VtConfig {
         max_history_rows: options.max_history_rows,
         default_title: default_title(&options.command, &options.arguments),
-        clipboard: match options.clipboard {
-            ClipboardMode::Offer => ClipboardWrites::Stripped,
-            ClipboardMode::Passthrough => ClipboardWrites::Passed,
-        },
     };
     Ok(Vt::new(geometry, config))
 }

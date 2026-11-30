@@ -121,7 +121,7 @@ fn a_relay_usage_error_starts_nothing_and_touches_no_home() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.starts_with("climon2: error: usage: c2 "), "{stderr}");
         assert!(
-            stderr.contains("relay|r [--listen <ip>:<port>]"),
+            stderr.contains("relay|r [--force] [--listen <ip>:<port>]"),
             "{stderr}"
         );
     }

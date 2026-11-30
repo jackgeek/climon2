@@ -84,30 +84,3 @@ fn clipboard_writes_reach_every_subscribed_connection_in_order() {
     attached.session_ended();
     session.finish();
 }
-
-/// #476 (owner decision, 2026-11-29: `client.clipboard` "passthrough",
-/// which `exec` passes to the daemon for the session's lifetime): a session
-/// started with `--clipboard passthrough` forwards each clipboard write to
-/// the controller exactly as the command wrote it, and still reports it to
-/// connections that selected `clipboard-v1`; a read stays stripped.
-#[test]
-fn a_passthrough_session_forwards_clipboard_writes_to_the_controller() {
-    let session = Session::configured("script", |command, _| {
-        command.args(["--clipboard", "passthrough"]);
-    });
-    let (mut passive, _) = monitor(&session, &["clipboard-v1"]);
-    let mut attached = ready_attachment(&session, &[]);
-    crate::script(&session, r"print \e]52;c;?\e\\e]52;c;SGk=\e\passed");
-    assert_eq!(message(&mut passive), copy(b"Hi"));
-    attached.until_displayed(b"passed", 1);
-    let write = b"\x1b]52;c;SGk=\x1b\\";
-    assert_eq!(crate::count(&attached.display, write), 1);
-    assert_eq!(crate::count(&attached.display, b"\x1b]52"), 1);
-
-    let mut session = session;
-    crate::issue(&session, "exit");
-    assert_eq!(message(&mut passive), command_final(&exited(0)));
-    assert_closed(&mut passive);
-    attached.ended(&exited(0));
-    session.finish();
-}
