@@ -226,6 +226,15 @@ not their length prefixes or type bytes.
 JSON with `//` and `/* */` comments and trailing commas. Comments separate tokens
 but never join them. It is used for local startup configuration, not daemon wire bodies.
 
+## Kitty keyboard protocol
+
+A terminal keyboard encoding, first from the kitty terminal, that reports keys
+legacy encoding cannot tell apart, such as `Ctrl+Shift+S` from `Ctrl+S` or
+Escape from Alt. A program asks for it with `CSI ? u`, switches it on by
+pushing flags with `CSI > <flags> u` and off by popping them with `CSI < u`;
+flag 1 is "disambiguate". See the
+[specification](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
+
 ## Mach-O and slices
 
 Mach-O is the binary format of macOS executables and libraries. A universal
@@ -296,6 +305,12 @@ A library-owned operating-system notification resource that the monitor can
 include in its event wait. Readiness signals possible drain progress or stream
 closure, not the number of records. The interface drain operation, not direct
 descriptor [I/O](#io), consumes deliveries and manages notification state.
+
+## Primary device attributes
+
+The query `CSI c`, which every terminal answers. Sent after other queries, its
+reply shows that the terminal has answered everything before it that it is
+going to answer.
 
 ## Pseudo-terminal (PTY)
 

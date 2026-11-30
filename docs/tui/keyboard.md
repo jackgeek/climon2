@@ -131,13 +131,10 @@ Most terminals send keys in the **legacy** encoding, where `Ctrl+Shift+S` and
 `Ctrl+S` are the same byte (0x13). The **kitty keyboard protocol** tells them
 apart.
 
-At start-up, with the colour queries, the TUI sends `CSI ? u` and waits a
-bounded time. If the host answers, it pushes the disambiguate flag
-(`CSI > 1 u`) on entry and pops it in the exit release, and re-encodes every key
-into legacy bytes before sending it to a session, which expects legacy input.
-This query runs even with animations off. Acceptance scenario TRM-02 is
-amended to allow the TUI's own colour and keyboard-protocol queries; the host
-is still never queried on a session's behalf.
+At start-up, with the colour queries, the TUI sends `CSI ? u`. If the host
+answers, it pushes the disambiguate flag and re-encodes every key into the
+legacy bytes a session expects. The queries, their timing, the flag's lifetime
+and the re-encoding are in [host queries](terminal-queries.md).
 
 To keep the keys intuitive and working everywhere:
 

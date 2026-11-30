@@ -16,6 +16,7 @@ colours are listed, with their `ST-` IDs, in
 | [drawers.md](drawers.md) | The status and sessions drawers, chrome on and off, their states, layout, focus, animation and settings. |
 | [keyboard.md](keyboard.md) | The two key modes, commands and default keys, the kitty keyboard protocol, the command palette, the key bindings screen and remapping. |
 | [annotations.md](annotations.md) | The annotations drawer: a session's name, colour and note, where they are kept, and where they show. |
+| [terminal-queries.md](terminal-queries.md) | The host queries, their timing and replies, the kitty keyboard flag and re-encoding keys for sessions. |
 | [layers.md](layers.md) | The z order of every element, and how the mouse and animation follow it. |
 | [toasts.md](toasts.md) | Where toasts appear, their margin, border colours and settings. |
 | [glossary-changes.md](glossary-changes.md) | The terms the redesign adds to, changes in and removes from the glossary. |

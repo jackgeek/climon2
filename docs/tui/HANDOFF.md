@@ -32,6 +32,7 @@ planning; this handoff does not restate them.
 | [drawers.md](drawers.md) | Status, sessions and annotations drawers; chrome on and off; animation |
 | [keyboard.md](keyboard.md) | Key modes, commands, kitty protocol, palette, remapping |
 | [annotations.md](annotations.md) | Session name, colour and note, and `annotations-v1` |
+| [terminal-queries.md](terminal-queries.md) | Host queries, replies, the kitty flag and key re-encoding |
 | [layers.md](layers.md) | Z order, mouse routing, animation layering |
 | [toasts.md](toasts.md) | Toast position, margin, border colours |
 | [glossary-changes.md](glossary-changes.md) | The terms to apply to `GLOSSARY.md` |
@@ -48,13 +49,11 @@ page.
 The design overrides agreed rules. Amend each in a docs change, agreed with
 the owner, before the code that depends on it:
 
-- **TRM-02** in `docs/for-humans/behaviour/monitor/acceptance.md`: the host may
-  receive the TUI's own OSC 4/10/11 colour queries and the kitty keyboard
-  protocol query (`CSI ? u`); it is still never queried on a session's behalf.
-  The same rule is repeated in the `paint.rs` header and the monitor README.
-- **`docs/for-humans/protocol/terminal-integration.md`**: "Supported legacy
-  semantics do not imply new keyboard protocols" changes to allow the kitty
-  disambiguate flag on the host, re-encoded to legacy for sessions.
+- **Done:** TRM-02 and INP-02 in `acceptance.md` and the host-query and
+  keyboard rules in `terminal-integration.md` are amended
+  ([host queries](terminal-queries.md)). With the code, update the same rule
+  where the code repeats it: the `paint.rs` header, the monitor README's
+  line "the host is never queried" and its TRM-02 test row.
 - **The daemon wire**: the `annotations-v1` capability (Set request, Changed
   event, native record). Invoke the `protocol-docs` skill.
 - **Session naming**: `session-status.md` ("Titles and notifications") calls

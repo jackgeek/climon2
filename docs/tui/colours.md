@@ -35,8 +35,9 @@ At start-up the TUI asks the host terminal for:
 - OSC 11, the default background.
 
 It reads the replies from its input stream, accepting both BEL and ST
-terminators and any number of hex digits per channel. It waits a bounded time
-and keeps any other input that arrives meanwhile. A terminal that does not
+terminators and any number of hex digits per channel. When it sends them, how
+long it waits and how replies are told from typed keys are in
+[host queries](terminal-queries.md). A terminal that does not
 answer leaves those colours unknown. The values are a snapshot: they can go
 stale when the theme changes.
 
@@ -56,13 +57,11 @@ the configured colours, not the pixels shown after transparency or compositor
 effects. See the
 [XTerm control sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
 
-This narrows acceptance scenario TRM-02, which says the host is never queried.
-The new rule: only the TUI's own OSC 4 (indexes 0 to 15), OSC 10 and OSC 11
-colour queries reach the host. The host is never queried on a session's
-behalf, and no session byte causes a query.
+Acceptance scenario TRM-02 allows these queries; the host is never queried
+on a session's behalf, and no session byte causes a query.
 
-The TUI does not query when animations are off (`tui.animations` is false):
-nothing then needs RGB values.
+The TUI does not query colours when nothing needs RGB values: with animations
+off (`tui.animations` false) or in [monochrome](#monochrome).
 
 ## Session state colours
 

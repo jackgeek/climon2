@@ -193,6 +193,15 @@ accounts every model against its limits
 Never write session bytes directly to the [host](../../../GLOSSARY.md#sessions).
 The monitor parser must not send duplicate query replies; host replies remain
 monitor-local and bypass shortcut detection and real-user application input.
+The monitor's only queries to the host are its own start-up ones: OSC 4 for
+indexes 0 to 15, OSC 10 and OSC 11 (the colours), the
+[kitty keyboard protocol](TERMS.md#kitty-keyboard-protocol) query `CSI ? u`,
+and last [primary device attributes](TERMS.md#primary-device-attributes)
+(`CSI c`), sent once per run and never on a session's behalf. The monitor
+recognises their replies at any time and drops them, so a late reply never
+reaches a session or a shortcut. The
+[design](../../tui/terminal-queries.md) gives the timing and what each reply
+turns on.
 There is no arbitrary terminal-reply injection operation.
 
 Preserve supported normal/alternate-screen storage, wide/combining characters,
@@ -398,7 +407,14 @@ through host-mode management or encoding as appropriate. Every ordinary key
 outside agreed monitor actions/UI routing reaches the application with expected
 encoding. Preserve literal/control/unrecognized bytes when encodings match;
 do not invent distinctions between identical host encodings.
-Supported legacy semantics do not imply new keyboard protocols.
+Supported legacy semantics do not imply new keyboard protocols for sessions:
+a session always receives the bytes its host would send in legacy encoding,
+and a session's request for another keyboard protocol never reaches the host.
+The monitor alone may switch on the kitty keyboard protocol's disambiguate
+flag on its host, when the host answers `CSI ? u`; it then re-encodes every
+key a session receives into exactly the legacy bytes that host would have sent
+without the flag, honouring the session's cursor and keypad modes. Ordinary
+attach never queries the host and never switches the flag on.
 
 Use the shared `client.escape_prefix` and `client.take_control_key`, existing
 defaults and [C0](TERMS.md#c0)-key vocabulary from

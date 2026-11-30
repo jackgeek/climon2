@@ -83,6 +83,14 @@ Whether a command's Ctrl or Alt key bindings run it directly (Direct) or only af
 _Avoid_: Input mode, mode 1, mode 2
 ```
 
+Under "Sessions", after **Host**:
+
+```markdown
+**Host query**:
+A query the monitor sends its host for itself at start-up, for colours or the keyboard protocol, never on a session's behalf.
+_Avoid_: Probe (a client's check for a live session daemon), terminal query
+```
+
 Under "Status and attention":
 
 ```markdown
