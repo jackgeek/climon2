@@ -1,7 +1,7 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use climon2_core::session::PROMPT;
-use climon2_test_term::{Terminal, bin_path, copy_executable};
+use climon2_test_term::{TempHome, Terminal, bin_path, copy_executable, runtime_directory};
 use portable_pty::CommandBuilder;
 use std::{
     ffi::{OsStr, OsString},
@@ -14,7 +14,7 @@ use std::{
 };
 
 struct Layout {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     installation: Arc<Installation>,
 }
 
@@ -68,8 +68,9 @@ impl Layout {
             .prefix("exec-")
             .tempdir_in(std::env::current_dir().unwrap())
             .unwrap();
+        let home = directory.path().join("data");
         Self {
-            directory,
+            directory: TempHome::new(directory, home),
             installation,
         }
     }
@@ -158,15 +159,8 @@ impl Layout {
             return false;
         }
         if home.exists() {
-            let runtime = climon2_core::layout::RuntimeLayout::new(
-                std::path::Path::new("/tmp"),
-                Some(unsafe { libc::geteuid() }),
-                &home.canonicalize().unwrap(),
-            )
-            .unwrap();
-            if runtime.directory().exists()
-                && fs::read_dir(runtime.directory()).unwrap().count() != 0
-            {
+            let runtime = runtime_directory(&home);
+            if runtime.exists() && fs::read_dir(&runtime).unwrap().count() != 0 {
                 return false;
             }
         }

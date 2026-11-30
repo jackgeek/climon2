@@ -3,6 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
+use climon2_test_term::TempHome;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -62,7 +63,7 @@ fn malformed_daemon_invocation_is_own_failure_with_no_stdout() {
 }
 
 struct Session {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     socket: PathBuf,
     metadata: PathBuf,
     startup_socket: PathBuf,
@@ -328,7 +329,7 @@ fn readable_by(file: &fs::File, deadline: Instant) -> bool {
 }
 
 struct Prepared {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     home: PathBuf,
     socket: PathBuf,
     metadata: PathBuf,
@@ -351,6 +352,7 @@ impl Prepared {
             .tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
             .unwrap();
         let home = fs::canonicalize(directory.path()).unwrap();
+        let directory = TempHome::new(directory, &home);
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         let runtime = RuntimeDirectory::prepare(&home).unwrap();
         let standard_socket = runtime.socket_path(&ID.parse().unwrap()).unwrap();
