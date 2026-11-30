@@ -23,19 +23,14 @@ The copy holds 1 to 65,536 bytes, so the write is at most 87,392 bytes.
 
 ## When
 
-Under `client.clipboard` `"offer"`, the default, only when the user presses
-the prefix then `c`, and the active session holds a copy. The active session
-is the session list's highlighted row while the list is open, and otherwise
-the selected session. The key works whether or not the list, the key
+Only when the user presses the prefix then `c`, and the active session holds
+a copy. No setting writes a copy without the key. The active session is the
+session list's highlighted row while the list is open, and otherwise the
+selected session. The key works whether or not the list, the key
 introduction or the Delete confirmation is open. Each press writes once, so
 two presses write twice. With no copy held, nothing is written. Afterwards
 the monitor shows `Sent to your terminal's clipboard` for a moment, outside
 the toast queue.
-
-Under `"passthrough"`, the monitor writes a copy as soon as its report
-arrives, and only when its session is the selected one, on screen with the
-session list closed. A copy from any other session is dropped, and prefix+c
-writes nothing.
 
 The write is queued whole between frames, never inside one.
 

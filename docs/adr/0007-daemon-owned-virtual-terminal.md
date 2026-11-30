@@ -58,10 +58,7 @@ The model keeps to its limit this way:
   title stack, hyperlinks, clipboard, DCS and queries are therefore stripped
   before a model's engine, whether or not controls sit before their
   introducer; tests feed both forms to a model with no history at its
-  mandatory limit. A session under `client.clipboard` `"passthrough"` also
-  forwards OSC 52 writes ([#476](https://github.com/jackgeek/climon2/issues/476));
-  a model strips them as it strips every OSC, within the same 4,096-byte
-  bound.
+  mandatory limit.
 - **One parser per monitor (#166).** Every model keeps its own engine, but
   one `Parser` (vte's `Processor`) serves all of a monitor's models, so its
   2 MiB buffer (`Parser::BYTES`) is counted once by the monitor, not per
@@ -291,7 +288,7 @@ shown.
 A front filter that mirrors vte 0.15.0's state machine splits PTY output into complete tokens (text never split inside a UTF-8 sequence; partial tokens held across reads up to a 4096-byte body, oversized tokens dropped from engine and output). Every token updates the engine; one policy decides what reaches the controller's host:
 
 - supported queries (DA1/DA2/DECID, DSR 5/6, DECRQM, `CSI 18 t`) are answered by the engine's replies to the PTY and stripped;
-- every other host-dependent request, keyboard-protocol negotiation, OSC 52, OSC 8, every other OSC and every DCS/SOS/PM/APC is stripped; the host is never asked anything in-band (OSC 52 writes pass only under a session's `client.clipboard` `"passthrough"`, [below](#clipboard-copies-reported-by-value));
+- every other host-dependent request, keyboard-protocol negotiation, OSC 52, OSC 8, every other OSC and every DCS/SOS/PM/APC is stripped; the host is never asked anything in-band (a session reports OSC 52 writes by value instead, [below](#clipboard-copies-reported-by-value));
 - titles are tracked by value and re-emitted as a safely encoded `OSC 2`;
 - `CSI ? 47/1047 h/l` parameters are removed, because the engine does not implement them and the host must not diverge from it;
 - `CSI ? 9001 h/l` (win32-input-mode) parameters are removed on every platform (agreed, not implemented; [#211](https://github.com/jackgeek/climon2/issues/211)). ConPTY requests the mode at startup, and input stays plain VT, so no host may switch to it. ConPTY's DA1 is answered like any other query, and its `CSI ? 1004 h/l` is ordinary output;
@@ -326,12 +323,12 @@ large only when its data stays valid base64. Monitor models keep the
 4,096-byte bound for every token, so the model's fixed 32 KiB reserve and
 the outcome above are unchanged.
 
-A session started with `client.clipboard` set to `"passthrough"` (an
-owner decision on #476) forwards held writes to its Direct controller
-exactly as written; reads stay stripped. The setting is fixed when `exec`
-starts the session. A monitor under `"passthrough"` writes a copy from its
-`clipboard-v1` records only for the session on screen; its models still
-strip OSC 52.
+There is no way to let a session's clipboard writes through to a host.
+An earlier `client.clipboard` `"passthrough"` setting did that; the owner
+removed it on 2026-11-30
+([decision](https://github.com/jackgeek/climon2/issues/476#issuecomment-7269237628)),
+so every copy, from a local or a remote session, is held by its session and
+reaches the host's clipboard only through prefix+c.
 
 ### Agreed terminal-status extension
 

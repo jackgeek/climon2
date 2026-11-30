@@ -188,18 +188,13 @@ copy.
 The monitor cannot tell whether your terminal accepted the copy. Some
 terminals need clipboard writes switched on first; the
 [terminals guide](terminals.md#clipboard-copies) lists them. Plain `c2 exec`
-and `c2 attach` never pass a copy on.
+and `c2 attach` never pass a copy on, and no setting lets a copy reach
+your terminal without the prefix then `c`.
 
 A copy made inside a session on another machine, reached through a link,
 is offered the same way, and its toast names the machine
 (`Alpha on yak: copied 5 B`). The monitor applies its own 64 KiB limit, and
-a copy made while the link is down is lost. Remote copies are always offered,
-never written at once, even under `"passthrough"`.
-
-With `client.clipboard` set to `"passthrough"` in the
-[config file](configuration.md), the monitor shows no copy toasts and holds
-nothing: a copy from the session on screen goes straight to your terminal,
-and copies from other sessions are lost.
+a copy made while the link is down is lost.
 
 ## The key introduction
 

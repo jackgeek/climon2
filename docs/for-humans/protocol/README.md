@@ -222,7 +222,7 @@ host anything.
 | Root `working` | Monitoring continues without pending attention | [Monitoring report](monitor-host/report-monitoring.md). |
 | Root `clear` | Orderly exit cleanup; attempted before a fail-stop | [Clear report](monitor-host/report-clear.md). |
 | Bell | Each toast's full title is first written, if configured on | [Bell](monitor-host/bell.md). |
-| Clipboard write | Prefix+c with a copy held, or under passthrough a copy from the session on screen | [Clipboard write](monitor-host/clipboard-write.md). |
+| Clipboard write | Prefix+c with a copy held | [Clipboard write](monitor-host/clipboard-write.md). |
 
 Upstream framing/field/record limits and unknown-key behavior apply.
 These fixed reports fit the existing supported states; no new negotiation,

@@ -148,7 +148,7 @@ const GROUPS: [&str; 11] = [
 /// The agreed defaults, as the monitor reports its effective configuration.
 fn defaults() -> Value {
     json!({
-        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+T", "clipboard": "offer"},
+        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+T"},
         "monitor": {
             "show_key_hints": true,
             "bell": true,
