@@ -117,10 +117,15 @@ fn policy(
     mut fields: BTreeMap<OsString, OsString>,
 ) -> io::Result<(Lifetime, ClipboardMode, bool, Option<String>)> {
     let lifetime = number(&mut fields, "--lifetime")?;
-    let clipboard = text(&mut fields, "--clipboard")?;
-    let clipboard = ClipboardMode::from_name(&clipboard).ok_or_else(invalid)?;
+    let clipboard = clipboard(&mut fields)?;
     let force = forced(&mut fields)?;
     Ok((lifetime, clipboard, force, only_log(fields)?))
+}
+
+/// `--clipboard` names a `client.clipboard` mode (#476).
+fn clipboard(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<ClipboardMode> {
+    let name = text(fields, "--clipboard")?;
+    ClipboardMode::from_name(&name).ok_or_else(invalid)
 }
 
 /// `--home-owner` is optional, and `forced` is its only value.
