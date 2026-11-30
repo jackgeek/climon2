@@ -805,6 +805,8 @@ mod tests {
 
     /// Every Event but a Response becomes the record it carries, field for
     /// field, with every reserved field zero and empty text null.
+    ///
+    /// STR-05 (Monitor): status and notifications become a local client's records.
     #[test]
     fn each_event_becomes_the_record_it_carries() {
         let geometry = Geometry {

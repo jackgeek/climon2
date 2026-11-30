@@ -134,6 +134,9 @@ fn cmd_04_a_stale_status_file_is_not_trusted() {
 /// user's store says overrides: a disconnected relay is `Disconnected` and
 /// one that forgot this monitor is `Pair again`, however its link stood.
 /// A relay the status does not mention yet has no live state.
+///
+/// STO-07 (Monitor, the hub monitor's side): each pairing's name,
+/// fingerprint, dates, address and state.
 #[test]
 fn cmd_04_a_monitor_holding_the_links_gives_their_live_state() {
     let (_directory, home) = home();
