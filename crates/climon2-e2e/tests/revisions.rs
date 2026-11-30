@@ -58,6 +58,23 @@ fn monitor_log(package: &Package) -> String {
     logs.map(|path| fs::read_to_string(path).unwrap()).collect()
 }
 
+/// `relays`, a hub's `relays.json`, without each relay's `last_linked_at`,
+/// which every link moves (#512).
+fn unlinked(mut relays: serde_json::Value) -> serde_json::Value {
+    for relay in relays["relays"].as_array_mut().unwrap() {
+        relay.as_object_mut().unwrap().remove("last_linked_at");
+    }
+    relays
+}
+
+/// When each relay in `relays` last linked.
+fn linked_at(relays: &serde_json::Value) -> Vec<serde_json::Value> {
+    let all = relays["relays"].as_array().unwrap();
+    all.iter()
+        .map(|relay| relay["last_linked_at"].clone())
+        .collect()
+}
+
 /// REV-02 at the Monitor layer (V15-17, K8, #199 item 2): a relay that
 /// comes back sharing no link revision with the packaged hub monitor
 /// refuses its link. The relay's row says `Upgrade` instead of what a lost
@@ -76,10 +93,17 @@ fn rev_02_an_incompatible_relays_rows_say_upgrade_in_the_hub_monitor() {
 
     relay.refuse();
     lists(&mut monitor, &[&["Upgrade", "alpha", "alpha-copy"]]);
+    let refused_at = linked_at(&links_file(&hub, "relays.json").unwrap());
     thread::sleep(Duration::from_secs(3));
     assert_eq!(relay.refused(), 1, "redialled before the slow pace");
     lists(&mut monitor, &[&["Upgrade", "alpha", "alpha-copy"]]);
-    assert_eq!(links_file(&hub, "relays.json").unwrap(), before);
+    // The refusal changes nothing the pairing keeps, and is no link: it
+    // does not move when the relay last linked. The monitor's own first
+    // link did move it past pairing, so only the pairing's other fields
+    // are compared with `before`.
+    let after = links_file(&hub, "relays.json").unwrap();
+    assert_eq!(unlinked(after.clone()), unlinked(before));
+    assert_eq!(linked_at(&after), refused_at);
 
     leave(monitor);
     relay.finish();
