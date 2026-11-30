@@ -116,6 +116,51 @@ fn playing_with(prepare: impl FnOnce(&std::path::Path), config: &str) -> Playing
     }
 }
 
+/// Every log under `root`, whole.
+fn every_log(root: &std::path::Path) -> String {
+    let mut text = String::new();
+    let mut folders = vec![root.join("logs")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                text.push_str(&String::from_utf8_lossy(&std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    text
+}
+
+/// LOG-07 (R18) through the library: text a remote session copies, offered
+/// and then sent to the host's clipboard, appears in no log, with the
+/// monitor logging at trace level.
+#[test]
+fn log_07_a_remote_copy_reaches_no_log_at_any_level() {
+    let (_directory, root) = home();
+    let relay = TestRelay::answering(Streams::PLAY);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let clock: std::sync::Arc<dyn climon2_monitor::Clock + Send + Sync> =
+        std::sync::Arc::new(Clock);
+    let mut monitor = started_logging(&root, CONFIG, clock, "trace");
+    served.say(session(1, "vim"));
+    until(&mut monitor, taking);
+    copying(&served, native::COPIED, b"COPY-SECRET-logged");
+    toasted(&mut monitor);
+    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    assert_eq!(
+        sent,
+        [Event::Clipboard(b"COPY-SECRET-logged".to_vec().into())]
+    );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    let logged = every_log(&root);
+    assert!(logged.contains("relay linked"), "{logged}");
+    assert!(!logged.contains("COPY-SECRET"), "{logged}");
+}
+
 fn running(monitor: &Monitor) -> bool {
     monitor.rows().iter().any(|row| row.status == "Running")
 }
@@ -216,6 +261,84 @@ fn str_02_a_dropped_link_ends_its_streams_and_a_new_link_opens_new_ones() {
     let open = opened(&again.heard());
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!((open[0].0, open[0].1.generation), (1, 2));
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// An event on stream 1 of `served`, the first generation's client.
+fn event(served: &Served, data: client::Data) {
+    served.send(
+        1,
+        RelayStream::Event(client::Event {
+            generation: 1,
+            data,
+        }),
+    );
+}
+
+/// STR-05 through the library (A): a remote session's status arrives
+/// through its own stream, as a local client's does, and a notification
+/// is read as a local client's is, changing no row and raising no toast.
+/// After a link gap the row takes the status the new client's initial
+/// metadata carries, not the one it had before the gap, and nothing from
+/// before the gap is announced again.
+#[test]
+fn str_05_status_arrives_on_the_stream_and_a_reconnect_takes_the_current_one() {
+    let Playing {
+        _directory,
+        mut monitor,
+        relay,
+        own,
+        served,
+        ..
+    } = playing();
+    until(&mut monitor, running);
+    let attention = client::Status {
+        state: native::NEEDS_ATTENTION,
+        episode_present: 1,
+        episode_id: 7,
+        changed_at: *b"2026-11-28T10:05:00.000Z",
+    };
+    event(&served, client::Data::Status(attention));
+    let needs = |monitor: &Monitor| {
+        monitor
+            .rows()
+            .iter()
+            .any(|row| row.status == "Needs attention")
+    };
+    until(&mut monitor, needs);
+    let text = |kind: u32, value: &str| client::OptionalText {
+        present: kind,
+        value: value.to_owned(),
+    };
+    event(
+        &served,
+        client::Data::Notification(client::Notification {
+            source: 2,
+            episode_present: 1,
+            episode_id: 7,
+            source_id: text(1, "src"),
+            title: text(1, "Build done"),
+            body: text(0, ""),
+        }),
+    );
+    settle(&mut monitor);
+    assert!(needs(&monitor), "{:?}", monitor.rows());
+    let toasted_before = monitor.toasts().shown().map(|toast| toast.label.clone());
+
+    served.drop_link();
+    until(&mut monitor, |monitor| {
+        monitor.rows().iter().any(|row| row.status == "Link lost")
+    });
+    let again = relay.serve(own);
+    again.say(session(1, "vim"));
+    until(&mut monitor, running);
+    settle(&mut monitor);
+    assert!(!needs(&monitor), "{:?}", monitor.rows());
+    let toasted_after = monitor.toasts().shown().map(|toast| toast.label.clone());
+    assert!(
+        toasted_after.is_none() || toasted_after == toasted_before,
+        "{toasted_before:?} then {toasted_after:?}"
+    );
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -343,6 +466,8 @@ fn settled(total_bytes: u64) -> Vec<String> {
 /// data counts against the monitor's memory total. With room for the
 /// parser, the link, two streams and both sessions' listings, both run;
 /// with a byte less, the second waits as `Awaiting resources`.
+///
+/// LIM-01 (Monitor): remote sessions count in the one memory total.
 #[test]
 fn adv_06_advertised_listings_count_in_the_memory_total() {
     let exact = PARSER + LINK + 2 * STREAM + 2 * LISTING;

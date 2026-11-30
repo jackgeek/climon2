@@ -72,9 +72,15 @@ impl Hub {
     /// `c2 <args>` in the hub's home, outside any session, with `stdin` on
     /// a pipe.
     pub fn c2(&self, args: &[&str], stdin: &str) -> Output {
+        self.c2_with(args, stdin, &[])
+    }
+
+    /// [`Hub::c2`], with the environment `env` adds.
+    pub fn c2_with(&self, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
         let mut command = Command::new(self.package.launcher());
         climon2_test_term::process_outside_any_session(&mut command)
             .args(args)
+            .envs(env.iter().copied())
             .env("CLIMON2_HOME", self.home.home())
             .env("LOCALAPPDATA", self.home.local())
             .stdin(Stdio::piped())
@@ -152,7 +158,16 @@ impl Hub {
 
     /// `c2 m` from `pwsh` under `model`, with its selector open.
     pub fn monitor(&self, model: HostModel) -> Terminal {
-        let shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
+        self.monitor_logging(model, None)
+    }
+
+    /// [`Hub::monitor`], logging at `level` (`CLIMON2_LOG`) when one is
+    /// given.
+    pub fn monitor_logging(&self, model: HostModel, level: Option<&str>) -> Terminal {
+        let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
+        if let Some(level) = level {
+            shell.env("CLIMON2_LOG", level);
+        }
         let settings = HostSettings {
             model,
             job: JobShape::None,

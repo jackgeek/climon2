@@ -71,6 +71,8 @@ fn hub_violated(records: &[RelayRecord]) -> bool {
 /// page's layout, and nothing more: the page's example crosses byte for
 /// byte, both ways. Session withdrawn and Snapshot complete have their
 /// pages' layouts too.
+///
+/// STR-05: an advertisement carries no status.
 #[test]
 fn adv_02_an_advertisement_has_the_published_layout() {
     let withdrawn_record = hex("11 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef");

@@ -131,6 +131,8 @@ fn sto_05_a_second_monitor_takes_the_links_over_once_the_first_exits() {
 /// the store when each relay last linked, and writes each one's live state
 /// for `list`: its state, the release it stated, and why its link is down,
 /// as the store's own decisions override.
+///
+/// STO-07 (Monitor, the hub monitor's side): when each relay last linked.
 #[test]
 fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
     let (_directory, root) = home();
