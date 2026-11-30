@@ -323,12 +323,9 @@ fn serve(
     run(&mut link, listener, started, randomness);
 }
 
-pub(crate) fn run(
-    end: &mut RelayEnd,
-    listener: &TcpListener,
-    started: Instant,
-    randomness: &mut Seeded,
-) {
+/// Serves one connection `listener` accepts as `end`, on a clock that
+/// started at `started`, until the link code is done with it.
+pub fn run(end: &mut RelayEnd, listener: &TcpListener, started: Instant, randomness: &mut Seeded) {
     let (stream, _) = listener.accept().unwrap();
     let mut wire = Wire { stream, started };
     drive(end, &mut wire, randomness, |_| Ok(Next::Wait)).unwrap();
@@ -368,10 +365,10 @@ impl Carrier for Wire {
 
 /// Test randomness, seeded from the clock: the SplitMix64 generator, which
 /// is not for secrets.
-pub(crate) struct Seeded(u64);
+pub struct Seeded(u64);
 
 impl Seeded {
-    pub(crate) fn now() -> Self {
+    pub fn now() -> Self {
         Self(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
