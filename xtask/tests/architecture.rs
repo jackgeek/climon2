@@ -139,6 +139,9 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
         "climon2-monitor-tui" => &["climon2-vt"],
+        // The relay's Windows tests link a stand-in hub monitor (#548), until
+        // #550 moves the stand-in into a test-only crate.
+        "climon2-cli" => &["climon2-link"],
         _ => &[],
     }
 }
