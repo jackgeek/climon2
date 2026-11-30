@@ -98,8 +98,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
     let whole = |screen: &str| drawn(screen) && address(screen).is_some();
     if terminal.wait_for_screen(TIMEOUT, whole).is_err() {
         panic!(
-            "the detail row is no listen address:
-{}",
+            "the detail row is no listen address:\n{}",
             terminal.screen()
         );
     }
