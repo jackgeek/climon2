@@ -7,7 +7,7 @@
 //! the handshake, so that it can send what the link code never would.
 //! Neither ships.
 
-use super::stand_in::{Seeded, run};
+use crate::stand_in::{Seeded, run};
 use climon2_link::{
     Advertisement, Carrier, Hello, HubRecord, Introduction, Invitation, Invitations, Link, Next,
     PublicKey, Randomness, RelayEnd, RelayRecord, RelayStream, Revisions, StaticKey, Time, drive,

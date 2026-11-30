@@ -26,13 +26,6 @@ libc = "0.2.191"
 nix = { version = "0.31", features = ["fs", "signal", "process", "user"] }
 portable-pty = { version = "0.9.0", default-features = false }
 serde_json.workspace = true
-# Only for the hostile relay, which builds a broken link connection's units
-# itself (#516): the link code's own pinned Noise crate and features.
-snow = { version = "=0.10.0", default-features = false, features = [
-    "use-chacha20poly1305",
-    "use-curve25519",
-    "use-sha2",
-] }
 # Only to work out key fingerprints independently of the link code (#501).
 sha2.workspace = true
 tempfile = "3"
