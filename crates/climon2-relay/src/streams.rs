@@ -1465,12 +1465,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// LIM-03 (LM7): once the relay's admission is exhausted, a stream it
+    /// LIM-09 (LM7): once the relay's admission is exhausted, a stream it
     /// cannot admit is refused as "relay out of resources", saying what is
     /// short, while the link and the stream already open carry on; once
     /// that stream's client is joined, its room admits the next.
     #[test]
-    fn lim_03_a_stream_past_the_relays_admission_is_refused_out_of_resources() {
+    fn lim_09_a_stream_past_the_relays_admission_is_refused_out_of_resources() {
         const CLIENT: u64 = 262_144 + 3 * 1_048_576 + 2 * 2_097_152;
         let mut relay = Relay::new(&["2.4.0"]);
         let settings = climon2_core::config::Admission {
@@ -1533,7 +1533,7 @@ pub(crate) mod tests {
         fake.calls().iter().any(|call| call == "shutdown")
     }
 
-    /// LIM-05 (L4, LM11): a busy stream whose drained events have waited
+    /// LIM-11 (L4, LM11): a busy stream whose drained events have waited
     /// for credit for three quarters of `deadlines.delivery_stall_ms`, so
     /// that its client has not been drained for that long, is left
     /// deliberately, its client shut down, and ends as fallen behind with
@@ -1541,7 +1541,7 @@ pub(crate) mod tests {
     /// go times it afresh, credit for only some of them does not, and
     /// another stream carries on throughout.
     #[test]
-    fn lim_05_a_stream_without_credit_for_most_of_the_stall_deadline_is_left() {
+    fn lim_11_a_stream_without_credit_for_most_of_the_stall_deadline_is_left() {
         const EVENT: usize = 1 + 8 + 16 + 4 + 3;
         let mut relay = Relay::new(&["2.4.0"]);
         relay.embedding.limits.delivery_stall_ms = 4000;
@@ -1657,13 +1657,13 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
-    /// LIM-04 (#412 item 10): an Event goes out only when its stream's
+    /// LIM-10 (#412 item 10): an Event goes out only when its stream's
     /// credit covers all of it, and the relay drains no more of that client
     /// while one waits; once credit arrives the rest follow in order. A
     /// request on a stream that has not opened, or another session's
     /// requests, never reach it.
     #[test]
-    fn lim_04_events_wait_for_credit_and_the_client_is_not_drained_meanwhile() {
+    fn lim_10_events_wait_for_credit_and_the_client_is_not_drained_meanwhile() {
         let relay = Relay::new(&["2.4.0"]);
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
@@ -1734,13 +1734,13 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
-    /// LIM-05 (L4, LM11): events that wait for room on the link start the
+    /// LIM-11 (L4, LM11): events that wait for room on the link start the
     /// fall-behind clock as events waiting for credit do. Once they have
     /// waited three quarters of `deadlines.delivery_stall_ms`, the stream
     /// is left, its waiting events are dropped and its Stream ended goes
     /// though the link still has no room for events.
     #[test]
-    fn lim_05_a_stream_whose_events_wait_for_the_link_falls_behind_and_drops_them() {
+    fn lim_11_a_stream_whose_events_wait_for_the_link_falls_behind_and_drops_them() {
         let mut relay = Relay::new(&["2.4.0"]);
         relay.embedding.limits.delivery_stall_ms = 4000;
         let mut streams = Streams::new(&relay.embedding, 0);
@@ -1795,7 +1795,7 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
-    /// LIM-06: a stream the hub monitor broke ends as a stream violation,
+    /// LIM-12: a stream the hub monitor broke ends as a stream violation,
     /// dropping its unsent events; a Close for a stream whose client is not
     /// published yet stops it once it is, after Stream opened.
     #[test]
