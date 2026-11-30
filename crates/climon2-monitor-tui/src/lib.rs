@@ -260,9 +260,7 @@ impl Device {
             library::Event::Removed { id, before, after } => {
                 self.selector.dismissed(&id, &before, &after);
             }
-            library::Event::Attention(_)
-            | library::Event::Bell
-            | library::Event::Clipboard(_) => {}
+            library::Event::Attention(_) | library::Event::Bell | library::Event::Clipboard(_) => {}
         }
     }
 }

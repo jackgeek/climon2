@@ -676,7 +676,10 @@ impl Consumer for Fake {
         true
     }
 
-    fn highlighted(&self, _: &[climon2_monitor::View]) -> Option<Option<climon2_monitor::SessionAt>> {
+    fn highlighted(
+        &self,
+        _: &[climon2_monitor::View],
+    ) -> Option<Option<climon2_monitor::SessionAt>> {
         None
     }
 
