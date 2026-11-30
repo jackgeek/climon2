@@ -62,6 +62,7 @@ Keys that work only in one place are not commands: see
 | `session.send_prefix` | Send prefix to session | prefix prefix |
 | `session.send_key` | Send next key to session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | prefix `h` |
+| `chrome.toggle` | Toggle chrome | none; palette only |
 | `keys.list` | Key bindings | prefix `?` |
 | `links.open` | Monitor links | prefix `l` |
 | `exit` | Exit the monitor | prefix `x` |
@@ -109,6 +110,8 @@ listed here so the design has them in one place:
 | | Escape | Returns focus to the session; a small drawer stays open |
 | | `+` / `-` | Widens or narrows the small drawer by one cell |
 | | `/` | Opens the drawer large with the search focused |
+| Small sessions drawer | Up / Down, PageUp / PageDown, Home / End | Move the highlight |
+| | Other typed characters, Tab | Nothing; never sent to the session |
 | | Delete | Runs `session.delete` on the highlighted row |
 | Large sessions drawer | Typed characters | Go to the search, as in today's selector |
 | Annotations drawer | Tab / Shift+Tab | Next or previous field |

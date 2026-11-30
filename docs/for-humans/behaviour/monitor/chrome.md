@@ -9,30 +9,57 @@ part of the redesigned monitor interface whose design record is
 
 The **selected session** is the one session the monitor presents.
 **Chrome** is everything the monitor draws that is not the selected session's
-own content. A **drawer** is a framed panel that slides in from an edge of the
+own content. A **drawer** is a panel that slides in from an edge of the
 [host](../../../../GLOSSARY.md#sessions) and either shrinks the session's
 area or covers it. The **status drawer** is the drawer at the top that shows
 the selected session's label, status, control and key mode. The
-**status bar** is the single row that shows the same when the status drawer
-is turned off or does not fit. The **key mode** is Direct or Prefixed: whether
+**status bar** is the single row that shows the same when chrome is off or
+the status drawer does not fit. **Chrome on** and **chrome off** are the two
+ways the monitor draws its drawers, described below. The **key mode** is Direct or Prefixed: whether
 a command's Ctrl or Alt keys run it directly or only after the
 [client escape prefix](../../../../GLOSSARY.md#attachment-and-control). The
 other drawers, the sessions drawer and the annotations drawer, are specified
 in their own pages.
 
+## Chrome on and off
+
+**Chrome on** draws each drawer with a rounded border (`╭─╮│╰╯`) in the
+selected session's colour, or bright black when it has none, and its title set
+into the top border. The status drawer shows as the three-row drawer.
+
+**Chrome off** draws no drawer borders, for the sessions drawer, the
+annotations drawer and the command palette too, and shows the status bar in
+place of the status drawer. Each drawer, the status bar included, is set apart
+from the session by its background instead: a **tint** that blends the
+terminal's background 8% toward its foreground, from the colours the monitor
+[queries at start-up](../../../tui/terminal-queries.md). Toasts keep their
+borders either way. The tint is themed as `tui.theme.drawer.background`:
+`"auto"`, the default, is the blend, and any other
+[colour](../../../tui/colours.md#other-elements) is used as given. When
+`"auto"` cannot be made, because the terminal did not report its colours or
+colour is off, each side drawer draws a one-cell `│` edge in bright black where
+it meets the session, the annotations drawer a `─` edge along its top, and
+the status bar is drawn in reverse video. The tint
+is computed once per run: a later change of the terminal's theme leaves it
+stale until the monitor restarts.
+
+The command "Toggle chrome", in the command palette and with no default key,
+switches between them. The choice is saved in
+`<climon2 home>/monitor-preferences.json`; a home with nothing saved starts
+with chrome on. There is no configuration setting for it.
+
 ## Status drawer or status bar
 
-`tui.show_chrome` (default true) chooses the status drawer; false chooses the
-status bar. A host under 8 rows shows the status bar whatever the setting, at
-once and without sliding, until it has 8 rows again. A host under 4 rows or 5
+Chrome on shows the status drawer; chrome off shows the status bar. A host
+under 8 rows shows the status bar with chrome on too, at once and without
+sliding, until it has 8 rows again. A host under 4 rows or 5
 columns shows only the too-small screen, and the exit screen replaces
 everything during shutdown; neither shows the drawer or the bar.
 
 ### The status drawer
 
-Three rows: a top border, one inside row and a bottom border, drawn with
-rounded corners (`╭─╮│╰╯`) in the selected session's colour, or bright black
-when it has none.
+Three rows: a top border, one inside row and a bottom border, drawn as
+[chrome on](#chrome-on-and-off) draws every drawer.
 
 ```text
 ╭─ api • vim notes.txt ───────────────────────── Ctrl+5 then p: commands ─╮
@@ -72,7 +99,8 @@ marquees.
 
 ### The status bar
 
-One plain row, not reversed: the label in the session's colour on the left,
+One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
+the tint cannot be made: the label in the session's colour on the left,
 then the status, control and key-mode slots and the error slot as in the
 status drawer, and the palette hint on the right. The label, the hint and the
 title are cut in the status drawer's order.
@@ -94,8 +122,15 @@ annotations drawer) the command is unavailable, and the command palette says
 why.
 
 Running it again, or any command that opens a drawer, brings every hidden
-drawer back as it was. The hidden state is not remembered when the monitor
-restarts.
+drawer back as it was.
+
+The hidden state is saved in `<climon2 home>/monitor-preferences.json` with
+each drawer's state from before it, and survives restarts. A monitor that
+starts hidden gives the session the whole host from its first frame, without
+sliding, and shows one notice toast, `Drawers hidden: <keys> shows them`, with
+the command's keys spelled for the actual prefix and key mode, only while key
+hints are on. "Toggle chrome" while hidden changes and saves the choice, shows
+a notice toast `Chrome on` or `Chrome off`, and leaves the drawers hidden.
 
 While hidden, each notice the error slot would have shown appears as a toast
 instead, with a bright black border (`tui.theme.toast.notice`). Other toasts

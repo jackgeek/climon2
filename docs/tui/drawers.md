@@ -30,7 +30,19 @@ attention. The sessions drawer never covers the status or annotations drawer.
 Published in full, state by state, in the
 [chrome specification](../for-humans/behaviour/monitor/chrome.md).
 
-`tui.show_chrome` (default true) chooses between them.
+**Chrome on** draws every drawer with a rounded border in the selected
+session's colour (bright black without one) and its title in the top border.
+**Chrome off** draws no drawer borders; every drawer, the status bar included,
+sits on a background **tint** instead: the terminal's background blended 8%
+toward its foreground, `tui.theme.drawer.background` (`"auto"` by default; see
+[colours](colours.md#the-drawer-tint)). Where the tint cannot be made, side
+drawers draw a bright black `│` edge against the session and the status bar is
+reversed. Toasts keep their borders.
+
+The command "Toggle chrome" (palette only, no default key) switches between
+them and saves the choice in `<climon2 home>/monitor-preferences.json`. A home
+with nothing saved starts with chrome on. There is no setting; the earlier
+`tui.show_chrome` is dropped.
 
 **Chrome on.** A btop-style box three rows tall:
 
@@ -48,8 +60,7 @@ mode. It is the TUI's only key hint anywhere: see
 the control state, the keyboard mode, and the error slot. The session gets the
 host's rows below the drawer.
 
-**Chrome off.** A single plain status row, no longer reversed, with the same
-slots.
+**Chrome off.** A single status row on the tint, with the same slots.
 
 At start-up the status drawer slides down. At exit nothing animates: the exit
 screen appears at once. A host under 8 rows cannot fit the three-row drawer and
@@ -65,6 +76,13 @@ state can move to any other, hidden to large included; which moves have keys is
 decided in [keyboard](keyboard.md). Opening goes to the state last used, or
 small on first use.
 
+The state, `hidden` or `small`, is saved in `monitor-preferences.json` each
+time it changes; a large drawer saves the state it came from. The monitor
+starts in the saved state: a saved small drawer starts with the session at its
+narrowed width and slides in with the status drawer, focus in the session. The
+full rules are in the
+[sessions drawer specification](../for-humans/behaviour/monitor/sessions-drawer.md).
+
 | State | Effect on the session | Modal | Search |
 |---|---|---|---|
 | Hidden | None | | |
@@ -78,10 +96,11 @@ the large drawer returns the drawer to the state it came from, small or hidden;
 returning to hidden widens the session again.
 
 The drawer runs from just below the status drawer (or the status bar) to the
-bottom of the host. It is framed btop style: a rounded border
+bottom of the host. With chrome on it is framed btop style: a rounded border
 (`╭─╮│╰╯`) in the selected session's [colour](annotations.md#colour), or
 bright black when it has none, the title ` sessions ` set into the top border,
-and its right border the edge against the session.
+and its right border the edge against the session. With chrome off it has no
+border and sits on the tint.
 
 ### Small layout
 
@@ -102,6 +121,8 @@ Each session takes three lines:
    `Awaiting resources` becomes, for example, `Awaiting…`.
 3. A `─` separator in bright black.
 
+A remote session's title line starts with its machine name and `: ` in bright
+black (`laptop: vim notes`), cut with the title.
 Rows keep today's order. The list scrolls to keep the highlighted session in
 view.
 
@@ -180,7 +201,8 @@ drawer, the status drawer included. The session then gets the whole host, with n
 status bar; toasts still appear, and notices the status drawer would have shown
 appear as toasts. Running it again, or any command that opens a drawer,
 restores each drawer to its previous state. It is unavailable while a modal
-drawer is open and is not remembered across restarts; see the
+drawer is open. The hidden state is saved and survives restarts, with a notice
+toast at start-up saying how to bring the drawers back; see the
 [chrome specification](../for-humans/behaviour/monitor/chrome.md#hiding-every-drawer).
 
 ## Animation
@@ -211,7 +233,6 @@ end state at once: a key pressed while the drawer opens goes to the drawer.
 
 ```jsonc
 "tui": {
-  "show_chrome": true,
   "chrome_dimensions": {
     "session_drawer": {
       "small": { "width": "20%" },

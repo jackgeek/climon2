@@ -47,7 +47,7 @@ The drawer that shows the selected session's label, status, control and key mode
 _Avoid_: Top drawer, header, title bar
 
 **Status bar**:
-The single row that shows what the status drawer would, when the user turns the status drawer off.
+The single row that shows what the status drawer would, when chrome is off or the host is too short for the status drawer.
 _Avoid_: Top row, header
 
 **Sessions drawer**:

@@ -210,7 +210,6 @@ them. They will sit in a new top-level `tui` section:
 
 ```jsonc
 "tui": {
-  "show_chrome": true,           // false: the one-row status bar instead of the status drawer
   "chrome_dimensions": {
     "session_drawer": {
       "small": { "width": "20%" },  // cells, or "N%" of the terminal's width
@@ -261,7 +260,8 @@ them. They will sit in a new top-level `tui` section:
       "highlight": { "inverted": true },
       "selected":  { "color": "magenta", "bold": true },
       "title":     { "bold": true },
-      "separator": { "color": "bright-black" }
+      "separator": { "color": "bright-black" },
+      "background": "auto"
     },
     "palette": {
       "match":       { "color": "yellow", "bold": true },
@@ -282,8 +282,12 @@ them. They will sit in a new top-level `tui` section:
 }
 ```
 
-**Chrome.** With `show_chrome` true, the session's status sits in a box at the
-top of the screen. False keeps today's single status row.
+**Chrome.** There is no setting for it: the monitor's "Toggle chrome" command
+switches between a framed box for the session's status at the top of the
+screen and a single status row with borderless drawers, and remembers your
+choice. With chrome off, `theme.drawer.background` colours the drawers'
+background: `"auto"` blends your terminal's own background slightly toward
+its text colour, or give any colour.
 
 **Session drawer widths.** The session list opens as a drawer on the left, in
 a small or a large size. A width is a number of cells, or `"N%"` of the

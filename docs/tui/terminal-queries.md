@@ -22,7 +22,9 @@ In one write, the same one that enters the alternate screen, the TUI sends:
 3. `CSI c`, primary device attributes, last.
 
 The colour queries are left out when nothing needs RGB values: with
-`tui.animations` false, `tui.color` `"never"` or `NO_COLOR` set. The kitty and
+`tui.color` `"never"` or `NO_COLOR` set, or with `tui.animations` false and
+`tui.theme.drawer.background` set to a colour rather than `"auto"` (the
+[drawer tint](colours.md#the-drawer-tint) needs them). The kitty and
 primary device attributes queries are always sent; no setting turns them off.
 The queries go once per run.
 

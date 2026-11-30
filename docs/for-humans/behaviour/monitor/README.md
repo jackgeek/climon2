@@ -19,6 +19,7 @@ of that session.
 | Document | Purpose |
 |---|---|
 | [selector.md](selector.md) | The selector, its keys and help, and how attention is presented. |
+| [sessions-drawer.md](sessions-drawer.md) | Planned: the sessions drawer that replaces the selector in the redesigned interface. |
 | [chrome.md](chrome.md) | Planned: the status drawer, the status bar and hiding drawers in the redesigned interface. |
 | [lifecycle.md](lifecycle.md) | How the monitor starts, exits and handles failure. |
 | [operational-limits.md](operational-limits.md) | The `monitor.limits` settings: memory, history, queues and admission. |

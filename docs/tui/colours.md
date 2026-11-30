@@ -18,8 +18,9 @@ in the [settings](#settings).
 ## Resting colours and moving colours
 
 Every cell at rest uses an ANSI colour or a default, so a theme change in the
-terminal recolours it at once. RGB values are used only while something moves:
-the toast fade-in and fade-out and later transitions.
+terminal recolours it at once. RGB values are used only while something moves,
+the toast fade-in and fade-out and later transitions, and for one resting
+exception: the [drawer tint](#the-drawer-tint) with chrome off.
 
 To move smoothly between two colours the TUI needs their RGB values. It gets
 them by querying the terminal (below), or from the setting when the user chose
@@ -60,8 +61,25 @@ effects. See the
 Acceptance scenario TRM-02 allows these queries; the host is never queried
 on a session's behalf, and no session byte causes a query.
 
-The TUI does not query colours when nothing needs RGB values: with animations
-off (`tui.animations` false) or in [monochrome](#monochrome).
+The TUI does not query colours when nothing needs RGB values: in
+[monochrome](#monochrome), or with animations off (`tui.animations` false) and
+`theme.drawer.background` set to a colour rather than `"auto"`. The
+[drawer tint](#the-drawer-tint) needs them whenever chrome may be turned off,
+which can happen at any time.
+
+## The drawer tint
+
+With chrome off, drawers have no borders, so each one, the status bar included,
+sits on a background that sets it apart from the session. By default
+(`theme.drawer.background` `"auto"`) it is the queried default background
+blended 8% toward the queried default foreground, per channel: lighter on a
+dark theme, darker on a light one. Any other colour in that setting is used as
+given. This is the one resting use of an RGB value; it goes stale when the
+terminal's theme changes, until the monitor restarts.
+
+When `"auto"` cannot be made (the terminal did not answer OSC 10 or 11, or in
+monochrome), side drawers draw a one-cell `│` edge in bright black against the
+session instead, and the status bar is drawn in reverse video.
 
 ## Session state colours
 
@@ -175,7 +193,8 @@ a fixed background would break switching between light and dark.
     "highlight": { "inverted": true },                 // the browsing cursor
     "selected":  { "color": "magenta", "bold": true }, // marker colour when the session has none; bold title
     "title":     { "bold": true },                     // border titles; their colour follows the border
-    "separator": { "color": "bright-black" }
+    "separator": { "color": "bright-black" },
+    "background": "auto"                               // chrome off only: the tint, or a colour
   },
   "palette": {
     "match":       { "color": "yellow", "bold": true }, // the typed letters within each name

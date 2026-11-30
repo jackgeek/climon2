@@ -56,6 +56,11 @@ the owner, before the code that depends on it:
   ([host queries](terminal-queries.md)). With the code, update the same rule
   where the code repeats it: the `paint.rs` header, the monitor README's
   line "the host is never queried" and its TRM-02 test row.
+- **Done:** the [sessions drawer specification](../for-humans/behaviour/monitor/sessions-drawer.md)
+  with DRW-01 to DRW-10 (SEL-01 to SEL-03, HLP-01 and HLP-02 retire when it
+  ships), the chrome toggle, the drawer tint and CHR-08, and saved drawer
+  state and hidden state. `selector.md` carries a banner; retire it when the
+  redesign ships.
 - **The daemon wire**: the `annotations-v1` capability (Set request, Changed
   event, native record). Invoke the `protocol-docs` skill.
 - **Session naming**: `session-status.md` ("Titles and notifications") calls
@@ -66,11 +71,11 @@ the owner, before the code that depends on it:
   successor tickets, or a new one).
 - **#476's prefix `c`**: the copy key is `Ctrl+Y` only; drop prefix `c` from
   the clipboard work and its hints.
-- **`selector.md`, the key introduction (MON HLP-01), the toast lane
+- **The key introduction (MON HLP-01), the toast lane
   (owner decision on #115), the key hints (MON TRM-03, NOT-02, CFG-01 and the
   selector footer) and MON INP-01** ("d/h/r add no monitor action": prefix `h`
-  now hides the drawers): rewrite for the sessions drawer, the key bindings
-  screen, toast placement, the single palette hint and the new commands.
+  now hides the drawers): rewrite for the key bindings screen, toast
+  placement, the single palette hint and the new commands.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
   `client.take_control_key` defaults to `t` and accepts a plain character,
   which acts only on the placeholder, in the monitor and in `c2 attach`
@@ -109,7 +114,11 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
    bindings screen, remapping and `keybindings.json`.
 7. `annotations-v1` in the daemon, client library and native record. Then the
    annotations drawer. Then relay support.
-8. Hide all drawers, the first-run toast and the saved mode and width.
+8. Hide all drawers, the chrome toggle and drawer tint, the first-run toast,
+   and the saved mode, width, drawer state, chrome and hidden state. Older
+   releases rewrite `monitor-preferences.json` with only
+   `suppress_key_introduction`, which they require: keep writing it with its
+   value, and fall back to defaults when the new fields are gone.
 
 ## How you know you are done
 
