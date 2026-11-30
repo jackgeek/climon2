@@ -438,7 +438,9 @@ fn sel_06_the_selector_has_no_link_actions(model: HostModel) {
         panic!("no help:\n{}", monitor.screen());
     }
     let help = help.into_inner();
+    // The session list's keys end where the links dialog's keys begin.
     let listed = help.split("in the session list:").nth(1).unwrap();
+    let listed = listed.split("in the links dialog:").next().unwrap();
     for action in [
         "pair",
         "rename",
