@@ -355,44 +355,33 @@ fn exec_passes_on_the_daemon_notification_assembly_limits() {
     }
 }
 
-/// #476 (owner decision, 2026-11-29: the off switch): `client.clipboard` is
-/// `"offer"`, the default, or `"passthrough"`. `exec` passes it on and the
-/// monitor acts on it; anything else, null included, is invalid wherever
-/// the client section is read. `attach` reads no value from it: a session
-/// keeps the setting it started with.
+/// #476 (owner decision, 2026-11-30: pass-through is removed):
+/// `client.clipboard` is no longer a setting. Like any field climon2 does
+/// not know, every value it once took or refused is ignored wherever the
+/// client section is read, and the settings beside it still apply.
 #[test]
-fn client_clipboard_is_offer_or_passthrough() {
-    assert_eq!(ExecConfig::default().clipboard, ClipboardMode::Offer);
-    assert_eq!(exec("{}").unwrap().clipboard, ClipboardMode::Offer);
-    let offer = r#"{"client":{"clipboard":"offer"}}"#;
-    let passthrough = r#"{"client":{"clipboard":"passthrough","escape_prefix":"Ctrl+B"}}"#;
-    assert_eq!(exec(offer).unwrap().clipboard, ClipboardMode::Offer);
-    let config = exec(passthrough).unwrap();
-    assert_eq!(config.clipboard, ClipboardMode::Passthrough);
-    assert_eq!(bindings(config.client).0, key(0x02));
+fn client_clipboard_is_no_longer_read() {
     let monitor = |text: &str| MonitorConfig::parse(text.as_bytes());
-    assert_eq!(monitor("{}").unwrap().clipboard(), ClipboardMode::Offer);
-    assert_eq!(
-        monitor(passthrough).unwrap().clipboard(),
-        ClipboardMode::Passthrough
-    );
-    for value in ["null", "\"Offer\"", "\"off\"", "1", "true"] {
-        let text = format!(r#"{{"client":{{"clipboard":{value}}}}}"#);
-        let detail = invalid(exec(&text));
-        assert!(detail.contains("client.clipboard"), "{value}: {detail}");
-        assert!(
-            invalid(monitor(&text)).contains("client.clipboard"),
+    for value in ["\"offer\"", "\"passthrough\"", "null", "\"off\"", "1"] {
+        let text = format!(r#"{{"client":{{"clipboard":{value},"escape_prefix":"Ctrl+B"}}}}"#);
+        assert_eq!(
+            bindings(exec(&text).unwrap().client).0,
+            key(0x02),
+            "{value}"
+        );
+        assert_eq!(
+            bindings(attach(&text).unwrap().client).0,
+            key(0x02),
+            "{value}"
+        );
+        assert_eq!(
+            monitor(&text).unwrap().escape_prefix(),
+            key(0x02).unwrap(),
             "{value}"
         );
         assert!(
-            invalid(attach(&text)).contains("client.clipboard"),
+            !monitor(&text).unwrap().to_string().contains("clipboard"),
             "{value}"
         );
     }
-    assert_eq!(ClipboardMode::Passthrough.as_str(), "passthrough");
-    assert_eq!(
-        ClipboardMode::from_name("offer"),
-        Some(ClipboardMode::Offer)
-    );
-    assert_eq!(ClipboardMode::from_name("Offer"), None);
 }

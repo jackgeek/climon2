@@ -70,9 +70,8 @@ Otherwise it is dropped silently. Every other control string keeps the
 4,096-byte bound.
 
 Every OSC 52 sequence, read or write, is stripped from the live output the
-daemon sends to a [controller](../../../../GLOSSARY.md#attachment-and-control),
-unless the session was started with `client.clipboard` set to
-`"passthrough"` (see [Passthrough](#passthrough)).
+daemon sends to a [controller](../../../../GLOSSARY.md#attachment-and-control).
+No setting lets one through.
 
 ## Order and guarantees
 
@@ -102,21 +101,6 @@ than 65,536, or is too large with any bytes after the kind, is
 [shared validation](README.md#framing-and-validation). A Clipboard on a
 connection that did not select `clipboard-v1`, or before the Initial
 metadata, is invalid too.
-
-## Passthrough
-
-`client.clipboard` is a setting of the user's
-[configuration](../../guide/configuration.md). `c2 exec` passes it to the
-daemon when the session starts, and it stays fixed for the session's
-lifetime: a later `c2 attach` follows the session's setting, not its own
-configuration. Under `"passthrough"` the live output policy forwards each
-held clipboard write to the controller exactly as the command wrote it,
-primary selection included. Reads stay stripped, and a write too long to
-hold is still dropped. Clipboard records are sent as under `"offer"`.
-
-Writes pass only with live output: while a direct attach is drawn from the
-daemon's copy of the screen (its host is smaller than the session), no
-write reaches it.
 
 ## Related messages
 

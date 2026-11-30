@@ -2,7 +2,7 @@ use crate::Error;
 use climon2_core::{
     SessionId,
     cli::CommandArgs,
-    config::{Assembly, ClipboardMode, ConfigSource, ExecConfig},
+    config::{Assembly, ConfigSource, ExecConfig},
     layout::{ExecutableLayout, HomeLayout, VersionBinary},
     lifetime::Lifetime,
     metadata::SessionMetadata,
@@ -25,9 +25,10 @@ use std::{
 
 /// A nested start the user cancels creates nothing, not even a log, and
 /// exits with the status [`Answer::status`](climon2_core::session::Answer::status) gives.
+/// `force` is `exec --force`: the daemon too uses a home it does not own.
 pub fn run(
     home: &Path,
-    lifetime: Lifetime,
+    (lifetime, force): (Lifetime, bool),
     nested: NestedStart,
     command: CommandArgs,
     general: &LogFile,
@@ -36,7 +37,7 @@ pub fn run(
     let (config, layout, session) = checked(home, lifetime, general)?;
     // The working and runtime directories are checked before the prompt, so
     // no one is asked to start a session that is bound to fail.
-    let startup = Startup::new(home, &layout, &session.id, lifetime, &config)?;
+    let startup = Startup::new(home, &layout, &session.id, (lifetime, force), &config)?;
     if let Some(status) = confirm(session.environment.notice(lifetime, nested))? {
         return Ok(status);
     }
@@ -170,9 +171,9 @@ struct Startup<'a> {
     layout: &'a ExecutableLayout,
     id: &'a SessionId,
     lifetime: Lifetime,
+    force: bool,
     max_history_rows: u32,
     assembly: Assembly,
-    clipboard: ClipboardMode,
     metadata: PathBuf,
     socket: PathBuf,
     cwd: PathBuf,
@@ -183,7 +184,7 @@ impl Startup<'_> {
         home: &'a Path,
         layout: &'a ExecutableLayout,
         id: &'a SessionId,
-        lifetime: Lifetime,
+        (lifetime, force): (Lifetime, bool),
         config: &ExecConfig,
     ) -> Result<Startup<'a>, Error> {
         let socket = RuntimeDirectory::prepare(home)?.socket_path(id)?;
@@ -194,12 +195,12 @@ impl Startup<'_> {
             layout,
             id,
             lifetime,
+            force,
             metadata,
             socket,
             cwd,
             max_history_rows: config.scrollback.max_rows.get(),
             assembly: config.assembly,
-            clipboard: config.clipboard,
         })
     }
 
@@ -265,12 +266,13 @@ impl Startup<'_> {
             .arg(self.assembly.bytes().to_string())
             .arg("--assembly-ms")
             .arg(self.assembly.lifetime_ms().to_string())
-            .arg("--clipboard")
-            .arg(self.clipboard.as_str())
             .arg("--cwd")
             .arg(&self.cwd);
         if let Some(filter) = filter {
             launch.arg("--log").arg(filter);
+        }
+        if self.force {
+            launch.arg("--home-owner").arg("forced");
         }
         daemon::spawn(launch, |launch, fd| {
             launch
