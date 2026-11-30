@@ -11,6 +11,12 @@ use climon2_platform::{
 };
 use std::{ffi::OsString, io, os::unix::process::CommandExt, path::Path, process::Command};
 
+/// No firewall climon2 knows of blocks a listener on macOS or Linux by
+/// default, so the screen warns of none.
+pub(crate) fn firewall_may_block(_address: std::net::SocketAddr) -> bool {
+    false
+}
+
 /// The installation whose current version the relay watches for an
 /// upgrade: the one it runs from.
 pub(crate) fn watched(executables: Option<&ExecutableHome>) -> Option<&ExecutableHome> {

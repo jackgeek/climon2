@@ -149,7 +149,10 @@ fn exited(terminal: &mut Terminal, home: &Home, status: u32) {
 
 /// RLY-01, RLY-03 (X11, CM4), RLY-02-W: `c2 relay` binds its listener at
 /// the start, to the port Windows picked for port 0, shows that port, and
-/// stops from its menu with 0, closing the listener.
+/// stops from its menu with 0, closing the listener. WLNK-05: on loopback
+/// it warns of no firewall. A listener on an address that is not loopback,
+/// which the relay's unit tests warn of, is not started here: Windows
+/// Defender Firewall may ask the desktop's user about each new executable.
 fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
@@ -163,6 +166,7 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
     );
     assert_eq!(address.ip().to_string(), "127.0.0.1");
     assert_ne!(address.port(), 0, "the screen shows the port bound");
+    assert!(!terminal.screen().contains("Firewall"), "{}", terminal.screen());
     TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
     terminal.send("s").unwrap();
     exited(&mut terminal, &home, 0);
