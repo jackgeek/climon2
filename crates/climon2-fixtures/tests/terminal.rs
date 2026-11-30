@@ -452,11 +452,7 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
 /// #21/#31: metadata and sockets are leaks; diagnostic logs may remain.
 #[test]
 fn leak_check_rejects_metadata_and_sockets_but_keeps_logs() {
-    use std::{
-        io::Write,
-        os::unix::net::UnixListener,
-        process::{Command, Stdio},
-    };
+    use std::os::unix::net::UnixListener;
     let isolation = Isolation::new();
     let sessions = isolation.climon2_home().join("sessions");
     fs::create_dir(&sessions).unwrap();
@@ -466,7 +462,25 @@ fn leak_check_rejects_metadata_and_sockets_but_keeps_logs() {
     fs::write(&metadata, "{}").unwrap();
     assert!(std::panic::catch_unwind(|| isolation.assert_clean()).is_err());
     fs::remove_file(metadata).unwrap();
-    // Independent system SHA-256 implementation supplies the #18 runtime-path oracle.
+    let runtime = runtime_oracle(&isolation);
+    fs::create_dir(&runtime).unwrap();
+    let socket = runtime.join("test.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    assert!(std::panic::catch_unwind(|| isolation.assert_clean()).is_err());
+    drop(listener);
+    fs::remove_file(socket).unwrap();
+    fs::remove_dir(runtime).unwrap();
+    isolation.assert_clean();
+}
+
+/// The runtime directory the product names for `isolation`'s climon2 home,
+/// derived here without the product's code.
+fn runtime_oracle(isolation: &Isolation) -> std::path::PathBuf {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    // An independent system SHA-256 implementation supplies the #18 runtime-path oracle.
     #[cfg(target_os = "macos")]
     let mut digest = {
         let mut command = Command::new("/usr/bin/shasum");
@@ -496,17 +510,22 @@ fn leak_check_rejects_metadata_and_sockets_but_keeps_logs() {
     let digest = digest.wait_with_output().unwrap();
     assert!(digest.status.success());
     let digest = String::from_utf8(digest.stdout).unwrap();
-    let runtime = std::path::PathBuf::from(format!(
+    std::path::PathBuf::from(format!(
         "/tmp/climon2-{}-{}",
         nix::unistd::getuid(),
         &digest[..8]
-    ));
+    ))
+}
+
+/// Dropping an isolation removes the runtime directory its home names, so a
+/// test run leaves nothing behind in `/tmp`.
+#[test]
+fn dropping_an_isolation_removes_its_runtime_directory() {
+    let isolation = Isolation::new();
+    let runtime = runtime_oracle(&isolation);
     fs::create_dir(&runtime).unwrap();
-    let socket = runtime.join("test.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    assert!(std::panic::catch_unwind(|| isolation.assert_clean()).is_err());
-    drop(listener);
-    fs::remove_file(socket).unwrap();
-    fs::remove_dir(runtime).unwrap();
+    fs::write(runtime.join("left behind"), "").unwrap();
     isolation.assert_clean();
+    drop(isolation);
+    assert!(!runtime.exists(), "{} survived", runtime.display());
 }
