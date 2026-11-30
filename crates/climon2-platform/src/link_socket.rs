@@ -220,19 +220,32 @@ impl LinkStream {
     /// out leaves a Windows socket in no known state, some of its bytes sent
     /// (#548).
     pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
-        let most = bytes.len().min(self.1.load(Ordering::Relaxed));
         let mut watches = [native::watch(&self.0, Interest::Write)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Ok(0);
         }
+        self.write_now(bytes)
+    }
+
+    /// Sends what of `bytes`, up to the most one write gives, the
+    /// connection takes now, without waiting, and leaves the stream
+    /// waiting for its deadlines again.
+    fn write_now(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let most = bytes.len().min(self.1.load(Ordering::Relaxed));
         self.0.set_nonblocking(true)?;
         self.2.store(true, Ordering::Relaxed);
         let written = self.0.write(&bytes[..most]);
         self.0.set_nonblocking(false)?;
-        match written {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(0),
-            written => written,
-        }
+        taken(written)
+    }
+}
+
+/// How many bytes a write that does not wait took: none when the
+/// connection had no room after all.
+fn taken(written: io::Result<usize>) -> io::Result<usize> {
+    match written {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(0),
+        written => written,
     }
 }
 
@@ -313,6 +326,16 @@ mod tests {
         assert_eq!(attempts.into_inner(), 1);
 
         assert_eq!(whole(Duration::from_secs(5), |_| Ok(7)).unwrap(), 7);
+    }
+
+    /// A write that does not wait and finds no room took nothing; what it
+    /// took, and any other failure, are as the system gave them.
+    #[test]
+    fn a_write_that_finds_no_room_took_nothing() {
+        assert_eq!(taken(Err(io::ErrorKind::WouldBlock.into())).unwrap(), 0);
+        assert_eq!(taken(Ok(5)).unwrap(), 5);
+        let reset = taken(Err(io::ErrorKind::ConnectionReset.into()));
+        assert_eq!(reset.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
     }
 }
 
