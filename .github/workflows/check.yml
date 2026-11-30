@@ -265,6 +265,10 @@ jobs:
         run: |
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
           export CLIMON2_E2E_ARCHIVE
+          # REV-06 installs the second-release fixture beside the release
+          # under test (#550); a dependency's binaries are not built by
+          # its dependents' tests.
+          cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-launcher -p climon2-cli
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
