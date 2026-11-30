@@ -287,25 +287,8 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             }
 
             let mut local = local_monitor(&relay);
-            // A monitor still starting can leave the Enter unacted on, and
-            // its initial selection then takes another session: the top row
-            // says which it shows, and Alpha is chosen again until it does.
-            for _ in 0..3 {
-                enter(&mut local, "Alpha");
-                escape(&mut local);
-                let alpha = |screen: &str| {
-                    screen
-                        .lines()
-                        .next()
-                        .is_some_and(|top| top.starts_with("Alpha"))
-                };
-                if local
-                    .wait_for_screen(Duration::from_secs(10), alpha)
-                    .is_ok()
-                {
-                    break;
-                }
-            }
+            enter(&mut local, "Alpha");
+            escape(&mut local);
             shows(&mut local, "SIZE 27 110");
             shows(&mut monitor, VIEWED_ELSEWHERE);
             monitor.send(TAKE_CONTROL).unwrap();
