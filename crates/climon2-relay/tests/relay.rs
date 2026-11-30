@@ -96,14 +96,20 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         let detail = screen.lines().nth(1)?;
         detail.trim().split(" · ").next()?.parse().ok()
     };
-    let whole = |screen: &str| drawn(screen) && address(screen).is_some();
+    // The address comes from the very screen the wait matched: the
+    // pseudoconsole may repaint before a second read.
+    let shown = std::cell::Cell::new(None);
+    let whole = |screen: &str| {
+        shown.set(address(screen).filter(|_| drawn(screen)));
+        shown.get().is_some()
+    };
     if terminal.wait_for_screen(TIMEOUT, whole).is_err() {
         panic!(
             "the detail row is no listen address:\n{}",
             terminal.screen()
         );
     }
-    address(&terminal.screen()).expect("the screen just showed it")
+    shown.get().expect("the matched screen showed it")
 }
 
 /// The one general log a relay run left in `home`.
@@ -489,12 +495,15 @@ fn the_default_listen_address_is_loopback_7222() {
                 .is_some_and(|row| row.trim().starts_with("127.0.0.1:7222 · "))
     };
     let refused = "cannot listen on 127.0.0.1:7222: ";
+    // Which it was is read from the very screen the wait matched.
+    let listened = std::cell::Cell::new(false);
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
-            listening_on_default(screen) || screen.replace('\n', "").contains(refused)
+            listened.set(listening_on_default(screen));
+            listened.get() || screen.replace('\n', "").contains(refused)
         })
         .unwrap();
-    if listening_on_default(&terminal.screen()) {
+    if listened.get() {
         terminal.send("s").unwrap();
         assert_stopped(&mut terminal, 0);
     } else {
@@ -931,33 +940,44 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
     let home = Isolation::new();
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
-    let screen = terminal.screen();
-    for pane in ["┌ Sessions ", "┌ Remembered hub monitors ", "┌ Events "] {
-        assert!(screen.contains(pane), "{screen}");
+    // A pseudoconsole repaints from its own buffer, so the panes and the
+    // detail row can arrive in any order: wait for one screen with all.
+    let detail = format!(" {address} · 0 hub monitors remembered");
+    let shown = [
+        "┌ Sessions ",
+        "┌ Remembered hub monitors ",
+        "┌ Events ",
+        "│Not looking at sessions",
+        "│while no hub monitor is linked",
+    ];
+    let drawn = |screen: &str| {
+        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+        shown.iter().all(|text| screen.contains(text))
+            && rows.get(1) == Some(&detail.as_str())
+            && rows.get(23) == Some(&KEYS)
+    };
+    if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
+        panic!("not the whole dashboard:\n{}", terminal.screen());
     }
-    assert!(screen.contains("│Not looking at sessions"), "{screen}");
-    assert!(
-        screen.contains("│while no hub monitor is linked"),
-        "{screen}"
-    );
-    assert_eq!(
-        terminal.row(1).trim_end(),
-        format!(" {address} · 0 hub monitors remembered")
-    );
-    assert_eq!(terminal.row(23).trim_end(), KEYS);
 
     terminal.send("p").unwrap();
     let first = pin(&mut terminal, address);
-    assert_eq!(terminal.row(0).trim_end(), " Pairing");
-    assert_eq!(
-        terminal.row(1).trim_end(),
-        format!(" Invitation open · {address} · 0 hub monitors remembered")
-    );
-    let screen = terminal.screen();
-    let expiry = screen
-        .lines()
-        .find(|row| row.contains("│ Expires in "))
-        .unwrap_or_else(|| panic!("{screen}"));
+    // The status bars and the expiry come from one whole screen.
+    let open = format!(" Invitation open · {address} · 0 hub monitors remembered");
+    let expires = std::cell::RefCell::new(String::new());
+    let pairing = |screen: &str| {
+        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+        let expiry = rows.iter().find(|row| row.contains("│ Expires in "));
+        let whole = rows.first() == Some(&" Pairing") && rows.get(1) == Some(&open.as_str());
+        if let Some(expiry) = expiry.filter(|_| whole) {
+            *expires.borrow_mut() = (*expiry).to_owned();
+        }
+        whole && expiry.is_some()
+    };
+    if terminal.wait_for_screen(TIMEOUT, pairing).is_err() {
+        panic!("not the whole pairing screen:\n{}", terminal.screen());
+    }
+    let expiry = expires.into_inner();
     assert!(
         expiry.contains("│ Expires in 5:00 · 3 attempts left")
             || expiry.contains("│ Expires in 4:59 · 3 attempts left"),
@@ -973,7 +993,10 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
     terminal.send("\x1b").unwrap();
     hides(&mut terminal, "│ PIN ");
     shows(&mut terminal, " invitation cancelled");
-    assert_eq!(terminal.row(0).trim_end(), " Listening");
+    let listening = |screen: &str| screen.lines().next().map(str::trim_end) == Some(" Listening");
+    if terminal.wait_for_screen(TIMEOUT, listening).is_err() {
+        panic!("not listening again:\n{}", terminal.screen());
+    }
 
     terminal.send("f").unwrap();
     shows(&mut terminal, "┌ Forget a hub monitor ");

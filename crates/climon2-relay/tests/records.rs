@@ -45,13 +45,19 @@ fn shown_address(screen: &str) -> Option<SocketAddr> {
     detail.trim().split(" · ").next()?.parse().ok()
 }
 
-/// Waits for the listening screen and gives the address it listens on.
+/// Waits for the listening screen and gives the address it listens on,
+/// read from the very screen the wait matched: the pseudoconsole may
+/// repaint before a second read.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
-    let drawn = |screen: &str| shown_address(screen).is_some();
+    let shown = std::cell::Cell::new(None);
+    let drawn = |screen: &str| {
+        shown.set(shown_address(screen));
+        shown.get().is_some()
+    };
     if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
-    shown_address(&terminal.screen()).expect("the screen just showed it")
+    shown.get().expect("the matched screen showed it")
 }
 
 /// Waits until the screen shows `text`, or fails with the screen.
@@ -170,11 +176,19 @@ fn cancelled(screen: &str, count: usize) -> bool {
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
-    let held = |screen: &str| cancelled(screen, count);
+    // The events come from the very screen the wait matched.
+    let matched = std::cell::RefCell::new(Vec::new());
+    let held = |screen: &str| {
+        let whole = cancelled(screen, count);
+        if whole {
+            *matched.borrow_mut() = events(screen);
+        }
+        whole
+    };
     if terminal.wait_for_screen(TIMEOUT, held).is_err() {
         panic!("not {count} events: {:#?}", events(&terminal.screen()));
     }
-    events(&terminal.screen())
+    matched.into_inner()
 }
 
 /// Mints an invitation and cancels it with Escape, which leaves an event

@@ -128,11 +128,17 @@ fn relay(
         let detail = screen.lines().nth(1)?;
         detail.trim().split(" · ").next()?.parse().ok()
     };
-    let whole = |screen: &str| drawn(screen) && address(screen).is_some();
+    // The address comes from the very screen the wait matched: the
+    // pseudoconsole may repaint before a second read.
+    let shown = std::cell::Cell::new(None);
+    let whole = |screen: &str| {
+        shown.set(address(screen).filter(|_| drawn(screen)));
+        shown.get().is_some()
+    };
     if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
-    let address = address(&terminal.screen()).expect("the screen just showed it");
+    let address = shown.get().expect("the matched screen showed it");
     (terminal, address)
 }
 
