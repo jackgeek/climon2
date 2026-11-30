@@ -32,6 +32,7 @@ const WINDOWS_TRIGGERS: &[&str] = &[
     "crates/climon2-cli/tests/attach_deadline_windows.rs",
     "crates/climon2-cli/tests/exec_windows.rs",
     "crates/climon2-cli/tests/monitor_windows.rs",
+    "crates/climon2-cli/tests/monitor_links_windows.rs",
     "crates/climon2-cli/tests/packaged_windows.rs",
     "crates/climon2-cli/tests/relay_windows.rs",
     "crates/climon2-cli/tests/support/",

@@ -63,6 +63,9 @@ fn logged<T>(startup: &Startup, work: impl FnOnce() -> T) -> Result<T, Error> {
 /// The PIN the user types: at an echoing prompt on a terminal, or as one
 /// line of a pipe.
 fn typed_pin() -> Result<Pin, Error> {
+    // A Ctrl+C at the prompt ends the pairing with 130, as it does on Unix
+    // and as `c2 kill`'s confirmation prompt does on Windows (#549).
+    climon2_platform::terminal::end_on_interrupt(climon2_core::exit::INTERRUPTED)?;
     let stdin = io::stdin();
     let typed = read_pin(stdin.is_terminal(), &mut stdin.lock(), &mut io::stderr())?;
     Pin::parse(&typed).ok_or_else(|| Error::new(CLIMON2_ERROR, NOT_A_PIN))
