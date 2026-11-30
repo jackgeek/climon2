@@ -113,8 +113,7 @@ pub enum Event {
     /// What a link action its consumer asked for came to (#512).
     Link(LinkNews),
     /// Bytes for the user's clipboard, exactly as a session copied them
-    /// (#476): sent by prefix+c, or under `client.clipboard`
-    /// `"passthrough"` copied by the session on screen.
+    /// (#476): sent by prefix+c, and by nothing else.
     Clipboard(Box<[u8]>),
 }
 
@@ -276,7 +275,7 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(jump),
-            clipboard: Clipboard::new(config.clipboard(), &prefix.to_string(), hints),
+            clipboard: Clipboard::new(&prefix.to_string(), hints),
             bell: config.settings().bell,
             work: work(limits.cadence()),
             memory: limits.memory(),
@@ -940,7 +939,8 @@ impl Monitor {
         if let Some(metadata) = self.registry.discovered(metadata, found, now) {
             let id = SessionAt::local(metadata.session_id.clone());
             self.initial.started(id, clock.now());
-            self.supervisor.start_client(Subject::Local(metadata));
+            self.supervisor
+                .start_client(Subject::Local(Box::new(metadata)));
         }
     }
 

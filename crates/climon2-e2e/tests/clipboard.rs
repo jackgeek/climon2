@@ -1,12 +1,11 @@
 //! Clipboard copies (`clipboard-v1`, #476) through the packaged product: a
-//! session's OSC 52 writes never reach a host by themselves. Under
-//! `client.clipboard` `"offer"`, the default, direct attach (`c2 exec` and
-//! `c2 attach`) keeps stripping them and has no way to accept one, and the
-//! monitor toasts each copy and writes one to the host only on prefix+c.
-//! Under `"passthrough"` they reach the host from direct attach and from the
-//! session the monitor shows. The host is the test terminal, which records
-//! each clipboard store it was asked for. Nothing here needs a test hook, so
-//! every test also runs against a release archive.
+//! session's OSC 52 writes never reach a host by themselves. Direct attach
+//! (`c2 exec` and `c2 attach`) strips them and has no way to accept one,
+//! and the monitor toasts each copy and writes one to the host only on
+//! prefix+c. No setting lets a copy through: pass-through was removed. The
+//! host is the test terminal, which records each clipboard store it was
+//! asked for. Nothing here needs a test hook, so every test also runs
+//! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -337,56 +336,59 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c() {
     package.assert_clean();
 }
 
-/// #476 (owner decision, 2026-11-29: `client.clipboard` "passthrough"):
-/// `c2 exec` started under passthrough forwards a session's clipboard write
-/// to the host exactly as it was made, and still strips a read.
+/// The setting that once let copies through, which pass-through's removal
+/// left unknown (#476, owner decision, 2026-11-30).
+fn retired() -> Value {
+    json!({ "clipboard": "passthrough" })
+}
+
+/// #476 (owner decision, 2026-11-30: pass-through is removed): a config
+/// file still holding `client.clipboard` `"passthrough"` is accepted, and
+/// `c2 exec` strips every clipboard write as it does without it.
 #[test]
-fn passthrough_lets_direct_attach_write_the_host_clipboard() {
+fn a_retired_passthrough_setting_leaves_direct_attach_stripping_copies() {
     let Some(bash) = controlled_bash() else {
         return;
     };
     let package = Package::new();
-    configure(&package, json!({ "clipboard": "passthrough" }));
+    configure(&package, retired());
     let mut exec = exec_bash(&package, &bash);
-    let typed =
-        "printf '\\033\\13552;c;?\\007\\033\\13552;c;SGk=\\007'; printf '%s-%s\\n' passed done\n";
-    type_until(&mut exec, typed, "passed-done");
-    stores_are(&exec, &["Hi"]);
-    let requests = exec.host_requests();
-    assert!(
-        !requests
-            .iter()
-            .any(|request| request.starts_with("ClipboardLoad")),
-        "{requests:?}"
-    );
+    assert_copies_stripped(&mut exec, "exec");
     exec.send("exit 4\n").unwrap();
     assert_eq!(exec.wait_exit(TIMEOUT).unwrap(), 4);
     drop(exec);
     package.assert_clean();
 }
 
-/// #476 (owner decision, 2026-11-29: the monitor under "passthrough"): a
-/// copy from the session on screen reaches the host at once, with no toast
-/// and nothing held; a copy from a session not on screen never reaches it,
-/// and prefix+c does nothing.
+/// #476 (owner decision, 2026-11-30: pass-through is removed): under a
+/// config file still holding `client.clipboard` `"passthrough"`, the
+/// session on screen's copy is held and toasted like any other, and reaches
+/// the host only on prefix+c; another session's copy is offered too.
 #[test]
-fn passthrough_monitor_writes_only_the_session_on_screen() {
+fn a_retired_passthrough_setting_still_offers_the_session_on_screen() {
     let package = Package::new();
-    configure(&package, json!({ "clipboard": "passthrough" }));
+    configure(&package, retired());
     let mut terminal = monitor_with_two(&package);
     let (shown, other) = on_screen(&mut terminal);
-    print(&package, other, &osc52(b"Hidden"));
-    print(&package, other, b"");
     print(&package, shown, &osc52(b"Shown"));
-    stores_are(&terminal, &["Shown"]);
+    let copied = format!("{shown}: copied 5 B");
+    shows(
+        &mut terminal,
+        &[&copied, "Ctrl+] then c sends it to your clipboard"],
+    );
+    assert_eq!(stores(&terminal), Vec::<String>::new());
     terminal.send("\x1dc").unwrap();
-    print(&package, shown, &osc52(b"Again"));
-    stores_are(&terminal, &["Shown", "Again"]);
-    let screen = terminal.screen();
-    assert!(!screen.contains("copied"), "{screen}");
+    stores_are(&terminal, &["Shown"]);
+    print(&package, other, &osc52(b"Hidden"));
+    let copied = format!("{other}: copied 6 B");
+    shows(
+        &mut terminal,
+        &[&copied, "select it and press Ctrl+] then c"],
+    );
+    assert_eq!(stores(&terminal), [stored("Shown")]);
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(stores(&terminal).len(), 2);
+    assert_eq!(stores(&terminal).len(), 1);
     finish(&package);
     package.assert_clean();
 }

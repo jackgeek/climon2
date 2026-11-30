@@ -26,7 +26,7 @@ climon2-daemon --session-id GUID --home CANONICAL_ABSOLUTE_HOME \
   --socket ABSOLUTE_SOCKET --version SEMVER --cli-pid PID \
   --lifetime ordinary|headless --readiness-fd FD --rows ROWS --cols COLS \
   --scrollback-max-rows ROWS --assembly-records COUNT --assembly-bytes BYTES \
-  --assembly-ms MILLISECONDS --clipboard offer|passthrough --cwd ABSOLUTE_CWD \
+  --assembly-ms MILLISECONDS --cwd ABSOLUTE_CWD \
   [--log FILTER] -- COMMAND [ARG...]
 ```
 
@@ -36,9 +36,7 @@ Options are private, order-independent, unique and required except `--log`.
 notification assembly limits (`payload.assembly_records`,
 `payload.assembly_bytes` and `deadlines.assembly_ms` of `monitor.limits`)
 that `exec` validated, each in its setting's range; they stay fixed for the
-session's lifetime (#98). `--clipboard` is `client.clipboard` as `exec`
-validated it, fixed for the session's lifetime too (#476): `passthrough`
-lets OSC 52 writes through live output, `offer` strips them.
+session's lifetime (#98).
 `--lifetime` is the session's startup policy, its
 [lifetime policy](../../GLOSSARY.md#sessions): `ordinary` for `c2 exec`,
 `headless` for `c2 exec --headless` (see the leave policy below). Any other
@@ -491,6 +489,18 @@ tests, which speak no post-hello protocol:
 - `an_unattached_session_ends_after_the_initial_deadline`: a command that
   ends before anything attaches keeps an ordinary session for the five-second
   initial attach window, then it ends.
+- `issue133_a_daemon_records_its_origin`: a real daemon's metadata records
+  `daemon_origin` as `origin::current()` reads it in the test
+  ([#133](https://github.com/jackgeek/climon2/issues/133)). A daemon that
+  cannot read its origin warns `session origin unavailable; the metadata
+  records none` (`errno=`) and records none.
+- `issue133_a_daemon_refuses_a_home_another_host_owns`: before anything
+  else, a daemon checks the home owner (ADR 0014). In a home another machine
+  or container owns it reports `this climon2 home belongs to another machine
+  or container, or cannot be checked` with 125, logs the full refusal, and
+  creates no session files. `issue133_a_forced_daemon_uses_a_home_another_host_owns`:
+  with `--home-owner forced` (from `exec --force`; `forced` is its only value) it
+  starts anyway and leaves the record as it was.
 
 Every other daemon test speaks daemon wire revision 1, in
 `tests/revision1/`. The private-protocol tests, and the
@@ -580,7 +590,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 |---|---|
 | COM-01 (Contract): hello advertises revision 1 beside the frozen tokens and `state`, exactly as the published complete reply does; Open selects only supported families; a peer that does not select an optional family receives nothing for it | `hello_advertises_revision1_beside_the_frozen_tokens_and_state`, `monitor_open_selects_supported_families_then_reports_initial_metadata`, `a_monitor_without_title_v1_receives_nothing_for_titles` |
 | CLP-02 (Contract, #476): OSC 52 writes reach every connection that selected `clipboard-v1`, in output order, by value up to 65,536 bytes; larger or unheld ones are too large; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `clipboard_writes_reach_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
-| CLP-03 (Contract, #476): a session started with `--clipboard passthrough` forwards a write to the controller as made, still reports it, and strips a read | `a_passthrough_session_forwards_clipboard_writes_to_the_controller`, `daemon_requires_a_known_clipboard_mode` |
+| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `clipboard_writes_reach_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
 | COM-02 (Contract): broken framing, non-strict JSON or UTF-8, malformed binary Input headers, server, retired private and unknown types, non-increasing request IDs and truncation are connection-fatal with their exact codes; a frame at the 1,048,576-byte limit is served and one byte more refused from its prefix; fragmented and coalesced frames are each answered in order; a Fatal error replaces a stalled stream's unstarted backlog without splitting a frame; out-of-state requests are rejected, never fatal | `revision1_traffic_that_breaks_the_rules_is_connection_fatal`, `malformed_binary_input_is_connection_fatal`, `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `coalesced_and_fragmented_revision1_frames_are_each_answered_in_order`, `a_fatal_error_replaces_a_backlog_without_splitting_a_frame`, `requests_that_need_an_attachment_are_refused_and_the_stream_goes_on`, `requests_on_an_interactive_attachment_get_their_documented_results` |

@@ -302,6 +302,10 @@ pub(crate) mod tests {
             depth: NonZeroU32::new(2).unwrap(),
             created_at: "2026-11-27T09:30:00.000Z".parse().unwrap(),
             climon2_version: "2.4.0".parse().unwrap(),
+            daemon_origin: Some(climon2_core::metadata::SessionOrigin {
+                machine_id: None,
+                pid_namespace: Some(4026531836),
+            }),
         }
     }
 
