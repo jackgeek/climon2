@@ -213,8 +213,18 @@ spawn and wait:
 | `climon2-cli.exe` for `exec` and `attach` | `climon2-client.exe` |
 | `climon2-cli.exe` for `monitor` | `climon2-monitor.exe` |
 | `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
+| `climon2-relay.exe` restarting for an upgrade | `c2.exe relay` with its original arguments, which runs the new version's relay |
 
 The daemon start above is the fourth, and its parent does not wait.
+
+The relay's upgrade restart ([#551](https://github.com/jackgeek/climon2/issues/551);
+[ADR 0013](../../adr/0013-windows-link-security.md), decision 5) hands the new
+relay its open listening socket and its home's lock through a handle list that
+names only those two and the console's standard handles, and names them in
+`CLIMON2_RELAY_HANDOVER`. The old relay closes its own copies, so the port
+never closes and no second `c2 relay` can start in the home, then waits as
+every parent below does, reading no input and drawing nothing. Each upgrade
+adds one more waiting relay; the owner accepted that chain on 2026-11-28.
 
 Each waiting parent:
 
