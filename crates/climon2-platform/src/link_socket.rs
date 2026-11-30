@@ -183,12 +183,21 @@ impl LinkStream {
     /// Sends what of `bytes` the connection takes within `deadline`, and
     /// gives how many it took: none when the other end has stopped taking
     /// any, so a caller is never held up by a peer that reads nothing.
-    /// Every other failure is an error.
+    /// Every other failure is an error. It waits for room, then writes
+    /// without blocking, so the count is exact: a blocking send that times
+    /// out leaves a Windows socket in no known state, some of its bytes sent
+    /// (#548).
     pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
         let most = bytes.len().min(self.1.load(Ordering::Relaxed));
-        self.0.set_write_timeout(Some(deadline))?;
-        match self.0.write(&bytes[..most]).map_err(expired) {
-            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(0),
+        let mut watches = [native::watch(&self.0, Interest::Write)];
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Ok(0);
+        }
+        self.0.set_nonblocking(true)?;
+        let written = self.0.write(&bytes[..most]);
+        self.0.set_nonblocking(false)?;
+        match written {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(0),
             written => written,
         }
     }
