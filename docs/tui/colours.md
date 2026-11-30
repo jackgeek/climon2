@@ -121,7 +121,10 @@ ST-05 and ST-06 share one setting; their text tells them apart. ST-11 and
 ST-15 have one text but separate settings, because they mean different things.
 
 Only the label's own cells take the colour, wherever the label appears: the
-sessions drawer, the status drawer or bar, and the Delete confirmation. The
+sessions drawer, the status drawer or bar, and the Delete confirmation. An
+inverted label is drawn with one space on each side in the same style
+(` Running `), so a column of labels is two cells wider than its longest
+label. The
 session's title and other columns keep the default colours.
 
 ### Bright black is for lines

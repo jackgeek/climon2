@@ -81,7 +81,7 @@ marquees.
 
 | Slot | Width | Shows |
 |---|---|---|
-| Status | 18 cells | The session's status label in its state's colour and style |
+| Status | 18 cells | The session's status label in its state's colour and style, an inverted label padded as in [colours](../../../tui/colours.md#session-state-colours) |
 | Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
 | Key mode | 8 cells | `Direct` or `Prefixed`, always |
 | Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |

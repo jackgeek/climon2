@@ -136,6 +136,15 @@ inside the drawer. The monitor-links status strip is at the bottom. There is no
 key-hint footer. Everything else today's selector shows, and every action it
 offers, stays.
 
+The drawer is split down the middle by a `│` in bright black. The left half
+holds the list. The right half shows the highlighted row's annotations,
+read-only: its name in its colour and bold, or `Unnamed` in italic, then its
+note wrapped to the pane's width and cut with `…` on the last line that fits,
+or `No note` in italic; for a daemon without `annotations-v1`, `This session's
+daemon cannot store a name, colour or note.` Moving the highlight changes it.
+The search line and the links strip span both halves. With under 60 cells
+inside the drawer there is no right half, and the list takes the whole width. (Owner decision on the look prototype, #615.)
+
 ### Highlighted row and selected session
 
 - The **highlighted row** is where the cursor is while browsing; Enter, Delete

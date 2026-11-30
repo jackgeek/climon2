@@ -118,7 +118,10 @@ minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
 from: `default`, `settings` or `saved`, under bold headings. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row
-shows the reason in full. There is no search.
+shows the reason in full. There is no search. The source column is 9 cells
+and the command column as wide as the longest name; the Direct and Prefixed
+columns share the rest equally. Keys that do not fit are cut with `…`, and the
+highlighted row's line below shows them in full.
 
 | Key | Does |
 |---|---|

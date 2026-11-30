@@ -69,6 +69,15 @@ alone for an unnamed session. The search is the first line inside the drawer,
 and the monitor-links status strip, as in the selector, is the last. There is
 no key-hint footer.
 
+The drawer is split down the middle by a `│` in bright black. The left half
+holds the list. The right half shows the highlighted row's annotations,
+read-only: its name in its colour and bold, or `Unnamed` in italic, then its
+note wrapped to the pane's width and cut with `…` on the last line that fits,
+or `No note` in italic; for a daemon without `annotations-v1`, `This session's
+daemon cannot store a name, colour or note.` Moving the highlight changes it.
+The search line and the links strip span both halves. With under 60 cells
+inside the drawer there is no right half, and the list takes the whole width.
+
 **Both.** The highlighted row is drawn in reverse video, except its status
 cell, which keeps its state's style. A `▌` bar in the session's colour, or
 magenta without one, marks the selected session's lines, and its title is

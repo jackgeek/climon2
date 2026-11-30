@@ -118,6 +118,6 @@ The colour a user gives a session, painting its name and title and, while it is 
 _Avoid_: Tag, theme colour
 
 **Session note**:
-A user's free text about a session, shown only in the annotations drawer.
+A user's free text about a session, edited in the annotations drawer.
 _Avoid_: Description, comment, memo
 ```

@@ -105,8 +105,10 @@ It never changes a status label, which keeps its
 
 Free-form text over several lines, up to 4096 bytes of UTF-8. Enter starts a
 new line. A paste goes in as typed text, dropping control characters other
-than newline and tab. The note shows only in the annotations drawer: not in the
-session list, and its first line is not used as a summary.
+than newline and tab. The note shows in the annotations drawer and, read-only,
+in the right half of the large sessions drawer for the highlighted row
+([drawers](drawers.md#large-layout)); it is not in the small drawer or the
+status drawer, and its first line is not used as a summary.
 
 ## Commands
 
