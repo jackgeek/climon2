@@ -12,6 +12,8 @@ workspace = true
 # Unix end-to-end suites and the Windows Pair suites share one set of link
 # peers.
 [dependencies]
+# Only for the native codes a hostile relay's played clients answer with.
+climon2-core = { path = "../climon2-core" }
 # The link code the stand-ins speak, exactly or with one defect (#501).
 climon2-link = { path = "../climon2-link" }
 # Only for the operating system's generator, for a stand-in hub monitor's
@@ -20,3 +22,10 @@ climon2-platform = { path = "../climon2-platform" }
 # Only for the blanket checks, which must find no stand-in's PIN in a home
 # (#515).
 climon2-test-term = { path = "../climon2-test-term" }
+# Only for the hostile relay, which builds a broken link connection's units
+# itself (#516): the link code's own pinned Noise crate and features.
+snow = { version = "=0.10.0", default-features = false, features = [
+    "use-chacha20poly1305",
+    "use-curve25519",
+    "use-sha2",
+] }

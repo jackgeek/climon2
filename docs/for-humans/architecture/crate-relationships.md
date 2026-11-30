@@ -161,6 +161,7 @@ flowchart TB
     test_term --> platform
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
+    link_peers --> core
     link_peers --> link
     link_peers --> platform
     link_peers --> test_term
@@ -198,7 +199,7 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. |
-| `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
+| `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
 | `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library and session daemon built as another release, for cross-release tests. |
@@ -209,7 +210,8 @@ The shipped crates in this diagram are described under the first diagram.
 
 `climon2-link-peers` builds on every platform, as `climon2-e2e` does not, so
 the Unix end-to-end suites and the Windows Pair suites drive monitor links
-with the same peers (#550). It consumes the link code, `platform` for the
+with the same peers (#549, #550). It consumes the link code, `core` for the
+native codes a hostile relay's clients answer with, `platform` for the
 operating system's generator, and `climon2-test-term` for the blanket checks.
 No shipped crate's library depends on it, and none reaches the link code
 through it: the CLI's tests use it, not the link code itself.

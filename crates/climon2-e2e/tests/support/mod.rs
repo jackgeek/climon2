@@ -1,9 +1,6 @@
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
-/// Only the hostile relay suites use it (#516).
-#[allow(dead_code)]
-pub mod hostile;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
@@ -26,7 +23,7 @@ pub mod status;
 /// The on-path proxy and the link peer stand-in, which build on every
 /// platform (#550). Only the Pair-layer suites use them.
 #[allow(unused_imports)]
-pub use climon2_link_peers::{proxy, stand_in};
+pub use climon2_link_peers::{hostile, played, proxy, stand_in};
 
 use climon2_install::{Payload, install};
 use climon2_test_term::{Isolation, Modes, Terminal, bin_path, process_command};

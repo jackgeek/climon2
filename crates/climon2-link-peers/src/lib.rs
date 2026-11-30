@@ -7,12 +7,21 @@
 //! - [`stand_in`]: the link peer stand-in, a relay that speaks the link's
 //!   bytes itself, exact or with one deliberate defect.
 //! - [`hub`]: a stand-in hub monitor that pairs with a relay and links.
+//! - [`hostile`]: a hostile relay, a stand-in that lies as far as an
+//!   honest relay's records allow, or sends what the link code never would.
+//! - [`played`]: what a hostile relay says, and how it plays its
+//!   sessions' clients.
 //! - [`proxy`]: the on-path proxy, which stands for every attacker on the
 //!   path of a monitor link.
 
+pub mod hostile;
 pub mod hub;
+pub mod played;
 pub mod proxy;
 pub mod stand_in;
 
-/// What a link peer's tests read of how a link ended.
-pub use climon2_link::{Ended, HubClose, Link, RelayClose};
+/// What a link peer's tests read of how a link ended, and what they build
+/// a stand-in relay's sessions and scripts from.
+pub use climon2_link::{
+    Advertisement, Ended, HubClose, Link, Next, RelayClose, RelayEnd, RelayRecord, Session,
+};
