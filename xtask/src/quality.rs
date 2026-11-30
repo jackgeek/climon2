@@ -141,6 +141,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "link_socket_windows",
         "--test",
         "home_lock_windows",
+        "--test",
+        "handover_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
@@ -948,6 +950,7 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         | Some("crates/climon2-platform/src/connection/windows.rs")
         | Some("crates/climon2-platform/src/native_path/windows.rs")
         | Some("crates/climon2-platform/src/handoff/windows.rs")
+        | Some("crates/climon2-platform/src/handover/windows.rs")
         | Some("crates/climon2-install/src/windows.rs")
         | Some("crates/climon2-install/src/user_path/windows.rs")
         | Some("crates/climon2-relay/src/windows.rs") => Some("windows"),
@@ -3165,6 +3168,10 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/handoff/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/handover/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-install/src/windows.rs", cfg!(windows)),
