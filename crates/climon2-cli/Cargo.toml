@@ -26,6 +26,8 @@ portable-pty = { version = "0.9.0", default-features = false }
 climon2-test-term = { path = "../climon2-test-term" }
 # The relay's Windows tests link a stand-in hub monitor (#548, #550).
 climon2-link-peers = { path = "../climon2-link-peers" }
+# Only to work out a relay's key fingerprint independently of the link code.
+sha2.workspace = true
 
 [lints]
 workspace = true
