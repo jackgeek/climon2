@@ -1,4 +1,4 @@
-//! Violations at the Link layer (#497): LIM-06 of the monitor-link
+//! Violations at the Link layer (#497): LIM-12 of the monitor-link
 //! acceptance criteria. A link peer stand-in breaks one rule at a time. A
 //! breach of one session stream's own rules ends only that stream; any
 //! other breach closes the link with "protocol violation".
@@ -73,12 +73,12 @@ fn hub_breaches() -> Vec<(&'static str, bool, Vec<Vec<u8>>)> {
     ]
 }
 
-/// LIM-06: a hub monitor's breach of one stream's rules ends only that
+/// LIM-12: a hub monitor's breach of one stream's rules ends only that
 /// stream. The relay sends nothing itself and tells its caller, which ends
 /// the stream with Stream ended "stream violation". The link carries on,
 /// and a new stream opens on it.
 #[test]
-fn lim_06_a_hub_monitors_per_stream_breach_ends_only_that_stream() {
+fn lim_12_a_hub_monitors_per_stream_breach_ends_only_that_stream() {
     for (what, answered, records) in hub_breaches() {
         let (mut relay, mut stand_in) = relay_opened(answered);
         let units = units_on(&mut stand_in, 1, &records);
@@ -168,7 +168,7 @@ fn stream_violation_record() -> Vec<u8> {
 /// link: a stream number skipped or reused, and a record on a stream that
 /// never began.
 #[test]
-fn lim_06_a_hub_monitors_link_breach_closes_the_link() {
+fn lim_12_a_hub_monitors_link_breach_closes_the_link() {
     let breaches: [(&str, u32, Vec<u8>); 4] = [
         ("Open stream on a live stream", 1, open_stream_record()),
         ("a stream number skipped", 3, open_stream_record()),
@@ -239,11 +239,11 @@ fn relay_breaches() -> Vec<(&'static str, u32, bool, Vec<Vec<u8>>)> {
     ]
 }
 
-/// LIM-06: a relay's breach of one stream's rules ends only that stream.
+/// LIM-12: a relay's breach of one stream's rules ends only that stream.
 /// The hub monitor sends Close stream, tells its caller and carries on
 /// with the link: an advertisement behind the breach arrives.
 #[test]
-fn lim_06_a_relays_per_stream_breach_ends_only_that_stream() {
+fn lim_12_a_relays_per_stream_breach_ends_only_that_stream() {
     for (what, credit, answered, records) in relay_breaches() {
         let (mut hub, mut stand_in) = hub_opened(credit, answered);
         let units = [
@@ -307,7 +307,7 @@ fn a_violated_stream_is_discarded_until_the_relay_ends_it() {
 /// A breach of the link's own rules by the relay still closes the link: a
 /// record on a stream that has ended or never began.
 #[test]
-fn lim_06_a_relays_link_breach_closes_the_link() {
+fn lim_12_a_relays_link_breach_closes_the_link() {
     let breaches: [(&str, u32, Vec<Vec<u8>>); 3] = [
         ("an Event after Stream ended", 1, vec![ended(), event()]),
         ("an Event on a stream never begun", 2, vec![event()]),
@@ -351,19 +351,19 @@ fn hub_overflows(records: &[Vec<u8>]) -> bool {
     }
 }
 
-/// LIM-06: the hub monitor holds at most 1,024 stream-0 records that its
+/// LIM-12: the hub monitor holds at most 1,024 stream-0 records that its
 /// caller has not yet taken. The 1,025th closes the link.
 #[test]
-fn lim_06_more_than_1024_unprocessed_control_records_close_the_link() {
+fn lim_12_more_than_1024_unprocessed_control_records_close_the_link() {
     let session = samples::session_record();
     assert!(!hub_overflows(&vec![session.clone(); 1_024]));
     assert!(hub_overflows(&vec![session; 1_025]));
 }
 
-/// LIM-06: the same records hold at most 1,048,576 bytes, tags included.
+/// LIM-12: the same records hold at most 1,048,576 bytes, tags included.
 /// One byte more closes the link.
 #[test]
-fn lim_06_more_than_1048576_unprocessed_control_bytes_close_the_link() {
+fn lim_12_more_than_1048576_unprocessed_control_bytes_close_the_link() {
     let half = session_record_with(524_288 - 92);
     assert_eq!(half.len(), 524_288);
     let longer = session_record_with(524_288 - 92 + 1);
@@ -396,11 +396,11 @@ fn hub_closes_on(units: impl FnOnce(&mut StandIn) -> Vec<u8>) -> bool {
     stand_in.open(&output.bytes) == [VIOLATION] && output.close && hub.violations().is_empty()
 }
 
-/// LIM-06: an oversized unit, a record above the hub monitor's stated
+/// LIM-12: an oversized unit, a record above the hub monitor's stated
 /// ceiling of 1,048,576 bytes, even on a session stream, and an
 /// advertisement flood past 128 sessions each close the link.
 #[test]
-fn lim_06_an_oversized_unit_record_or_flood_closes_the_link() {
+fn lim_12_an_oversized_unit_record_or_flood_closes_the_link() {
     assert!(hub_closes_on(|_| [&[0x40, 0x01][..], &[0; 16_385]].concat()));
     let past_ceiling = [&event()[..1], &vec![0; 1_048_576]].concat();
     assert!(hub_closes_on(
