@@ -58,7 +58,7 @@ use windows_sys::{
                 ReadConsoleInputW, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
                 SetConsoleOutputCP, WINDOW_BUFFER_SIZE_EVENT,
             },
-            Threading::WaitForSingleObject,
+            Threading::{GetCurrentProcess, TerminateProcess, WaitForSingleObject},
         },
     },
     core::BOOL,
@@ -298,6 +298,36 @@ impl Signals {
     pub fn termination_signal(&self) -> Option<u32> {
         NonZeroU32::new(TERMINATION.load(Ordering::SeqCst)).map(NonZeroU32::get)
     }
+}
+
+/// The status [`end_on_interrupt`] ends the process with; zero until it is
+/// set.
+static INTERRUPTED_STATUS: AtomicU32 = AtomicU32::new(0);
+
+/// From now on a Ctrl+C or Ctrl+Break event ends this process at once with
+/// `status`, as a waiting prompt's process should (#549): the default
+/// handler would end it with `0xC000013A`. It is a handler routine, never
+/// the ignore flag, which children would inherit.
+pub fn end_on_interrupt(status: u32) -> io::Result<()> {
+    INTERRUPTED_STATUS.store(status, Ordering::SeqCst);
+    // SAFETY: a handler routine that lives as long as the process.
+    check(unsafe { SetConsoleCtrlHandler(Some(interrupted), 1) })
+}
+
+/// Ends the process with the status [`end_on_interrupt`] set on Ctrl+C or
+/// Ctrl+Break, and leaves every other event to the next handler.
+unsafe extern "system" fn interrupted(event: u32) -> BOOL {
+    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        return 0;
+    }
+    // SAFETY: the process's own pseudo-handle; ending it never returns.
+    unsafe {
+        TerminateProcess(
+            GetCurrentProcess(),
+            INTERRUPTED_STATUS.load(Ordering::SeqCst),
+        )
+    };
+    1
 }
 
 /// The signal a console control event stands for; none for Ctrl+Break.
@@ -769,6 +799,19 @@ fn write_console(mut console: File, chunks: &Receiver<Vec<u8>>, room: &Notifier)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only Ctrl+C and Ctrl+Break end a waiting prompt's process; a close,
+    /// sign-out or shutdown goes on to the next handler.
+    #[test]
+    fn an_interrupt_handler_leaves_every_other_event_alone() {
+        use windows_sys::Win32::System::Console::{
+            CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+        };
+        for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
+            // SAFETY: none of these events ends the process.
+            assert_eq!(unsafe { interrupted(event) }, 0, "{event}");
+        }
+    }
     use windows_sys::Win32::System::Console::{CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT};
 
     fn key(unit: u16, down: bool, repeat: u16) -> INPUT_RECORD {
