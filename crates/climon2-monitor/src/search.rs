@@ -316,12 +316,12 @@ mod tests {
         }
     }
 
-    /// SEL-01 (pure supplement; #199, item 1): with a machine column, the
+    /// LSEL-01 (pure supplement; #199, item 1): with a machine column, the
     /// search covers status, a space, the machine, a space, then the
     /// label, in that order; without one, the machine is not there to
     /// match.
     #[test]
-    fn sel_01_search_covers_status_machine_and_title() {
+    fn lsel_01_search_covers_status_machine_and_title() {
         let on = |machine: &str| View {
             machine: Some(machine.to_owned()),
             ..row("Running", "vim notes")

@@ -1,4 +1,4 @@
-//! #511 (spec #488): the Monitor and Fault layers of SEL-02 to SEL-06. A
+//! #511 (spec #488): the Monitor and Fault layers of LSEL-02 to LSEL-06. A
 //! packaged hub monitor holds links to a packaged relay and to link peer
 //! stand-ins, and each link goes down for its own reason: the relay is
 //! killed, a stand-in cuts the link, another shares no link revision, and
@@ -114,7 +114,7 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
     }
 }
 
-/// SEL-02, SEL-03 and SEL-04 at the Monitor and Fault layers (#199, items
+/// LSEL-02, LSEL-03 and LSEL-04 at the Monitor and Fault layers (#199, items
 /// 2 to 4): four relays' links go down, each for its own reason. A killed
 /// relay's rows say `Link lost`, a cut stand-in's `On hold`, one sharing
 /// no link revision `Upgrade`, and one its user disconnected
@@ -125,7 +125,7 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 /// overlay naming the reason, the top row naming the relay and the reason
 /// either way.
 #[test]
-fn sel_02_to_sel_04_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
+fn lsel_02_to_lsel_04_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let hub = Package::new();
     let mut yak = RelayHome::start();
     pair(&hub, &mut yak);
@@ -217,14 +217,14 @@ fn sel_02_to_sel_04_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     hub.assert_clean();
 }
 
-/// SEL-05 at the Monitor layer (#199, item 5): a relay paired through a
+/// LSEL-05 at the Monitor layer (#199, item 5): a relay paired through a
 /// faithful on-path proxy is named by the host name it suggested, which
 /// crossed only inside the encrypted link. Once its user renames it, the
 /// machine column shows the chosen name, which never crosses the link:
 /// nothing the relay shows, logs or stores holds it, and no byte on the
 /// wire does.
 #[test]
-fn sel_05_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_choice() {
+fn lsel_05_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_choice() {
     let chosen = "chosen-only-here";
     let hub = Package::new();
     let mut relay = RelayHome::start();
@@ -269,12 +269,12 @@ fn sel_05_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_cho
     hub.assert_clean();
 }
 
-/// SEL-06 at the Monitor layer (#199, item 6): the selector gains no link
+/// LSEL-06 at the Monitor layer (#199, item 6): the selector gains no link
 /// action. Its help names none, past the binding that opens the links
 /// dialog, and the letters of the links dialog's actions typed in the
 /// selector only search: the relay stays linked and its record unchanged.
 #[test]
-fn sel_06_the_selector_has_no_link_actions() {
+fn lsel_06_the_selector_has_no_link_actions() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);

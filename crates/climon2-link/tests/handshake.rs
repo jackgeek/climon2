@@ -461,7 +461,7 @@ fn a_relay_reached_to_pair_starts_no_handshake() {
 /// other's release, whether the link is up at both ends, and the records
 /// each end received. The release and the suggested name travel only
 /// inside the encrypted link: neither release's bytes, nor either name's
-/// (SEL-05), cross the wire in the clear.
+/// (LSEL-05), cross the wire in the clear.
 fn run_with_releases(hub_release: &str, relay_release: &str) -> (String, String, Vec<String>) {
     let hub_hello = climon2_link::Hello::new(hub_release, "atlas", 1_048_576).unwrap();
     let relay_hello = climon2_link::Hello::new(relay_release, "forge", 4_096).unwrap();

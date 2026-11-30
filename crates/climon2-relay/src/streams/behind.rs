@@ -1,4 +1,4 @@
-//! A stream that falls behind (LIM-05; resolution #412, item 11): when the
+//! A stream that falls behind (LLIM-05; resolution #412, item 11): when the
 //! relay leaves it, and what its Stream ended asks of the hub monitor.
 use climon2_embed::instance::Retry;
 use climon2_link::EndReason;
@@ -29,12 +29,12 @@ pub(super) fn retried(reason: EndReason, retry: Retry) -> Retry {
 mod tests {
     use super::*;
 
-    /// LIM-05 (L4): a stream left as fallen behind, whose client was shut
+    /// LLIM-05 (L4): a stream left as fallen behind, whose client was shut
     /// down and so asks for no retry, asks the hub monitor for a passive
     /// one; a client's own passive or permanent retry stands, and a stream
     /// that ended for another reason keeps its client's retry.
     #[test]
-    fn lim_05_a_stream_left_as_fallen_behind_asks_for_a_passive_retry() {
+    fn llim_05_a_stream_left_as_fallen_behind_asks_for_a_passive_retry() {
         let cases = [
             (EndReason::FellBehind, Retry::None, Retry::Passive),
             (EndReason::FellBehind, Retry::Passive, Retry::Passive),
