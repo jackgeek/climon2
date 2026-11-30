@@ -324,6 +324,7 @@ dependencies = [
 name = "climon2-e2e"
 version = "0.1.0-rc.1"
 dependencies = [
+ "base64",
  "climon2-core",
  "climon2-embed",
  "climon2-fixtures",
@@ -429,6 +430,7 @@ dependencies = [
 name = "climon2-monitor-tui"
 version = "0.1.0-rc.1"
 dependencies = [
+ "base64",
  "climon2-core",
  "climon2-monitor",
  "climon2-platform",

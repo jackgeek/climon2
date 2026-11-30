@@ -30,15 +30,21 @@ impl HostReport {
 
 /// [`NO_ATTENTION`], from when prefix+j found nothing until
 /// [`NOTICE_FOR`] has passed.
+/// Prefix+c's confirmation shows the same way, with its own text (#476).
 #[derive(Default)]
 pub(crate) struct Notice {
-    since: Option<Instant>,
+    since: Option<(Instant, &'static str)>,
 }
 
 impl Notice {
     /// Prefix+j found nothing at `now`: the notice shows afresh.
     pub(crate) fn show(&mut self, now: Instant) {
-        self.since = Some(now);
+        self.say(now, NO_ATTENTION);
+    }
+
+    /// `text` shows afresh from `now`, in place of any notice showing.
+    pub(crate) fn say(&mut self, now: Instant, text: &'static str) {
+        self.since = Some((now, text));
     }
 
     /// Prefix+j found a session: no notice.
@@ -49,8 +55,8 @@ impl Notice {
     /// The notice's text at `now`, while it shows.
     pub(crate) fn text(&self, now: Instant) -> Option<&'static str> {
         self.since
-            .filter(|since| now.saturating_duration_since(*since) < NOTICE_FOR)
-            .map(|_| NO_ATTENTION)
+            .filter(|(since, _)| now.saturating_duration_since(*since) < NOTICE_FOR)
+            .map(|(_, text)| text)
     }
 }
 

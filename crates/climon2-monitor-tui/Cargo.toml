@@ -13,6 +13,7 @@ path = "src/main.rs"
 test-hooks = ["climon2-monitor/test-hooks"]
 
 [dependencies]
+base64 = "0.22.1"
 climon2-core = { path = "../climon2-core" }
 climon2-monitor = { path = "../climon2-monitor" }
 climon2-platform = { path = "../climon2-platform" }

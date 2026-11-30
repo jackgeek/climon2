@@ -8,7 +8,9 @@ use std::{
 };
 
 /// A pollable descriptor the library raises and clears: the read end of a
-/// close-on-exec pipe, readable while it holds a byte.
+/// close-on-exec, nonblocking pipe, readable while it holds a byte. The
+/// notification descriptor and an instance's waker are both one, as on
+/// Linux.
 pub struct Notifier {
     reader: OwnedFd,
     writer: OwnedFd,
@@ -18,25 +20,25 @@ impl Notifier {
     /// The descriptors one notifier holds: both ends of the pipe.
     pub const DESCRIPTORS: u32 = 2;
 
-    /// The notification descriptor: the library writes and reads its one
-    /// byte only when its tracked readiness changes, so neither end blocks.
+    /// A notifier that never blocks: both ends are nonblocking, so a full
+    /// pipe (already readable) only fails a raise, and an empty one only
+    /// fails a clear. Raising or clearing it again changes nothing.
     pub fn new() -> io::Result<Self> {
         let (reader, writer) = io::pipe()?;
-        Ok(Self {
+        let notifier = Self {
             reader: reader.into(),
             writer: writer.into(),
-        })
-    }
-
-    /// A waker: raised by any thread, as often as it likes, and cleared by
-    /// its one waiter. Both ends are nonblocking, so a full pipe (already
-    /// readable) only fails a write, and an empty one only fails a read.
-    pub fn waker() -> io::Result<Self> {
-        let notifier = Self::new()?;
+        };
         for descriptor in [notifier.reader.as_raw_fd(), notifier.writer.as_raw_fd()] {
             nonblocking(descriptor)?;
         }
         Ok(notifier)
+    }
+
+    /// A waker: raised by any thread, as often as it likes, and cleared by
+    /// its one waiter.
+    pub fn waker() -> io::Result<Self> {
+        Self::new()
     }
 
     pub fn descriptor(&self) -> RawFd {
