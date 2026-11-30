@@ -237,12 +237,43 @@ pub fn library_logs(relay: &RelayHome, id: &str) -> Vec<String> {
 
 /// Opens the selector, searches for `text` and selects its one row once
 /// it is Running: Enter acquires only a row whose client is connected.
+///
+/// A search highlights the first row it matches when typed, and a row that
+/// comes to match later is not highlighted: in a monitor still starting, a
+/// row's title can arrive after the search, and Enter would then choose
+/// nothing. Down highlights the one match when nothing is, and moves no
+/// highlight that is on it, so Enter waits for the row to be highlighted.
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1ds").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
+    monitor.send("\x1b[B").unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while !highlighted(monitor, text) {
+        assert!(
+            Instant::now() < deadline,
+            "{text} never highlighted:\n{}",
+            monitor.screen()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     monitor.send("\r").unwrap();
+}
+
+/// Whether the open selector's row naming `text` is highlighted: its cells
+/// are reversed.
+fn highlighted(monitor: &Terminal, text: &str) -> bool {
+    monitor.screen().lines().enumerate().any(|(row, line)| {
+        line.contains('║')
+            && line.find(text).is_some_and(|at| {
+                let column = line[..at].chars().count();
+                monitor
+                    .cells(row)
+                    .get(column)
+                    .is_some_and(|cell| cell.rendition.inverse)
+            })
+    })
 }
 
 /// Waits until `terminal` shows `text`.
