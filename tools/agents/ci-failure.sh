@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# One digest of why a pull request's CI isn't green. It reads only the runs
+# that belong to this pull request: GitHub lists every check on the head
+# commit, so another pull request with the same head (into another base) can
+# leave a failing check that isn't this one's. For each failed job it prints
+# the failing tests and each panic with the lines after it. Infrastructure
+# failures (a cancelled job, a runner never acquired) are rerun, at most 3
+# times per head. Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
+# (date, pr, job, test, first panic line, job id), which says where each
+# failed before.
+# Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
+# Exit: 0 green, 1 a real failure, 2 only infra failures and rerun,
+#       3 still running, 4 only infra failures but this head's reruns are used up.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+dry=""; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
+pr=$1
+cd "$here" || exit 1   # gh fills {owner}/{repo} from this checkout
+gh() { command gh "$@" 2>/dev/null; }
+api="repos/{owner}/{repo}/actions"
+ledger=$COORD_DIR/ci-failures.tsv reruns=$COORD_DIR/ci-reruns.tsv owners=$COORD_DIR/run-owners.tsv
+touch "$ledger" "$reruns" "$owners"
+IFS=$'\t' read -r sha state created < <(gh pr view "$pr" --json headRefOid,state,createdAt -q '[.headRefOid,.state,.createdAt]|@tsv')
+[ -n "${sha:-}" ] || { echo "#$pr: cannot read the pull request"; exit 3; }
+
+# The pull request a pull_request run was for: its checkout fetches pull/<n>/merge.
+run_owner() { # <run> <created_at>
+  local o j
+  o=$(awk -F'\t' -v r="$1" '$1==r{print $2; exit}' "$owners")
+  [ -n "$o" ] && { echo "$o"; return; }
+  for j in $(gh api "$api/runs/$1/jobs?per_page=100" -q '.jobs[]|select(.conclusion=="success" or .conclusion=="failure")|.id' | head -3); do
+    o=$(gh run view "$1" --job "$j" --log | grep -m1 -oE 'pull/[0-9]+/merge' | grep -oE '[0-9]+')
+    [ -n "$o" ] && { printf '%s\t%s\n' "$1" "$o" >> "$owners"; echo "$o"; return; }
+  done
+  # No log to read: a run made before this pull request existed isn't its own.
+  if [[ "$2" < "$created" ]]; then echo other; else echo "$pr"; fi
+}
+
+# This pull request's latest run of each workflow; the others are reported as ignored.
+declare -A latest=()
+ignored=""
+while IFS=$'\t' read -r run event status name runcreated; do
+  owner=$pr
+  [ "$event" = pull_request ] && owner=$(run_owner "$run" "$runcreated")
+  if [ "$owner" != "$pr" ]; then
+    bad=$(gh api "$api/runs/$run/jobs?per_page=100" -q '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out")|.name+" "+.conclusion]|join(", ")')
+    ignored+="  ignored: run $run ($name) is #$owner's${bad:+, with $bad}"$'\n'
+    continue
+  fi
+  [ -n "${latest[$name]:-}" ] && [ "${latest[$name]%% *}" -gt "$run" ] && continue
+  latest[$name]="$run $status"
+done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at]|@tsv')
+
+pending=0 real=0 infra_runs=""
+digest=""
+add() { digest+="$*"$'\n'; }
+for name in "${!latest[@]}"; do
+  read -r run status <<< "${latest[$name]}"
+  [ "$status" = completed ] || pending=$((pending+1))
+  while IFS=$'\t' read -r job jstatus concl jname; do
+    [ "$jstatus" = completed ] || { pending=$((pending+1)); continue; }
+    case $concl in failure|cancelled|timed_out|startup_failure) ;; *) continue ;; esac
+    why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message' \
+      | grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)')
+    if [ -n "$why" ] || [ "$concl" = cancelled ]; then
+      add "infra: $jname (run $run, job $job): ${why:-cancelled}"
+      infra_runs+="$run "
+      continue
+    fi
+    real=$((real+1))
+    add "$jname (run $run, job $job): $concl"
+    log=$(gh run view "$run" --job "$job" --log | cut -f3- \
+      | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
+    tests=$(grep -E '^test .* \.\.\. FAILED$' <<< "$log" | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
+    for t in $tests; do
+      first=$(grep -m1 -A1 -F "thread '$t'" <<< "$log" | sed -n 2p | cut -c1-160)
+      before=$(awk -F'\t' -v t="$t" -v j="$job" '$4==t && $6!=j{n++; p[$2]=1} END{for(k in p) s=s" #"k; if(n) print n" time(s) before, on"s}' "$ledger")
+      add "  failed: $t (${before:-first failure on record})"
+      [ -z "$dry" ] && ! awk -F'\t' -v t="$t" -v j="$job" '$4==t && $6==j{f=1} END{exit !f}' "$ledger" \
+        && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$pr" "$jname" "$t" "$first" "$job" >> "$ledger"
+    done
+    add "$(grep -E '^error: test failed, to rerun' <<< "$log" | sort -u | sed 's/^/  /')"
+    panics=$(grep -A4 -E "^thread '.*' (\([0-9]+\) )?panicked at" <<< "$log" \
+      | grep -vE '^(note: run with|--$|\s*$)' | cut -c1-200 | head -24)
+    if [ -n "$panics" ]; then
+      add "$(sed -E "/^thread /!s/^/    /; /^thread /s/^/  /" <<< "$panics")"
+    elif [ -z "$tests" ]; then
+      add "$(grep -E '^(##\[error\]|error(\[[A-Z0-9]+\])?:)' <<< "$log" | head -6 | cut -c1-200 | sed 's/^/  /')"
+    fi
+  done < <(gh api "$api/runs/$run/jobs?per_page=100" -q '.jobs[]|[.id,.status,(.conclusion//"-"),.name]|@tsv')
+done
+
+summary() { echo "#$pr: $*"; printf '%s' "$ignored"; printf '%s' "$digest" | grep -v '^$'; }
+if [ ${#latest[@]} -eq 0 ]; then summary "no CI runs yet"; exit 3; fi
+if [ $real -gt 0 ]; then
+  summary "CI fail, $real job(s)$([ $pending -gt 0 ] && echo ", $pending still running")"
+  [ -n "$infra_runs" ] && echo "  infra not rerun: fix the real failure first"
+  exit 1
+fi
+[ $pending -gt 0 ] && { summary "CI running, $pending job(s) left"; exit 3; }
+[ -z "$infra_runs" ] && { summary "CI green"; exit 0; }
+used=$(awk -F'\t' -v p="$pr" -v s="$sha" '$2==p && $3==s' "$reruns" | wc -l)
+if [ "$state" != OPEN ]; then summary "infra only; not rerun, the pull request is $state"; exit 2; fi
+if [ "$used" -ge 3 ]; then summary "infra only; reruns used up ($used for this head)"; exit 4; fi
+summary "infra only; rerun $((used+1)) of 3"
+for run in $(tr ' ' '\n' <<< "$infra_runs" | sort -u); do
+  if [ -n "$dry" ]; then echo "  would run: gh run rerun $run --failed"; continue; fi
+  gh run rerun "$run" --failed >/dev/null && echo "  rerun: run $run" || echo "  rerun refused: run $run"
+done
+[ -z "$dry" ] && printf '%s\t%s\t%s\t%s\n' "$(date -Is)" "$pr" "$sha" "${infra_runs% }" >> "$reruns"
+exit 2
