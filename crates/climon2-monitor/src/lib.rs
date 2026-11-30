@@ -229,7 +229,7 @@ struct Monitor {
     /// The attention state the host last heard.
     host_report: HostReport,
     toasts: Toasts,
-    /// Each session's held clipboard copy and what copies do (#476).
+    /// Each session's held clipboard copy (#476).
     clipboard: Clipboard,
     /// Whether a toast rings the host bell as it begins (`monitor.bell`).
     bell: bool,
@@ -329,7 +329,7 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(jump),
-            clipboard: Clipboard::new(config.clipboard(), &prefix.to_string(), hints),
+            clipboard: Clipboard::new(&prefix.to_string(), hints),
             bell: config.settings().bell,
             frames: cadence::Frames::new(limits.cadence().fps),
             output: Output::default(),
@@ -949,15 +949,12 @@ impl Monitor {
         }
     }
 
-    /// A clipboard copy `id` reported (#476): a toast, under passthrough
-    /// a write to the host, or nothing.
+    /// A clipboard copy `id` reported (#476): held, and a toast says so.
     fn copied(&mut self, id: &SessionId, copy: clipboard::Copy) {
         let label = self.registry.label(id).unwrap_or_default();
-        match self.clipboard.offer(id, copy, &label, self.placement(id)) {
-            Offered::Toast { label, hint } => self.toasts.copied(label, hint),
-            Offered::Write(bytes) => self.output.queue(&bytes),
-            Offered::Nothing => {}
-        }
+        let placement = self.placement(id);
+        let Offered { label, hint } = self.clipboard.offer(id, copy, &label, placement);
+        self.toasts.copied(label, hint);
     }
 
     /// Where `id` is: on screen when selected with the session list

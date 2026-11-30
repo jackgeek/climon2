@@ -190,8 +190,7 @@ start it is the size when Enter answers the prompt (#437).
 Daemon startup uses the exact private interface documented in
 `../climon2-daemon/README.md`, including `--scrollback-max-rows` and the
 notification assembly limits (`--assembly-records`, `--assembly-bytes`,
-`--assembly-ms`, from `monitor.limits`) and `--clipboard offer|passthrough`
-(`client.clipboard`, #476) from the validated configuration and `--lifetime ordinary|headless`; readiness fd and
+`--assembly-ms`, from `monitor.limits`) from the validated configuration and `--lifetime ordinary|headless`; readiness fd and
 untouched command arguments are appended inside the platform spawn callback. The
 real five-second readiness deadline cleans metadata/socket on failure. After
 Ready, an armed guard sends TERM to the daemon, waits up to six seconds, then

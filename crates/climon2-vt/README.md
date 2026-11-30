@@ -30,10 +30,7 @@ host Direct/Derived presentation below is unchanged.
   what every larger host is clamped to. `push_bound()` is the most rows
   one engine step can push into history; the engine keeps twice that as
   counting headroom beyond `max_history_rows`.
-- `Vt::new(geometry, VtConfig { max_history_rows, default_title, clipboard })`:
-  `clipboard` is `ClipboardWrites::Stripped` (the default) or `Passed`,
-  which forwards held OSC 52 writes to a Direct controller unchanged under
-  `client.clipboard` `"passthrough"` (#476); reads stay stripped either way.
+- `Vt::new(geometry, VtConfig { max_history_rows, default_title })`.
 - `Vt::feed(bytes, now) -> Fed { live, replies, dropped, titles, focus_enabled }`: the front filter
   holds partial tokens across reads (4096-byte body cap, or `CLIPBOARD_BODY`,
   91,480 bytes, for an OSC 52 write; oversized tokens are dropped and only

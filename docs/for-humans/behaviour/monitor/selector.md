@@ -288,7 +288,7 @@ Animation never blocks session switching, selector input, resize or exit.
 ### Clipboard copy toasts
 
 **Implemented ([#476](https://github.com/jackgeek/climon2/issues/476), owner
-decisions of 2026-11-29).** Every
+decisions of 2026-11-29 and 2026-11-30).** Every
 [clipboard copy](../../../../GLOSSARY.md#status-and-attention) a connected
 session reports raises a toast through the same queue, viewed or not, with
 no deduplication. Its title names the session and the size, never the copied
@@ -301,8 +301,9 @@ one. A copy too large to offer toasts `<label>: copy too large to offer
 (over 64 KiB)`, with the row `the previous copy is still available` when the
 session still holds one. `monitor.show_key_hints` false drops the key hints,
 not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
-the top row's error slot, like prefix+j's, not a toast. Under
-`client.clipboard` `"passthrough"`, copies raise no toast.
+the top row's error slot, like prefix+j's, not a toast. Every session's
+copies toast this way: there is no setting that lets a copy reach the
+host's clipboard without prefix+c (pass-through was removed on 2026-11-30).
 
 Accepted prototype timings are 400 ms drawing, 2 seconds title hold,
 300 ms text fade, then 400 ms erasure, and the monitor uses them (#115). The
