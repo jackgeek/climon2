@@ -80,6 +80,8 @@ the owner, before the code that depends on it:
   with TST-01 to TST-08, replacing #115's toast lane and amending NOT-02 and
   CFG-01 when the redesign ships; `monitor.bell` is removed for the saved
   "Toggle bell".
+- **Done:** the [annotations drawer specification](../for-humans/behaviour/monitor/annotations.md)
+  with ANN-01 to ANN-08.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single
   palette hint.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):

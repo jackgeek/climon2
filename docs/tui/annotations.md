@@ -39,6 +39,9 @@ the drawer says why: "The session has ended" or "Not connected".
 
 ## The annotations drawer
 
+Published in full in the
+[annotations drawer specification](../for-humans/behaviour/monitor/annotations.md).
+
 - **Modal** and **covers** the session, like the large sessions drawer; the
   session is not viewed while it is open.
 - Spans the full host width. An open sessions drawer ends above it.
@@ -78,10 +81,10 @@ None, or one of red, green, yellow, blue, magenta and cyan, or the bright
 variant of any of them: twelve colours and none. Black, white and the greys
 are left out because they vanish on one theme or another. The colour field is
 a **colour picker**: the arrow keys cycle through none and the twelve colours
-in this order (owner decision, 2026-11-30); Enter or Tab confirms. Its exact
-look, wrapping and whether the drawer previews the colour as it cycles are
-settled with the annotations drawer
-([#613](https://github.com/jackgeek/climon2/issues/613)).
+in this order (owner decision, 2026-11-30); Enter or Tab confirms. It shows
+the thirteen choices as swatches, wraps at both ends, previews the colour on
+the drawer's border while cycling, and sends nothing until the field is
+saved.
 
 The colour paints:
 

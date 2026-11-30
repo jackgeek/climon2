@@ -322,6 +322,21 @@ three- or four-row shape for these, and CFG-01 drops `monitor.bell`.
 | TST-07 | Raise every kind of toast with the bell on and off; toggle it from the palette; restart. | Only attention and final-outcome toasts ring, once, when the full title is written; the toggle shows `Bell on` or `Bell off`, names the state in the palette and survives restarts; `monitor.bell` is not read. | Monitor |
 | TST-08 | Show each border colour with RGB values known and unknown; click toasts over modal elements; start a drag before a toast appears. | Border colours match the table without bold or inverted; the fade uses RGB or one step; a click only dismisses; the drag stays with its owner. | Monitor |
 
+## Annotations drawer (redesigned interface)
+
+Sources: [annotations drawer](annotations.md). Agreed, not implemented.
+
+| ID | Setup and action | Required observable result | Layers |
+|---|---|---|---|
+| ANN-01 | Open the drawer by each command and by a label click, with the sessions drawer focused and not, and with no session. | It opens on the highlighted row with the drawer focused, else the selected session, on the command's field; unavailable with no session; the border names that session and takes its colour. | Monitor |
+| ANN-02 | Render with chrome on and off, a sessions drawer open, short and long notes, and small hosts. | Full width below any sessions drawer; name, colour, separator and at least 3 note lines; grows to half the host then scrolls; message line only when needed; no frame on the tint with chrome off. | Monitor |
+| ANN-03 | Cycle the picker in both directions past each end, click swatches, then leave the field or Escape. | Thirteen choices in order, wrapping; the border previews; nothing is sent until the field is saved; then one Set with the colour. | Monitor, Contract |
+| ANN-04 | Press every key in the keys table in each field; Revert; click fields and outside. | Each key does what the table says; leaving a field saves only it and only when changed; Revert restores the value from focus time; an outside click does nothing. | Monitor |
+| ANN-05 | Type and paste past the name and note limits; paste control characters, CR LF and tabs; clear fields; type surrounding spaces. | Keys past a limit are ignored and refused pastes are whole, with the limit message; paste normalisation per field; cleared fields are sent as unset; no trimming. | Monitor, Contract |
+| ANN-06 | Make saves fail (terminating session, unsupported family, rejection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Monitor, Fault |
+| ANN-07 | Change the focused field and other fields from another monitor; save and revert. | The focused draft stays with `Changed on another monitor`; saving overwrites; Revert restores the new value; other fields update in place. | Monitor, Contract |
+| ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft. | Read-only with the matching reason; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close; acknowledgement waits for ready, unobstructed presentation. | Monitor, Fault |
+
 ## Daemon activity and attention
 
 Sources: [both state machines](../session-status.md#events-and-two-fsms),
