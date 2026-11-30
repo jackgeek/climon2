@@ -145,10 +145,48 @@ fn assert_start_failure(output: &Output, home: &Isolation, reason: &str) {
     assert!(recorded.contains(reason), "{recorded}");
 }
 
-/// A free loopback port, held by nothing once this returns.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+/// A loopback port nothing held a moment ago, other than those in `avoid`.
+/// Another process may take it before the caller does: a test that has to
+/// configure a number starts through [`start_on_free_port`].
+fn free_port(avoid: &[u16]) -> u16 {
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        if !avoid.contains(&port) {
+            return port;
+        }
+    }
+}
+
+/// How many ports [`start_on_free_port`] tries before it gives up.
+const PORT_ATTEMPTS: usize = 5;
+
+/// Starts a relay on a port the test picked, which the test cannot hand over
+/// bound. When the relay reports the port taken (another process bound it
+/// after it was chosen), it picks a fresh one and starts again, up to
+/// [`PORT_ATTEMPTS`] times, then fails with the last screen. `launch` starts
+/// the relay for a port; the terminal that is listening comes back with the
+/// port it listens on.
+fn start_on_free_port(avoid: &[u16], launch: impl Fn(u16) -> Terminal) -> (Terminal, u16) {
+    let mut last = String::new();
+    for _ in 0..PORT_ATTEMPTS {
+        let port = free_port(avoid);
+        let mut terminal = launch(port);
+        let refused = format!("cannot listen on 127.0.0.1:{port}: Address already in use");
+        let listened = std::cell::Cell::new(false);
+        terminal
+            .wait_for_screen(TIMEOUT, |screen| {
+                listened.set(drawn(screen));
+                listened.get() || screen.replace('\n', "").contains(&refused)
+            })
+            .unwrap_or_else(|_| panic!("neither listening nor refused:\n{}", terminal.screen()));
+        if listened.get() {
+            return (terminal, port);
+        }
+        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+        last = terminal.screen();
+    }
+    panic!("no free port in {PORT_ATTEMPTS} tries; the last screen:\n{last}");
 }
 
 /// After a clean stop: the status, the shell's screen and modes back, and no
@@ -322,7 +360,7 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
 #[test]
 fn the_relay_refuses_to_start_without_a_terminal() {
     let home = Isolation::new();
-    let port = free_port();
+    let port = free_port(&[]);
     let output = scripted(&home, &["--listen", &format!("127.0.0.1:{port}")]);
     assert_start_failure(&output, &home, "c2 relay needs a terminal");
     TcpListener::bind(("127.0.0.1", port)).expect("the relay bound nothing");
@@ -455,29 +493,40 @@ fn configure(home: &Isolation, text: &str) {
 #[test]
 fn relay_listen_is_used_and_the_flag_overrides_it() {
     let home = Isolation::new();
-    let configured = free_port();
-    configure(
-        &home,
-        &format!(r#"{{"relay": {{"listen": "127.0.0.1:{configured}"}}}}"#),
-    );
-    let mut terminal = start(&home, &[]);
-    assert_eq!(
-        listening(&mut terminal),
-        SocketAddr::from(([127, 0, 0, 1], configured))
-    );
-    terminal.send("s").unwrap();
-    assert_stopped(&mut terminal, 0);
+    for _ in 0..PORT_ATTEMPTS {
+        let (mut terminal, configured) = start_on_free_port(&[], |port| {
+            configure(
+                &home,
+                &format!(r#"{{"relay": {{"listen": "127.0.0.1:{port}"}}}}"#),
+            );
+            start(&home, &[])
+        });
+        assert_eq!(
+            listening(&mut terminal),
+            SocketAddr::from(([127, 0, 0, 1], configured))
+        );
+        terminal.send("s").unwrap();
+        assert_stopped(&mut terminal, 0);
 
-    let flagged = free_port();
-    assert_ne!(flagged, configured);
-    let mut terminal = start(&home, &["--listen", &format!("127.0.0.1:{flagged}")]);
-    assert_eq!(
-        listening(&mut terminal),
-        SocketAddr::from(([127, 0, 0, 1], flagged))
-    );
-    TcpListener::bind(("127.0.0.1", configured)).expect("the setting's port stays free");
-    terminal.send("s").unwrap();
-    assert_stopped(&mut terminal, 0);
+        // The setting's port is held while the flag runs: a relay that took
+        // it instead of the flag's address could not start. When another
+        // process took it meanwhile, nothing can be shown: start over.
+        let Ok(setting) = TcpListener::bind(("127.0.0.1", configured)) else {
+            continue;
+        };
+        let (mut terminal, flagged) = start_on_free_port(&[configured], |port| {
+            start(&home, &["--listen", &format!("127.0.0.1:{port}")])
+        });
+        assert_eq!(
+            listening(&mut terminal),
+            SocketAddr::from(([127, 0, 0, 1], flagged))
+        );
+        terminal.send("s").unwrap();
+        assert_stopped(&mut terminal, 0);
+        drop(setting);
+        return;
+    }
+    panic!("the setting's port was taken on each of {PORT_ATTEMPTS} tries");
 }
 
 /// RLY-03 (CM3): with no flag and no setting the relay listens on
