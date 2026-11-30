@@ -89,15 +89,21 @@ fn drawn(screen: &str) -> bool {
 /// Waits for the listening screen and returns the address its detail row
 /// shows, before the count of hub monitors remembered.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
-    terminal.wait_for_screen(TIMEOUT, drawn).unwrap();
-    let detail = terminal.row(1);
-    let address = detail.trim().split(" · ").next().unwrap_or_default();
-    address.parse().unwrap_or_else(|_| {
+    // A pseudoconsole repaints from its own buffer, so the key bar can
+    // arrive before the detail row: wait for that row to show the address.
+    let address = |screen: &str| -> Option<SocketAddr> {
+        let detail = screen.lines().nth(1)?;
+        detail.trim().split(" · ").next()?.parse().ok()
+    };
+    let whole = |screen: &str| drawn(screen) && address(screen).is_some();
+    if terminal.wait_for_screen(TIMEOUT, whole).is_err() {
         panic!(
-            "the detail row is no listen address:\n{}",
+            "the detail row is no listen address:
+{}",
             terminal.screen()
-        )
-    })
+        );
+    }
+    address(&terminal.screen()).expect("the screen just showed it")
 }
 
 /// The one general log a relay run left in `home`.
