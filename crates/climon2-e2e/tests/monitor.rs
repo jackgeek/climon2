@@ -644,6 +644,18 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 /// any `problem` with the saved choice, and the Continue action that Enter
 /// takes, in a box titled Keys with one column of space inside its border.
 fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<String> {
+    key_introduction_in(ROWS, prefix, checked, problem)
+}
+
+/// [`key_introduction`] on a host `rows` tall: the dialog drops its blank
+/// separator lines when it would not fit with its border, and the default
+/// take-control key (Ctrl+T) is listed after the prefix actions.
+fn key_introduction_in(
+    rows: u16,
+    prefix: &str,
+    checked: bool,
+    problem: Option<&str>,
+) -> Vec<String> {
     let mut lines = vec![
         format!("{prefix} then x  Exit the monitor"),
         format!("{prefix} then s  Open the session list"),
@@ -651,9 +663,10 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         format!("{prefix} then l  Open the links dialog"),
         format!("{prefix} then c  Send the session's last copy to your clipboard"),
         format!("{prefix} then ?  Show this dialog"),
+        "Ctrl+T  Take control of the session".to_owned(),
         String::new(),
         "In the session list:".to_owned(),
-        "Type or paste  Search by status and title".to_owned(),
+        "Type or paste  Search by status, machine and title".to_owned(),
         "Left, Right, Home, End, Backspace  Edit the search".to_owned(),
         "Up, Down, PageUp, PageDown  Move the highlight".to_owned(),
     ];
@@ -676,6 +689,17 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         "Click outside  Cancel".to_owned(),
         "Wheel  Scroll the list".to_owned(),
         String::new(),
+        "In the links dialog:".to_owned(),
+        "p Pair  d Disconnect  r Reconnect".to_owned(),
+        format!(
+            "e Edit  {delete} Forget  {} Close",
+            if prefix == "Ctrl+[" {
+                "Ctrl+[ then Ctrl+["
+            } else {
+                "Esc"
+            }
+        ),
+        String::new(),
         format!(
             "[{}] Don't show again (Space)",
             if checked { 'x' } else { ' ' }
@@ -683,6 +707,9 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
     ]);
     lines.extend(problem.map(str::to_owned));
     lines.extend([String::new(), "Continue (Enter)".to_owned()]);
+    if lines.len() + 2 > usize::from(rows) - 1 {
+        lines.retain(|line| !line.is_empty());
+    }
     let width = lines.iter().map(|line| line.chars().count()).max().unwrap();
     let mut boxed = vec![format!("┌ Keys {}┐", "─".repeat(width - 4))];
     boxed.extend(lines.iter().map(|line| format!("│ {line:<width$} │")));
@@ -1187,11 +1214,12 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     shows(&mut hidden, &opened);
     let monitor = monitor_process(&package).0;
     read_alone(&mut hidden, monitor, b"\x1d?");
-    // The dialog's 23 rows, with Delete (#117), prefix+l (#474) and
-    // prefix+c (#476) listed, leave one spare below the top row.
+    // The dialog's 23 rows, with Delete (#117), prefix+l (#474), prefix+c
+    // (#476), the take-control key and the links dialog's keys listed, leave
+    // one spare below the top row once its blank separators go.
     hidden.resize(25, 71).unwrap();
     let small = empty_monitor(25, 71, &[EMPTY]);
-    let still_open = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    let still_open = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut hidden, &still_open);
     hidden.send(b"\r").unwrap();
     shows(&mut hidden, &small);
@@ -1537,7 +1565,7 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
     read_alone(&mut terminal, monitor, INERT);
     terminal.resize(25, 81).unwrap();
     let small = expected_screen(25, 81, "Ctrl+]");
-    let unchanged = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    let unchanged = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut terminal, &unchanged);
     assert!(!preferences_file(&package).exists());
     terminal.send(b"\r").unwrap();
@@ -1576,7 +1604,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
     terminal.resize(25, 81).unwrap();
     let still_open = overlaid(
         &empty_monitor(25, 81, &[EMPTY]),
-        &key_introduction("Ctrl+[", false, None),
+        &key_introduction_in(25, "Ctrl+[", false, None),
     );
     shows(&mut terminal, &still_open);
     read_alone(&mut terminal, monitor, b"\x1b");
@@ -1614,7 +1642,7 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
     let small = expected_screen(25, 81, "Ctrl+M");
     shows(
         &mut terminal,
-        &overlaid(&small, &key_introduction("Ctrl+M", false, None)),
+        &overlaid(&small, &key_introduction_in(25, "Ctrl+M", false, None)),
     );
     terminal.send(b"\r\r").unwrap();
     shows(&mut terminal, &small);

@@ -379,7 +379,7 @@ impl Interface {
             monitor,
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
-                introduction: KeyIntroduction::new(prefix, preference, hints),
+                introduction: KeyIntroduction::new(prefix, take_control, preference, hints),
                 links: links::LinksDialog::new(prefix),
                 selector,
                 deleting: None,

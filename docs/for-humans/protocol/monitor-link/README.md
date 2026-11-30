@@ -170,6 +170,30 @@ colons. The key whose 32 bytes are `00` to `1f` has the fingerprint
 `630d:cd29:66c4:3366:9112:5448:bbb2:5b4f`. Every release computes it the same
 way, so two releases show the same fingerprint for one key.
 
+## What links do not defend
+
+The threat model ([#192](https://github.com/jackgeek/climon2/issues/192))
+defends an active attacker on the network path, and says what it leaves out.
+An implementation and its users must not read more into the protocol than this:
+
+- **Traffic analysis is not defended.** The link's existence, timing, volume
+  and keystroke timing are visible to the path. The units' sizes and timing
+  are not padded or hidden.
+- **An administrator is outside the threat model.** Administrator or root on
+  either machine is trusted with everything the link carries and the keys that
+  authenticate it.
+- **The cryptographic crates are pinned and unaudited, an accepted risk.** See
+  [Cryptography](#cryptography): `snow` has had no formal audit.
+- **`links/` holds secrets.** Each end keeps its private key and its remembered
+  pairings in the `links/` folder of its climon2 home, in owner-only files with
+  no keychain or passphrase. A key read from it impersonates that end until the
+  peer forgets it.
+- **Copying a home clones its keys.** A copy of a home, or of `links/`, holds
+  the same identity. The protocol authenticates a peer by its key alone, so it
+  cannot tell the copies apart.
+
+The [user guide](../../guide/links.md#security) says the same to users.
+
 ## Integers and byte strings
 
 Every integer is unsigned and [big-endian](../TERMS.md#big-endian). `u8`,
