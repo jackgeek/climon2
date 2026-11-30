@@ -14,26 +14,20 @@ use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
 use climon2_test_term::{HostModel, controlled_pwsh};
 use std::{
     fs,
-    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT, VERSION,
+    TIMEOUT,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
+    release::{SECOND, install_second_release},
 };
 
 climon2_test_term::outside_relay!();
 
 const MODEL: HostModel = HostModel::WindowsTerminal;
-/// The second-release fixture's version, its release identity.
-const SECOND: &str = "0.0.97";
-/// What every test-hooks build contains, and the second-release fixture's
-/// library must not: its missing fault points are its private behaviour.
-const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
-
 /// A session a stand-in advertises, running `command`.
 fn advertised(last: u8, command: &str) -> Advertisement {
     let mut id = [0x5e; 16];
@@ -102,60 +96,6 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
             assert_eq!(log.matches(&linked).count(), 1, "{log}");
         }
     });
-}
-
-/// The second-release fixture's session daemon and client library, as
-/// Cargo built them beside this build's binaries.
-fn second_release_artifacts() -> (PathBuf, PathBuf) {
-    let binaries = Path::new(env!("CARGO_BIN_EXE_climon2-cli"))
-        .parent()
-        .unwrap()
-        .to_owned();
-    let daemon = binaries.join("climon2-second-release-daemon.exe");
-    let library = binaries.join("deps").join("climon2_second_release.dll");
-    for built in [&daemon, &library] {
-        assert!(
-            built.is_file(),
-            "missing {}; build the fixture first (cargo build -p climon2-second-release)",
-            built.display()
-        );
-    }
-    (daemon, library)
-}
-
-/// Installs the second-release fixture in `package` as release 0.0.97, as a
-/// release archive lays one out: a version folder of the installed release's
-/// files with the fixture's daemon and client library in place of its own,
-/// after checking that the library carries no test-hook marker. `current`
-/// still names the release under test.
-fn install_second_release(package: &Package) {
-    let (daemon, library) = second_release_artifacts();
-    let bytes = fs::read(&library).unwrap();
-    assert!(
-        !bytes
-            .windows(HOOK_MARKER.len())
-            .any(|window| window == HOOK_MARKER),
-        "{} carries the test-hook marker",
-        library.display()
-    );
-    let folder = package.folder.join(SECOND);
-    fs::create_dir_all(&folder).unwrap();
-    for entry in fs::read_dir(package.version()).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_owned();
-        let source = match name.to_str() {
-            Some("climon2-daemon.exe") => daemon.clone(),
-            Some("climon2_client.dll") => library.clone(),
-            _ => path,
-        };
-        fs::copy(&source, folder.join(&name)).unwrap();
-    }
-    assert_eq!(
-        fs::read_to_string(package.folder.join("current"))
-            .unwrap()
-            .trim(),
-        VERSION
-    );
 }
 
 /// A headless session of the second-release fixture on `relay`'s machine,
