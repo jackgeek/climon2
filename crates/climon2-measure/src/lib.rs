@@ -1,4 +1,4 @@
-//! The PERF-01 measurement harness (#121), with LIM-07's relay flood
+//! The PERF-01 measurement harness (#121), with LIM-13's relay flood
 //! (#519): the workload matrix, the
 //! evaluation of its measurements against the declared targets and the
 //! embedded qualified requirements, and the Measure-case report. Everything

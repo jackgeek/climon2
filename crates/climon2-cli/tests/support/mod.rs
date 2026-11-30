@@ -12,6 +12,8 @@ pub mod hub;
 pub mod pair;
 /// The processes a test's product runs, by executable (#550).
 pub mod processes;
+/// The second-release fixture, installed beside the release under test.
+pub mod release;
 /// Sessions on a relay's machine that a Pair test steers (#550).
 pub mod remote;
 

@@ -10,6 +10,9 @@ pub mod daemon;
 pub mod handoff;
 #[cfg(unix)]
 pub mod handover;
+#[cfg(windows)]
+#[path = "handover/windows.rs"]
+pub mod handover;
 pub mod home;
 pub mod home_lock;
 pub mod host_name;

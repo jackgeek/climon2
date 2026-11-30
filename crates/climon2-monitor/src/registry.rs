@@ -1840,7 +1840,7 @@ mod tests {
         rows.map(row).collect()
     }
 
-    /// ADV-05 and SEL-01 (pure supplement): a local session and sessions
+    /// ADV-05 and SEL-04 (pure supplement): a local session and sessions
     /// on two relays with one session ID are three rows, in the existing
     /// order, each with its machine: `local` or the relay's name.
     #[test]
@@ -1871,7 +1871,7 @@ mod tests {
         );
     }
 
-    /// SEL-01 (#199, item 1): a monitor that remembers no relay has no
+    /// SEL-04 (#199, item 1): a monitor that remembers no relay has no
     /// machine column.
     #[test]
     fn a_monitor_that_remembers_no_relay_has_no_machine_column() {
@@ -1988,7 +1988,7 @@ mod tests {
     }
 
     mod down {
-        //! SEL-02 and REV-02 (pure supplements; #199, item 2; V17): the rows
+        //! SEL-05 and REV-02 (pure supplements; #199, item 2; V17): the rows
         //! of a relay whose link is down.
         use super::*;
         use crate::down::Behind;
@@ -2035,7 +2035,7 @@ mod tests {
         /// link's ending says. Another relay's rows are untouched; a new label
         /// starts its own time, and a link established again ends it.
         #[test]
-        fn sel_02_a_down_relays_rows_say_its_label_until_it_links_again() {
+        fn sel_05_a_down_relays_rows_say_its_label_until_it_links_again() {
             let mut registry = Registry::new(None);
             registry.relay(FIRST, "buildbox".to_owned());
             registry.relay(SECOND, "laptop".to_owned());
