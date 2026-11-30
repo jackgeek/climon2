@@ -3177,14 +3177,14 @@ mod tests {
     }
 
     fn versioned(id: &SessionAt, created: &str, version: &str) -> Subject {
-        Subject::Local(
+        Subject::Local(Box::new(
             serde_json::from_value(serde_json::json!({
                 "format_version": 1, "session_id": id.id.as_str(), "socket_path": "/tmp/s",
                 "daemon_pid": 1, "daemon_start_time": 0, "command": "fake", "args": [],
                 "cwd": "/", "depth": 1, "created_at": created, "climon2_version": version
             }))
             .unwrap(),
-        )
+        ))
     }
 
     /// A supervisor in its own climon2 home, and the home.

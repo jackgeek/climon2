@@ -1,8 +1,5 @@
 use climon2_core::{
-    SessionId, VersionName,
-    config::{Assembly, ClipboardMode},
-    lifetime::Lifetime,
-    protocol::TerminalSize,
+    SessionId, VersionName, config::Assembly, lifetime::Lifetime, protocol::TerminalSize,
 };
 use std::{collections::BTreeMap, ffi::OsString, io, path::PathBuf};
 
@@ -19,9 +16,6 @@ pub(crate) struct Options {
     /// The notification assembly limits `exec` validated, fixed for the
     /// session's lifetime.
     pub assembly: Assembly,
-    /// `client.clipboard` as `exec` validated it, fixed for the session's
-    /// lifetime (#476).
-    pub clipboard: ClipboardMode,
     pub lifetime: Lifetime,
     /// `--home-owner forced`, from `exec --force`: the home is used even when
     /// another host owns it or its record cannot be read (ADR 0014).
@@ -45,7 +39,7 @@ impl Options {
         let (id, version, cli_pid) = identity(&mut fields)?;
         let (home, socket, cwd) = locations(&mut fields)?;
         let (readiness_fd, size, (max_history_rows, assembly)) = transport(&mut fields)?;
-        let (lifetime, clipboard, force, log) = policy(fields)?;
+        let (lifetime, force, log) = policy(fields)?;
         Ok(Self {
             id,
             version,
@@ -57,7 +51,6 @@ impl Options {
             size,
             max_history_rows,
             assembly,
-            clipboard,
             lifetime,
             force,
             command,
@@ -111,21 +104,14 @@ fn insert_unique(
     Ok(())
 }
 
-/// The session's lifetime and clipboard policies, whether the home owner
-/// check is forced, then the optional log filter.
+/// The session's lifetime policy, whether the home owner check is forced,
+/// then the optional log filter.
 fn policy(
     mut fields: BTreeMap<OsString, OsString>,
-) -> io::Result<(Lifetime, ClipboardMode, bool, Option<String>)> {
+) -> io::Result<(Lifetime, bool, Option<String>)> {
     let lifetime = number(&mut fields, "--lifetime")?;
-    let clipboard = clipboard(&mut fields)?;
     let force = forced(&mut fields)?;
-    Ok((lifetime, clipboard, force, only_log(fields)?))
-}
-
-/// `--clipboard` names a `client.clipboard` mode (#476).
-fn clipboard(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<ClipboardMode> {
-    let name = text(fields, "--clipboard")?;
-    ClipboardMode::from_name(&name).ok_or_else(invalid)
+    Ok((lifetime, force, only_log(fields)?))
 }
 
 /// `--home-owner` is optional, and `forced` is its only value.
@@ -265,8 +251,6 @@ mod tests {
             "/home/test",
             "--lifetime",
             "ordinary",
-            "--clipboard",
-            "offer",
         ];
         let mut values: Vec<_> = args.drain(..).map(OsString::from).collect();
         values.extend(ASSEMBLY.map(OsString::from));
@@ -368,22 +352,16 @@ mod tests {
         assert!(Options::parse(replaced("--assembly-ms", Some("3600001"))).is_err());
     }
 
-    /// #476: the daemon requires the clipboard mode `exec` validated,
-    /// spelled as `client.clipboard` spells it, and keeps it.
+    /// #476 (owner decision, 2026-11-30: pass-through is removed): a
+    /// session has no clipboard mode, so `--clipboard`, which `exec` once
+    /// passed, is refused like any other unknown option, whatever its value.
     #[test]
-    fn daemon_requires_a_known_clipboard_mode() {
-        for (value, mode) in [
-            ("offer", ClipboardMode::Offer),
-            ("passthrough", ClipboardMode::Passthrough),
-        ] {
-            let parsed = Options::parse(replaced("--clipboard", Some(value))).unwrap();
-            assert_eq!(parsed.clipboard, mode);
-        }
-        for value in [None, Some(""), Some("Offer"), Some("off")] {
-            assert!(
-                Options::parse(replaced("--clipboard", value)).is_err(),
-                "{value:?}"
-            );
+    fn daemon_refuses_a_clipboard_mode() {
+        assert!(Options::parse(arguments(Some("10000"))).is_ok());
+        for value in ["offer", "passthrough"] {
+            let mut values = arguments(Some("10000"));
+            values.splice(0..0, ["--clipboard", value].map(OsString::from));
+            assert!(Options::parse(values).is_err(), "{value}");
         }
     }
 }

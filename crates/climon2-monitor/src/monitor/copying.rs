@@ -1,8 +1,7 @@
 //! What the monitor does with the clipboard copies sessions report
 //! (`clipboard-v1`, #476): each goes to [`Clipboard`](crate::clipboard),
-//! which holds it and raises its toast, or under `"passthrough"` hands the
-//! one from the session on screen straight to the consumer; prefix+c sends
-//! the active session's held copy, and the notice says it was sent.
+//! which holds it and raises its toast; only prefix+c sends the active
+//! session's held copy, and the notice says it was sent.
 use super::{Event, Monitor};
 use crate::{
     clipboard::{self, Copy, Offered, Placement},
@@ -12,18 +11,14 @@ use crate::{
 use std::time::Instant;
 
 impl Monitor {
-    /// A clipboard copy `id` reported: a toast, under passthrough bytes
-    /// for the user's clipboard, or nothing.
+    /// A clipboard copy `id` reported: held, and a toast says so.
     pub(super) fn copied(&mut self, id: &SessionAt, copy: Copy, consumer: &dyn Consumer) {
         let label = self.registry.label(id).unwrap_or_default();
         let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
         let label = clipboard::named(&label, machine.as_deref());
         let placement = self.placement(id, consumer);
-        match self.clipboard.offer(id, copy, &label, placement) {
-            Offered::Toast { label, hint } => self.toasts.copied(label, hint),
-            Offered::Write(bytes) => self.events.push(Event::Clipboard(bytes)),
-            Offered::Nothing => {}
-        }
+        let Offered { label, hint } = self.clipboard.offer(id, copy, &label, placement);
+        self.toasts.copied(label, hint);
     }
 
     /// Where `id` is: on screen when selected with the session list

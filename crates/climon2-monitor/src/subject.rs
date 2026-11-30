@@ -6,10 +6,11 @@ use crate::machine::SessionAt;
 use climon2_core::{SessionId, Timestamp, VersionName, metadata::SessionMetadata};
 use climon2_link::{PublicKey, Session};
 
-/// One session a client is started for.
+/// One session a client is started for. Both are boxed: the metadata is
+/// many times the size of anything else here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Subject {
-    Local(SessionMetadata),
+    Local(Box<SessionMetadata>),
     /// A session the relay with this key advertised.
     Remote(PublicKey, Box<Session>),
 }
@@ -85,7 +86,7 @@ pub(crate) mod tests {
     /// says, unless that is no time.
     #[test]
     fn a_subject_names_its_session_release_and_creation() {
-        let local = Subject::Local(metadata(1));
+        let local = Subject::Local(Box::new(metadata(1)));
         assert_eq!(local.at(), SessionAt::local(id(1)));
         assert_eq!(local.version().map(VersionName::as_str), Some("0.1.0"));
         assert_eq!(
