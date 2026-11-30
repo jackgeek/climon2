@@ -22,7 +22,7 @@ use climon2_link_peers::{
         id,
     },
     proxy::Proxy,
-    stand_in::{Script, StandInRelay},
+    stand_in::{Defect, Script, StandInRelay},
 };
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, rerun_outside};
 use portable_pty::CommandBuilder;
@@ -826,9 +826,10 @@ fn untouched(monitor: &Terminal, requests: usize) {
 /// selector lists its sessions with each control character shown as text,
 /// and a toast announces one by that text. The host acts on none of them:
 /// no title of theirs is set, it stays on its alternate screen, and it is
-/// asked for nothing more. The hub monitor's log holds the refusal and the
-/// diagnostic as text, no control character but its line breaks, no forged
-/// line, and no argument or working directory.
+/// asked for nothing more. The hub monitor's log, at trace level, holds the
+/// refusal and the diagnostic as text, no control character but its line
+/// breaks, no forged line, and no argument or working directory: LOG-07's
+/// Monitor layer for a relay's sessions (R16, R18).
 fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({"limits": {"retry": {"initial_ms": 200}}})) else {
         return;
@@ -861,7 +862,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_logging(model, Some("trace"));
     let requests = monitor.host_requests().len();
     lists(
         &mut monitor,
@@ -922,3 +923,165 @@ under_both_models!(
     hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text_under_windows_terminal,
     hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text_under_vs_code
 );
+
+/// A `c2 monitor pair` that failed before pairing: status 125, nothing on
+/// stdout, and `reason` on stderr.
+fn assert_unpaired(output: &std::process::Output, reason: &str) {
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("climon2: error: {reason}\n")
+    );
+}
+
+/// PAIR-10 at the Contract layer on Windows (P13-14, CM10): with stdin a
+/// pipe there is no prompt and one line is read. No flag, environment
+/// variable or setting carries a PIN. The address is used and remembered
+/// as typed, a host name here, never checked against the invitation's
+/// hint, which is the stand-in's numeric address.
+fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
+    let Some(hub) = Hub::new(serde_json::json!({})) else {
+        return;
+    };
+    let relay = StandInRelay::start(Defect::Exact);
+    let pin = relay.pin().to_owned();
+    let typed = format!("localhost:{}", relay.address().port());
+
+    let flagged = hub.c2(&["monitor", "pair", &typed, "--pin", &pin], "");
+    assert_eq!(flagged.status.code(), Some(2), "{flagged:?}");
+    let from_env = hub.c2_with(
+        &["monitor", "pair", &typed],
+        "",
+        &[("CLIMON2_PIN", &pin), ("PIN", &pin)],
+    );
+    assert_unpaired(
+        &from_env,
+        "a PIN is 8 digits; hyphens and spaces are ignored",
+    );
+    let config = hub.home.home().join("config.jsonc");
+    let kept = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
+    let configured = hub.c2(&["monitor", "pair", &typed], "");
+    assert_eq!(configured.status.code(), Some(125), "{configured:?}");
+    assert!(configured.stdout.is_empty(), "{configured:?}");
+    std::fs::write(&config, kept).unwrap();
+
+    let output = hub.c2(&["monitor", "pair", &typed], &format!("{pin}\nignored\n"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "no prompt on a pipe: {output:?}");
+    assert_eq!(hub.relays()["relays"][0]["address"], typed.as_str());
+    relay.finish();
+}
+
+#[test]
+fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin_on_windows() {
+    let name = "pair_10_the_pin_comes_only_from_the_prompt_or_stdin_on_windows";
+    if !rerun_outside(name, OUTSIDE) {
+        pair_10_the_pin_comes_only_from_the_prompt_or_stdin();
+    }
+}
+
+/// PAIR-10 at the Contract layer on Windows: with stdin a console,
+/// `c2 monitor pair` prompts `PIN: ` and the console echoes the typing,
+/// hyphen and all; Enter pairs.
+fn pair_10_a_console_is_prompted_and_echoes_the_typing() {
+    let (package, home) = (Package::new(), Home::new());
+    let relay = StandInRelay::start(Defect::Exact);
+    let mut command = CommandBuilder::new(package.launcher());
+    climon2_test_term::outside_any_session(&mut command);
+    command.args(["monitor", "pair", &relay.address().to_string()]);
+    command.env("CLIMON2_HOME", home.home());
+    command.env("LOCALAPPDATA", home.local());
+    let settings = HostSettings {
+        model: HostModel::WindowsTerminal,
+        job: JobShape::None,
+    };
+    let mut terminal =
+        Terminal::spawn_hosted(command, 24, 100, Options::default(), settings).unwrap();
+    wait(&mut terminal, &home, "PIN: ");
+    let pin = relay.pin().to_owned();
+    terminal.send(&pin).unwrap();
+    wait(&mut terminal, &home, &format!("PIN: {pin}"));
+    terminal.send("\r").unwrap();
+    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    assert_eq!(status, 0, "{status:#x}: {}", terminal.screen());
+    assert!(terminal.screen().contains("paired with stand-in"));
+    relay.finish();
+}
+
+#[test]
+fn pair_10_a_console_is_prompted_and_echoes_the_typing_under_windows_terminal() {
+    let name = "pair_10_a_console_is_prompted_and_echoes_the_typing_under_windows_terminal";
+    if !rerun_outside(name, OUTSIDE) {
+        pair_10_a_console_is_prompted_and_echoes_the_typing();
+    }
+}
+
+/// CMD-01 at the Contract layer on Windows (CM6): each `c2 monitor` verb
+/// works by its full name and by its one-letter shortcut, under `monitor`
+/// and `m`; an unknown verb is a usage error with status 2. Bare
+/// `c2 monitor` starting the monitor is `monitor_windows.rs`'.
+fn cmd_01_each_verb_works_by_name_and_by_shortcut() {
+    let Some(hub) = Hub::new(serde_json::json!({})) else {
+        return;
+    };
+    let named = StandInRelay::advertising(Vec::new());
+    let output = hub.c2(
+        &["monitor", "pair", &named.address().to_string()],
+        &format!("{}\n", named.pin()),
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let short = StandInRelay::advertising(Vec::new());
+    let output = hub.c2(
+        &["m", "p", &short.address().to_string()],
+        &format!("{}\n", short.pin()),
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let names = |hub: &Hub| -> Vec<String> {
+        let relays = hub.relays();
+        let relays = relays["relays"].as_array().unwrap().iter();
+        relays
+            .map(|relay| relay["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The second suggested `stand-in` while the first had it.
+    assert_eq!(names(&hub), ["stand-in", "stand-in-2"]);
+
+    hub.ran(&["monitor", "edit", "stand-in", "--name", "named"]);
+    hub.ran(&["m", "e", "stand-in-2", "--name", "short"]);
+    assert_eq!(names(&hub), ["named", "short"]);
+    assert_eq!(hub.ran(&["monitor", "list"]), hub.ran(&["m", "l"]));
+
+    let disconnected = |hub: &Hub| -> Vec<bool> {
+        let relays = hub.relays();
+        let relays = relays["relays"].as_array().unwrap().iter();
+        relays
+            .map(|relay| relay["disconnected"].as_bool().unwrap())
+            .collect()
+    };
+    hub.ran(&["monitor", "disconnect", "named"]);
+    hub.ran(&["m", "d", "short"]);
+    assert_eq!(disconnected(&hub), [true, true]);
+    hub.ran(&["monitor", "reconnect", "named"]);
+    hub.ran(&["m", "r", "short"]);
+    assert_eq!(disconnected(&hub), [false, false]);
+    hub.ran(&["monitor", "forget", "named"]);
+    hub.ran(&["m", "f", "short"]);
+    assert_eq!(names(&hub), Vec::<String>::new());
+
+    for unknown in [&["monitor", "bogus"][..], &["m", "x"], &["m", "P"]] {
+        let output = hub.c2(unknown, "");
+        assert_eq!(output.status.code(), Some(2), "{unknown:?}: {output:?}");
+    }
+    named.finish();
+    short.finish();
+}
+
+#[test]
+fn cmd_01_each_verb_works_by_name_and_by_shortcut_on_windows() {
+    let name = "cmd_01_each_verb_works_by_name_and_by_shortcut_on_windows";
+    if !rerun_outside(name, OUTSIDE) {
+        cmd_01_each_verb_works_by_name_and_by_shortcut();
+    }
+}

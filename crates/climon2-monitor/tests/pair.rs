@@ -186,6 +186,8 @@ fn pin(typed: &str) -> Pin {
 /// recorded and reported, under its suggested name and its fingerprint.
 /// That link is closed with "hub monitor disconnected" and the record stays
 /// connected.
+///
+/// PAIR-10 (Contract): the address is remembered as typed.
 #[test]
 fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let (_directory, home) = home();
@@ -430,6 +432,8 @@ fn a_damaged_store_fails_before_anything_is_dialled() {
 
 /// R16 (hostile names): a relay's suggested name keeps no control
 /// character, whether recorded or reported.
+///
+/// LOG-07 (Monitor): a suggested name is recorded without control characters.
 #[test]
 fn a_suggested_name_keeps_no_control_character() {
     let (_directory, home) = home();
@@ -438,6 +442,31 @@ fn a_suggested_name_keeps_no_control_character() {
     relay.seen();
     assert_eq!(paired.name, "build[2Jbox");
     assert_eq!(relays(&home)[0].name, "build[2Jbox");
+}
+
+/// LOG-07 (R16): a relay's suggested name holding an escape sequence and a
+/// control character, at the 64 bytes a pairing carries at most, is
+/// recorded and logged, at trace level, with its control characters
+/// removed; the name as sent is in the log neither raw nor escaped.
+#[test]
+fn log_07_a_suggested_name_is_logged_without_its_control_characters() {
+    let (_directory, home) = home();
+    let sent = format!("\x1b]2;PWN\x07{}", "y".repeat(56));
+    assert_eq!(sent.len(), 64);
+    let (relay, pin) = invited(&sent);
+    let logged = logged_pairing(&home, &relay.address.to_string(), &pin);
+    let shown = format!("]2;PWN{}", "y".repeat(56));
+    assert!(
+        logged.contains(&format!("relay paired relay=\"{shown}\"")),
+        "{logged}"
+    );
+    let controls: Vec<char> = logged
+        .chars()
+        .filter(|character| character.is_control() && !matches!(character, '\n' | '\r'))
+        .collect();
+    assert_eq!(controls, Vec::<char>::new(), "{logged}");
+    assert!(!logged.contains("\\u{1b}]2;PWN"), "{logged}");
+    assert_eq!(relays(&home)[0].name, shown);
 }
 
 /// REV-02 and V15-16: a relay that shares no link revision is named as

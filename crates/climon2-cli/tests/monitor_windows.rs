@@ -300,6 +300,8 @@ fn finish(home: &Home) {
 /// stdin and stdout the monitor refuses to start with the climon2 error
 /// code, and a missing monitor executable fails naming its version, with
 /// the logs, before anything starts.
+///
+/// CMD-01 (Contract) on Windows: bare `c2 monitor` and `c2 m` reach the monitor.
 #[test]
 fn the_monitor_needs_a_console_and_a_missing_one_names_its_version() {
     let (package, home) = (Package::new(), Home::new());

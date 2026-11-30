@@ -130,6 +130,8 @@ mod tests {
     }
 
     /// CM10 (PAIR-10): a terminal is prompted on stderr; a pipe is not.
+    ///
+    /// PAIR-10 (Contract): a terminal is prompted, a pipe gives one line.
     #[test]
     fn a_terminal_is_prompted_and_a_pipe_gives_one_line() {
         assert_eq!(
@@ -142,6 +144,7 @@ mod tests {
         );
     }
 
+    /// PAIR-10 (Contract): one line of stdin, whatever its ending.
     #[test]
     fn the_line_ending_is_dropped_whatever_it_is() {
         assert_eq!(read(false, "12345678\r\n").0, "12345678");
