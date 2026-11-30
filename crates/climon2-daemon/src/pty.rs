@@ -24,7 +24,7 @@ pub(crate) struct Pty {
     master_io: Option<File>,
     pid: u32,
     session: process::TerminalSession,
-    observed: Instant,
+    job_looks: Paced,
     /// The reaped command's result; `None` until it is reaped.
     status: Option<CommandResult>,
 }
@@ -51,7 +51,7 @@ impl Pty {
             master_io: None,
             pid,
             session,
-            observed: Instant::now(),
+            job_looks: Paced::new(OBSERVE_JOBS, Instant::now()),
             status: None,
         };
         // The master stays open as long as `pty` holds it, so the borrow is valid.
@@ -185,11 +185,8 @@ impl Pty {
     /// Records the command session's job groups while its leader may still hold the terminal;
     /// at most every `OBSERVE_JOBS`, as each look lists the terminal's processes.
     pub fn observe_jobs(&mut self) -> io::Result<()> {
-        if super::due(self.observed, OBSERVE_JOBS) {
-            self.observed = Instant::now();
-            self.session.observe()?;
-        }
-        Ok(())
+        let session = &mut self.session;
+        self.job_looks.run(Instant::now, || session.observe())
     }
 }
 
@@ -470,4 +467,125 @@ fn trickle(bytes: &[u8]) -> &[u8] {
     }
     std::thread::sleep(std::time::Duration::from_millis(5));
     &bytes[..bytes.len().min(1)]
+}
+
+/// An action paced to once per `period`, counted from when its last run
+/// ended: an action slower than its period, as the job look is on a loaded
+/// machine, still leaves a period of turns without it (#645).
+struct Paced {
+    period: Duration,
+    ended: Instant,
+}
+
+impl Paced {
+    fn new(period: Duration, now: Instant) -> Self {
+        Self { period, ended: now }
+    }
+
+    /// Runs `action` if it is due by `clock`, returning its result.
+    fn run(
+        &mut self,
+        clock: impl Fn() -> Instant,
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if clock().saturating_duration_since(self.ended) < self.period {
+            return Ok(());
+        }
+        let result = action();
+        self.ended = clock();
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Paced;
+    use std::{
+        cell::{Cell, RefCell},
+        io,
+        time::{Duration, Instant},
+    };
+
+    const PERIOD: Duration = Duration::from_millis(100);
+    const TICK: Duration = Duration::from_nanos(1);
+
+    /// A clock the test moves, and the times at which the action ran.
+    struct Turns {
+        start: Instant,
+        now: Cell<Instant>,
+        runs: RefCell<Vec<Duration>>,
+    }
+
+    impl Turns {
+        fn new() -> Self {
+            let start = Instant::now();
+            Self {
+                start,
+                now: Cell::new(start),
+                runs: RefCell::default(),
+            }
+        }
+
+        fn at(&self, offset: Duration) {
+            self.now.set(self.start + offset);
+        }
+
+        /// One turn whose action, if it runs, takes `lasting`.
+        fn turn(&self, paced: &mut Paced, lasting: Duration) {
+            paced
+                .run(
+                    || self.now.get(),
+                    || {
+                        self.runs.borrow_mut().push(self.now.get() - self.start);
+                        self.now.set(self.now.get() + lasting);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+
+        fn runs(&self) -> Vec<Duration> {
+            self.runs.borrow().clone()
+        }
+    }
+
+    #[test]
+    fn an_action_is_due_once_its_period_has_passed() {
+        let turns = Turns::new();
+        let mut paced = Paced::new(PERIOD, turns.start);
+        turns.at(PERIOD - TICK);
+        turns.turn(&mut paced, Duration::ZERO);
+        assert!(turns.runs().is_empty());
+        turns.at(PERIOD);
+        turns.turn(&mut paced, Duration::ZERO);
+        turns.turn(&mut paced, Duration::ZERO);
+        assert_eq!(turns.runs(), [PERIOD]);
+    }
+
+    /// #645: a job look slower than its period, as the /proc scan is under
+    /// load, still leaves a whole period of turns without a look after it.
+    #[test]
+    fn an_action_slower_than_its_period_waits_a_period_after_it_ended() {
+        let turns = Turns::new();
+        let mut paced = Paced::new(PERIOD, turns.start);
+        turns.at(PERIOD);
+        turns.turn(&mut paced, PERIOD * 3);
+        let ended = PERIOD * 4;
+        turns.turn(&mut paced, Duration::ZERO);
+        turns.at(ended + PERIOD - TICK);
+        turns.turn(&mut paced, Duration::ZERO);
+        assert_eq!(turns.runs(), [PERIOD]);
+        turns.at(ended + PERIOD);
+        turns.turn(&mut paced, Duration::ZERO);
+        assert_eq!(turns.runs(), [PERIOD, ended + PERIOD]);
+    }
+
+    #[test]
+    fn a_failed_action_is_returned() {
+        let mut paced = Paced::new(PERIOD, Instant::now() - PERIOD);
+        let error = paced
+            .run(Instant::now, || Err(io::Error::other("look failed")))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "look failed");
+    }
 }
