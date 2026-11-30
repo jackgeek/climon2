@@ -42,9 +42,13 @@ const PERCENT: Range = Range { min: 0, max: 50 };
 /// release's qualified `instance_bytes` (#119).
 const LIBRARY_INSTANCE_BYTES: u64 = 1_048_576;
 
-/// What names the client library's share of `memory.client_bytes` in
-/// refusals.
-const LIBRARY_SHARE: &str = "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation)";
+/// What the monitor keeps for each session's held clipboard copy (#476),
+/// beside the client library's share of `memory.client_bytes`.
+const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
+
+/// What names the client library's share of `memory.client_bytes`, and the
+/// session's held copy beside it, in refusals.
+const SESSION_SHARE: &str = "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation) and its 65536-byte clipboard copy";
 
 /// Local history rows, 200 through 100,000.
 const HISTORY_ROWS: Range = Range {
@@ -67,7 +71,7 @@ impl Default for Memory {
     fn default() -> Self {
         Self {
             total_bytes: 603_979_776,
-            client_bytes: 67_108_864,
+            client_bytes: 67_174_400,
             history_bytes_per_session: 16_777_216,
             history_bytes_total: 268_435_456,
             queue_bytes_total: 67_108_864,
@@ -514,11 +518,12 @@ impl Limits {
     }
 
     /// Each session's terminal model: `memory.client_bytes` less the
-    /// client library's share ([`Limits::library`]), with its staged
-    /// restoration, and `history.max_rows` rows.
+    /// client library's share ([`Limits::library`]) and the session's held
+    /// clipboard copy (#476), with its staged restoration, and
+    /// `history.max_rows` rows.
     pub fn model(&self) -> ModelLimits {
         ModelLimits {
-            bytes: self.0.memory.client_bytes - self.0.library_share(),
+            bytes: self.0.memory.client_bytes - self.0.session_share(),
             history_rows: self.0.history.max_rows,
         }
     }
@@ -671,6 +676,12 @@ impl Groups {
         .fold(0, u64::saturating_add)
     }
 
+    /// What a session's client budget holds beside its terminal model: the
+    /// client library's share and the session's held clipboard copy.
+    fn session_share(&self) -> u64 {
+        self.library_share().saturating_add(HELD_COPY_BYTES)
+    }
+
     /// The first rule these limits break: a setting outside its range, or
     /// else settings that disagree.
     fn violation(&self) -> Option<String> {
@@ -814,8 +825,8 @@ impl Groups {
             at_most(events, client),
             at_most(
                 Named {
-                    name: LIBRARY_SHARE,
-                    value: self.library_share(),
+                    name: SESSION_SHARE,
+                    value: self.session_share(),
                 },
                 client,
             ),
@@ -932,13 +943,13 @@ impl Limits {
         let TerminalSize { cols, rows } = mandatory.size;
         let session = format!("a {cols}x{rows} session");
         let model_and_page = format!(
-            "the current model and recent page of {session} and its client library's share"
+            "the current model and recent page of {session}, its client library's share and its clipboard copy"
         );
         let with_parser = format!("the parser and {model_and_page}");
         let recent_page = format!("the recent page of {session}");
         let model_and_page = Named {
             name: &model_and_page,
-            value: mandatory.current_model + mandatory.recent_page + self.0.library_share(),
+            value: mandatory.current_model + mandatory.recent_page + self.0.session_share(),
         };
         let with_parser = Named {
             name: &with_parser,

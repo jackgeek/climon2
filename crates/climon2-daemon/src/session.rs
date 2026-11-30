@@ -10,6 +10,7 @@ mod writes;
 
 use crate::{
     args::Options,
+    clipboard,
     connection::{Connection, Failure, Received},
     control::{Authority, CommandEnd, ConnectionId, Control, Effect, Lifecycle, SessionEnd},
     pty::Pty,
@@ -18,17 +19,21 @@ use crate::{
     },
 };
 use climon2_core::{
+    config::ClipboardMode,
     hello::{SessionState, advertise_revision1},
     protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
     title::default_title,
-    wire::{CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason, Status},
+    wire::{
+        Clipboard, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
+        Status,
+    },
 };
 use climon2_platform::{
     peer,
     runtime::{SocketFreshness, SocketListener, SocketStream},
     terminal::Signals,
 };
-use climon2_vt::{Geometry, Signal, Vt, VtConfig};
+use climon2_vt::{ClipboardWrites, Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
 use delivery::{DISPLAY_CHUNK, Delivery, Out};
 use paste::PasteTracker;
@@ -147,6 +152,10 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     let config = VtConfig {
         max_history_rows: options.max_history_rows,
         default_title: default_title(&options.command, &options.arguments),
+        clipboard: match options.clipboard {
+            ClipboardMode::Offer => ClipboardWrites::Stripped,
+            ClipboardMode::Passthrough => ClipboardWrites::Passed,
+        },
     };
     Ok(Vt::new(geometry, config))
 }
@@ -170,6 +179,7 @@ enum Change {
     Status(Status),
     Notification(Notification),
     Progress(Progress),
+    Clipboard(Clipboard),
 }
 
 /// What the command's output drives, and the changes it made, in stream
@@ -188,11 +198,14 @@ impl Observer<'_> {
     /// the terminal's other replies; a terminal signal drives detection,
     /// sampling the terminal as of its place in the output; a progress
     /// report changes the retained progress; notification data may
-    /// complete a notification.
+    /// complete a notification; a clipboard write is reported by value
+    /// (#476).
     fn observe(&mut self, vt: &Vt, observed: Signal<'_>, replies: &mut Vec<u8>) {
         if let Some(interpreted) = status::interpret(observed) {
             self.apply(interpreted, vt, replies);
         }
+        self.changes
+            .extend(clipboard::copy(observed).map(Change::Clipboard));
     }
 
     fn apply(&mut self, interpreted: Interpreted<'_>, vt: &Vt, replies: &mut Vec<u8>) {
@@ -527,6 +540,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             Change::Status(status) => self.report_status(Some(status)),
             Change::Notification(notification) => self.report_notification(notification),
             Change::Progress(progress) => self.report_progress(progress),
+            Change::Clipboard(clipboard) => self.report_clipboard(clipboard),
         }
     }
 

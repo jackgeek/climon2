@@ -81,6 +81,7 @@ prefix:
 | prefix+x | Exit the monitor |
 | prefix+s | Open the session list |
 | prefix+j | Jump to the session that needs attention |
+| prefix+c | Send the session's last copy to your clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)) |
 | prefix+? | Show this dialog |
 
 Below them it lists the selector's own keys under **In the session list**:
@@ -283,6 +284,25 @@ No toast announces a final outcome the monitor already knew at startup or at
 its first connection to the session: only one learned after the row was seen
 running (owner decision on #115).
 Animation never blocks session switching, selector input, resize or exit.
+
+### Clipboard copy toasts
+
+**Implemented ([#476](https://github.com/jackgeek/climon2/issues/476), owner
+decisions of 2026-11-29).** Every
+[clipboard copy](../../../../GLOSSARY.md#status-and-attention) a connected
+session reports raises a toast through the same queue, viewed or not, with
+no deduplication. Its title names the session and the size, never the copied
+text: `<label>: copied <size>`, the size in bytes below 1 KiB (`512 B`) and
+otherwise in KiB to one decimal place (`1.2 KiB`, `64 KiB`). Its hint row
+says how to send it: `<prefix> then c sends it to your clipboard` for the
+active session (the selected one, or the selector's highlighted row while
+the selector is open), and `select it and press <prefix> then c` for another
+one. A copy too large to offer toasts `<label>: copy too large to offer
+(over 64 KiB)`, with the row `the previous copy is still available` when the
+session still holds one. `monitor.show_key_hints` false drops the key hints,
+not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
+the top row's error slot, like prefix+j's, not a toast. Under
+`client.clipboard` `"passthrough"`, copies raise no toast.
 
 Accepted prototype timings are 400 ms drawing, 2 seconds title hold,
 300 ms text fade, then 400 ms erasure, and the monitor uses them (#115). The

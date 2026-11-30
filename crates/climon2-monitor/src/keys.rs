@@ -9,6 +9,8 @@ pub(crate) enum Action {
     Jump,
     /// Opens the selector.
     SessionList,
+    /// Sends the active session's held copy to the host's clipboard (#476).
+    Copy,
     KeyIntroduction,
 }
 
@@ -30,8 +32,8 @@ pub(crate) const EXIT: Binding = Binding {
 
 /// Every prefix action, in the order the key introduction lists them
 /// (selector document, "Key introduction and help"; owner decision on #114:
-/// help lists prefix+j too).
-pub(crate) const BINDINGS: [Binding; 4] = [
+/// help lists prefix+j too; #476: and prefix+c).
+pub(crate) const BINDINGS: [Binding; 5] = [
     EXIT,
     Binding {
         key: b's',
@@ -44,6 +46,11 @@ pub(crate) const BINDINGS: [Binding; 4] = [
         label: "Jump to the session that needs attention",
     },
     Binding {
+        key: b'c',
+        action: Action::Copy,
+        label: "Send the session's last copy to your clipboard",
+    },
+    Binding {
         key: b'?',
         action: Action::KeyIntroduction,
         label: "Show this dialog",
@@ -51,7 +58,7 @@ pub(crate) const BINDINGS: [Binding; 4] = [
 ];
 
 /// The action `byte` completes after a prefix, if any: only lowercase s,
-/// x, j and ?.
+/// x, j, c and ?.
 pub(crate) fn action(byte: u8) -> Option<Action> {
     BINDINGS
         .iter()
