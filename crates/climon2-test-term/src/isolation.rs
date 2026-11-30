@@ -1,6 +1,6 @@
 use crate::ownership;
+use crate::{TempHome, runtime_directory};
 use portable_pty::CommandBuilder;
-use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::Read,
@@ -10,7 +10,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tempfile::TempDir;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -130,7 +129,7 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
 }
 
 pub struct Isolation {
-    directory: TempDir,
+    directory: TempHome,
     id: String,
 }
 
@@ -150,6 +149,8 @@ impl Isolation {
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         );
         ownership::register(&id, directory.path());
+        let climon2_home = directory.path().join("climon2");
+        let directory = TempHome::new(directory, climon2_home);
         Self { directory, id }
     }
 
@@ -210,16 +211,7 @@ impl Isolation {
                 );
             }
         }
-        let canonical = self.climon2_home().canonicalize().expect("canonical home");
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(canonical.as_os_str().as_encoded_bytes())
-        );
-        let runtime = PathBuf::from(format!(
-            "/tmp/climon2-{}-{}",
-            nix::unistd::getuid(),
-            &digest[..8]
-        ));
+        let runtime = runtime_directory(&self.climon2_home());
         if runtime.exists() {
             use std::os::unix::fs::FileTypeExt;
             for entry in fs::read_dir(runtime).expect("scan runtime directory") {
