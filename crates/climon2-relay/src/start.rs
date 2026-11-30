@@ -23,7 +23,6 @@ use climon2_core::{
 use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{Hello, StaticKey, display_name};
 use climon2_platform::{
-    handover::{self, Handover},
     home,
     home_lock::{self, Held, Taken},
     host_name,
@@ -68,6 +67,9 @@ pub(crate) struct Serving {
     pub(crate) address: SocketAddr,
     /// The installation it runs from, if it runs from one.
     pub(crate) executables: Option<ExecutableHome>,
+    /// What the upgrade restart starts the new relay with; Windows restarts
+    /// in #551.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) arguments: RelayArgs,
     lock: Held,
 }
@@ -75,10 +77,11 @@ pub(crate) struct Serving {
 impl Serving {
     /// Closes every link for an upgrade, as [`Links::restart`] does, and
     /// gives the listener and the lock up for the relay that takes this
-    /// one's place.
-    pub(crate) fn restart(self) -> io::Result<Handover> {
+    /// one's place. Windows restarts for an upgrade in #551.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn restart(self) -> io::Result<(LinkListener, Held)> {
         let listener = self.links.restart()?;
-        Ok(Handover::new(listener, self.lock))
+        Ok((listener, self.lock))
     }
 }
 
@@ -106,7 +109,7 @@ impl Startup {
             restarted: false,
             limits: config.limits,
         };
-        start.claimed(home, address, handed(environment))
+        start.claimed(home, address, crate::native::handed(environment))
     }
 }
 
@@ -137,7 +140,7 @@ impl Start {
 
     /// The start that takes over what `value` hands over.
     fn taken_over(self, value: &OsString, home: HomeLayout) -> io::Result<Startup> {
-        let (listener, lock) = take_over(value, &home)?.into_parts();
+        let (listener, lock) = take_over(value, &home)?;
         let restarted = Self {
             restarted: true,
             ..self
@@ -365,20 +368,10 @@ fn already_running(holder: &str) -> String {
     format!("{relay} ({holder})")
 }
 
-/// What `environment` hands over from a relay that restarted for an
-/// upgrade, if it was started by one.
-fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
-    let (_, value) = environment
-        .iter()
-        .rev()
-        .find(|(name, _)| name == handover::VARIABLE)?;
-    Some(value)
-}
-
 /// The listener and the lock that `value` hands over to this relay from
 /// the one it replaces. One that is not both is a start failure.
-fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<Handover> {
-    Handover::take(value, &home.links().join(LOCK)).map_err(|error| {
+fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<(LinkListener, Held)> {
+    crate::native::take_over(value, &home.links().join(LOCK)).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("cannot take over from the relay that restarted for an upgrade: {error}"),
@@ -406,10 +399,11 @@ fn listen(address: SocketAddr) -> io::Result<(LinkListener, SocketAddr)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::{
         fs,
         net::{Ipv4Addr, TcpListener, TcpStream},
-        os::unix::fs::PermissionsExt,
     };
 
     fn home() -> tempfile::TempDir {
@@ -457,6 +451,9 @@ mod tests {
         Startup::in_home(any_port(), home.path(), &[]).expect("the home is free again");
     }
 
+    /// Windows' private descriptor is the platform seam's to check
+    /// (`key_storage_windows`, `home_lock_windows`).
+    #[cfg(unix)]
     #[test]
     fn the_lock_is_an_owner_only_file_in_an_owner_only_links_folder() {
         let home = home();
@@ -576,8 +573,11 @@ mod tests {
             let home = home();
             drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
             let path = home.path().join("links").join(file);
-            fs::write(&path, "{").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            // Created owner-only, as the store creates its files.
+            let _ = fs::remove_file(&path);
+            private::create_new_file(&path)
+                .and_then(|mut damaged| std::io::Write::write_all(&mut damaged, b"{"))
+                .unwrap();
             let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
             assert!(
                 text.starts_with(&format!("damaged pairing file {file}")),
@@ -591,9 +591,13 @@ mod tests {
 
     /// What a restarting relay hands over, named as its environment names
     /// it to the relay that takes its place.
+    #[cfg(unix)]
     fn handed_over(serving: Serving) -> Vec<(OsString, OsString)> {
         let mut command = std::process::Command::new("/bin/true");
-        serving.restart().unwrap().pass(&mut command).unwrap();
+        let (listener, lock) = serving.restart().unwrap();
+        climon2_platform::handover::Handover::new(listener, lock)
+            .pass(&mut command)
+            .unwrap();
         command
             .get_envs()
             .map(|(name, value)| (name.to_owned(), value.unwrap().to_owned()))
@@ -603,13 +607,14 @@ mod tests {
     /// REV-08 (#509): a relay started by one restarting for an upgrade
     /// takes over its listener, whatever its own arguments ask for, and its
     /// home's lock, which it notes as its own.
+    #[cfg(unix)]
     #[test]
     fn rev_08_a_relay_handed_over_takes_the_listener_and_the_lock() {
         let home = home();
         let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
         let address = first.address();
         let environment = handed_over(first.serve());
-        assert_eq!(environment[0].0, handover::VARIABLE);
+        assert_eq!(environment[0].0, climon2_platform::handover::VARIABLE);
         let early = TcpStream::connect(address).unwrap();
 
         let next = Startup::in_home(any_port(), home.path(), &environment).unwrap();
@@ -633,6 +638,7 @@ mod tests {
 
     /// REV-08 (RT14): a hold survives the upgrade restart: the relay
     /// handed over keeps the hold its store records, and every pairing.
+    #[cfg(unix)]
     #[test]
     fn rev_08_a_relay_handed_over_keeps_a_recorded_hold() {
         let home = home();
@@ -658,10 +664,11 @@ mod tests {
 
     /// A hand-over that names no listener and lock refuses the start; it
     /// never falls back to locking and binding afresh.
+    #[cfg(unix)]
     #[test]
     fn a_hand_over_that_is_not_one_refuses_the_start() {
         let home = home();
-        let environment = environment(&[(handover::VARIABLE, "3")]);
+        let environment = environment(&[(climon2_platform::handover::VARIABLE, "3")]);
         assert_eq!(
             refusal(Startup::in_home(any_port(), home.path(), &environment)),
             "cannot take over from the relay that restarted for an upgrade: \

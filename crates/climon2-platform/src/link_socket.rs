@@ -10,11 +10,11 @@
 //! - [`LinkStream::read`] waits no longer than its deadline for bytes, and
 //!   [`LinkStream::write_some`] no longer than its deadline to send them.
 //! - [`LinkStream::limit_unsent`] keeps the system's buffer of written but
-//!   unsent bytes short (`TCP_NOTSENT_LOWAT`), and
-//!   [`LinkStream::wait_to_send_or_read`] waits until the stream can take
-//!   more or has bytes. Windows has no `TCP_NOTSENT_LOWAT`; its nearest is
-//!   the ideal send backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and
-//!   `SIO_IDEAL_SEND_BACKLOG_CHANGE`), for #548.
+//!   unsent bytes short (`TCP_NOTSENT_LOWAT`), and one write no longer
+//!   than the limit, and [`LinkStream::wait_to_send_or_read`] waits until
+//!   the stream can take more or has bytes. Windows has no
+//!   `TCP_NOTSENT_LOWAT` and takes a whole write while its buffer has any
+//!   room, so there the short writes alone keep it short (#548).
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
@@ -29,6 +29,7 @@ use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -36,9 +37,16 @@ use std::{
 #[derive(Debug)]
 pub struct LinkListener(TcpListener);
 
-/// One end of a connected TCP stream.
+/// One end of a connected TCP stream, and the most one write gives it.
 #[derive(Debug)]
-pub struct LinkStream(TcpStream);
+pub struct LinkStream(TcpStream, AtomicUsize);
+
+impl From<TcpStream> for LinkStream {
+    /// A stream whose writes are as long as they are given.
+    fn from(stream: TcpStream) -> Self {
+        Self(stream, AtomicUsize::new(usize::MAX))
+    }
+}
 
 /// Listens on `address`. Port 0 takes any free port, which
 /// [`LinkListener::local_address`] then reports.
@@ -54,7 +62,7 @@ pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
 /// Connects to `address`, giving up with `TimedOut` when no answer comes
 /// within `deadline`.
 pub fn dial(address: SocketAddr, deadline: Duration) -> io::Result<LinkStream> {
-    whole(deadline, |left| TcpStream::connect_timeout(&address, left)).map(LinkStream)
+    whole(deadline, |left| TcpStream::connect_timeout(&address, left)).map(LinkStream::from)
 }
 
 /// Connects to `address` as its user typed it: a host name or an IP literal,
@@ -126,7 +134,7 @@ impl LinkListener {
         // Some systems hand an accepted socket its listener's non-blocking
         // mode; a stream waits for its deadlines.
         stream.set_nonblocking(false)?;
-        Ok(LinkStream(stream))
+        Ok(LinkStream::from(stream))
     }
 }
 
@@ -156,6 +164,8 @@ impl LinkStream {
     /// so a fast peer is not slowed; to a slow one, what the system does
     /// not take waits with the caller, who may still reorder or drop it.
     pub fn limit_unsent(&self, bytes: u32) -> io::Result<()> {
+        let most = usize::try_from(bytes).unwrap_or(usize::MAX);
+        self.1.store(most, Ordering::Relaxed);
         native::limit_unsent(&self.0, bytes)
     }
 
@@ -173,11 +183,21 @@ impl LinkStream {
     /// Sends what of `bytes` the connection takes within `deadline`, and
     /// gives how many it took: none when the other end has stopped taking
     /// any, so a caller is never held up by a peer that reads nothing.
-    /// Every other failure is an error.
+    /// Every other failure is an error. It waits for room, then writes
+    /// without blocking, so the count is exact: a blocking send that times
+    /// out leaves a Windows socket in no known state, some of its bytes sent
+    /// (#548).
     pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
-        self.0.set_write_timeout(Some(deadline))?;
-        match self.0.write(bytes).map_err(expired) {
-            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(0),
+        let most = bytes.len().min(self.1.load(Ordering::Relaxed));
+        let mut watches = [native::watch(&self.0, Interest::Write)];
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Ok(0);
+        }
+        self.0.set_nonblocking(true)?;
+        let written = self.0.write(&bytes[..most]);
+        self.0.set_nonblocking(false)?;
+        match written {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(0),
             written => written,
         }
     }

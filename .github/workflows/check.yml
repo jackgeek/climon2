@@ -244,9 +244,10 @@ jobs:
       # themselves are macOS and Linux only.
       - name: Test the link code
         run: cargo test --locked -p climon2-link
-      # Monitor links are macOS and Linux only: the relay refuses on Windows.
-      # Its reader still replays every content fixture's events here (#518).
-      - name: Test the relay's Windows refusal and its fixture replay
+      # The relay's own tests on Windows, its fixture replay (#518) among
+      # them; this builds the climon2-relay.exe the packaged relay tests run
+      # (relay_windows.rs, #548).
+      - name: Test the relay and its fixture replay
         run: cargo test --locked -p climon2-relay
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
@@ -256,7 +257,7 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
       # The smoke test (packaged_windows.rs) installs the product from the zip.
-      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor and the smoke test
+      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
         shell: bash
         run: |
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"

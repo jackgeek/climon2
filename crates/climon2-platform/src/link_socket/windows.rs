@@ -58,12 +58,13 @@ pub(super) fn watch(socket: &impl AsSocket, interest: Interest) -> Watch<'_> {
     Watch::new(socket.as_socket(), interest)
 }
 
-/// Windows has no `TCP_NOTSENT_LOWAT`, so nothing is set: a stream's unsent
-/// bytes are left as Windows buffers them. Its nearest, the ideal send
-/// backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and `_CHANGE`), only reports how
-/// much a sender should keep queued and bounds nothing, and a small
-/// `SO_SNDBUF` would limit what is in flight too, slowing a fast peer. #548
-/// decides whether the relay needs a bound of its own here.
+/// Windows has no `TCP_NOTSENT_LOWAT`, so nothing is set: the shared writes
+/// no longer than the limit keep what Windows holds short (#548). Its
+/// nearest, the ideal send backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and
+/// `_CHANGE`), only reports how much a sender should keep queued. A small
+/// `SO_SNDBUF` would limit what is in flight too, slowing a fast peer, and
+/// on loopback saved only 48 KiB of the 208 KiB a peer that reads nothing
+/// takes in 16 KiB writes, most of which is that peer's receive window.
 pub(super) fn limit_unsent(_stream: &TcpStream, _bytes: u32) -> io::Result<()> {
     Ok(())
 }
