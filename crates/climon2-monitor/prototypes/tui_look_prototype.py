@@ -298,11 +298,10 @@ def small_drawer(ui, top, H, width, sel, hi, focused):
     ix, iy, iw, ih = ui.frame(0, top, width, H - top, color, " sessions ")
     y = iy
     for n, s in enumerate(SESSIONS):
-        lines = []
+        lines = [("status", s["status"])]
         if s["name"]:
             lines.append(("name", s["name"]))
         lines.append(("title", s["title"]))
-        lines.append(("status", s["status"]))
         lines.append(("sep", ""))
         for kind, text in lines:
             if y >= iy + ih:
@@ -317,13 +316,15 @@ def small_drawer(ui, top, H, width, sel, hi, focused):
                 cv.put(tx, y, cut(text, tw), st)
             elif kind == "status":
                 c, b, i = STATE[text]
-                machine = "" if s["machine"] == "local" else s["machine"] + "  "
+                machine = "" if s["machine"] == "local" else s["machine"]
                 lab = padded(text)
-                room = tw - len(lab)
+                room = tw - len(lab) - 1  # at least one space between
                 if machine and room < len(machine):
-                    machine = cut(machine.rstrip(), max(0, room - 1)) + (" " if room > 1 else "")
-                cv.put(tx, y, machine, TEXT)
-                cv.put(tx + len(machine), y, cut(lab, tw - len(machine)), state_sgr(text))
+                    machine = cut(machine, room) if room >= 2 else ""
+                lab = cut(lab, tw - (len(machine) + 1 if machine else 0))
+                cv.put(tx, y, lab, state_sgr(text))
+                if machine:
+                    cv.put(tx + tw - len(machine), y, machine, TEXT)
             else:
                 cv.put(ix, y, "─" * iw, MUTED)
             if mark:
