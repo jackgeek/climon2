@@ -1340,7 +1340,10 @@ mod tests {
     use std::{thread, time::Duration};
 
     /// A Remote holding only `threads`, each told to stop by its flag.
-    fn holding(threads: Vec<thread::JoinHandle<()>>, stopping: Arc<AtomicBool>) -> Remote {
+    pub(super) fn holding(
+        threads: Vec<thread::JoinHandle<()>>,
+        stopping: Arc<AtomicBool>,
+    ) -> Remote {
         let (report, heard) = mpsc::channel();
         let clock: LinkClock = Arc::new(crate::monitor::System);
         let threads = threads

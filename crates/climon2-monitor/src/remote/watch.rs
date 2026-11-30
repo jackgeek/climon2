@@ -182,13 +182,18 @@ impl Watcher {
         let store = climon2_platform::key_storage::KeyStore::open(&self.links)?;
         self.hold(&store)?;
         let relays = climon2_core::pairing::load_relays(&store)?;
-        let relays = relays.records().to_vec();
+        self.tell(relays.records().to_vec());
+        Ok(())
+    }
+
+    /// Tells of the store's `relays` when they changed since last told.
+    #[cfg(unix)]
+    fn tell(&mut self, relays: Vec<Relay>) {
         let now = seen(&relays);
         if now != self.sent {
             self.sent = now;
             let _ = self.report.send(Watched::Store(relays));
         }
-        Ok(())
     }
 
     /// Takes the lock if nobody holds it and the monitor is not stopping,
@@ -356,4 +361,39 @@ fn write(links: &std::path::Path, statuses: &[LinkStatus]) -> io::Result<()> {
 #[cfg(not(unix))]
 fn write(_: &std::path::Path, _: &[LinkStatus]) -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use climon2_core::layout::HomeLayout;
+    use climon2_platform::key_storage::KeyStore;
+
+    /// A live state that cannot be written is not taken as written: the
+    /// next publish writes it, once it can.
+    #[test]
+    fn a_live_state_not_written_is_written_once_it_can_be() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = HomeLayout::at(folder.path()).unwrap();
+        remote.holder = Holder::This;
+        let stale = LinkStatus {
+            relay_public_key: StoredKey::new([1; 32]),
+            state: "linked".into(),
+            release: None,
+            why: None,
+        };
+        remote.published = vec![stale.clone()];
+        std::fs::write(remote.home.links(), "not a folder").unwrap();
+
+        remote.publish();
+        assert_eq!(remote.published, [stale]);
+
+        std::fs::remove_file(remote.home.links()).unwrap();
+        remote.publish();
+        assert!(remote.published.is_empty());
+        let store = KeyStore::open(&remote.home.links()).unwrap();
+        let written = climon2_core::pairing::load_links_status(&store).unwrap();
+        assert_eq!(written, Some(Vec::new()));
+    }
 }
