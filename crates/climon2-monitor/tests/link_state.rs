@@ -6,7 +6,6 @@
 //! the overlay its relay's state calls for. The links run on a clock the
 //! test moves by hand, so every countdown is exact. Expectations come from
 //! the selector resolution of #199, items 2 to 4.
-#![cfg(unix)]
 
 mod common;
 

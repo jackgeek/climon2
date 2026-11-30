@@ -7,7 +7,6 @@
 //! the state is what the store knows. The status files here are written
 //! through the store's own format, as the monitor holding the links writes
 //! them.
-#![cfg(unix)]
 
 use climon2_core::{
     layout::HomeLayout,

@@ -18,32 +18,22 @@ mod cadence;
 mod consumer;
 mod delete;
 mod discovery;
-#[cfg(unix)]
-mod holder;
-// Only macOS and Linux hold links, so on Windows no relay is ever down.
-#[cfg_attr(not(unix), allow(dead_code))]
 mod down;
+mod holder;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
-#[cfg(unix)]
 pub mod links;
-#[cfg(unix)]
 pub mod listing;
 mod machine;
 mod monitor;
 mod pressure;
 mod reacquire;
-// Only macOS and Linux hold links, so on Windows nothing is redialled.
-#[cfg_attr(not(unix), allow(dead_code))]
 mod redial;
 mod registry;
-mod relays;
-#[cfg(unix)]
-pub mod remembered;
-// Only macOS and Linux hold links, so on Windows no stream is opened.
-#[cfg_attr(not(unix), allow(dead_code))]
 mod relayed;
+mod relays;
+pub mod remembered;
 mod remote;
 pub mod search;
 mod session;

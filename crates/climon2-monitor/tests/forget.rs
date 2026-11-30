@@ -6,7 +6,6 @@
 //! relay whose record the hub monitor's own user deletes is never dialled
 //! again, and a live link to it closes as "forgotten by the hub monitor".
 //! Each monitor runs its links on a clock the test moves by hand.
-#![cfg(unix)]
 
 mod common;
 

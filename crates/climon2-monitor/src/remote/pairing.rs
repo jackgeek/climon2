@@ -49,7 +49,6 @@ impl Remote {
 }
 
 /// Pairs with the relay at `address` by `pin`, as `c2 monitor pair` does.
-#[cfg(unix)]
 fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outcome {
     let paired = crate::links::pair_at(home, address, pin, largest_record);
     recorded(address, &paired);
@@ -59,7 +58,6 @@ fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outco
 
 /// Records what a pairing with the relay at `address` came to (R14): the
 /// relay's name and fingerprint, or why it did not pair; never the PIN.
-#[cfg(unix)]
 fn recorded(address: &str, paired: &Result<crate::Paired, crate::links::Unpaired>) {
     match paired {
         Ok(paired) => tracing::info!(
@@ -73,16 +71,9 @@ fn recorded(address: &str, paired: &Result<crate::Paired, crate::links::Unpaired
 }
 
 /// The relay `paired` with, and its record as it now stands.
-#[cfg(unix)]
 fn held(home: &HomeLayout, paired: crate::Paired) -> Outcome {
     let record = crate::links::remembered(home, &paired.relay);
     let record = record.map_err(|error| error.to_string())?;
     let record = record.ok_or_else(|| super::roster::FORGOTTEN.to_owned())?;
     Ok((paired, record))
-}
-
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-fn run(_: &HomeLayout, _: &str, _: Pin, _: u32) -> Outcome {
-    Err(super::roster::UNSUPPORTED.to_owned())
 }

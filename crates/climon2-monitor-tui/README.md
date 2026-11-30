@@ -18,8 +18,8 @@ is not 8 digits, and every pairing failure, exit 125. `forget`, `edit`,
 print nothing and exit 0; `list` prints NAME, STATE, VERSION, ADDRESS,
 LAST LINKED and FINGERPRINT, `-` for what is not known and the last link
 as a day in UTC, and `list --json` one line of JSON with the pairing date
-and why a link is down (`src/commands/mod.rs`). On Windows every link
-command refuses (`src/pair/windows.rs`, `src/commands/windows.rs`).
+and why a link is down (`src/commands/mod.rs`). The same link commands
+run on Windows (#549).
 
 It holds what belongs to a terminal and to no other device: checking that
 stdin and stdout are terminals, entering and releasing the host, decoding the

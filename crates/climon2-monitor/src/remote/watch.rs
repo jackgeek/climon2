@@ -23,11 +23,7 @@ use std::{
 };
 
 /// The links lock, while this monitor holds it.
-#[cfg(unix)]
 pub(super) type Held = climon2_platform::home_lock::Held;
-/// No monitor holds links on Windows.
-#[cfg(not(unix))]
-pub(super) type Held = ();
 
 /// The links lock, shared by the monitor's [`Remote`], which lets it go as
 /// it stops, and the watcher, which takes it once it is free.
@@ -47,7 +43,6 @@ pub(crate) const HELD_ELSEWHERE: &str =
 
 /// Who holds a home's links (ST13).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Holder {
     /// Nobody: the home has no `links/` folder, so nothing is remembered.
     #[default]
@@ -59,7 +54,6 @@ pub(crate) enum Holder {
 }
 
 /// What the watcher tells the monitor's [`Remote`].
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Watched {
     /// Who holds the links now.
     Holder(Holder),
@@ -100,7 +94,6 @@ fn seen(relays: &[Relay]) -> Vec<Seen> {
 }
 
 /// The watcher's thread and what it shares: the lock, while it holds it.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) struct Watcher {
     links: std::path::PathBuf,
     lock: Lock,
@@ -111,7 +104,6 @@ pub(super) struct Watcher {
 }
 
 /// Who holds `links`, taking the lock if nobody does, and the lock taken.
-#[cfg(unix)]
 pub(super) fn holder(links: &std::path::Path) -> io::Result<(Holder, Option<Held>)> {
     if !links.exists() {
         return Ok((Holder::Nobody, None));
@@ -122,16 +114,9 @@ pub(super) fn holder(links: &std::path::Path) -> io::Result<(Holder, Option<Held
     Ok((holder, lock))
 }
 
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-pub(super) fn holder(_: &std::path::Path) -> io::Result<(Holder, Option<Held>)> {
-    Ok((Holder::Nobody, None))
-}
-
 impl Watcher {
     /// A watcher of `links`, held as `holder` with `lock`, which has seen
     /// `relays`; and where it tells what it sees.
-    #[cfg(unix)]
     pub(super) fn new(
         links: std::path::PathBuf,
         (holder, lock): (Holder, &Lock),
@@ -153,7 +138,6 @@ impl Watcher {
 
     /// Watches every [`REST`] on a thread of its own until the monitor
     /// stops, logging to `dispatch`; a read that fails is tried again.
-    #[cfg(unix)]
     pub(super) fn spawn(
         mut self,
         dispatch: tracing::Dispatch,
@@ -174,7 +158,6 @@ impl Watcher {
 
     /// One look: once the home has a `links/` folder, takes its lock if
     /// nobody holds it, and tells of the store's relays when they changed.
-    #[cfg(unix)]
     fn turn(&mut self) -> io::Result<()> {
         if !self.links.exists() {
             return Ok(());
@@ -193,7 +176,6 @@ impl Watcher {
 
     /// Takes the lock if nobody holds it and the monitor is not stopping,
     /// and tells when that changes who holds the links.
-    #[cfg(unix)]
     fn hold(&mut self, store: &climon2_platform::key_storage::KeyStore) -> io::Result<()> {
         use std::sync::atomic::Ordering;
         let mut lock = locked(&self.lock);
@@ -347,13 +329,6 @@ fn waits_known(known: &Known) -> bool {
 
 /// Writes `statuses` as the live link states in the `links/` folder at
 /// `links`.
-#[cfg(unix)]
 fn write(links: &std::path::Path, statuses: &[LinkStatus]) -> io::Result<()> {
     crate::holder::publish(links, statuses)
-}
-
-/// No monitor holds links on Windows, so none writes their state.
-#[cfg(not(unix))]
-fn write(_: &std::path::Path, _: &[LinkStatus]) -> io::Result<()> {
-    Ok(())
 }
