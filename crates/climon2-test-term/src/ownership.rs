@@ -156,6 +156,16 @@ struct Tracker {
 }
 
 impl Tracker {
+    /// Owns a terminal root spawned with `marker`; it leads a new session.
+    fn adopt(&mut self, marker: &str, pid: i32) {
+        if let Some(owned) = self.tests.get_mut(marker) {
+            owned.sessions.insert(pid);
+            if let Some(root) = process(pid) {
+                owned.take(&root);
+            }
+        }
+    }
+
     fn scan(&mut self) -> Vec<Process> {
         let mut table: Vec<_> = pids().into_iter().filter_map(process).collect();
         let leases: HashMap<_, _> = self
@@ -198,9 +208,18 @@ impl Tracker {
 
 static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Mutex::default);
 static SAMPLER: Once = Once::new();
+/// Terminal roots spawned since the tracker was last taken, as `(marker, pid)`. A sample
+/// holds the tracker for seconds on a loaded host, and a spawn's caller acts as soon as its
+/// child runs, so a spawn records its root here and whoever takes the tracker next adopts it.
+static SPAWNED: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new());
 
 fn tracker() -> MutexGuard<'static, Tracker> {
-    TRACKER.lock().expect("process tracker lock")
+    let mut tracker = TRACKER.lock().expect("process tracker lock");
+    let spawned = std::mem::take(&mut *SPAWNED.lock().expect("spawned roots lock"));
+    for (marker, pid) in spawned {
+        tracker.adopt(&marker, pid);
+    }
+    tracker
 }
 
 pub(crate) fn register(marker: &str, directory: &Path) {
@@ -250,15 +269,13 @@ pub(crate) fn forget(marker: &str) {
     tracker().tests.remove(marker);
 }
 
-/// Records a terminal root spawned with `marker`; it leads a new session.
+/// Records a terminal root spawned with `marker`, without waiting for a sample in progress;
+/// the next to take the tracker adopts it.
 pub(crate) fn adopt(marker: &str, pid: i32) {
-    let mut tracker = tracker();
-    if let Some(owned) = tracker.tests.get_mut(marker) {
-        owned.sessions.insert(pid);
-        if let Some(root) = process(pid) {
-            owned.take(&root);
-        }
-    }
+    SPAWNED
+        .lock()
+        .expect("spawned roots lock")
+        .push((marker.to_owned(), pid));
 }
 
 /// The live processes owned by `marker`, as `(pid, name)`.
@@ -479,4 +496,34 @@ fn argument_limit() -> usize {
         std::io::Error::last_os_error()
     );
     usize::try_from(limit).expect("positive kern.argmax")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// A spawned terminal root is recorded while a sample holds the tracker,
+    /// as one does for seconds on a loaded host, and is owned once the
+    /// sample ends: the spawn's caller acts as soon as its child runs.
+    #[test]
+    fn a_root_is_adopted_without_waiting_for_a_sample_in_progress() {
+        let isolation = crate::Isolation::new();
+        let marker = isolation.id().to_owned();
+        let root = i32::try_from(std::process::id()).expect("pid fits i32");
+        let sample = tracker();
+        let (adopted, done) = mpsc::channel();
+        let adopter = {
+            let marker = marker.clone();
+            thread::spawn(move || {
+                adopt(&marker, root);
+                let _ = adopted.send(());
+            })
+        };
+        let waited = done.recv_timeout(Duration::from_secs(5));
+        drop(sample);
+        adopter.join().expect("adopter");
+        assert!(waited.is_ok(), "the spawn waited for the sample");
+        assert!(live(&marker).iter().any(|(pid, _)| *pid == root));
+    }
 }
