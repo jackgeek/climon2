@@ -4882,7 +4882,10 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
 /// controlled once eligible. Slow's Open stays unanswered until the test
 /// releases it, so Slow is the late session whatever the host's speed;
 /// Held's client fails at its own start deadline soon after collection
-/// ends, and its row then shows that failure instead.
+/// ends, and its row then shows that failure instead. Its passive retry
+/// (#116) waits beyond the test: a retried start still under way at prefix+x
+/// would fail at its deadline during shutdown and fail the exit, however
+/// slowly the test reaches prefix+x.
 #[test]
 fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible() {
     // Wide enough for the late note beside the held row's label.
@@ -4901,6 +4904,7 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             serde_json::json!({
                 "scheduling": {"starts": 1},
                 "deadlines": {"start_ms": 10_000, "operation_ms": 120_000},
+                "retry": {"initial_ms": 120_000, "cap_ms": 120_000},
             }),
         );
         let go = package.isolation.home().join("slow.go");
