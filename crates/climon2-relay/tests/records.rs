@@ -5,7 +5,6 @@
 //! and the relay interface resolution (#408). A test build's relay moves
 //! its long timers on by what the file `CLIMON2_RELAY_CLOCK` names holds,
 //! so the minute and the day are waited out at once.
-#![cfg(unix)]
 
 use climon2_link::{
     Hello, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, Revisions,
@@ -33,7 +32,7 @@ fn start(home: &Isolation, rows: u16, env: &[(&str, &str)]) -> Terminal {
     for (name, value) in env {
         relay.env(name, value);
     }
-    Terminal::spawn(relay, rows, 200).unwrap()
+    home.terminal(relay, rows, 200)
 }
 
 /// Waits for the listening screen and gives the address it listens on.
@@ -55,6 +54,8 @@ fn shows(terminal: &mut Terminal, text: &str) {
 }
 
 /// Waits until the screen no longer shows `text`.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn hides(terminal: &mut Terminal, text: &str) {
     if terminal
         .wait_for_screen(TIMEOUT, |screen| !screen.contains(text))
@@ -130,6 +131,8 @@ fn until_logged(home: &Isolation, text: &str, count: usize) -> String {
 }
 
 /// The lines inside the events pane on `screen`.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn events(screen: &str) -> Vec<String> {
     let below = screen
         .lines()
@@ -144,6 +147,8 @@ fn events(screen: &str) -> Vec<String> {
 
 /// Whether the events pane on `screen` holds `count` cancellations, each
 /// drawn whole: a pane read mid-redraw has a line cut short.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn cancelled(screen: &str, count: usize) -> bool {
     let shown = events(screen);
     shown.len() == count
@@ -154,6 +159,8 @@ fn cancelled(screen: &str, count: usize) -> bool {
 
 /// Waits until the events pane holds `count` cancellations, each drawn
 /// whole, and gives them.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
     let held = |screen: &str| cancelled(screen, count);
     if terminal.wait_for_screen(TIMEOUT, held).is_err() {
@@ -164,6 +171,8 @@ fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
 
 /// Mints an invitation and cancels it with Escape, which leaves an event
 /// line, `cancels` times.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
     for _ in 0..cancels {
         terminal.send("p").unwrap();
@@ -173,6 +182,8 @@ fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
     }
 }
 
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -182,6 +193,8 @@ fn now() -> u64 {
 
 /// A time zone whose midnight comes `ahead` seconds from `wall`, as `TZ`
 /// spells it: POSIX counts its offset west of UTC.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn midnight_in(wall: u64, ahead: u64) -> String {
     let local = (86_400 - ahead) as i64;
     let mut ahead_of_utc = local - (wall % 86_400) as i64;
@@ -204,7 +217,10 @@ fn midnight_in(wall: u64, ahead: u64) -> String {
 /// LOG-02 (R4-5): every events-pane line is also an INFO record. The pane
 /// stamps each line with the relay machine's local time, and with the date
 /// once the line is from an earlier day; it keeps the last 200 lines and
-/// starts empty on every start. The log stays UTC.
+/// starts empty on every start. The log stays UTC. The relay's zone is
+/// given through the POSIX `TZ` variable, which Windows ignores; the
+/// stamping itself is shared code, with unit tests of its own.
+#[cfg(unix)]
 #[test]
 fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let home = Isolation::new();

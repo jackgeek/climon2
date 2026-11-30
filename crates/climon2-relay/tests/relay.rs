@@ -5,9 +5,11 @@
 //! executable resolution (#194) and the command-surface resolution (#478).
 //! The dashboard's states, panes and boxes, RLY-04 to RLY-06, come from the
 //! relay interface resolution (#408) (#510).
-#![cfg(unix)]
 
-use climon2_test_term::{InputTerminal, Isolation, Modes, Terminal, process_command};
+#[cfg(unix)]
+use climon2_test_term::InputTerminal;
+use climon2_test_term::{Isolation, Modes, Terminal, process_command};
+#[cfg(unix)]
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -37,7 +39,7 @@ fn start(home: &Isolation, args: &[&str]) -> Terminal {
 fn start_sized(home: &Isolation, args: &[&str], rows: u16, cols: u16) -> Terminal {
     let mut relay = home.command(RELAY);
     relay.args(args);
-    Terminal::spawn(relay, rows, cols).unwrap()
+    home.terminal(relay, rows, cols)
 }
 
 /// Waits for the pair box to show the PIN of a new invitation, with the
@@ -139,8 +141,12 @@ fn free_port() -> u16 {
 
 /// After a clean stop: the status, the shell's screen and modes back, and no
 /// log named.
-fn assert_stopped(terminal: &mut Terminal, status: i32) {
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), status);
+fn assert_stopped(terminal: &mut Terminal, status: u32) {
+    // A Unix status is an i32 and a Windows one a u32.
+    assert_eq!(
+        i64::from(terminal.wait_exit(TIMEOUT).unwrap()),
+        i64::from(status)
+    );
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
     let screen = terminal.screen();
     assert!(!screen.contains("Listening"), "{screen}");
@@ -224,13 +230,16 @@ fn an_idle_relay_keeps_running_whatever_else_is_typed() {
     terminal.send("x\x03q\r").unwrap();
     terminal.send("\x1bs").unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    kill(Pid::from_raw(terminal.pid()), None).expect("the relay still runs");
     assert_eq!(listening(&mut terminal), address);
+    TcpStream::connect_timeout(&address, TIMEOUT).expect("the relay still runs");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }
 
-/// RLY-02 (CM5): SIGTERM stops the relay cleanly with status 143.
+/// RLY-02 (CM5): SIGTERM stops the relay cleanly with status 143. Windows
+/// has no signals and no 143 (RLY-02-W); its console events are
+/// `climon2-cli`'s `relay_windows.rs`.
+#[cfg(unix)]
 #[test]
 fn sigterm_stops_the_relay_with_143() {
     let home = Isolation::new();
@@ -242,7 +251,9 @@ fn sigterm_stops_the_relay_with_143() {
 }
 
 /// RLY-02 (CM5): a closing terminal hangs the relay up, which stops it
-/// cleanly with status 129.
+/// cleanly with status 129. Windows has no SIGHUP: closing the console is
+/// `relay_windows.rs`'s `closing_the_console_stops_the_relay_with_129`.
+#[cfg(unix)]
 #[test]
 fn a_hangup_signal_stops_the_relay_with_129() {
     let home = Isolation::new();
@@ -253,7 +264,10 @@ fn a_hangup_signal_stops_the_relay_with_129() {
 }
 
 /// RLY-02 (CM5): a terminal whose input has closed stops the relay cleanly
-/// with status 129, whether or not a signal came with it.
+/// with status 129, whether or not a signal came with it. A Unix terminal
+/// device; on Windows the console's input closes only with the console,
+/// `relay_windows.rs`'s `closing_the_console_stops_the_relay_with_129`.
+#[cfg(unix)]
 #[test]
 fn closed_terminal_input_stops_the_relay_with_129() {
     let home = Isolation::new();
@@ -400,7 +414,7 @@ fn adv_03_the_relay_refuses_to_start_in_a_nested_session() {
     nested.args(["--listen", "127.0.0.1:0"]);
     nested.env(session.0, session.1);
     nested.env("CLIMON2_SESSION_DEPTH", "2");
-    let mut terminal = Terminal::spawn(nested, ROWS, COLS).unwrap();
+    let mut terminal = home.terminal(nested, ROWS, COLS);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     let reason =
@@ -414,7 +428,7 @@ fn adv_03_the_relay_refuses_to_start_in_a_nested_session() {
     inside.args(["--listen", "127.0.0.1:0"]);
     inside.env(session.0, session.1);
     inside.env("CLIMON2_SESSION_DEPTH", "1");
-    let mut terminal = Terminal::spawn(inside, ROWS, COLS).unwrap();
+    let mut terminal = home.terminal(inside, ROWS, COLS);
     listening(&mut terminal);
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
@@ -542,7 +556,15 @@ fn a_clean_stop_names_no_log_and_the_log_records_the_run() {
     assert_links_are_private(&home.climon2_home());
 }
 
+/// The links folder and everything in it is owner-only. On Windows that is
+/// the private descriptor, which #550's blanket check reads (ADR 0013).
+#[cfg(not(unix))]
+fn assert_links_are_private(home: &Path) {
+    assert!(home.join("links").is_dir());
+}
+
 /// The links folder and everything in it is owner-only.
+#[cfg(unix)]
 fn assert_links_are_private(home: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let links = home.join("links");
@@ -622,7 +644,7 @@ fn lim_02_relay_limits_are_read_once_at_the_start_and_logged() {
 fn refusal(home: &Isolation) -> String {
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
-    let mut terminal = Terminal::spawn(relay, 12, 400).unwrap();
+    let mut terminal = home.terminal(relay, 12, 400);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen();
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
@@ -866,13 +888,27 @@ fn wrong(pin: &str) -> String {
     format!("{}{last}", &digits[..7])
 }
 
-/// Today in UTC, as `2026-11-28`.
+/// Today in UTC, as `2026-11-28`, from the days since the Unix epoch
+/// (Howard Hinnant's civil-from-days), so no platform's `date` is needed.
 fn today() -> String {
-    let output = std::process::Command::new("date")
-        .args(["-u", "+%Y-%m-%d"])
-        .output()
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let days = (seconds / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let of_era = days.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// RLY-04, RLY-05, PAIR-02 at the Relay layer (X3, RT1-5, RT10, RT12-13):
@@ -1068,8 +1104,13 @@ fn rly_06_a_running_relay_has_no_control_surface_but_its_screen() {
         for entry in fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
             let kind = entry.file_type().unwrap();
-            use std::os::unix::fs::FileTypeExt;
-            assert!(!kind.is_socket(), "{}", entry.path().display());
+            // A Windows relay could make no Unix socket; its home holds only
+            // files and folders.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt;
+                assert!(!kind.is_socket(), "{}", entry.path().display());
+            }
             if kind.is_dir() {
                 stack.push(entry.path());
             }
