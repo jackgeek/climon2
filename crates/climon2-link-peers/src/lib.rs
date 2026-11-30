@@ -13,15 +13,19 @@
 //!   sessions' clients.
 //! - [`proxy`]: the on-path proxy, which stands for every attacker on the
 //!   path of a monitor link.
+//! - [`reader`]: a stand-in hub monitor that opens one stream and reads it
+//!   at a pace the test chooses.
 
 pub mod hostile;
 pub mod hub;
 pub mod played;
 pub mod proxy;
+pub mod reader;
 pub mod stand_in;
 
 /// What a link peer's tests read of how a link ended, and what they build
 /// a stand-in relay's sessions and scripts from.
 pub use climon2_link::{
-    Advertisement, Ended, HubClose, Link, Next, RelayClose, RelayEnd, RelayRecord, Session,
+    Advertisement, EndReason, Ended, HubClose, Link, Next, RelayClose, RelayEnd, RelayRecord,
+    RelayStream, Session,
 };

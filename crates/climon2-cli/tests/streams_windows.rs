@@ -301,6 +301,9 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             shows(&mut attach, "SIZE 24 80");
             assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
             past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
+            // The local monitor's Escape may have reached Alpha if control
+            // came first; from here only the attachment types.
+            forget_received(&relay, "Alpha");
             attach.send("from the relay's machine").unwrap();
             received_by(&relay, "Alpha", "from the relay's machine");
 
