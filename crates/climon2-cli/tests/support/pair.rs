@@ -41,6 +41,19 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// The title of the session every relay home starts with.
 pub const RELAYED: &str = "RELAYED";
 
+/// How long one whole Pair test may take outside every job.
+const OUTSIDE: Duration = Duration::from_secs(300);
+
+/// Runs `body` as the test `name` outside every job, through the relay its
+/// binary declares with `climon2_test_term::outside_relay!`: cargo and the
+/// CI runner run tests in a job that refuses breakaway, and a daemon must
+/// leave every job, as it does under a real host.
+pub fn outside(name: &str, body: impl FnOnce()) {
+    if !climon2_test_term::rerun_outside(name, OUTSIDE) {
+        body();
+    }
+}
+
 /// The host model's settings, with no job around the shell.
 fn hosted(model: HostModel) -> HostSettings {
     HostSettings {
@@ -68,12 +81,21 @@ impl RelayHome {
     /// `model`, and waits until the relay shows the address it listens on;
     /// `None` where `pwsh` is missing locally.
     pub fn start(model: HostModel) -> Option<Self> {
+        Self::start_in(model, Home::new(), "127.0.0.1:0")
+    }
+
+    /// As [`RelayHome::start`], listening on `listen`.
+    pub fn start_on(model: HostModel, listen: &str) -> Option<Self> {
+        Self::start_in(model, Home::new(), listen)
+    }
+
+    /// As [`RelayHome::start`], in the home `home`, listening on `listen`.
+    pub fn start_in(model: HostModel, home: Home, listen: &str) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
-        let (package, home) = (Package::new(), Home::new());
+        let package = Package::new();
         fs::create_dir_all(work(&home)).unwrap();
-        fs::write(work(&home).join("session.ps1"), SESSION).unwrap();
-        let session = headless(&package, &home, &pwsh);
-        let (terminal, listen) = relay(&package, &home, &pwsh, model, "127.0.0.1:0");
+        let session = headless(&package, &home, &pwsh, SESSION);
+        let (terminal, listen) = relay(&package, &home, &pwsh, model, listen);
         Some(Self {
             terminal,
             package,
@@ -99,9 +121,16 @@ impl RelayHome {
     /// stopped: its hub monitors redial.
     pub fn start_again(&mut self) {
         let listen = self.listen.to_string();
-        let (terminal, address) = relay(&self.package, &self.home, &self.pwsh, self.model, &listen);
-        assert_eq!(address, self.listen);
+        self.start_again_on(&listen);
+        assert_eq!(self.listen.to_string(), listen);
+    }
+
+    /// Starts the relay again, once it has stopped, listening on `listen`,
+    /// as a relay moved to another address is.
+    pub fn start_again_on(&mut self, listen: &str) {
+        let (terminal, address) = relay(&self.package, &self.home, &self.pwsh, self.model, listen);
         self.terminal = terminal;
+        self.listen = address;
     }
 
     /// Presses the pair key and gives the PIN the pair box shows, over the
@@ -149,6 +178,73 @@ impl RelayHome {
 
     pub fn screen(&self) -> String {
         self.terminal.screen()
+    }
+
+    /// Row `row` of the relay's screen, without trailing blanks.
+    pub fn row(&self, row: usize) -> String {
+        self.terminal.row(row).trim_end().to_owned()
+    }
+
+    /// Whether the relay's console has rung its bell.
+    pub fn rang(&self) -> bool {
+        self.terminal
+            .host_signals()
+            .contains(&climon2_test_term::HostSignal::Bell)
+    }
+
+    /// Starts another headless session in the relay's home running the
+    /// `pwsh` script `script`, which gets the work folder as its one
+    /// argument and must end once that holds `finish`; its id.
+    pub fn headless(&self, script: &str) -> String {
+        headless(&self.package, &self.home, &self.pwsh, script)
+    }
+
+    /// Stops the relay from its menu and starts it again on the address it
+    /// listened on: every link to it drops, and its hub monitors redial.
+    /// `between` runs while it is stopped.
+    pub fn restart(&mut self, between: impl FnOnce()) {
+        self.press_stop();
+        self.exited(0);
+        between();
+        self.start_again();
+    }
+
+    /// Forgets, from the relay's forget box, the hub monitor whose key
+    /// fingerprint starts with `print`: opens the box, moves the highlight
+    /// down to it, chooses it, moves to Forget and confirms.
+    pub fn forget(&mut self, print: &str) {
+        self.press("f");
+        self.wait_for("┌ Forget a hub monitor ");
+        let highlighted = |screen: &str| {
+            let lines: Vec<_> = screen.lines().collect();
+            lines
+                .windows(2)
+                .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
+        };
+        let deadline = Instant::now() + TIMEOUT;
+        while !highlighted(&self.screen()) {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            self.press("\x1b[B");
+            thread::sleep(Duration::from_millis(300));
+        }
+        self.press("\r");
+        self.wait_for("│ Are you sure you want to forget ");
+        self.press("\x1b[C");
+        self.wait_for("│   Cancel     [ Forget ]");
+        self.press("\r");
+        let deadline = Instant::now() + TIMEOUT;
+        while self.screen().contains("Are you sure") {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Kills the relay outright with `TerminateProcess`, as a crash or a
+    /// power loss ends it: it leaves nothing and closes nothing
+    /// deliberately.
+    pub fn kill(&mut self) {
+        climon2_test_term::end_process(self.pid());
+        self.exited(1);
     }
 
     /// Types `keys` at the relay's console.
@@ -280,9 +376,14 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// A headless session in the relay's home, by its id: a real session
-/// daemon behind the relay.
-fn headless(package: &Package, home: &Home, pwsh: &Path) -> String {
+/// A headless session in the relay's home running the `pwsh` script
+/// `script` with the work folder as its one argument, by its id: a real
+/// session daemon behind the relay. The script must end once the work
+/// folder holds `finish`.
+fn headless(package: &Package, home: &Home, pwsh: &Path, script: &str) -> String {
+    let count = fs::read_dir(work(home)).unwrap().count();
+    let file = work(home).join(format!("session-{count}.ps1"));
+    fs::write(&file, script).unwrap();
     let mut command = Command::new(package.launcher());
     let output = climon2_test_term::process_outside_any_session(&mut command)
         .args(["exec", "--headless"])
@@ -294,13 +395,18 @@ fn headless(package: &Package, home: &Home, pwsh: &Path) -> String {
             "Bypass",
             "-File",
         ])
-        .arg(work(home).join("session.ps1"))
+        .arg(&file)
         .arg(work(home))
         .env("CLIMON2_HOME", home.home())
         .env("LOCALAPPDATA", home.local())
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}\n{}", home.logs());
+    assert!(
+        output.status.success(),
+        "{output:?}
+{}",
+        home.logs()
+    );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
