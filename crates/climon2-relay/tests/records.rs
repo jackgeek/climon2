@@ -49,11 +49,7 @@ fn shown_address(screen: &str) -> Option<SocketAddr> {
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     let drawn = |screen: &str| shown_address(screen).is_some();
     if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
-        panic!(
-            "no whole listening screen:
-{}",
-            terminal.screen()
-        );
+        panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown_address(&terminal.screen()).expect("the screen just showed it")
 }

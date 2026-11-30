@@ -130,12 +130,7 @@ fn relay(
     };
     let whole = |screen: &str| drawn(screen) && address(screen).is_some();
     if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
-        panic!(
-            "{error}
-LOGS:
-{}",
-            home.logs()
-        );
+        panic!("{error}\nLOGS:\n{}", home.logs());
     }
     let address = address(&terminal.screen()).expect("the screen just showed it");
     (terminal, address)
