@@ -22,6 +22,11 @@ pub const TAKE_CONTROL: &str = "\x14";
 /// written to `<title>.state`, and shows on its third row, once, each text
 /// written to `<title>.say`, until the work folder holds `finish`. Its id.
 pub fn watched(relay: &RelayHome, title: &str) -> String {
+    relay.headless(&watching(title))
+}
+
+/// What a [`watched`] session titled `title` runs.
+fn watching(title: &str) -> String {
     let script = r#"param($Dir)
 $Title = 'TITLE'
 $e = [char]27; $b = [char]7
@@ -48,7 +53,75 @@ while (-not (Test-Path "$Dir\finish")) {
     Start-Sleep -Milliseconds 50
 }
 "#;
-    relay.headless(&script.replace("TITLE", title))
+    script.replace("TITLE", title)
+}
+
+/// As [`watched`], but an ordinary session: started attached in a console
+/// of its own by `c2 exec`, which then detaches, so it runs with no client
+/// and would end if a client that was its last participant went without
+/// leaving. Its id.
+pub fn ordinary(relay: &RelayHome, title: &str) -> String {
+    let before = listed(relay);
+    let script = relay.work().join(format!("{title}.ps1"));
+    fs::write(&script, watching(title)).unwrap();
+    let pwsh = climon2_test_term::controlled_pwsh().expect("the relay has pwsh");
+    let line = format!(
+        "c2 exec {} -NoLogo -NoProfile -ExecutionPolicy Bypass -File {} {}",
+        super::quoted(&pwsh.display().to_string()),
+        super::quoted(&script.display().to_string()),
+        super::quoted(&relay.work().display().to_string()),
+    );
+    let mut terminal = run(relay, &line, 24, 80);
+    shows(&mut terminal, "SIZE 24 80");
+    let id = listed(relay)
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("the new session is listed");
+    // Keys typed while a client restores are dropped: it detaches only
+    // once its restoration is over, which a live line shows.
+    past_restoration(relay, &mut terminal, title, "LIVE-ordinary");
+    terminal.send("\x1dd").unwrap();
+    shows(
+        &mut terminal,
+        &format!("climon2: detached from session {id}"),
+    );
+    id
+}
+
+/// `c2 list --json` on `relay`'s machine, parsed.
+pub fn list(relay: &RelayHome) -> Vec<serde_json::Value> {
+    let output = c2(relay, &["list", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The ids of the sessions `c2 list` shows on `relay`'s machine.
+pub fn listed(relay: &RelayHome) -> Vec<String> {
+    list(relay)
+        .iter()
+        .map(|session| session["session_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Whether `c2 list` on `relay`'s machine says session `id` has a
+/// controller.
+pub fn controlled(relay: &RelayHome, id: &str) -> bool {
+    let sessions = list(relay);
+    let session = sessions
+        .iter()
+        .find(|session| session["session_id"] == id)
+        .unwrap_or_else(|| panic!("{id} is listed: {sessions:?}"));
+    session["state"]["controlled"] == true
+}
+
+/// Waits until session `id` on `relay`'s machine has a controller, or has
+/// none, as `wanted` says.
+pub fn controlled_until(relay: &RelayHome, id: &str, wanted: bool) {
+    let deadline = Instant::now() + TIMEOUT;
+    while controlled(relay, id) != wanted {
+        assert!(Instant::now() < deadline, "{id} controlled is not {wanted}");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A session titled `title`, reporting `working`, that writes whatever
