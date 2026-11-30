@@ -5,7 +5,6 @@
 //! code listen on loopback; the commands' changes are made through the
 //! library's own `remembered` and `links` modules, as `c2 monitor` makes
 //! them, or written to the store as `c2 monitor pair` leaves it.
-#![cfg(unix)]
 
 mod common;
 

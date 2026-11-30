@@ -3,7 +3,6 @@
 //! from the link code listens on loopback; the library dials it, pairs,
 //! completes its first pinned-key link and records the relay in the home's
 //! `links/relays.json`.
-#![cfg(unix)]
 
 mod common;
 
