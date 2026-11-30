@@ -443,7 +443,10 @@ fn a_terminated_measurement_stops_its_suites_and_removes_their_worker_builds() {
 #[test]
 fn a_measurement_started_under_nohup_survives_a_hangup() {
     let fixture = Fixture::new(BLOCKED);
-    let mut nohup = Command::new("nohup");
+    // nohup's effect, SIGHUP ignored across exec, without nohup itself: macOS's nohup
+    // fails ("can't detach from console") under a launchd daemon such as the CI runner.
+    let mut nohup = Command::new("/bin/sh");
+    nohup.args(["-c", "trap '' HUP; exec \"$@\"", "sh"]);
     nohup.arg(python());
     let (mut child, suites) = start_blocked(&fixture, fixture.configure(nohup, 2, 1, "1000"));
     signal("os.kill(pid, signal.SIGHUP)", &child.id().to_string());
