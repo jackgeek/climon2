@@ -52,9 +52,14 @@ impl Hub {
     /// A hub monitor without its key introduction or key hints, its
     /// `monitor` settings `monitor` adds; `None` where `pwsh` is missing
     /// locally.
-    pub fn new(mut monitor: serde_json::Value) -> Option<Self> {
+    pub fn new(monitor: serde_json::Value) -> Option<Self> {
+        Self::new_in(monitor, Home::new())
+    }
+
+    /// [`Hub::new`] in the home `home`.
+    pub fn new_in(mut monitor: serde_json::Value, home: Home) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
-        let (package, home) = (Package::new(), Home::new());
+        let package = Package::new();
         fs::create_dir_all(home.home()).unwrap();
         fs::write(home.home().join("monitor-preferences.json"), SUPPRESSED).unwrap();
         monitor["show_key_hints"] = serde_json::Value::from(false);
