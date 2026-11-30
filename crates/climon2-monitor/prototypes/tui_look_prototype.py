@@ -28,25 +28,26 @@ import tty
 FG = {"default": "39", "red": "31", "green": "32", "yellow": "33", "blue": "34",
       "magenta": "35", "cyan": "36", "white": "37", "bright-black": "90",
       "bright-red": "91", "bright-green": "92", "bright-yellow": "93",
-      "bright-blue": "94", "bright-magenta": "95", "bright-cyan": "96"}
+      "bright-blue": "94", "bright-magenta": "95", "bright-cyan": "96",
+      "bright-white": "97"}
 
 # (colour, bold, inverted) per state, from docs/tui/colours.md
 STATE = {
-    "Needs attention": ("yellow", True, False),
-    "Acknowledged": ("cyan", False, False),
-    "Running": ("blue", False, False),
-    "Idle": ("default", False, False),
-    "Failed (exit 2)": ("red", False, True),
-    "Succeeded": ("green", False, True),
-    "Starting": ("bright-black", False, True),
-    "Disconnected": ("bright-black", False, True),
-    "Link lost": ("red", False, True),
-    "Terminating": ("red", False, True),
+    "Needs attention": ("yellow", True, True),
+    "Acknowledged": ("cyan", False, True),
+    "Running": ("blue", False, True),
+    "Idle": ("default", False, True),
+    "Failed (exit 2)": ("red", False, False),
+    "Succeeded": ("green", False, False),
+    "Starting": ("bright-black", False, False),
+    "Disconnected": ("bright-black", False, False),
+    "Link lost": ("red", False, False),
+    "Terminating": ("red", False, False),
 }
 
-PICKER = ["none", "red", "green", "yellow", "blue", "magenta", "cyan",
+PICKER = ["none", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
           "bright-red", "bright-green", "bright-yellow", "bright-blue",
-          "bright-magenta", "bright-cyan"]
+          "bright-magenta", "bright-cyan", "bright-white"]
 
 
 def sgr(color="default", bold=False, inverted=False):
@@ -63,7 +64,9 @@ def state_sgr(label):
     return sgr(c, b, i)
 
 
-MUTED = sgr("bright-black")
+MUTED = sgr("bright-black")  # lines only
+TEXT = ""                     # readable secondary text: default foreground
+HEAD = "1"                    # headings: bold
 
 # ---------------------------------------------------------------- data
 SESSIONS = [
@@ -242,20 +245,20 @@ def status_drawer(ui, W, sel):
     cv = ui.cv
     s = SESSIONS[sel]
     color = s["color"] or "bright-black"
-    hint = " Ctrl+5 then p: commands "
+    hint = " Ctrl+P: commands "
     if ui.chrome:
         ui.frame(0, 0, W, 3, color)
         lab = " " + label(s) + " "
         cv.put(2, 0, "─", sgr(color))
         cv.put(2, 0, cut(lab, W - len(hint) - 6), sgr(s["color"] or "default", bold=True))
-        cv.put(W - len(hint) - 2, 0, hint, MUTED)
+        cv.put(W - len(hint) - 2, 0, hint, TEXT)
         row, x0 = 1, 2
     else:
         cv.fill(0, 0, W, 1)
         row, x0 = 0, 1
         cv.put(x0, 0, cut(label(s), 24), sgr(s["color"] or "default", bold=True))
         x0 += 26
-        cv.put(W - len(hint), 0, hint, MUTED)
+        cv.put(W - len(hint), 0, hint, TEXT)
     x = x0
     cv.put(x, row, s["status"], state_sgr(s["status"]))
     x += 18 + 3
@@ -302,16 +305,17 @@ def small_drawer(ui, top, H, width, sel, hi, focused):
             if kind == "name":
                 cv.put(tx, y, cut(text, tw), sgr(s["color"] or "default", bold=True))
             elif kind == "title":
-                prefix = "" if s["machine"] == "local" else s["machine"] + ": "
                 st = sgr(s["color"] or "default", bold=(n == sel), inverted=(focused and n == hi))
-                cv.put(tx, y, cut(prefix, tw), MUTED)
-                cv.put(tx + len(prefix), y, cut(text, tw - len(prefix)), st)
+                cv.put(tx, y, cut(text, tw), st)
             elif kind == "status":
                 c, b, i = STATE[text]
-                if i:
-                    cv.put(tx, y, cut(text, tw).ljust(tw), state_sgr(text))
-                else:
-                    cv.put(tx, y, cut(text, tw), state_sgr(text))
+                machine = "" if s["machine"] == "local" else s["machine"] + "  "
+                lab = f" {text} " if i else text
+                room = tw - len(lab)
+                if machine and room < len(machine):
+                    machine = cut(machine.rstrip(), max(0, room - 1)) + (" " if room > 1 else "")
+                cv.put(tx, y, machine, TEXT)
+                cv.put(tx + len(machine), y, cut(lab, tw - len(machine)), state_sgr(text))
             else:
                 cv.put(ix, y, "─" * iw, MUTED)
             if mark:
@@ -345,7 +349,7 @@ def screen_small(ui, W, H, st):
     session_area(ui.cv, dw + 1, top, W - dw - 1, H - top)
     small_drawer(ui, top, H, dw, SELECTED, st["hi"], st["focus"])
     toast(ui, dw, top, W - dw, H - top,
-          [("web", sgr("magenta", bold=True)), (" • npm run dev", "")], "yellow")
+          [("laptop: ", TEXT), ("web", sgr("magenta", bold=True)), (" • npm run dev", "")], "yellow")
     return "Status drawer, small sessions drawer and a toast" + (" (drawer focused)" if st["focus"] else "")
 
 
@@ -370,7 +374,7 @@ def screen_large(ui, W, H, st):
         hi = n == st["hi"]
         cv.put(ix + 1, y, s["status"], state_sgr(s["status"]))
         rest_style = "7" if hi else ""
-        cv.put(ix + 1 + statw, y, s["machine"].ljust(machw), MUTED + (";7" if hi else ""))
+        cv.put(ix + 1 + statw, y, s["machine"].ljust(machw), "7" if hi else TEXT)
         lab = label(s)
         cv.put(ix + 1 + statw + machw, y,
                cut(lab, iw - statw - machw - 1).ljust(iw - statw - machw - 1),
@@ -379,7 +383,7 @@ def screen_large(ui, W, H, st):
             cv.put(ix, y, "▌", sgr(s["color"] or "magenta"))
         y += 1
     cv.put(ix, iy + ih - 2, "─" * iw, MUTED)
-    cv.put(ix + 1, iy + ih - 1, "Links: ", MUTED)
+    cv.put(ix + 1, iy + ih - 1, "Links: ", HEAD)
     cv.put(ix + 8, iy + ih - 1, "laptop linked", "")
     cv.put(ix + 23, iy + ih - 1, "buildbox", "")
     cv.put(ix + 32, iy + ih - 1, "Link lost", state_sgr("Link lost"))
@@ -388,6 +392,7 @@ def screen_large(ui, W, H, st):
 
 
 COMMANDS = [
+    ("Command palette", "Ctrl+P", None),
     ("Rename session", "Ctrl+5 then r", None),
     ("Edit session note", "Ctrl+5 then n", None),
     ("Open sessions drawer", "Ctrl+S", None),
@@ -416,7 +421,7 @@ def screen_palette(ui, W, H, st):
     for n, (name, keys, why) in enumerate(COMMANDS):
         y = iy + 2 + n
         hi = n == st["hi"] % len(COMMANDS)
-        base = MUTED if why else ""
+        base = "3" if why else ""
         if hi:
             cv.put(ix, y, " " * iw, "7")
         # mark the matched letters of the query in order
@@ -430,7 +435,7 @@ def screen_palette(ui, W, H, st):
                 style = (style + ";7") if style else "7"
             cv.put(ix + 1 + i, y, ch, style)
         right = why if why else keys
-        cv.put(ix + iw - len(right) - 1, y, right, MUTED + (";7" if hi else ""))
+        cv.put(ix + iw - len(right) - 1, y, right, ("3" if why else TEXT) + (";7" if hi else ""))
     ui.finish(px, top, pw, ph)
     return "Command palette (query 'ne', one unavailable entry)"
 
@@ -445,9 +450,9 @@ def screen_annotations(ui, W, H, st):
     h = 2 + 1 + 1 + 1 + len(note) + 1
     y0 = H - h
     ix, iy, iw, ih = ui.frame(0, y0, W, h, border, " annotations: " + label(s) + " ")
-    cv.put(ix + 1, iy, "Name".ljust(7), MUTED)
+    cv.put(ix + 1, iy, "Name".ljust(7), TEXT)
     cv.put(ix + 8, iy, s["name"], sgr("default" if pick == "none" else pick, bold=True))
-    cv.put(ix + 1, iy + 1, "Colour".ljust(7), MUTED)
+    cv.put(ix + 1, iy + 1, "Colour".ljust(7), TEXT)
     x = ix + 8
     for n, c in enumerate(PICKER):
         cur = PICKER[n] == pick
@@ -459,7 +464,7 @@ def screen_annotations(ui, W, H, st):
         if cur:
             cv.put(x, iy + 1, "]", "1")
         x += 1
-        if n == 6:
+        if n == 7:
             x += 1
     cv.put(x + 1, iy + 1, pick, "")
     cv.put(ix, iy + 2, "─" * iw, MUTED)
@@ -471,7 +476,7 @@ def screen_annotations(ui, W, H, st):
 
 
 BINDINGS = [
-    ("Command palette", "Ctrl+5 then p", "Ctrl+5 then p", "default", ""),
+    ("Command palette", "Ctrl+P, Ctrl+5 then p", "Ctrl+5 then p, Ctrl+5 then Ctrl+P", "default", ""),
     ("Open sessions drawer", "Ctrl+S", "Ctrl+5 then Ctrl+S", "default", ""),
     ("Open sessions list", "Ctrl+Shift+S, Ctrl+5 then s", "Ctrl+5 then Ctrl+Shift+S, Ctrl+5 then s", "default", "k"),
     ("Next session", "Alt+Down, Ctrl+5 then Down", "Ctrl+5 then Alt+Down", "default", ""),
@@ -495,7 +500,7 @@ def screen_keys(ui, W, H, st):
     cv.put(ix + 1, iy, "Enhanced keys    Prefix: Ctrl+5", sgr("cyan"))
     c1, c2 = 24, 30
     c3 = iw - c1 - c2 - 12
-    cv.put(ix + 1, iy + 1, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", MUTED)
+    cv.put(ix + 1, iy + 1, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", HEAD)
     cv.put(ix, iy + 2, "─" * iw, MUTED)
     hi = st["hi"] % len(BINDINGS)
     for n, (name, d, p, src, mark) in enumerate(BINDINGS):
@@ -507,7 +512,7 @@ def screen_keys(ui, W, H, st):
         cv.put(ix + 1, y, cut(row, iw - 1).ljust(iw - 1), "7" if n == hi else "")
     reason = {"k": "⁺ needs the kitty keyboard protocol; Ctrl+5 then s works everywhere",
               "b": "⁽ʷ⁾ This key may not reach the web monitor"}.get(BINDINGS[hi][4], "Enter: change   Del: remove   r: reset   R: reset all")
-    cv.put(ix + 1, iy + ih - 1, cut(reason, iw - 2), MUTED)
+    cv.put(ix + 1, iy + ih - 1, cut(reason, iw - 2), TEXT)
     ui.finish(kx, top, kw, kh)
     return "Key bindings screen"
 
