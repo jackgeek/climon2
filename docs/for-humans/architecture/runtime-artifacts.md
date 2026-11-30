@@ -106,6 +106,7 @@ flowchart TB
             wdaemon["climon2-daemon.exe<br/>described above"]
             wclient["climon2-client.exe<br/>described above"]
             wmonitor["climon2-monitor.exe<br/>described above"]
+            wrelay["climon2-relay.exe<br/>described above"]
             wlibrary[["climon2_client.dll"]]
             conpty[["conpty.dll"]]
             openconsole["OpenConsole.exe"]
@@ -118,6 +119,7 @@ flowchart TB
         wcli -->|"starts detached, outside every job; reads readiness"| wdaemon
         wclient -->|"loads the copy beside itself by exact path; current"| wlibrary
         wmonitor -->|"loads each session version's copy by exact path; never frees it; current"| wlibrary
+        wrelay -->|"loads each session version's copy by exact path; never frees it; current (#548)"| wlibrary
         wdaemon -->|"loads by full path from own folder"| conpty
         conpty -->|"starts from beside the DLL"| openconsole
         openconsole -->|"hosts the session pseudoconsole"| wcommand
@@ -132,7 +134,7 @@ flowchart TB
 | Node | Purpose |
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
-| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--headless`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe` and waits for it. `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--headless`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -148,7 +150,7 @@ system's `cmd.exe`, which is not part of the release
 **Current (#319, #329, #327):** the Windows release zip carries `c2.exe`,
 `install.exe` and, in its version folder, `climon2-cli.exe`,
 `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`,
-`climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
+`climon2-relay.exe` (#548), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
 `cargo xtask dist` checks that each file is x86-64 code of its kind and that
 none imports the Visual C++ runtime
 ([Windows packaging](../windows/distribution.md#how-it-is-built)). The download

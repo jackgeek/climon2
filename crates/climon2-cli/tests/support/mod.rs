@@ -93,6 +93,7 @@ fn built(root: &Path) -> PathBuf {
         cli.with_file_name("climon2-daemon.exe"),
         cli.with_file_name("climon2-client.exe"),
         cli.with_file_name("climon2-monitor.exe"),
+        cli.with_file_name("climon2-relay.exe"),
         cli.with_file_name("deps").join("climon2_client.dll"),
         conpty.join("conpty.dll"),
         conpty.join("OpenConsole.exe"),

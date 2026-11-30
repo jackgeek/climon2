@@ -212,6 +212,7 @@ spawn and wait:
 | `c2.exe` (the launcher) | `climon2-cli.exe` |
 | `climon2-cli.exe` for `exec` and `attach` | `climon2-client.exe` |
 | `climon2-cli.exe` for `monitor` | `climon2-monitor.exe` |
+| `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
 
 The daemon start above is the fourth, and its parent does not wait.
 
@@ -283,6 +284,25 @@ on Unix; the CLI waiting for it then exits 130 too.
 
 The client ends itself with `TerminateProcess` and its full 32-bit status,
 for the reason the launcher does (see [Hand-offs](#hand-offs)).
+
+## Relay console
+
+The relay (#548) owns its console by the client's console rules above,
+through the platform's bridged console, as the monitor does. Its console
+events are its stops:
+
+- closing its console, signing out and shutting down end it with 129;
+- a Ctrl+C or Ctrl+Break console event ends it with 130. In raw mode a typed
+  Ctrl+C is the byte `0x03`, which the relay ignores. The event comes from a
+  host's Ctrl+Break key, or from a program on the console calling
+  `GenerateConsoleCtrlEvent`.
+
+There is no 143. After a close, sign-out or shutdown, Windows gives each
+process on the console 5 seconds, then ends it (#545's close budget). The
+relay's handler routine never returns, so the relay itself closes every
+link with its reason, leaves every session and exits within that time; a
+linked hub monitor hears the Close first. The relay does not yet restart
+itself for an upgrade on Windows (#551).
 
 ## Ctrl+C and Ctrl+Break
 
@@ -387,6 +407,7 @@ the identity check.
 | 6 | Ctrl+Break reaches the session in Windows Terminal through the attach helper; in VS Code it does nothing. | Automated: the Windows Terminal model scenario. The VS Code gap is documented only |
 | 7 | Sessions end at sign-out and shutdown, with no status promised. | Documented only; it cannot be tested without ending the run |
 | 8 | Windows 11 build 26100 or newer, documented and not checked at run time. | CI runs `windows-2025` |
+| 9 | The relay has no 143: its console events stop it with 129 (close, sign-out, shutdown) or 130 (Ctrl+C, Ctrl+Break), and a closing console gives it 5 seconds to send each link's Close. | Automated: `relay_windows`, both host models |
 
 Self-attach refusal, nested sessions, 127 for a missing command, the
 five-second grace and the leave policy keep their Unix behaviour.

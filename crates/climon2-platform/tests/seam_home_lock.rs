@@ -1,20 +1,20 @@
 //! The home lock seam's contract suite (#499): one holder at a time, a
 //! later taker told what the holder wrote, and a lock that goes when its
 //! holder lets go. The operating system lets go for a holder that dies.
-#![cfg(unix)]
+//! `support/key_files.rs` says what owner-only means on each platform;
+//! every expectation here is the same on all of them.
+
+#[path = "support/key_files.rs"]
+mod key_files;
 
 use climon2_platform::home_lock::{self, Taken};
-use std::{
-    fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
-};
+use key_files::{assert_owner_only_file, file_link, write_behind_the_lock};
+use std::{fs, io, path::PathBuf};
 
 /// A lock file's path inside a fresh folder, with the process creating
 /// files as permissively as a umask allows.
 fn folder() -> (tempfile::TempDir, PathBuf) {
-    // SAFETY: umask only swaps the process's file mode mask.
-    unsafe { libc::umask(0) };
+    key_files::permissive();
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("relay.lock");
     (folder, path)
@@ -38,8 +38,7 @@ fn busy(taken: io::Result<Taken>) -> String {
 fn the_first_taker_holds_the_lock_in_an_owner_only_file() {
     let (_folder, path) = folder();
     let _held = held(home_lock::take(&path));
-    let mode = fs::symlink_metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o7777, 0o600);
+    assert_owner_only_file(&path);
 }
 
 #[test]
@@ -77,7 +76,7 @@ fn a_lock_file_is_never_opened_through_a_link() {
     let (folder, path) = folder();
     let elsewhere = folder.path().join("elsewhere");
     fs::write(&elsewhere, b"kept").unwrap();
-    symlink(&elsewhere, &path).unwrap();
+    file_link(&elsewhere, &path);
     assert!(home_lock::take(&path).is_err());
     assert_eq!(fs::read(&elsewhere).unwrap(), b"kept");
 }
@@ -94,7 +93,10 @@ fn a_lock_in_a_missing_folder_is_an_error() {
 fn a_note_that_is_not_text_reads_as_no_note() {
     let (_folder, path) = folder();
     let _first = held(home_lock::take(&path));
-    fs::write(&path, [0xff, 0xfe]).unwrap();
+    if !write_behind_the_lock(&path, &[0xff, 0xfe]) {
+        // Only the holder can write its note here.
+        return;
+    }
     assert_eq!(busy(home_lock::take(&path)), "");
 }
 
@@ -121,8 +123,7 @@ fn a_waiting_taker_holds_the_lock_once_its_holder_lets_go() {
         .expect("it takes the lock once it is free");
     let _second = waiter.join().unwrap();
     assert_eq!(busy(home_lock::take(&path)), "");
-    let mode = fs::symlink_metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o7777, 0o600);
+    assert_owner_only_file(&path);
 }
 
 /// #513: waiting for a lock never opens it through a link, nor in a
@@ -132,7 +133,7 @@ fn a_waiting_taker_never_opens_a_link_or_a_missing_folder() {
     let (folder, path) = folder();
     let elsewhere = folder.path().join("elsewhere");
     fs::write(&elsewhere, b"kept").unwrap();
-    symlink(&elsewhere, &path).unwrap();
+    file_link(&elsewhere, &path);
     assert!(home_lock::wait(&path).is_err());
     assert_eq!(fs::read(&elsewhere).unwrap(), b"kept");
     let error = home_lock::wait(&folder.path().join("missing/relay.lock")).unwrap_err();

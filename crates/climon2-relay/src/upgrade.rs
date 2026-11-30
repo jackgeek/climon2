@@ -199,7 +199,8 @@ mod tests {
         live: bool,
     ) -> Option<String> {
         let restart = upgrade.due(now, live)?;
-        assert_eq!(restart.launcher, installed.home().path().join("c2"));
+        let launcher = format!("c2{}", std::env::consts::EXE_SUFFIX);
+        assert_eq!(restart.launcher, installed.home().path().join(launcher));
         Some(restart.into.to_string())
     }
 

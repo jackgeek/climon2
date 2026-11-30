@@ -226,7 +226,7 @@ jobs:
           path: target/apps
           key: apps-${{ hashFiles('pins/vim.txt', 'pins/edit.txt') }}
       - name: Test the platform seams that build on Windows
-        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows
+        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows
       - name: Test the harness's Windows host
         run: cargo test --locked -p climon2-test-term
       # Also builds the daemon binary, which the CLI's exec tests start.
@@ -244,9 +244,10 @@ jobs:
       # themselves are macOS and Linux only.
       - name: Test the link code
         run: cargo test --locked -p climon2-link
-      # Monitor links are macOS and Linux only: the relay refuses on Windows.
-      # Its reader still replays every content fixture's events here (#518).
-      - name: Test the relay's Windows refusal and its fixture replay
+      # The relay's own tests on Windows, its fixture replay (#518) among
+      # them; this builds the climon2-relay.exe the packaged relay tests run
+      # (relay_windows.rs, #548).
+      - name: Test the relay and its fixture replay
         run: cargo test --locked -p climon2-relay
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
@@ -256,7 +257,7 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
       # The smoke test (packaged_windows.rs) installs the product from the zip.
-      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor and the smoke test
+      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
         shell: bash
         run: |
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
