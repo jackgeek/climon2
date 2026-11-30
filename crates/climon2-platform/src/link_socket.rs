@@ -29,7 +29,7 @@ use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -37,31 +37,45 @@ use std::{
 #[derive(Debug)]
 pub struct LinkListener(TcpListener);
 
-/// One end of a connected TCP stream, and the most one write gives it.
+/// One end of a connected TCP stream, the most one write gives it, and
+/// whether it has written anything.
 #[derive(Debug)]
-pub struct LinkStream(TcpStream, AtomicUsize);
+pub struct LinkStream(TcpStream, AtomicUsize, AtomicBool);
 
-/// A dropped stream ends its side first, so what it wrote goes out ahead of
-/// its end, then reads and discards what has already arrived, waiting for
-/// nothing (#549). A socket closed with bytes it never read is reset
-/// (always on Windows, and on Linux too), and the peer then loses what it
-/// had not read yet, such as a link's Close.
+/// How long a dropped stream that has written waits for its peer to end
+/// too (#549).
+const LINGER: Duration = Duration::from_millis(250);
+
+/// A dropped stream that has written ends its side first, so what it wrote
+/// goes out ahead of its end, then reads and discards what its peer still
+/// sends until the peer ends too or [`LINGER`] passes. A socket closed with
+/// bytes it never read is reset (always on Windows, and on Linux too), and
+/// the peer then loses what it had not read yet, such as a link's Close
+/// (#549). A stream that never wrote has nothing to deliver, and closes at
+/// once: a relay turning a connection away waits for nothing (SEC-05).
 impl Drop for LinkStream {
     fn drop(&mut self) {
-        if self.0.shutdown(std::net::Shutdown::Write).is_err()
-            || self.0.set_nonblocking(true).is_err()
-        {
+        if !self.2.load(Ordering::Relaxed) || self.0.shutdown(std::net::Shutdown::Write).is_err() {
             return;
         }
+        let end = Instant::now() + LINGER;
         let mut discarded = [0; 4096];
-        while matches!(self.0.read(&mut discarded), Ok(1..)) {}
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            let read = self
+                .0
+                .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .and_then(|()| self.0.read(&mut discarded));
+            if !matches!(read, Ok(1..)) {
+                return;
+            }
+        }
     }
 }
 
 impl From<TcpStream> for LinkStream {
     /// A stream whose writes are as long as they are given.
     fn from(stream: TcpStream) -> Self {
-        Self(stream, AtomicUsize::new(usize::MAX))
+        Self(stream, AtomicUsize::new(usize::MAX), AtomicBool::new(false))
     }
 }
 
@@ -173,6 +187,7 @@ impl LinkStream {
 
     /// Sends all of `bytes`, waiting for the other end to take them.
     pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.2.store(true, Ordering::Relaxed);
         self.0.write_all(bytes)
     }
 
@@ -211,6 +226,7 @@ impl LinkStream {
             return Ok(0);
         }
         self.0.set_nonblocking(true)?;
+        self.2.store(true, Ordering::Relaxed);
         let written = self.0.write(&bytes[..most]);
         self.0.set_nonblocking(false)?;
         match written {
