@@ -46,7 +46,7 @@ fn paired(hub: &Hub, relay: &mut RelayHome, name: &str) {
     hub.ran(&["monitor", "edit", &suggested, "--name", name]);
 }
 
-/// ADV-01, ADV-03 and SEL-01 at the Pair layer: two relays, one of them
+/// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
 /// its local session, with a machine column: `local`, or the name it knows

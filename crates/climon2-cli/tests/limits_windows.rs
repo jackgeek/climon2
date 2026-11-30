@@ -1,4 +1,4 @@
-//! The Pair layer of LIM-01, LIM-03, LIM-04, LIM-05, ADV-02 and ADV-06 on
+//! The Pair layer of LIM-07, LIM-09, LIM-10, LIM-11, ADV-02 and ADV-06 on
 //! Windows (#550; spec #488). A packaged relay runs within `relay.limits`,
 //! real session daemons behind it, and a packaged hub monitor, or a reading
 //! stand-in hub monitor, links to it over loopback, under the Windows
@@ -99,7 +99,7 @@ const STREAM: u64 = 262_144 + EVENTS + MIB;
 /// What one link holds: one read of 16,384 bytes and its largest record.
 const LINK: u64 = 16_384 + MIB;
 
-/// LIM-01 at the Pair layer (LM1-2): remote sessions count against
+/// LIM-07 at the Pair layer (LM1-2): remote sessions count against
 /// `monitor.limits` as local ones do, with no budget of their own: each
 /// stream reserves its queues and one frame and nothing for a client
 /// library, and the link holds its buffers beside them, as the advertised
@@ -107,9 +107,9 @@ const LINK: u64 = 16_384 + MIB;
 /// listings and two streams, the third remote session waits as `Awaiting
 /// resources`, saying what is short.
 #[test]
-fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
+fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
     outside(
-        "lim_01_remote_sessions_count_against_the_hub_monitors_own_limits",
+        "lim_07_remote_sessions_count_against_the_hub_monitors_own_limits",
         || {
             let Some(mut relay) = RelayHome::start(MODEL) else {
                 return;
@@ -178,15 +178,15 @@ fn listing(session: &Session) -> u64 {
         + counted(session.release.as_bytes())
 }
 
-/// LIM-04 at the Pair layer (LM10, W15): one remote session floods its
+/// LIM-10 at the Pair layer (LM10, W15): one remote session floods its
 /// output while the hub monitor holds only what its event queue has room
 /// for; another session on the same link still takes the hub monitor's
 /// input, a session started meanwhile is still advertised, and the
 /// flooding session is neither failed nor ended.
 #[test]
-fn lim_04_a_flooding_remote_session_never_stalls_the_link() {
+fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     outside(
-        "lim_04_a_flooding_remote_session_never_stalls_the_link",
+        "lim_10_a_flooding_remote_session_never_stalls_the_link",
         || {
             let Some(mut relay) = RelayHome::start(MODEL) else {
                 return;
@@ -241,16 +241,16 @@ const CLIENT: u64 = 262_144 + 3 * MIB + 3 * 2 * MIB;
 /// What one open connection holds: one read and its largest record.
 const BUFFERS: u64 = 16_384 + MIB;
 
-/// LIM-03 at the Pair layer (LM7, W12): with room in `relay.limits` for the
+/// LIM-09 at the Pair layer (LM7, W12): with room in `relay.limits` for the
 /// release and one client beside the link's buffers, the second session's
 /// stream is refused as "relay out of resources": the hub monitor shows
 /// that row `Awaiting resources` while the first carries on. Once the first
 /// session ends and its client is joined, the hub monitor's next attempt,
 /// at its admission rate, is admitted.
 #[test]
-fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
+fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     outside(
-        "lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room",
+        "lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room",
         || {
             let total = RELEASE + BUFFERS + 2 * CLIENT - 1;
             let config = relay_limits(json!({"memory": {"total_bytes": total}}));
@@ -294,7 +294,7 @@ fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     );
 }
 
-/// LIM-05 and the relay's sending rule at the Fault layer (LM11): a
+/// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
 /// queue and grants back what it reads, as a hub monitor does, but reads
 /// only 64 KiB a second. The stream ends as fallen behind, its Leave
@@ -302,9 +302,9 @@ fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
 /// spec's no-credit rule promises. On Windows the end is bound by the
 /// credit plus the stall deadline, not by the credit alone (see below).
 #[test]
-fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
+fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     outside(
-        "lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly",
+        "lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly",
         || {
             let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
             let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
@@ -376,16 +376,16 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     );
 }
 
-/// LIM-05 at the Fault layer (L4, LM11): a stand-in plays the paired hub
+/// LIM-11 at the Fault layer (L4, LM11): a stand-in plays the paired hub
 /// monitor and takes control of a flooding session, reading everything but
 /// granting no credit past the stream's first 16 KiB. Once its events have
 /// waited for credit for three quarters of `deadlines.delivery_stall_ms`,
 /// the relay ends the stream as fallen behind, not before. Its Leave was
 /// confirmed, so the session keeps running.
 #[test]
-fn lim_05_a_stream_without_credit_is_left_and_its_session_runs_on() {
+fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
     outside(
-        "lim_05_a_stream_without_credit_is_left_and_its_session_runs_on",
+        "lim_11_a_stream_without_credit_is_left_and_its_session_runs_on",
         || {
             let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
             let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {

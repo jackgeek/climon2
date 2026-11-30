@@ -1,4 +1,4 @@
-//! Credit at the Link layer (#497): the Link-layer parts of LIM-04 of the
+//! Credit at the Link layer (#497): the Link-layer parts of LIM-10 of the
 //! monitor-link acceptance criteria. A link peer stand-in grants credit to
 //! a real relay, and sends events past the credit to a real hub monitor.
 
@@ -21,7 +21,7 @@ fn credit_record() -> Vec<u8> {
 
 /// Credit crosses in the Credit page's layout, both ways.
 #[test]
-fn lim_04_credit_has_the_published_layout() {
+fn lim_10_credit_has_the_published_layout() {
     let (mut hub, mut stand_in) = hub_streaming();
     hub.send(&from_hub(1, HubStream::Credit(16_384)))
         .expect("Credit");
@@ -42,11 +42,11 @@ fn display(size: usize) -> RelayRecord {
     from_relay(1, RelayStream::Event(samples::display(size, 0x68)))
 }
 
-/// LIM-04 (#503): what a hub monitor grants back for an Event it drained
+/// LIM-10 (#503): what a hub monitor grants back for an Event it drained
 /// is the Event's record length, tag included: 31 bytes for the Event
 /// page's two-byte example.
 #[test]
-fn lim_04_an_events_credit_is_its_record_length() {
+fn lim_10_an_events_credit_is_its_record_length() {
     let event = RelayStream::Event(samples::display(2, 0x68));
     assert_eq!(event.length(), 31);
     assert_eq!(RelayStream::Event(samples::display(0, 0x68)).length(), 29);
@@ -93,7 +93,7 @@ fn no_error() -> Error {
 /// its record, tag included. It holds no Event past the credit: its caller
 /// keeps the rest in the client library until a Credit arrives.
 #[test]
-fn lim_04_an_event_takes_its_records_length_in_credit() {
+fn lim_10_an_event_takes_its_records_length_in_credit() {
     let (mut relay, mut stand_in) = relay_with_credit(61);
     relay.send(&display(2)).expect("31 bytes of 61");
     assert_eq!(relay.send(&display(2)), Err(Refused::Credit), "31 of 30");
@@ -114,7 +114,7 @@ fn lim_04_an_event_takes_its_records_length_in_credit() {
 /// Credit counts Events and nothing else: a stream with none still sends
 /// Request refused and Stream ended.
 #[test]
-fn lim_04_only_events_use_credit() {
+fn lim_10_only_events_use_credit() {
     let (mut relay, _) = relay_with_credit(0);
     assert_eq!(relay.send(&display(0)), Err(Refused::Credit));
     let refused = RelayStream::RequestRefused(RequestRefused {
@@ -144,7 +144,7 @@ fn lim_04_only_events_use_credit() {
 /// after its own Close stream. Each Event it receives frees its length to
 /// grant again.
 #[test]
-fn lim_04_the_hub_monitor_grants_only_credit_a_stream_can_hold() {
+fn lim_10_the_hub_monitor_grants_only_credit_a_stream_can_hold() {
     let (mut hub, _) = samples::linked_hub();
     hub.send(&from_hub(1, samples::open_stream()))
         .expect("Open");
@@ -177,7 +177,7 @@ fn lim_04_the_hub_monitor_grants_only_credit_a_stream_can_hold() {
 /// Advertisement never waits behind session output: with stream 1 out of
 /// credit and an Event refused, an advertisement goes out at once.
 #[test]
-fn lim_04_advertisement_does_not_wait_for_credit() {
+fn lim_10_advertisement_does_not_wait_for_credit() {
     let (mut relay, mut stand_in) = relay_with_credit(0);
     assert_eq!(relay.send(&display(0)), Err(Refused::Credit));
     let snapshot = samples::advertise(climon2_link::Advertisement::SnapshotComplete);
