@@ -600,6 +600,30 @@ fn one_write_to_a_limited_stream_takes_no_more_than_the_limit() {
     assert!(took > 0 && took <= 16_384, "took {took} bytes");
 }
 
+/// Fills `stream`, whose peer reads nothing, until it takes nothing for a
+/// second, then waits to send or read, which must expire as [`expires`]
+/// says. Windows may find room again after such a second, as it tunes its
+/// send backlog and the peer's window, and then the wait rightly says the
+/// stream can send: so it is filled again, five times at most, until a
+/// wait expires.
+fn full_then_expires(stream: &mut LinkStream) {
+    for _ in 0..5 {
+        while taken_unread(stream) > 0 {}
+        let started = Instant::now();
+        match stream.wait_to_send_or_read(SHORT) {
+            Ok(readable) => assert!(!readable, "nothing was sent to it"),
+            Err(error) => {
+                let waited = started.elapsed();
+                assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+                assert!(waited >= SHORT, "gave up after only {waited:?}");
+                assert!(waited < GENEROUS / 2, "gave up only after {waited:?}");
+                return;
+            }
+        }
+    }
+    panic!("the stream found room again after each of five fills");
+}
+
 /// Waiting to send or read wakes when bytes arrive, saying the stream is
 /// readable, and when there is room to send, saying it is not; with
 /// neither, it gives up at its deadline.
@@ -611,8 +635,7 @@ fn a_stream_waits_until_it_can_send_or_read() {
         .wait_to_send_or_read(SHORT)
         .expect("an idle stream can send");
     assert!(!readable);
-    while taken_unread(&mut dialled) > 0 {}
-    expires(|| dialled.wait_to_send_or_read(SHORT));
+    full_then_expires(&mut dialled);
     accepted.write_all(b"hello").expect("the peer sends");
     let readable = dialled
         .wait_to_send_or_read(GENEROUS)
