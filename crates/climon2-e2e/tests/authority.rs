@@ -50,13 +50,34 @@ fn take_control(monitor: &mut Terminal) {
     }
 }
 
+/// Waits until the hub monitor's initial selection (#266) has taken
+/// control of one of the relay's sessions: with no local session, the
+/// first remote row to become eligible is selected and acquired, which
+/// one depending on which status arrives first. Returns whether it took
+/// the session running `printf`.
+fn initially_controls_printf(monitor: &mut Terminal) -> bool {
+    let printf = std::cell::Cell::new(false);
+    let controlled = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        printf.set(top.contains("do printf 'SECRET"));
+        let named = printf.get() || top.contains("do sleep 0.1;");
+        named && top.contains("| Controlling")
+    };
+    if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
+        panic!("no initial selection:\n{}", monitor.screen());
+    }
+    printf.get()
+}
+
 /// AUTH-01 and AUTH-06 at the Pair layer (U4, U13-15): with nobody at the
 /// relay's terminal, a remembered hub monitor links. The relay shows its
 /// name, its key fingerprint, its source address marked unauthenticated,
 /// how long it has been linked and its release (REV-05), and the sessions
 /// it serves, marking those open and the one it controls, by session ID
 /// and program and never their content (RLY-04). A timestamped event line
-/// records the link; nothing rings.
+/// records the link; nothing rings. The hub monitor's initial selection
+/// takes control of one session, whichever it finds eligible first; the
+/// test then takes control of the secret one.
 #[test]
 fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     let hub = Package::new();
@@ -89,8 +110,15 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         detail.ends_with(&format!(" · climon2 {}", env!("CARGO_PKG_VERSION"))),
         "the hub monitor's release (REV-05): {detail}"
     );
-    relay.wait_for("│2 served · ◇ 2 open · ◆ 0 controlled");
-    relay.wait_for(&format!("│◇ {secret} /bin/bash"));
+    let printf_first = initially_controls_printf(&mut monitor);
+    relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
+    let (taken, open) = if printf_first {
+        (secret.clone(), relay.session().to_owned())
+    } else {
+        (relay.session().to_owned(), secret.clone())
+    };
+    relay.wait_for(&format!("│◆ {taken} /bin/bash"));
+    relay.wait_for(&format!("│◇ {open} /bin/bash"));
     relay.wait_for(&format!(
         " linked to {} {print} from 127.0.0.1:",
         host_name()
@@ -111,7 +139,12 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     take_control(&mut monitor);
     monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
     relay.wait_for(&format!("│◆ {secret} /bin/bash"));
-    relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
+    // A session selected before keeps its control in the background.
+    relay.wait_for(if printf_first {
+        "│2 served · ◇ 1 open · ◆ 1 controlled"
+    } else {
+        "│2 served · ◇ 0 open · ◆ 2 controlled"
+    });
     assert!(!relay.screen().contains("SECRET"), "{}", relay.screen());
     assert!(!relay.written(1 << 16).contains(&0x07), "the relay rang");
 
