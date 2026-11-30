@@ -567,10 +567,10 @@ These are measurement targets under declared configuration/hardware, not
 hard real-time operating-system guarantees. Nondefault scheduling configurations
 must disclose their effect on these targets.
 
-Toast state has no unbounded secondary queue: the queue holds three waiting
-toasts, in order (owner decision on #115, 2026-11-16). When another toast
-would join a full queue, one extra toast saying `More events occurred. Check
-sessions list` follows the three in its place, and every later one coalesces
+Toast state has no unbounded secondary queue: the queue holds three toasts,
+the one on screen among them, in order (owner decision on #115, 2026-11-16).
+When another toast would join a full queue, one extra toast saying `More
+events occurred. Check sessions list` follows the three in its place, and every later one coalesces
 into it until it shows; nothing fails a notification stream or connection.
 There is no toast setting.
 The selector's accepted visual timings are 400 ms border drawing, 2000 ms title

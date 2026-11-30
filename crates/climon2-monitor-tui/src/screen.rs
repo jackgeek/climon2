@@ -1272,7 +1272,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let preference = crate::preference::Preference::read(&layout);
-        let mut key_introduction = KeyIntroduction::new(prefix, preference, false);
+        let mut key_introduction = KeyIntroduction::new(prefix, None, preference, false);
         if introduction {
             key_introduction.open();
         }

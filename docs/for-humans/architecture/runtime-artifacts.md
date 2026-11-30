@@ -431,9 +431,10 @@ with the arguments it was given, as it execs the monitor. The relay binds its
 TCP listener, shows its own screen and stops; since #502 it probes its
 machine's daemons only while a hub monitor is linked, and since #503 it loads
 each session's own version's client library through the shared loader to run
-a client for each session stream its hub monitor opens. The Windows release does not ship it: monitor links are specified for
-macOS and Linux only, and a Windows build of `climon2-relay` refuses to
-start.
+a client for each session stream its hub monitor opens. The Windows release ships it as `climon2-relay.exe` (#548), and it runs
+the same on Windows, with a firewall warning when it listens off loopback
+([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
+not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).
 
 **Current (#509):** a relay restarts itself when its installation's
 `current` file names a new version. On macOS and Linux it closes its links,
@@ -450,7 +451,10 @@ and the address. That executable reads the PIN of the relay's
 [link invitation](../../../GLOSSARY.md#monitor-links) and dials the relay over TCP twice: a pairing connection, then
 the first monitor link, which it closes at once. Each machine's own
 `links/` folder records the pairing. The relay accepts both on its
-listener. On Windows `c2 monitor pair` refuses.
+listener. On Windows the hub monitor runs the same pairing (#549).
+The `links/` folder holds secrets: each end's private key and its remembered
+pairings, in owner-only files. Copying a home, or its `links/` folder, copies
+the keys, and the copy is the same identity as the original.
 
 **Current (#513):** `c2 monitor list`, `edit`, `disconnect`, `reconnect` and
 `forget` reach the same executable the same way. None of them dials: each
@@ -461,7 +465,7 @@ lock on `links/monitor.lock`, dials every relay the file remembers, watches
 the file for changes the commands make, and writes each link's live state to
 `links/links-status.json`, which `list` reads only while that lock is held. A
 later monitor shows local sessions only until the lock is free, then takes the
-links over. On Windows every link command refuses.
+links over. The same holds on Windows (#549).
 
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session

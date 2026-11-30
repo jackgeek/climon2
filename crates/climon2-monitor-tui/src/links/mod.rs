@@ -16,6 +16,7 @@ mod forms;
 use crate::router::{Key, Routed};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{Change, LinkNews, Linking, RelayView};
+pub(crate) use draw::help;
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
 
@@ -273,6 +274,16 @@ fn said(news: &LinkNews) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key introduction's lines for the dialog end with its close key:
+    /// Escape, or the prefix twice when Escape is the prefix.
+    #[test]
+    fn help_names_the_key_that_closes_the_dialog() {
+        let closes = |prefix: ControlKey| help(prefix)[2].rsplit("  ").next().unwrap().to_owned();
+        assert_eq!(closes(prefix()), "Esc Close");
+        let escape = ControlKey::from_byte(0x1b).unwrap();
+        assert_eq!(closes(escape), format!("{escape} then {escape} Close"));
+    }
     use crate::router::{Begin, Pasted};
     use climon2_monitor::{Offers, Paired, Pin, PublicKey};
     use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
