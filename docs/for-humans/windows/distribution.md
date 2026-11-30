@@ -70,6 +70,7 @@ README.md
 <version>\climon2-daemon.exe
 <version>\climon2-client.exe
 <version>\climon2-monitor.exe
+<version>\climon2-relay.exe
 <version>\climon2_client.dll
 <version>\conpty.dll
 <version>\OpenConsole.exe

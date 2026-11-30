@@ -230,7 +230,7 @@ mod tests {
         unjudged.daemon_start_time = 0;
         // Windows judges a daemon by its pid and start time alone: this
         // process, which is alive, is one it cannot prove dead.
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         {
             unjudged.daemon_pid = std::process::id();
             unjudged.daemon_start_time = climon2_platform::process::start_time(unjudged.daemon_pid)

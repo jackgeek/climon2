@@ -69,7 +69,7 @@ pub(crate) struct Serving {
     pub(crate) executables: Option<ExecutableHome>,
     /// What the upgrade restart starts the new relay with; Windows restarts
     /// in #551.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) arguments: RelayArgs,
     lock: Held,
 }
@@ -78,7 +78,7 @@ impl Serving {
     /// Closes every link for an upgrade, as [`Links::restart`] does, and
     /// gives the listener and the lock up for the relay that takes this
     /// one's place. Windows restarts for an upgrade in #551.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn restart(self) -> io::Result<(LinkListener, Held)> {
         let listener = self.links.restart()?;
         Ok((listener, self.lock))
