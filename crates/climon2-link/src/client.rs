@@ -286,6 +286,16 @@ layout! {
 }
 
 layout! {
+    /// `cm1_clipboard` (#517): `CM1_COPIED` with the copied bytes, or
+    /// `CM1_COPY_TOO_LARGE` with none. The relay bounds nothing: each end
+    /// applies its own 65,536-byte limit.
+    pub struct Clipboard {
+        pub kind: u32,
+        pub bytes: Vec<u8>,
+    }
+}
+
+layout! {
     /// `cm1_opened`.
     pub struct Opened {
         pub connection_id: [u8; 16],
@@ -424,6 +434,8 @@ tagged! {
         Geometry(GeometryChange) = 13,
         /// `CM1_DIAGNOSTIC`.
         Diagnostic(Error) = 14,
+        /// `CM1_CLIPBOARD`: a clipboard copy (#517).
+        Clipboard(Clipboard) = 15,
     }
 }
 

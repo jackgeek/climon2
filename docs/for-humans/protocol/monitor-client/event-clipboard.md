@@ -50,6 +50,10 @@ bytes. A record does not grant screen or input access, and it puts nothing
 on any clipboard: a monitor writes a copy to its own host only after its
 consent key ([monitor to host](../monitor-host/README.md)).
 
+Across a [monitor link](../monitor-link/README.md) the record travels as the
+[link event](../monitor-link/event.md) `0x8f`: kind `u32`, then the copied
+bytes. The hub monitor applies its own 65,536-byte bound to it.
+
 ## Errors
 
 A copy that no delivery's `drain_payload_bytes` holds fails the connection

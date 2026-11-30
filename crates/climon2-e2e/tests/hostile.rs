@@ -116,6 +116,9 @@ enum Played {
     Hijacking(&'static [u8]),
     /// As `Titled`, but never answers Close stream with Stream ended.
     Withholding(&'static [u8]),
+    /// As `Titled`, and delivers every [`copies`] record after its Open,
+    /// and an empty and an unknown copy with each Viewing request.
+    Copying(&'static [u8]),
     /// Refuses its stream with [`REFUSAL`].
     Refused,
 }
@@ -132,7 +135,10 @@ fn answering(played: BTreeMap<[u8; 16], Played>) -> support::hostile::Answer {
             let how = played[&open.session];
             streams.insert(record.stream, (how, open.generation));
             match how {
-                Played::Titled(_) | Played::Hijacking(_) | Played::Withholding(_) => {
+                Played::Titled(_)
+                | Played::Hijacking(_)
+                | Played::Withholding(_)
+                | Played::Copying(_) => {
                     vec![RelayStream::Opened(StreamOpened {
                         capabilities: vec!["status-v1".into()],
                         controlled: false,
@@ -184,14 +190,52 @@ fn played_request(how: Played, request: &client::Request) -> Vec<Data> {
     let (title, hijacking) = match how {
         Played::Titled(title) => (title, false),
         Played::Hijacking(title) => (title, true),
-        Played::Withholding(title) => (title, false),
+        Played::Withholding(title) | Played::Copying(title) => (title, false),
         Played::Refused => return Vec::new(),
     };
     let mut delivered = answered(title, request);
+    if matches!(how, Played::Copying(_)) {
+        match request.arguments {
+            Arguments::Open(_) => delivered.extend(copies()),
+            Arguments::Viewing(_) => delivered.extend([copy(native::COPIED, b""), copy(3, SECRET)]),
+            _ => {}
+        }
+    }
     if hijacking && matches!(request.arguments, Arguments::Open(_)) {
         delivered.extend(hijack());
     }
     delivered
+}
+
+/// The text every hostile copy starts with: it must never be drawn.
+const SECRET: &[u8] = b"COPY-SECRET-";
+/// The copy a hostile relay ends with, and the one prefix+c then sends.
+const LAST: &[u8] = b"COPY-SECRET-last";
+
+/// A clipboard record of `kind` carrying `bytes`.
+fn copy(kind: u32, bytes: &[u8]) -> Data {
+    Data::Clipboard(client::Clipboard {
+        kind,
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// Copies at every size from one byte to well past the bound, the limits
+/// themselves among them, then a too-large report that smuggles text, an
+/// empty copy, one of an unknown kind and [`LAST`].
+fn copies() -> Vec<Data> {
+    let mut sent = Vec::new();
+    for size in [1, 2, 100, 65_535, 65_536, 65_537, 200_000] {
+        let mut bytes = vec![b'x'; size];
+        let text = &SECRET[..SECRET.len().min(size)];
+        bytes[..text.len()].copy_from_slice(text);
+        sent.push(copy(native::COPIED, &bytes));
+    }
+    sent.push(copy(native::COPY_TOO_LARGE, SECRET));
+    sent.push(copy(native::COPIED, b""));
+    sent.push(copy(3, SECRET));
+    sent.push(copy(native::COPIED, LAST));
+    sent
 }
 
 /// Control granted, unasked, and a restoration of [`HIJACKED`].
@@ -665,6 +709,79 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
     ] {
         assert!(!shown.contains(claim), "{claim}: {shown}");
     }
+    relay.finish();
+    hub.assert_clean();
+}
+
+/// The clipboard stores `terminal`'s host was asked for, in order.
+fn stores(terminal: &Terminal) -> Vec<String> {
+    let requests = terminal.host_requests();
+    let stores = requests
+        .into_iter()
+        .filter(|request| request.starts_with("ClipboardStore"));
+    stores.collect()
+}
+
+/// HOS-03 (T9, C11): a hostile relay sends copy records, repeatedly and
+/// at every size from one byte to 200,000, among them an empty copy, an
+/// unknown kind and a too-large report carrying text. The hub monitor
+/// toasts them naming the session and its machine, applies its own
+/// 65,536-byte bound, draws none of the text, and writes nothing to the
+/// host clipboard until the user presses the consent key, which then
+/// sends the one copy it holds, exactly, each time.
+#[test]
+fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key() {
+    let hub = Package::new();
+    let copier = id(1);
+    let played = BTreeMap::from([(copier, Played::Copying(b"copier"))]);
+    let relay = HostileRelay::start(
+        "evil",
+        vec![Plan::Held {
+            advertised: vec![advertised(copier, b"copier-cmd", &[], b"/")],
+            answer: answering(played),
+        }],
+    );
+    paired(&hub, &relay);
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["evil", "copier"]]);
+    monitor.send("\x1b").unwrap();
+    let toasted = |screen: &str| screen.contains("copier on evil: cop");
+    if monitor.wait_for_screen(TIMEOUT, toasted).is_err() {
+        panic!("no copy toast:\n{}", monitor.screen());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        let screen = monitor.screen();
+        assert!(!screen.contains("COPY-SECRET"), "{screen}");
+        assert!(!screen.contains("xxxxxxxxxxxxxxxx"), "{screen}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
+
+    monitor.send("\x1dc").unwrap();
+    let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while stores(&monitor) != [last] {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}",
+            stores(&monitor)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    monitor.send("\x1dc").unwrap();
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while stores(&monitor) != [last, last] {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}",
+            stores(&monitor)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let screen = monitor.screen();
+    assert!(!screen.contains("COPY-SECRET"), "{screen}");
+    leave(monitor);
     relay.finish();
     hub.assert_clean();
 }
