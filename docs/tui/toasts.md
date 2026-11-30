@@ -50,6 +50,7 @@ One toast shows at a time, with today's queue of three and the overflow toast
 | A succeeded outcome | ST-07's colour, green | `theme.status.succeeded` |
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
+| A notice shown while drawers are hidden | bright black | `theme.toast.notice` |
 | The first-run hint | magenta | `theme.toast.hint` |
 
 A border uses only the colour, never the state's bold or inverted style. A
@@ -82,6 +83,7 @@ as viewed, which the centre positions make more likely.
     "toast": {
       "copy":     { "color": "cyan" },
       "overflow": { "color": "bright-black" },
+      "notice":   { "color": "bright-black" },
       "hint":     { "color": "magenta" }
     }
   }

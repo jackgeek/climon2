@@ -1,0 +1,114 @@
+# Monitor chrome: the status drawer, the status bar and hiding drawers
+
+**Agreed specification, not implemented**, from
+[Specify chrome, the status drawer and hiding drawers](https://github.com/jackgeek/climon2/issues/609),
+part of the redesigned monitor interface whose design record is
+[`docs/tui/`](../../../tui/README.md). It replaces today's permanent top row.
+
+## Terms
+
+The **selected session** is the one session the monitor presents.
+**Chrome** is everything the monitor draws that is not the selected session's
+own content. A **drawer** is a framed panel that slides in from an edge of the
+[host](../../../../GLOSSARY.md#sessions) and either shrinks the session's
+area or covers it. The **status drawer** is the drawer at the top that shows
+the selected session's label, status, control and key mode. The
+**status bar** is the single row that shows the same when the status drawer
+is turned off or does not fit. The **key mode** is Direct or Prefixed: whether
+a command's Ctrl or Alt keys run it directly or only after the
+[client escape prefix](../../../../GLOSSARY.md#attachment-and-control). The
+other drawers, the sessions drawer and the annotations drawer, are specified
+in their own pages.
+
+## Status drawer or status bar
+
+`tui.show_chrome` (default true) chooses the status drawer; false chooses the
+status bar. A host under 8 rows shows the status bar whatever the setting, at
+once and without sliding, until it has 8 rows again. A host under 4 rows or 5
+columns shows only the too-small screen, and the exit screen replaces
+everything during shutdown; neither shows the drawer or the bar.
+
+### The status drawer
+
+Three rows: a top border, one inside row and a bottom border, drawn with
+rounded corners (`╭─╮│╰╯`) in the selected session's colour, or bright black
+when it has none.
+
+```text
+╭─ api • vim notes.txt ───────────────────────── Ctrl+5 then p: commands ─╮
+│ Running              Controlling       Direct     <error, if any>       │
+╰─────────────────────────────────────────────────────────────────────────╯
+```
+
+**The top border.** The label is set into it on the left: the session's name,
+` • ` (U+2022) and its title, in the session's colour. A session with no name
+shows only the title; with no title, the command and arguments, as today. With
+no session selected the label is `No session selected`. The command-palette
+hint is set into it on the right, spelled for the actual prefix and key mode,
+while key hints are on. When the border cannot fit both, the hint goes first;
+then the title is cut, ending with `…`; the name is cut last. Nothing
+marquees.
+
+**The inside row**, left to right, with three spaces between slots:
+
+| Slot | Width | Shows |
+|---|---|---|
+| Status | 18 cells | The session's status label in its state's colour and style |
+| Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
+| Key mode | 8 cells | `Direct` or `Prefixed`, always |
+| Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
+
+### In each monitor state
+
+| State | Label | Status and control | Below the drawer |
+|---|---|---|---|
+| Starting up | `No session selected` | Blank | `Connecting to N sessions (M ready)`, as today |
+| No sessions | `No session selected` | Blank | `No sessions to show.` and any discovery-incomplete lines; no exit hint |
+| Rows, none selected | `No session selected` | Blank | `No session selected.` |
+| Selected, not connected (Starting, Awaiting resources, Unavailable, Disconnected before history) | The label | The inverted status; control blank | `No terminal content is available.`, as today |
+| The placeholder | The label | Status; `Not controlling` | The placeholder text, without a take-control hint |
+| Acquiring, restoring, controlling, scrolled back | The label | Status; control as today | The session |
+| A final or disconnected session's retained history | The label | The inverted outcome or label; control blank | The read-only history, as today |
+
+### The status bar
+
+One plain row, not reversed: the label in the session's colour on the left,
+then the status, control and key-mode slots and the error slot as in the
+status drawer, and the palette hint on the right. The label, the hint and the
+title are cut in the status drawer's order.
+
+## The session's area
+
+The session's area is the host minus the status drawer's 3 rows, or the status
+bar's 1 row, or nothing while drawers are hidden, and minus a small sessions
+drawer's width. Drawers that cover the session, the command palette and toasts
+never change it. Only a change of the host's size, of chrome, or of a drawer
+that shrinks the session resizes the selected controlled session.
+
+## Hiding every drawer
+
+The command "Hide all drawers" (prefix `h` by default) hides the status drawer
+or status bar and a small sessions drawer, and gives the session the whole
+host. While a modal drawer is open (the large sessions drawer or the
+annotations drawer) the command is unavailable, and the command palette says
+why.
+
+Running it again, or any command that opens a drawer, brings every hidden
+drawer back as it was. The hidden state is not remembered when the monitor
+restarts.
+
+While hidden, each notice the error slot would have shown appears as a toast
+instead, with a bright black border (`tui.theme.toast.notice`). Other toasts
+appear as usual.
+
+## Mouse
+
+A click on the palette hint opens the command palette. A click on the label
+opens the annotations drawer. Any other click or wheel event on the status
+drawer or status bar does nothing and never reaches the session.
+
+## Animation
+
+With animations on, the status drawer slides down at start-up and when the
+drawers come back from hidden, and slides up when they are hidden. Switching
+between drawer and bar at the 8-row threshold, and exit, never animate.

@@ -49,6 +49,8 @@ page.
 The design overrides agreed rules. Amend each in a docs change, agreed with
 the owner, before the code that depends on it:
 
+- **Done:** the [chrome specification](../for-humans/behaviour/monitor/chrome.md)
+  with CHR-01 to CHR-07 and the TRM-03 area rule.
 - **Done:** TRM-02 and INP-02 in `acceptance.md` and the host-query and
   keyboard rules in `terminal-integration.md` are amended
   ([host queries](terminal-queries.md)). With the code, update the same rule

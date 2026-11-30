@@ -27,6 +27,9 @@ attention. The sessions drawer never covers the status or annotations drawer.
 
 ## The status drawer and the status bar
 
+Published in full, state by state, in the
+[chrome specification](../for-humans/behaviour/monitor/chrome.md).
+
 `tui.show_chrome` (default true) chooses between them.
 
 **Chrome on.** A btop-style box three rows tall:
@@ -45,7 +48,8 @@ mode. It is the TUI's only key hint anywhere: see
 the control state, the keyboard mode, and the error slot. The session gets the
 host's rows below the drawer.
 
-**Chrome off.** Today's single reversed status row, unchanged.
+**Chrome off.** A single plain status row, no longer reversed, with the same
+slots.
 
 At start-up the status drawer slides down. At exit nothing animates: the exit
 screen appears at once. A host under 8 rows cannot fit the three-row drawer and
@@ -173,8 +177,11 @@ takes small's width.
 
 One command, in the command palette and with a key binding, hides every
 drawer, the status drawer included. The session then gets the whole host, with no
-status bar; toasts still appear. Running it again restores each drawer to its
-previous state.
+status bar; toasts still appear, and notices the status drawer would have shown
+appear as toasts. Running it again, or any command that opens a drawer,
+restores each drawer to its previous state. It is unavailable while a modal
+drawer is open and is not remembered across restarts; see the
+[chrome specification](../for-humans/behaviour/monitor/chrome.md#hiding-every-drawer).
 
 ## Animation
 

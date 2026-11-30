@@ -254,6 +254,7 @@ them. They will sit in a new top-level `tui` section:
     "toast": {
       "copy":     { "color": "cyan" },
       "overflow": { "color": "bright-black" },
+      "notice":   { "color": "bright-black" },
       "hint":     { "color": "magenta" }
     },
     "drawer": {
