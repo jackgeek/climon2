@@ -116,7 +116,8 @@ Each session takes three lines:
 ```
 
 1. The status line: the status label on the left and, for a remote session,
-   the machine name aligned right, with at least one space between. An
+   the machine name aligned right with one space after it, and at least one
+   space between. An
    inverted label takes its own width plus one space on each side, not the
    whole line. The machine name is cut first, then the label, with `…`, so
    `Awaiting resources` becomes, for example, `Awaiting…`.
@@ -149,9 +150,10 @@ inside the drawer there is no right half, and the list takes the whole width. (O
 
 - The **highlighted row** is where the cursor is while browsing; Enter, Delete
   and the arrow keys act on it, and it may differ from the selected session.
-  The title (small) or
-  the whole row except the status cell (large) is drawn in reverse video; the
-  status cell keeps its own style.
+  All of its lines (small) or
+  the whole row (large) are drawn in reverse video across the drawer's width;
+  the status label keeps its own style (owner decision on the look prototype,
+  #615).
 - The **selected session** is the one on screen. A `▌` bar marks it in the
   drawer's first inner column on each of its lines, and its title is bold. The
   bar takes the session's [colour](annotations.md#colour), or magenta when

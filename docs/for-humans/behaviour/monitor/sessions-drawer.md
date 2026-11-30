@@ -59,7 +59,7 @@ with `+`, `-` or by dragging the drawer's right border; the
 the title, and a `─` separator in bright black. A named session adds its name
 on a line between the status line and the title. The status line holds the
 status label on the left and, for a remote session, the machine name aligned
-to the right (`Running    laptop`); a local session shows no machine. An
+to the right with one space after it (`Running    laptop `); a local session shows no machine. An
 inverted label takes only its own width plus one space on each side, never the
 whole line. At least one space separates label and machine; when space is
 short the machine name is cut first, then the label, each with `…`.
@@ -79,8 +79,9 @@ daemon cannot store a name, colour or note.` Moving the highlight changes it.
 The search line and the links strip span both halves. With under 60 cells
 inside the drawer there is no right half, and the list takes the whole width.
 
-**Both.** The highlighted row is drawn in reverse video, except its status
-cell, which keeps its state's style. A `▌` bar in the session's colour, or
+**Both.** The highlighted row is drawn in reverse video across the drawer's
+full width, every line of it in the small layout, except its status label,
+which keeps its state's style. A `▌` bar in the session's colour, or
 magenta without one, marks the selected session's lines, and its title is
 bold. Link-down labels (`Link lost`, `On hold`, `Upgrade`, `Disconnected`,
 `Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
