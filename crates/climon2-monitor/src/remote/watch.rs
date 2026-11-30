@@ -240,7 +240,7 @@ impl Remote {
     fn reconcile(&mut self, relays: &[Relay]) -> Vec<Stored> {
         let mut stored: Vec<_> = relays
             .iter()
-            .filter_map(|relay| self.restore(relay))
+            .flat_map(|relay| self.restore(relay))
             .collect();
         let kept = |key: &PublicKey| relays.iter().any(|relay| named(relay).0 == *key);
         let gone: Vec<_> = self
@@ -258,18 +258,18 @@ impl Remote {
 
     /// The roster comes to know `record` as it is: a relay newly
     /// remembered is held while this monitor holds the links; one no
-    /// longer waiting for a reconnect or a new pairing is dialled at once.
-    fn restore(&mut self, record: &Relay) -> Option<Stored> {
+    /// longer waiting for a reconnect or a new pairing is dialled at once,
+    /// and one renamed as well is named anew too (CMD-03).
+    fn restore(&mut self, record: &Relay) -> Vec<Stored> {
         let key = named(record).0;
         let Some(before) = self.known(&key).cloned() else {
-            return Some(self.added(record));
+            return vec![self.added(record)];
         };
         self.changed(record);
         let now = Known::of(record);
-        if waits_known(&before) && !waits(record) {
-            return Some(self.redialled(&key));
-        }
-        (before.name != now.name).then_some(Stored::Renamed(key))
+        let renamed = (before.name != now.name).then_some(Stored::Renamed(key));
+        let dialled = (waits_known(&before) && !waits(record)).then(|| self.redialled(&key));
+        renamed.into_iter().chain(dialled).collect()
     }
 
     /// `record` is newly remembered: held while this monitor holds the
@@ -342,6 +342,40 @@ mod tests {
     use super::*;
     use climon2_core::layout::HomeLayout;
     use climon2_platform::key_storage::KeyStore;
+
+    /// CMD-03: a relay reconnected and renamed in the store between two
+    /// looks is both dialled and named anew: one change does not hide the
+    /// other.
+    #[test]
+    fn a_relay_reconnected_and_renamed_at_one_look_is_dialled_and_renamed() {
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        let disconnected = Relay {
+            name: "denizen".to_owned(),
+            address: "127.0.0.1:9".to_owned(),
+            relay_public_key: StoredKey::new([3; 32]),
+            public_key: StoredKey::new([4; 32]),
+            private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
+            paired_at: 1,
+            last_linked_at: None,
+            disconnected: true,
+            forgotten_by_relay: false,
+        };
+        let key = named(&disconnected).0;
+        remote.know(&disconnected);
+        remote
+            .states
+            .insert(key, super::super::first(&disconnected));
+        let reconnected = Relay {
+            name: "yak".to_owned(),
+            disconnected: false,
+            ..disconnected
+        };
+        assert_eq!(
+            remote.reconcile(&[reconnected]),
+            [Stored::Renamed(key), Stored::Dialled(key)]
+        );
+        assert_eq!(remote.name(&key), "yak");
+    }
 
     /// A live state that cannot be written is not taken as written: the
     /// next publish writes it, once it can.
