@@ -299,8 +299,8 @@ fn lim_03_a_full_relay_is_awaited_and_admits_once_it_has_room() {
 /// queue and grants back what it reads, as a hub monitor does, but reads
 /// only 64 KiB a second. The relay hands the link no more than it takes, so
 /// its events wait on the relay, where it can drop them. The stream falls
-/// behind, and its Stream ended arrives within seconds, well before the
-/// mebibyte of events its credit allows had crossed the slow link.
+/// behind, and its Stream ended arrives before the mebibyte of events its
+/// credit allows has crossed the slow link.
 #[test]
 fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     outside(
@@ -342,14 +342,19 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
                 panic!("{:?}", heard.said);
             };
             assert_eq!(ended.reason, EndReason::FellBehind, "{ended:?}");
-            // Within seconds, not after the 16 seconds the mebibyte of credit
-            // would take at 64 KiB a second. Windows tunes a loopback
-            // connection's send buffer up as it is used, so more of the
-            // stream is in flight before the relay feels it than on Unix,
-            // whose suite holds this to 6 seconds: about 7 here.
+            // The end came from the relay's own backlog, before the reader's
+            // credit could run dry: it read less than the stream's credit.
+            // The bound is in bytes, not seconds, because LIM-05 promises no
+            // time, and how much is in flight before the relay feels the
+            // link is Windows' to tune: about 450 KB on the owner's VM and
+            // 700 KB on the runner, which at the stand-in's 64 KiB a second
+            // is 7 and 11.6 seconds. A relay that never felt the link would
+            // read the whole mebibyte first.
+            let total: usize = read.values().sum();
             assert!(
-                heard.after < Duration::from_secs(10),
-                "ended after {:?}; bytes read in each second: {read:?}",
+                total < slow.credit as usize,
+                "read {total} bytes, the whole credit, before the end after {:?}; \
+                 bytes read in each second: {read:?}",
                 heard.after
             );
             relay.stop();
