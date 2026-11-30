@@ -3635,7 +3635,9 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
     without_introduction(&package);
-    let script = r#"printf '\033]2;Queries\007\033[6n'; IFS= read -rs -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
+    // Echo is off before the query: `read -s` turns it off only once it starts, so a quick
+    // reply would otherwise be echoed onto the row first (as continuity.rs does).
+    let script = r#"stty -echo; printf '\033]2;Queries\007\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
     headless(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Queries, the only session (#266).
