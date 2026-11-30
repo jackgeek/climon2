@@ -74,6 +74,8 @@ pub struct RelayHome {
     model: HostModel,
     /// What the outer `pwsh` runs to start the relay, before `--listen`.
     program: &'static str,
+    /// What the relay's environment adds, such as a test hook it reads.
+    env: Vec<(String, String)>,
     listen: SocketAddr,
     session: String,
 }
@@ -93,16 +95,42 @@ impl RelayHome {
 
     /// As [`RelayHome::start`], in the home `home`, listening on `listen`.
     pub fn start_in(model: HostModel, home: Home, listen: &str) -> Option<Self> {
-        Self::started(model, home, "c2 relay", listen)
+        Self::started(model, home, "c2 relay", listen, Vec::new())
     }
 
     /// As [`RelayHome::start`], but the relay runs inside a session of its
     /// own at depth 1, as `c2 exec c2 relay` starts it.
     pub fn start_in_session(model: HostModel) -> Option<Self> {
-        Self::started(model, Home::new(), "c2 exec c2 relay", "127.0.0.1:0")
+        Self::started(
+            model,
+            Home::new(),
+            "c2 exec c2 relay",
+            "127.0.0.1:0",
+            Vec::new(),
+        )
     }
 
-    fn started(model: HostModel, home: Home, program: &'static str, listen: &str) -> Option<Self> {
+    /// As [`RelayHome::start`], with `config` as the relay home's
+    /// `config.jsonc`, written before anything runs there, and `env` set
+    /// for the relay, such as a test hook it reads.
+    pub fn start_configured(model: HostModel, config: &str, env: &[(&str, &str)]) -> Option<Self> {
+        let home = Home::new();
+        fs::create_dir_all(home.home()).unwrap();
+        fs::write(home.home().join("config.jsonc"), config).unwrap();
+        let env = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::started(model, home, "c2 relay", "127.0.0.1:0", env)
+    }
+
+    fn started(
+        model: HostModel,
+        home: Home,
+        program: &'static str,
+        listen: &str,
+        env: Vec<(String, String)>,
+    ) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
         let package = Package::new();
         fs::create_dir_all(work(&home)).unwrap();
@@ -113,6 +141,7 @@ impl RelayHome {
             pwsh: &pwsh,
             model,
             program,
+            env: &env,
         };
         let (terminal, listen) = launched.relay(listen);
         Some(Self {
@@ -122,6 +151,7 @@ impl RelayHome {
             pwsh,
             model,
             program,
+            env,
             listen,
             session,
         })
@@ -171,6 +201,7 @@ impl RelayHome {
             pwsh: &self.pwsh,
             model: self.model,
             program: self.program,
+            env: &self.env,
         };
         let (terminal, address) = launched.relay(listen);
         self.terminal = terminal;
@@ -376,6 +407,7 @@ struct Launch<'a> {
     pwsh: &'a Path,
     model: HostModel,
     program: &'a str,
+    env: &'a [(String, String)],
 }
 
 impl Launch<'_> {
@@ -383,7 +415,10 @@ impl Launch<'_> {
     /// under the model, which then says what it exited with, once the relay
     /// has drawn its listening screen; and the address that screen shows.
     fn relay(&self, listen: &str) -> (Terminal, SocketAddr) {
-        let shell = self.home.pwsh(self.package, self.pwsh, "OUTER");
+        let mut shell = self.home.pwsh(self.package, self.pwsh, "OUTER");
+        for (name, value) in self.env {
+            shell.env(name, value);
+        }
         let settings = hosted(self.model);
         let mut terminal =
             Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), settings).unwrap();
