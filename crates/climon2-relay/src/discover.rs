@@ -228,6 +228,15 @@ mod tests {
         unjudged.socket_path = root.join("absent.sock").to_str().unwrap().parse().unwrap();
         unjudged.daemon_pid = 0;
         unjudged.daemon_start_time = 0;
+        // Windows judges a daemon by its pid and start time alone: this
+        // process, which is alive, is one it cannot prove dead.
+        #[cfg(not(unix))]
+        {
+            unjudged.daemon_pid = std::process::id();
+            unjudged.daemon_start_time = climon2_platform::process::start_time(unjudged.daemon_pid)
+                .unwrap()
+                .unwrap();
+        }
         unjudged.daemon_linux_identity = None;
         let path = sessions.join(format!("{}.pty", unjudged.session_id));
         fs::write(path, unjudged.to_json().unwrap()).unwrap();

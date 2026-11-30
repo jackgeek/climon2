@@ -39,6 +39,7 @@ const PACKAGES: &[(&str, &str)] = &[
     ("climon2-daemon", "climon2-daemon"),
     ("climon2-client", "climon2-client"),
     ("climon2-monitor-tui", "climon2-monitor"),
+    ("climon2-relay", "climon2-relay"),
 ];
 /// The notice for the ConPTY files, shipped beside them.
 const NOTICE: &str = "pins/THIRD-PARTY-NOTICES.txt";
@@ -367,6 +368,7 @@ mod tests {
                 "1.2.3/climon2-daemon.exe",
                 "1.2.3/climon2-client.exe",
                 "1.2.3/climon2-monitor.exe",
+                "1.2.3/climon2-relay.exe",
                 "1.2.3/climon2_client.dll",
                 "1.2.3/conpty.dll",
                 "1.2.3/OpenConsole.exe",
@@ -378,8 +380,8 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                program, program, None, None, program, program, program, program, library, library,
-                program, None
+                program, program, None, None, program, program, program, program, program, library,
+                library, program, None
             ]
         );
         assert_eq!(files[1].source, Source::Installer);

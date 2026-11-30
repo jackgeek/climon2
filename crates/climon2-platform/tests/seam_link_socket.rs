@@ -1,11 +1,12 @@
 //! The socket seam's contract suite (ONE-03): every platform's sockets pass
 //! these by themselves, over loopback, with no link code and no second
 //! machine. A listener honours its deadlines: for a connection to arrive,
-//! for a dial to connect and for bytes to be read.
-//!
-//! Unix only for now: the seam suites on Windows wait until monitor links
-//! on Windows are specified, and a full accept queue refuses there.
-#![cfg(unix)]
+//! for a dial to connect and for bytes to be read. Only the silent listener
+//! a connect deadline needs is made each platform's way
+//! (`support/silent_listener.rs`).
+
+#[path = "support/silent_listener.rs"]
+mod silent_listener;
 
 use climon2_platform::link_socket::{self, LinkListener, LinkStream};
 use std::{
@@ -285,36 +286,13 @@ fn a_dial_to_a_port_nobody_listens_on_is_refused() {
     assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
 }
 
-/// A listener whose queue of unaccepted connections is full answers no
-/// further dial, on Linux and macOS alike, so a dial to it can only expire.
+/// A listener that answers no dial, so a dial to it can only expire.
 #[test]
 fn a_dial_honours_a_connect_deadline() {
-    let silent =
-        socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).expect("a socket");
-    silent.bind(&loopback().into()).expect("loopback binds");
-    silent
-        .listen(0)
-        .expect("it listens with the shortest queue");
-    let address = silent
-        .local_addr()
-        .expect("a bound socket has an address")
-        .as_socket()
-        .expect("an internet address");
-    let fillers: Vec<_> = (0..8)
-        .map(|_| {
-            let filler = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
-                .expect("a socket");
-            filler
-                .set_nonblocking(true)
-                .expect("a dial that does not wait");
-            let _ = filler.connect(&address.into());
-            filler
-        })
-        .collect();
-    thread::sleep(Duration::from_millis(100));
+    let (silent, address) = silent_listener::silent_listener();
 
     expires(|| link_socket::dial(address, SHORT));
-    drop(fillers);
+    drop(silent);
 }
 
 #[test]
@@ -471,6 +449,51 @@ fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads()
     let taken = taken_unread(&mut limited);
     assert!(taken > 0);
     assert!(taken < 1 << 20, "took {taken} bytes");
+}
+
+/// Writes that give up at their deadline lose and repeat nothing: every
+/// byte a write said it took arrives once, in order, and no byte it said it
+/// did not take arrives at all. Windows leaves a blocking socket whose send
+/// timed out in no known state (#548).
+#[test]
+fn writes_that_give_up_lose_and_repeat_nothing() {
+    let (mut writer, mut reader) = pair();
+    writer.limit_unsent(16_384).expect("limited");
+    let pattern: Vec<u8> = (0..8u32 << 20).map(|at| (at % 251) as u8).collect();
+    let received = std::thread::spawn(move || {
+        let mut received = Vec::new();
+        let mut buffer = vec![0; 4096];
+        loop {
+            match reader.read(&mut buffer, Duration::from_secs(2)) {
+                Ok(0) | Err(_) => return received,
+                Ok(read) => received.extend_from_slice(&buffer[..read]),
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    });
+    let mut taken = 0;
+    while taken < pattern.len() {
+        taken += writer
+            .write_some(&pattern[taken..], Duration::from_millis(1))
+            .expect("a write takes bytes or none");
+    }
+    drop(writer);
+    let received = received.join().unwrap();
+    assert_eq!(received.len(), taken, "bytes repeated or lost");
+    assert!(received == pattern[..taken], "bytes out of order");
+}
+
+/// One write to a limited stream takes no more than the limit, however
+/// much it is given: Windows otherwise takes a whole write at once while
+/// its buffer has any room (#548).
+#[test]
+fn one_write_to_a_limited_stream_takes_no_more_than_the_limit() {
+    let (mut limited, _peer) = pair();
+    limited.limit_unsent(16_384).expect("limited");
+    let took = limited
+        .write_some(&vec![b'x'; 4 << 20], Duration::from_millis(50))
+        .expect("an idle stream takes bytes");
+    assert!(took > 0 && took <= 16_384, "took {took} bytes");
 }
 
 /// Waiting to send or read wakes when bytes arrive, saying the stream is

@@ -41,6 +41,9 @@ pub(crate) struct View {
     pub(crate) wall: u64,
     /// The upgrade restart that is coming, if one is (#509).
     pub(crate) upgrade: Option<upgrade::Shown>,
+    /// Whether a firewall may block the listener: on Windows, while it is
+    /// not on loopback (ADR 0013, decision 8).
+    pub(crate) firewall: bool,
 }
 
 /// The status bar's text and colour, and the detail row, for `view`: once
@@ -104,8 +107,9 @@ fn idle(view: &View) -> (String, Color, String) {
         (" Listening", Color::Green, ""),
         (" Pairing", Color::Blue, "Invitation open · "),
     ][usize::from(view.invitation.is_some())];
+    let firewall = ["", " · Windows Defender Firewall may block it"][usize::from(view.firewall)];
     let detail = format!(
-        " {open}{} · {count} hub monitor{plural} remembered",
+        " {open}{}{firewall} · {count} hub monitor{plural} remembered",
         view.address
     );
     (state.to_owned(), colour, detail)
@@ -270,6 +274,7 @@ mod tests {
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
+            firewall: false,
         }
     }
 
@@ -310,6 +315,32 @@ mod tests {
             ..view(State::Listening)
         };
         assert_eq!(top(&two)[1], " 127.0.0.1:7222 · 2 hub monitors remembered");
+    }
+
+    /// WLNK-05 (ADR 0013, decision 8): while the firewall may block the
+    /// listener, the detail row under the status bar says so beside the
+    /// address, listening and pairing alike.
+    #[test]
+    fn wlnk_05_a_listener_the_firewall_may_block_is_warned_of() {
+        let warned = View {
+            firewall: true,
+            ..view(State::Listening)
+        };
+        assert_eq!(
+            top(&warned)[1],
+            " 127.0.0.1:7222 · Windows Defender Firewall may block it · 0 hub monitors remembered"
+        );
+        let pairing = View {
+            invitation: Some(Live {
+                pin: "1234-5678".into(),
+                left: Duration::from_secs(300),
+                attempts_left: 3,
+            }),
+            ..warned
+        };
+        assert!(top(&pairing)[1].starts_with(
+            " Invitation open · 127.0.0.1:7222 · Windows Defender Firewall may block it"
+        ));
     }
 
     /// RLY-04 (RT5): while an invitation is live and nobody is linked the

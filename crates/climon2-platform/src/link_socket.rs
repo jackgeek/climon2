@@ -10,38 +10,48 @@
 //! - [`LinkStream::read`] waits no longer than its deadline for bytes, and
 //!   [`LinkStream::write_some`] no longer than its deadline to send them.
 //! - [`LinkStream::limit_unsent`] keeps the system's buffer of written but
-//!   unsent bytes short (`TCP_NOTSENT_LOWAT`), and
-//!   [`LinkStream::wait_to_send_or_read`] waits until the stream can take
-//!   more or has bytes. Windows has no `TCP_NOTSENT_LOWAT`; its nearest is
-//!   the ideal send backlog (`SIO_IDEAL_SEND_BACKLOG_QUERY` and
-//!   `SIO_IDEAL_SEND_BACKLOG_CHANGE`), for #548.
+//!   unsent bytes short (`TCP_NOTSENT_LOWAT`), and one write no longer
+//!   than the limit, and [`LinkStream::wait_to_send_or_read`] waits until
+//!   the stream can take more or has bytes. Windows has no
+//!   `TCP_NOTSENT_LOWAT` and takes a whole write while its buffer has any
+//!   room, so there the short writes alone keep it short (#548).
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
 //!
-//! Unix only: monitor links on Windows are not yet specified, and Windows
-//! code belongs in a registered Windows file with tests that run there.
+//! The deadline rules are shared. Binding a listener, watching a socket and
+//! limiting unsent bytes are each platform's: on Windows the listener claims
+//! its port with `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), sockets
+//! are watched through `WSAPoll`, and unsent bytes are left as Windows
+//! buffers them (`link_socket/windows.rs`).
 
-use crate::waiting::{self, Interest, Watch};
+use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    os::fd::{AsFd, AsRawFd},
-    time::Duration,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
 };
 
 /// A bound, listening TCP socket.
 #[derive(Debug)]
 pub struct LinkListener(TcpListener);
 
-/// One end of a connected TCP stream.
+/// One end of a connected TCP stream, and the most one write gives it.
 #[derive(Debug)]
-pub struct LinkStream(TcpStream);
+pub struct LinkStream(TcpStream, AtomicUsize);
+
+impl From<TcpStream> for LinkStream {
+    /// A stream whose writes are as long as they are given.
+    fn from(stream: TcpStream) -> Self {
+        Self(stream, AtomicUsize::new(usize::MAX))
+    }
+}
 
 /// Listens on `address`. Port 0 takes any free port, which
 /// [`LinkListener::local_address`] then reports.
 pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
-    let listener = TcpListener::bind(address)?;
+    let listener = native::bind(address)?;
     // A connection that is reset, or taken by another caller, between
     // becoming ready and being accepted must not leave `accept` waiting
     // past its deadline.
@@ -52,7 +62,7 @@ pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
 /// Connects to `address`, giving up with `TimedOut` when no answer comes
 /// within `deadline`.
 pub fn dial(address: SocketAddr, deadline: Duration) -> io::Result<LinkStream> {
-    TcpStream::connect_timeout(&address, deadline).map(LinkStream)
+    whole(deadline, |left| TcpStream::connect_timeout(&address, left)).map(LinkStream::from)
 }
 
 /// Connects to `address` as its user typed it: a host name or an IP literal,
@@ -108,34 +118,6 @@ fn host_and_port(address: &str) -> io::Result<(&str, u16)> {
 }
 
 impl LinkListener {
-    /// The listening socket, which stays bound for as long as it stays
-    /// open, in this process or in the one it becomes by exec.
-    pub(crate) fn into_socket(self) -> TcpListener {
-        self.0
-    }
-
-    pub(crate) fn descriptor(&self) -> std::os::fd::RawFd {
-        self.0.as_raw_fd()
-    }
-
-    /// Whether `socket`, a descriptor this process was handed, is a bound,
-    /// listening TCP socket. Nothing about it is changed.
-    pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {
-        if socket.local_addr().is_err() || !listening(socket)? {
-            return Err(io::Error::other(format!(
-                "descriptor {} is not a listening TCP socket",
-                socket.as_raw_fd()
-            )));
-        }
-        Ok(())
-    }
-
-    /// The listener `socket` is, once it has passed [`Self::check_handed`].
-    pub(crate) fn from_handed(socket: TcpListener) -> io::Result<Self> {
-        socket.set_nonblocking(true)?;
-        Ok(Self(socket))
-    }
-
     /// The address this listener is bound to.
     pub fn local_address(&self) -> io::Result<SocketAddr> {
         self.0.local_addr()
@@ -144,7 +126,7 @@ impl LinkListener {
     /// The next connection made to this listener, in the order they were
     /// made, or `TimedOut` when none arrives within `deadline`.
     pub fn accept(&self, deadline: Duration) -> io::Result<LinkStream> {
-        let mut watches = [watch(&self.0)];
+        let mut watches = [native::watch(&self.0, Interest::Read)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
@@ -152,7 +134,7 @@ impl LinkListener {
         // Some systems hand an accepted socket its listener's non-blocking
         // mode; a stream waits for its deadlines.
         stream.set_nonblocking(false)?;
-        Ok(LinkStream(stream))
+        Ok(LinkStream::from(stream))
     }
 }
 
@@ -166,8 +148,10 @@ impl LinkStream {
     /// than `deadline` for the first byte. `Ok(0)` is the end of the stream;
     /// `TimedOut` leaves the stream usable.
     pub fn read(&mut self, buffer: &mut [u8], deadline: Duration) -> io::Result<usize> {
-        self.0.set_read_timeout(Some(deadline))?;
-        self.0.read(buffer).map_err(expired)
+        whole(deadline, |left| {
+            self.0.set_read_timeout(Some(left))?;
+            self.0.read(buffer).map_err(expired)
+        })
     }
 
     /// Sends all of `bytes`, waiting for the other end to take them.
@@ -180,26 +164,16 @@ impl LinkStream {
     /// so a fast peer is not slowed; to a slow one, what the system does
     /// not take waits with the caller, who may still reorder or drop it.
     pub fn limit_unsent(&self, bytes: u32) -> io::Result<()> {
-        let value = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
-        // SAFETY: the option is an int, read from `value`, whose size is
-        // given.
-        let result = unsafe {
-            libc::setsockopt(
-                self.0.as_raw_fd(),
-                libc::IPPROTO_TCP,
-                NOTSENT_LOWAT,
-                (&raw const value).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
-            )
-        };
-        crate::syscall::checked(result).map(|_| ())
+        let most = usize::try_from(bytes).unwrap_or(usize::MAX);
+        self.1.store(most, Ordering::Relaxed);
+        native::limit_unsent(&self.0, bytes)
     }
 
     /// Waits no longer than `deadline` until bytes have arrived or the
     /// connection can take more, and says whether bytes have arrived. With
     /// neither, the wait is `TimedOut`.
     pub fn wait_to_send_or_read(&self, deadline: Duration) -> io::Result<bool> {
-        let mut watches = [Watch::new(self.0.as_fd(), Interest::ReadWrite)];
+        let mut watches = [native::watch(&self.0, Interest::ReadWrite)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
@@ -209,22 +183,48 @@ impl LinkStream {
     /// Sends what of `bytes` the connection takes within `deadline`, and
     /// gives how many it took: none when the other end has stopped taking
     /// any, so a caller is never held up by a peer that reads nothing.
-    /// Every other failure is an error.
+    /// Every other failure is an error. It waits for room, then writes
+    /// without blocking, so the count is exact: a blocking send that times
+    /// out leaves a Windows socket in no known state, some of its bytes sent
+    /// (#548).
     pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
-        self.0.set_write_timeout(Some(deadline))?;
-        match self.0.write(bytes).map_err(expired) {
-            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(0),
+        let most = bytes.len().min(self.1.load(Ordering::Relaxed));
+        let mut watches = [native::watch(&self.0, Interest::Write)];
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Ok(0);
+        }
+        self.0.set_nonblocking(true)?;
+        let written = self.0.write(&bytes[..most]);
+        self.0.set_nonblocking(false)?;
+        match written {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(0),
             written => written,
         }
     }
 }
 
-/// `TCP_NOTSENT_LOWAT` from macOS's `<netinet/tcp.h>`, which the `libc`
-/// crate does not define for Apple targets.
-#[cfg(target_os = "macos")]
-const NOTSENT_LOWAT: libc::c_int = 0x201;
-#[cfg(not(target_os = "macos"))]
-const NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+/// Runs `attempt` with what is left of `deadline` until it does anything but
+/// time out, or the whole deadline has passed. A system's timer can end a
+/// socket's wait up to a tick early, as Windows' does by about 8 ms, and a
+/// deadline is never given up on sooner than it says.
+fn whole<T>(
+    deadline: Duration,
+    mut attempt: impl FnMut(Duration) -> io::Result<T>,
+) -> io::Result<T> {
+    let end = Instant::now() + deadline;
+    let mut left = deadline;
+    loop {
+        match attempt(left) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                left = end
+                    .checked_duration_since(Instant::now())
+                    .filter(|rest| !rest.is_zero())
+                    .ok_or(error)?;
+            }
+            outcome => return outcome,
+        }
+    }
+}
 
 /// An expired wait as every platform's caller sees it: systems report one
 /// as `WouldBlock` or as `TimedOut`.
@@ -237,24 +237,56 @@ fn expired(error: io::Error) -> io::Error {
     }
 }
 
-/// Whether `socket` is listening for connections.
-fn listening(socket: &TcpListener) -> io::Result<bool> {
-    let mut accepting = libc::c_int::default();
-    let mut length = size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: the option is an int, written into `accepting`, whose size
-    // `length` gives.
-    let result = unsafe {
-        libc::getsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_ACCEPTCONN,
-            (&raw mut accepting).cast(),
-            &raw mut length,
-        )
-    };
-    crate::syscall::checked(result).map(|_| accepting != 0)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn timed_out() -> io::Error {
+        io::ErrorKind::TimedOut.into()
+    }
+
+    #[test]
+    fn a_wait_that_ends_early_waits_out_the_rest_of_its_deadline() {
+        let deadline = Duration::from_millis(60);
+        let given = RefCell::new(Vec::new());
+        let started = Instant::now();
+
+        let outcome = whole(deadline, |left| -> io::Result<()> {
+            given.borrow_mut().push(left);
+            Err(timed_out())
+        });
+
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= deadline);
+        let given = given.into_inner();
+        assert_eq!(given[0], deadline);
+        assert!(given.len() > 1);
+        assert!(given.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(given.iter().all(|left| !left.is_zero()));
+    }
+
+    #[test]
+    fn anything_but_a_timeout_ends_the_wait_at_once() {
+        let attempts = RefCell::new(0);
+        let refused = whole(Duration::from_secs(5), |_| -> io::Result<()> {
+            *attempts.borrow_mut() += 1;
+            Err(io::ErrorKind::ConnectionRefused.into())
+        });
+        assert_eq!(
+            refused.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+        assert_eq!(attempts.into_inner(), 1);
+
+        assert_eq!(whole(Duration::from_secs(5), |_| Ok(7)).unwrap(), 7);
+    }
 }
 
-fn watch(listener: &TcpListener) -> Watch<'_> {
-    Watch::new(listener.as_fd(), Interest::Read)
-}
+#[cfg(unix)]
+#[path = "link_socket/unix.rs"]
+mod native;
+
+#[cfg(windows)]
+#[path = "link_socket/windows.rs"]
+mod native;

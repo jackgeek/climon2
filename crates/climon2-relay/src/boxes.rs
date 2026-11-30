@@ -194,6 +194,7 @@ mod tests {
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
+            firewall: false,
         }
     }
 
