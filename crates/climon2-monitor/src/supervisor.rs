@@ -741,11 +741,18 @@ impl State {
         self.shut_down(deadline)
     }
 
-    /// Nothing is scheduled any more, so no start or retry follows. Every
-    /// instance that has not ended yet may have an active connection, so
-    /// its departure is judged; the UI thread learns which it waits for.
+    /// Nothing is scheduled any more, so no start or retry follows. What
+    /// owners said and what instances have queued before the shutdown
+    /// command is taken in first, in one more round's poll: an owner may
+    /// have published an instance, and its stream may have ended, after the
+    /// last round, as when a relay's cut loses its link's streams (AUTH-03).
+    /// Every instance that has not ended by then may have an active
+    /// connection, so its departure is judged; the UI thread learns which
+    /// it waits for.
     fn begin_shutdown(&mut self) {
         self.stopping = true;
+        self.internals();
+        self.poll(Some(Instant::now() + TICK));
         for instance in self.instances.values_mut() {
             instance.evidence.current = !matches!(instance.phase, Phase::Done);
         }
@@ -2366,6 +2373,12 @@ mod tests {
         /// Once its queue is empty, every drain is another delivery,
         /// without end, whether shutdown is asked or not (#462).
         floods_at_once: bool,
+        /// Once the test marks it losing, a drain loses the connection:
+        /// it queues the terminal evidence for a later drain and returns
+        /// only once the test lets it go, so the stream ends after that
+        /// round drained it (AUTH-03). Run returns only once a drain has
+        /// given that end, so only a drain finds it.
+        loses_mid_round: bool,
     }
 
     /// How the fake answers a Kill (#117).
@@ -2388,6 +2401,8 @@ mod tests {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Seen {
         Created,
+        /// A drain lost the connection ([`Script::loses_mid_round`]).
+        Lost,
         Destroyed(u32),
         OwnerExited,
     }
@@ -2421,6 +2436,10 @@ mod tests {
         running: BTreeSet<[u8; 16]>,
         /// When each instance was first asked to shut down: `drains` then.
         first_asks: BTreeMap<[u8; 16], BTreeMap<[u8; 16], usize>>,
+        /// Instances whose next drain loses the connection.
+        losing: BTreeSet<[u8; 16]>,
+        /// Instances whose run has queued its terminal evidence.
+        ran: BTreeSet<[u8; 16]>,
     }
 
     impl World {
@@ -2442,6 +2461,8 @@ mod tests {
         drains: BTreeMap::new(),
         running: BTreeSet::new(),
         first_asks: BTreeMap::new(),
+        losing: BTreeSet::new(),
+        ran: BTreeSet::new(),
     });
     static CHANGED: Condvar = Condvar::new();
     const WAIT: Duration = Duration::from_secs(20);
@@ -2527,6 +2548,8 @@ mod tests {
         dropped: bool,
         /// Its terminal evidence was drained.
         drained: bool,
+        /// A drain lost the connection and queued its terminal evidence.
+        lost: bool,
         /// The notification descriptor is raised.
         readable: bool,
     }
@@ -2708,8 +2731,13 @@ mod tests {
         if fake.script.ends_unopened.is_none() && opened {
             serve(fake);
         }
-        fake.push(Item::Terminal);
+        if !fake.state().lost {
+            fake.push(Item::Terminal);
+        }
         fake.state().over = true;
+        changed(&mut world(), |world| {
+            world.ran.insert(fake.id);
+        });
         let let_go = |world: &World| world.unstalled.contains(&fake.id);
         wait_while(|world| fake.script.waits_for_drain && !fake.state().drained && !let_go(world));
         success()
@@ -2731,7 +2759,7 @@ mod tests {
         if fake.script.drops {
             return;
         }
-        let dropped = || fake.state().dropped;
+        let dropped = || fake.state().dropped || fake.state().lost && fake.state().drained;
         wait_while(|world| !(shutdown() && (!fake.script.stalls || let_go(world)) || dropped()));
     }
 
@@ -3004,6 +3032,9 @@ mod tests {
         if fake.script.drain_fails {
             return failure(native::INTERNAL_ERROR, b"internal_error", b"drain failed");
         }
+        if fake.script.loses_mid_round && world().losing.remove(&fake.id) {
+            return lose(fake, out);
+        }
         let mut state = fake.state();
         // SAFETY: the supervisor passes an output struct.
         let out = unsafe { &mut *out };
@@ -3041,6 +3072,18 @@ mod tests {
         if terminal {
             changed(&mut world(), |_| {});
         }
+        success()
+    }
+
+    /// A drain that loses `fake`'s connection: nothing now, the terminal
+    /// evidence next, and the round goes on only once the test lets it.
+    fn lose(fake: &Fake, out: *mut Drained) -> Call {
+        fake.state().lost = true;
+        fake.push(Item::Terminal);
+        // SAFETY: the supervisor passes an output struct.
+        unsafe { (*out).kind = native::EMPTY };
+        changed(&mut world(), |world| world.saw(fake.id, Seen::Lost));
+        wait_while(|world| !world.unstalled.contains(&fake.id));
         success()
     }
 
@@ -3517,6 +3560,66 @@ mod tests {
         let near = within(now + Duration::from_micros(12_700));
         assert_eq!(near.subsec_nanos() % 1_000_000, 0, "{near:?}");
         assert_eq!(within(now), Duration::ZERO);
+    }
+
+    /// EXT-01 (#118) and AUTH-03: an instance whose connection was lost
+    /// before shutdown was asked for, as a relay's cut loses its link's
+    /// streams, has ended, so shutdown judges none of its departure. That
+    /// holds of one lost after a round drained it, before the next round
+    /// could, and of one whose handles were published and whose stream
+    /// ended while the supervisor was busy with another, all before the
+    /// shutdown command came.
+    #[test]
+    fn connections_lost_before_shutdown_are_not_judged() {
+        let (drained, unpublished) = (session(0x4c, 1), session(0x4c, 2));
+        let lost = Script {
+            leave: Some(native::LEAVE_INDETERMINATE),
+            client_fails: Some(b"the link to the relay ended"),
+            ..Script::default()
+        };
+        script(
+            &drained,
+            Script {
+                loses_mid_round: true,
+                ..lost
+            },
+        );
+        script(
+            &unpublished,
+            Script {
+                creates_late: true,
+                ends_unopened: Some(b"the link to the relay ended"),
+                ..lost
+            },
+        );
+        let mut supervised = supervisor(2, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&drained, "2026-11-13T10:00:00.000Z"));
+        assert_eq!(
+            next(supervisor),
+            (drained.clone(), ClientEvent::Opened { status: false })
+        );
+        supervisor.start_client(metadata(&unpublished, "2026-11-13T10:00:01.000Z"));
+        let (first, second) = (guid(&drained), guid(&unpublished));
+        until(|world| world.seen.contains(&(second, Seen::Created)));
+        changed(&mut world(), |world| {
+            world.losing.insert(first);
+        });
+        until(|world| world.seen.contains(&(first, Seen::Lost)));
+        changed(&mut world(), |world| {
+            world.unstalled.insert(second);
+        });
+        until(|world| world.ran.contains(&second));
+        supervisor.shut_down();
+        changed(&mut world(), |world| {
+            world.unstalled.insert(first);
+        });
+        let report = supervisor.stop();
+        for id in [&drained, &unpublished] {
+            let (_, evidence) = report.instances.iter().find(|(at, _)| at == id).unwrap();
+            assert!(!evidence.current, "{id}: {evidence:?}");
+        }
+        assert_eq!(report.verdict(), shutdown::Verdict::Clean);
     }
 
     /// EXT-02 (Fault, #118; #455): an instance that has deliveries without
