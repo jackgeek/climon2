@@ -74,7 +74,7 @@ pub enum Lifecycle {
     Starting,
     Attached,
     /// No attachment while the session keeps running: after an accepted
-    /// explicit detach left none, or whenever a headless session has none.
+    /// explicit detach left none, or whenever a kept session has none.
     Detached,
     Terminating,
 }

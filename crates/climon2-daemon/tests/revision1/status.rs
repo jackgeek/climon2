@@ -741,7 +741,7 @@ fn exhausted_attention_episodes_are_reported_and_never_wrap() {
 #[test]
 fn a_session_silent_from_startup_stays_idle_and_cleared() {
     let session = clocked_with("silent", |command| {
-        *command = crate::replace_option(command, "--lifetime", "headless");
+        *command = crate::replace_option(command, "--lifetime", "kept");
     });
     let (mut watcher, initial) = Watcher::open(&session);
     assert_eq!(initial, status(Idle, 0, None));
