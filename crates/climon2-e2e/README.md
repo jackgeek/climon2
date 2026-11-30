@@ -372,7 +372,7 @@ records every clipboard store it is asked for.
 |---|---|
 | CLP-01 Monitor: toasts name the session and size, never the text; nothing stored before prefix+c, nothing with no copy held; prefix+c over the session list stores the highlighted session's copy and says so; newer copies replace older ones per session; too large keeps the copy; two presses store twice | `the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c` |
 | CLP-02 Monitor, item 10: `c2 exec` and `c2 attach` strip every write, a long one included | `direct_attach_strips_every_clipboard_write` |
-| CLP-03 Monitor: passthrough stores a write from `c2 exec` and strips a read; the monitor writes only the session on screen's copy, with no toast, and prefix+c writes nothing | `passthrough_lets_direct_attach_write_the_host_clipboard`, `passthrough_monitor_writes_only_the_session_on_screen` |
+| CLP-03 Monitor: a config file still holding the removed `client.clipboard` `"passthrough"` is accepted; `c2 exec` strips every write, and the monitor holds and toasts the session on screen's copy and another's, writing one only on prefix+c | `a_retired_passthrough_setting_leaves_direct_attach_stripping_copies`, `a_retired_passthrough_setting_still_offers_the_session_on_screen` |
 
 ### Library layer: limits and accounting (`tests/limits.rs`, #99)
 

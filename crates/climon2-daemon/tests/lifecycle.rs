@@ -431,9 +431,6 @@ fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing
     if !command.get_args().any(|argument| argument == ASSEMBLY[0]) {
         command.args(ASSEMBLY);
     }
-    if !command.get_args().any(|argument| argument == "--clipboard") {
-        command.args(["--clipboard", "offer"]);
-    }
     command.args([
         "--scrollback-max-rows",
         mode.strip_prefix("retain-").unwrap_or("10000"),

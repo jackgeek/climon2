@@ -188,12 +188,8 @@ copy.
 The monitor cannot tell whether your terminal accepted the copy. Some
 terminals need clipboard writes switched on first; the
 [terminals guide](terminals.md#clipboard-copies) lists them. Plain `c2 exec`
-and `c2 attach` never pass a copy on.
-
-With `client.clipboard` set to `"passthrough"` in the
-[config file](configuration.md), the monitor shows no copy toasts and holds
-nothing: a copy from the session on screen goes straight to your terminal,
-and copies from other sessions are lost.
+and `c2 attach` never pass a copy on, and no setting lets a copy reach
+your terminal without the prefix then `c`.
 
 ## The key introduction
 

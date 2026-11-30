@@ -405,9 +405,8 @@ session's copy to the host, as one
 [clipboard write](monitor-host/README.md); nothing else ever writes one,
 and the monitor never reads the host's clipboard or asks whether the host
 honours the write. Session clipboard reads stay stripped and unanswered.
-With `client.clipboard` set to `"passthrough"`, no copy is held or
-toasted: a copy from the session on screen is written to the host at once,
-and a copy from any other session is dropped. **The developer's
+No setting lets a copy through without the key press: every session's
+copies are held and offered this way. **The developer's
 acceptance of these limitations is provisional**, subject to implementation trial;
 honest native-selection coverage may require manual checks.
 

@@ -10,8 +10,7 @@ defaults:
   "client": {
     // Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
     "escape_prefix": "Ctrl+]",     // null disables escape interception in ordinary attach; the monitor refuses null
-    "take_control_key": "Ctrl+T",  // null disables keyboard takeover
-    "clipboard": "offer"           // "passthrough" lets a session's clipboard writes reach your terminal
+    "take_control_key": "Ctrl+T"   // null disables keyboard takeover
   },
   "scrollback": {
     "max_rows": 10000
@@ -104,16 +103,13 @@ default. Fields climon2 does not know are ignored.
 cannot be the same key. If `escape_prefix` is `null`, there is no detach key,
 so closing the last client ends the session.
 
-**Clipboard.** `client.clipboard` is `"offer"` (the default) or
-`"passthrough"`. It decides what happens when a program in a session copies
-text with OSC 52. With `"offer"` the [monitor](monitor.md#copies) offers each
-copy and sends it to your clipboard only when you press the escape prefix
-then `c`, and `c2 exec` and `c2 attach` drop copies. With `"passthrough"`
-copies reach your terminal from `c2 exec`, `c2 attach` and the session the
-monitor shows, with no toast. `c2 exec` reads it when it starts a session,
-and the session keeps it: a later `c2 attach` follows the session's setting.
-Copies need `monitor.limits.transfer.drain_payload_bytes` of at least 65536
-(the default) to reach the monitor. See
+**Clipboard.** When a program in a session copies text with OSC 52, the
+[monitor](monitor.md#copies) offers the copy and sends it to your clipboard
+only when you press the escape prefix then `c`; `c2 exec` and `c2 attach`
+drop copies. No setting changes this, and an old `client.clipboard` field
+is ignored like any other unknown field. Copies need
+`monitor.limits.transfer.drain_payload_bytes` of at least 65536 (the
+default) to reach the monitor. See
 [Clipboard copies](terminals.md#clipboard-copies).
 
 **Scrollback.** `scrollback.max_rows` (0 to 100000, default 10000) is how many
