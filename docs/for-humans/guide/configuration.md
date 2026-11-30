@@ -313,7 +313,11 @@ session's own colour and have no setting. A colour is `default`, an ANSI name
 monitor, which remembers your choice. `keys.bindings` changes a command's
 keys; the [keyboard design](../../tui/keyboard.md) lists every command and its
 default. Keys you change in the monitor's key bindings screen are saved in
-`<climon2 home>/keybindings.json` and win over this setting.
+`<climon2 home>/keybindings.json` and win over this setting. The monitor
+names the default prefix `Ctrl+5`, which sends the same as `Ctrl+]` and is
+easier to press on layouts where `]` needs AltGr; either spelling works in
+settings. `client.take_control_key` will default to `t`, which takes control
+only while the monitor shows that the session is not controlled here.
 
 An unknown colour or key, a wrong type or a value out of range will stop the
 monitor before it starts, as other settings do.

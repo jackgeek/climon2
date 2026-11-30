@@ -3,7 +3,8 @@
 How keys reach commands or the session, the command palette, and key
 bindings. Decided with the owner on 2026-11-29.
 
-The **prefix** is `client.escape_prefix` (default `Ctrl+]`). A **command** is
+The **prefix** is `client.escape_prefix` (default `Ctrl+]`, shown as `Ctrl+5`:
+see [Showing the prefix](#showing-the-prefix)). A **command** is
 anything the TUI can do; each has a stable ID used in settings, a name shown in
 the palette, and up to two keys.
 
@@ -44,11 +45,11 @@ Keys that work only in one place are not commands: see
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
 | `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `s` |
-| `sessions.next` | Next session | `Ctrl+PageDown` |
-| `sessions.previous` | Previous session | `Ctrl+PageUp` |
+| `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
+| `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
 | `attention.jump` | Jump to session needing attention | prefix `j` |
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
-| `session.take_control` | Take control | `Ctrl+T` |
+| `session.take_control` | Take control | `t`, on the placeholder only |
 | `session.delete` | Delete session | prefix `k` |
 | `session.details` | Session details | prefix `d` |
 | `session.rename` | Rename session | prefix `r` |
@@ -66,8 +67,9 @@ Keys that work only in one place are not commands: see
 drawer already open it moves focus into it, and with focus already in it, it
 closes the drawer. `Ctrl+Shift+S` (or prefix `s`) opens it large.
 
-`sessions.next` and `sessions.previous` switch sessions as browser and editor
-tabs do, in the sessions drawer's order.
+`sessions.next` and `sessions.previous` switch sessions in the sessions
+drawer's order. Browsers keep `Ctrl+PageUp` and `Ctrl+PageDown` for their own
+tabs, so those are not the defaults.
 
 `session.delete` replaces today's Delete in the selector and "Kill current
 session": it acts on the highlighted row while the sessions drawer has focus,
@@ -82,8 +84,15 @@ palette, it waits for one key and sends it to the session unchanged.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
 only default key: today's planned prefix `c` (#476) is not kept; prefix `c`
-colours the session. The `session.take_control` default comes from
-`client.take_control_key`, which is still read for it.
+colours the session.
+
+`session.take_control` acts only while the active session shows the
+placeholder for a session this monitor does not control. Typed keys do not
+reach a session then, so the plain `t` is never stolen from it; with the
+monitor in control, `t` is an ordinary key. Its key comes from
+`client.take_control_key`, which now defaults to `t` and accepts a plain
+character; the [keys that cannot be bound](#keys-that-cannot-be-bound) apply
+to it only when it is a Ctrl key. Browsers keep `Ctrl+T` for a new tab.
 
 ### Keys in one place
 
@@ -141,6 +150,40 @@ To keep the keys intuitive and working everywhere:
    marked in the key bindings list; when it is a command's only key, the user is
    told that on other terminals the command is reachable only from the palette.
 
+### The same keys in a browser
+
+A planned web monitor will run the monitor in a browser. It uses the same
+command registry and the same default keys, and reads the same
+`keybindings.json`, so a key never means different things in the terminal and
+in the browser. A host may add a key for a command, never change one. The
+defaults are chosen for an ordinary browser tab in Chrome, Edge, Firefox and
+Safari, the case that lets the page receive the fewest keys; an installed app
+window or fullscreen only adds keys a user can remap to. No default uses Cmd
+or Super. Direct mode is the default in both.
+
+A default Ctrl key is one of `Ctrl+B`, `E`, `F`, `G`, `K`, `L`, `O`, `P`, `R`,
+`S`, `U`, `Y`, `Ctrl+]`, `Ctrl+^` and `Ctrl+_`: each reaches a page in a
+browser tab and is distinct in a legacy terminal. `Ctrl+A`, `Ctrl+V` and
+`Ctrl+X` also reach both but stay out of the defaults, because the browser
+uses them for select-all, paste and cut. A test of the default table enforces
+this list. Other defaults may use `Alt` with the arrows, and the prefix. The
+evidence is in the
+[browser key findings](https://github.com/jackgeek/climon2/blob/research/web-monitor-keys/docs/research/web-monitor-keys.md).
+
+A user may bind a key that browsers keep for themselves, such as `Ctrl+W`,
+`Ctrl+T`, `Ctrl+N`, `Ctrl+Tab` or `Ctrl+PageUp`. The key bindings screen
+warns "This key may not reach the web monitor", and the web monitor shows that
+key as unavailable in its palette.
+
+### Showing the prefix
+
+On many layouts (German, French, Nordic) `]` needs AltGr, which makes
+`Ctrl+]` hard to press. `Ctrl+5` sends the same byte in terminals and in the
+web monitor's terminal emulator on every layout checked, so the TUI names the
+prefix `Ctrl+5` wherever it shows it: hints, the palette, the key bindings
+screen and the first-run toast. Settings accept `Ctrl+]` and `Ctrl+5` as the
+same key. Likewise `Ctrl+^` is shown as `Ctrl+6` and `Ctrl+_` as `Ctrl+7`.
+
 ### Keys that cannot be bound
 
 These belong to the terminal or shell and are refused everywhere, in settings
@@ -155,7 +198,7 @@ session is not viewed while it is open.
 
 - The first line is what the user types. Below it are the matching commands,
   each with its current keys right-aligned, spelled for the current mode
-  (`Ctrl+S`, or `Ctrl+] then Ctrl+S`).
+  (`Ctrl+S`, or `Ctrl+5 then Ctrl+S`).
 - A command matches when the typed letters appear in its name in order,
   ignoring case. Best matches come first; with nothing typed, the most recently
   used come first.
@@ -201,7 +244,7 @@ palette hint and the first-run toast.
 ## First run
 
 Instead of the key introduction opening at start-up, a one-off toast says
-"Press Ctrl+] then p for commands", spelled for the actual prefix. After that
+"Press Ctrl+5 then p for commands", spelled for the actual prefix. After that
 only the top drawer's hint remains. The preference that recorded "Don't show
 again" now records that this toast was shown.
 
@@ -222,8 +265,11 @@ again" now records that this toast was shown.
 
 `bindings` maps a command ID to a key, a list of up to two keys, or `null` for
 none; a command left out keeps its defaults. A key is a plain character (a
-prefix command), `Ctrl+<letter>`, `Ctrl+<digit>`, `Ctrl+Shift+<letter>`,
-`Ctrl+` with `PageUp`, `PageDown`, `Home`, `End`, `Up`, `Down`, `Left` or
-`Right` (which xterm-style legacy terminals send distinctly), or one of today's `Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`,
-except the keys that cannot be bound. Two commands may not share a key, and no
+prefix command), `Ctrl+<letter>`, `Ctrl+Shift+<letter>`, `Ctrl+` or `Alt+`
+with `PageUp`, `PageDown`, `Home`, `End`, `Up`, `Down`, `Left` or `Right`
+(which xterm-style legacy terminals send distinctly), or one of today's
+`Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^`, `Ctrl+_` and `Ctrl+Space`, except the
+keys that cannot be bound. `Ctrl+5`, `Ctrl+6` and `Ctrl+7` are accepted as
+`Ctrl+]`, `Ctrl+^` and `Ctrl+_`; no other `Ctrl+<digit>` is, because legacy
+terminals send them as other keys or as plain digits. Two commands may not share a key, and no
 command may use the prefix.

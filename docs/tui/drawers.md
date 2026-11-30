@@ -32,7 +32,7 @@ attention. The left drawer never covers the top or bottom drawer.
 **Chrome on.** A btop-style box three rows tall:
 
 ```text
-╭─ vim notes.txt ─────────────────────────────── Ctrl+] then p: commands ─╮
+╭─ vim notes.txt ─────────────────────────────── Ctrl+5 then p: commands ─╮
 │ Running   Controlling   Direct   <error, if any>                         │
 ╰──────────────────────────────────────────────────────────────────────────╯
 ```

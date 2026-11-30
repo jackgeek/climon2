@@ -69,6 +69,11 @@ the owner, before the code that depends on it:
   selector footer) and MON INP-01** ("d/h/r add no monitor action": prefix `h`
   now hides the drawers): rewrite for the sessions drawer, the key bindings
   screen, toast placement, the single palette hint and the new commands.
+- **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
+  `client.take_control_key` defaults to `t` and accepts a plain character,
+  which acts only on the placeholder.
+- **The prefix's name**: hints and messages spell `Ctrl+]` as `Ctrl+5`, and
+  settings accept both (see keyboard.md, "Showing the prefix").
 - **`docs/for-humans/guide/`**: move the planned `tui` settings into the live
   configuration page as each ships, and update `monitor.md`.
 
@@ -110,6 +115,8 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
 - Every decision in the design files has an automated test, as `AGENTS.md`
   requires, including the end-to-end tests through the terminal oracle and the
   Windows monitor tests that monitor-ui.md lists.
+- A test checks every default Ctrl key against the browser-safe list in
+  keyboard.md ("The same keys in a browser").
 - A test checks the key routing against the command registry: a key that
   works everywhere without a registered command, or a command missing from the
   palette, fails it.
