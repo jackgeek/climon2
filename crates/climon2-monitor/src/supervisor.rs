@@ -2265,6 +2265,8 @@ mod tests {
         dropped: bool,
         /// Its terminal evidence was drained.
         drained: bool,
+        /// The notification descriptor is raised.
+        readable: bool,
     }
 
     struct Fake {
@@ -2282,8 +2284,18 @@ mod tests {
         }
 
         fn push(&self, item: Item) {
-            self.state().queue.push_back(item);
-            self.notifier.set(true);
+            let mut state = self.state();
+            state.queue.push_back(item);
+            self.signal(&mut state, true);
+        }
+
+        /// Raises or clears the notification descriptor only when its
+        /// readiness changes, as the client library does.
+        fn signal(&self, state: &mut State, ready: bool) {
+            if ready != state.readable {
+                state.readable = ready;
+                self.notifier.set(ready);
+            }
         }
     }
 
@@ -2737,7 +2749,7 @@ mod tests {
             || fake.script.floods_at_once && state.queue.is_empty();
         let next = if flood {
             // There is always more, so the descriptor stays raised.
-            fake.notifier.set(true);
+            fake.signal(&mut state, true);
             Some(Item::Delivery(Vec::new()))
         } else {
             state.queue.pop_front()
@@ -2759,7 +2771,7 @@ mod tests {
                 out.terminal = &fake.terminal;
             }
             None => {
-                fake.notifier.set(false);
+                fake.signal(&mut state, false);
                 out.kind = native::EMPTY;
             }
         }

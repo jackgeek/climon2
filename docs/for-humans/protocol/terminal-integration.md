@@ -205,7 +205,9 @@ screen mode 1049, not 47/1047. Current restoration omits scroll regions, tab
 stops, character sets, palette changes, keyboard-protocol modes, and hyperlinks;
 the normal saved-cursor exception and moving history restoration still apply.
 Keyboard-protocol negotiation, [OSC](TERMS.md#osc) clipboard and hyperlinks
-remain filtered, not newly supported by choosing a renderer. Invalid
+remain filtered, not newly supported by choosing a renderer: a session's
+clipboard writes reach the host only through the monitor's consent key
+([below](#session-clipboard-copies)). Invalid
 [UTF-8](TERMS.md#unicode-and-utf-8) application bytes alone are not a protocol error.
 
 **Implemented ([#179](https://github.com/jackgeek/climon2/issues/179)):** the
@@ -385,8 +387,27 @@ never place it in chrome.
 
 Native host selection/copy is allowed through the host's mouse-capture bypass
 gesture, for example Shift-drag where supported. It copies visible text only.
-There is no monitor clipboard or multipage selection engine, and no promise that
-every host's default drag or bypass gesture is identical. **The developer's
+There is no multipage selection engine, and no promise that every host's
+default drag or bypass gesture is identical.
+
+### Session clipboard copies
+
+**Amended by [#414](https://github.com/jackgeek/climon2/issues/414),
+implemented ([#476](https://github.com/jackgeek/climon2/issues/476)).** A
+session's [OSC](TERMS.md#osc) 52 clipboard write never reaches the host by
+itself. The [session daemon](../../../GLOSSARY.md#sessions) reports it by
+value as a [Clipboard](daemon-client/event-clipboard.md) record under
+`clipboard-v1`, and the monitor holds each session's last
+[clipboard copy](../../../GLOSSARY.md#status-and-attention) in memory. A
+toast names the session and the copy's size, never its text. Only when the
+user presses the prefix then `c` does the monitor write the active
+session's copy to the host, as one
+[clipboard write](monitor-host/README.md); nothing else ever writes one,
+and the monitor never reads the host's clipboard or asks whether the host
+honours the write. Session clipboard reads stay stripped and unanswered.
+With `client.clipboard` set to `"passthrough"`, no copy is held or
+toasted: a copy from the session on screen is written to the host at once,
+and a copy from any other session is dropped. **The developer's
 acceptance of these limitations is provisional**, subject to implementation trial;
 honest native-selection coverage may require manual checks.
 

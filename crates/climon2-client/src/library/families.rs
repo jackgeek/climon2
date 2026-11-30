@@ -7,9 +7,9 @@ use climon2_core::wire::{Advertisement, Families, Family, Mode, Requested};
 
 /// Core (roles, control, restoration and display), passive monitor entry,
 /// titles, application focus (#94), status with viewing and
-/// acknowledgement (#95), notifications and progress (#98), and Ctrl+Break
-/// (#326): every revision-1 family.
-pub(super) const RELAYED: [Family; 8] = [
+/// acknowledgement (#95), notifications and progress (#98), Ctrl+Break
+/// (#326) and clipboard copies (#476): every revision-1 family.
+pub(super) const RELAYED: [Family; 9] = [
     Family::DaemonWireV1,
     Family::MonitorV1,
     Family::TitleV1,
@@ -18,6 +18,7 @@ pub(super) const RELAYED: [Family; 8] = [
     Family::ProgressV1,
     Family::FocusV1,
     Family::BreakV1,
+    Family::ClipboardV1,
 ];
 
 /// The relayed family `token` names, if any.
@@ -54,9 +55,16 @@ pub(super) fn supports(advertisement: &Advertisement, role: Role) -> bool {
 }
 
 /// The Open to send: every required family, and the optional ones the
-/// daemon advertises.
-pub(super) fn offered(advertisement: &Advertisement, requested: &Requested) -> Requested {
-    requested.retain_optional(|token| advertised(advertisement, token))
+/// daemon advertises; `clipboard-v1` only when a delivery can hold a whole
+/// copy (#476).
+pub(super) fn offered(
+    advertisement: &Advertisement,
+    requested: &Requested,
+    copies: bool,
+) -> Requested {
+    let clipboard = Family::ClipboardV1.token();
+    requested
+        .retain_optional(|token| advertised(advertisement, token) && (copies || token != clipboard))
 }
 
 /// The families a daemon selected, in its order, held inline: a request

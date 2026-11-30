@@ -110,12 +110,25 @@ pub(super) enum Report {
     Notification(Notification),
     /// A Progress changed (#98): the retained normalized progress.
     Progress(wire::Progress),
+    /// A Clipboard (#476): a copy's exact bytes, or none for a copy too
+    /// large to offer.
+    Clipboard(Option<Box<[u8]>>),
+}
+
+impl From<wire::Clipboard> for Report {
+    fn from(clipboard: wire::Clipboard) -> Self {
+        Self::Clipboard(match clipboard {
+            wire::Clipboard::Copy(copied) => Some(copied.into_bytes().into_boxed_slice()),
+            wire::Clipboard::TooLarge => None,
+        })
+    }
 }
 
 impl Report {
     fn bytes(&self) -> u64 {
         match self {
             Self::Notification(notification) => notification.bytes(),
+            Self::Clipboard(copy) => copy.as_deref().map_or(0, |bytes| bytes.len() as u64),
             Self::Status(_) | Self::Progress(_) => 0,
         }
     }
@@ -140,7 +153,33 @@ impl Report {
                     progress: progress(*value),
                 },
             ),
+            Self::Clipboard(copy) => (
+                native::CLIPBOARD,
+                native::RecordData {
+                    clipboard: clipboard(copy.as_deref()),
+                },
+            ),
         }
+    }
+}
+
+/// A copy's native record: its bytes, or too large with none.
+fn clipboard(copy: Option<&[u8]>) -> native::Clipboard {
+    let (kind, bytes) = match copy {
+        Some(bytes) => (native::COPIED, bytes),
+        None => (native::COPY_TOO_LARGE, &[][..]),
+    };
+    native::Clipboard {
+        kind,
+        reserved: 0,
+        bytes: native::Bytes {
+            data: if bytes.is_empty() {
+                std::ptr::null()
+            } else {
+                bytes.as_ptr()
+            },
+            length: bytes.len() as u64,
+        },
     }
 }
 
@@ -562,7 +601,9 @@ impl Event {
             self,
             Self::Metadata(
                 Metadata::Title(_)
-                    | Metadata::Report(Report::Notification(_) | Report::Progress(_))
+                    | Metadata::Report(
+                        Report::Notification(_) | Report::Progress(_) | Report::Clipboard(_)
+                    )
             ) | Self::Presentation(Presentation::Screen(
                 Screen::Display(..) | Screen::Geometry(..)
             ))

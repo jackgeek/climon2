@@ -215,9 +215,11 @@ until process exit, and the same pointer on every call:
 - `release`: the version folder name, compiled in (`CARGO_PKG_VERSION`). A copy
   placed in another version's folder still reports its own release.
 - `capabilities`: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-  `notification-v1`, `progress-v1` and `focus-v1`, exactly the families the
-  library relays (#93, #94, #95 and #98, `src/library/families.rs`): every
-  revision-1 family.
+  `notification-v1`, `progress-v1`, `focus-v1`, `break-v1` and
+  `clipboard-v1`, exactly the families the library relays (#93, #94, #95,
+  #98, #326 and #476, `src/library/families.rs`): every revision-1 family.
+  An optional `clipboard-v1` is requested only when `drain_payload_bytes`
+  holds a 65,536-byte copy.
 - `requirements`: provisional bounded values until the measurement job (#121)
   records qualified ones. Each equals its default `monitor.limits` reservation
   where one exists, plus 1 MiB of instance-local allocation, so a
@@ -554,6 +556,18 @@ zero when null, charged its record alone. A Notification or Progress changed
 before the Initial metadata or without its family selected, and an Initial
 metadata whose progress availability differs from the selection, fail the
 connection with transport `invalid_record` (`src/library/stream.rs`).
+
+### Clipboard copies (#476)
+
+With `clipboard-v1` selected, each Clipboard after the Initial metadata is
+delivered as a `CM1_CLIPBOARD` record whatever the role holds:
+`CM1_COPIED` with the copy's exact bytes, owned by the record and charged
+with it, or `CM1_COPY_TOO_LARGE` with none. A Clipboard is bounded by its
+copy fitting one delivery's `drain_payload_bytes`, not by
+`metadata_record_bytes`, and a larger one fails the connection with library
+`resource_limit` (`src/library/connection.rs`). One before the Initial
+metadata or without the family selected, and one the shared codec refuses,
+fail it with transport `invalid_record`.
 
 Loaders open the absolute `<executable home>/<version>/<library file>` with
 eager, local resolution (`RTLD_NOW | RTLD_LOCAL`); `current`, the working

@@ -2,6 +2,7 @@
 //! On Windows the PTY is a pseudoconsole of the bundled ConPTY (#317).
 
 mod args;
+mod clipboard;
 mod connection;
 pub mod control;
 #[cfg(unix)]
