@@ -47,6 +47,26 @@ fn issue312_a_waker_never_blocks() {
     assert!(readable(&waker));
 }
 
+/// A notification descriptor never blocks either: clearing it twice in a
+/// row, unraised, returns at once. On macOS a blocking pipe here hung the
+/// supervisor tests' fake library, which clears whenever it finds nothing.
+#[test]
+fn a_notification_descriptor_cleared_twice_returns_at_once() {
+    let (cleared, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let notifier = Notifier::new().unwrap();
+        notifier.raise();
+        notifier.clear();
+        notifier.clear();
+        notifier.set(false);
+        cleared.send(()).unwrap();
+    });
+    assert!(
+        done.recv_timeout(Duration::from_secs(1)).is_ok(),
+        "a redundant clear blocked"
+    );
+}
+
 /// #312: a quiet socket's send to a closed peer fails with EPIPE. (Rust
 /// test binaries ignore SIGPIPE, so this cannot observe the signal itself.)
 #[test]
