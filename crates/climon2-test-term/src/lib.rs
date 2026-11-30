@@ -9,7 +9,6 @@
 //! the harness creates directly with the product's pinned ConPTY, configured as a
 //! qualified host does (#320, `windows`).
 
-#[cfg(unix)]
 pub mod blanket;
 mod cell;
 #[cfg(unix)]
@@ -19,6 +18,7 @@ mod hello;
 mod input;
 #[cfg(unix)]
 mod isolation;
+mod output;
 #[cfg(unix)]
 mod ownership;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -37,9 +37,8 @@ pub use exit::{ChildProcess, exit_within};
 pub use hello::hello_peer;
 pub use input::{Mouse, MouseButton};
 #[cfg(unix)]
-pub use isolation::{
-    Isolation, bin_path, client_library_path, copy_executable, output_within, process_command,
-};
+pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};
+pub use output::output_within;
 #[cfg(unix)]
 pub use shell::controlled_bash;
 pub use signals::HostSignal;
@@ -50,8 +49,8 @@ pub use terminal::harness_shell;
 pub use terminal::{Modes, Options, Terminal};
 #[cfg(windows)]
 pub use windows::{
-    App, ConPty, Finished, HostModel, HostSettings, JobShape, Key, LocalAppData, Modifiers,
-    Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, controlled_pwsh, end_process,
-    local_app_data, outside_any_session, process_outside_any_session, pwsh, relay_outside,
-    rerun_outside,
+    App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,
+    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, controlled_pwsh, end_process,
+    local_app_data, outside_any_session, process_command, process_outside_any_session, pwsh,
+    relay_outside, rerun_outside,
 };
