@@ -283,6 +283,8 @@ fn relay_accepts_hello(hello: &[u8]) -> bool {
 /// The Hello page's limits: a release of 1 to 64 bytes, a name of at most
 /// 64, at most 64 capability tokens of at most 64 bytes, valid UTF-8 and a
 /// largest record of at least 4,096. Tokens are read and ignored.
+///
+/// LIM-01 (Contract): Hello's one stated number is the largest record.
 #[test]
 fn a_hello_is_held_to_the_published_limits() {
     let byte_64: &[u8] = &[b'r'; 64];

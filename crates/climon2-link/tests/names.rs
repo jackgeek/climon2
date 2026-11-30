@@ -4,6 +4,7 @@
 
 use climon2_link::{Hello, Introduction, display_name};
 
+/// LOG-07: a name's control characters are removed.
 #[test]
 fn control_characters_are_removed() {
     assert_eq!(display_name("build\x1b[2Jbox\r\n\x07"), "build[2Jbox");
@@ -11,6 +12,7 @@ fn control_characters_are_removed() {
     assert_eq!(display_name("\u{9b}31mred"), "31mred");
 }
 
+/// LOG-07: a name is cut to the fixed length.
 #[test]
 fn a_name_is_cut_to_64_bytes_at_a_character_boundary() {
     assert_eq!(display_name(&"a".repeat(64)), "a".repeat(64));

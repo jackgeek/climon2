@@ -180,6 +180,8 @@ fn attach_and_kill_accept_short_selectors_but_not_empty_or_extra_arguments() {
 /// the monitor. #501 (CM6): it gains the verb `pair`, or `p`, and every other
 /// argument after it is a usage error (2). #287: the old alias `mon` is gone
 /// and is a usage error too.
+///
+/// CMD-01 (Contract): bare `c2 monitor` starts the monitor.
 #[test]
 fn issue74_monitor_and_m_start_the_monitor_and_mon_is_gone() {
     for monitor in ["monitor", "m"] {
@@ -206,6 +208,8 @@ fn issue74_monitor_and_m_start_the_monitor_and_mon_is_gone() {
 
 /// #501 (CM6, CM10, PAIR-10): `c2 monitor pair <host:port>`, or `c2 m p`,
 /// takes the address as typed and nothing else: no flag carries a PIN.
+///
+/// PAIR-10 (Contract): no flag carries a PIN.
 #[test]
 fn issue501_monitor_pair_takes_one_address_and_no_pin() {
     for (monitor, pair) in [
@@ -328,6 +332,8 @@ fn relay(relay: &str) -> String {
 
 /// #513 (CM6, CMD-01): every verb of `c2 monitor` works under its full
 /// name and its one-letter shortcut, and `m` is `monitor`.
+///
+/// CMD-01 (Contract): each verb by name and shortcut; an unknown verb is status 2.
 #[test]
 fn issue513_every_monitor_verb_has_a_one_letter_shortcut() {
     let named = |relay: &str| self::relay(relay);
