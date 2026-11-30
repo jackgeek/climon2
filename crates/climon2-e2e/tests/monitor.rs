@@ -5203,6 +5203,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
     let taken = headless(&package, &watched("Taken"), "finish");
     let mut other = attach(&package, &taken);
+    answered_before_the_stop(&package, &mut other, "Taken");
     first_row_starts(&terminal, "RAW");
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
@@ -5245,12 +5246,27 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     received_by(&package, "Alpha", b"az");
     // What Taken receives from its controller follows anything sent before.
     other.send("t").unwrap();
-    received_by(&package, "Taken", b"t");
+    received_by(&package, "Taken", b"rt");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// Waits until the [`watched`] session `title`'s daemon has sent every
+/// answer its attached client `other` awaits, so stopping the daemon then
+/// leaves none of them due. Once its restoration is shown the client sends
+/// Ready, Set viewing and Acknowledge, each bounded by the operation
+/// deadline; a loaded daemon may not have answered them yet. The key goes
+/// after them on the same connection, and the listing's Hello, read after
+/// the key reached the session, is answered only after the turn that read
+/// the key has sent its answer and theirs.
+fn answered_before_the_stop(package: &Package, other: &mut Terminal, title: &str) {
+    other.send("r").unwrap();
+    received_by(package, title, b"r");
+    let attached = json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
+    listed_as(package, title, &attached);
 }
 
 /// INP-01 (Monitor: takeover on a too-small host; owner decision on #110,
