@@ -24,6 +24,8 @@ tempfile = "3.27.0"
 filetime = "0.2.27"
 portable-pty = { version = "0.9.0", default-features = false }
 climon2-test-term = { path = "../climon2-test-term" }
+# The relay's Windows tests link a stand-in hub monitor (#548).
+climon2-link = { path = "../climon2-link" }
 
 [lints]
 workspace = true
