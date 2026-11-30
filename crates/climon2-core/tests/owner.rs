@@ -50,6 +50,8 @@ fn issue133_an_owner_record_names_a_machine_or_a_pid_namespace() {
 
 /// An origin names what it records; a refusal names the owner, and a foreign
 /// home's refusal says how to work across machines and how to move the home.
+/// #488: across machines means a relay there and a pairing here, which this
+/// branch ships, so the refusal no longer calls `c2 relay` planned.
 #[test]
 fn issue133_refusals_name_the_owner_and_the_way_forward() {
     for (owner, text) in [
@@ -67,9 +69,10 @@ fn issue133_refusals_name_the_owner_and_the_way_forward() {
     assert_eq!(
         Refusal::Foreign(owner.clone()).to_string(),
         "this climon2 home is in use by another machine or container (machine aaaa, PID \
-         namespace 1). climon2 does not work across machines yet (`c2 relay` is planned). To \
-         move this home here, run `c2 home release`, or `c2 home release --force` if the host \
-         that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`."
+         namespace 1). A climon2 home serves one machine: to monitor sessions on another, run \
+         `c2 relay` there and `c2 monitor pair` here. To move this home here, run `c2 home \
+         release`, or `c2 home release --force` if the host that owns it is gone. To use it \
+         from here anyway, unclaimed, give the command `--force`."
     );
     let error = io::Error::other("no origin");
     assert_eq!(
