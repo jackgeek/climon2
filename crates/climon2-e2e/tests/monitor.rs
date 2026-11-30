@@ -504,7 +504,7 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
 /// [`installed_monitor_logs_its_effective_configuration`]: its four settings
 /// and every other default, written out from the operational limits document.
 const EFFECTIVE: &str = r#"{
-  "client": {"escape_prefix": "Ctrl+]", "take_control_key": null, "clipboard": "offer"},
+  "client": {"escape_prefix": "Ctrl+]", "take_control_key": null},
   "monitor": {
     "show_key_hints": true,
     "bell": false,
