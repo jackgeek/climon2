@@ -451,6 +451,23 @@ fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads()
     assert!(taken < 1 << 20, "took {taken} bytes");
 }
 
+/// A stream dropped while bytes it never read wait for it still delivers
+/// what it sent, then ends the stream: its last words, such as a link's
+/// Close, are never lost to a reset. Windows resets a connection closed
+/// with unread bytes, and its peer then loses what it had not read (#549).
+#[test]
+fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
+    let (mut closing, mut peer) = pair();
+    peer.write_all(b"never read").expect("the peer sends");
+    std::thread::sleep(Duration::from_millis(100));
+    closing.write_all(b"goodbye").expect("the last words go");
+    drop(closing);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(read_exactly(&mut peer, 7), b"goodbye");
+    let mut rest = [0; 16];
+    assert_eq!(peer.read(&mut rest, GENEROUS).expect("an orderly end"), 0);
+}
+
 /// Writes that give up at their deadline lose and repeat nothing: every
 /// byte a write said it took arrives once, in order, and no byte it said it
 /// did not take arrives at all. Windows leaves a blocking socket whose send
