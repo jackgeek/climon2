@@ -246,6 +246,7 @@ dependencies = [
  "climon2-cli",
  "climon2-core",
  "climon2-discovery",
+ "climon2-link",
  "climon2-platform",
  "climon2-test-term",
  "filetime",
