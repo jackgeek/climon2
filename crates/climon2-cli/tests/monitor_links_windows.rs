@@ -1,5 +1,5 @@
 //! The hub monitor on Windows (#549; spec #488): its link commands and the
-//! Monitor layer of its terminal-facing scenarios, LSEL-01 to LSEL-06,
+//! Monitor layer of its terminal-facing scenarios, SEL-04 to SEL-09,
 //! DLG-01, DLG-02 and HOS-01, under both host models. The installed hub
 //! monitor runs as `c2 m` from `pwsh`, paired by `c2 monitor pair` with
 //! link peer stand-ins in the relays' role, as #549 asks; the scenarios
@@ -210,10 +210,10 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
     }
 }
 
-/// LSEL-01 at the Monitor layer: local sessions and the sessions of two
+/// SEL-04 at the Monitor layer: local sessions and the sessions of two
 /// relays share one list, with a machine column between status and title:
 /// `local`, or the relay's name. Search covers the machine.
-fn lsel_01_local_and_relayed_sessions_share_one_list(model: HostModel) {
+fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
@@ -245,12 +245,12 @@ fn lsel_01_local_and_relayed_sessions_share_one_list(model: HostModel) {
 }
 
 under_both_models!(
-    lsel_01_local_and_relayed_sessions_share_one_list,
-    lsel_01_local_and_relayed_sessions_share_one_list_under_windows_terminal,
-    lsel_01_local_and_relayed_sessions_share_one_list_under_vs_code
+    sel_04_local_and_relayed_sessions_share_one_list,
+    sel_04_local_and_relayed_sessions_share_one_list_under_windows_terminal,
+    sel_04_local_and_relayed_sessions_share_one_list_under_vs_code
 );
 
-/// LSEL-02, LSEL-03 and LSEL-04 at the Monitor layer (#199, items 2 to 4):
+/// SEL-05, SEL-06 and SEL-07 at the Monitor layer (#199, items 2 to 4):
 /// four relays' links go down, each for its own reason. A relay that went
 /// away says `Link lost`, a cut one `On hold`, one sharing no link revision
 /// `Upgrade`, and one its user disconnected `Disconnected`. Over each row
@@ -259,7 +259,7 @@ under_both_models!(
 /// under `Reconnecting...` while its relay is redialled, otherwise under an
 /// overlay naming the reason, the top row naming the relay and the reason
 /// either way.
-fn lsel_02_to_lsel_04_each_down_relay_says_why(model: HostModel) {
+fn sel_05_to_sel_07_each_down_relay_says_why(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
@@ -351,17 +351,17 @@ fn lsel_02_to_lsel_04_each_down_relay_says_why(model: HostModel) {
 }
 
 under_both_models!(
-    lsel_02_to_lsel_04_each_down_relay_says_why,
-    lsel_02_to_lsel_04_each_down_relay_says_why_under_windows_terminal,
-    lsel_02_to_lsel_04_each_down_relay_says_why_under_vs_code
+    sel_05_to_sel_07_each_down_relay_says_why,
+    sel_05_to_sel_07_each_down_relay_says_why_under_windows_terminal,
+    sel_05_to_sel_07_each_down_relay_says_why_under_vs_code
 );
 
-/// LSEL-05 at the Monitor layer (#199, item 5): a relay paired through a
+/// SEL-08 at the Monitor layer (#199, item 5): a relay paired through a
 /// faithful on-path proxy is named by the name it suggested, which crossed
 /// only inside the encrypted link. Once its user renames it, the machine
 /// column shows the chosen name, which never crosses the link: no byte on
 /// the wire holds either name in the clear.
-fn lsel_05_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
+fn sel_08_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
     let chosen = "chosen-only-here";
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
@@ -396,9 +396,9 @@ fn lsel_05_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
 }
 
 under_both_models!(
-    lsel_05_a_relay_keeps_its_suggested_name_until_renamed,
-    lsel_05_a_relay_keeps_its_suggested_name_until_renamed_under_windows_terminal,
-    lsel_05_a_relay_keeps_its_suggested_name_until_renamed_under_vs_code
+    sel_08_a_relay_keeps_its_suggested_name_until_renamed,
+    sel_08_a_relay_keeps_its_suggested_name_until_renamed_under_windows_terminal,
+    sel_08_a_relay_keeps_its_suggested_name_until_renamed_under_vs_code
 );
 
 /// `relays`, a hub monitor's `relays.json`, without each relay's
@@ -410,11 +410,11 @@ fn unlinked(mut relays: serde_json::Value) -> serde_json::Value {
     relays
 }
 
-/// LSEL-06 at the Monitor layer (#199, item 6): the selector gains no link
+/// SEL-09 at the Monitor layer (#199, item 6): the selector gains no link
 /// action. Its help names none, past the binding that opens the links
 /// dialog, and the letters of the links dialog's actions typed in the
 /// selector only search: the relay stays linked and its record unchanged.
-fn lsel_06_the_selector_has_no_link_actions(model: HostModel) {
+fn sel_09_the_selector_has_no_link_actions(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
@@ -467,9 +467,9 @@ fn lsel_06_the_selector_has_no_link_actions(model: HostModel) {
 }
 
 under_both_models!(
-    lsel_06_the_selector_has_no_link_actions,
-    lsel_06_the_selector_has_no_link_actions_under_windows_terminal,
-    lsel_06_the_selector_has_no_link_actions_under_vs_code
+    sel_09_the_selector_has_no_link_actions,
+    sel_09_the_selector_has_no_link_actions_under_windows_terminal,
+    sel_09_the_selector_has_no_link_actions_under_vs_code
 );
 
 /// The links dialog's lines on `screen`.

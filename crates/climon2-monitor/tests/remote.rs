@@ -1,4 +1,4 @@
-//! #502 (ADV-01, ADV-04, ADV-05, LSEL-01): the hub monitor's side of
+//! #502 (ADV-01, ADV-04, ADV-05, SEL-04): the hub monitor's side of
 //! advertisement, through the monitor library's own interface. Relays made
 //! here from the link code listen on loopback and advertise what each test
 //! scripts; the monitor dials the relays its home's `links/relays.json`
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// apart from one made after it.
 const SLOW_REDIAL: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
 
-/// ADV-05 and LSEL-01 through the library: a local session and sessions on
+/// ADV-05 and SEL-04 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
 /// machine, `local` or the relay's name. A remote row whose relay
 /// refuses its session stream is selected without acquiring and shows no

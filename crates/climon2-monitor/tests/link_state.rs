@@ -1,4 +1,4 @@
-//! #511 (LSEL-02, LSEL-03, LSEL-04): link state in the selector, through the
+//! #511 (SEL-05, SEL-06, SEL-07): link state in the selector, through the
 //! monitor library's own interface. A relay made from the link code plays
 //! a session's client, then the link goes down for each reason: the
 //! relay's rows say why, the status strip names the relay, the reason and
@@ -119,7 +119,7 @@ impl Hub {
     }
 }
 
-/// LSEL-02 and LSEL-03 through the library (#199, items 2 and 3): the
+/// SEL-05 and SEL-06 through the library (#199, items 2 and 3): the
 /// relay's rows say `On hold` after a cut, `Link lost` after a lost link,
 /// `On hold` while it refuses as busy, `Upgrade` while it shares no link
 /// revision and `Disconnected` once it no longer remembers this monitor,
@@ -128,7 +128,7 @@ impl Hub {
 /// clock; otherwise, and over a row whose link is up, it marks each relay
 /// linked or not.
 #[test]
-fn lsel_02_and_lsel_03_each_reason_is_labelled_and_explained() {
+fn sel_05_and_sel_06_each_reason_is_labelled_and_explained() {
     let mut hub = Hub::new();
     let served = hub.linked();
     assert_eq!(hub.summary().as_deref(), Some("● buildbox"));
@@ -168,13 +168,13 @@ fn lsel_02_and_lsel_03_each_reason_is_labelled_and_explained() {
     hub.leave();
 }
 
-/// LSEL-04 through the library (#199, item 4): a selected row whose link
+/// SEL-07 through the library (#199, item 4): a selected row whose link
 /// is lost keeps its history read-only under `Reconnecting...` while the
 /// relay is redialled, its top row naming the relay and the reason. Once
 /// its user disconnects the relay, which is not redialled, the overlay
 /// names the reason instead. A local row's strip is the summary.
 #[test]
-fn lsel_04_a_down_row_shows_its_history_under_its_relays_state() {
+fn sel_07_a_down_row_shows_its_history_under_its_relays_state() {
     let mut hub = Hub::new();
     let served = hub.linked();
     let select = Action::Choose(Choice::Select(hub.remote.clone()));
@@ -203,9 +203,9 @@ fn lsel_04_a_down_row_shows_its_history_under_its_relays_state() {
     hub.leave();
 }
 
-/// LSEL-03: a monitor that remembers no relay has no strip.
+/// SEL-06: a monitor that remembers no relay has no strip.
 #[test]
-fn lsel_03_a_monitor_without_relays_has_no_strip() {
+fn sel_06_a_monitor_without_relays_has_no_strip() {
     let (_directory, root) = home();
     let mut monitor = started(&root);
     monitor.step(&Clock, &Fake);

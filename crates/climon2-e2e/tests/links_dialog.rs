@@ -646,7 +646,7 @@ fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
     hub.assert_clean();
 }
 
-/// Owner decision on #512 (2026-11-29; LSEL-02, LSEL-03): after a Reconnect,
+/// Owner decision on #512 (2026-11-29; SEL-05, SEL-06): after a Reconnect,
 /// while its dial is under way, a relay's rows say `Dialling` and the
 /// strip over them `○ <relay>: dialling`, where they said Disconnected;
 /// once the dial fails they say `Link lost`. The relay's new address
