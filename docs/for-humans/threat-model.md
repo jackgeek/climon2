@@ -139,15 +139,34 @@ browser, not what is needed to pose as one. Pairing by authenticator-app code
 (TOTP), if adopted, is a declared exception: its secret must be stored in
 usable form.
 
+## How the web monitor is reached
+
+Decided on
+[Define transport security and reachability for the web monitor](https://github.com/jackgeek/climon2/issues/235)
+and recorded in
+[ADR 0015](../adr/0015-web-monitor-serves-plain-http-on-loopback.md):
+
+- The web monitor listens on loopback only and serves plain HTTP. It never
+  terminates TLS; the transport supplies HTTPS.
+- It accepts a request only when `Host` is `localhost` or a public address
+  the user listed, and `Origin` names the same host and port. A **public
+  address** is an address other than `localhost` at which a transport makes
+  the web monitor reachable.
+- A browser never sends the credential automatically, so a hostile page has
+  nothing to borrow. The `Host` and `Origin` checks are a second layer.
+- Without a credential a visitor reaches only the page and the pairing
+  exchange. Everything else is refused before it does any work.
+- The web view refuses to run outside a secure context.
+- The web monitor always starts, and states for each public address who can
+  read its traffic and, where known, whether anyone can reach the port.
+
 ## Decisions still open
 
 These goals constrain tickets that are not yet resolved:
 
 - [Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236)
   chooses the pairing methods and the credential. THR-02, THR-06, THR-11 and
-  THR-15 rule out a credential that is only a stored secret sent as-is.
-- [Define transport security and reachability for the web monitor](https://github.com/jackgeek/climon2/issues/235)
-  decides what the web monitor says or refuses when its port is open to
-  anyone.
+  THR-15 rule out a credential that is only a stored secret sent as-is, and
+  the browser must never send it automatically.
 - [Define the transport plugin contract](https://github.com/jackgeek/climon2/issues/654)
   limits what a faulty plugin can do.
