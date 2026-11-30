@@ -89,6 +89,11 @@ fn data(data: &Data) -> (u32, &'static str, Value) {
             json!({ "period": change.period, "geometry": geometry(&change.geometry) }),
         ),
         Data::Diagnostic(diagnostic) => (native::DIAGNOSTIC, "diagnostic", error(diagnostic)),
+        Data::Clipboard(copy) => (
+            native::CLIPBOARD,
+            "clipboard",
+            json!({ "kind": copy.kind, "bytes": hex(&copy.bytes) }),
+        ),
     }
 }
 

@@ -11,9 +11,9 @@ use climon2_core::{
 use climon2_embed::instance::{slice, text};
 use climon2_link::client::{
     Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
-    CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry, GeometryChange,
-    Granted, Metadata, Notification, Opened, OptionalCommand, OptionalText, Progress, Request,
-    Response, Restoration, Revoked, Status, Termination, Title,
+    Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry,
+    GeometryChange, Granted, Metadata, Notification, Opened, OptionalCommand, OptionalText,
+    Progress, Request, Response, Restoration, Revoked, Status, Termination, Title,
 };
 use std::{marker::PhantomData, ptr};
 
@@ -38,7 +38,7 @@ type DataReader = unsafe fn(&native::RecordData) -> Option<Data>;
 /// The data of each record kind the client interface defines, by tag.
 // SAFETY (every reader): its caller holds a record whose tag is the one
 // beside it, so it reads the active member, whose counted data is readable.
-const DATA: [(u32, DataReader); 14] = [
+const DATA: [(u32, DataReader); 15] = [
     (native::RESPONSE, |data| unsafe {
         Some(Data::Response(response(&data.response)?))
     }),
@@ -80,6 +80,9 @@ const DATA: [(u32, DataReader); 14] = [
     }),
     (native::DIAGNOSTIC, |data| unsafe {
         Some(Data::Diagnostic(error(&data.diagnostic)))
+    }),
+    (native::CLIPBOARD, |data| unsafe {
+        Some(Data::Clipboard(clipboard(&data.clipboard)))
     }),
 ];
 
@@ -252,6 +255,16 @@ unsafe fn ended(ended: &native::Final) -> Final {
         // SAFETY: as the caller promises.
         command: unsafe { command(ended.command_result) },
         status: available_status(ended.status),
+    }
+}
+
+/// A clipboard copy (#517), passed on as the library gave it: the relay
+/// applies no bound, so the hub monitor's own bound is the one that counts.
+unsafe fn clipboard(copy: &native::Clipboard) -> Clipboard {
+    Clipboard {
+        kind: copy.kind,
+        // SAFETY: as the caller promises.
+        bytes: unsafe { bytes(copy.bytes) },
     }
 }
 
@@ -937,6 +950,38 @@ mod tests {
                 ),
                 Data::Diagnostic(link_error()),
             ),
+            (
+                record(
+                    native::CLIPBOARD,
+                    native::RecordData {
+                        clipboard: native::Clipboard {
+                            kind: native::COPIED,
+                            reserved: 0,
+                            bytes: counted_text(b"copied \xff"),
+                        },
+                    },
+                ),
+                Data::Clipboard(Clipboard {
+                    kind: native::COPIED,
+                    bytes: b"copied \xff".to_vec(),
+                }),
+            ),
+            (
+                record(
+                    native::CLIPBOARD,
+                    native::RecordData {
+                        clipboard: native::Clipboard {
+                            kind: native::COPY_TOO_LARGE,
+                            reserved: 0,
+                            bytes: counted_text(b""),
+                        },
+                    },
+                ),
+                Data::Clipboard(Clipboard {
+                    kind: native::COPY_TOO_LARGE,
+                    bytes: Vec::new(),
+                }),
+            ),
         ];
         for (record, expected) in cases {
             assert_eq!(event(&record), Some(expected), "{}", record.tag);
@@ -1099,7 +1144,7 @@ mod tests {
     #[test]
     fn an_unknown_record_kind_or_result_carries_nothing() {
         let unknown = record(
-            15,
+            16,
             native::RecordData {
                 diagnostic: native_error(),
             },

@@ -10,9 +10,9 @@
 use crate::wire::{self, SECOND, StandIn, hex, hub_end, hub_key, relay_end, relay_key, step};
 use climon2_link::client::{
     Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
-    CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry, GeometryChange,
-    Granted, Input, Metadata, Notification, Open, Opened, OptionalCommand, OptionalText, Progress,
-    Request, Resize, Restoration, Revoked, Status, Termination, Title,
+    Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry,
+    GeometryChange, Granted, Input, Metadata, Notification, Open, Opened, OptionalCommand,
+    OptionalText, Progress, Request, Resize, Restoration, Revoked, Status, Termination, Title,
 };
 use climon2_link::{
     Advertisement, HubEnd, HubRecord, HubStream, Input as Step, Link, OpenStream, RelayEnd,
@@ -595,6 +595,20 @@ pub fn events() -> Vec<(Event, Vec<u8>)> {
         (
             event(Data::Diagnostic(error())),
             format!("8e {GENERATION} {ERROR}"),
+        ),
+        (
+            event(Data::Clipboard(Clipboard {
+                kind: 1,
+                bytes: b"hi".to_vec(),
+            })),
+            format!("8f {GENERATION} 00 00 00 01 00 00 00 02 68 69"),
+        ),
+        (
+            event(Data::Clipboard(Clipboard {
+                kind: 2,
+                bytes: Vec::new(),
+            })),
+            format!("8f {GENERATION} 00 00 00 02 00 00 00 00"),
         ),
     ]
     .into_iter()
