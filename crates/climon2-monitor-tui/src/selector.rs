@@ -556,7 +556,7 @@ fn key_hints(prefix: ControlKey) -> String {
 pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
     let mut lines: Vec<String> = [
         "In the session list:",
-        "Type or paste  Search by status and title",
+        "Type or paste  Search by status, machine and title",
         "Left, Right, Home, End, Backspace  Edit the search",
         "Up, Down, PageUp, PageDown  Move the highlight",
     ]
@@ -964,7 +964,7 @@ mod tests {
         let lines = |select: &str, cancel: &[&str]| {
             let mut lines = vec![
                 "In the session list:".to_owned(),
-                "Type or paste  Search by status and title".to_owned(),
+                "Type or paste  Search by status, machine and title".to_owned(),
                 "Left, Right, Home, End, Backspace  Edit the search".to_owned(),
                 "Up, Down, PageUp, PageDown  Move the highlight".to_owned(),
                 format!("{select}  Select the highlighted session"),

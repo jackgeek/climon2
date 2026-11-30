@@ -246,6 +246,16 @@ fn field(label: &str, shown: &str, focused: bool) -> Line<'static> {
     Line::from(spans)
 }
 
+/// The dialog's keys as the key introduction lists them, under their own
+/// heading: the key bar's actions in two lines, as they apply to a relay.
+pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
+    vec![
+        "In the links dialog:".to_owned(),
+        "p Pair  d Disconnect  r Reconnect".to_owned(),
+        format!("e Edit  {DELETE_KEY} Forget  {} Close", cancel_key(prefix)),
+    ]
+}
+
 /// The key that cancels: Escape, or with Escape as the prefix, the prefix
 /// twice.
 fn cancel_key(prefix: ControlKey) -> String {

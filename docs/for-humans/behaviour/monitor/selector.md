@@ -90,7 +90,18 @@ typing or pasting to search, the search's editing keys, Up/Down/PageUp/PageDown,
 the select and cancel keys (as the footer names them), Delete (`Del`, or
 `Del (fn+⌫)` on macOS, owner decision on #117), clicking a row or outside the
 box, and the wheel (owner decision on #113: the footer names only select,
-cancel and help, and help lists everything else).
+cancel and help, and help lists everything else). It lists the search as
+`Type or paste  Search by status, machine and title`, because a search also
+matches machine names (see the machine column [below](#selector)).
+
+Between the prefix actions and the selector's keys, when the take-control key
+is enabled, it lists that key as `<key>  Take control of the session`, which
+is pressed without the prefix. After the selector's keys it lists the links
+dialog's keys under **In the links dialog**: `p Pair  d Disconnect  r
+Reconnect` and `e Edit  Del Forget  Esc Close`, with Delete as the selector
+names it, and the prefix twice for close when Escape is the prefix. On a host
+too short to show the dialog whole, its blank separator lines are dropped
+first.
 
 Provide an initially unchecked **Don't show again** checkbox. Persist the
 selected preference separately from the user's configuration, per climon2 home
@@ -160,8 +171,11 @@ linking with it again needs a new PIN, with `[ Cancel ]` focused before
 cancels. A change the monitor refuses is said under the table, or in its form.
 Every name, address and release is shown as inert text.
 
-When another monitor holds the home's links (#513), the dialog is to say so
-and list the relays read-only; until then every monitor holds them.
+When another monitor holds the home's links
+([#513](https://github.com/jackgeek/climon2/issues/513)), the dialog says so
+and lists the relays read-only, without their live state and with every
+action off, and a change asked for anyway is refused with `another monitor
+holds this home's links`. It takes the links over when that monitor exits.
 
 ## Selector
 
@@ -226,8 +240,9 @@ or dialled, otherwise `Not reconnecting: <relay>: <reason>`. A
 relay's name defaults to the host name it suggests inside the encrypted
 pairing; the name its user chooses never crosses the link. The selector gains
 no link actions: pairing, naming, disconnecting, reconnecting and forgetting
-belong to the [links dialog](#links-dialog) and the `c2 monitor` commands,
-which are not built yet. There is no details pane/view, working-directory display, control-elsewhere
+belong to the [links dialog](#links-dialog) and the `c2 monitor` commands
+(`pair`, `list`, `edit`, `disconnect`, `reconnect` and `forget`, built by
+[#501](https://github.com/jackgeek/climon2/issues/501) and #513). There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 

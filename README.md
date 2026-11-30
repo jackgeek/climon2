@@ -59,12 +59,43 @@ let go, then press the key:
 | --- | --- |
 | Ctrl+] then `s` | Open the session list |
 | Ctrl+] then `j` | Jump to the session that needs attention |
+| Ctrl+] then `l` | Open the links dialog |
+| Ctrl+] then `c` | Send the session's last copy to your clipboard |
 | Ctrl+] then `?` | Show the keys |
 | Ctrl+] then `x` | Exit the monitor; sessions keep running |
 
-In the session list, type to search, use the arrow keys to move, Enter to
+In the session list, type to search (by status, machine and title), use the arrow keys to move, Enter to
 switch, Esc to cancel, and Del to end a session. Everything else you type goes
 to the session you are viewing.
+
+## Sessions on other machines
+
+Run a **relay** on another machine, such as a build server, to see its
+sessions in your monitor too. You pair the two once, with a one-time PIN, and
+then they link on their own.
+
+```sh
+c2 relay                              # on the server: press p for a PIN
+c2 monitor pair buildbox.lan:7222     # here: type the PIN when asked
+```
+
+By default a relay listens only on its own machine (`127.0.0.1:7222`), so you
+choose an address the other machine can reach with `c2 relay --listen
+<ip>:<port>`; on Windows the relay warns you when a firewall may block that
+address. Each remote session shows in the session list with its machine's
+name in its own column, and you control it as you do a local one. A copy a
+remote session makes is offered through Ctrl+] then `c`, and its toast names
+the machine.
+
+Ctrl+] then `l` opens the **links dialog**, where you pair, disconnect,
+reconnect, rename and forget relays; the `c2 monitor` verbs `pair`, `list`,
+`edit`, `disconnect`, `reconnect` and `forget` (`p`, `l`, `e`, `d`, `r`, `f`)
+do the same from a shell. A session whose link is lost shows why in place of
+its status, and the monitor redials. The links protect your sessions from
+anyone on the network but not from traffic analysis, nor from an administrator
+of either machine, and the `links/` folder in the climon2 home holds the keys,
+so copying a home clones them. [Sessions on other machines](docs/for-humans/guide/links.md)
+has the details.
 
 ## Without the monitor
 
@@ -78,6 +109,7 @@ You can also use one session at a time, in any terminal:
 | `c2 list` | `c2 l` | List running sessions |
 | `c2 kill <id>` | `c2 k` | End a session |
 | `c2 monitor` | `c2 m` | Open the monitor |
+| `c2 relay [--listen <ip>:<port>]` | `c2 r` | Offer this machine's sessions to a monitor on another machine |
 | `c2 home` | `c2 h` | Show the climon2 home and the computer that owns it |
 | `c2 home release [--force]` | `c2 h release` | Let another computer claim the climon2 home |
 
@@ -87,7 +119,7 @@ An ID can be shortened to its first few characters.
 ## Learn more
 
 - The [user guide](docs/for-humans/guide/README.md) covers installing,
-  the monitor, every command, configuration and known limitations.
+  the monitor, sessions on other machines, every command, configuration and known limitations.
 - [Development and releases](docs/for-humans/development.md) is for people
   who want to work on climon2.
 - The [documentation index](docs/for-humans/README.md) lists everything else,
