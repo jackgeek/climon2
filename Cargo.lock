@@ -253,6 +253,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "time",
  "tracing",
@@ -338,7 +339,6 @@ dependencies = [
  "portable-pty",
  "serde_json",
  "sha2 0.10.9",
- "snow",
  "tempfile",
 ]
 
@@ -398,9 +398,11 @@ dependencies = [
 name = "climon2-link-peers"
 version = "0.1.0-rc.1"
 dependencies = [
+ "climon2-core",
  "climon2-link",
  "climon2-platform",
  "climon2-test-term",
+ "snow",
 ]
 
 [[package]]
