@@ -823,7 +823,7 @@ mod hold {
                     why = ending.why,
                     "relay not dialled again"
                 );
-                return self.waiting();
+                return self.goes_on(ending);
             };
             self.rest(next, relay);
             true
@@ -884,10 +884,14 @@ mod hold {
             record(&self.store, &self.relay).ok().flatten()
         }
 
-        /// Whether the store says the relay waits for a reconnect or a new
-        /// pairing.
-        fn waiting(&self) -> bool {
-            self.current().is_some_and(|relay| super::waits(&relay))
+        /// Whether to go on once `ending` means no dial again: while the
+        /// store says the relay waits for a reconnect or a new pairing, and
+        /// while it is remembered once its user's Disconnect ended the link,
+        /// since a Reconnect may be stored while the link still closes, and
+        /// the next turn dials it then (CMD-03, #549).
+        fn goes_on(&self, ending: Ending) -> bool {
+            self.current()
+                .is_some_and(|relay| super::waits(&relay) || ending == redial::DISCONNECTED)
         }
 
         /// One dial of `relay`: how it ended, and how long it was linked.
@@ -1297,6 +1301,31 @@ mod hold {
             let forgot = waiting(true, true);
             assert_eq!(told(&forgot), [down(redial::NOT_PAIRED)]);
             assert_eq!(told(&forgot), []);
+        }
+
+        /// CMD-03 (#549): a link its user's Disconnect closed goes on when
+        /// a Reconnect was stored while the link was still closing, so the
+        /// relay is dialled again; one whose record still waits goes on
+        /// and waits; and a relay no longer remembered, or ended for good
+        /// otherwise, does not go on.
+        #[test]
+        fn a_reconnect_stored_while_a_disconnected_link_closes_is_dialled() {
+            let (linking, _heard, _directory) = linking();
+            let stored = |relay: Option<Relay>| {
+                let mut relays = pairing::Pairings::default();
+                if let Some(relay) = relay {
+                    relays.insert(relay).unwrap();
+                }
+                pairing::save_relays(&linking.store, &relays).unwrap();
+            };
+            stored(Some(waiting(false, false)));
+            assert!(linking.goes_on(redial::DISCONNECTED));
+            assert!(!linking.goes_on(redial::FORGOTTEN));
+            stored(Some(waiting(true, false)));
+            assert!(linking.goes_on(redial::DISCONNECTED));
+            assert!(linking.goes_on(redial::FORGOTTEN));
+            stored(None);
+            assert!(!linking.goes_on(redial::DISCONNECTED));
         }
     }
 }
