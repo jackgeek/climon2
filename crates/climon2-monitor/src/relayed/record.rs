@@ -38,7 +38,7 @@ fn selected(answer: &Answer) -> Vec<Bytes> {
 type DataBuilder = fn(&Data, &[Bytes]) -> Option<(u32, native::RecordData)>;
 
 /// How each record kind becomes its native record.
-const DATA: [DataBuilder; 14] = [
+const DATA: [DataBuilder; 15] = [
     |data, selected| {
         let Data::Response(response) = data else {
             return None;
@@ -186,6 +186,17 @@ const DATA: [DataBuilder; 14] = [
         };
         let diagnostic = error(value);
         Some((native::DIAGNOSTIC, native::RecordData { diagnostic }))
+    },
+    |data, _| {
+        let Data::Clipboard(copy) = data else {
+            return None;
+        };
+        let clipboard = native::Clipboard {
+            kind: copy.kind,
+            reserved: 0,
+            bytes: counted(&copy.bytes),
+        };
+        Some((native::CLIPBOARD, native::RecordData { clipboard }))
     },
 ];
 
@@ -504,8 +515,8 @@ mod tests {
     use climon2_core::protocol::TerminalSize;
     use climon2_embed::request::{Authority as Held, Paste, Request as Asked};
     use climon2_link::client::{
-        AuthorityResult, AvailableProgress, Display, Final, FlagResult, GeometryChange, Granted,
-        Metadata, Notification, Opened, Response, Restoration, Revoked, Termination,
+        AuthorityResult, AvailableProgress, Clipboard, Display, Final, FlagResult, GeometryChange,
+        Granted, Metadata, Notification, Opened, Response, Restoration, Revoked, Termination,
     };
 
     fn bytes(bytes: Bytes) -> String {
@@ -676,6 +687,10 @@ mod tests {
                     format!("{} {}", changed.period, geometry(changed.geometry))
                 }
                 native::DIAGNOSTIC => error(data.diagnostic),
+                native::CLIPBOARD => {
+                    let copy = data.clipboard;
+                    format!("{}/{}/{}", copy.kind, copy.reserved, bytes(copy.bytes))
+                }
                 other => panic!("no record kind {other}"),
             }
         };
@@ -922,6 +937,20 @@ mod tests {
             (
                 Data::Diagnostic(link_error()),
                 "14 gen 41 res 0: 2/0/timeout/no answer",
+            ),
+            (
+                Data::Clipboard(Clipboard {
+                    kind: native::COPIED,
+                    bytes: b"copied".to_vec(),
+                }),
+                "15 gen 41 res 0: 1/0/copied",
+            ),
+            (
+                Data::Clipboard(Clipboard {
+                    kind: native::COPY_TOO_LARGE,
+                    bytes: Vec::new(),
+                }),
+                "15 gen 41 res 0: 2/0/",
             ),
         ];
         for (data, expected) in cases {

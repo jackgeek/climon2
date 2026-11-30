@@ -109,7 +109,7 @@ Records on a session stream:
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
 | [Request](request.md) | `0x41` to `0x4b` | Hub monitor -> relay | One client interface request. |
-| [Event](event.md) | `0x81` to `0x8e` | Relay -> hub monitor | One client interface event. |
+| [Event](event.md) | `0x81` to `0x8f` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
 
