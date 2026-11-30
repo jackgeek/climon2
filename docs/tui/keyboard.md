@@ -195,6 +195,11 @@ and on the key bindings screen, with the reason (for example "Ctrl+I is Tab"):
 `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H` (Backspace), `Ctrl+I` (Tab),
 `Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[` (Escape).
 
+Routing, commands under modal elements, the palette and the key bindings
+screen are published in full in the
+[keys specification](../for-humans/behaviour/monitor/keys.md); this file
+stays the design record and holds the command table and key vocabulary.
+
 ## Command palette
 
 A box below the status drawer, centred, 60% of the host width. It is modal: the

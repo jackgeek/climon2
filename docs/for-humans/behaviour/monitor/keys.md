@@ -1,0 +1,162 @@
+# Monitor commands, key modes, the palette and key bindings
+
+**Agreed specification, not implemented**, from
+[Specify commands, key modes, the palette and the key bindings screen](https://github.com/jackgeek/climon2/issues/611),
+part of the redesigned monitor interface whose design record is
+[`docs/tui/`](../../../tui/README.md); the full command table, default keys
+and binding vocabulary are in its [keyboard design](../../../tui/keyboard.md).
+It replaces the [selector's key introduction](selector.md#key-introduction-and-help)
+and amends INP-01. [Chrome](chrome.md) defines the status drawer, the key mode
+and modal drawers; the [sessions drawer](sessions-drawer.md) defines the
+highlighted row.
+
+## Terms
+
+The **prefix** is the
+[client escape prefix](../../../../GLOSSARY.md#attachment-and-control),
+`Ctrl+]` by default, shown as `Ctrl+5`. A **command** is anything the monitor
+can do, with a stable ID, a name and up to two keys. A **prefix command** is
+one whose key is a plain character, so it runs only after the prefix. The
+**command palette** lists every command and runs the one chosen. The **key
+bindings screen** lists every command's keys and lets the user change them.
+A **modal** element takes every key and click while it is open: the palette,
+the large sessions drawer, the annotations drawer, the key bindings screen,
+confirmations and the links dialog.
+
+## Routing a key
+
+| Key | Direct mode (default) | Prefixed mode |
+|---|---|---|
+| A Ctrl or Alt key bound to a command | Runs the command | Goes to the session |
+| Prefix, then that key | Sends only the key to the session | Runs the command |
+| Prefix, then a plain character bound to a command | Runs the command | Runs the command |
+| Prefix, then a key bound to nothing | Sends the prefix, then the key | The same |
+| Prefix, then the prefix | Sends one prefix | The same |
+| Any other key | Goes to the session | The same |
+
+Plain-character bindings match the exact character, so they are
+case-sensitive: `J` is not `j`. These rules from today's monitor are kept
+unchanged:
+
+- A lone prefix waits for the next key, with no timer, however the host splits
+  reads.
+- A pending prefix is dropped when the selected session, what covers it, or
+  control changes.
+- A paste after a pending prefix gives a session that takes input one literal
+  prefix, then the paste. A paste never runs or completes a command.
+- A lone Escape is classified by the byte after it.
+- Host replies never become keys.
+- Bytes for the session in one read are sent before a command in that read
+  runs.
+
+When the prefix is `Ctrl+[`, a bare Escape on a legacy host is the prefix, so
+it cannot close the palette, a drawer or a dialog: the accepted limitation
+stays. On a host speaking the
+[kitty keyboard protocol](../../protocol/TERMS.md#kitty-keyboard-protocol),
+the Escape key and `Ctrl+[` arrive as different keys, and Escape closes as
+usual.
+
+## Commands while a modal element is open
+
+- `exit` works.
+- `attention.jump` closes the modal element first, saving an open annotations
+  field and cancelling an open confirmation, then jumps.
+- Every other command does nothing. Its key is used up and never reaches the
+  session, in either mode.
+
+## What session commands act on
+
+A command that acts on a session acts on the highlighted row while the
+sessions drawer has focus, and on the selected session otherwise. The palette
+records which of those it was opened over, so a command run from it acts on
+what its key would have. With no such session the command is unavailable,
+with the reason `No session selected`.
+
+## Key modes
+
+Prefix `1` (Direct) and prefix `2` (Prefixed), or their palette commands,
+switch the mode at once and save it in `<climon2 home>/monitor-preferences.json`.
+The status drawer's key-mode slot and the palette hint's wording change with
+it; no toast is shown. Choosing the mode already in use does nothing.
+
+## Command palette
+
+Prefix `p` opens it, unless a modal element is open. A box just below the
+status drawer or status bar, centred, 60% of the host width, titled
+` commands `: the query line, then up to 12 entries, scrolling beyond that.
+With chrome off it has no frame and sits on the drawer tint.
+
+Each entry is the command's name with its keys right-aligned, spelled for the
+current mode (`Ctrl+S`, or `Ctrl+5 then Ctrl+S`). A command that cannot run
+now is shown in bright black with its reason, not hidden.
+
+- **Matching.** The query matches a command's name with the session search's
+  ordered-subsequence matcher, ignoring case. Entries sort by match score,
+  ties keeping the table order. The matched letters use `palette.match`.
+- **Empty query.** Commands run in this run come first, the most recent first,
+  then the rest in table order. Recent use is not saved across restarts.
+- **Keys.** Typing, Backspace, Left, Right, Home and End edit the query; a
+  paste goes in as one line, as in the session search. Up, Down, PageUp and
+  PageDown move the highlight, which is reversed. Enter runs the highlighted
+  command and closes the palette; on an unavailable command it does nothing.
+  Escape closes.
+- **Mouse.** A click on an entry runs it, as Enter does. A click outside does
+  nothing.
+
+The palette is modal, so the session is not
+[viewed](../../../../GLOSSARY.md#status-and-attention) while it is open.
+
+## Key bindings screen
+
+Prefix `?` opens it, unless a modal element is open. A modal box below the
+status drawer, centred, 80% of the host width and up to the host's height
+minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
+`Legacy keys` for this host, and the actual prefix. Each row shows a command's
+name, its keys in Direct mode, its keys in Prefixed mode, and where they come
+from: `default`, `settings` or `saved`. A key that needs the kitty protocol,
+or that browsers keep for themselves, carries a marker; the highlighted row
+shows the reason in full. There is no search.
+
+| Key | Does |
+|---|---|
+| Up, Down, PageUp, PageDown | Move the highlight |
+| Enter | Captures a new key for the highlighted command |
+| Delete | Removes one of its keys |
+| `r` | Resets its keys to the default |
+| `R` | Resets every command's keys, after a confirmation |
+| Escape | Closes |
+
+**Capturing a key.** The screen asks for the key and records exactly what the
+terminal sends. Escape cancels on every host; on a legacy host whose prefix is
+`Ctrl+[`, the prefix cancels too. A paste is never captured. It refuses, then
+waits for another key:
+
+- the prefix: `This is the prefix`;
+- a key that cannot be bound, with its reason: `Ctrl+I is Tab`;
+- a key outside the binding vocabulary, such as an F-key or Alt with a letter:
+  `The monitor cannot bind this key`.
+
+A plain character becomes a prefix command. On a legacy host a key the kitty
+protocol would tell apart is named as sent: `Your terminal sends this as
+Ctrl+S`. When another command has the key, a confirmation asks first, Cancel
+focused, as the [keyboard design](../../../tui/keyboard.md#key-bindings-screen)
+words it. Saved keys go to `<climon2 home>/keybindings.json`.
+
+## Key hints and the first-run toast
+
+The only key hint is the command palette's, in the status drawer or status
+bar, shown while `monitor.show_key_hints` is on. The selector footer, the
+placeholder's take-control line, the empty screen's exit line and the toast
+jump hint go.
+
+There is no key introduction. Instead, at the first start of a
+[climon2 home](../../../../GLOSSARY.md#installation) where
+`suppress_key_introduction` in `monitor-preferences.json` is false or missing,
+and only while key hints are on, one toast says `Press Ctrl+5 then p for
+commands`, spelled for the actual prefix. Once it has shown, the monitor sets
+`suppress_key_introduction` to true; an older release then no longer shows its
+key introduction either.
+
+## Acceptance
+
+KEY-01 to KEY-10 in the [acceptance matrix](acceptance.md#keys-and-commands-redesigned-interface).

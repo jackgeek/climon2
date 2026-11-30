@@ -57,7 +57,7 @@ the owner, before the code that depends on it:
   where the code repeats it: the `paint.rs` header, the monitor README's
   line "the host is never queried" and its TRM-02 test row.
 - **Done:** the [sessions drawer specification](../for-humans/behaviour/monitor/sessions-drawer.md)
-  with DRW-01 to DRW-10 (SEL-01 to SEL-03, HLP-01 and HLP-02 retire when it
+  with DRW-01 to DRW-10 (SEL-01 to SEL-03 retire when it
   ships), the chrome toggle, the drawer tint and CHR-08, and saved drawer
   state and hidden state. `selector.md` carries a banner; retire it when the
   redesign ships.
@@ -73,11 +73,12 @@ the owner, before the code that depends on it:
   successor tickets, or a new one).
 - **#476's prefix `c`**: the copy key is `Ctrl+Y` only; drop prefix `c` from
   the clipboard work and its hints.
-- **The key introduction (MON HLP-01), the toast lane
-  (owner decision on #115), the key hints (MON TRM-03, NOT-02, CFG-01 and the
-  selector footer) and MON INP-01** ("d/h/r add no monitor action": prefix `h`
-  now hides the drawers): rewrite for the key bindings screen, toast
-  placement, the single palette hint and the new commands.
+- **Done:** the [keys specification](../for-humans/behaviour/monitor/keys.md)
+  with KEY-01 to KEY-10, replacing HLP-01 and HLP-02 and amending INP-01 when
+  the redesign ships.
+- **The toast lane
+  (owner decision on #115) and the remaining key hints (MON TRM-03, NOT-02
+  and CFG-01)**: rewrite for toast placement and the single palette hint.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
   `client.take_control_key` defaults to `t` and accepts a plain character,
   which acts only on the placeholder, in the monitor and in `c2 attach`

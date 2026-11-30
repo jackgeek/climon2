@@ -193,7 +193,7 @@ Each section of [selector.md](selector.md):
 
 | Selector section | Here |
 |---|---|
-| Key introduction and help | Dropped. The key bindings screen and the single command-palette hint replace it, specified by [Specify commands, key modes, the palette and the key bindings screen](https://github.com/jackgeek/climon2/issues/611). |
+| Key introduction and help | Dropped. The key bindings screen, the single command-palette hint and the first-run toast replace it: see [keys](keys.md). |
 | Selector: the overlay that never resizes | Changed: hidden, small (shrinks) and large (covers) states. |
 | Selector: double border, separator, two columns | Changed: the rounded border with a title, or no border with chrome off; the large layout's columns as before. |
 | Selector: key-hint footer | Dropped. |

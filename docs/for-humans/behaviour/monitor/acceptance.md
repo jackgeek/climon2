@@ -270,7 +270,7 @@ Sources: [chrome](chrome.md). Agreed, not implemented.
 ## Sessions drawer (redesigned interface)
 
 Sources: [sessions drawer](sessions-drawer.md). Agreed, not implemented. When
-the redesign ships, these replace SEL-01 to SEL-03, HLP-01 and HLP-02.
+the redesign ships, these replace SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -284,6 +284,26 @@ the redesign ships, these replace SEL-01 to SEL-03, HLP-01 and HLP-02.
 | DRW-08 | Delete from the small and large drawers and by command, with the target and others selected; cancel and confirm. | The selector's Delete rules hold; pending labels show in both layouts; focus returns to the drawer after either answer. | Monitor, Fault |
 | DRW-09 | Change the small width with `+`, `-` and a drag across the limits; restart. | The width stays within its limits, the session is resized once per change (once at the drag's end), and the width survives restarts. | Monitor |
 | DRW-10 | Jump to attention from a focused small drawer and from a large drawer; lose a relay's link with the small drawer open. | The jump returns focus or closes the large drawer first, then jumps; a down relay shows in its rows' labels and the status drawer's error slot, and the links strip only in the large drawer. | Monitor, Fault |
+
+## Keys and commands (redesigned interface)
+
+Sources: [keys](keys.md). Agreed, not implemented. When the redesign ships,
+these replace HLP-01 and HLP-02, and INP-01 reads "the command registry's
+default keys work" for "fixed s/x/j/? actions work" and drops "d/h/r add no
+monitor action".
+
+| ID | Setup and action | Required observable result | Layers |
+|---|---|---|---|
+| KEY-01 | In each mode press every bound Ctrl and Alt key alone and after the prefix, bound and unbound plain characters after the prefix, and the prefix twice. | Each follows the routing table exactly; an unbound key after the prefix sends both; the doubled prefix sends one. | Monitor |
+| KEY-02 | Bind `R` and `r` to different commands; type `J` after the prefix. | Plain bindings are case-sensitive; unbound uppercase stays inert and is sent with the prefix. | Monitor |
+| KEY-03 | Use `Ctrl+[` as the prefix on legacy and kitty hosts with the palette, drawers and dialogs open. | On legacy hosts a bare Escape is the prefix and cannot close; on kitty hosts Escape closes. | Monitor |
+| KEY-04 | Open each modal element and press every command's key in both modes. | Only exit and the jump act, the jump closing the element first (saving annotations, cancelling confirmations); other keys reach no session. | Monitor |
+| KEY-05 | Run session commands from keys and the palette with the drawer focused, unfocused and with no session. | They act on the highlighted row with the drawer focused, else the selected session; from the palette, on what was current when it opened; with none, unavailable with `No session selected`. | Monitor |
+| KEY-06 | Switch modes by key and palette, to the same and the other mode; restart. | The switch is immediate, saved and shown in the key-mode slot and hint; the same mode does nothing; no toast. | Monitor |
+| KEY-07 | Type, edit and paste palette queries; empty query after running commands; click entries and outside; Enter on unavailable commands. | Ordered-subsequence matching by name, score order with table-order ties, recent-first empty list for this run only, 12 visible entries scrolling, unavailable entries grey with reasons; Enter there and outside clicks do nothing. | Monitor |
+| KEY-08 | Open the key bindings screen on legacy and kitty hosts with default, settings and saved keys; navigate, delete and reset one and all. | Header, columns, sources, markers and highlighted reasons are correct; reset all asks first; changes are saved to `keybindings.json`. | Monitor |
+| KEY-09 | Capture the prefix, unbindable keys, F-keys, Alt with a letter, a paste, Escape, a plain character, a kitty-only key on a legacy host and a key used by another command. | Each refusal names its reason and capture continues; Escape (and the prefix where it is `Ctrl+[` on legacy hosts) cancels; a paste is ignored; replacement asks with Cancel focused. | Monitor |
+| KEY-10 | Start fresh homes with key hints on and off, with the preference false, missing and true; restart. | The toast shows once, only with hints on and the preference not true, spelled for the actual prefix; afterwards the preference is true. | Monitor, Fault |
 
 ## Daemon activity and attention
 

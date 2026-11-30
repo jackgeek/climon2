@@ -2,7 +2,9 @@
 
 > The redesigned interface replaces the selector with the
 > [sessions drawer](sessions-drawer.md), an agreed specification not yet
-> implemented. This page stays the specification of what ships until then.
+> implemented, and its key introduction with the
+> [key bindings screen and command palette](keys.md). This page stays the
+> specification of what ships until then.
 
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**
 The [monitor](../../../../GLOSSARY.md#sessions) grew from the empty walking skeleton of
