@@ -77,8 +77,7 @@ pub(crate) struct Serving {
 impl Serving {
     /// Closes every link for an upgrade, as [`Links::restart`] does, and
     /// gives the listener and the lock up for the relay that takes this
-    /// one's place. Windows restarts for an upgrade in #551.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// one's place.
     pub(crate) fn restart(self) -> io::Result<(LinkListener, Held)> {
         let listener = self.links.restart()?;
         Ok((listener, self.lock))

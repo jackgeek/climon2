@@ -4,6 +4,7 @@
 //! and a port another socket already holds is a start failure. It is watched
 //! through `WSAPoll`.
 
+use super::LinkListener;
 use crate::waiting::{Interest, Watch};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
@@ -12,7 +13,8 @@ use std::{
     os::windows::io::{AsRawSocket, AsSocket},
 };
 use windows_sys::Win32::Networking::WinSock::{
-    SO_EXCLUSIVEADDRUSE, SOCKET, SOCKET_ERROR, SOL_SOCKET, WSAGetLastError, setsockopt,
+    SO_ACCEPTCONN, SO_EXCLUSIVEADDRUSE, SOCKET, SOCKET_ERROR, SOL_SOCKET, WSAGetLastError,
+    getsockopt, setsockopt,
 };
 
 /// How many connections may wait to be accepted, as the standard library's
@@ -69,11 +71,61 @@ pub(super) fn limit_unsent(_stream: &TcpStream, _bytes: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// A listener can be handed to the relay the upgrade restart starts
+/// (`handover/windows.rs`, #551): it stays bound while any process holds it.
+impl LinkListener {
+    /// The listening socket, which stays bound for as long as it stays open,
+    /// in this process or in one it is handed to.
+    pub(crate) fn into_socket(self) -> TcpListener {
+        self.0
+    }
+
+    /// Whether `socket`, a handle this process was handed, is a bound,
+    /// listening TCP socket. Nothing about it is changed.
+    pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {
+        if socket.local_addr().is_err() || !listening(socket)? {
+            return Err(io::Error::other(format!(
+                "handle {} is not a listening TCP socket",
+                socket.as_raw_socket()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The listener `socket` is, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(socket: TcpListener) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self(socket))
+    }
+}
+
+/// Whether `socket` is listening for connections.
+fn listening(socket: &TcpListener) -> io::Result<bool> {
+    let mut accepting: i32 = 0;
+    let mut length = size_of::<i32>() as i32;
+    // The option is an i32, written into `accepting`, whose size `length`
+    // gives.
+    let status = unsafe {
+        getsockopt(
+            socket.as_raw_socket() as SOCKET,
+            SOL_SOCKET,
+            SO_ACCEPTCONN,
+            (&raw mut accepting).cast(),
+            &mut length,
+        )
+    };
+    if status == SOCKET_ERROR {
+        // Read at once: no other Winsock call comes between.
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    Ok(accepting != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
-    use windows_sys::Win32::Networking::WinSock::{INVALID_SOCKET, getsockopt};
+    use windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
 
     fn option(listener: &TcpListener) -> i32 {
         let mut value: i32 = 0;
@@ -107,5 +159,40 @@ mod tests {
 
         // WSAENOTSOCK: no such socket.
         assert_eq!(error.raw_os_error(), Some(10038));
+    }
+
+    /// REV-08-W (#551): a handed listener is checked before it is used, and
+    /// once taken it never blocks, as a bound one does not.
+    #[test]
+    fn only_a_listening_socket_is_taken_as_a_handed_listener() {
+        let listener = bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        LinkListener::check_handed(&listener).unwrap();
+        let taken = LinkListener::from_handed(listener).unwrap();
+        let socket = taken.into_socket();
+        let refused = socket.accept().unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+
+        let bound = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
+        bound
+            .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+            .unwrap();
+        let bound: TcpListener = bound.into();
+        let error = LinkListener::check_handed(&bound).unwrap_err();
+        assert!(
+            error.to_string().contains("is not a listening TCP socket"),
+            "{error}"
+        );
+    }
+
+    /// A handle that is no socket is refused by the listening check.
+    #[test]
+    fn a_handle_that_is_no_socket_is_no_listener() {
+        use std::os::windows::io::FromRawSocket;
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let raw = std::os::windows::io::AsRawHandle::as_raw_handle(&file) as u64;
+        // A file handle, not a socket: nothing owns the listener made from
+        // it, so dropping it closes nothing.
+        let fake = std::mem::ManuallyDrop::new(unsafe { TcpListener::from_raw_socket(raw) });
+        assert!(LinkListener::check_handed(&fake).is_err());
     }
 }
