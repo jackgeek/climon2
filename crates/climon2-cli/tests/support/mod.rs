@@ -10,6 +10,8 @@
 pub mod hub;
 /// A packaged relay in a home of its own, for the Pair layer (#550).
 pub mod pair;
+/// The processes a test's product runs, by executable (#550).
+pub mod processes;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
@@ -137,6 +139,13 @@ pub struct Home(pub tempfile::TempDir, climon2_test_term::LocalAppData);
 impl Home {
     pub fn new() -> Self {
         Self(tempfile::tempdir().unwrap(), local_app_data())
+    }
+
+    /// A home in a new folder under `root`, as one outside every profile
+    /// folder must be for a second account to reach as far as its
+    /// descriptors (SEC-07-W).
+    pub fn under(root: &Path) -> Self {
+        Self(tempfile::tempdir_in(root).unwrap(), local_app_data())
     }
 
     pub fn home(&self) -> PathBuf {
