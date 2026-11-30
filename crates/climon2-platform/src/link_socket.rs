@@ -41,6 +41,23 @@ pub struct LinkListener(TcpListener);
 #[derive(Debug)]
 pub struct LinkStream(TcpStream, AtomicUsize);
 
+/// A dropped stream ends its side first, so what it wrote goes out ahead of
+/// its end, then reads and discards what has already arrived, waiting for
+/// nothing (#549). A socket closed with bytes it never read is reset
+/// (always on Windows, and on Linux too), and the peer then loses what it
+/// had not read yet, such as a link's Close.
+impl Drop for LinkStream {
+    fn drop(&mut self) {
+        if self.0.shutdown(std::net::Shutdown::Write).is_err()
+            || self.0.set_nonblocking(true).is_err()
+        {
+            return;
+        }
+        let mut discarded = [0; 4096];
+        while matches!(self.0.read(&mut discarded), Ok(1..)) {}
+    }
+}
+
 impl From<TcpStream> for LinkStream {
     /// A stream whose writes are as long as they are given.
     fn from(stream: TcpStream) -> Self {
