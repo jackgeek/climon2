@@ -72,7 +72,7 @@ flowchart TB
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
-| `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS and Linux, with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
+| `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned crates
@@ -159,6 +159,7 @@ flowchart TB
     test_term --> platform
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
+    cli -.->|"dev: the relay's Windows tests' stand-in hub monitor, until #550"| link
     e2e -.->|"dev"| core
     e2e -.->|"dev"| embed
     e2e -.->|"dev"| fixtures

@@ -166,7 +166,11 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
     );
     assert_eq!(address.ip().to_string(), "127.0.0.1");
     assert_ne!(address.port(), 0, "the screen shows the port bound");
-    assert!(!terminal.screen().contains("Firewall"), "{}", terminal.screen());
+    assert!(
+        !terminal.screen().contains("Firewall"),
+        "{}",
+        terminal.screen()
+    );
     TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
     terminal.send("s").unwrap();
     exited(&mut terminal, &home, 0);
