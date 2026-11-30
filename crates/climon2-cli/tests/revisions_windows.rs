@@ -1,4 +1,4 @@
-//! The Pair layer of REV-05 and REV-06 on Windows (#550; spec #488). Link
+//! The Pair layer of REV-05 and REV-06-W on Windows (#550; spec #488). Link
 //! peer stand-ins play relays that report other release versions, and a
 //! packaged relay serves sessions of two installed releases: the release
 //! under test and the second-release fixture (`climon2-second-release`),
@@ -211,15 +211,15 @@ fn monitor_logged(hub: &Hub, text: &str) {
     }
 }
 
-/// REV-06 at the Pair layer (V11-13): the relay's machine runs a session of
+/// REV-06-W at the Pair layer (V11-13): the relay's machine runs a session of
 /// the release under test and one of the second-release fixture, 0.0.97,
 /// which the hub monitor's machine does not have. The hub monitor drives
 /// both through the relay, which runs each through its own release's client
 /// library: the fixture's session shows the title its own daemon gives it.
 /// On Windows a release's version folder cannot be removed while one of
-/// its sessions runs, as its daemon runs from it; once that release's
-/// client library is gone, the session is still advertised and opening it
-/// is a failed start naming the cause.
+/// its sessions runs, as its daemon runs from it (REV-06-W); once that
+/// release's client library is gone, the session is still advertised and
+/// opening it is a failed start naming the cause.
 #[test]
 fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     outside(
