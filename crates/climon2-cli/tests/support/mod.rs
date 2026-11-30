@@ -8,6 +8,8 @@
 //! installing with `install.ps1` is the Windows Archive job's (#329).
 /// A hub monitor paired with link peer stand-ins (#549).
 pub mod hub;
+/// A packaged relay in a home of its own, for the Pair layer (#550).
+pub mod pair;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
@@ -186,7 +188,13 @@ impl Home {
 }
 
 impl Drop for Home {
+    /// Makes the blanket checks of a monitor-link scenario (SEC-10) on a
+    /// home with `links/`, unless the test has already failed, then ends
+    /// every daemon its sessions name.
     fn drop(&mut self) {
+        if !std::thread::panicking() && self.home().join("links").exists() {
+            climon2_test_term::blanket::check(&self.home());
+        }
         for session in self.sessions() {
             if process::is_same_daemon(&session).unwrap_or(false) {
                 end_process(session.daemon_pid);
