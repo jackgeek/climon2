@@ -15,7 +15,6 @@ portable-pty = { version = "0.9.0", default-features = false }
 # Only to read the private keys in a home's key files, for the blanket
 # checks (#515).
 serde_json.workspace = true
-sha2 = "0.10"
 tempfile = "3"
 
 # The product crates with their test hooks, for the Unix PTY host and its
@@ -31,9 +30,11 @@ nix = { version = "0.31", features = ["signal", "process", "term", "fs", "user"]
 climon2-platform = { path = "../climon2-platform" }
 
 # Windows: only the CLI's test hooks, for the hand-off hold
-# (CLIMON2_CLI_HOLD) that the Windows exec tests use.
+# (CLIMON2_CLI_HOLD) that the Windows exec tests use, and SHA-256 for the
+# pinned ConPTY check.
 [target.'cfg(windows)'.dependencies]
 climon2-cli = { path = "../climon2-cli", features = ["test-hooks"] }
+sha2 = "0.10"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
