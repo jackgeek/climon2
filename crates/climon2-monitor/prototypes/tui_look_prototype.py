@@ -59,6 +59,11 @@ def sgr(color="default", bold=False, inverted=False):
     return ";".join(parts)
 
 
+def padded(label):
+    """An inverted label gets one space each side (colours.md)."""
+    return f" {label} " if STATE[label][2] else label
+
+
 def state_sgr(label):
     c, b, i = STATE[label]
     return sgr(c, b, i)
@@ -81,6 +86,9 @@ SESSIONS = [
     dict(name=None, title="pytest -x", status="Starting", color=None, machine="laptop"),
 ]
 SELECTED = 0
+NOTES = {"api": "Deploys from main.\nAsk Sam before killing it.",
+         "web": "Front end dev server on :5173. Restart after changing vite.config.ts; hot reload misses it.",
+         "db": ""}
 
 SESSION_TEXT = [
     "  1 # Release notes",
@@ -260,7 +268,7 @@ def status_drawer(ui, W, sel):
         x0 += 26
         cv.put(W - len(hint), 0, hint, TEXT)
     x = x0
-    cv.put(x, row, s["status"], state_sgr(s["status"]))
+    cv.put(x, row, padded(s["status"]), state_sgr(s["status"]))
     x += 18 + 3
     cv.put(x, row, "Controlling", sgr("default"))
     x += 15 + 3
@@ -310,7 +318,7 @@ def small_drawer(ui, top, H, width, sel, hi, focused):
             elif kind == "status":
                 c, b, i = STATE[text]
                 machine = "" if s["machine"] == "local" else s["machine"] + "  "
-                lab = f" {text} " if i else text
+                lab = padded(text)
                 room = tw - len(lab)
                 if machine and room < len(machine):
                     machine = cut(machine.rstrip(), max(0, room - 1)) + (" " if room > 1 else "")
@@ -365,24 +373,53 @@ def screen_large(ui, W, H, st):
     cv.put(ix + 1, iy, "Search: " + query, "")
     cv.put(ix + 9 + len(query), iy, " ", "7")
     cv.put(ix, iy + 1, "─" * iw, MUTED)
-    statw = max(len(s["status"]) for s in SESSIONS) + 1
+    statw = max(len(padded(s["status"])) for s in SESSIONS) + 1
+    split = iw >= 60
+    lw_list = iw // 2 if split else iw
     machw = max(len(s["machine"]) for s in SESSIONS) + 1
     y = iy + 2
     for n, s in enumerate(SESSIONS):
         if y >= iy + ih - 2:
             break
         hi = n == st["hi"]
-        cv.put(ix + 1, y, s["status"], state_sgr(s["status"]))
-        rest_style = "7" if hi else ""
+        cv.put(ix + 1, y, padded(s["status"]), state_sgr(s["status"]))
         cv.put(ix + 1 + statw, y, s["machine"].ljust(machw), "7" if hi else TEXT)
         lab = label(s)
+        lab_w = lw_list - statw - machw - 1
         cv.put(ix + 1 + statw + machw, y,
-               cut(lab, iw - statw - machw - 1).ljust(iw - statw - machw - 1),
+               cut(lab, lab_w).ljust(lab_w),
                sgr(s["color"] or "default", bold=(n == SELECTED), inverted=hi))
         if n == SELECTED:
             cv.put(ix, y, "▌", sgr(s["color"] or "magenta"))
         y += 1
+    if split:
+        dx = ix + lw_list
+        for yy in range(iy + 2, iy + ih - 2):
+            cv.put(dx, yy, "│", MUTED)
+        cv.put(dx, iy + 1, "┬", MUTED)
+        h = SESSIONS[st["hi"]]
+        px, pw = dx + 2, iw - lw_list - 3
+        if h["name"]:
+            cv.put(px, iy + 2, cut(h["name"], pw), sgr(h["color"] or "default", bold=True))
+        else:
+            cv.put(px, iy + 2, "Unnamed", "3")
+        note = NOTES.get(h["name"] or "", "")
+        lines = []
+        for para in note.split("\n") if note else []:
+            words, line = para.split(" "), ""
+            for w in words:
+                if len(line) + len(w) + (1 if line else 0) > pw:
+                    lines.append(line); line = w
+                else:
+                    line = (line + " " + w) if line else w
+            lines.append(line)
+        if not lines:
+            cv.put(px, iy + 4, "No note", "3")
+        for k, ln in enumerate(lines[: ih - 7]):
+            cv.put(px, iy + 4 + k, ln, "")
     cv.put(ix, iy + ih - 2, "─" * iw, MUTED)
+    if split:
+        cv.put(ix + lw_list, iy + ih - 2, "┴", MUTED)
     cv.put(ix + 1, iy + ih - 1, "Links: ", HEAD)
     cv.put(ix + 8, iy + ih - 1, "laptop linked", "")
     cv.put(ix + 23, iy + ih - 1, "buildbox", "")
@@ -498,8 +535,10 @@ def screen_keys(ui, W, H, st):
     color = SESSIONS[SELECTED]["color"] or "bright-black"
     ix, iy, iw, ih = ui.frame(kx, top, kw, kh, color, " key bindings ")
     cv.put(ix + 1, iy, "Enhanced keys    Prefix: Ctrl+5", sgr("cyan"))
-    c1, c2 = 24, 30
-    c3 = iw - c1 - c2 - 12
+    c1 = max(len(b[0]) for b in BINDINGS) + 2
+    src = 9
+    c2 = (iw - 2 - c1 - src) // 2
+    c3 = iw - 2 - c1 - src - c2
     cv.put(ix + 1, iy + 1, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", HEAD)
     cv.put(ix, iy + 2, "─" * iw, MUTED)
     hi = st["hi"] % len(BINDINGS)
