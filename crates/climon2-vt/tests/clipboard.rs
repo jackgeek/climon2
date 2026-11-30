@@ -76,42 +76,23 @@ fn a_clipboard_write_past_its_bound_is_observed_as_an_overflow() {
     assert_eq!(dropped, 1);
 }
 
-/// A session's virtual terminal with clipboard writes passed through.
-fn passing() -> climon2_vt::Vt {
-    climon2_vt::Vt::new(
-        climon2_vt::Geometry::for_host(5, 1).unwrap(),
-        climon2_vt::VtConfig {
-            max_history_rows: 10,
-            default_title: TITLE.into(),
-            clipboard: climon2_vt::ClipboardWrites::Passed,
-        },
-    )
-}
-
-/// #476 (owner decision, 2026-11-29: `client.clipboard` "passthrough"):
-/// under passthrough a clipboard write reaches live output exactly as the
-/// command wrote it, a long one and one to the primary selection included;
-/// a read, an overflow and every other OSC stay stripped. By default every
-/// clipboard write is stripped.
+/// #476 (owner decision, 2026-11-30: pass-through is removed): every
+/// clipboard write is stripped from live output, a long one and one to the
+/// primary selection included, and so are a read, an empty write and an
+/// overflow. Only the session's report of a copy carries it.
 #[test]
-fn passthrough_forwards_clipboard_writes_and_strips_reads() {
+fn every_clipboard_sequence_is_stripped_from_live_output() {
     let long = write(b"c", CLIPBOARD_BODY - 5);
-    let writes: [&[u8]; 3] = [b"\x1b]52;c;SGk=\x07", b"\x1b]52;p;SGk=\x1b\\", &long];
-    let others: [&[u8]; 4] = [
+    let sequences: [&[u8]; 6] = [
+        b"\x1b]52;c;SGk=\x07",
+        b"\x1b]52;p;SGk=\x1b\\",
+        &long,
         b"\x1b]52;c;?\x07",
         b"\x1b]52;c\x07",
-        b"\x1b]7501;state=idle\x07",
         &write(b"c", CLIPBOARD_BODY / 4 * 4 + 4),
     ];
-    let mut passed = passing();
-    for bytes in writes {
-        assert_eq!(passed.feed(bytes, Instant::now()).live, bytes);
-    }
-    for bytes in others {
-        assert_eq!(passed.feed(bytes, Instant::now()).live, b"");
-    }
-    let mut stripping = vt(5, 1, 10);
-    for bytes in writes {
-        assert_eq!(stripping.feed(bytes, Instant::now()).live, b"");
+    let mut vt = vt(5, 1, 10);
+    for bytes in sequences {
+        assert_eq!(vt.feed(bytes, Instant::now()).live, b"");
     }
 }

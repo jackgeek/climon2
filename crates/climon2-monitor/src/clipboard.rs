@@ -1,16 +1,14 @@
-//! Clipboard copies (`clipboard-v1`, #476): pure. Under `client.clipboard`
-//! `"offer"`, each session holds the last copy it reported, in memory only,
-//! until a newer one replaces it, the session is removed or the monitor
-//! exits; a too-large report keeps it. Every report raises a toast naming
-//! the session and the size, never the text, and prefix+c sends the active
-//! session's held copy to the host as one OSC 52 write to its clipboard.
-//! Under `"passthrough"` nothing is held and no toast shows: a copy from
-//! the session on screen is written to the host at once, and one from any
-//! other session is dropped. Nothing else ever writes a clipboard sequence,
-//! and the copied text is never drawn, logged or kept in history.
+//! Clipboard copies (`clipboard-v1`, #476): pure. Each session holds the
+//! last copy it reported, in memory only, until a newer one replaces it,
+//! the session is removed or the monitor exits; a too-large report keeps
+//! it. Every report raises a toast naming the session and the size, never
+//! the text, and prefix+c sends the active session's held copy to the host
+//! as one OSC 52 write to its clipboard. Nothing else ever writes a
+//! clipboard sequence, and the copied text is never drawn, logged or kept
+//! in history.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use climon2_core::{SessionId, config::ClipboardMode, native};
+use climon2_core::{SessionId, native};
 use std::collections::BTreeMap;
 
 /// The confirmation prefix+c shows once it has written a copy: the monitor
@@ -58,22 +56,16 @@ pub(crate) enum Placement {
     Elsewhere,
 }
 
-/// What a report does.
+/// The toast a report raises: its first line, and the line under it, if
+/// any.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Offered {
-    /// A toast: its first line, and the line under it, if any.
-    Toast {
-        label: String,
-        hint: Option<String>,
-    },
-    /// Bytes for the host at once: passthrough from the session on screen.
-    Write(Vec<u8>),
-    Nothing,
+pub(crate) struct Offered {
+    pub(crate) label: String,
+    pub(crate) hint: Option<String>,
 }
 
-/// The monitor's clipboard: its mode and each session's held copy.
+/// The monitor's clipboard: each session's held copy.
 pub(crate) struct Clipboard {
-    mode: ClipboardMode,
     held: BTreeMap<SessionId, Box<[u8]>>,
     /// How the prefix reads in a hint (`Ctrl+]`).
     prefix: String,
@@ -81,16 +73,17 @@ pub(crate) struct Clipboard {
 }
 
 impl Clipboard {
-    pub(crate) fn new(mode: ClipboardMode, prefix: &str, hints: bool) -> Self {
+    pub(crate) fn new(prefix: &str, hints: bool) -> Self {
         Self {
-            mode,
             held: BTreeMap::new(),
             prefix: prefix.to_owned(),
             hints,
         }
     }
 
-    /// `id`, labelled `label` and placed at `placement`, reported `copy`.
+    /// `id`, labelled `label` and placed at `placement`, reported `copy`:
+    /// it holds a copy and says so, or says a too-large one cannot be
+    /// offered.
     pub(crate) fn offer(
         &mut self,
         id: &SessionId,
@@ -98,27 +91,19 @@ impl Clipboard {
         label: &str,
         placement: Placement,
     ) -> Offered {
-        match self.mode {
-            ClipboardMode::Offer => self.hold(id, copy, label, placement),
-            ClipboardMode::Passthrough => passed(id, copy, placement),
-        }
-    }
-
-    /// Holds a copy and says so, or says a too-large one cannot be offered.
-    fn hold(&mut self, id: &SessionId, copy: Copy, label: &str, placement: Placement) -> Offered {
         match copy {
             Copy::Text(text) => {
                 tracing::info!(session = %id, bytes = text.len(), "copy offered");
                 let label = format!("{label}: copied {}", size(text.len()));
                 self.held.insert(id.clone(), text);
-                Offered::Toast {
+                Offered {
                     label,
                     hint: self.hints.then(|| self.sending(placement)),
                 }
             }
             Copy::TooLarge => {
                 tracing::info!(session = %id, "copy too large to offer");
-                Offered::Toast {
+                Offered {
                     label: format!("{label}: {TOO_LARGE}"),
                     hint: self.held.contains_key(id).then(|| PREVIOUS.to_owned()),
                 }
@@ -145,17 +130,6 @@ impl Clipboard {
     /// `id` was removed: its copy goes.
     pub(crate) fn forget(&mut self, id: &SessionId) {
         self.held.remove(id);
-    }
-}
-
-/// Passthrough: only a copy from the session on screen reaches the host.
-fn passed(id: &SessionId, copy: Copy, placement: Placement) -> Offered {
-    match (copy, placement) {
-        (Copy::Text(text), Placement::OnScreen) => {
-            tracing::info!(session = %id, bytes = text.len(), "copy sent");
-            Offered::Write(write(&text))
-        }
-        _ => Offered::Nothing,
     }
 }
 
@@ -192,11 +166,11 @@ mod tests {
     }
 
     fn offering(hints: bool) -> Clipboard {
-        Clipboard::new(ClipboardMode::Offer, "Ctrl+]", hints)
+        Clipboard::new("Ctrl+]", hints)
     }
 
     fn toast(label: &str, hint: Option<&str>) -> Offered {
-        Offered::Toast {
+        Offered {
             label: label.into(),
             hint: hint.map(str::to_owned),
         }
@@ -299,30 +273,5 @@ mod tests {
         for (bytes, shown) in sizes {
             assert_eq!(size(bytes), shown);
         }
-    }
-
-    /// #476 (owner decision, 2026-11-29: passthrough): under
-    /// `"passthrough"` a copy from the session on screen is written to the
-    /// host at once, and nothing is held or toasted; a copy from any other
-    /// session, the selector's highlighted one included, or a too-large
-    /// report, does nothing at all.
-    #[test]
-    fn passthrough_writes_only_the_session_on_screen() {
-        let mut clipboard = Clipboard::new(ClipboardMode::Passthrough, "Ctrl+]", true);
-        assert_eq!(
-            clipboard.offer(&id(1), text(b"Hi"), "a", Placement::OnScreen),
-            Offered::Write(b"\x1b]52;c;SGk=\x07".to_vec())
-        );
-        for placement in [Placement::Elsewhere, Placement::Highlighted] {
-            assert_eq!(
-                clipboard.offer(&id(2), text(b"Hi"), "b", placement),
-                Offered::Nothing
-            );
-        }
-        assert_eq!(
-            clipboard.offer(&id(1), Copy::TooLarge, "a", Placement::OnScreen),
-            Offered::Nothing
-        );
-        assert_eq!(clipboard.send(&id(1)), None);
     }
 }

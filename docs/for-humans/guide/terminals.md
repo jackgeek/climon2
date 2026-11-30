@@ -100,15 +100,6 @@ Windows Terminal, kitty, WezTerm, Alacritty, foot and Ghostty accept copies
 with their default settings. GNOME Terminal and other VTE-based terminals,
 macOS Terminal and GNU screen do not support OSC 52 at all.
 
-To let copies through without the consent key, set `client.clipboard` to
-`"passthrough"` in the [config file](configuration.md). `c2 exec` reads it
-when it starts a session, and the session keeps that setting: a later
-`c2 attach` follows it. Copies then reach your terminal from `c2 exec`,
-`c2 attach` and the session the monitor shows. Sessions that are not on the
-monitor's screen cannot reach your terminal, and a session larger than your
-terminal, which climon2 then draws from its own copy of the screen, passes
-no copies either. Requests to read the clipboard are still dropped.
-
 ### Windows limitations
 
 - **Programs started by the Microsoft Store build of PowerShell 7 can outlive
