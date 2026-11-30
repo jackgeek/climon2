@@ -533,6 +533,9 @@ fn connection(
     if let Err(error) = drive(&mut end, &mut wire, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    // The connection's place is free once its link is over, before its
+    // socket lingers for the hub monitor's end (#549).
+    place.authenticated();
     wire.finish();
     held.counted(&end, &wire, relay);
     over(&end, relay, number, address);

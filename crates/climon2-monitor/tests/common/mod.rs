@@ -801,9 +801,19 @@ pub fn uncertain(home: &Path, id: &SessionId, command: &str) {
     let sessions = home.join("sessions");
     fs::create_dir_all(&sessions).unwrap();
     let socket = home.join("absent.sock");
+    // Unix cannot judge pid 0 without a Linux identity. Windows judges a
+    // daemon by its pid and start time alone, and cannot prove this live
+    // process dead.
+    let (pid, start) = if cfg!(unix) {
+        (0, 0)
+    } else {
+        let pid = std::process::id();
+        let start = climon2_platform::process::start_time(pid).unwrap();
+        (pid, start.expect("this process runs"))
+    };
     let metadata: SessionMetadata = serde_json::from_value(serde_json::json!({
         "format_version": 1, "session_id": id.as_str(), "socket_path": socket,
-        "daemon_pid": 0, "daemon_start_time": 0, "command": command, "args": [],
+        "daemon_pid": pid, "daemon_start_time": start, "command": command, "args": [],
         "cwd": home, "depth": 1, "created_at": "2026-11-28T10:00:00.000Z",
         "climon2_version": "0.1.0"
     }))

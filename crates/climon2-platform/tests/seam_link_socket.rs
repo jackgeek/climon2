@@ -500,6 +500,61 @@ fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads()
     assert!(taken < 1 << 20, "took {taken} bytes");
 }
 
+/// A stream dropped while bytes it never read wait for it still delivers
+/// what it sent, then ends the stream: its last words, such as a link's
+/// Close, are never lost to a reset. Windows resets a connection closed
+/// with unread bytes, and its peer then loses what it had not read (#549).
+#[test]
+fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
+    let (mut closing, mut peer) = pair();
+    peer.write_all(b"never read").expect("the peer sends");
+    std::thread::sleep(Duration::from_millis(100));
+    closing.write_all(b"goodbye").expect("the last words go");
+    drop(closing);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(read_exactly(&mut peer, 7), b"goodbye");
+    let mut rest = [0; 16];
+    assert_eq!(peer.read(&mut rest, GENEROUS).expect("an orderly end"), 0);
+}
+
+/// A peer that is still sending when the stream drops still gets the
+/// stream's last words: the stream waits a moment for the peer to end too,
+/// so nothing it sends meanwhile resets the connection (#549).
+#[test]
+fn a_stream_dropped_while_its_peer_sends_still_delivers_what_it_sent() {
+    let (mut closing, mut peer) = pair();
+    closing.write_all(b"goodbye").expect("the last words go");
+    let sender = std::thread::spawn(move || {
+        for _ in 0..20 {
+            if peer.write_all(b"still talking").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let words = read_exactly(&mut peer, 7);
+        drop(peer);
+        words
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    drop(closing);
+    assert_eq!(sender.join().unwrap(), b"goodbye");
+}
+
+/// A stream that never wrote has nothing to deliver, and closes at once
+/// however its peer behaves: a relay turning a connection away waits for
+/// nothing (SEC-05).
+#[test]
+fn a_stream_that_never_wrote_closes_at_once() {
+    let (closing, _peer) = pair();
+    let started = std::time::Instant::now();
+    drop(closing);
+    assert!(
+        started.elapsed() < Duration::from_millis(50),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 /// Writes that give up at their deadline lose and repeat nothing: every
 /// byte a write said it took arrives once, in order, and no byte it said it
 /// did not take arrives at all. Windows leaves a blocking socket whose send

@@ -4,7 +4,6 @@
 //! relays as the dialog does, then edits, disconnects, reconnects and
 //! forgets them, and reads what each came to, the rows, and the store.
 //! Expectations come from the links dialog resolution of #474.
-#![cfg(unix)]
 
 mod common;
 

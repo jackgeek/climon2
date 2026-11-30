@@ -12,9 +12,6 @@ use std::io;
 
 /// Why a relay that is no longer remembered was not changed.
 pub(crate) const FORGOTTEN: &str = "this relay is no longer remembered";
-/// Why no relay is changed on a system without monitor links.
-#[cfg_attr(unix, allow(dead_code))]
-pub(crate) const UNSUPPORTED: &str = "monitor links run on macOS and Linux only";
 
 impl Remote {
     /// Every remembered relay, as the links dialog lists it now: read-only
@@ -132,7 +129,6 @@ impl Remote {
     }
 
     /// Holds `record`'s link on a thread of its own.
-    #[cfg(unix)]
     fn hold(&mut self, record: &Relay) -> io::Result<()> {
         let key = super::named(record).0;
         let (held, thread) = super::hold::one(&self.home, record, &self.shared)?;
@@ -141,17 +137,9 @@ impl Remote {
         self.threads.insert(key, thread);
         Ok(())
     }
-
-    /// Monitor links are for macOS and Linux only (spec #488, Out of
-    /// scope).
-    #[cfg(not(unix))]
-    fn hold(&mut self, _: &Relay) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// The relays `relays.json` remembers, changed as the links dialog asks.
-#[cfg(unix)]
 mod store {
     use crate::links;
     use climon2_core::{layout::HomeLayout, pairing::Relay};
@@ -176,30 +164,5 @@ mod store {
 
     pub(super) fn forget(home: &HomeLayout, relay: &PublicKey) -> Result<(), String> {
         links::forget_relay(home, relay).map_err(|unchanged| unchanged.to_string())
-    }
-}
-
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-mod store {
-    use super::UNSUPPORTED;
-    use climon2_core::{layout::HomeLayout, pairing::Relay};
-    use climon2_link::PublicKey;
-
-    pub(super) fn edit(
-        _: &HomeLayout,
-        _: &PublicKey,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<Relay, String> {
-        Err(UNSUPPORTED.to_owned())
-    }
-
-    pub(super) fn disconnect(_: &HomeLayout, _: &PublicKey, _: bool) -> Result<Relay, String> {
-        Err(UNSUPPORTED.to_owned())
-    }
-
-    pub(super) fn forget(_: &HomeLayout, _: &PublicKey) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
     }
 }

@@ -41,7 +41,6 @@ use std::{
     time::Instant,
 };
 
-#[cfg(unix)]
 mod counted;
 mod pairing;
 mod roster;
@@ -54,7 +53,6 @@ pub(crate) type LinkClock = Arc<dyn Clock + Send + Sync>;
 
 /// What a relay's link tells the monitor. Only macOS and Linux hold links.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Heard {
     /// A link connection to the relay is established at `at`, in seconds
     /// since the Unix epoch, with the relay naming `release` in its Hello:
@@ -122,7 +120,6 @@ impl Standing {
 /// How the hub monitor links: the ceiling its Hello states, and the
 /// backoff it redials a relay by.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Dialling {
     pub(crate) largest_record: u32,
     pub(crate) retry: Backoff,
@@ -229,10 +226,7 @@ impl Remote {
             report,
             stopping: Arc::clone(&stopping),
         };
-        #[cfg(unix)]
         let (held, threads) = hold::all(home, &remembered, &shared)?;
-        #[cfg(not(unix))]
-        let (held, threads): (Vec<(PublicKey, Held)>, _) = (Vec::new(), BTreeMap::new());
         let states = remembered
             .iter()
             .map(|relay| (named(relay).0, first(relay)));
@@ -422,7 +416,6 @@ impl Drop for Remote {
 
 /// Starts the watcher of `home`'s links, which holds `lock` and has seen
 /// `store`: where it tells what it sees, and its thread.
-#[cfg(unix)]
 fn watching(
     home: &HomeLayout,
     lock: (watch::Holder, &watch::Lock),
@@ -436,20 +429,6 @@ fn watching(
     let (watcher, watched) = watch::Watcher::new(home.links(), lock, store, stopping);
     let thread = watcher.spawn(shared.dispatch.clone())?;
     Ok((watched, Some(thread)))
-}
-
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-fn watching(
-    _: &HomeLayout,
-    _: (watch::Holder, &watch::Lock),
-    _: &[Relay],
-    _: &Shared,
-) -> io::Result<(
-    Receiver<watch::Watched>,
-    Option<std::thread::JoinHandle<()>>,
-)> {
-    Ok((mpsc::channel().1, None))
 }
 
 /// Whether a link standing as `standing` waits to be dialled again, or
@@ -546,7 +525,6 @@ impl Links {
 }
 
 /// What every relay's link thread shares.
-#[cfg_attr(not(unix), allow(dead_code))]
 struct Shared {
     dialling: Dialling,
     clock: LinkClock,
@@ -565,7 +543,6 @@ struct Held {
 }
 
 /// The relays `home` remembers; none without a `links/` folder.
-#[cfg(unix)]
 fn remembered(home: &HomeLayout) -> io::Result<Vec<Relay>> {
     if !home.links().exists() {
         return Ok(Vec::new());
@@ -575,16 +552,9 @@ fn remembered(home: &HomeLayout) -> io::Result<Vec<Relay>> {
     Ok(relays.records().to_vec())
 }
 
-/// Monitor links are for macOS and Linux only (spec #488, Out of scope).
-#[cfg(not(unix))]
-fn remembered(_: &HomeLayout) -> io::Result<Vec<Relay>> {
-    Ok(Vec::new())
-}
-
 /// Whether `relay` waits, never dialled, for its record to change: the
 /// relay forgot this hub monitor and waits for a new pairing, or its user
 /// disconnected it and waits for a reconnect.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn waits(relay: &Relay) -> bool {
     relay.forgotten_by_relay || relay.disconnected
 }
@@ -592,7 +562,6 @@ fn waits(relay: &Relay) -> bool {
 /// Why a relay whose record waits for it to change, as `relay`'s does, is
 /// not dialled: its relay forgot this hub monitor, or its user
 /// disconnected it.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn waited(relay: &Relay) -> Ending {
     if relay.forgotten_by_relay {
         crate::redial::NOT_PAIRED
@@ -604,7 +573,6 @@ fn waited(relay: &Relay) -> Ending {
 /// Applies `change` to the record in `relays` of the pairing `dialled` was
 /// dialled with, if it still holds that pairing: a new pairing since has a
 /// keypair of its own, and is left alone.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn mark(relays: &mut Pairings<Relay>, dialled: &Relay, change: impl FnOnce(&mut Relay)) {
     let same = |record: &&Relay| record.public_key == dialled.public_key;
     let Some(record) = relays.records().iter().find(same) else {
@@ -623,7 +591,6 @@ fn named(relay: &Relay) -> (PublicKey, String) {
     (key, relay.name.clone())
 }
 
-#[cfg(unix)]
 mod hold {
     //! One relay's link, held on a thread of its own.
     use super::{Heard, Held, Shared, counted::Counters};
@@ -856,7 +823,7 @@ mod hold {
                     why = ending.why,
                     "relay not dialled again"
                 );
-                return self.waiting();
+                return self.goes_on(ending);
             };
             self.rest(next, relay);
             true
@@ -917,10 +884,14 @@ mod hold {
             record(&self.store, &self.relay).ok().flatten()
         }
 
-        /// Whether the store says the relay waits for a reconnect or a new
-        /// pairing.
-        fn waiting(&self) -> bool {
-            self.current().is_some_and(|relay| super::waits(&relay))
+        /// Whether to go on once `ending` means no dial again: while the
+        /// store says the relay waits for a reconnect or a new pairing, and
+        /// while it is remembered once its user's Disconnect ended the link,
+        /// since a Reconnect may be stored while the link still closes, and
+        /// the next turn dials it then (CMD-03, #549).
+        fn goes_on(&self, ending: Ending) -> bool {
+            self.current()
+                .is_some_and(|relay| super::waits(&relay) || ending == redial::DISCONNECTED)
         }
 
         /// One dial of `relay`: how it ended, and how long it was linked.
@@ -1330,6 +1301,31 @@ mod hold {
             let forgot = waiting(true, true);
             assert_eq!(told(&forgot), [down(redial::NOT_PAIRED)]);
             assert_eq!(told(&forgot), []);
+        }
+
+        /// CMD-03 (#549): a link its user's Disconnect closed goes on when
+        /// a Reconnect was stored while the link was still closing, so the
+        /// relay is dialled again; one whose record still waits goes on
+        /// and waits; and a relay no longer remembered, or ended for good
+        /// otherwise, does not go on.
+        #[test]
+        fn a_reconnect_stored_while_a_disconnected_link_closes_is_dialled() {
+            let (linking, _heard, _directory) = linking();
+            let stored = |relay: Option<Relay>| {
+                let mut relays = pairing::Pairings::default();
+                if let Some(relay) = relay {
+                    relays.insert(relay).unwrap();
+                }
+                pairing::save_relays(&linking.store, &relays).unwrap();
+            };
+            stored(Some(waiting(false, false)));
+            assert!(linking.goes_on(redial::DISCONNECTED));
+            assert!(!linking.goes_on(redial::FORGOTTEN));
+            stored(Some(waiting(true, false)));
+            assert!(linking.goes_on(redial::DISCONNECTED));
+            assert!(linking.goes_on(redial::FORGOTTEN));
+            stored(None);
+            assert!(!linking.goes_on(redial::DISCONNECTED));
         }
     }
 }
