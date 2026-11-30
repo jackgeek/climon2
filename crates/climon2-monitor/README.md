@@ -1474,10 +1474,10 @@ of #199, items 2 to 6).
   (#116): under `Reconnecting...` while its relay is redialled, otherwise
   under `Not reconnecting: <relay>: <why>`. Its status slot says the label
   and its error slot `<relay>: <why>`.
-- **Names** (LSEL-05). A relay's name defaults to the host name it suggests
+- **Names** (SEL-08). A relay's name defaults to the host name it suggests
   inside the encrypted pairing; the name the user gives it lives in
   `relays.json` and never crosses the link. The selector gains no link
-  action (LSEL-06).
+  action (SEL-09).
 - **Dialling** (owner decision on #512, 2026-11-29). From the start, for
   each relay the monitor dials then (not a disconnected one, nor one that
   forgot this monitor), and after a Reconnect or a pairing again, until
@@ -1493,8 +1493,8 @@ of #199, items 2 to 6).
 hand-moved clock and a selected down row through the library;
 `src/down.rs`, `src/redial.rs` and `src/registry.rs` hold their pure
 supplements, and the terminal interface's `selector.rs` the strip's row.
-The Monitor and Fault layers of LSEL-02 to LSEL-06 are in
-`climon2-e2e/tests/link_state.rs`, and LSEL-05's Link layer in
+The Monitor and Fault layers of SEL-05 to SEL-09 are in
+`climon2-e2e/tests/link_state.rs`, and SEL-08's Link layer in
 `climon2-link`'s `tests/pairing.rs` and `tests/handshake.rs`.
 ## Link commands and more than one process (#513)
 

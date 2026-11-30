@@ -1,4 +1,4 @@
-//! #503 (STR-01, STR-02, STR-04, STR-05, LLIM-01, LLIM-04): the hub
+//! #503 (STR-01, STR-02, STR-04, STR-05, LIM-07, LIM-10): the hub
 //! monitor drives remote sessions through session streams, through the
 //! monitor library's own interface. Relays made here from the link code
 //! play a client of each session the monitor opens a stream to; the
@@ -165,7 +165,7 @@ fn running(monitor: &Monitor) -> bool {
     monitor.rows().iter().any(|row| row.status == "Running")
 }
 
-/// STR-01, STR-05 and LLIM-04 through the library: an advertised session
+/// STR-01, STR-05 and LIM-10 through the library: an advertised session
 /// gets one stream, credited the session's whole event queue
 /// (`queues.event_bytes`); monitor Open goes out as request 1 with a local
 /// monitor's families, and the row shows the title and status its stream
@@ -370,12 +370,12 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
     }
 }
 
-/// LLIM-03 through the library (LM7): a stream the relay refuses as out of
+/// LIM-09 through the library (LM7): a stream the relay refuses as out of
 /// resources leaves the row `Awaiting resources`, saying why, and is
 /// opened again at the monitor's admission rate (`retry.admission_ms`),
 /// not after a passive retry's backoff.
 #[test]
-fn llim_03_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
+fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (_directory, root) = home();
     let relay = TestRelay::answering(Streams::Refuse(Cause::OutOfResources));
     let (stored, own) = record(&relay, "buildbox");
@@ -408,7 +408,7 @@ fn llim_03_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
 
 /// What the monitor holds outside admission (its parser), one link (a read
 /// and its largest record) and one stream (its queues and one frame) with
-/// `queues.event_bytes` of 16 MiB, as LLIM-01 counts them.
+/// `queues.event_bytes` of 16 MiB, as LIM-07 counts them.
 const PARSER: u64 = 2_097_152;
 const LINK: u64 = 16_384 + 1_048_576;
 const STREAM: u64 = 262_144 + 16_777_216 + 1_048_576;
@@ -467,7 +467,7 @@ fn settled(total_bytes: u64) -> Vec<String> {
 /// parser, the link, two streams and both sessions' listings, both run;
 /// with a byte less, the second waits as `Awaiting resources`.
 ///
-/// LLIM-01 (Monitor): remote sessions count in the one memory total.
+/// LIM-07 (Monitor): remote sessions count in the one memory total.
 #[test]
 fn adv_06_advertised_listings_count_in_the_memory_total() {
     let exact = PARSER + LINK + 2 * STREAM + 2 * LISTING;
@@ -475,13 +475,13 @@ fn adv_06_advertised_listings_count_in_the_memory_total() {
     assert_eq!(settled(exact - 1), ["Awaiting resources", "Running"]);
 }
 
-/// LLIM-05 through the library (L4): a stream the relay ends as fallen
+/// LIM-11 through the library (L4): a stream the relay ends as fallen
 /// behind, its client's Leave confirmed and a passive retry in its run
 /// report, is retried as a local client's passive end is: the monitor opens
 /// a new stream for the session in the next generation and the row runs
 /// again.
 #[test]
-fn llim_05_a_stream_fallen_behind_is_reopened_by_the_passive_retry() {
+fn lim_11_a_stream_fallen_behind_is_reopened_by_the_passive_retry() {
     let Playing {
         _directory,
         mut monitor,

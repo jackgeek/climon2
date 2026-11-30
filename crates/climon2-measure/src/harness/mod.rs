@@ -1,7 +1,7 @@
 //! Drives the exact candidate archive through the matrix: for each case, N
 //! sessions of the workload, measured once under one `c2 monitor` and
 //! once under N `c2 attach` clients in N terminals (the owner's
-//! baseline, #121). A LLIM-07 relay flood puts remote sessions, behind a
+//! baseline, #121). A LIM-13 relay flood puts remote sessions, behind a
 //! relay, in place of half the local ones, and runs the monitor alone.
 //! Every wait is bounded; a probe that outlives its bound is recorded as a
 //! timeout, never retried into a sample.
@@ -338,7 +338,7 @@ impl Bench {
             )?;
             fleet.remote = Some(remote);
             fleet.notes.push(format!(
-                "LLIM-07: {} remote session(s) r{:03}.. write {} B/s each behind a relay at the \
+                "LIM-13: {} remote session(s) r{:03}.. write {} B/s each behind a relay at the \
                  default relay.limits, in a home of its own; the link carries the relay's bytes \
                  to the hub monitor at {} B/s",
                 titles.len(),
@@ -389,7 +389,7 @@ impl Bench {
                 .is_some_and(|admitted| admitted < defaults.offered);
             runs.push(defaults);
             if case.remote() > 0 {
-                // LLIM-07 sets no target, and a remote session has no
+                // LIM-13 sets no target, and a remote session has no
                 // standalone client to compare.
                 return Ok(());
             }
@@ -1177,7 +1177,7 @@ fn environment(candidate: &Candidate, window: Duration) -> Environment {
                 "workload",
                 "sessions of climon2-measure's workload: background output 720 B/s per \
                  unselected session, selected sustained output 262144 B/s, otherwise silent; \
-                 all report OSC 7501 working except the heuristic h001 (STA-02); LLIM-07 puts \
+                 all report OSC 7501 working except the heuristic h001 (STA-02); LIM-13 puts \
                  remote sessions behind a relay in place of half the local ones, each writing \
                  262144 B/s, with the link carrying the relay's bytes at 65536 B/s"
                     .to_owned(),

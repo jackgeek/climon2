@@ -1628,7 +1628,7 @@ mod tests {
         assert_eq!(link, Link::Ended(Ended::Left(HubClose::Disconnected)));
     }
 
-    /// LLIM-05 and LOSS-01 (owner's decision on #514, 2026-11-29): a hub
+    /// LIM-11 and LOSS-01 (owner's decision on #514, 2026-11-29): a hub
     /// monitor that links and then reads nothing, while the relay has far
     /// more to send than the sockets between them hold, never stops the
     /// relay's own timers. The relay still hears the silence and loses the

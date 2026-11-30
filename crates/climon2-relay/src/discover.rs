@@ -183,7 +183,7 @@ mod tests {
         climon2_core::config::RelayLimits::default().discovery()
     }
 
-    /// LLIM-02: passes keep the discovery bounds `relay.limits` sets.
+    /// LIM-08: passes keep the discovery bounds `relay.limits` sets.
     #[test]
     fn passes_keep_the_discovery_bounds_relay_limits_sets() {
         let limits = DiscoveryLimits {

@@ -415,14 +415,14 @@ mod tests {
         assert_eq!(qualified(&SETTINGS, &smaller), amount(5000, 4));
     }
 
-    /// LLIM-01 (#503): a monitor link reserves its socket and its streams'
+    /// LIM-07 (#503): a monitor link reserves its socket and its streams'
     /// notifier, one read's buffer and its largest record.
     #[test]
     fn a_link_reserves_two_descriptors_a_read_and_a_record() {
         assert_eq!(link(&limits(160)), amount(16_384 + 30, 2));
     }
 
-    /// LLIM-01 (#503): a session stream reserves its queues and one frame,
+    /// LIM-07 (#503): a session stream reserves its queues and one frame,
     /// and neither the library's instance bytes nor any descriptor.
     #[test]
     fn a_session_stream_reserves_its_queues_and_a_frame_and_no_descriptor() {
