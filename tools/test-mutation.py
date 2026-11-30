@@ -384,17 +384,24 @@ def linux_processes():
 
 
 def ps_processes():
-    """macOS, where `ps` gives the executable's path as `comm`."""
-    listing = subprocess.run(
+    """macOS, where `ps` gives the executable's path as `comm`, as it was run: resolved
+    here, since the directories compared with it are resolved (`/var` is `/private/var`).
+    The listing leaves out the `ps` that made it, a child of this process that has exited
+    by the time anyone could sweep it."""
+    lister = subprocess.Popen(
         ["ps", "-axww", "-o", "pid=,ppid=,stat=,comm="],
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
-        check=True,
-    ).stdout
+    )
+    listing, _ = lister.communicate()
+    if lister.returncode != 0:
+        raise subprocess.CalledProcessError(lister.returncode, lister.args)
     table = {}
     for line in listing.splitlines():
         pid, parent, state, executable = line.split(None, 3)
-        if not state.startswith("Z"):
+        if not state.startswith("Z") and int(pid) != lister.pid:
+            if os.path.isabs(executable):
+                executable = os.path.realpath(executable)
             table[int(pid)] = Process(int(parent), executable, None)
     return table
 
