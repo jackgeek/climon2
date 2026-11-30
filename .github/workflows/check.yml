@@ -244,6 +244,9 @@ jobs:
       # themselves are macOS and Linux only.
       - name: Test the link code
         run: cargo test --locked -p climon2-link
+      # The link peers the Pair suites drive monitor links with (#550).
+      - name: Test the link peers
+        run: cargo test --locked -p climon2-link-peers
       # The relay's own tests on Windows, its fixture replay (#518) among
       # them; this builds the climon2-relay.exe the packaged relay tests run
       # (relay_windows.rs, #548).

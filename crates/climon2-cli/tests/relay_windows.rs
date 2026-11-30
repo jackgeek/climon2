@@ -14,9 +14,9 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link::{
-    Ended, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, RelayClose,
-    Revisions, StaticKey,
+use climon2_link_peers::{
+    Ended, Link, RelayClose,
+    hub::{self, HubLink},
 };
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, rerun_outside,
@@ -196,45 +196,6 @@ fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
     }
 }
 
-/// One TCP connection on a clock that starts with it, as a stand-in hub
-/// monitor drives the link code over it.
-struct Dialled(TcpStream, Instant);
-
-impl climon2_link::Carrier for Dialled {
-    fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
-    }
-
-    fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        std::io::Write::write_all(&mut self.0, bytes)
-    }
-
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> std::io::Result<usize> {
-        let wait = wait.unwrap_or(TIMEOUT).max(Duration::from_millis(1));
-        self.0.set_read_timeout(Some(wait))?;
-        std::io::Read::read(&mut self.0, buffer).map_err(|error| match error.kind() {
-            std::io::ErrorKind::WouldBlock => std::io::ErrorKind::TimedOut.into(),
-            _ => error,
-        })
-    }
-}
-
-/// The operating system's generator, for a stand-in hub monitor.
-struct System;
-
-impl climon2_link::Randomness for System {
-    fn fill(&mut self, bytes: &mut [u8]) {
-        climon2_platform::randomness::fill(bytes).unwrap();
-    }
-}
-
-fn dial(address: SocketAddr) -> Dialled {
-    Dialled(
-        TcpStream::connect_timeout(&address, TIMEOUT).unwrap(),
-        Instant::now(),
-    )
-}
-
 /// Mints an invitation from the relay's pair key and gives its PIN, once
 /// two reads of the pair box agree.
 fn mint(terminal: &mut Terminal, home: &Home) -> String {
@@ -256,38 +217,15 @@ fn mint(terminal: &mut Terminal, home: &Home) -> String {
     }
 }
 
-/// How a stand-in hub monitor's link ended.
-type HubLink = Link<HubClose, RelayClose>;
-
 /// A stand-in hub monitor pairs with the relay at `address`, then links
 /// and stays linked on a thread of its own until the link ends, which the
 /// thread gives. Returns once the relay shows the link.
 fn linked(terminal: &mut Terminal, home: &Home, address: SocketAddr) -> JoinHandle<HubLink> {
     let pin = mint(terminal, home);
-    let mut private = [0; 32];
-    climon2_platform::randomness::fill(&mut private).unwrap();
-    let own = StaticKey::from_private(private);
-    let introduction = Introduction::new(*own.public().as_bytes(), "laptop").unwrap();
-    let pin = Pin::parse(&pin).unwrap();
-    let mut pairing = HubEnd::pair(Revisions::published(), pin, introduction);
-    climon2_link::drive(&mut pairing, &mut dial(address), &mut System, |_| {
-        Ok(Next::Wait)
-    })
-    .unwrap();
-    let PairingRun::Paired(relay) = pairing.pairing().clone() else {
-        panic!("the stand-in pairs: {:?}", pairing.pairing());
-    };
-    let relay = PublicKey::from_bytes(*relay.key());
-    let hub = thread::spawn(move || {
-        let hello = climon2_link::Hello::new("9.9.9", "laptop", 1 << 20).unwrap();
-        let mut hub = HubEnd::dialling(Revisions::published(), own, relay, hello);
-        let _ = climon2_link::drive(&mut hub, &mut dial(address), &mut System, |_| {
-            Ok(Next::Wait)
-        });
-        hub.link().clone()
-    });
+    let paired = hub::pair(address, &pin, TIMEOUT).unwrap();
+    let link = hub::link(address, paired, TIMEOUT);
     wait(terminal, home, " Linked");
-    hub
+    link
 }
 
 /// The relay's own note on its home's lock: `pid <pid>, listening on ...`.

@@ -246,7 +246,7 @@ dependencies = [
  "climon2-cli",
  "climon2-core",
  "climon2-discovery",
- "climon2-link",
+ "climon2-link-peers",
  "climon2-platform",
  "climon2-test-term",
  "filetime",
@@ -330,6 +330,7 @@ dependencies = [
  "climon2-fixtures",
  "climon2-install",
  "climon2-link",
+ "climon2-link-peers",
  "climon2-second-release",
  "climon2-test-term",
  "libc",
@@ -391,6 +392,15 @@ dependencies = [
  "rand_core",
  "sha2 0.11.2",
  "snow",
+]
+
+[[package]]
+name = "climon2-link-peers"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-link",
+ "climon2-platform",
+ "climon2-test-term",
 ]
 
 [[package]]

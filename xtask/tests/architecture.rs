@@ -21,6 +21,7 @@ const PACKAGES: &[&str] = &[
     "climon2-relay",
     "climon2-vt",
     "climon2-link",
+    "climon2-link-peers",
     "climon2-test-term",
     "climon2-fixtures",
     "climon2-e2e",
@@ -91,6 +92,7 @@ fn is_test_only(name: &str) -> bool {
     matches!(
         name,
         "climon2-test-term"
+            | "climon2-link-peers"
             | "climon2-fixtures"
             | "climon2-e2e"
             | "climon2-second-release"
@@ -139,9 +141,6 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
         "climon2-monitor-tui" => &["climon2-vt"],
-        // The relay's Windows tests link a stand-in hub monitor (#548), until
-        // #550 moves the stand-in into a test-only crate.
-        "climon2-cli" => &["climon2-link"],
         _ => &[],
     }
 }
@@ -387,6 +386,9 @@ fn dependency_guard_rejects_forbidden_edges() {
         // interface only through the monitor library.
         ("climon2-monitor-tui", "climon2-link", None, Some(".")),
         ("climon2-cli", "climon2-link", None, Some(".")),
+        // #550: the relay's Windows tests reach the link code only through
+        // the link peers.
+        ("climon2-cli", "climon2-link", Some("dev"), Some(".")),
     ] {
         package.name = from.to_owned();
         package.dependencies = vec![Dependency {
@@ -432,6 +434,9 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-relay", "climon2-discovery", None),
         ("climon2-relay", "climon2-embed", None),
         ("climon2-monitor", "climon2-link", None),
+        ("climon2-cli", "climon2-link-peers", Some("dev")),
+        ("climon2-e2e", "climon2-link-peers", Some("dev")),
+        ("climon2-link-peers", "climon2-link", None),
     ] {
         package.name = from.to_owned();
         package.dependencies = vec![Dependency {
