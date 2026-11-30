@@ -333,6 +333,11 @@ fn lim_05_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
             for (at, bytes) in &heard.arrived {
                 *read.entry(at.as_secs()).or_default() += bytes;
             }
+            // Printed on every run, so a slow one that passes says why too.
+            eprintln!(
+                "ended after {:?}; bytes read in each second: {read:?}",
+                heard.after
+            );
             let Some(RelayStream::Ended(ended)) = heard.said.last() else {
                 panic!("{:?}", heard.said);
             };
