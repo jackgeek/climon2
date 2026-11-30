@@ -854,47 +854,45 @@ fn str_07_a_copy_during_a_link_gap_is_lost() {
 
 /// HOS-03 (T9, C11): copy records sent repeatedly and at every size, an
 /// empty one and unknown kinds among them, never reach the user's
-/// clipboard without prefix+c, never show their text in a toast, and are offered even where this monitor's setting is
-/// `"passthrough"`, which a relay's records cannot invoke.
+/// clipboard without prefix+c and never show their text in a toast. No
+/// setting lets them through (pass-through was removed on 2026-11-30).
 #[test]
 fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
     const SECRET: &[u8] = b"SECRET-TEXT-0123";
-    for config in [CONFIG, r#"{"client": {"clipboard": "passthrough"}}"#] {
-        let Playing {
-            _directory,
-            mut monitor,
-            served,
-            ..
-        } = playing_with(|_| {}, config);
-        until(&mut monitor, taking);
-        let mut events = Vec::new();
-        let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
-        sizes.extend([1, 65_536]);
-        for size in sizes {
-            let mut bytes = vec![b'x'; size];
-            bytes[..SECRET.len().min(size)].copy_from_slice(&SECRET[..SECRET.len().min(size)]);
-            copying(&served, native::COPIED, &bytes);
-            copying(&served, native::COPIED, b"");
-            copying(&served, 3, SECRET);
-            copying(&served, native::COPY_TOO_LARGE, SECRET);
-            let deadline = Instant::now() + Duration::from_millis(60);
-            while Instant::now() < deadline {
-                events.extend(round(&mut monitor));
-                if let Some(toast) = monitor.toasts().shown() {
-                    let text = format!("{} {:?}", toast.label, toast.hint);
-                    assert!(!text.contains("SECRET"), "{text}");
-                }
-                thread::sleep(Duration::from_millis(5));
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = playing_with(|_| {}, CONFIG);
+    until(&mut monitor, taking);
+    let mut events = Vec::new();
+    let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
+    sizes.extend([1, 65_536]);
+    for size in sizes {
+        let mut bytes = vec![b'x'; size];
+        bytes[..SECRET.len().min(size)].copy_from_slice(&SECRET[..SECRET.len().min(size)]);
+        copying(&served, native::COPIED, &bytes);
+        copying(&served, native::COPIED, b"");
+        copying(&served, 3, SECRET);
+        copying(&served, native::COPY_TOO_LARGE, SECRET);
+        let deadline = Instant::now() + Duration::from_millis(60);
+        while Instant::now() < deadline {
+            events.extend(round(&mut monitor));
+            if let Some(toast) = monitor.toasts().shown() {
+                let text = format!("{} {:?}", toast.label, toast.hint);
+                assert!(!text.contains("SECRET"), "{text}");
             }
+            thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, Event::Clipboard(_))),
-            "nothing is written unasked"
-        );
-        let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
-        assert!(matches!(&sent[..], [Event::Clipboard(_)]), "{sent:?}");
-        assert_eq!(leave(&mut monitor), Verdict::Clean);
     }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Clipboard(_))),
+        "nothing is written unasked"
+    );
+    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    assert!(matches!(&sent[..], [Event::Clipboard(_)]), "{sent:?}");
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
 }

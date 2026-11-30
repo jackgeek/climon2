@@ -1,17 +1,14 @@
-//! Clipboard copies (`clipboard-v1`, #476): pure. Under `client.clipboard`
-//! `"offer"`, each session holds the last copy it reported, in memory only,
-//! until a newer one replaces it, the session is removed or the monitor
-//! exits; a too-large report keeps it. Every report raises a toast naming
-//! the session and the size, never the text, and prefix+c hands the active
-//! session's held copy to its consumer for the user's clipboard. Under
-//! `"passthrough"` nothing is held and no toast shows: a copy from the
-//! session on screen goes to its consumer at once, and one from any other
-//! session is dropped. The copied text is never drawn, logged or kept in
-//! history; how it reaches the user's clipboard is the consumer's (ADR
+//! Clipboard copies (`clipboard-v1`, #476): pure. Each session, local or
+//! remote, holds the last copy it reported, in memory only, until a newer
+//! one replaces it, the session is removed or the monitor exits; a
+//! too-large report keeps it. Every report raises a toast naming the
+//! session and the size, never the text, and only prefix+c hands the
+//! active session's held copy to its consumer for the user's clipboard.
+//! The copied text is never drawn, logged or kept in history; how it reaches the user's clipboard is the consumer's (ADR
 //! 0011): the terminal interface writes one OSC 52 sequence.
 
-use crate::machine::{Machine, SessionAt};
-use climon2_core::{config::ClipboardMode, native};
+use crate::machine::SessionAt;
+use climon2_core::native;
 use std::collections::BTreeMap;
 
 /// The confirmation prefix+c shows once it has written a copy: the monitor
@@ -69,23 +66,16 @@ pub(crate) enum Placement {
     Elsewhere,
 }
 
-/// What a report does.
+/// The toast a report raises: its first line, and the line under it, if
+/// any.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Offered {
-    /// A toast: its first line, and the line under it, if any.
-    Toast {
-        label: String,
-        hint: Option<String>,
-    },
-    /// The copied bytes for the user's clipboard at once: passthrough from
-    /// the session on screen.
-    Write(Box<[u8]>),
-    Nothing,
+pub(crate) struct Offered {
+    pub(crate) label: String,
+    pub(crate) hint: Option<String>,
 }
 
-/// The monitor's clipboard: its mode and each session's held copy.
+/// The monitor's clipboard: each session's held copy.
 pub(crate) struct Clipboard {
-    mode: ClipboardMode,
     held: BTreeMap<SessionAt, Box<[u8]>>,
     /// How the prefix reads in a hint (`Ctrl+]`).
     prefix: String,
@@ -93,16 +83,18 @@ pub(crate) struct Clipboard {
 }
 
 impl Clipboard {
-    pub(crate) fn new(mode: ClipboardMode, prefix: &str, hints: bool) -> Self {
+    pub(crate) fn new(prefix: &str, hints: bool) -> Self {
         Self {
-            mode,
             held: BTreeMap::new(),
             prefix: prefix.to_owned(),
             hints,
         }
     }
 
-    /// `id`, labelled `label` and placed at `placement`, reported `copy`.
+    /// `id`, labelled `label` and placed at `placement`, reported `copy`:
+    /// it holds a copy and says so, or says a too-large one cannot be
+    /// offered. A remote session's copies are held like a local one's: its
+    /// relay is never trusted with the user's clipboard (#517).
     pub(crate) fn offer(
         &mut self,
         id: &SessionAt,
@@ -110,30 +102,19 @@ impl Clipboard {
         label: &str,
         placement: Placement,
     ) -> Offered {
-        // A remote session's setting is fixed on its own machine and never
-        // reaches this one, and its relay is not trusted with the user's
-        // clipboard: its copies are always offered (#517).
-        match (self.mode, id.machine) {
-            (ClipboardMode::Passthrough, Machine::Local) => passed(id, copy, placement),
-            _ => self.hold(id, copy, label, placement),
-        }
-    }
-
-    /// Holds a copy and says so, or says a too-large one cannot be offered.
-    fn hold(&mut self, id: &SessionAt, copy: Copy, label: &str, placement: Placement) -> Offered {
         match copy {
             Copy::Text(text) => {
                 tracing::info!(session = %id, bytes = text.len(), "copy offered");
                 let label = format!("{label}: copied {}", size(text.len()));
                 self.held.insert(id.clone(), text);
-                Offered::Toast {
+                Offered {
                     label,
                     hint: self.hints.then(|| self.sending(placement)),
                 }
             }
             Copy::TooLarge => {
                 tracing::info!(session = %id, "copy too large to offer");
-                Offered::Toast {
+                Offered {
                     label: format!("{label}: {TOO_LARGE}"),
                     hint: self.held.contains_key(id).then(|| PREVIOUS.to_owned()),
                 }
@@ -172,17 +153,6 @@ pub(crate) fn named(label: &str, machine: Option<&str>) -> String {
     }
 }
 
-/// Passthrough: only a copy from the session on screen reaches the host.
-fn passed(id: &SessionAt, copy: Copy, placement: Placement) -> Offered {
-    match (copy, placement) {
-        (Copy::Text(text), Placement::OnScreen) => {
-            tracing::info!(session = %id, bytes = text.len(), "copy sent");
-            Offered::Write(text)
-        }
-        _ => Offered::Nothing,
-    }
-}
-
 /// A copy's size as a toast shows it: bytes below 1 KiB, then KiB to one
 /// decimal place, without it for a whole number.
 fn size(bytes: usize) -> String {
@@ -214,11 +184,11 @@ mod tests {
     }
 
     fn offering(hints: bool) -> Clipboard {
-        Clipboard::new(ClipboardMode::Offer, "Ctrl+]", hints)
+        Clipboard::new("Ctrl+]", hints)
     }
 
     fn toast(label: &str, hint: Option<&str>) -> Offered {
-        Offered::Toast {
+        Offered {
             label: label.into(),
             hint: hint.map(str::to_owned),
         }
@@ -320,31 +290,6 @@ mod tests {
         }
     }
 
-    /// #476 (owner decision, 2026-11-29: passthrough): under
-    /// `"passthrough"` a copy from the session on screen goes to the
-    /// consumer at once, exactly, and nothing is held or toasted; a copy from any other
-    /// session, the selector's highlighted one included, or a too-large
-    /// report, does nothing at all.
-    #[test]
-    fn passthrough_writes_only_the_session_on_screen() {
-        let mut clipboard = Clipboard::new(ClipboardMode::Passthrough, "Ctrl+]", true);
-        assert_eq!(
-            clipboard.offer(&id(1), text(b"\x00Hi\xff"), "a", Placement::OnScreen),
-            Offered::Write(b"\x00Hi\xff"[..].into())
-        );
-        for placement in [Placement::Elsewhere, Placement::Highlighted] {
-            assert_eq!(
-                clipboard.offer(&id(2), text(b"Hi"), "b", placement),
-                Offered::Nothing
-            );
-        }
-        assert_eq!(
-            clipboard.offer(&id(1), Copy::TooLarge, "a", Placement::OnScreen),
-            Offered::Nothing
-        );
-        assert_eq!(clipboard.send(&id(1)), None);
-    }
-
     fn record(kind: u32, bytes: &[u8]) -> native::Clipboard {
         native::Clipboard {
             kind,
@@ -390,14 +335,15 @@ mod tests {
         assert_eq!(Copy::of(&record(3, b"x")), None);
     }
 
-    /// STR-07 (#517, C11): a remote session's copy is always offered, never
-    /// written at once, even where this monitor's setting is
-    /// `"passthrough"`: it is held, toasted and sent only by prefix+c.
+    /// STR-07 (#517, C11; owner decision, 2026-11-30: pass-through is
+    /// removed): a remote session's copy is offered like a local one's,
+    /// never written at once: it is held apart from the local session of
+    /// the same ID, toasted with its machine and sent only by prefix+c.
     #[test]
-    fn a_remote_copy_is_offered_even_under_passthrough() {
+    fn a_remote_copy_is_held_and_offered_like_a_local_one() {
         let relay = climon2_link::PublicKey::from_bytes([1; 32]);
         let remote = SessionAt::remote(relay, id(1).id);
-        let mut clipboard = Clipboard::new(ClipboardMode::Passthrough, "Ctrl+]", true);
+        let mut clipboard = offering(true);
         assert_eq!(
             clipboard.offer(&remote, text(b"Hi"), "a on yak", Placement::OnScreen),
             toast(

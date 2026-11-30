@@ -186,7 +186,7 @@ mod tests {
     use super::*;
 
     fn metadata(index: u8, created: &str) -> Subject {
-        Subject::Local(
+        Subject::Local(Box::new(
             serde_json::from_value(serde_json::json!({
                 "format_version": 1,
                 "session_id": format!("00000000-0000-4000-8000-0000000000{index:02x}"),
@@ -195,7 +195,7 @@ mod tests {
                 "created_at": created, "climon2_version": "0.1.0"
             }))
             .unwrap(),
-        )
+        ))
     }
 
     /// Session `index`, created `second` seconds into the minute.

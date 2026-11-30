@@ -305,16 +305,17 @@ fn the_links_folder_is_in_the_climon2_home() {
 }
 
 /// CM1, CM6: the usage line shows the monitor's pair verb and the relay
-/// command with its one flag.
+/// command with its one flag, each after the `--force` every command the home
+/// owner check can refuse takes (ADR 0014).
 #[test]
 fn the_usage_line_shows_relay_and_its_flag() {
     assert!(
-        cli::USAGE.contains(" | monitor|m [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | "),
+        cli::USAGE.contains(" | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | "),
         "{}",
         cli::USAGE
     );
     assert!(
-        cli::USAGE.ends_with(" | relay|r [--listen <ip>:<port>]"),
+        cli::USAGE.contains(" | relay|r [--force] [--listen <ip>:<port>] | "),
         "{}",
         cli::USAGE
     );

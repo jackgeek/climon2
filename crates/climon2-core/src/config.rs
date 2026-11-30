@@ -105,53 +105,12 @@ pub struct ScrollbackSettings {
     pub max_rows: MaxRows,
 }
 
-/// `client.clipboard` (#476): what a session's OSC 52 clipboard writes do.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ClipboardMode {
-    /// The monitor offers each copy, and only its consent key sends one to
-    /// the host; direct attach strips them.
-    #[default]
-    Offer,
-    /// Writes reach the host as the session made them, through direct
-    /// attach and from the session a monitor shows; reads stay stripped.
-    Passthrough,
-}
-
-const CLIPBOARD_MODES: [(ClipboardMode, &str); 2] = [
-    (ClipboardMode::Offer, "offer"),
-    (ClipboardMode::Passthrough, "passthrough"),
-];
-const CLIPBOARD_VALUES: &str = r#"client.clipboard must be "offer" or "passthrough""#;
-
-impl ClipboardMode {
-    pub fn as_str(self) -> &'static str {
-        CLIPBOARD_MODES
-            .iter()
-            .find_map(|&(mode, name)| (mode == self).then_some(name))
-            .expect("every mode is named")
-    }
-
-    /// Names are case-sensitive.
-    pub fn from_name(name: &str) -> Option<Self> {
-        CLIPBOARD_MODES
-            .iter()
-            .find_map(|&(mode, known)| (known == name).then_some(mode))
-    }
-}
-
-impl Serialize for ClipboardMode {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
 /// Everything `exec` validates before starting the daemon, and what it
-/// passes on: the client bindings, the clipboard mode, the daemon's retained
-/// history and its notification assembly limits.
+/// passes on: the client bindings, the daemon's retained history and its
+/// notification assembly limits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
-    pub clipboard: ClipboardMode,
     pub scrollback: ScrollbackSettings,
     pub assembly: Assembly,
 }
@@ -165,8 +124,7 @@ pub struct AttachConfig {
 impl ExecConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<ExecFile>(text).map(|file| Self {
-            client: file.client.settings,
-            clipboard: file.client.clipboard,
+            client: file.client,
             scrollback: file.scrollback,
             assembly: file.monitor.limits.assembly(),
         })
@@ -176,7 +134,7 @@ impl ExecConfig {
 impl AttachConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<AttachFile>(text).map(|file| Self {
-            client: file.client.settings,
+            client: file.client,
         })
     }
 }
@@ -223,7 +181,6 @@ struct MonitorKeys {
     escape_prefix: ControlKey,
     #[serde(serialize_with = "optional_key_name")]
     take_control_key: Option<ControlKey>,
-    clipboard: ClipboardMode,
 }
 
 impl MonitorConfig {
@@ -231,14 +188,12 @@ impl MonitorConfig {
         let file = parse::<MonitorFile>(text)?;
         let escape_prefix = file
             .client
-            .settings
             .escape_prefix()
             .ok_or_else(|| ConfigError::Invalid(NULL_PREFIX.into()))?;
         Ok(Self {
             client: MonitorKeys {
                 escape_prefix,
-                take_control_key: file.client.settings.take_control_key(),
-                clipboard: file.client.clipboard,
+                take_control_key: file.client.take_control_key(),
             },
             monitor: file.monitor,
         })
@@ -251,11 +206,6 @@ impl MonitorConfig {
     /// The take-control key every library instance receives, if enabled.
     pub fn take_control_key(&self) -> Option<ControlKey> {
         self.client.take_control_key
-    }
-
-    /// What the monitor does with the copies sessions report (#476).
-    pub fn clipboard(&self) -> ClipboardMode {
-        self.client.clipboard
     }
 
     pub fn settings(&self) -> &MonitorSettings {
@@ -340,7 +290,7 @@ impl ConfigSource {
 #[derive(Deserialize)]
 struct ExecFile {
     #[serde(default, deserialize_with = "client")]
-    client: ClientSection,
+    client: ClientSettings,
     #[serde(default, deserialize_with = "object")]
     scrollback: ScrollbackSettings,
     #[serde(default, deserialize_with = "object")]
@@ -352,14 +302,14 @@ struct ExecFile {
 #[derive(Deserialize)]
 struct AttachFile {
     #[serde(default, deserialize_with = "client")]
-    client: ClientSection,
+    client: ClientSettings,
 }
 
 /// Unnamed `scrollback` is unknown here: the monitor never changes it.
 #[derive(Deserialize)]
 struct MonitorFile {
     #[serde(default, deserialize_with = "client")]
-    client: ClientSection,
+    client: ClientSettings,
     #[serde(default, deserialize_with = "object")]
     monitor: MonitorSettings,
 }
@@ -389,44 +339,22 @@ fn listen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocketAdd
     address.map(Some).ok_or_else(|| D::Error::custom(LISTEN))
 }
 
-/// The `client` section: the bindings and the clipboard mode.
-#[derive(Default)]
-struct ClientSection {
-    settings: ClientSettings,
-    clipboard: ClipboardMode,
-}
-
 #[derive(Deserialize)]
 struct RawClient {
     #[serde(default)]
     escape_prefix: Field<KeyName>,
     #[serde(default)]
     take_control_key: Field<KeyName>,
-    #[serde(default, deserialize_with = "clipboard_mode")]
-    clipboard: ClipboardMode,
 }
 
 impl RawClient {
-    fn settings(self) -> Result<ClientSection, SettingsError> {
+    fn settings(self) -> Result<ClientSettings, SettingsError> {
         let defaults = ClientSettings::default();
-        let settings = ClientSettings::new(
+        ClientSettings::new(
             binding(self.escape_prefix, defaults.escape_prefix()),
             binding(self.take_control_key, defaults.take_control_key()),
-        )?;
-        Ok(ClientSection {
-            settings,
-            clipboard: self.clipboard,
-        })
+        )
     }
-}
-
-/// A present `client.clipboard`, null included, must name a mode.
-fn clipboard_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ClipboardMode, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    value
-        .as_str()
-        .and_then(ClipboardMode::from_name)
-        .ok_or_else(|| D::Error::custom(CLIPBOARD_VALUES))
 }
 
 fn binding(field: Field<KeyName>, default: Option<ControlKey>) -> Option<ControlKey> {
@@ -452,7 +380,7 @@ fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Re
     Object::deserialize(deserializer).map(|Object(value)| value)
 }
 
-fn client<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ClientSection, D::Error> {
+fn client<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ClientSettings, D::Error> {
     let raw: RawClient = object(deserializer)?;
     raw.settings().map_err(D::Error::custom)
 }
