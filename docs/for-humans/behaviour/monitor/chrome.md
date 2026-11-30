@@ -62,7 +62,7 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 [chrome on](#chrome-on-and-off) draws every drawer.
 
 ```text
-╭─ api • vim notes.txt ───────────────────────── Ctrl+5 then p: commands ─╮
+╭─ api • vim notes.txt ──────────────────────────────── Ctrl+P: commands ─╮
 │ Running              Controlling       Direct     <error, if any>       │
 ╰─────────────────────────────────────────────────────────────────────────╯
 ```
@@ -71,8 +71,9 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 ` • ` (U+2022) and its title, in the session's colour. A session with no name
 shows only the title; with no title, the command and arguments, as today. With
 no session selected the label is `No session selected`. The command-palette
-hint is set into it on the right, spelled for the actual prefix and key mode,
-while key hints are on. When the border cannot fit both, the hint goes first;
+hint is set into it on the right, naming the shorter key for the key mode
+(`Ctrl+P: commands` in Direct mode, `Ctrl+5 then p: commands` in Prefixed
+mode, for the actual prefix), while key hints are on. When the border cannot fit both, the hint goes first;
 then the title is cut, ending with `…`; the name is cut last. Nothing
 marquees.
 
@@ -92,10 +93,10 @@ marquees.
 | Starting up | `No session selected` | Blank | `Connecting to N sessions (M ready)`, as today |
 | No sessions | `No session selected` | Blank | `No sessions to show.` and any discovery-incomplete lines; no exit hint |
 | Rows, none selected | `No session selected` | Blank | `No session selected.` |
-| Selected, not connected (Starting, Awaiting resources, Unavailable, Disconnected before history) | The label | The inverted status; control blank | `No terminal content is available.`, as today |
+| Selected, not connected (Starting, Awaiting resources, Unavailable, Disconnected before history) | The label | The status label; control blank | `No terminal content is available.`, as today |
 | The placeholder | The label | Status; `Not controlling` | The placeholder text, without a take-control hint |
 | Acquiring, restoring, controlling, scrolled back | The label | Status; control as today | The session |
-| A final or disconnected session's retained history | The label | The inverted outcome or label; control blank | The read-only history, as today |
+| A final or disconnected session's retained history | The label | The outcome or label; control blank | The read-only history, as today |
 
 ### The status bar
 

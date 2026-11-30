@@ -77,12 +77,13 @@ An unnamed session looks as it does today.
 
 ### Colour
 
-None, or one of red, green, yellow, blue, magenta and cyan, or the bright
-variant of any of them: twelve colours and none. Black, white and the greys
-are left out because they vanish on one theme or another. The colour field is
-a **colour picker**: the arrow keys cycle through none and the twelve colours
+None, or one of red, green, yellow, blue, magenta, cyan and white, or the
+bright variant of any of them: fourteen colours and none (white and bright
+white added on the look prototype, #615). Black and bright black are left out
+because they vanish on one theme or another. The colour field is
+a **colour picker**: the arrow keys cycle through none and the fourteen colours
 in this order (owner decision, 2026-11-30); Enter or Tab confirms. It shows
-the thirteen choices as swatches, wraps at both ends, previews the colour on
+the fifteen choices as swatches, wraps at both ends, previews the colour on
 the drawer's border while cycling, and sends nothing until the field is
 saved.
 

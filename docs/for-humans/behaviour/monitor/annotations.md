@@ -65,15 +65,15 @@ sits on the drawer tint.
    host's height; beyond that the note scrolls inside it.
 5. The message line, only while there is a message.
 
-The labels are bright black, in a 7-cell column.
+The labels are in the default foreground, in a 7-cell column.
 
 ## The colour picker
 
-The picker shows the 13 choices as swatches in order: none (`∅`), red, green,
-yellow, blue, magenta, cyan, then the bright variant of each. The current
+The picker shows the 15 choices as swatches in order: none (`∅`), red, green,
+yellow, blue, magenta, cyan, white, then the bright variant of each. The current
 choice is bracketed and its name follows the swatches.
 
-Left and Up go back, Right and Down go forward, wrapping from bright cyan to
+Left and Up go back, Right and Down go forward, wrapping from bright white to
 none and back. While the user cycles, the drawer's border previews the colour;
 nothing is sent until the field is saved. A click on a swatch chooses it.
 

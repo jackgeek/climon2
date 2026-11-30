@@ -88,30 +88,33 @@ means the state's colour is the background and the terminal's background
 colour is the text. The TUI draws it as the colour as foreground plus reverse
 video (SGR 7), so it needs neither index 0 nor a queried background.
 
-Live daemon statuses are plain text in their colour. Every other state is
-inverted: the final outcomes, the not-connected labels, the link-down labels
-and the Delete labels.
+Live daemon statuses (ST-01 to ST-04) are inverted, so a session that is
+alive, and above all one that needs attention, stands out. Every other label
+is plain text in its colour: the final outcomes, the not-connected labels, the
+link-down labels and the Delete labels (owner decision on the
+[look prototype](https://github.com/jackgeek/climon2/issues/615),
+2026-11-30).
 
 | ID | Label | Setting key | Colour | Style |
 |---|---|---|---|---|
-| ST-01 | `Needs attention` | `needs_attention` | yellow | bold |
-| ST-02 | `Acknowledged` | `acknowledged` | cyan | |
-| ST-03 | `Running` | `running` | blue | |
-| ST-04 | `Idle` | `idle` | default | |
-| ST-05 | `Failed (exit <code>)` | `failed` | red | inverted |
-| ST-06 | `Failed (signal <number>)` | `failed` | red | inverted |
-| ST-07 | `Succeeded` | `succeeded` | green | inverted |
-| ST-08 | `Starting` | `starting` | bright-black | inverted |
-| ST-09 | `Awaiting resources` | `awaiting_resources` | bright-black | inverted |
-| ST-10 | `Unavailable` | `unavailable` | red | inverted |
-| ST-11 | `Disconnected` | `disconnected` | bright-black | inverted |
-| ST-12 | `Link lost` | `link_lost` | red | inverted |
-| ST-13 | `On hold` | `on_hold` | bright-black | inverted |
-| ST-14 | `Upgrade` | `upgrade` | magenta | inverted |
-| ST-15 | `Disconnected` (link) | `link_disconnected` | bright-black | inverted |
-| ST-16 | `Dialling` | `dialling` | cyan | inverted |
-| ST-17 | `Terminating` | `terminating` | red | inverted |
-| ST-18 | `Removing` | `removing` | bright-black | inverted |
+| ST-01 | `Needs attention` | `needs_attention` | yellow | bold, inverted |
+| ST-02 | `Acknowledged` | `acknowledged` | cyan | inverted |
+| ST-03 | `Running` | `running` | blue | inverted |
+| ST-04 | `Idle` | `idle` | default | inverted |
+| ST-05 | `Failed (exit <code>)` | `failed` | red | |
+| ST-06 | `Failed (signal <number>)` | `failed` | red | |
+| ST-07 | `Succeeded` | `succeeded` | green | |
+| ST-08 | `Starting` | `starting` | bright-black | |
+| ST-09 | `Awaiting resources` | `awaiting_resources` | bright-black | |
+| ST-10 | `Unavailable` | `unavailable` | red | |
+| ST-11 | `Disconnected` | `disconnected` | bright-black | |
+| ST-12 | `Link lost` | `link_lost` | red | |
+| ST-13 | `On hold` | `on_hold` | bright-black | |
+| ST-14 | `Upgrade` | `upgrade` | magenta | |
+| ST-15 | `Disconnected` (link) | `link_disconnected` | bright-black | |
+| ST-16 | `Dialling` | `dialling` | cyan | |
+| ST-17 | `Terminating` | `terminating` | red | |
+| ST-18 | `Removing` | `removing` | bright-black | |
 
 Green is kept for success, so `Running` cannot be mistaken for `Succeeded`.
 ST-05 and ST-06 share one setting; their text tells them apart. ST-11 and
@@ -121,14 +124,22 @@ Only the label's own cells take the colour, wherever the label appears: the
 sessions drawer, the status drawer or bar, and the Delete confirmation. The
 session's title and other columns keep the default colours.
 
-### Muted inverted labels on light themes
+### Bright black is for lines
 
-Inverted bright black can be unreadable on a light theme, where index 8 is a
-pale grey. When the TUI knows the RGB values of bright black and the
-background, it checks their contrast ratio. Below WCAG's 4.5:1 for normal
-text it draws those labels as inverted default foreground instead. That is
-still an ANSI resting colour. Without the RGB values it keeps bright black.
-The check applies only to a state left at its default colour.
+Bright black, index 8, is too dark to read on many dark themes and too pale on
+many light ones. So the TUI uses it only for lines: separators, the borders of
+a drawer whose session has no colour, the chrome-off edge, and the overflow
+and notice toasts' borders. Text the user reads (machine names, field labels,
+table headings, reasons, the palette's key column) uses the default
+foreground; headings are bold, and an unavailable palette entry is italic.
+
+The state labels left bright black (`Starting`, `Awaiting resources`,
+`Disconnected`, `On hold`, `Removing`) are text. When the TUI knows the RGB
+values of bright black and the background, it checks their contrast ratio.
+Below WCAG's 4.5:1 for normal text it draws those labels in the default
+foreground instead. That is still an ANSI resting colour. Without the RGB
+values it keeps bright black. The check applies only to a state left at its
+default colour.
 
 ## Animation without RGB values
 
@@ -140,7 +151,7 @@ to nothing. The TUI never uses dim, which can make text unreadable.
 
 With `tui.color` set to `"never"`, or the `NO_COLOR` environment variable set
 to a nonempty value, the TUI uses no colour. Each state's `bold` and
-`inverted` still apply, so final outcomes stay inverted and `Needs attention`
+`inverted` still apply, so live statuses stay inverted and `Needs attention`
 stays bold. Colour transitions are not attempted.
 
 ## Settings
@@ -155,35 +166,35 @@ it colour.
   "color": "auto",             // "auto" | "never"
   "theme": {
     "status": {
-      "needs_attention":    { "color": "yellow", "bold": true },
-      "acknowledged":       { "color": "cyan" },
-      "running":            { "color": "blue" },
-      "idle":               { "color": "default" },
-      "failed":             { "color": "red",          "inverted": true },
-      "succeeded":          { "color": "green",        "inverted": true },
-      "starting":           { "color": "bright-black", "inverted": true },
-      "awaiting_resources": { "color": "bright-black", "inverted": true },
-      "unavailable":        { "color": "red",          "inverted": true },
-      "disconnected":       { "color": "bright-black", "inverted": true },
-      "link_lost":          { "color": "red",          "inverted": true },
-      "on_hold":            { "color": "bright-black", "inverted": true },
-      "upgrade":            { "color": "magenta",      "inverted": true },
-      "link_disconnected":  { "color": "bright-black", "inverted": true },
-      "dialling":           { "color": "cyan",         "inverted": true },
-      "terminating":        { "color": "red",          "inverted": true },
-      "removing":           { "color": "bright-black", "inverted": true }
+      "needs_attention":    { "color": "yellow", "bold": true, "inverted": true },
+      "acknowledged":       { "color": "cyan", "inverted": true },
+      "running":            { "color": "blue", "inverted": true },
+      "idle":               { "color": "default", "inverted": true },
+      "failed":             { "color": "red" },
+      "succeeded":          { "color": "green" },
+      "starting":           { "color": "bright-black" },
+      "awaiting_resources": { "color": "bright-black" },
+      "unavailable":        { "color": "red" },
+      "disconnected":       { "color": "bright-black" },
+      "link_lost":          { "color": "red" },
+      "on_hold":            { "color": "bright-black" },
+      "upgrade":            { "color": "magenta" },
+      "link_disconnected":  { "color": "bright-black" },
+      "dialling":           { "color": "cyan" },
+      "terminating":        { "color": "red" },
+      "removing":           { "color": "bright-black" }
     }
   }
 }
 ```
 
-Each state takes `color`, `bold` and `inverted`; a missing one takes the
-default above.
+Each state takes `color`, `bold`, `inverted` and `italic`; a missing one takes
+the default above.
 
 ### Other elements
 
 Every other themed element takes the same shape, `{ "color", "bold",
-"inverted" }`, with anything missing taking its default. There is no separate
+"inverted", "italic" }`, with anything missing taking its default. There is no separate
 background colour: `inverted` keeps the background following the theme, where
 a fixed background would break switching between light and dark.
 
@@ -199,8 +210,8 @@ a fixed background would break switching between light and dark.
   "palette": {
     "match":       { "color": "yellow", "bold": true }, // the typed letters within each name
     "highlight":   { "inverted": true },
-    "keys":        { "color": "bright-black" },          // the key column
-    "unavailable": { "color": "bright-black" }
+    "keys":        { "color": "default" },               // the key column
+    "unavailable": { "italic": true }                    // with its reason
   },
   "bar": {                                              // status drawer and chrome-off status bar
     "control": { "color": "default" },
@@ -215,10 +226,9 @@ Drawer borders and titles have no colour setting: they follow the selected
 session's colour, bright black without one. The session's own colour also wins
 over `drawer.selected.color` for the `▌` marker.
 
-The muted elements (`drawer.separator`, `palette.keys`,
-`palette.unavailable`) get the same contrast check as the
-[muted inverted labels](#muted-inverted-labels-on-light-themes): below 4.5:1
-against the background, they use the default foreground instead.
+`drawer.separator` gets the same contrast check as the
+[bright black labels](#bright-black-is-for-lines): below 4.5:1 against the
+background, it uses the default foreground instead.
 
 A session's own [colour](annotations.md#colour), chosen in the annotations
 drawer, paints the drawer borders while it is selected and its name and title;

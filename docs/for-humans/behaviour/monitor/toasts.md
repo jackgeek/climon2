@@ -70,8 +70,8 @@ One line of text, cut with `…` at a cell-safe width, inside the border:
 
 - **A session's toast:** its label, `name • title` with the name in the
   session's colour, or the title alone for an unnamed session. A remote
-  session's label starts with its machine name and `: ` in bright black, as in
-  the small sessions drawer.
+  session's label starts with its machine name and `: `
+  (`laptop: web • npm run dev`).
 - **Notices:** the notice text.
 
 There is no hint row: the jump hint goes, as do the key hints of the planned

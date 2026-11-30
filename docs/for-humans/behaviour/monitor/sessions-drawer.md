@@ -56,10 +56,12 @@ with `+`, `-` or by dragging the drawer's right border; the
 ## What a row shows
 
 **Small layout.** Each row takes three lines: the start of the title, the
-status label, and a `─` separator in bright black. A named session adds its
-name as a first line. A remote session's title line begins with the machine
-name and `: ` in bright black (`laptop: vim notes`), cut with the title; a
-local session has no prefix. A label too long to fit is cut with `…`.
+status line, and a `─` separator in bright black. A named session adds its
+name as a first line. The status line is the status label; for a remote
+session it starts with the machine name and two spaces (`laptop  Running`),
+and a local session shows no machine. An inverted label takes only its own
+width plus one space on each side, never the whole line. When space is short
+the machine name is cut first, then the label, each with `…`.
 
 **Large layout.** One line per row, as in the selector: the status column, the
 machine column while a relay is remembered, then `name • title`, or the title

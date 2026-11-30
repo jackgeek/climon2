@@ -17,7 +17,7 @@ the whole current value:
 
 | Field | Meaning |
 |---|---|
-| `color` | `CM1_COLOR_NONE` (0) when unset, otherwise `CM1_COLOR_RED` to `CM1_COLOR_BRIGHT_CYAN` (1 to 12). |
+| `color` | `CM1_COLOR_NONE` (0) when unset, otherwise `CM1_COLOR_RED` to `CM1_COLOR_BRIGHT_WHITE` (1 to 14). |
 | `reserved` | Zero. |
 | `name` | `cm1_optional_text`: `present` 0 when unset; 1 with a nonempty [UTF-8](../TERMS.md#unicode-and-utf-8) name. |
 | `note` | `cm1_optional_text`: `present` 0 when unset; 1 with a nonempty UTF-8 note. |

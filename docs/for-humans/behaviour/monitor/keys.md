@@ -81,14 +81,17 @@ it; no toast is shown. Choosing the mode already in use does nothing.
 
 ## Command palette
 
-Prefix `p` opens it, unless a modal element is open. A box just below the
+`Ctrl+P` (Direct mode) or prefix `p` (either mode) opens it, unless a modal
+element is open; in Direct mode, prefix then `Ctrl+P` sends `Ctrl+P` to the
+session. A box just below the
 status drawer or status bar, centred, 60% of the host width, titled
 ` commands `: the query line, then up to 12 entries, scrolling beyond that.
 With chrome off it has no frame and sits on the drawer tint.
 
 Each entry is the command's name with its keys right-aligned, spelled for the
 current mode (`Ctrl+S`, or `Ctrl+5 then Ctrl+S`). A command that cannot run
-now is shown in bright black with its reason, not hidden.
+now is shown in italic with its reason, not hidden. Keys, reasons and
+headings use the default foreground, never bright black.
 
 - **Matching.** The query matches a command's name with the session search's
   ordered-subsequence matcher, ignoring case. Entries sort by match score,
@@ -113,7 +116,7 @@ status drawer, centred, 80% of the host width and up to the host's height
 minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
 `Legacy keys` for this host, and the actual prefix. Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
-from: `default`, `settings` or `saved`. A key that needs the kitty protocol,
+from: `default`, `settings` or `saved`, under bold headings. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row
 shows the reason in full. There is no search.
 
@@ -152,8 +155,9 @@ jump hint go.
 There is no key introduction. Instead, at the first start of a
 [climon2 home](../../../../GLOSSARY.md#installation) where
 `suppress_key_introduction` in `monitor-preferences.json` is false or missing,
-and only while key hints are on, one toast says `Press Ctrl+5 then p for
-commands`, spelled for the actual prefix. Once it has shown, the monitor sets
+and only while key hints are on, one toast says `Press Ctrl+P for commands`
+in Direct mode, or `Press Ctrl+5 then p for commands` in Prefixed mode,
+spelled for the actual prefix. Once it has shown, the monitor sets
 `suppress_key_introduction` to true; an older release then no longer shows its
 key introduction either.
 

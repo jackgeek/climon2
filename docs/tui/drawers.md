@@ -47,7 +47,7 @@ with nothing saved starts with chrome on. There is no setting; the earlier
 **Chrome on.** A btop-style box three rows tall:
 
 ```text
-╭─ vim notes.txt ─────────────────────────────── Ctrl+5 then p: commands ─╮
+╭─ vim notes.txt ────────────────────────────────────── Ctrl+P: commands ─╮
 │ Running   Controlling   Direct   <error, if any>                         │
 ╰──────────────────────────────────────────────────────────────────────────╯
 ```
@@ -116,13 +116,15 @@ Each session takes three lines:
 ```
 
 1. The start of the title, cut to fit and ending in `…` when cut.
-2. The status label. An inverted label fills the whole inner width as a
-   coloured bar. A label too long to fit is cut with `…`, so
-   `Awaiting resources` becomes, for example, `Awaiting…`.
+2. The status line: for a remote session the machine name and two spaces,
+   then the status label. An inverted label takes its own width plus one space
+   on each side, not the whole line. The machine name is cut first, then the
+   label, with `…`, so `Awaiting resources` becomes, for example,
+   `Awaiting…`.
 3. A `─` separator in bright black.
 
-A remote session's title line starts with its machine name and `: ` in bright
-black (`laptop: vim notes`), cut with the title.
+A local session shows no machine name (owner decisions on the look prototype,
+#615).
 Rows keep today's order. The list scrolls to keep the highlighted session in
 view.
 

@@ -32,7 +32,7 @@ The queries go once per run.
 
 Nothing waits for the replies. The first frame paints at once in resting ANSI
 colours. What needs a reply starts when it arrives: colour transitions, the
-[contrast check](colours.md#muted-inverted-labels-on-light-themes) and the
+[contrast check](colours.md#bright-black-is-for-lines) and the
 kitty flag. If the contrast check changes a muted colour, the screen repaints
 once.
 

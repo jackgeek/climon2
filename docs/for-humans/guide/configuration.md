@@ -232,23 +232,23 @@ them. They will sit in a new top-level `tui` section:
   "color": "auto",               // "never": no colour (NO_COLOR also does this)
   "theme": {
     "status": {
-      "needs_attention":    { "color": "yellow", "bold": true },
-      "acknowledged":       { "color": "cyan" },
-      "running":            { "color": "blue" },
-      "idle":               { "color": "default" },
-      "failed":             { "color": "red",          "inverted": true },
-      "succeeded":          { "color": "green",        "inverted": true },
-      "starting":           { "color": "bright-black", "inverted": true },
-      "awaiting_resources": { "color": "bright-black", "inverted": true },
-      "unavailable":        { "color": "red",          "inverted": true },
-      "disconnected":       { "color": "bright-black", "inverted": true },
-      "link_lost":          { "color": "red",          "inverted": true },
-      "on_hold":            { "color": "bright-black", "inverted": true },
-      "upgrade":            { "color": "magenta",      "inverted": true },
-      "link_disconnected":  { "color": "bright-black", "inverted": true },
-      "dialling":           { "color": "cyan",         "inverted": true },
-      "terminating":        { "color": "red",          "inverted": true },
-      "removing":           { "color": "bright-black", "inverted": true }
+      "needs_attention":    { "color": "yellow", "bold": true, "inverted": true },
+      "acknowledged":       { "color": "cyan", "inverted": true },
+      "running":            { "color": "blue", "inverted": true },
+      "idle":               { "color": "default", "inverted": true },
+      "failed":             { "color": "red" },
+      "succeeded":          { "color": "green" },
+      "starting":           { "color": "bright-black" },
+      "awaiting_resources": { "color": "bright-black" },
+      "unavailable":        { "color": "red" },
+      "disconnected":       { "color": "bright-black" },
+      "link_lost":          { "color": "red" },
+      "on_hold":            { "color": "bright-black" },
+      "upgrade":            { "color": "magenta" },
+      "link_disconnected":  { "color": "bright-black" },
+      "dialling":           { "color": "cyan" },
+      "terminating":        { "color": "red" },
+      "removing":           { "color": "bright-black" }
     },
     "toast": {
       "copy":     { "color": "cyan" },
@@ -266,8 +266,8 @@ them. They will sit in a new top-level `tui` section:
     "palette": {
       "match":       { "color": "yellow", "bold": true },
       "highlight":   { "inverted": true },
-      "keys":        { "color": "bright-black" },
-      "unavailable": { "color": "bright-black" }
+      "keys":        { "color": "default" },
+      "unavailable": { "italic": true }
     },
     "bar": {
       "control": { "color": "default" },
@@ -308,7 +308,7 @@ away from the edges, 0 to 10 rows and columns.
 **Colours.** `color` is `"auto"` or `"never"`. Setting the `NO_COLOR`
 environment variable to anything nonempty is the same as `"never"`. Bold and
 inverted styles still apply without colour. Each status under `theme.status`
-takes `color`, `bold` and `inverted`, and so does every other element under
+takes `color`, `bold`, `inverted` and `italic`, and so does every other element under
 `theme`: the session list's highlighted row, selected session, titles and separators
 (`drawer`), the command palette (`palette`) and the status bar's slots
 (`bar`). A toast border under `theme.toast` takes `color`. Borders follow the

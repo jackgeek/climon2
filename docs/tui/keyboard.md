@@ -43,7 +43,7 @@ Keys that work only in one place are not commands: see
 
 | ID | Name | Default keys |
 |---|---|---|
-| `palette` | Command palette | prefix `p` |
+| `palette` | Command palette | `Ctrl+P`, prefix `p` |
 | `mode.direct` | Direct keys mode | prefix `1` |
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
@@ -214,7 +214,7 @@ session is not viewed while it is open.
   used come first.
 - Up and Down move the highlight, Enter runs the command, Escape closes.
   Clicking an entry runs it, as Enter does.
-- A command that cannot run now is shown in bright black with the reason, not
+- A command that cannot run now is shown in italic with the reason, not
   hidden: "Delete session" with no session, for example.
 
 ## Key bindings screen
@@ -254,7 +254,8 @@ palette hint and the first-run toast.
 ## First run
 
 Instead of the key introduction opening at start-up, a one-off toast says
-"Press Ctrl+5 then p for commands", spelled for the actual prefix. After that
+"Press Ctrl+P for commands" in Direct mode, or "Press Ctrl+5 then p for
+commands" in Prefixed mode, spelled for the actual prefix. After that
 only the status drawer's hint remains. The preference that recorded "Don't show
 again" now records that this toast was shown.
 
