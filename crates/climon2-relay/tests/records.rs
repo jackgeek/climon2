@@ -35,15 +35,27 @@ fn start(home: &Isolation, rows: u16, env: &[(&str, &str)]) -> Terminal {
     home.terminal(relay, rows, 200)
 }
 
+/// The address the detail row of a whole listening screen shows. A
+/// pseudoconsole repaints from its own buffer, so the key bar can arrive
+/// before the detail row: the screen is whole only once that row is too.
+fn shown_address(screen: &str) -> Option<SocketAddr> {
+    let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+    let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+    let detail = rows.get(1).filter(|_| whole)?;
+    detail.trim().split(" · ").next()?.parse().ok()
+}
+
 /// Waits for the listening screen and gives the address it listens on.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
-    let drawn = |screen: &str| {
-        let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
-    };
-    terminal.wait_for_screen(TIMEOUT, drawn).unwrap();
-    let detail = terminal.row(1);
-    detail.trim().split(" · ").next().unwrap().parse().unwrap()
+    let drawn = |screen: &str| shown_address(screen).is_some();
+    if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
+        panic!(
+            "no whole listening screen:
+{}",
+            terminal.screen()
+        );
+    }
+    shown_address(&terminal.screen()).expect("the screen just showed it")
 }
 
 /// Waits until the screen shows `text`, or fails with the screen.
