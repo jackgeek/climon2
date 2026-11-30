@@ -278,7 +278,7 @@ directory, or with a container that has another machine ID, is refused.
 before they do anything else:
 
 ```text
-climon2: error: this climon2 home is in use by another machine or container (machine 8f2c4d1e9a7b4c3d8e6f5a4b3c2d1e0f, PID namespace 4026531836). climon2 does not work across machines yet (`c2 relay` is planned). To move this home here, run `c2 home release`, or `c2 home release --force` if the host that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`.
+climon2: error: this climon2 home is in use by another machine or container (machine 8f2c4d1e9a7b4c3d8e6f5a4b3c2d1e0f, PID namespace 4026531836). A climon2 home serves one machine: to monitor sessions on another, run `c2 relay` there and `c2 monitor pair` here. To move this home here, run `c2 home release`, or `c2 home release --force` if the host that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`.
 ```
 
 To use such a home anyway, give the command `--force`, for example
@@ -289,9 +289,10 @@ first, as in `c2 monitor --force pair buildbox`. `exec`, `attach`, `kill`,
 without claiming the home and prints a warning naming its owner. Sessions the
 owner runs may then be judged ended here, so use it with care.
 
-climon2 does not work across machines yet; `c2 relay` is planned. Until then,
-give each machine and container a climon2 home of its own, with
-`CLIMON2_HOME` if their home directories are shared.
+Give each machine and container a climon2 home of its own, with
+`CLIMON2_HOME` if their home directories are shared. To watch sessions on
+another machine from here, run `c2 relay` on that machine and pair this
+monitor with it: `c2 monitor pair <host:port>`.
 
 `c2 home` shows the home, its owner and whether this computer is the owner. It
 works whoever owns the home, and changes nothing:

@@ -35,10 +35,11 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
     fs::create_dir(&home).unwrap();
     fs::write(home.join("owner"), FOREIGN).unwrap();
     let refusal = "climon2: error: this climon2 home is in use by another machine or container \
-                   (machine another-machine, PID namespace 1). climon2 does not work across \
-                   machines yet (`c2 relay` is planned). To move this home here, run `c2 home \
-                   release`, or `c2 home release --force` if the host that owns it is gone. To \
-                   use it from here anyway, unclaimed, give the command `--force`. (logs: ";
+                   (machine another-machine, PID namespace 1). A climon2 home serves one \
+                   machine: to monitor sessions on another, run `c2 relay` there and `c2 monitor \
+                   pair` here. To move this home here, run `c2 home release`, or `c2 home release \
+                   --force` if the host that owns it is gone. To use it from here anyway, \
+                   unclaimed, give the command `--force`. (logs: ";
     for arguments in [
         &["list"][..],
         &["list", "--json"],
