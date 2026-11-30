@@ -6,6 +6,9 @@
 //! as the Windows Test job builds it, or else from this build's binaries in
 //! the same layout. It writes the `current` file the launcher reads itself;
 //! installing with `install.ps1` is the Windows Archive job's (#329).
+/// A hub monitor paired with link peer stand-ins (#549).
+pub mod hub;
+
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
 use climon2_test_term::{ConPty, Terminal, end_process, local_app_data};
