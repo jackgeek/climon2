@@ -209,6 +209,6 @@ Each section of [selector.md](selector.md):
 | Selector: a click outside cancels | Changed: it does nothing. |
 | Confirmed selection and history | Kept. |
 | Delete: terminate and remove | Kept; reachable from both layouts and from the command. |
-| Toasts and bell | Moved to [Specify toast placement and colours](https://github.com/jackgeek/climon2/issues/612); acknowledgement on close changes as in [Focus, viewing and attention](#focus-viewing-and-attention). |
+| Toasts and bell | Placement, look and the bell setting moved to [toasts](toasts.md); acknowledgement on close changes as in [Focus, viewing and attention](#focus-viewing-and-attention). |
 | Monitor-to-host attention | Kept, unchanged. |
 | Automated acceptance obligations | Replaced by DRW-01 to DRW-10 in the [acceptance matrix](acceptance.md#sessions-drawer-redesigned-interface). |

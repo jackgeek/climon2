@@ -3,7 +3,8 @@
 > The redesigned interface replaces the selector with the
 > [sessions drawer](sessions-drawer.md), an agreed specification not yet
 > implemented, and its key introduction with the
-> [key bindings screen and command palette](keys.md). This page stays the
+> [key bindings screen and command palette](keys.md), and its toast
+> placement and bell setting with [toasts](toasts.md). This page stays the
 > specification of what ships until then.
 
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**

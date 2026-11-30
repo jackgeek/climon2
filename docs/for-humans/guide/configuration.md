@@ -282,6 +282,9 @@ them. They will sit in a new top-level `tui` section:
 }
 ```
 
+**Bell.** `monitor.bell` will be removed: the monitor's "Toggle bell" command
+turns the bell on or off and remembers your choice.
+
 **Chrome.** There is no setting for it: the monitor's "Toggle chrome" command
 switches between a framed box for the session's status at the top of the
 screen and a single status row with borderless drawers, and remembers your

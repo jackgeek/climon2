@@ -76,9 +76,12 @@ the owner, before the code that depends on it:
 - **Done:** the [keys specification](../for-humans/behaviour/monitor/keys.md)
   with KEY-01 to KEY-10, replacing HLP-01 and HLP-02 and amending INP-01 when
   the redesign ships.
-- **The toast lane
-  (owner decision on #115) and the remaining key hints (MON TRM-03, NOT-02
-  and CFG-01)**: rewrite for toast placement and the single palette hint.
+- **Done:** the [toasts specification](../for-humans/behaviour/monitor/toasts.md)
+  with TST-01 to TST-08, replacing #115's toast lane and amending NOT-02 and
+  CFG-01 when the redesign ships; `monitor.bell` is removed for the saved
+  "Toggle bell".
+- **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single
+  palette hint.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
   `client.take_control_key` defaults to `t` and accepts a plain character,
   which acts only on the placeholder, in the monitor and in `c2 attach`

@@ -63,6 +63,7 @@ Keys that work only in one place are not commands: see
 | `session.send_key` | Send next key to session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | prefix `h` |
 | `chrome.toggle` | Toggle chrome | none; palette only |
+| `bell.toggle` | Toggle bell | none; palette only |
 | `keys.list` | Key bindings | prefix `?` |
 | `links.open` | Monitor links | prefix `l` |
 | `exit` | Exit the monitor | prefix `x` |

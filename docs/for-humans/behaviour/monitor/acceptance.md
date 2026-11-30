@@ -305,6 +305,23 @@ monitor action".
 | KEY-09 | Capture the prefix, unbindable keys, F-keys, Alt with a letter, a paste, Escape, a plain character, a kitty-only key on a legacy host and a key used by another command. | Each refusal names its reason and capture continues; Escape (and the prefix where it is `Ctrl+[` on legacy hosts) cancels; a paste is ignored; replacement asks with Cancel focused. | Monitor |
 | KEY-10 | Start fresh homes with key hints on and off, with the preference false, missing and true; restart. | The toast shows once, only with hints on and the preference not true, spelled for the actual prefix; afterwards the preference is true. | Monitor, Fault |
 
+## Toasts (redesigned interface)
+
+Sources: [toasts](toasts.md). Agreed, not implemented. When the redesign
+ships, NOT-02 drops its toast lane, fixed bottom-right corner and
+three- or four-row shape for these, and CFG-01 drops `monitor.bell`.
+
+| ID | Setup and action | Required observable result | Layers |
+|---|---|---|---|
+| TST-01 | Show toasts at all nine positions with chrome on and off, a small or large drawer open, every drawer hidden, and odd viewport sizes. | Each sits at its spot in the viewport with its margin; odd cells go right or down; covering drawers do not move it; width is at most 40% of the viewport. | Monitor |
+| TST-02 | Shrink the viewport until the toast cannot fit with its margin, then at all; reach the too-small and exit screens. | The margin shrinks first, then the toast waits; the too-small and exit screens show none and the queue waits. | Monitor |
+| TST-03 | Raise toasts over a confirmation, the palette, the capture prompt and a focused annotations field, from every position, including with no clear spot. | The toast never covers them, moving a row at a time away from its edge (centre: down, then up), or waits. | Monitor |
+| TST-04 | Open and close drawers, raise a confirmation and resize while a toast shows. | It is placed again at once without animating; with no fit or clear spot it is erased and shown again in full later, without a second bell. | Monitor |
+| TST-05 | Toast named, unnamed, local, remote, long and Unicode sessions, copies and copy too large. | Three rows with the session-coloured name, a bright black machine prefix for remote sessions, cell-safe `…`; no hint rows; copy too large keeps its information line. | Monitor |
+| TST-06 | Queue session toasts, notices, the first-run toast and repeated identical notices beyond three. | Every kind shares the queue and the overflow toast; an identical notice is not queued twice. | Monitor |
+| TST-07 | Raise every kind of toast with the bell on and off; toggle it from the palette; restart. | Only attention and final-outcome toasts ring, once, when the full title is written; the toggle shows `Bell on` or `Bell off`, names the state in the palette and survives restarts; `monitor.bell` is not read. | Monitor |
+| TST-08 | Show each border colour with RGB values known and unknown; click toasts over modal elements; start a drag before a toast appears. | Border colours match the table without bold or inverted; the fade uses RGB or one step; a click only dismisses; the drag stays with its owner. | Monitor |
+
 ## Daemon activity and attention
 
 Sources: [both state machines](../session-status.md#events-and-two-fsms),

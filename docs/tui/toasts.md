@@ -30,11 +30,14 @@ as one row is tall. When the viewport cannot fit the toast with its margin,
 the margin shrinks first; only when the toast still does not fit does it wait,
 as today.
 
-## Keeping clear of buttons
+## Keeping clear
 
-There is no reserved toast lane any more. When the toast's spot would cover
-the buttons of an element below it, it moves towards the opposite edge one row
-at a time until it is clear. With no clear spot it waits until there is one.
+There is no reserved toast lane any more. A toast never covers a confirmation
+box, the palette's query line, the capture prompt or the focused annotations
+field; it moves one row at a time away from its edge until clear, or waits.
+The full rules, including layout changes under a shown toast, toasts that are
+not about a session and the bell, are in the
+[toasts specification](../for-humans/behaviour/monitor/toasts.md).
 
 ## One at a time
 
@@ -64,6 +67,12 @@ fade goes from the border colour to the background colour when their RGB
 values are known, and otherwise follows the one-step rule in
 [colours](colours.md#animation-without-rgb-values). The timings are the
 `toast_*` values in `tui.animation_ms` ([drawers](drawers.md#settings)).
+
+## Bell
+
+"Toggle bell" (palette only) turns the bell on or off and saves it in
+`monitor-preferences.json`; `monitor.bell` is removed. Only attention and
+final-outcome toasts ring.
 
 ## Unchanged
 
