@@ -862,7 +862,9 @@ impl Groups {
     /// What a session's client budget holds beside its terminal model: the
     /// client library's share and the session's held clipboard copy (#476).
     fn session_share(&self) -> u64 {
-        self.shared().library_share().saturating_add(HELD_COPY_BYTES)
+        self.shared()
+            .library_share()
+            .saturating_add(HELD_COPY_BYTES)
     }
 
     /// The first rule these limits break: a setting outside its range, or
