@@ -104,7 +104,7 @@ pub struct Terminal {
     process: OwnedHandle,
     pid: u32,
     /// Ends every process still in it once the terminal is dropped.
-    _job: Option<OwnedHandle>,
+    _job: Option<Arc<OwnedHandle>>,
     exit: Option<u32>,
 }
 
@@ -132,6 +132,21 @@ impl Terminal {
         options: Options,
         settings: HostSettings,
     ) -> io::Result<Self> {
+        let job = settings.job.create()?.map(Arc::new);
+        Self::spawn_in(command, rows, cols, options, settings, job)
+    }
+
+    /// Hosts `command` as [`Self::spawn_hosted`] does, in `job` rather
+    /// than one of `settings.job`'s shape: an [`crate::Isolation`]'s, which
+    /// ends every process in it when the last holder drops it.
+    pub(crate) fn spawn_in(
+        command: CommandBuilder,
+        rows: u16,
+        cols: u16,
+        options: Options,
+        settings: HostSettings,
+        job: Option<Arc<OwnedHandle>>,
+    ) -> io::Result<Self> {
         check_size(rows, cols)?;
         let conpty = ConPty::pinned()?;
         let (console_input, input) = pipe()?;
@@ -146,8 +161,7 @@ impl Terminal {
         // The pseudoconsole holds its own copies of its pipe ends.
         drop((console_input, console_output));
         let console = Console { conpty, handle };
-        let job = settings.job.create()?;
-        let (process, pid) = start(&command, handle, job.as_ref())?;
+        let (process, pid) = start(&command, handle, job.as_deref())?;
         conpty.release(handle)?;
         let writer: Writer = Arc::new(Mutex::new(Box::new(File::from(input))));
         let (screen, events) = new_screen(rows, cols, options);

@@ -122,23 +122,17 @@ fn relay(
         &mut terminal,
         &format!("{command}; \"OUTER-STATUS=$LASTEXITCODE\""),
     );
-    if let Err(error) = terminal.wait_for_screen(TIMEOUT, drawn) {
-        panic!(
-            "{error}
-LOGS:
-{}",
-            home.logs()
-        );
+    // A pseudoconsole repaints from its own buffer, so the key bar can
+    // arrive before the detail row: wait for that row to show the address.
+    let address = |screen: &str| -> Option<SocketAddr> {
+        let detail = screen.lines().nth(1)?;
+        detail.trim().split(" · ").next()?.parse().ok()
+    };
+    let whole = |screen: &str| drawn(screen) && address(screen).is_some();
+    if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+        panic!("{error}\nLOGS:\n{}", home.logs());
     }
-    let detail = terminal.row(1);
-    let address = detail.trim().split(" · ").next().unwrap_or_default();
-    let address = address.parse().unwrap_or_else(|_| {
-        panic!(
-            "no listen address:
-{}",
-            terminal.screen()
-        )
-    });
+    let address = address(&terminal.screen()).expect("the screen just showed it");
     (terminal, address)
 }
 

@@ -22,10 +22,16 @@ tracing = "0.1.44"
 serde_json.workspace = true
 tempfile = "3.27.0"
 
-# The relay runs on macOS and Linux, and so does the terminal that drives it.
-[target.'cfg(unix)'.dev-dependencies]
+# The terminal that drives the packaged relay, on every platform (#548).
 climon2-test-term = { path = "../climon2-test-term" }
+
+[target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.31", features = ["signal"] }
+
+# On Unix climon2-test-term builds the relay with its test hooks; on Windows
+# the relay's tests ask for them themselves, as the CLI's do.
+[target.'cfg(windows)'.dev-dependencies]
+climon2-relay = { path = ".", features = ["test-hooks"] }
 
 [lints]
 workspace = true
