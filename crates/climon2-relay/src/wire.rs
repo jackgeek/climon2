@@ -173,7 +173,9 @@ mod tests {
         let mut taken = peer.read(&mut drained, WAIT).unwrap();
         let started = Instant::now();
         assert!(timed_out(wire.receive(&mut buffer, Some(WAIT))));
-        assert!(started.elapsed() < TICK * 2, "{:?}", started.elapsed());
+        // Two waits of a tick at most; Windows rounds each up to its 15.6 ms
+        // timer.
+        assert!(started.elapsed() < TICK * 4, "{:?}", started.elapsed());
         assert!(
             wire.unsent.waiting().len() < waiting,
             "the socket took more"

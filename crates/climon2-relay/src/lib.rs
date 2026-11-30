@@ -6,36 +6,23 @@
 //! (#503). One hub monitor is linked at a time, its user can cut the link
 //! and hold, and every deliberate close carries its reason (#506).
 //!
-//! The relay runs on macOS and Linux (`unix.rs`). On Windows it refuses to
-//! start (`windows.rs`).
+//! The relay runs on macOS, Linux and Windows (`run.rs`). How it restarts
+//! for an upgrade is each platform's (`unix.rs`, `windows.rs`).
 
-#[cfg(unix)]
 mod admit;
-#[cfg(unix)]
 mod advertise;
-#[cfg(unix)]
 mod authority;
-#[cfg(unix)]
 mod boxes;
-#[cfg(unix)]
 mod counters;
-#[cfg(unix)]
 mod dashboard;
-#[cfg(unix)]
 mod desk;
-#[cfg(unix)]
 mod discover;
-#[cfg(unix)]
 mod door;
-#[cfg(all(unix, feature = "test-hooks"))]
+#[cfg(feature = "test-hooks")]
 mod hooks;
-#[cfg(unix)]
 mod host;
-#[cfg(unix)]
 mod keys;
-#[cfg(unix)]
 mod links;
-#[cfg(unix)]
 mod moments;
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -43,32 +30,21 @@ mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
-#[cfg(unix)]
 mod panes;
-// Built on every platform's tests too, which replay the content fixtures
-// through it (#518).
-#[cfg(any(unix, test))]
-#[cfg_attr(not(unix), allow(dead_code))]
 mod records;
-#[cfg(unix)]
 mod repeats;
-#[cfg(unix)]
+mod run;
 mod screen;
-#[cfg(unix)]
 mod start;
-#[cfg(unix)]
 mod streams;
-#[cfg(unix)]
 mod unsent;
-#[cfg(unix)]
 mod upgrade;
-#[cfg(unix)]
 mod wire;
 
 /// A one-line diagnostic that the thin main prints, after the terminal is
 /// restored, with its exit status.
 pub use climon2_core::failure::Failure as Error;
-pub use native::run;
+pub use run::run;
 
 /// What a piece of the relay writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the relay's

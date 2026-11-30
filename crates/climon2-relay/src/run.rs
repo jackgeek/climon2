@@ -1,5 +1,6 @@
-//! The relay on macOS and Linux: its start, its screen, how it stops, and
-//! how it restarts for an upgrade.
+//! The relay's run on every platform: its start, its screen and how it
+//! stops. How it restarts for an upgrade is each platform's (`unix.rs`,
+//! `windows.rs`).
 use crate::{
     Error, authority,
     dashboard::{self, Act, Change, Context, Invite, Over},
@@ -12,14 +13,13 @@ use crate::{
 use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
 use climon2_link::{PublicKey, Revisions};
 use climon2_platform::{clock, home, logging::LogFile};
-use std::{
-    ffi::OsString, io, net::SocketAddr, os::unix::process::CommandExt, path::Path, process::Command,
-};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
 /// stop: 0 from the menu, 128 + signal for a termination signal, 129 for a
-/// terminal that closed. A usage error fails with 2, before the climon2 home
+/// terminal that closed. On Windows a closed console, a sign-out or a
+/// shutdown is 129 and a Ctrl+C or Ctrl+Break event 130. A usage error fails with 2, before the climon2 home
 /// is touched; any other failure with the climon2 error code, naming the
 /// relay's log.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
@@ -84,7 +84,7 @@ fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Endin
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         over: Over::Nothing,
-        upgrade: Upgrade::watching(serving.executables.as_ref()),
+        upgrade: Upgrade::watching(crate::native::watched(serving.executables.as_ref())),
         log: Log::new(capped),
     };
     let mut shown = relay.view();
@@ -112,53 +112,8 @@ fn ended(
 ) -> io::Result<Ending> {
     match outcome {
         Outcome::Ended(ending) => Ok(ending),
-        Outcome::Restart(restart) => restarted(serving, release, restart),
+        Outcome::Restart(restart) => crate::native::restarted(serving, release, restart),
     }
-}
-
-/// Restarts the relay into the version `restart` names, in the same
-/// terminal (#509; resolution #194, items 16-19): every link closes as
-/// "restarting for an upgrade" and every client is left, `release` gives
-/// the terminal back to the shell, and the launcher replaces this process
-/// with the new version's relay, started with the same arguments and handed
-/// the listener and the home's lock. A termination signal that came
-/// meanwhile stops the relay instead, with that signal's ending. Returns
-/// otherwise only when the restart fails; nothing falls back to this
-/// version.
-fn restarted(
-    serving: start::Serving,
-    release: impl FnOnce() -> Option<Ending>,
-    restart: Restart,
-) -> io::Result<Ending> {
-    let Restart { into, launcher } = restart;
-    tracing::info!(%into, "relay restarting for an upgrade");
-    let mut command = Command::new(launcher);
-    command.arg("relay").args(serving.arguments.arguments());
-    let handover = serving.restart();
-    if let Some(ending) = release() {
-        tracing::info!(
-            status = ending.status(),
-            "relay stopped during its upgrade restart"
-        );
-        return Ok(ending);
-    }
-    let handed = handover.and_then(|handover| handover.pass(&mut command));
-    eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
-    Err(exec(command, handed, &into))
-}
-
-/// The error of a restart into `into` whose hand-over went as `handed`:
-/// its own, or that of running `command` in this process's place.
-fn exec(
-    mut command: Command,
-    handed: io::Result<()>,
-    into: &climon2_core::VersionName,
-) -> io::Error {
-    let error = handed.err().unwrap_or_else(|| command.exec());
-    io::Error::new(
-        error.kind(),
-        format!("cannot restart the relay into climon2 {into}: {error}"),
-    )
 }
 
 /// What the screen is drawn from, what its keys act on, and what decides
@@ -601,6 +556,7 @@ mod tests {
         startup.serve()
     }
 
+    #[cfg(unix)]
     fn restart(climon2_home: &tempfile::TempDir) -> Outcome {
         Outcome::Restart(Restart {
             into: "0.0.97".parse().unwrap(),
@@ -611,6 +567,8 @@ mod tests {
     /// REV-08 (X19): a restart whose launcher cannot run fails with that
     /// error, once the links are closed and the terminal is given back;
     /// nothing falls back to the version that was running.
+    /// The Unix restart (`unix.rs`); Windows restarts in #551.
+    #[cfg(unix)]
     #[test]
     fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
         let climon2_home = tempfile::tempdir().unwrap();
@@ -633,6 +591,8 @@ mod tests {
     /// A termination signal that comes while the relay closes its links
     /// for a restart stops it with that signal's ending: it restarts into
     /// nothing, and its listener and its home's lock go with it.
+    /// The Unix restart (`unix.rs`); Windows restarts in #551.
+    #[cfg(unix)]
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
         let climon2_home = tempfile::tempdir().unwrap();
