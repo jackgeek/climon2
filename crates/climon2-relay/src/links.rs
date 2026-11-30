@@ -512,9 +512,7 @@ fn connection(
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());
-    if let Err(error) = stream.limit_unsent(turns::UNSENT) {
-        tracing::warn!(%error, "the link's socket keeps what it has not sent");
-    }
+    limited(&stream);
     let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
         keep(end, relay, &mut held)?;
@@ -546,6 +544,15 @@ fn connection(
     while !streams.idle() {
         streams.serve(&mut Over, Instant::now());
         thread::sleep(TICK);
+    }
+}
+
+/// Keeps at most [`turns::UNSENT`] of what `stream` has written but not
+/// sent in the system's buffer; a socket that cannot is logged, and keeps
+/// what it has not sent.
+fn limited(stream: &LinkStream) {
+    if let Err(error) = stream.limit_unsent(turns::UNSENT) {
+        tracing::warn!(%error, "the link's socket keeps what it has not sent");
     }
 }
 
@@ -1984,6 +1991,26 @@ mod tests {
         assert!(events.last().unwrap().contains(&line), "{events:?}");
         assert_eq!(relay.links.remembered().len(), 1);
         assert_eq!(relay.remembered().len(), 1);
+    }
+
+    /// A link the store cannot record is not kept: its connection ends
+    /// before the relay's answer goes out, so the hub monitor's dial
+    /// fails, and the relay neither shows it linked nor records it. A
+    /// read-only folder is a Unix mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_the_store_cannot_record_is_not_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let folder = relay._folder.path().join("links");
+        let private = std::fs::metadata(&folder).unwrap().permissions();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let link = relay.link(own, "laptop");
+        std::fs::set_permissions(&folder, private).unwrap();
+        assert_eq!(link, Link::Ended(Ended::Failed));
+        assert!(!matches!(relay.links.shown().state, State::Linked(..)));
+        assert_eq!(relay.remembered()[0].last_linked_at, None);
     }
 
     /// PAIR-03 (RT10): a pairing attempt that fails after the relay's share

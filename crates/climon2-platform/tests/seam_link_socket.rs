@@ -419,6 +419,55 @@ fn a_bounded_write_to_a_peer_that_reads_nothing_takes_nothing_by_its_deadline() 
     assert!(read > 0 && buffer[..read].iter().all(|byte| *byte == 7));
 }
 
+/// A bounded write never waits for its peer to read: one far longer than
+/// the connection holds, to a peer that reads nothing, gives back what it
+/// took long before a hang, and never more than it was given.
+#[test]
+fn a_bounded_write_longer_than_the_connection_holds_never_waits_for_its_peer() {
+    let (mut dialled, _peer) = pair();
+    let (took, taken) = mpsc::channel();
+    thread::spawn(move || {
+        let long = vec![b'x'; 64 << 20];
+        let _ = took.send(
+            dialled
+                .write_some(&long, SHORT)
+                .map(|took| (took, long.len())),
+        );
+    });
+    let (took, given) = taken
+        .recv_timeout(GENEROUS)
+        .expect("the write waited for its peer to read")
+        .expect("the stream takes bytes or none");
+    assert!(took > 0 && took <= given, "took {took} of {given} bytes");
+}
+
+/// After a bounded write the stream waits for its peer again: a whole
+/// write longer than the connection holds waits until a peer that reads
+/// late has taken it all, rather than failing for want of room.
+#[test]
+fn a_stream_waits_for_whole_writes_again_after_a_bounded_write() {
+    let (mut dialled, mut accepted) = pair();
+    let long = vec![b'y'; 32 << 20];
+    let expected = long.len() + 5;
+    let received = thread::spawn(move || {
+        thread::sleep(SHORT);
+        let mut buffer = vec![0; 1 << 20];
+        let mut received = 0;
+        while received < expected {
+            match accepted.read(&mut buffer, GENEROUS) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => received += read,
+            }
+        }
+        received
+    });
+    assert_eq!(dialled.write_some(b"hello", GENEROUS).unwrap(), 5);
+    dialled
+        .write_all(&long)
+        .expect("a whole write waits for its peer");
+    assert_eq!(received.join().unwrap(), expected);
+}
+
 /// What `stream` takes in a second from a peer that reads nothing,
 /// offered 16 KiB at a time.
 fn taken_unread(stream: &mut LinkStream) -> usize {
