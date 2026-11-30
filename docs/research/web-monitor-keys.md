@@ -264,3 +264,139 @@ These three need browser fallbacks (prefix bindings already exist for the palett
 - **Ctrl+] on non-US layouts.** The claim that it is hard to type there (for example German, where `]` is AltGr+9) is reasoned from `VK_OEM_6` and xterm.js's keyCode test, not tested.
 - **Ctrl+Shift+arrows on macOS** was not checked against macOS defaults.
 - **Live behaviour.** No claim here was confirmed by pressing keys in a real browser.
+
+## Follow-up: Alt+arrows, Ctrl+Shift+PageUp/PageDown, and prefix candidates
+
+Added on 2026-11-30. Browser links use the revisions in the table at the top. Host terminals use the revisions in `docs/research/monitor-ui-terminals.md` on `research/monitor-ui-terminals`.
+
+The terminal-program sources are pinned to these revisions:
+
+| Project | Revision |
+|---|---|
+| readline | [`f95e814`](https://git.savannah.gnu.org/cgit/readline.git/tree/?id=f95e81428a77b37d83e56c0c7099956e8a7adfc8) |
+| zsh | [`fc01971`](https://github.com/zsh-users/zsh/tree/fc0197106219e8faf731178c0063bd6d4b5200b1) |
+| Vim | [`3909960`](https://github.com/vim/vim/tree/3909960dbc2f25b2dda2879761afa15c016db546) |
+| Emacs | [`36e84f0`](https://github.com/emacs-mirror/emacs/tree/36e84f0cb48aa884b6309693775983f6ba63c05e) |
+| nano | [`9433722`](https://git.savannah.gnu.org/cgit/nano.git/tree/?id=9433722a9120a59f6a528f871cd89b43d292dc88) |
+| less | [`9949a60`](https://github.com/gwsw/less/tree/9949a6047770f1df5c4e559d6ddf951c2bfd5b31) |
+| GNU screen | [`9d8b0ff`](https://git.savannah.gnu.org/cgit/screen.git/tree/?id=9d8b0ff3901bdcb8d3bc05d94fce2ef987562768) |
+| mosh | [`decd9b7`](https://github.com/mobile-shell/mosh/tree/decd9b705eb81626f694335b8d5940538beb06da) |
+| xkeyboard-config | [`f4d3ed8`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/tree/f4d3ed8bb830e4b695408fe1df5b3cb038b97926) |
+
+### Alt+arrows, Alt+PageUp/PageDown, Ctrl+Shift+PageUp/PageDown
+
+**Legacy encoding.** All of these are distinct in xterm-style legacy encoding, with Alt as modifier 3 and Ctrl+Shift as modifier 6:
+
+- Alt+Up, Down, Right and Left: `CSI 1;3A`, `CSI 1;3B`, `CSI 1;3C` and `CSI 1;3D`.
+- Alt+PageUp and Alt+PageDown: `CSI 5;3~` and `CSI 6;3~`.
+- Ctrl+Shift+PageUp and Ctrl+Shift+PageDown: `CSI 5;6~` and `CSI 6;6~`.
+
+Sources: [kitty legacy functional keys](https://github.com/kovidgoyal/kitty/blob/2beca99b026c080ed191a9f94f99cb8ed517f752/docs/keyboard-protocol.rst#L472-L523) and [xterm `modifyCursorKeys`](https://github.com/ThomasDickey/xterm-snapshots/blob/5c75ead9a75d4b2e666ca06fa94503b5766ed93f/xterm.man#L4580-L4608).
+
+**xterm.js, and so VS Code and any browser build, breaks three of them:**
+
+- **Alt+PageUp and Alt+PageDown:** it adds the modifier to PageUp and PageDown only when Ctrl is held. They are sent as plain `CSI 5~` and `CSI 6~` ([`Keyboard.ts` L207-L225](https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/common/input/Keyboard.ts#L207-L225)).
+- **Any Shift+PageUp or Shift+PageDown, Ctrl+Shift included:** it becomes `PAGE_UP` or `PAGE_DOWN`. That scrolls xterm.js's own viewport and is never sent to the application ([`CoreBrowserTerminal.ts` L882-L888](https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/browser/CoreBrowserTerminal.ts#L882-L888)).
+- **Alt+arrows are fine:** they get `CSI 1;3X` ([L119-L171](https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/common/input/Keyboard.ts#L119-L171)).
+
+A browser monitor would have to intercept these keys itself, for example with `attachCustomKeyEventHandler`, before xterm.js encodes them.
+
+**Browsers in an ordinary tab:**
+
+- **Alt+Left and Alt+Right:** Back and Forward on Windows and Linux in Chromium ([`accelerator_table.cc` L139-L148](https://chromium.googlesource.com/chromium/src/+/bdcf71ff7fd91d32e06de0f059a2eba58fd9fcee/chrome/browser/ui/accelerator_table.cc#139)) and Firefox ([`browser-sets.inc.xhtml` L229-L231](https://github.com/mozilla-firefox/firefox/blob/7de980e71adb1c292815c0c307fe6d58903f5698/browser/base/content/browser-sets.inc.xhtml#L229-L231)). Neither is reserved, so the page can prevent them. If the page lacks focus, the tab navigates away.
+- **Alt+Up, Alt+Down, Alt+PageUp, Alt+PageDown:** unbound by Chromium and Firefox.
+- **Ctrl+Shift+PageUp and Ctrl+Shift+PageDown:** move tab.
+  - Chromium: Windows and Linux at [L249-L256](https://chromium.googlesource.com/chromium/src/+/bdcf71ff7fd91d32e06de0f059a2eba58fd9fcee/chrome/browser/ui/accelerator_table.cc#249), macOS in [`global_keyboard_shortcuts_mac.mm` L123-L124](https://chromium.googlesource.com/chromium/src/+/bdcf71ff7fd91d32e06de0f059a2eba58fd9fcee/chrome/browser/global_keyboard_shortcuts_mac.mm#123). Not reserved, so preventable.
+  - Firefox: `MOVE_TAB_*` on every OS ([`ShortcutUtils.sys.mjs` L409-L424](https://github.com/mozilla-firefox/firefox/blob/7de980e71adb1c292815c0c307fe6d58903f5698/toolkit/modules/ShortcutUtils.sys.mjs#L409-L424)). It is handled in `Tabbrowser.on_keydown` ([L9406-L9445](https://github.com/mozilla-firefox/firefox/blob/7de980e71adb1c292815c0c307fe6d58903f5698/browser/components/tabbrowser/Tabbrowser.sys.mjs#L9406-L9445)), which "Don't check if the event was already consumed". **Not preventable.**
+- **Safari:** Apple's shortcut list names none of these keys ([Safari shortcuts](https://support.apple.com/guide/safari/keyboard-and-other-shortcuts-cpsh003/mac)).
+- **macOS Option:** with xterm.js's default `macOptionIsMeta: false`, Option+arrows still encode as Alt+arrows, because the arrow cases come before the Option-as-character check.
+
+**Host terminals and multiplexers.** These take the key before the TUI sees it:
+
+| Host | Alt+Up/Down/Left/Right | Alt+PageUp/PageDown | Ctrl+Shift+PageUp/PageDown | Source |
+|---|---|---|---|---|
+| Windows Terminal | Move pane focus, but **passes through when there is no pane to move to** | free | **scroll page** | [`defaults.json` L748-L751, L766-L768](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalSettingsModel/defaults.json#L748-L768), [`_HandleMoveFocus` L511-L530](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalApp/AppActionHandlers.cpp#L511-L530) (GH#6129) |
+| VS Code terminal | Alt+Left/Up previous and Alt+Right/Down next split pane, **only while a split is active** (macOS: Cmd+Option+arrows) | sent without Alt (xterm.js) | **scrolls viewport** (xterm.js) | [`terminalActions.ts` L406-L440](https://github.com/microsoft/vscode/blob/dc4c0b48029ff0f6fd59fce11880ea247846e74d/src/vs/workbench/contrib/terminal/browser/terminalActions.ts#L406-L440) |
+| Zellij (default preset) | **all four: move focus or tab** (also Alt+h/j/k/l), in every mode but locked | free | free | [`default.kdl` L225-L241](https://github.com/zellij-org/zellij/blob/29fbeb1cf6c4aa3689989824ed49f5d521bd934a/zellij-utils/assets/keybinds/default.kdl#L225-L241) |
+| Ghostty, Linux | free (Ctrl+Alt+arrows are split focus) | free | **move tab** (`performable`, so only when there is a tab to move) | [`Config.zig` L6929-L6950, L7012-L7024](https://github.com/ghostty-org/ghostty/blob/1d15433c6fc0618f4410b4df4fcf5882a0301675/src/config/Config.zig#L7012-L7024) |
+| Ghostty, macOS | **Option+Left/Right send `ESC b` / `ESC f`**, the same as Alt+B and Alt+F | free | not bound in the macOS block | [`Config.zig` L7428-L7437](https://github.com/ghostty-org/ghostty/blob/1d15433c6fc0618f4410b4df4fcf5882a0301675/src/config/Config.zig#L7428-L7437) |
+| WezTerm | free (Ctrl+Shift+Alt+arrows resize panes) | free | **move tab** | [`default-keys.md` L59-L84](https://github.com/wezterm/wezterm/blob/b65608c35ff43c8cc746945b48f1f6d96472e116/docs/config/default-keys.md#L59-L84) |
+| GNOME Terminal | free (Alt+1 to Alt+0 switch tabs) | free | **move tab** | [gschema L460-L520](https://gitlab.gnome.org/GNOME/gnome-terminal/-/blob/03f650862771da10f010121be8790955c8f857a1/src/org.gnome.Terminal.gschema.xml#L460-L520) |
+| kitty | free | free | **scroll page** | `definition.py` L4100-L4110, cited in the terminals note |
+| tmux | free: its pane and resize keys on `M-arrows` need the prefix first | free | free | default prefix only, [`options-table.c` L1055-L1060](https://github.com/tmux/tmux/blob/c9f47ed13ec5ec60428b528281709353bd50724d/options-table.c#L1055-L1060) |
+
+**Verdict:**
+
+- **Ctrl+Shift+PageUp/PageDown:** unusable as defaults. Firefox takes them in a tab whatever the page does. xterm.js never forwards them. Windows Terminal, kitty, GNOME Terminal, WezTerm and Ghostty on Linux all bind them.
+- **Alt+PageUp/PageDown:** encode distinctly in native terminals and are bound by no host or browser read, but xterm.js (VS Code and any browser build) drops the Alt, so the TUI sees plain PageUp and PageDown.
+- **Alt+Up/Down:** the cleanest pair. No browser binds them, and they encode distinctly everywhere read. They are lost only under Zellij's default preset, in a VS Code split terminal, and in a Windows Terminal window that has a pane in that direction.
+- **Alt+Left/Right:** add browser Back and Forward (preventable), and on macOS Ghostty they arrive as Alt+B and Alt+F.
+
+### Prefix candidates
+
+Both readline and zsh tables below are the default emacs keymaps. Sources for each program:
+
+- **readline:** [`emacs_keymap.c` L36-L66](https://git.savannah.gnu.org/cgit/readline.git/tree/emacs_keymap.c?id=f95e81428a77b37d83e56c0c7099956e8a7adfc8#n36). Bash uses it, so bash's bindings are the same.
+- **zsh:** [`zle_bindings.c` L88-L121](https://github.com/zsh-users/zsh/blob/fc0197106219e8faf731178c0063bd6d4b5200b1/Src/Zle/zle_bindings.c#L88-L121).
+- **Vim:** [`index.txt`](https://github.com/vim/vim/blob/3909960dbc2f25b2dda2879761afa15c016db546/runtime/doc/index.txt#L39-L111) for insert mode, [L206-L245](https://github.com/vim/vim/blob/3909960dbc2f25b2dda2879761afa15c016db546/runtime/doc/index.txt#L206-L245) for normal mode.
+- **Emacs:** [`subr.el` L1776-L1789](https://github.com/emacs-mirror/emacs/blob/36e84f0cb48aa884b6309693775983f6ba63c05e/lisp/subr.el#L1776-L1789) and [`bindings.el` L1223-L1252](https://github.com/emacs-mirror/emacs/blob/36e84f0cb48aa884b6309693775983f6ba63c05e/lisp/bindings.el#L1223-L1252).
+- **nano** (default "classic" bindings): [`global.c` L595-L612, L1438-L1491](https://git.savannah.gnu.org/cgit/nano.git/tree/src/global.c?id=9433722a9120a59f6a528f871cd89b43d292dc88#n595).
+- **less:** [`decode.c` L85-L181](https://github.com/gwsw/less/blob/9949a6047770f1df5c4e559d6ddf951c2bfd5b31/decode.c#L85-L181).
+- **tmux:** prefix `C-b`, [`options-table.c` L1055-L1060](https://github.com/tmux/tmux/blob/c9f47ed13ec5ec60428b528281709353bd50724d/options-table.c#L1055-L1060).
+- **screen:** command character C-a, [`screen.1` L65](https://git.savannah.gnu.org/cgit/screen.git/tree/src/doc/screen.1?id=9d8b0ff3901bdcb8d3bc05d94fce2ef987562768#n65).
+- **mosh:** escape is RS, "Ctrl-^", [`mosh.1` L266-L271](https://github.com/mobile-shell/mosh/blob/decd9b705eb81626f694335b8d5940538beb06da/man/mosh.1#L266-L271).
+- **Zellij** (default preset): from the terminals note.
+
+| Key (byte) | readline/bash | zsh | Vim | Emacs | nano | less | tmux / screen / others |
+|---|---|---|---|---|---|---|---|
+| **Ctrl+G** (0x07) | abort | send-break | normal: file info; cmdline: next incsearch match; insert: prefix for CTRL-G j/k/u | **keyboard-quit**, the universal cancel | help | status (`=`); abort in line editing | Zellij: lock mode |
+| **Ctrl+B** (0x02) | backward-char | backward-char | normal: page back; cmdline: start of line | backward-char | search backward (main), left elsewhere | page back | **tmux prefix**; Zellij: tmux mode |
+| **Ctrl+A** (0x01) | beginning-of-line | beginning-of-line | normal: increment number; insert: reinsert text | beginning-of-line | home | literal-next in line editing | **screen command key** |
+| **Ctrl+O** (0x0F) | operate-and-get-next | accept-line-and-down-history | normal: jump back; insert: one normal command | open-line | write out | prefix for OSC 8 link commands | Zellij: session mode |
+| **Ctrl+_** / **Ctrl+/** (0x1F) | undo | undo | insert and cmdline: language switch, only with `allowrevins` | **undo** (both C-_ and C-/) | go to line | — | — |
+| **Ctrl+^** (0x1E) | unbound | unbound | normal: alternate file; insert and cmdline: toggle `:lmap` | no global binding found | set mark | — | **mosh escape** |
+| *Ctrl+]* (0x1D), current | character-search | unbound | normal: tag jump; insert: trigger abbreviation | abort-recursive-edit | complete word | — | telnet escape |
+
+### Typing them on non-US layouts
+
+Most Linux terminals (libxkbcommon or libX11) and xterm.js form control bytes the same way:
+
+- **Letter, `@` and `[\]^_` keysyms:** masked with 0x1F after the layout is applied.
+- **Digits:** follow the VT220 table: Ctrl+2 gives NUL, Ctrl+3 to Ctrl+7 give ESC, 0x1C, 0x1D, 0x1E and 0x1F, and Ctrl+8 gives DEL.
+- **Ctrl+/:** gives 0x1F.
+
+Sources: [`XkbToControl`](https://github.com/xkbcommon/libxkbcommon/blob/15b2b4e47a350712c0ebd120a100c95a7c17e04e/src/state.c#L2752-L2794), "a compatibility for non-US keyboards". xterm.js does the same from Windows-style keyCodes, with digits by `keyCode` 51–55 ([`Keyboard.ts` L312-L332](https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/common/input/Keyboard.ts#L312-L332)). The terminals note found the same digit table in every terminal it read.
+
+Layout facts below are from xkeyboard-config:
+
+- **German:** [`symbols/de`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/de#L6-L33), with digits from [`latin(type4)`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/latin#L120-L137).
+- **French AZERTY:** [`symbols/fr`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/fr#L10-L39).
+- **Nordic:** Swedish, Norwegian and Danish use [`latin(type2)`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/latin#L61-L94); see also [`symbols/se`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/se#L73) and [`symbols/fi`](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config/-/blob/f4d3ed8bb830e4b695408fe1df5b3cb038b97926/symbols/fi#L31-L51).
+
+| Key | German | French AZERTY | Nordic (se/no/dk/fi) |
+|---|---|---|---|
+| Ctrl+G, Ctrl+B, Ctrl+O | Same letter key, by label | Same, by label | Same, by label |
+| Ctrl+A | Same | Same label, at US Q's position | Same |
+| Ctrl+_ | `_` is Shift+`-`, at US `/`'s position: Ctrl+Shift+- in xkb terminals. **xterm.js does not encode it**: it maps Ctrl+Shift only for `code` `Minus`, and this key is `Slash`. Ctrl+7 works everywhere. | `_` is the unshifted 8 key: Ctrl+8-key gives `_`, so 0x1F in xkb terminals; in xterm.js keyCode 56 is DEL. Ctrl+Shift+7 gives `7`, so 0x1F. | Like German: Ctrl+Shift+- in xkb terminals; Ctrl+7 everywhere |
+| Ctrl+/ | `/` is Shift+7: Ctrl+Shift+7 gives `/`, so 0x1F. Plain Ctrl+7 also gives 0x1F. | `/` is Shift+`:`. Use Ctrl+Shift+7 (xkb) or the 7 key (xterm.js keyCode 55). | Like German |
+| Ctrl+^ | `^` is a **dead key** (`TLDE`), unreliable. **Ctrl+6** gives 0x1E. | `^` is a **dead key** (`AD11`). Ctrl+Shift+6 gives `6`, so 0x1E (xkb); the 6 key in xterm.js gives keyCode 54, so 0x1E. | `^` is **Shift+dead key** (`AD12`). **Ctrl+6** gives 0x1E. |
+| *Ctrl+]* (current) | `]` is **AltGr+9**. **Ctrl+5** gives 0x1D. | `]` is **AltGr+`)`** key. Ctrl+Shift+5 (xkb) or the 5 key in xterm.js (keyCode 53) gives 0x1D. | `]` is **AltGr+9**. **Ctrl+5** gives 0x1D. |
+
+mosh's man page warns about the same problem for its default: "Users of non-English keyboards may find it difficult or impossible to type the default escape character".
+
+In a browser tab, Ctrl+5, Ctrl+6 and Ctrl+7 are Chromium's and Firefox's select-tab keys. They are not reserved, so the page can prevent them.
+
+**Summary for a prefix:**
+
+- **Letters (Ctrl+G, B, A, O):** typeable identically on every layout checked, but each is a core binding somewhere. Ctrl+B is tmux's prefix, Ctrl+A is screen's, Ctrl+G is Emacs's cancel and Zellij's lock, and Ctrl+O is bash, Vim and nano.
+- **Punctuation (Ctrl+_, Ctrl+^, Ctrl+]):** poorly bound in common programs (Ctrl+^ least: only Vim's alternate file, nano's mark and mosh's escape), but they need the digit fallbacks (Ctrl+7, Ctrl+6, Ctrl+5) on non-US layouts.
+- **If the prefix stays a punctuation control:** show the digit alias in the UI, for example "Ctrl+] (Ctrl+5)".
+
+### Unverified (follow-up)
+
+- **macOS Terminal.app and iTerm2** default handling of Option+arrows, Option+PageUp and Ctrl+Shift+PageUp was not read. Ghostty's macOS remap of Option+Left/Right to `ESC b`/`ESC f` may be shared by them.
+- **Safari** handling of Option+arrows and Ctrl+Shift+PageUp/PageDown in a tab is inferred only from Apple's shortcut list.
+- **Windows keyboard layouts.** The German, AZERTY and Nordic rows use xkeyboard-config, which covers Linux. The xterm.js keyCode claims for those layouts on Windows (digit row keeping `VK_0`–`VK_9` on AZERTY; the German `-_` key being `code` `Slash`) follow the Windows virtual-key model, but were not checked against Microsoft's layout tables or tested.
+- **Ctrl+AltGr combinations** (for example Ctrl+AltGr+9 for Ctrl+] on German) were not traced in any terminal. Windows reports AltGr as Ctrl+Alt, so the outcome varies.
+- **Emacs `C-^`.** No global binding was found in `subr.el` or `bindings.el`. Other files were not searched.
+- **nano `^B`.** At the head read, classic bindings map `^B` to search backward in the main menu. Older releases map it to move left.
