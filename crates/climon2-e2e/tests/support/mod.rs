@@ -313,13 +313,17 @@ pub fn quote(path: &Path) -> String {
 /// termios around `command`, reports its status as `OUTER-DONE=<status>`,
 /// then echoes one ordinary typed line as `TYPED=<line>`. The continuity and
 /// monitor scenarios run climon2 from it; packaged.rs does not.
+///
+/// Both reports go through a fresh `/dev/tty`: a monitor that ends without
+/// restoring the host can leave the terminal the shell shares with it
+/// nonblocking, and a nonblocking write to a full pty fails with EAGAIN.
 #[allow(dead_code)]
 pub fn outer(package: &Package, bash: &Path, command: &str, rows: u16, cols: u16) -> Terminal {
     let mut shell = package.command(bash);
     shell.args(["--noprofile", "--norc", "-c"]);
     shell.arg(format!(
         "stty -g > ~/before; {command}; s=$?; stty -g > ~/after; \
-         printf 'OUTER-DONE=%s\\n' \"$s\"; IFS= read -r line; printf 'TYPED=%s\\n' \"$line\""
+         printf 'OUTER-DONE=%s\\n' \"$s\" > /dev/tty; IFS= read -r line; printf 'TYPED=%s\\n' \"$line\" > /dev/tty"
     ));
     Terminal::spawn(shell, rows, cols).unwrap()
 }
