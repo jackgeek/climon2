@@ -22,6 +22,7 @@ use climon2_platform::process;
 use climon2_test_term::{ConPty, Terminal, end_process, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
+    cell::RefCell,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -140,16 +141,66 @@ fn place(from: &Path, to: &Path) {
 /// leaves nothing running.
 pub struct Home(pub tempfile::TempDir, climon2_test_term::LocalAppData);
 
+thread_local! {
+    /// The homes alive on this test's thread, whose logs a failed wait
+    /// prints ([`evidence`]).
+    static LIVE: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The lines of each log kept at most in a failure's [`evidence`].
+const EVIDENCE_LINES: usize = 40;
+
+/// The end of every log of every home alive on this thread, for a failed
+/// wait's message: a step that never came on a runner then says why, from
+/// the clients, daemons, relays and monitors of both machines.
+pub fn evidence() -> String {
+    let homes = LIVE.with(|live| live.borrow().clone());
+    let mut text = String::new();
+    for home in homes {
+        let mut logs = Vec::new();
+        let mut folders = vec![home.join("logs")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    logs.push(path);
+                }
+            }
+        }
+        logs.sort();
+        for path in logs {
+            let log = fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            let kept = &lines[lines.len().saturating_sub(EVIDENCE_LINES)..];
+            let cut = lines.len() - kept.len();
+            text.push_str(&format!("== {} ({cut} lines cut)\n", path.display()));
+            for line in kept {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
 impl Home {
     pub fn new() -> Self {
-        Self(tempfile::tempdir().unwrap(), local_app_data())
+        Self::live(Self(tempfile::tempdir().unwrap(), local_app_data()))
     }
 
     /// A home in a new folder under `root`, as one outside every profile
     /// folder must be for a second account to reach as far as its
     /// descriptors (SEC-07-W).
     pub fn under(root: &Path) -> Self {
-        Self(tempfile::tempdir_in(root).unwrap(), local_app_data())
+        Self::live(Self(tempfile::tempdir_in(root).unwrap(), local_app_data()))
+    }
+
+    /// Counts `home` among this thread's [`evidence`] until it drops.
+    fn live(home: Self) -> Self {
+        LIVE.with(|live| live.borrow_mut().push(home.home()));
+        home
     }
 
     pub fn home(&self) -> PathBuf {
@@ -205,6 +256,8 @@ impl Drop for Home {
     /// home with `links/`, unless the test has already failed, then ends
     /// every daemon its sessions name.
     fn drop(&mut self) {
+        let home = self.home();
+        let _ = LIVE.try_with(|live| live.borrow_mut().retain(|live| *live != home));
         if !std::thread::panicking() && self.home().join("links").exists() {
             climon2_test_term::blanket::check(&self.home());
         }
