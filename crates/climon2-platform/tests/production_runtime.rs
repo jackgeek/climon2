@@ -84,4 +84,8 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
         second_runtime.path().exists(),
         "runtime directories are never removed"
     );
+    // The product leaves them, so the test removes its own from /tmp.
+    for runtime in [first_runtime, second_runtime] {
+        fs::remove_dir(runtime.path()).unwrap();
+    }
 }

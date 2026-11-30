@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
-    Underline, Width, bin_path,
+    Underline, Width, bin_path, runtime_directory,
 };
 use nix::{
     sys::signal::{Signal, kill},
@@ -1317,6 +1317,8 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     elsewhere.send(b"\x1dx").unwrap();
     assert_released(&package, &mut elsewhere, 0);
     assert!(!other.join("monitor-preferences.json").exists());
+    // The isolation removes only its own home's runtime directory.
+    fs::remove_dir(runtime_directory(&other)).unwrap();
     assert_saved(&package, true);
     let logs = monitor_logs(&package);
     for record in [

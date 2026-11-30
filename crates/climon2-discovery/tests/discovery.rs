@@ -19,7 +19,7 @@ use climon2_platform::{
     daemon::{self, Readiness},
     process, runtime,
 };
-use climon2_test_term::{Isolation, bin_path, exit_within, hello_peer};
+use climon2_test_term::{Isolation, TempHome, bin_path, exit_within, hello_peer};
 use std::{
     fs,
     io::{self, Read},
@@ -47,10 +47,10 @@ const NESTED: &str = "0d5c0000-0000-4000-8000-000000000002";
 const CHILD: &str = "CLIMON2_DISCOVERY_SILENT_PASSES";
 
 /// A canonical climon2 home of its own.
-fn home() -> (tempfile::TempDir, HomeLayout) {
+fn home() -> (TempHome, HomeLayout) {
     let directory = tempfile::tempdir().unwrap();
     let root = runtime::canonical_home(&directory.path().join("climon2")).unwrap();
-    (directory, layout(&root))
+    (TempHome::new(directory, &root), layout(&root))
 }
 
 /// The layout of a canonical climon2 home, which is what a pass reads.
