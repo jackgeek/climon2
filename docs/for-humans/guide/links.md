@@ -244,12 +244,41 @@ state the same promises.
 
 ## On Windows
 
-The relay and the hub monitor are built for Windows and work as described above,
-with the firewall warning. What is not built there yet is the relay's restart
-for an upgrade.
+The relay and the hub monitor work on Windows as described above. Windows
+Terminal and the VS Code integrated terminal on Windows 11 (build 26100 or
+newer) are qualified for both, as for the rest of climon2
+([Windows host and shell qualification](../windows/qualification.md#monitor-link-scenarios)).
 
-TODO ([#551](https://github.com/jackgeek/climon2/issues/551)): describe the
-Windows relay's upgrade restart when it is built.
+**The firewall.** A relay that listens on loopback, its default, needs no
+rule. On any other address Windows Defender Firewall may block it, and the
+relay says so beside its address. climon2 changes no rule. An administrator
+adds one rule for the relay's port, which covers every version, here 7222
+on a private network:
 
-TODO ([#553](https://github.com/jackgeek/climon2/issues/553)): say which
-Windows terminals and releases are qualified for links once Stack W ends.
+```powershell
+New-NetFirewallRule -DisplayName "climon2 relay" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7222 -Profile Private
+```
+
+A network Windows treats as public needs `-Profile Public` too. If Windows
+asked about `climon2-relay.exe` before the rule was added, the Block rules
+that prompt left override it; remove them:
+
+```powershell
+Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\climon2-relay.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
+```
+
+**Roaming profiles.** `links\` is in climon2's home, inside your profile. A
+roaming profile copies it to the profile server at each sign-out, keys and
+all, as a copy of the home would; see [Security](#security).
+
+**Statuses.** Windows has no signals, so the relay never ends with 143. It
+ends with 0 when stopped from its menu, 130 on Ctrl+C or Ctrl+Break, and
+129 when its console closes, or at sign-out or shutdown, after sending each
+link's Close. A usage error is 2 and any other start failure 125, as
+elsewhere.
+
+**Upgrades.** Windows cannot replace a running program, so a relay restarting
+for an upgrade starts the new version's relay in the same console, hands it
+its port and its home, and waits for it; the port never closes. Each upgrade
+leaves one more waiting relay in the console, which ends with the new one.
+
