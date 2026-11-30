@@ -169,9 +169,16 @@ impl Hub {
     /// [`Hub::monitor`], logging at `level` (`CLIMON2_LOG`) when one is
     /// given.
     pub fn monitor_logging(&self, model: HostModel, level: Option<&str>) -> Terminal {
+        let level = level.map(|level| ("CLIMON2_LOG", level));
+        self.monitor_with(model, level.as_slice())
+    }
+
+    /// [`Hub::monitor`], with the environment `env` adds, such as a test
+    /// hook the monitor reads.
+    pub fn monitor_with(&self, model: HostModel, env: &[(&str, &str)]) -> Terminal {
         let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
-        if let Some(level) = level {
-            shell.env("CLIMON2_LOG", level);
+        for (name, value) in env {
+            shell.env(name, value);
         }
         let settings = HostSettings {
             model,
