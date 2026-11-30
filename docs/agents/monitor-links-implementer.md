@@ -37,6 +37,13 @@ comments on #488 before writing code.
   trailer and no "Generated with" footer (owner rule). Each commit says why,
   what, and how it was proven, and ends with `(#<ticket>)`.
 - **Push only your own branch, with ordinary pushes.** The coordinator merges.
+- **Before every push to an open pull request, merge the current
+  `origin/feature/monitor-links` tip.**
+- **One pull request per slice, never stacked.** Open the next slice's pull
+  request as soon as the previous one merges (`gh pr view <n> --json state`
+  says `MERGED`), without waiting to be told.
+- **When your pull request merges, merge the tip into any branch still in
+  progress.**
 - **When a permission prompt is denied, stop and report it.** Leave the action
   undone.
 - **Unit tests stay inline** as `#[cfg(test)] mod tests { ... }`. Coverage
