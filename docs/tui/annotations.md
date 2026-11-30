@@ -1,7 +1,8 @@
-# Session details: name, colour and note
+# Annotations: name, colour and note
 
-The bottom drawer lets the user name a session, give it a colour and write a
-note about it, to remember what the session is for. Decided with the owner on
+A session's **annotations** are its name, colour and note. The annotations
+drawer lets the user name a session, give it a colour and write a note about
+it, to remember what the session is for. Decided with the owner on
 2026-11-29.
 
 ## Where they live
@@ -34,15 +35,15 @@ When a session ends or its connection is lost, the monitor keeps the last
 values it received, with the retained history. They are read-only then, and
 the drawer says why: "The session has ended" or "Not connected".
 
-## The bottom drawer
+## The annotations drawer
 
 - **Modal** and **covers** the session, like the large sessions drawer; the
   session is not viewed while it is open.
-- Spans the full host width. An open left drawer ends above it.
+- Spans the full host width. An open sessions drawer ends above it.
 - As tall as the name line, the colour line and the note need, plus its
   border; it grows with the note up to half the host's height, then the note
   scrolls inside it.
-- Framed btop style, with the title ` session `.
+- Framed btop style, with the title ` annotations `.
 - Slides up and fades the cells it covers, as [drawers](drawers.md#animation)
   describes.
 
@@ -64,7 +65,7 @@ Where a name shows:
   session's colour and cut with `…`, so a named session takes four lines.
 - **Large sessions drawer:** the label column shows `name • title`, with
   U+2022 between them.
-- **Top drawer border and the chrome-off status bar:** `name • title`; when
+- **Status drawer border and the chrome-off status bar:** `name • title`; when
   space runs short the title is cut first, so the name survives.
 
 An unnamed session looks as it does today.
@@ -79,12 +80,12 @@ them as swatches; Left and Right choose, Enter or Tab confirms.
 The colour paints:
 
 - every drawer's border (top, left, bottom and the palette) while the session
-  is the active one. With no session colour the borders are bright black. There
+  is the selected one. With no session colour the borders are bright black. There
   is no theme setting for borders: they always follow the session;
 - the session's own name and title in the small and large sessions drawers,
-  whichever session is active;
-- the label in the top drawer and the chrome-off status bar;
-- the active session's `▌` marker, which is magenta when there is no session
+  whichever session is selected;
+- the label in the status drawer and the chrome-off status bar;
+- the selected session's `▌` marker, which is magenta when there is no session
   colour.
 
 It never changes a status label, which keeps its
@@ -94,20 +95,20 @@ It never changes a status label, which keeps its
 
 Free-form text over several lines, up to 4096 bytes of UTF-8. Enter starts a
 new line. A paste goes in as typed text, dropping control characters other
-than newline and tab. The note shows only in the bottom drawer: not in the
+than newline and tab. The note shows only in the annotations drawer: not in the
 session list, and its first line is not used as a summary.
 
 ## Commands
 
 | ID | Name | Default keys |
 |---|---|---|
-| `session.details` | Session details | prefix `d` |
+| `session.annotations` | Edit annotations | prefix `d` |
 | `session.rename` | Rename session | prefix `r` |
 | `session.colour` | Colour session | prefix `c` |
 | `session.note` | Edit session note | prefix `n` |
-| `session.revert_field` | Revert field | `Ctrl+R`, in the bottom drawer only |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
 
-`session.details` opens the drawer; the next three open it with their field
+`session.annotations` opens the drawer; the next three open it with their field
 focused.
 
 ## Out of scope

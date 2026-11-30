@@ -20,8 +20,8 @@ between two others. They are design constants, not settings; adding an element
 updates this table in the same change.
 
 Elements with the same value never overlap. The drawers share 1000 because the
-left drawer never covers the top or bottom drawer. Notices such as
-`No sessions need attention` are drawn in the top drawer's error slot, so they
+sessions drawer never covers the status or annotations drawer. Notices such as
+`No sessions need attention` are drawn in the status drawer's error slot, so they
 are part of it and have no layer of their own.
 
 The palette sits above the panels so it can always be opened over them. A
@@ -37,7 +37,7 @@ meant for a button cannot land on the toast and dismiss it instead. See
 ## Mouse
 
 - A click or wheel event goes to the topmost element under the pointer.
-- While a modal element is open (the large sessions drawer, the bottom drawer,
+- While a modal element is open (the large sessions drawer, the annotations drawer,
   a panel, the palette or a confirmation), clicks on elements below it are
   ignored, except that toasts can still be clicked away.
 - Clicking outside a modal element does not close it; Escape does.

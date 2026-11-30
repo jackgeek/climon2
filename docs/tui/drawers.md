@@ -11,11 +11,11 @@ session.
 
 Three drawers have contents:
 
-- the **top drawer** holds the status;
-- the **left drawer**, the **sessions drawer**, lists every session. It
+- the **status drawer**, at the top, holds the status;
+- the **sessions drawer**, on the left, lists every session. It
   replaces today's session menu (the selector);
-- the **bottom drawer** holds the session's
-  [name, colour and note](session-details.md).
+- the **annotations drawer**, at the bottom, holds the session's
+  [name, colour and note](annotations.md).
 
 The right drawer is a reserved name with no contents; there is no right
 drawer yet.
@@ -23,9 +23,9 @@ drawer yet.
 The sides stay clear so the user can copy text from the session with the host
 terminal's own selection: nothing is drawn on the left or right unless the user
 opens a side drawer, and a side drawer never opens by itself, not even for
-attention. The left drawer never covers the top or bottom drawer.
+attention. The sessions drawer never covers the status or annotations drawer.
 
-## The top drawer and the status bar
+## The status drawer and the status bar
 
 `tui.show_chrome` (default true) chooses between them.
 
@@ -47,7 +47,7 @@ host's rows below the drawer.
 
 **Chrome off.** Today's single reversed status row, unchanged.
 
-At start-up the top drawer slides down. At exit nothing animates: the exit
+At start-up the status drawer slides down. At exit nothing animates: the exit
 screen appears at once. A host under 8 rows cannot fit the three-row drawer and
 a usable session, so the TUI shows the one-row status bar instead, without
 sliding, until the host is large enough again.
@@ -73,9 +73,9 @@ session to its small-drawer width, then covers the rest. Choosing a session in
 the large drawer returns the drawer to the state it came from, small or hidden;
 returning to hidden widens the session again.
 
-The drawer runs from just below the top drawer (or the status bar) to the
+The drawer runs from just below the status drawer (or the status bar) to the
 bottom of the host. It is framed btop style: a rounded border
-(`╭─╮│╰╯`) in the active session's [colour](session-details.md#colour), or
+(`╭─╮│╰╯`) in the selected session's [colour](annotations.md#colour), or
 bright black when it has none, the title ` sessions ` set into the top border,
 and its right border the edge against the session.
 
@@ -109,20 +109,22 @@ inside the drawer. The monitor-links status strip is at the bottom. There is no
 key-hint footer. Everything else today's selector shows, and every action it
 offers, stays.
 
-### Highlight and active session
+### Highlighted row and selected session
 
-- The **highlight** is where the cursor is while browsing. The title (small) or
+- The **highlighted row** is where the cursor is while browsing; Enter, Delete
+  and the arrow keys act on it, and it may differ from the selected session.
+  The title (small) or
   the whole row except the status cell (large) is drawn in reverse video; the
   status cell keeps its own style.
-- The **active session** is the one on screen. A `▌` bar marks it in the
+- The **selected session** is the one on screen. A `▌` bar marks it in the
   drawer's first inner column on each of its lines, and its title is bold. The
-  bar takes the session's [colour](session-details.md#colour), or magenta when
+  bar takes the session's [colour](annotations.md#colour), or magenta when
   it has none.
 
 A named session has an extra first line in the small layout and shows
-`name • title` in the large one; see [session details](session-details.md#name).
+`name • title` in the large one; see [annotations](annotations.md#name).
 
-Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.active`
+Both are themed, as `tui.theme.drawer.highlight` and `tui.theme.drawer.selected`
 ([colours](colours.md#other-elements)).
 
 ### Focus and viewing
@@ -170,7 +172,7 @@ takes small's width.
 ## Hiding every drawer
 
 One command, in the command palette and with a key binding, hides every
-drawer, the top drawer included. The session then gets the whole host, with no
+drawer, the status drawer included. The session then gets the whole host, with no
 status bar; toasts still appear. Running it again restores each drawer to its
 previous state.
 

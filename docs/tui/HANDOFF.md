@@ -29,11 +29,12 @@ planning; this handoff does not restate them.
 | File | Decides |
 |---|---|
 | [colours.md](colours.md) | Palette, state colours, colour queries, monochrome |
-| [drawers.md](drawers.md) | Top, sessions and bottom drawers; chrome on and off; animation |
+| [drawers.md](drawers.md) | Status, sessions and annotations drawers; chrome on and off; animation |
 | [keyboard.md](keyboard.md) | Key modes, commands, kitty protocol, palette, remapping |
-| [session-details.md](session-details.md) | Session name, colour and note, and `annotations-v1` |
+| [annotations.md](annotations.md) | Session name, colour and note, and `annotations-v1` |
 | [layers.md](layers.md) | Z order, mouse routing, animation layering |
 | [toasts.md](toasts.md) | Toast position, margin, border colours |
+| [glossary-changes.md](glossary-changes.md) | The terms to apply to `GLOSSARY.md` |
 | [monitor-ui.md](monitor-ui.md) | Today's interface, item by item, and how to integrate |
 
 The session states are listed with stable `ST-` IDs in
@@ -71,9 +72,11 @@ the owner, before the code that depends on it:
   screen, toast placement, the single palette hint and the new commands.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
   `client.take_control_key` defaults to `t` and accepts a plain character,
-  which acts only on the placeholder.
+  which acts only on the placeholder, in the monitor and in `c2 attach`
+  (the attach behaviour spec changes too).
 - **The prefix's name**: hints and messages spell `Ctrl+]` as `Ctrl+5`, and
   settings accept both (see keyboard.md, "Showing the prefix").
+- **`GLOSSARY.md`**: apply [glossary-changes.md](glossary-changes.md).
 - **`docs/for-humans/guide/`**: move the planned `tui` settings into the live
   configuration page as each ships, and update `monitor.md`.
 
@@ -97,14 +100,14 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
 3. A layer compositor and animation clock (z values, slides, fades, frame
    skipping). State colours on today's selector and top row, as an early
    visible win.
-4. The top drawer and the chrome-off bar. The command registry, both key
+4. The status drawer and the chrome-off bar. The command registry, both key
    modes, bindings and the command palette.
 5. The small sessions drawer (shrink, focus and viewing). Toast placement and
    colours.
 6. The large sessions drawer with search, replacing the selector. The key
    bindings screen, remapping and `keybindings.json`.
 7. `annotations-v1` in the daemon, client library and native record. Then the
-   bottom drawer. Then relay support.
+   annotations drawer. Then relay support.
 8. Hide all drawers, the first-run toast and the saved mode and width.
 
 ## How you know you are done

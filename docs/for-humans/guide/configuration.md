@@ -210,7 +210,7 @@ them. They will sit in a new top-level `tui` section:
 
 ```jsonc
 "tui": {
-  "show_chrome": true,           // false: the one-row status bar instead of the top drawer
+  "show_chrome": true,           // false: the one-row status bar instead of the status drawer
   "chrome_dimensions": {
     "session_drawer": {
       "small": { "width": "20%" },  // cells, or "N%" of the terminal's width
@@ -258,7 +258,7 @@ them. They will sit in a new top-level `tui` section:
     },
     "drawer": {
       "highlight": { "inverted": true },
-      "active":    { "color": "magenta", "bold": true },
+      "selected":  { "color": "magenta", "bold": true },
       "title":     { "bold": true },
       "separator": { "color": "bright-black" }
     },
@@ -275,7 +275,7 @@ them. They will sit in a new top-level `tui` section:
     }
   },
   "keys": {
-    "mode": 1,                   // 1: commands on direct keys; 2: every command needs the prefix
+    "mode": "direct",            // "direct": commands on their own keys; "prefixed": every command needs the prefix
     "bindings": {}               // command ID to a key, up to two keys, or null
   }
 }
@@ -301,7 +301,7 @@ away from the edges, 0 to 10 rows and columns.
 environment variable to anything nonempty is the same as `"never"`. Bold and
 inverted styles still apply without colour. Each status under `theme.status`
 takes `color`, `bold` and `inverted`, and so does every other element under
-`theme`: the session list's highlight, active session, titles and separators
+`theme`: the session list's highlighted row, selected session, titles and separators
 (`drawer`), the command palette (`palette`) and the status bar's slots
 (`bar`). A toast border under `theme.toast` takes `color`. Borders follow the
 session's own colour and have no setting. A colour is `default`, an ANSI name
@@ -316,8 +316,9 @@ default. Keys you change in the monitor's key bindings screen are saved in
 `<climon2 home>/keybindings.json` and win over this setting. The monitor
 names the default prefix `Ctrl+5`, which sends the same as `Ctrl+]` and is
 easier to press on layouts where `]` needs AltGr; either spelling works in
-settings. `client.take_control_key` will default to `t`, which takes control
-only while the monitor shows that the session is not controlled here.
+settings. `client.take_control_key` will default to `t`, in the monitor and in
+`c2 attach`, which takes control only while the session is shown as
+controlled elsewhere or not controlled here.
 
 An unknown colour or key, a wrong type or a value out of range will stop the
 monitor before it starts, as other settings do.

@@ -174,7 +174,7 @@ a fixed background would break switching between light and dark.
 "theme": {
   "drawer": {
     "highlight": { "inverted": true },                 // the browsing cursor
-    "active":    { "color": "magenta", "bold": true }, // marker colour when the session has none; bold title
+    "selected":  { "color": "magenta", "bold": true }, // marker colour when the session has none; bold title
     "title":     { "bold": true },                     // border titles; their colour follows the border
     "separator": { "color": "bright-black" }
   },
@@ -184,7 +184,7 @@ a fixed background would break switching between light and dark.
     "keys":        { "color": "bright-black" },          // the key column
     "unavailable": { "color": "bright-black" }
   },
-  "bar": {                                              // top drawer and chrome-off status bar
+  "bar": {                                              // status drawer and chrome-off status bar
     "control": { "color": "default" },
     "mode":    { "color": "cyan" },
     "error":   { "color": "red" }
@@ -193,17 +193,17 @@ a fixed background would break switching between light and dark.
 ```
 
 Toast borders are under `theme.toast` ([toasts](toasts.md#border-colour)).
-Drawer borders and titles have no colour setting: they follow the active
+Drawer borders and titles have no colour setting: they follow the selected
 session's colour, bright black without one. The session's own colour also wins
-over `drawer.active.color` for the `▌` marker.
+over `drawer.selected.color` for the `▌` marker.
 
 The muted elements (`drawer.separator`, `palette.keys`,
 `palette.unavailable`) get the same contrast check as the
 [muted inverted labels](#muted-inverted-labels-on-light-themes): below 4.5:1
 against the background, they use the default foreground instead.
 
-A session's own [colour](session-details.md#colour), chosen in the bottom
-drawer, paints the drawer borders while it is active and its name and title;
+A session's own [colour](annotations.md#colour), chosen in the annotations
+drawer, paints the drawer borders while it is selected and its name and title;
 it never changes a status label.
 
 A colour is one of:

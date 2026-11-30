@@ -13,7 +13,7 @@ from today's monitor (`toast-01` to `toast-10` in
 
 The spot is measured in the session's **viewport**: the host minus the top
 drawer and minus a small sessions drawer, which shrinks the session. Drawers
-that cover the session (the large sessions drawer and the bottom drawer), the
+that cover the session (the large sessions drawer and the annotations drawer), the
 palette and panels do not move it: the toast is drawn over them at z 3000
 ([layers](layers.md)), so a position always means the same spot over the
 session.
@@ -53,7 +53,7 @@ One toast shows at a time, with today's queue of three and the overflow toast
 | The first-run hint | magenta | `theme.toast.hint` |
 
 A border uses only the colour, never the state's bold or inverted style. A
-session with its own [colour](session-details.md#colour) has its name drawn in
+session with its own [colour](annotations.md#colour) has its name drawn in
 that colour in the toast's text; the border keeps the colour above.
 
 ## Animation

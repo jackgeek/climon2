@@ -8,9 +8,12 @@ see [Showing the prefix](#showing-the-prefix)). A **command** is
 anything the TUI can do; each has a stable ID used in settings, a name shown in
 the palette, and up to two keys.
 
-## Two modes
+## Two key modes
 
-| | Mode 1, **Direct** (default) | Mode 2, **Prefixed** |
+The **key mode** decides whether a command's Ctrl or Alt keys run it directly
+or only after the prefix.
+
+| | **Direct** (default) | **Prefixed** |
 |---|---|---|
 | A modified key bound to a command (`Ctrl+S`) | Runs the command | Goes to the session |
 | Prefix + that key | Sends the key to the session | Runs the command |
@@ -18,15 +21,15 @@ the palette, and up to two keys.
 | Prefix + prefix | Sends the prefix | Sends the prefix |
 | Any other key | Goes to the session | Goes to the session |
 
-So in mode 1 a plain character is never stolen: typed alone it reaches the
+So in Direct mode a plain character is never stolen: typed alone it reaches the
 session, and only prefix + it is a command. Plain-character bindings are
 therefore always **prefix commands**, the same in both modes.
 
-The mode is global to the monitor, not per session. Prefix+1 and prefix+2
+The mode is global to the monitor, not per session. Prefix+1 (Direct) and prefix+2 (Prefixed)
 switch it, and the palette has a command for each. The last mode used is saved
-in `<climon2 home>/monitor-preferences.json`; `tui.keys.mode` (1 or 2,
-default 1) is the starting mode for a home with nothing saved. The
-[top drawer](drawers.md#the-top-drawer-and-the-status-bar) shows `Direct` or
+in `<climon2 home>/monitor-preferences.json`; `tui.keys.mode` (`"direct"` or
+`"prefixed"`, default `"direct"`) is the starting mode for a home with nothing saved. The
+[status drawer](drawers.md#the-status-drawer-and-the-status-bar) shows `Direct` or
 `Prefixed`, so the user can always tell what a Ctrl key will do.
 
 ## Commands and default keys
@@ -51,11 +54,11 @@ Keys that work only in one place are not commands: see
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
 | `session.take_control` | Take control | `t`, on the placeholder only |
 | `session.delete` | Delete session | prefix `k` |
-| `session.details` | Session details | prefix `d` |
+| `session.annotations` | Edit annotations | prefix `d` |
 | `session.rename` | Rename session | prefix `r` |
 | `session.colour` | Colour session | prefix `c` |
 | `session.note` | Edit session note | prefix `n` |
-| `session.revert_field` | Revert field | `Ctrl+R`, in the bottom drawer only |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
 | `session.send_prefix` | Send prefix to session | prefix prefix |
 | `session.send_key` | Send next key to session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | prefix `h` |
@@ -73,25 +76,26 @@ tabs, so those are not the defaults.
 
 `session.delete` replaces today's Delete in the selector and "Kill current
 session": it acts on the highlighted row while the sessions drawer has focus,
-otherwise on the active session, and always asks with the existing Delete
+otherwise on the selected session, and always asks with the existing Delete
 confirmation.
 
-`session.revert_field` has a key only in the bottom drawer, which is modal, so
+`session.revert_field` has a key only in the annotations drawer, which is modal, so
 `Ctrl+R` there never reaches the session.
 
-`session.send_key` is what prefix + a bound key does in mode 1. Run from the
+`session.send_key` is what prefix + a bound key does in Direct mode. Run from the
 palette, it waits for one key and sends it to the session unchanged.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
 only default key: today's planned prefix `c` (#476) is not kept; prefix `c`
 colours the session.
 
-`session.take_control` acts only while the active session shows the
+`session.take_control` acts only while the selected session shows the
 placeholder for a session this monitor does not control. Typed keys do not
 reach a session then, so the plain `t` is never stolen from it; with the
 monitor in control, `t` is an ordinary key. Its key comes from
 `client.take_control_key`, which now defaults to `t` and accepts a plain
-character; the [keys that cannot be bound](#keys-that-cannot-be-bound) apply
+character, for `c2 attach` as well as the monitor: its placeholder passes no
+input either; the [keys that cannot be bound](#keys-that-cannot-be-bound) apply
 to it only when it is a Ctrl key. Browsers keep `Ctrl+T` for a new tab.
 
 ### Keys in one place
@@ -107,7 +111,7 @@ listed here so the design has them in one place:
 | | `/` | Opens the drawer large with the search focused |
 | | Delete | Runs `session.delete` on the highlighted row |
 | Large sessions drawer | Typed characters | Go to the search, as in today's selector |
-| Bottom drawer | Tab / Shift+Tab | Next or previous field |
+| Annotations drawer | Tab / Shift+Tab | Next or previous field |
 | | Escape | Saves and closes |
 | Key bindings screen | Enter / Delete | Change or remove the key |
 | | `r` / `R` | Reset this command's keys / reset all |
@@ -193,7 +197,7 @@ and on the key bindings screen, with the reason (for example "Ctrl+I is Tab"):
 
 ## Command palette
 
-A box below the top drawer, centred, 60% of the host width. It is modal: the
+A box below the status drawer, centred, 60% of the host width. It is modal: the
 session is not viewed while it is open.
 
 - The first line is what the user types. Below it are the matching commands,
@@ -235,17 +239,17 @@ entry.
 
 ## Key hints
 
-The TUI shows one key hint: how to open the command palette, in the top drawer
+The TUI shows one key hint: how to open the command palette, in the status drawer
 (or the chrome-off status bar). Every other hint goes: the selector footer, the
 placeholder's take-control line, the empty screen's exit line, the toast jump
-hint and the bottom drawer's. `monitor.show_key_hints` now controls only the
+hint and the annotations drawer's. `monitor.show_key_hints` now controls only the
 palette hint and the first-run toast.
 
 ## First run
 
 Instead of the key introduction opening at start-up, a one-off toast says
 "Press Ctrl+5 then p for commands", spelled for the actual prefix. After that
-only the top drawer's hint remains. The preference that recorded "Don't show
+only the status drawer's hint remains. The preference that recorded "Don't show
 again" now records that this toast was shown.
 
 ## Settings
@@ -253,7 +257,7 @@ again" now records that this toast was shown.
 ```jsonc
 "tui": {
   "keys": {
-    "mode": 1,
+    "mode": "direct",
     "bindings": {
       "sessions.large": ["Ctrl+Shift+S", "s"],
       "clipboard.copy": "Ctrl+Y",
