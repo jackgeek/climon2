@@ -16,6 +16,8 @@ impl Monitor {
     /// for the user's clipboard, or nothing.
     pub(super) fn copied(&mut self, id: &SessionAt, copy: Copy, consumer: &dyn Consumer) {
         let label = self.registry.label(id).unwrap_or_default();
+        let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
+        let label = clipboard::named(&label, machine.as_deref());
         let placement = self.placement(id, consumer);
         match self.clipboard.offer(id, copy, &label, placement) {
             Offered::Toast { label, hint } => self.toasts.copied(label, hint),

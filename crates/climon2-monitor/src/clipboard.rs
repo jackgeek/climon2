@@ -10,13 +10,18 @@
 //! history; how it reaches the user's clipboard is the consumer's (ADR
 //! 0011): the terminal interface writes one OSC 52 sequence.
 
-use crate::machine::SessionAt;
+use crate::machine::{Machine, SessionAt};
 use climon2_core::{config::ClipboardMode, native};
 use std::collections::BTreeMap;
 
 /// The confirmation prefix+c shows once it has written a copy: the monitor
 /// cannot tell whether the host honours clipboard writes (#476 item 9).
 pub(crate) const SENT: &str = "Sent to your terminal's clipboard";
+/// The largest copy offered, in bytes: the release constant of the
+/// protocol. A record that carries more, as a relay's can, is reported as
+/// too large with none of its content (#517): each end applies its own
+/// bound.
+const LARGEST: u64 = 65_536;
 /// The bound past which a copy is too large to offer, as the toast says.
 const TOO_LARGE: &str = "copy too large to offer (over 64 KiB)";
 const PREVIOUS: &str = "the previous copy is still available";
@@ -30,11 +35,16 @@ pub(crate) enum Copy {
 }
 
 impl Copy {
-    /// The copy a `CM1_CLIPBOARD` record carries, if its kind is known.
+    /// The copy a `CM1_CLIPBOARD` record carries, if its kind is known and
+    /// it holds something: an empty copy is ignored, and one past
+    /// [`LARGEST`] is too large, whoever sent it.
     pub(crate) fn of(record: &native::Clipboard) -> Option<Self> {
-        match record.kind {
-            native::COPIED => Some(Self::Text(bytes(record.bytes).into())),
-            native::COPY_TOO_LARGE => Some(Self::TooLarge),
+        match (record.kind, record.bytes.length) {
+            (native::COPIED, 0) => None,
+            (native::COPIED, length) if length <= LARGEST => {
+                Some(Self::Text(bytes(record.bytes).into()))
+            }
+            (native::COPIED | native::COPY_TOO_LARGE, _) => Some(Self::TooLarge),
             _ => None,
         }
     }
@@ -100,9 +110,12 @@ impl Clipboard {
         label: &str,
         placement: Placement,
     ) -> Offered {
-        match self.mode {
-            ClipboardMode::Offer => self.hold(id, copy, label, placement),
-            ClipboardMode::Passthrough => passed(id, copy, placement),
+        // A remote session's setting is fixed on its own machine and never
+        // reaches this one, and its relay is not trusted with the user's
+        // clipboard: its copies are always offered (#517).
+        match (self.mode, id.machine) {
+            (ClipboardMode::Passthrough, Machine::Local) => passed(id, copy, placement),
+            _ => self.hold(id, copy, label, placement),
         }
     }
 
@@ -147,6 +160,15 @@ impl Clipboard {
     /// `id` was removed: its copy goes.
     pub(crate) fn forget(&mut self, id: &SessionAt) {
         self.held.remove(id);
+    }
+}
+
+/// `label` as a toast names a session on `machine`: a remote session's
+/// is followed by the name of its machine (#476 item 5).
+pub(crate) fn named(label: &str, machine: Option<&str>) -> String {
+    match machine {
+        Some(machine) => format!("{label} on {machine}"),
+        None => label.to_owned(),
     }
 }
 
@@ -321,5 +343,77 @@ mod tests {
             Offered::Nothing
         );
         assert_eq!(clipboard.send(&id(1)), None);
+    }
+
+    fn record(kind: u32, bytes: &[u8]) -> native::Clipboard {
+        native::Clipboard {
+            kind,
+            reserved: 0,
+            bytes: native::Bytes {
+                data: bytes.as_ptr(),
+                length: bytes.len() as u64,
+            },
+        }
+    }
+
+    /// STR-07 and HOS-03 (C11, pure): the hub monitor applies its own
+    /// 65,536-byte bound to a record whatever its sender says: the
+    /// largest copy is held exactly, one byte more is too large with none
+    /// of its content, an empty copy and an unknown kind are ignored, and
+    /// a too-large report is one whatever it carries.
+    #[test]
+    fn a_record_is_bounded_by_the_hub_monitors_own_limit() {
+        let largest = vec![b'x'; 65_536];
+        assert_eq!(
+            Copy::of(&record(native::COPIED, &largest)),
+            Some(Copy::Text(largest.clone().into()))
+        );
+        let above = vec![b'x'; 65_537];
+        assert_eq!(
+            Copy::of(&record(native::COPIED, &above)),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(
+            Copy::of(&record(native::COPIED, b"\x00\xff")),
+            Some(Copy::Text(b"\x00\xff"[..].into()))
+        );
+        assert_eq!(Copy::of(&record(native::COPIED, b"")), None);
+        assert_eq!(
+            Copy::of(&record(native::COPY_TOO_LARGE, b"")),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(
+            Copy::of(&record(native::COPY_TOO_LARGE, b"smuggled")),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(Copy::of(&record(0, b"x")), None);
+        assert_eq!(Copy::of(&record(3, b"x")), None);
+    }
+
+    /// STR-07 (#517, C11): a remote session's copy is always offered, never
+    /// written at once, even where this monitor's setting is
+    /// `"passthrough"`: it is held, toasted and sent only by prefix+c.
+    #[test]
+    fn a_remote_copy_is_offered_even_under_passthrough() {
+        let relay = climon2_link::PublicKey::from_bytes([1; 32]);
+        let remote = SessionAt::remote(relay, id(1).id);
+        let mut clipboard = Clipboard::new(ClipboardMode::Passthrough, "Ctrl+]", true);
+        assert_eq!(
+            clipboard.offer(&remote, text(b"Hi"), "a on yak", Placement::OnScreen),
+            toast(
+                "a on yak: copied 2 B",
+                Some("Ctrl+] then c sends it to your clipboard")
+            )
+        );
+        assert_eq!(clipboard.send(&remote), sent(b"Hi"));
+        assert_eq!(clipboard.send(&id(1)), None, "a local session is another");
+    }
+
+    /// #476 item 5: a local session's toast names it alone, a remote
+    /// one's its machine too.
+    #[test]
+    fn a_remote_toast_names_its_machine() {
+        assert_eq!(named("vim", None), "vim");
+        assert_eq!(named("vim", Some("yak")), "vim on yak");
     }
 }

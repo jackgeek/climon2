@@ -419,13 +419,10 @@ impl Relayed {
     }
 }
 
-/// The family a link does not carry yet: clipboard copies cross a link
-/// only with #517, so a hub monitor does not ask for them there.
-const UNCARRIED: &str = "clipboard-v1";
-
 /// The first request a stream's client submits once it is opened:
-/// monitor Open, as for a local session but without [`UNCARRIED`], or a
-/// Kill-only client's Kill.
+/// monitor Open, with the families a local monitor asks for (clipboard
+/// copies cross a link as ordinary records, #517), or a Kill-only
+/// client's Kill.
 fn first(kill_only: bool) -> client::Request {
     if kill_only {
         return client::Request {
@@ -434,7 +431,6 @@ fn first(kill_only: bool) -> client::Request {
         };
     }
     let tokens = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
-    let linked = OPTIONAL.iter().filter(|name| **name != UNCARRIED);
     client::Request {
         id: OPEN_ID,
         arguments: Arguments::Open(client::Open {
@@ -444,7 +440,7 @@ fn first(kill_only: bool) -> client::Request {
                 rows: 0,
             },
             required: tokens(&REQUIRED),
-            optional: linked.map(|name| (*name).to_owned()).collect(),
+            optional: tokens(&OPTIONAL),
         }),
     }
 }
@@ -1055,6 +1051,7 @@ mod tests {
                     "notification-v1",
                     "progress-v1",
                     "focus-v1",
+                    "clipboard-v1",
                 ]
                 .map(String::from)
                 .to_vec(),
