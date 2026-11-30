@@ -25,12 +25,13 @@ use std::{
 /// Monitor Open's families: required, then requested as optional. A hub
 /// monitor asks for the same across a link (#503).
 pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-pub const OPTIONAL: [&str; 5] = [
+pub const OPTIONAL: [&str; 6] = [
     "title-v1",
     "status-v1",
     "notification-v1",
     "progress-v1",
     "focus-v1",
+    "clipboard-v1",
 ];
 
 /// What an instance is for.
@@ -173,8 +174,8 @@ fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`
-/// required, the title, status, notification, progress and focus families
-/// optional. Submit copies everything before it returns.
+/// required, the title, status, notification, progress, focus and
+/// clipboard families optional. Submit copies everything before it returns.
 fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
     let tokens = |names: &[&str]| -> Vec<Bytes> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()

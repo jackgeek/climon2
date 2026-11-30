@@ -542,6 +542,7 @@ mod tests {
     const LIST: Routed = Routed::Action(Action::SessionList);
     const HELP: Routed = Routed::Action(Action::KeyIntroduction);
     const LINKS: Routed = Routed::Action(Action::Links);
+    const COPY: Routed = Routed::Action(Action::Copy);
     const ESCAPE: Routed = Routed::Key(Key::Escape);
 
     fn router(prefix: &str) -> Router {
@@ -628,14 +629,16 @@ mod tests {
         splits
     }
 
-    /// INP-01 (pure input-router supplement): prefix+s, x, j and ? are the
-    /// global actions, with the default prefix and a custom one; only the
-    /// configured prefix begins one.
+    /// INP-01 (pure input-router supplement; #474, item 1: prefix+l opens
+    /// the links dialog; #476 owner decision, 2026-11-29: prefix+c copies):
+    /// prefix+s, x, j, l, c and ? are the global actions, with the default
+    /// prefix and a custom one; only the configured prefix begins one, and
+    /// uppercase L is no action.
     #[test]
-    fn the_prefix_and_lowercase_s_x_j_l_or_question_mark_are_the_global_actions() {
+    fn the_prefix_and_lowercase_s_x_j_l_c_or_question_mark_are_the_global_actions() {
         assert_eq!(
-            router("Ctrl+]").read(b"\x1ds\x1dx\x1dj\x1dl\x1d?"),
-            [LIST, EXIT, JUMP, LINKS, HELP]
+            router("Ctrl+]").read(b"\x1ds\x1dx\x1dj\x1dl\x1dc\x1d?"),
+            [LIST, EXIT, JUMP, LINKS, COPY, HELP]
         );
         assert_eq!(
             router("Ctrl+]").read(b"\x1dL"),
@@ -656,17 +659,17 @@ mod tests {
     }
 
     /// INP-01 (pure input-router supplement): an unknown suffix, including
-    /// d, h, r, uppercase J, S, X, the take-control key (Ctrl+T), Escape
+    /// d, h, r, y, uppercase J, S, X, C, the take-control key (Ctrl+T), Escape
     /// and a whole cursor key, is the prefix and that key, never an action;
     /// the key after it is ordinary again.
     #[test]
     fn an_unknown_suffix_is_the_prefix_and_that_key() {
         let mut router = router("Ctrl+]");
-        let unknown: Vec<_> = b"dhrJSX\x14 \r"
+        let unknown: Vec<_> = b"dhryJSXC\x14 \r"
             .iter()
             .map(|byte| Routed::Unknown(0x1d, Key::Bytes(vec![*byte])))
             .collect();
-        let read: Vec<u8> = b"dhrJSX\x14 \r"
+        let read: Vec<u8> = b"dhryJSXC\x14 \r"
             .iter()
             .flat_map(|byte| [0x1d, *byte])
             .collect();

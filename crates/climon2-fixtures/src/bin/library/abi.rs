@@ -458,6 +458,14 @@ pub fn record(record: &Record) -> Value {
         }
         native::PROGRESS => value["progress"] = progress(unsafe { &record.data.progress }),
         native::FINAL => value["final"] = finished(unsafe { &record.data.r#final }),
+        native::CLIPBOARD => {
+            let clipboard = unsafe { record.data.clipboard };
+            value["clipboard"] = json!({
+                "kind": clipboard.kind,
+                "reserved": clipboard.reserved,
+                "bytes": binary(clipboard.bytes),
+            });
+        }
         _ => {
             if let Some(presented) = presentation(record) {
                 value["presentation"] = presented;

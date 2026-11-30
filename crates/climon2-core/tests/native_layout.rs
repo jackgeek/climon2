@@ -332,6 +332,7 @@ fn assertions() -> Assertions {
         [source, episode_present, episode_id, source_id, title, body]
     );
     record!(checks, Final, [command_result, status]);
+    record!(checks, Clipboard, [kind, reserved, bytes]);
     record!(checks, Record, [tag, reserved, generation, data]);
     union_member!(
         checks,
@@ -351,7 +352,8 @@ fn assertions() -> Assertions {
             barrier,
             geometry,
             r#final,
-            diagnostic
+            diagnostic,
+            clipboard
         ]
     );
     record!(
@@ -519,6 +521,7 @@ fn assertions() -> Assertions {
         FINAL,
         GEOMETRY,
         DIAGNOSTIC,
+        CLIPBOARD,
         ATTACH,
         TAKE_CONTROL,
         HAND_BACK,
@@ -528,6 +531,8 @@ fn assertions() -> Assertions {
         OSC9,
         OSC99,
         OSC777,
+        COPIED,
+        COPY_TOO_LARGE,
         DELIVERY,
         EMPTY,
         TERMINAL,

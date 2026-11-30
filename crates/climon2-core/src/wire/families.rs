@@ -25,9 +25,11 @@ pub enum Family {
     /// Ctrl+Break for the command's console, which only Windows sessions
     /// advertise (#326).
     BreakV1,
+    /// Clipboard copies reported by value (#476).
+    ClipboardV1,
 }
 
-const FAMILIES: [(Family, &str); 8] = [
+const FAMILIES: [(Family, &str); 9] = [
     (Family::DaemonWireV1, "daemon-wire-v1"),
     (Family::MonitorV1, "monitor-v1"),
     (Family::TitleV1, "title-v1"),
@@ -36,6 +38,7 @@ const FAMILIES: [(Family, &str); 8] = [
     (Family::ProgressV1, "progress-v1"),
     (Family::FocusV1, "focus-v1"),
     (Family::BreakV1, "break-v1"),
+    (Family::ClipboardV1, "clipboard-v1"),
 ];
 
 impl Family {

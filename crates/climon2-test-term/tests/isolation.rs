@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use climon2_test_term::Isolation;
+use climon2_test_term::{Isolation, bin_path};
 #[cfg(target_os = "linux")]
 use std::process::Stdio;
 use std::{
@@ -40,9 +40,12 @@ fn assert_owned_until_exit(command: &mut Command) {
     isolation.assert_clean();
 }
 
+/// The marked child is the workspace fixture, not an Apple binary: macOS
+/// hides the environment of its platform binaries (such as `/bin/sleep`)
+/// from other processes, even the same user's, so their marker is never seen.
 #[test]
 fn marked_process_outside_a_terminal_is_owned_until_it_exits() {
-    assert_owned_until_exit(Command::new("/bin/sleep").arg("30"));
+    assert_owned_until_exit(Command::new(bin_path("climon2-fixture")).args(["sleep", "30000"]));
 }
 
 #[cfg(target_os = "linux")]

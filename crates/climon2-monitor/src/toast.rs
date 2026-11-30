@@ -97,6 +97,13 @@ impl Toasts {
         }
     }
 
+    /// A clipboard copy's toast (#476): `label`, with `hint` below it if
+    /// any. Each copy toasts, whatever the ledger holds or the monitor
+    /// views, within the queue's bound.
+    pub(crate) fn copied(&mut self, label: String, hint: Option<String>) {
+        self.queue(Toast { label, hint });
+    }
+
     /// A toast queues behind at most two others, the shown one included,
     /// so however frames batch arrivals the same toasts show; past them,
     /// and until it shows, the [`MORE`] toast stands for every later one.

@@ -2,7 +2,7 @@ use crate::Error;
 use climon2_core::{
     SessionId,
     cli::CommandArgs,
-    config::{Assembly, ConfigSource, ExecConfig},
+    config::{Assembly, ClipboardMode, ConfigSource, ExecConfig},
     layout::{ExecutableLayout, HomeLayout, VersionBinary},
     lifetime::Lifetime,
     metadata::SessionMetadata,
@@ -172,6 +172,7 @@ struct Startup<'a> {
     lifetime: Lifetime,
     max_history_rows: u32,
     assembly: Assembly,
+    clipboard: ClipboardMode,
     metadata: PathBuf,
     socket: PathBuf,
     cwd: PathBuf,
@@ -198,6 +199,7 @@ impl Startup<'_> {
             cwd,
             max_history_rows: config.scrollback.max_rows.get(),
             assembly: config.assembly,
+            clipboard: config.clipboard,
         })
     }
 
@@ -263,6 +265,8 @@ impl Startup<'_> {
             .arg(self.assembly.bytes().to_string())
             .arg("--assembly-ms")
             .arg(self.assembly.lifetime_ms().to_string())
+            .arg("--clipboard")
+            .arg(self.clipboard.as_str())
             .arg("--cwd")
             .arg(&self.cwd);
         if let Some(filter) = filter {

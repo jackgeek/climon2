@@ -2,7 +2,7 @@
 //! the library cannot know. The library asks when it needs an answer, so
 //! none is ever stale; a consumer answers from its own state and never
 //! calls back into the library.
-use crate::toast::Toast;
+use crate::{machine::SessionAt, registry::View, toast::Toast};
 use climon2_core::protocol::TerminalSize;
 
 /// The program that steps a [`Monitor`](crate::Monitor) and shows it on
@@ -10,6 +10,11 @@ use climon2_core::protocol::TerminalSize;
 pub trait Consumer {
     /// Whether a modal of its own covers the selected session.
     fn covered(&self) -> bool;
+
+    /// The row its session list highlights among `rows` (#476): none while
+    /// the list is closed, `Some(None)` while it is open with no row
+    /// highlighted.
+    fn highlighted(&self, rows: &[View]) -> Option<Option<SessionAt>>;
 
     /// Whether the user's window has focus.
     fn focused(&self) -> bool;
