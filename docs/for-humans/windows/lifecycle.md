@@ -425,6 +425,7 @@ the identity check.
 | 7 | Sessions end at sign-out and shutdown, with no status promised. | Documented only; it cannot be tested without ending the run |
 | 8 | Windows 11 build 26100 or newer, documented and not checked at run time. | CI runs `windows-2025` |
 | 9 | The relay has no 143: its console events stop it with 129 (close, sign-out, shutdown) or 130 (Ctrl+C, Ctrl+Break), and a closing console gives it 5 seconds to send each link's Close. | Automated: `relay_windows`, both host models |
+| 10 | The relay's upgrade restart starts the new version's relay and waits for it, so each upgrade leaves one more waiting relay in the console, with no limit (owner, 2026-11-28); a console event or a close after the restart is the new relay's, and both end. | Automated: `upgrade_windows` (REV-08-W) and `handover_windows` |
 
 Self-attach refusal, nested sessions, 127 for a missing command, the
 five-second grace and the leave policy keep their Unix behaviour.

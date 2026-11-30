@@ -36,15 +36,19 @@ the test harness as shell profiles.
 15. The home lock: a lock one process at a time holds on a file in a climon2
     home, released when its holder ends
 16. The host name, which each side of a pairing suggests as its name (#501)
+17. The hand-over: a relay restarting for an upgrade passes its listener and
+    its home's lock to the relay of the new version (#509; on Windows #551,
+    which starts and waits for it, as Windows cannot replace a process)
 
-Seams 11 to 16 serve monitor links
+Seams 11 to 17 serve monitor links
 ([#488](https://github.com/jackgeek/climon2/issues/488)). The link code
 reaches none of them: its callers do, and pass time and randomness in. Each
 has one contract suite, `tests/seam_*.rs` in `climon2-platform`, that every
 platform's implementation passes by itself, Windows included.
 [ADR 0013](0013-windows-link-security.md) governs their Windows form (seams
-11, 12, 15 and 16): the private descriptor on `links/`, how a key file is
-replaced, the home lock and the relay's listener.
+11, 12, 15, 16 and 17): the private descriptor on `links/`, how a key file is
+replaced, the home lock, the relay's listener and the handle list that hands
+the last two on.
 
 More seams may emerge after the first release. Everything else counts as platform-neutral.
 
