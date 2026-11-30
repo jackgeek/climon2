@@ -16,6 +16,7 @@ pub mod metadata;
 pub mod monitor;
 mod names;
 pub mod native;
+pub mod owner;
 pub mod pairing;
 pub mod preferences;
 pub mod protocol;

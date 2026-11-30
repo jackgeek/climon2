@@ -25,6 +25,17 @@ pub enum CliArgs {
     Kill(Selector),
     Monitor(MonitorArgs),
     Relay(RelayArgs),
+    /// `home`: the climon2 home, its owner and whether this host owns it.
+    Home,
+    /// `home release [--force]`: remove the home's owner record (ADR 0014);
+    /// `--force` releases it while it holds sessions, this host's or another's.
+    HomeRelease {
+        force: bool,
+    },
+    /// A command the home owner check can refuse, given `--force` as its first
+    /// argument: a home another host owns, or whose owner record cannot be read,
+    /// is used anyway, unclaimed (ADR 0014).
+    Forced(Box<CliArgs>),
     Help,
     Version,
 }
@@ -38,7 +49,7 @@ impl UsageError {
     }
 }
 
-pub const USAGE: &str = "usage: c2 exec|x [--headless|-h] [--nested|-n] <command> [args...] | attach|a <session-id> | kill|k <session-id> | list|l [--json] | monitor|m [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--listen <ip>:<port>]";
+pub const USAGE: &str = "usage: c2 exec|x [--force] [--headless|-h] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]";
 
 impl fmt::Display for UsageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -49,6 +60,14 @@ impl fmt::Display for UsageError {
 impl std::error::Error for UsageError {}
 
 impl CliArgs {
+    /// The command itself, and whether `--force` was given before its arguments.
+    pub fn unforced(self) -> (Self, bool) {
+        match self {
+            Self::Forced(command) => (*command, true),
+            command => (command, false),
+        }
+    }
+
     /// Arguments exclude argv[0]. Once the command is read, no trailing argument
     /// is interpreted by climon2; empty and non-Unicode arguments stay intact.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
@@ -60,7 +79,7 @@ impl CliArgs {
             .iter()
             .find(|command| name.is_some_and(|name| command.is_named(name)))
         {
-            Some(command) => (command.parse)(remaining),
+            Some(command) => command.parse_forcible(remaining),
             None => parse_flag(name, &remaining),
         }
     }
@@ -76,51 +95,77 @@ pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 type Parser = fn(Vec<OsString>) -> Result<CliArgs, UsageError>;
 
-/// A command: its full name, its single-letter shortcut (a pure synonym) and
-/// its parser.
+/// A command: its full name, its single-letter shortcut (a pure synonym), its
+/// parser, and whether it takes `--force` first: attach, kill, list, monitor
+/// and relay, which the home owner check can refuse. `exec` takes it among
+/// its own options.
 struct Subcommand {
     name: &'static str,
     shortcut: &'static str,
     parse: Parser,
+    forcible: bool,
 }
 
 impl Subcommand {
+    /// `--force` only as the first argument, once: a second is the command's
+    /// own, as `exec`'s options are.
+    fn parse_forcible(&self, arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+        match arguments.split_first() {
+            Some((first, rest)) if self.forcible && first == "--force" => {
+                (self.parse)(rest.to_vec()).map(|command| forced(command, true))
+            }
+            _ => (self.parse)(arguments),
+        }
+    }
+
     fn is_named(&self, name: &str) -> bool {
         name == self.name || name == self.shortcut
     }
 }
 
 /// Every command, in usage order.
-const SUBCOMMANDS: [Subcommand; 6] = [
+const SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         name: "exec",
         shortcut: "x",
         parse: parse_exec,
+        forcible: false,
     },
     Subcommand {
         name: "attach",
         shortcut: "a",
         parse: |arguments| parse_selector(arguments, CliArgs::Attach),
+        forcible: true,
     },
     Subcommand {
         name: "kill",
         shortcut: "k",
         parse: |arguments| parse_selector(arguments, CliArgs::Kill),
+        forcible: true,
     },
     Subcommand {
         name: "list",
         shortcut: "l",
         parse: parse_list,
+        forcible: true,
     },
     Subcommand {
         name: "monitor",
         shortcut: "m",
         parse: |arguments| MonitorArgs::parse(arguments).map(CliArgs::Monitor),
+        forcible: true,
     },
     Subcommand {
         name: "relay",
         shortcut: "r",
         parse: |arguments| RelayArgs::parse(arguments).map(CliArgs::Relay),
+        forcible: true,
+    },
+    Subcommand {
+        name: "home",
+        shortcut: "h",
+        parse: parse_home,
+        forcible: false,
     },
 ];
 
@@ -136,7 +181,7 @@ fn parse_flag(name: Option<&str>, remaining: &[OsString]) -> Result<CliArgs, Usa
 fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     let mut args = arguments.into_iter().peekable();
     let options = exec_options(&mut args);
-    Ok(CliArgs::Exec {
+    let exec = CliArgs::Exec {
         lifetime: if options.contains(&ExecOption::Headless) {
             Lifetime::Headless
         } else {
@@ -148,20 +193,34 @@ fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
             NestedStart::Warned
         },
         command: command(args)?,
-    })
+    };
+    Ok(forced(exec, options.contains(&ExecOption::Force)))
 }
 
-/// exec's options, each with a short form.
+/// `command`, given `--force` or not (ADR 0014).
+fn forced(command: CliArgs, force: bool) -> CliArgs {
+    if force {
+        CliArgs::Forced(Box::new(command))
+    } else {
+        command
+    }
+}
+
+/// exec's options. `--force` (ADR 0014) is one of them, so it goes in any
+/// order with the others, as the other commands' only option it comes first.
 #[derive(Clone, Copy, PartialEq)]
 enum ExecOption {
     Headless,
     Nested,
+    Force,
 }
 
-/// Each of exec's options: its long form and its short form.
-const EXEC_OPTIONS: [(&str, &str, ExecOption); 2] = [
+/// Each of exec's options: its long form and its short form. `--force` has
+/// no short form, so its long form stands in for one.
+const EXEC_OPTIONS: [(&str, &str, ExecOption); 3] = [
     ("--headless", "-h", ExecOption::Headless),
     ("--nested", "-n", ExecOption::Nested),
+    ("--force", "--force", ExecOption::Force),
 ];
 
 impl ExecOption {
@@ -207,6 +266,23 @@ fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     match arguments.as_slice() {
         [] => Ok(CliArgs::List { json: false }),
         [flag] if flag == "--json" => Ok(CliArgs::List { json: true }),
+        _ => Err(UsageError),
+    }
+}
+
+/// `home` takes nothing, or `release` and then optionally `--force`.
+fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+    match arguments.split_first() {
+        None => Ok(CliArgs::Home),
+        Some((action, flags)) if action == "release" => parse_release(flags),
+        Some(_) => Err(UsageError),
+    }
+}
+
+fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {
+    match flags {
+        [] => Ok(CliArgs::HomeRelease { force: false }),
+        [flag] if flag == "--force" => Ok(CliArgs::HomeRelease { force: true }),
         _ => Err(UsageError),
     }
 }
