@@ -86,3 +86,27 @@ fn held(home: &HomeLayout, paired: crate::Paired) -> Outcome {
 fn run(_: &HomeLayout, _: &str, _: Pin, _: u32) -> Outcome {
     Err(super::roster::UNSUPPORTED.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    /// A pairing whose thread ended without an outcome ends as "the
+    /// pairing ended", and another may start; one still running has no
+    /// outcome yet.
+    #[test]
+    fn a_pairing_that_ends_without_an_outcome_is_over() {
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::new(AtomicBool::new(false)));
+        let (running, outcome) = mpsc::channel();
+        remote.pairing = Some(outcome);
+        assert!(remote.paired().is_none());
+        assert!(remote.pairing.is_some());
+
+        drop(running);
+        let ended = remote.paired().expect("the pairing is over");
+        assert_eq!(ended.unwrap_err(), "the pairing ended");
+        assert!(remote.pairing.is_none());
+        assert!(remote.paired().is_none());
+    }
+}
