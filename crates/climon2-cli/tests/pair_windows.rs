@@ -19,14 +19,14 @@ use climon2_link_peers::{
     proxy::{Direction, Proxy},
     stand_in::{Defect, StandInRelay},
 };
-use climon2_test_term::{HostModel, rerun_outside};
+use climon2_test_term::HostModel;
 use serde_json::Value;
 use std::{process::Output, time::Duration};
 use support::{
     TIMEOUT,
     hub::{Hub, lists},
     pair::{
-        RELAYED, RelayHome, fingerprint, host_name, interrupter, links_file, messages,
+        RELAYED, RelayHome, fingerprint, host_name, interrupter, links_file, messages, outside,
         pair_in_terminal, says, times,
     },
     wait,
@@ -35,8 +35,6 @@ use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
 const MODEL: HostModel = HostModel::WindowsTerminal;
 
 /// The opening request's and reply's sizes, and where the purpose stands.
@@ -50,13 +48,6 @@ const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 #[test]
 fn climon2_interrupter() {
     interrupter();
-}
-
-/// Runs `body` outside every job, as the test `name`.
-fn outside(name: &str, body: impl FnOnce()) {
-    if !rerun_outside(name, OUTSIDE) {
-        body();
-    }
 }
 
 /// A relay and a hub, or `None` where `pwsh` is missing locally.
