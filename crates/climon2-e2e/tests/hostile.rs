@@ -22,7 +22,6 @@ use support::{
     Package, TIMEOUT,
     hostile::{Heard, HostileRelay, Plan},
     kill_session,
-    library::archive,
     pair::{RelayHome, headless, hub_monitor_with, leave, lists, pair, pair_piped, rename, rows},
     type_until,
 };
@@ -475,30 +474,20 @@ const RELAYED: &str = "/bin/bash -c until";
 /// The hub monitor's local session: it shows [`LOCAL`], then writes back
 /// what it is sent, without echo, so that only it shows what is typed.
 const LOCAL: &str = "LOCAL-CONTENT";
-const LOCAL_COMMAND: &str = "/bin/sh -c stty -echo; echo LOCAL-CONTENT; exec cat";
+/// What the local session runs after its status report, and its row
+/// shows.
+const LOCAL_COMMAND: &str = "stty -echo; echo LOCAL-CONTENT; exec cat";
 
-/// A local session of `hub`'s that shows [`LOCAL`] and writes back input,
-/// its daemon reading a status clock nothing advances: only what an
-/// application reports changes its status, and this one reports nothing.
-/// A release archive's daemon has no clock hook, so there it is given none
-/// and reads the real clock.
+/// A local session of `hub`'s that shows [`LOCAL`] and writes back input.
+/// It first reports a root OSC 7501 `clear`, so that its status is Idle on
+/// any clock. Without it, the daemon's heuristic would count the line as
+/// agent work and ask for attention ten quiet seconds later, on the real
+/// clock a release archive's daemon reads. After `clear`, the line falls
+/// in the fallback grace, which counts no output as work, and the
+/// heuristic that resumes after it takes the line as its baseline.
 fn local_session(hub: &Package) -> String {
-    let clock = hub.isolation.home().join("clock");
-    fs::write(&clock, "1800000000000").unwrap();
-    let mut hooks = Vec::new();
-    if !archive() {
-        hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
-    }
-    let script = "stty -echo; echo LOCAL-CONTENT; exec cat";
-    let output = support::scripted_with(
-        hub,
-        "c2",
-        &["exec", "--headless", "/bin/sh", "-c", script],
-        std::process::Stdio::piped(),
-        &hooks,
-    );
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let script = format!("printf '\\033]7501;state=clear\\033\\\\'; {LOCAL_COMMAND}");
+    headless(hub, &["/bin/sh", "-c", &script])
 }
 
 /// Types `mark` into the local session, which the hub monitor controls,
