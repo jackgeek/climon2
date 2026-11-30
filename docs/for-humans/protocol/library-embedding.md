@@ -368,7 +368,7 @@ can terminate the monitor and every hosted client. No new session-survival
 guarantee exists: [ordinary sessions](../../../GLOSSARY.md#sessions) retain the
 daemon's existing [leave policy](../../../GLOSSARY.md#attachment-and-control) and
 agreed succession.
-[Headless sessions](../../../GLOSSARY.md#sessions) explicitly survive zero
+[Kept sessions](../../../GLOSSARY.md#sessions) explicitly survive zero
 clients even after later attachment loss, until completion or
 [Kill](../../../GLOSSARY.md#attachment-and-control); that lifetime
 exception is implemented and adds no native-crash isolation.
