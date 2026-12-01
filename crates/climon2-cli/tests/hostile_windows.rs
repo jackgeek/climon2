@@ -61,7 +61,7 @@ fn local_session(hub: &Hub) -> String {
     let output = hub.c2(
         &[
             "exec",
-            "--headless",
+            "--detached",
             pwsh.to_str().unwrap(),
             "-NoLogo",
             "-NoProfile",
@@ -147,7 +147,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
             let units = broken(&relay);
             assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
             lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
-            let later = yak.headless(
+            let later = yak.kept(
                 "param($Dir)\n\
                  [Console]::Write(\"$([char]27)]2;Later$([char]7)\")\n\
                  while (-not (Test-Path \"$Dir\\finish\")) { Start-Sleep -Milliseconds 100 }\n",

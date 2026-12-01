@@ -98,7 +98,7 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
     });
 }
 
-/// A headless session of the second-release fixture on `relay`'s machine,
+/// A kept session of the second-release fixture on `relay`'s machine,
 /// made by that release's CLI and served by its daemon, whose title names
 /// the daemon's release until the work folder holds `finish`; its id.
 fn second_release_session(relay: &RelayHome) -> String {
@@ -119,7 +119,7 @@ while (-not (Test-Path "$Dir\finish")) {
     let cli = relay.package.folder.join(SECOND).join("climon2-cli.exe");
     let mut command = Command::new(cli);
     let output = climon2_test_term::process_outside_any_session(&mut command)
-        .args(["exec", "--headless"])
+        .args(["exec", "--detached"])
         .arg(controlled_pwsh().unwrap())
         .args([
             "-NoLogo",

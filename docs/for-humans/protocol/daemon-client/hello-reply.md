@@ -59,11 +59,11 @@ attachments, but zero attachments cannot have a controller.
 An [ordinary session](../../../../GLOSSARY.md#sessions) is `starting` until its
 first attachment, and `detached` after an accepted final
 [detach](../../../../GLOSSARY.md#attachment-and-control). A
-[headless session](../../../../GLOSSARY.md#sessions) is never `starting`: it is
+[kept session](../../../../GLOSSARY.md#sessions) is never `starting`: it is
 `detached` whenever it has no attachment, from the moment it is created and
 after any later departure, including an unexpected loss. In both cases
 `detached` means the session keeps running without a client. No lifecycle
-value was added for headless sessions.
+value was added for kept sessions.
 
 ## Acceptance and failures
 
@@ -85,7 +85,7 @@ the current lifecycle advertisement or silently repurpose its existing fields.
 **Sources:** [implementation](../../../../crates/climon2-core/src/protocol.rs),
 [hello advertisements](../../../../crates/climon2-core/src/hello.rs),
 [hello tests](../../../../crates/climon2-core/tests/hello.rs), and the daemon's
-headless-session [lifecycle tests](../../../../crates/climon2-daemon/tests/lifecycle.rs).
+kept-session [lifecycle tests](../../../../crates/climon2-daemon/tests/lifecycle.rs).
 
 ## Revision 1 advertisement
 

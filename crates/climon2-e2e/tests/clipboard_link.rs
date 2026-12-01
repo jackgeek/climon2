@@ -24,7 +24,7 @@ use support::{
     remote::*,
 };
 
-/// A headless session titled `title`, reporting Running, that prints
+/// A kept session titled `title`, reporting Running, that prints
 /// whatever `$HOME/<title>.copy` holds, then removes it, until
 /// `$HOME/finish` exists.
 fn copying(package: &Package, title: &str) -> String {
@@ -34,7 +34,7 @@ fn copying(package: &Package, title: &str) -> String {
          if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; \
          rm \"$HOME/{title}.copy\"; fi; sleep 0.05; done"
     );
-    headless(package, &script)
+    kept(package, &script)
 }
 
 /// Has the [`copying`] session `title` print `bytes`, once it has printed

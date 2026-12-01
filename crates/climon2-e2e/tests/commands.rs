@@ -22,13 +22,13 @@ use std::{
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, headless, host_name, hub_monitor, hub_monitor_with, leave, links_file, lists,
-        pair, pair_piped, piped, says, strip, times,
+        RelayHome, host_name, hub_monitor, hub_monitor_with, kept, leave, links_file, lists, pair,
+        pair_piped, piped, says, strip, times,
     },
     scripted,
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// What a hub monitor's strip says while another monitor holds the links.
@@ -164,7 +164,7 @@ fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
 #[test]
 fn sto_05_a_second_monitor_takes_the_links_over_once_the_first_exits() {
     let hub = Package::new();
-    let local = headless(
+    let local = kept(
         &hub,
         &[
             "/bin/bash",

@@ -519,7 +519,7 @@ thread, free a still-borrowed delivery, unload running code, or claim false deta
 join. A monitor-owned delivery leak/shared allocator failure is monitor-fatal;
 client-local failure stays local only with provably safe cleanup.
 Native abort/fault and uncatchable signals retain their lack of cleanup guarantees.
-An ordinary non-headless session may end under existing leave policy on client
+An ordinary session may end under existing leave policy on client
 loss; this specification adds no universal session-survival promise.
 
 ## Passive retry

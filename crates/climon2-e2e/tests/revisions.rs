@@ -182,10 +182,10 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
     hub.assert_clean();
 }
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 
-/// A headless session of the second-release fixture on `package`'s
+/// A kept session of the second-release fixture on `package`'s
 /// machine, made by that release's CLI and served by its daemon, whose
 /// title names the daemon's release for two minutes; its ID.
 fn second_release_session(package: &Package) -> String {
@@ -195,7 +195,7 @@ printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"; sleep 0.
     let output = scripted(
         package,
         &cli,
-        &["exec", "--headless", "/bin/bash", "-c", script],
+        &["exec", "--detached", "/bin/bash", "-c", script],
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()

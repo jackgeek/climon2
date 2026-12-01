@@ -380,7 +380,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
 #[test]
 fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     let (hub, relay) = linked(&["yak"]);
-    headless(
+    kept(
         &relay.package,
         "printf '\\033]2;Flood\\007'; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
          do head -c 65536 /dev/zero | tr '\\0' x; done",

@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
 /// The take-control key, Ctrl+T.
@@ -32,7 +32,7 @@ pub const T0: u64 = 1_800_000_000_000;
 /// written to `$HOME/<title>.say`, until `$HOME/finish` exists or two
 /// minutes pass.
 pub fn watched(package: &Package, title: &str) -> String {
-    headless(package, &watching(title))
+    kept(package, &watching(title))
 }
 
 /// What a [`watched`] session titled `title` runs.
@@ -87,9 +87,9 @@ pub fn listed(package: &Package) -> Vec<String> {
     package.list().iter().map(id_of).collect()
 }
 
-/// A headless session running `script` in bash on `package`'s machine,
+/// A kept session running `script` in bash on `package`'s machine,
 /// its daemon reading a status clock nothing advances ([`T0`]).
-pub fn headless(package: &Package, script: &str) -> String {
+pub fn kept(package: &Package, script: &str) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut hooks = Vec::new();
@@ -99,7 +99,7 @@ pub fn headless(package: &Package, script: &str) -> String {
     let output = super::scripted_with(
         package,
         "c2",
-        &["exec", "--headless", "/bin/bash", "-c", script],
+        &["exec", "--detached", "/bin/bash", "-c", script],
         std::process::Stdio::piped(),
         &hooks,
     );

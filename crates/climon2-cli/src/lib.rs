@@ -17,7 +17,7 @@ mod sibling;
 use climon2_core::{
     cli::{CliArgs, CommandArgs},
     layout::{ExecutableLayout, VersionBinary},
-    lifetime::Lifetime,
+    lifetime::Start,
     monitor::MonitorArgs,
     owner::Refusal,
     relay::RelayArgs,
@@ -34,8 +34,8 @@ use std::{ffi::OsString, io, path::Path, time::SystemTime};
 /// How the CLI fails: the thin main prints it and exits with its code.
 pub use climon2_core::failure::Failure as Error;
 
-/// Arguments exclude argv[0]. Success is a final status, except successful
-/// ordinary exec or attach, which replace this process with the metadata
+/// Arguments exclude argv[0]. Success is a final status, except a successful
+/// exec that attaches, or attach, which replace this process with the metadata
 /// version's client, and monitor and relay, which replace it with this
 /// version's monitor and relay.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
@@ -66,7 +66,7 @@ fn home_command(arguments: &CliArgs) -> Option<ownership::Action> {
 /// The subcommands that need a home this host owns; help and version are
 /// answered here.
 enum Work {
-    Exec(Lifetime, NestedStart, CommandArgs),
+    Exec(Start, NestedStart, CommandArgs),
     List { json: bool },
     Handoff(Handoff),
 }
@@ -83,10 +83,10 @@ enum Handoff {
 fn work(arguments: CliArgs) -> Result<Work, String> {
     match arguments {
         CliArgs::Exec {
-            lifetime,
+            start,
             nested,
             command,
-        } => Ok(Work::Exec(lifetime, nested, command)),
+        } => Ok(Work::Exec(start, nested, command)),
         CliArgs::List { json } => Ok(Work::List { json }),
         other => handoff(other).map(Work::Handoff),
     }

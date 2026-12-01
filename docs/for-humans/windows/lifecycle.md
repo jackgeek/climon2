@@ -8,7 +8,7 @@ launcher's hand-off ([#315](https://github.com/jackgeek/climon2/issues/315));
 [identity and liveness](#identity-and-liveness)
 ([#316](https://github.com/jackgeek/climon2/issues/316));
 [starting the daemon](#starting-the-daemon), its session job and
-[the command](#starting-the-command) for `exec --headless`
+[the command](#starting-the-command) for `exec --detached`
 ([#317](https://github.com/jackgeek/climon2/issues/317)); `c2 kill`, which
 hangs the session up through the client and its library
 ([#318](https://github.com/jackgeek/climon2/issues/318)); the CLI's
@@ -184,7 +184,7 @@ When the host closes while a client is attached, the client, the CLI and the
 launcher end with 129 (see [Hand-offs](#hand-offs)). The daemon is not on the
 host's console, so it only loses the client, and the
 [leave policy](../../../GLOSSARY.md) applies as on Unix: an ordinary session
-whose last client is lost hangs up and ends, a headless one keeps running, and
+whose last client is lost hangs up and ends, a kept one keeps running, and
 a session already detached is untouched. An ordinary session that nobody
 attaches to within five seconds of its start ends the same way. After
 `c2 kill`, every attached client exits with the leader's status at its full

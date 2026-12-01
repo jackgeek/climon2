@@ -16,7 +16,7 @@ use support::{
     Package, TIMEOUT,
     hostile::{Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, headless, hub_monitor_with, leave, lists, pair, pair_piped, rename, rows},
+    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
     played::*,
     type_until,
 };
@@ -64,7 +64,7 @@ fn controls(text: &str) -> Vec<char> {
 #[test]
 fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     let hub = Package::new();
-    let local = headless(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &["/bin/sleep", "120"]);
     let [first, second, refused] = [id(1), id(2), id(3)];
     let played = BTreeMap::from([
         (first, Played::Titled(TITLES[0])),
@@ -147,7 +147,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     hub.assert_clean();
 }
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 /// The hub monitor's local session: it shows [`LOCAL`], then writes back
 /// what it is sent, without echo, so that only it shows what is typed.
@@ -165,7 +165,7 @@ const LOCAL_COMMAND: &str = "stty -echo; echo LOCAL-CONTENT; exec cat";
 /// heuristic that resumes after it takes the line as its baseline.
 fn local_session(hub: &Package) -> String {
     let script = format!("printf '\\033]7501;state=clear\\033\\\\'; {LOCAL_COMMAND}");
-    headless(hub, &["/bin/sh", "-c", &script])
+    kept(hub, &["/bin/sh", "-c", &script])
 }
 
 /// Types `mark` into the local session, which the hub monitor controls,
@@ -229,7 +229,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
         &mut monitor,
         &[&["local", LOCAL_COMMAND], &["Idle", "yak", RELAYED]],
     );
-    let later = headless(&yak.package, &["/bin/sleep", "121"]);
+    let later = kept(&yak.package, &["/bin/sleep", "121"]);
     lists(
         &mut monitor,
         &[

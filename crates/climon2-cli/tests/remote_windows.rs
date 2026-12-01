@@ -74,7 +74,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
             );
             assert!(!monitor.screen().contains("--listen"), "its own session");
 
-            let later = yak.headless(&titled("Later"));
+            let later = yak.kept(&titled("Later"));
             lists(
                 &mut monitor,
                 &[
@@ -127,8 +127,8 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
             };
             let hub = Hub::new(serde_json::json!({})).unwrap();
             paired(&hub, &mut relay, "yak");
-            let stopped = relay.headless(&titled("Stopped"));
-            let ended = relay.headless(&titled("Ended"));
+            let stopped = relay.kept(&titled("Stopped"));
+            let ended = relay.kept(&titled("Ended"));
             let mut monitor = hub.monitor(MODEL);
             let all: [&[&str]; 3] = [&["yak", RELAYED], &["yak", "Stopped"], &["yak", "Ended"]];
             lists(&mut monitor, &all);
