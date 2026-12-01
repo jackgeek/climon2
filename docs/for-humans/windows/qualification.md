@@ -476,6 +476,39 @@ it reads again; the monitor itself never waits in a write. The
 Unix monitor, client-library and headless `exec` suites themselves do not
 build on Windows yet.
 
+## Monitor link scenarios
+
+Monitor links ([#488](https://github.com/jackgeek/climon2/issues/488)) run on
+Windows as the [monitor-link acceptance document](../behaviour/monitor-link/acceptance.md)
+lays out: its Relay and Pair scenarios, under the Windows Terminal model, in the
+Windows Test job and, against the release zip, in its archive run. The relay's
+own interface also runs under the VS Code model (`relay_windows.rs`), and the hub
+monitor's terminal-facing scenarios run under both (`monitor_links_windows.rs`).
+A scenario whose Windows behaviour differs is run as its Windows form instead:
+`RLY-02-W`, `REV-06-W`, `REV-08-W` and `SEC-07-W`. The Windows-only scenarios
+`WLNK-nn` are in the same document.
+
+Release qualification reads that document itself (#553) and records for
+`windows-x86_64` every scenario with a Relay or Pair layer, at those layers
+only, the Windows forms in their scenarios' places. Pair is proven only by the
+archive run, as Monitor is; Relay by either run. The scenarios' other layers
+(Link, Contract, Monitor, Fault) are proven by the crates' own tests on every
+platform. An ID defined in this document and in either acceptance document is
+an error, so the documents' IDs stay distinct. `LIM-13` is not run on
+Windows, as [`PERF-01`](../behaviour/monitor/acceptance.md) is not.
+
+`WLNK-04`, the sign-out and shutdown console events, cannot be delivered to a
+process by a test, so its Relay case is never passed by a run. Checklist item
+`WINM-20` is its evidence: once `WINM-20` passes on a release candidate, the
+owner records a disposition for `WLNK-04` Relay that cites it (owner,
+2026-11-30). A closed console, which the relay handles the same way, is run
+automatically.
+
+No scenario pairs Windows with macOS or Linux: the content fixtures recorded on
+each platform and replayed on every other (`WLNK-06`) and the checklist items
+`WINM-17` to `WINM-20` below are the only evidence that they work together
+(owner, 2026-11-28).
+
 ## Manual checklist
 
 The real applications cannot run in CI, so a person runs this checklist once
@@ -512,6 +545,10 @@ passed record for every host its row names:
 | `WINM-14` | Switch between them with the selector, and type | Typed input reaches only the selected session | Host manual | Windows Terminal, VS Code |
 | `WINM-15` | Make a session need attention, then press the prefix followed by `j` | A toast is raised, and the prefix and `j` jump to the session | Host manual | Windows Terminal, VS Code |
 | `WINM-16` | Resize the window, then exit the monitor | The monitor re-renders, and both sessions keep running | Host manual | Windows Terminal, VS Code |
+| `WINM-17` | Start `c2 relay --listen` on the machine's LAN or Tailscale address, pair it from a hub monitor on macOS or Linux, and drive one of its sessions from there | The hub monitor lists the session, takes control and types into it | Host manual | Windows Terminal, VS Code |
+| `WINM-18` | Pair this machine's hub monitor with a relay on macOS or Linux, and drive one of its sessions | The hub monitor lists the session, takes control and types into it | Host manual | Windows Terminal, VS Code |
+| `WINM-19` | Close the Windows relay's tab or panel while a hub monitor is linked | The hub monitor shows why the link ended, and the relay's sessions keep running | Host manual | Windows Terminal, VS Code |
+| `WINM-20` | Once per release candidate, with a hub monitor on macOS or Linux linked to a relay on this machine, sign out of Windows; if it is cheap to repeat, shut down instead (`WLNK-04`) | The hub monitor shows the link ended because the relay stopped, not as a lost connection | Host manual | Windows Terminal, VS Code |
 
 `WINM-04`, `WINM-05` and `WINM-12` use a headless session because closing the
 host, or reloading a VS Code task terminal, ends the attached client as an
@@ -519,8 +556,19 @@ accident would, and an ordinary session then ends under the
 [leave policy](../guide/commands.md#sessions); only a headless session keeps
 running.
 
-Signing out and shutting down are not checklist items: sessions end with
-them and no status is promised.
+Signing out and shutting down are not checklist items for sessions: sessions
+end with them and no status is promised. `WINM-20` checks only that a linked
+relay leaves its hub monitor cleanly.
+
+`WINM-17` to `WINM-20` need a second machine, macOS or Linux, on the same
+network or tailnet; they and the content fixtures are the only evidence that
+Windows and the other platforms link to each other.
+
+**Observation, not an item.** When the relay first listens on a network
+address, and again after an upgrade restart, record what Windows Defender
+Firewall did: whether it prompted, and for which program. climon2 changes no
+rule; an administrator may add the port-based allow rule the user guide
+gives ([#545](https://github.com/jackgeek/climon2/issues/545)).
 
 **Observation, not an item.** In Windows Terminal with the Store build of
 `pwsh` as the session's shell, start a hidden program

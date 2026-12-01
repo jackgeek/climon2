@@ -109,7 +109,7 @@ pub(crate) struct Candidate {
 }
 
 /// A manual record: a Host manual check (FOC-02), a Windows manual checklist
-/// item (WINM-01 to WINM-16) or a documentation review.
+/// item (WINM-01 to WINM-20) or a documentation review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Manual {
     pub(crate) scenario: String,

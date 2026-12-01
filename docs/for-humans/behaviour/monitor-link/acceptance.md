@@ -309,16 +309,20 @@ crates, which is left to the implementation.
 ### What Windows runs
 
 The Windows test job runs the whole Link layer and replays every fixture,
-which proves the link code is the same there. Seam suites, Relay and Pair
-scenarios on Windows, and content fixtures recorded on Windows, are specified
-under [Windows](#windows) and wait for Stack W to build them.
+which proves the link code is the same there. It also runs the seam suites,
+the Relay and Pair scenarios specified under [Windows](#windows), and the
+hub-side replay of every platform's content fixtures, Windows' own among them
+(Stack W, #544 to #553). Release qualification records the Relay and Pair
+scenarios for `windows-x86_64`
+([Windows host and shell qualification](../../windows/qualification.md#monitor-link-scenarios)).
 
 ## Windows
 
 Monitor links were extended to Windows on 2026-11-28, at both ends. **Stack W**
 is the set of tickets that builds them there. The developer accepted the
 scenario rows in this section, and the Windows forms beside the scenarios they
-replace, on 2026-11-28. None has run yet.
+replace, on 2026-11-28; the owner added REV-06-W on 2026-11-30. All of them
+run in the Windows Test job.
 
 A scenario whose Windows behaviour differs has a **Windows form**, with the
 same ID and a `-W` suffix, in the same table as the scenario: RLY-02-W,
@@ -327,9 +331,10 @@ Scenarios that exist only on Windows are numbered `WLNK-nn` and listed below.
 On Windows the Relay scenarios run under both
 [host models](../../windows/qualification.md) of the Windows qualification
 document and the Pair scenarios under its Windows Terminal model. LIM-13 is
-not run on Windows. No scenario pairs Windows with macOS or Linux: the
-[content fixtures](#content-fixtures) recorded on each platform are that
-evidence.
+not run on Windows, as PERF-01 is not. No scenario pairs Windows with macOS
+or Linux: the [content fixtures](#content-fixtures) recorded on each platform,
+and the manual checklist's `WINM-17` to `WINM-20`, are that evidence (owner,
+2026-11-28).
 
 Windows has no file modes. There, owner-only means climon2's **private
 descriptor**
@@ -417,7 +422,7 @@ Windows can later be recorded from a Windows session without a Windows relay.
 
 | Decision | Why |
 |---|---|
-| T1 | It scopes the threat model to macOS and Linux and promises no behaviour. |
+| T1 | It scopes the threat model; on Windows [ADR 0013](../../../adr/0013-windows-link-security.md) extends it, and the Windows scenarios above hold its promises. |
 | L7 | `c2 exec --keep` and `--detached` are specified and built outside this map, by [Add c2 exec --keep and --detached for sessions that outlive their clients](https://github.com/jackgeek/climon2/issues/423). |
 | ST11 | Withdrawn by RT14, which REV-08 and AUTH-03 cover. |
 | ST16 | A glossary definition. |
@@ -429,14 +434,17 @@ Each of the following must be built before the scenarios that need it can
 run. Struck through are those that exist:
 
 - ~~the Link layer's harness, which supplies time and randomness~~ (#492);
-- ~~the on-path proxy and the link peer stand-in~~ (#501, test-only, in
-  `climon2-e2e`'s test support);
+- ~~the on-path proxy and the link peer stand-in~~ (#501; since #550 in the
+  test-only `climon2-link-peers`, which builds on every platform);
 - ~~a harness that runs two climon2 homes on one host and joins them over
-  loopback~~ (#501, likewise);
+  loopback~~ (#501 in `climon2-e2e`'s test support; on Windows #550, in
+  `climon2-cli`'s);
 - the test-build clock hook for the relay, and the same for the monitor's
   redial timer;
 - ~~the capture command for content fixtures~~ (#518, `cargo run -p
-  climon2-e2e --example capture_content`);
+  climon2-e2e --example capture_content`; on Windows #552,
+  `CLIMON2_CAPTURE_CONTENT=1 cargo test -p climon2-cli --test
+  capture_content_windows`);
 - ~~the extension of the `cargo metadata` workspace test~~ (#492).
 
 The monitor's
@@ -446,7 +454,8 @@ per-test isolation and the packaged-test route.
 
 ## Deferred scope
 
-No gate here covers monitor links on Windows beyond
-[what Windows runs](#what-windows-runs), a relay with no terminal, the relay's
-upgrade restart on Windows, or rendezvous plugins. Relay chaining and more
+No gate here covers a relay with no terminal, or rendezvous plugins. On
+Windows, the test-build clock hooks of the relay and the monitor are not
+built, so scenarios that move them there wait in real time (LOSS-07) or are
+proven on macOS and Linux. Relay chaining and more
 than one hub monitor per relay at a time are outside the specification.
