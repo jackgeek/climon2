@@ -402,11 +402,27 @@ fn a_process_whose_name_is_not_utf8_leaves_the_sweep_intact() {
             .spawn()
             .unwrap(),
     );
-    let name = fs::read(format!("/proc/{}/comm", bystander.0.id())).unwrap();
+    let name = renamed(bystander.0.id());
     assert!(name.contains(&0xff), "{name:?}");
 
     let run = fixture.run("pass", None);
     assert!(run.status.success(), "{}", run.output);
+}
+
+/// The name of process `pid` once its exec has renamed it, or after ten seconds whatever
+/// name it has. `spawn` returns once the child's exec has let go of the parent's memory,
+/// which the kernel does before it renames the child, so a first read can still find the
+/// forked test thread's name.
+#[cfg(target_os = "linux")]
+fn renamed(pid: u32) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let name = fs::read(format!("/proc/{pid}/comm")).unwrap();
+        if name.contains(&0xff) || Instant::now() >= deadline {
+            return name;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A process the test started, killed when the test ends however it ends.
