@@ -174,13 +174,13 @@ fn pair(words: Words) -> Option<Link> {
         relays,
         name,
         address: None,
-        json: false,
+        json,
     } = words
     else {
         return None;
     };
     let relay = one(relays)?;
-    Some(Link::Pair { relay, name })
+    (!json).then_some(Link::Pair { relay, name })
 }
 
 /// `list` takes nothing but `--json`.
@@ -203,14 +203,11 @@ fn edit(words: Words) -> Option<Link> {
         relays,
         name,
         address,
-        json: false,
-    } = words
-    else {
-        return None;
-    };
+        json,
+    } = words;
     let relay = one(relays)?;
     let edit = Edit::of(name, address)?;
-    Some(Link::Edit { relay, edit })
+    (!json).then_some(Link::Edit { relay, edit })
 }
 
 /// The one relay of `relays`, if there is exactly one.
@@ -273,12 +270,12 @@ impl Words {
             relays,
             name: None,
             address: None,
-            json: false,
+            json,
         } = self
         else {
             return None;
         };
-        one(relays)
+        one(relays).filter(|_| !json)
     }
 }
 

@@ -243,12 +243,10 @@ impl LinksDialog {
             _ => return,
         };
         let at = self.highlighted(relays);
-        let index = at.map_or(0, |at| {
-            relays
-                .iter()
-                .position(|relay| relay == at)
-                .unwrap_or_default()
-        });
+        let index = relays
+            .iter()
+            .position(|relay| Some(relay) == at)
+            .unwrap_or_default();
         let index = if forth {
             index + 1
         } else {
@@ -395,6 +393,23 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         dialog.render(relays, area, &mut buffer);
         drawn(&buffer)
+    }
+
+    /// Whether the cell just after `text`, drawn on a row of the dialog,
+    /// is reversed: the cursor of the field that has the focus.
+    fn cursor_after(dialog: &LinksDialog, relays: &[RelayView], text: &str) -> bool {
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buffer = Buffer::empty(area);
+        dialog.render(relays, area, &mut buffer);
+        let (lines, _) = drawn(&buffer);
+        let (row, at) = lines
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| Some((row, line.find(text)?)))
+            .unwrap_or_else(|| panic!("no {text:?} in {lines:#?}"));
+        let column = lines[row][..at].width() + text.width();
+        let cell = &buffer[(u16::try_from(column).unwrap(), u16::try_from(row).unwrap())];
+        cell.modifier.contains(Modifier::REVERSED)
     }
 
     /// The lines inside the box titled `title`, without its borders or the
@@ -591,6 +606,10 @@ mod tests {
         ] {
             assert!(form.contains(&line), "{line:?} in {form:?}");
         }
+        assert!(
+            cursor_after(&dialog, &listed, "Name  buildbox"),
+            "the name has the focus"
+        );
         let rename = |name: &str| {
             Linking::Relay(
                 paired(false).relay,
@@ -731,7 +750,12 @@ mod tests {
             assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
         }
         assert!(reversed.ends_with("[ Cancel ]"), "{reversed}");
-        let moves = [key(b"\t"), key(b"\t"), RIGHT, LEFT, RIGHT, RIGHT, key(b"z")];
+        for focused in ["[ Forget ]", "[ Cancel ]"] {
+            assert!(inputs(&mut dialog, &[key(b"\t")], &listed).is_empty());
+            let (_, reversed) = rendered(&dialog, &listed, 100, 30);
+            assert!(reversed.ends_with(focused), "Tab to {focused}: {reversed}");
+        }
+        let moves = [RIGHT, LEFT, RIGHT, RIGHT, key(b"z")];
         assert!(inputs(&mut dialog, &moves, &listed).is_empty());
         let (_, reversed) = rendered(&dialog, &listed, 100, 30);
         assert!(reversed.ends_with("[ Forget ]"), "{reversed}");

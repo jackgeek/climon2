@@ -468,6 +468,32 @@ fn a_stream_waits_for_whole_writes_again_after_a_bounded_write() {
     assert_eq!(received.join().unwrap(), expected);
 }
 
+/// An accepted stream waits for its whole writes too: a write longer than
+/// the connection holds waits until a peer that reads late has taken it
+/// all, though the listener does not wait for its connections.
+#[test]
+fn an_accepted_stream_waits_for_whole_writes() {
+    let (mut dialled, mut accepted) = pair();
+    let long = vec![b'z'; 32 << 20];
+    let expected = long.len();
+    let received = thread::spawn(move || {
+        thread::sleep(SHORT);
+        let mut buffer = vec![0; 1 << 20];
+        let mut received = 0;
+        while received < expected {
+            match dialled.read(&mut buffer, GENEROUS) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => received += read,
+            }
+        }
+        received
+    });
+    accepted
+        .write_all(&long)
+        .expect("a whole write waits for its peer");
+    assert_eq!(received.join().unwrap(), expected);
+}
+
 /// What `stream` takes in a second from a peer that reads nothing,
 /// offered 16 KiB at a time.
 fn taken_unread(stream: &mut LinkStream) -> usize {

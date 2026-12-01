@@ -1499,6 +1499,13 @@ mod tests {
             streamed.link,
             Link::Ended(Ended::Left(HubClose::Disconnected))
         );
+        let events = relay.links.shown().events;
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.contains("broke the protocol")),
+            "the stream's records broke no rule: {events:?}"
+        );
         // The client is destroyed once its owner thread has let it go,
         // which can come after the link's end on a loaded machine.
         let fake = crate::streams::tests::the_fake(0x2e);
@@ -1895,13 +1902,27 @@ mod tests {
         authority.linked(1, linked, 0);
         let consent = Consent(Arc::new(Mutex::new(authority)));
         let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)));
+        let events = || consent.lock().shown_at(0, |_| 0).events;
+        let linked = events();
         held.violated(&consent, 0);
         assert_eq!(held.counters.violations, 0);
+        assert_eq!(events(), linked, "none broken records nothing");
+        held.violated(&consent, 1);
+        assert_eq!(held.counters.violations, 1);
         held.violated(&consent, 2);
-        assert_eq!(held.counters.violations, 2);
-        let events = consent.lock().shown_at(0, |_| 0).events;
-        assert_eq!(events.len(), 2, "{events:?}");
-        assert!(events[1].ends_with("laptop broke the protocol: stream violation"));
+        assert_eq!(held.counters.violations, 3);
+        let events = events();
+        assert_eq!(events.len(), linked.len() + 1, "{events:?}");
+        assert!(events[linked.len()].ends_with("laptop broke the protocol: stream violation"));
+    }
+
+    /// While no link advertises, the screen shows no session served, open
+    /// or left unserved.
+    #[test]
+    fn no_session_is_shown_while_no_link_advertises() {
+        let (_folder, embedding) = crate::streams::tests::embedding(&["2.4.0"]);
+        let streams = Streams::new(&embedding, 0);
+        assert_eq!(serving(None, &streams), Serving::default());
     }
 
     #[test]
@@ -2209,7 +2230,8 @@ mod tests {
 
     /// A connection that has not linked when the relay restarts just ends,
     /// with nothing more sent: a pairing run that has begun is closed, not
-    /// left waiting.
+    /// left waiting. The restart gives the listener back only once the
+    /// connection's thread has ended.
     #[test]
     fn a_restart_ends_a_connection_with_no_link() {
         let relay = running();
@@ -2223,11 +2245,19 @@ mod tests {
         let mut buffer = [0; 64];
         assert_ne!(arrived(&mut wire, &mut buffer).unwrap(), 0, "accepted");
 
+        let authority = Arc::clone(&relay.links.authority.0);
         let restarting = std::time::Instant::now();
         drop(relay.links.restart().unwrap());
         assert!(
             restarting.elapsed() < Duration::from_secs(10),
             "the pairing run ended at once, not at its 30-second deadline"
+        );
+        // The connection's thread waits a moment for this end, which reads
+        // nothing yet; the restart waits for that thread to end.
+        assert_eq!(
+            Arc::strong_count(&authority),
+            1,
+            "a connection's thread outlived the restart"
         );
         let mut rest = Vec::new();
         while let Ok(received @ 1..) = arrived(&mut wire, &mut buffer) {
