@@ -6,7 +6,10 @@ stage kills the mutant.
 
 Where only part of the workspace builds (Windows so far), `CLIMON2_MUTATION_SUITE` names
 the `cargo test` runs that make up the suite, as a JSON list of argument lists. A mutant
-then runs those alone, in order, with no earlier stages.
+then runs those alone, with no earlier stages: first the runs that name the mutated source's
+package, so that its own tests can kill it before any other crate's run, then the rest in
+order. A worker with no warm build keeps the suite's order, as a later run may need what an
+earlier one builds.
 
 With `ROOT CARGO TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`, run from ROOT, times each
 earlier stage of the given sources once, then the suite, unloaded in the warm
@@ -20,6 +23,11 @@ first and its tests then run under a timeout: an earlier stage's own, and for th
 a whole the suite's, so that a mutant's run ends before the mutator's timeout for the
 whole command (the factor times its unloaded run of the suite) would kill it. A stage that
 outlives its timeout fails, so the mutator counts the mutant as killed.
+
+When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a line to it
+for its build and one for its tests: the time, the worker, the mutated source, the stage,
+`build` or `test`, the seconds it took and its exit status, separated by tabs. It shows
+which stage killed each mutant and what it cost.
 
 Each stage's tests, measured or not, write to a file rather than to the caller's pipe, and
 get a temporary directory of their own. When they end or time out, every process they
@@ -86,26 +94,31 @@ def mutated_source(workspace):
     return sources[0]
 
 
-def early_stages(source):
-    """The stages that can kill a mutant of `source` before the suite runs."""
-    yield ["--lib"]
-    package = next(
+def package(source):
+    """The folder of the package that holds `source`."""
+    return next(
         parent for parent in source.parents
         if (parent / "Cargo.toml").is_file()
     )
-    targets = sorted((package / "tests").glob("*.rs"))
+
+
+def early_stages(source):
+    """The stages that can kill a mutant of `source` before the suite runs."""
+    yield ["--lib"]
+    targets = sorted((package(source) / "tests").glob("*.rs"))
     if targets:
         yield [item for target in targets for item in ("--test", target.stem)]
 
 
 def seed_build(workspace):
+    """Gives a worker the warm build, and returns whether it has one."""
     baseline = workspace.parents[3] / TARGET
     destination = workspace / TARGET
     if destination.exists():
-        return
+        return True
     if not baseline.is_dir():
         print("No baseline artifact cache; building a cold mutation worker.", file=sys.stderr)
-        return
+        return False
     if sys.platform == "win32":
         # No cp. copy2 keeps the modification times Cargo's freshness checks read, and
         # extended-length paths pass the 260-character limit a worker's build reaches.
@@ -114,13 +127,14 @@ def seed_build(workspace):
             "\\\\?\\" + str(destination.resolve()),
             symlinks=True,
         )
-        return
+        return True
     destination.mkdir(parents=True)
     options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
     subprocess.run(
         ["cp", *options, str(baseline) + "/.", str(destination)],
         check=True,
     )
+    return True
 
 
 def name(selection):
@@ -132,10 +146,17 @@ def cargo_test(cargo, selection):
     return [cargo, "test", *selection, "--locked", "--target-dir", TARGET]
 
 
-def suite(cargo):
-    """The suite's `cargo test` runs, as `(name, command)` pairs."""
+def names(selection, package):
+    """Whether `selection` tests the package named `package`."""
+    return any(pair == ("-p", package) for pair in zip(selection, selection[1:]))
+
+
+def suite(cargo, first=None):
+    """The suite's `cargo test` runs, as `(name, command)` pairs: those that name the
+    package `first` come first, and each group keeps the suite's order."""
     text = os.environ.get("CLIMON2_MUTATION_SUITE")
     selections = [["--workspace"]] if text is None else json.loads(text)
+    selections.sort(key=lambda selection: not names(selection, first))
     return [(name(selection), cargo_test(cargo, selection)) for selection in selections]
 
 
@@ -156,8 +177,8 @@ def stages(cargo, workspace):
     source = mutated_source(workspace)
     if source is None:
         return suite(cargo)
-    seed_build(workspace)
-    return earlier(cargo, [source]) + suite(cargo)
+    warm = seed_build(workspace)
+    return earlier(cargo, [source]) + suite(cargo, package(source).name if warm else None)
 
 
 def stage_timeouts():
@@ -192,13 +213,33 @@ def run():
     return 0
 
 
+def timed_status(stage, phase, work):
+    """`work()`'s exit status, with its duration noted in the timings file, if one is named."""
+    started = time.monotonic()
+    code = work()
+    path = os.environ.get("CLIMON2_MUTATION_TIMINGS")
+    if path is not None:
+        workspace = Path.cwd()
+        source = mutated_source(workspace)
+        mutated = "-" if source is None else source.relative_to(workspace).as_posix()
+        fields = [
+            f"{time.time():.0f}", workspace.name, mutated, stage, phase,
+            f"{time.monotonic() - started:.1f}", str(code),
+        ]
+        with open(path, "a", encoding="utf-8") as timings:
+            timings.write("\t".join(fields) + "\n")
+    return code
+
+
 def run_stage(stage, command, timeout):
     if timeout is not None:
         # Only running tests can hang; a mutant's rebuild stays within the mutator's timeout.
-        built = subprocess.run(command + ["--no-run"]).returncode
+        built = timed_status(
+            stage, "build", lambda: subprocess.run(command + ["--no-run"]).returncode
+        )
         if built:
             return built
-    code = contain(command, timeout)
+    code = timed_status(stage, "test", lambda: contain(command, timeout))
     if code == TIMED_OUT:
         print(
             f"Killed this run: `{stage}` outlived its {timeout:.1f}s stage timeout",
