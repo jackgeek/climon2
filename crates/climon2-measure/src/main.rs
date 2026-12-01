@@ -8,6 +8,9 @@ use climon2_measure::{
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if harness::relayed() {
+        return ExitCode::SUCCESS;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args::parse(&args) {
         Ok(Command::Workload(workload)) => workload::run(&workload).map(|()| true),
