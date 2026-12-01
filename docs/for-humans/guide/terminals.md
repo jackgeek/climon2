@@ -119,7 +119,7 @@ macOS Terminal and GNU screen do not support OSC 52 at all.
   ends a task terminal's programs on "Reload Window", so the attached client
   is lost and an ordinary session ends with it. A session in a regular
   integrated terminal survives the reload. To keep a task's session, start it
-  headless (`c2 exec --headless`) and attach from the task.
+  kept (`c2 exec --keep`, or `c2 exec --detached` and then `c2 attach`).
 - **Sign-out and shutdown end every session.** Windows ends every process you
   own, and no exit status is promised. The next `c2 list` cleans up what they
   leave behind.

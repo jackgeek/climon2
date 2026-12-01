@@ -145,12 +145,12 @@ fn read_exactly(home: &Home, out: &Path, bytes: &[u8]) {
     assert_eq!(got(), expected, "\nLOGS:\n{}", home.logs());
 }
 
-/// Starts a headless session of `pwsh` at the prompt `INNER> ` and returns
+/// Starts a kept session of `pwsh` at the prompt `INNER> ` and returns
 /// its id.
-fn headless(package: &Package, home: &Home, pwsh: &Path) -> String {
+fn kept(package: &Package, home: &Home, pwsh: &Path) -> String {
     let output =
         climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
-            .args(["exec", "--headless", "--"])
+            .args(["exec", "--detached", "--"])
             .arg(pwsh)
             .args(pwsh_arguments("INNER"))
             .env("CLIMON2_HOME", home.home())
@@ -334,7 +334,7 @@ fn exec_and_attach_refuse_a_redirected_stdin_or_stdout() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let id = headless(&package, &home, &pwsh);
+    let id = kept(&package, &home, &pwsh);
     let mut terminal = outer(&package, &home, &pwsh, HostModel::WindowsTerminal);
     let file = quoted(&work(&home).join("stdout.txt").to_string_lossy());
     let refusals = [
@@ -399,19 +399,19 @@ fn closing_a_vs_code_host_hangs_up_its_ordinary_session() {
 }
 
 /// The VS Code model's close, attach and restoration: closing the host of
-/// a headless session's client leaves the session running, and from a new
+/// a kept session's client leaves the session running, and from a new
 /// VS Code host `c2 attach` restores its screen; `exit 7` in it reaches the
 /// shell that attached.
 #[test]
-fn a_headless_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
-    let name = "a_headless_session_outlives_a_closed_vs_code_host_and_reattaches_restored";
+fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
+    let name = "a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored";
     if rerun_outside(name, OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let id = headless(&package, &home, &pwsh);
+    let id = kept(&package, &home, &pwsh);
     let mut first = outer(&package, &home, &pwsh, HostModel::VsCode);
     enter(&mut first, &format!("c2 attach {id}"));
     // Keys typed before the client owns the console reach the outer shell.

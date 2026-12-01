@@ -372,7 +372,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   for the instant; `columns` is the visible console window's width, or 80
   when stdout is not a console.
 
-For the session daemon and headless `exec` (#317; docs/for-humans/windows/lifecycle.md,
+For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):
 
 - `src/daemon/windows.rs`: `spawn` starts the daemon with one
@@ -451,7 +451,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `ERROR_TOO_MANY_OPEN_FILES`).
 
 `tests/pty_windows.rs` proves the PTY seam against the pinned ConPTY that
-`climon2-test-term` fetches and verifies; headless `exec`'s tests in
+`climon2-test-term` fetches and verifies; detached `exec`'s tests in
 `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;

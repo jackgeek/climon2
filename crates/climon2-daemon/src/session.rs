@@ -1094,7 +1094,7 @@ fn flush_deadline(finishing: Instant) -> Instant {
 }
 
 /// Only a session still awaiting its initial attachment keeps an early command exit for
-/// that attachment, and only until its initial deadline. A headless session is never
+/// that attachment, and only until its initial deadline. A kept session is never
 /// `Starting`, so it never holds one.
 fn holds_exit(lifecycle: Lifecycle, initial_deadline: Instant, now: Instant) -> bool {
     lifecycle == Lifecycle::Starting && !super::passed(initial_deadline, now)
@@ -1109,7 +1109,7 @@ mod tests {
 
     /// HDL-01 (pure decision): an ordinary session keeps an
     /// early command exit for its first attachment until its initial attach
-    /// window closes; a headless session, `detached` from startup, never holds it.
+    /// window closes; a kept session, `detached` from startup, never holds it.
     #[test]
     fn only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline() {
         let now = Instant::now();
@@ -1124,10 +1124,7 @@ mod tests {
             !holds_exit(unattached(Lifetime::Ordinary), now, now),
             "window closed"
         );
-        assert!(
-            !holds_exit(unattached(Lifetime::Headless), later, now),
-            "headless"
-        );
+        assert!(!holds_exit(unattached(Lifetime::Kept), later, now), "kept");
     }
 
     #[test]
