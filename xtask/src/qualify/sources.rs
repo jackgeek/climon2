@@ -30,8 +30,10 @@ impl Scenario {
 }
 
 /// Whether `text` is a scenario ID: three or four capitals, a hyphen and two
-/// digits, such as `ENT-01` or `PERF-01`.
+/// digits, such as `ENT-01` or `PERF-01`, and `-W` after them for a
+/// scenario's Windows form, such as `RLY-02-W` (#553).
 pub(crate) fn is_id(text: &str) -> bool {
+    let text = text.strip_suffix("-W").unwrap_or(text);
     let Some((prefix, number)) = text.split_once('-') else {
         return false;
     };
@@ -46,49 +48,142 @@ fn cells(line: &str) -> Option<Vec<&str>> {
     Some(inner.split('|').map(str::trim).collect())
 }
 
+/// One scenario row of a matrix: its ID, setup, required result, layer
+/// names and hosts (a checklist item's fifth cell; empty otherwise).
+struct Row<'a> {
+    id: &'a str,
+    setup: &'a str,
+    expected: &'a str,
+    layers: Vec<&'a str>,
+    hosts: &'a str,
+}
+
+/// A table row's cells as a scenario's ID, setup, required result, layers
+/// and hosts, or none if the row has another shape.
+type Shape = for<'a> fn(&[&'a str]) -> Option<[&'a str; 5]>;
+
+/// The monitor matrix's shape (ID, setup, required result, layers) and the
+/// Windows checklist's, a fifth cell naming its hosts.
+fn matrix_shape<'a>(row: &[&'a str]) -> Option<[&'a str; 5]> {
+    match *row {
+        [id, setup, expected, layers] => Some([id, setup, expected, layers, ""]),
+        [id, setup, expected, layers, hosts] => Some([id, setup, expected, layers, hosts]),
+        _ => None,
+    }
+}
+
+/// The monitor-link matrix's shape: ID, setup, required result, the
+/// decisions it proves, layers.
+fn link_shape<'a>(row: &[&'a str]) -> Option<[&'a str; 5]> {
+    match *row {
+        [id, setup, expected, _, layers] => Some([id, setup, expected, layers, ""]),
+        _ => None,
+    }
+}
+
+/// Every table row of `matrix` that has `shape` and whose first cell is a
+/// scenario ID.
+fn rows(matrix: &str, shape: Shape) -> impl Iterator<Item = Row<'_>> {
+    matrix.lines().filter_map(cells).filter_map(move |row| {
+        let [id, setup, expected, layers, hosts] = shape(&row)?;
+        let id = id.trim_matches('`');
+        is_id(id).then(|| Row {
+            id,
+            setup,
+            expected,
+            layers: layers.split(',').map(str::trim).collect(),
+            hosts,
+        })
+    })
+}
+
+/// An error if `id` is already listed in `scenarios` or `others`.
+fn once(id: &str, scenarios: &[Scenario], others: &BTreeSet<&str>) -> Result<(), String> {
+    let listed = others.contains(id) || scenarios.iter().any(|scenario| scenario.id == id);
+    if listed {
+        return Err(format!("scenario {id} is listed twice"));
+    }
+    Ok(())
+}
+
+/// `row`'s scenario, required on `platforms` at `layers`.
+fn scenario(row: &Row<'_>, layers: Vec<Layer>, platforms: &[Platform]) -> Scenario {
+    Scenario {
+        id: row.id.to_owned(),
+        setup: row.setup.to_owned(),
+        expected: row.expected.to_owned(),
+        layers,
+        platforms: platforms.to_vec(),
+        hosts: row
+            .hosts
+            .split(',')
+            .map(str::trim)
+            .filter(|host| !host.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    }
+}
+
 /// Appends every scenario of `matrix` to `scenarios`, in document order,
-/// each required on `platforms`: each table row whose first cell is a
-/// scenario ID and which has its four cells (ID, setup, required result,
-/// layers), or five for a checklist item, the fifth naming its hosts. An
-/// unknown layer or an ID already listed, here or before, is an error, never
-/// skipped.
+/// each required on `platforms`: each row of the [`matrix_shape`]. An unknown layer or an ID
+/// already listed, here or before, is an error, never skipped.
 pub(crate) fn scenarios(
     matrix: &str,
     platforms: &[Platform],
     scenarios: &mut Vec<Scenario>,
 ) -> Result<(), String> {
-    for row in matrix.lines().filter_map(cells) {
-        let (id, setup, expected, layers, hosts) = match row[..] {
-            [id, setup, expected, layers] => (id, setup, expected, layers, ""),
-            [id, setup, expected, layers, hosts] => (id, setup, expected, layers, hosts),
-            _ => continue,
-        };
-        let id = id.trim_matches('`');
-        if !is_id(id) {
-            continue;
-        }
-        if scenarios.iter().any(|scenario| scenario.id == id) {
-            return Err(format!("scenario {id} is listed twice"));
-        }
-        let layers = layers
-            .split(',')
-            .map(|name| {
-                Layer::parse(name.trim()).ok_or_else(|| format!("{id}: unknown layer {name:?}"))
+    for row in rows(matrix, matrix_shape) {
+        once(row.id, scenarios, &BTreeSet::new())?;
+        let layers = row
+            .layers
+            .iter()
+            .map(|&name| {
+                Layer::parse(name).ok_or_else(|| format!("{}: unknown layer {name:?}", row.id))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        scenarios.push(Scenario {
-            id: id.to_owned(),
-            setup: setup.to_owned(),
-            expected: expected.to_owned(),
-            layers,
-            platforms: platforms.to_vec(),
-            hosts: hosts
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        });
+        scenarios.push(scenario(&row, layers, platforms));
+    }
+    Ok(())
+}
+
+/// A monitor-link layer's name: the matrix's layers, and `Link`, which only
+/// the link crates' own tests prove (none if `name` is `Link`).
+fn link_layer(id: &str, name: &str) -> Result<Option<Layer>, String> {
+    match (name, Layer::parse(name)) {
+        ("Link", _) => Ok(None),
+        (_, Some(layer)) => Ok(Some(layer)),
+        (_, None) => Err(format!("{id}: unknown layer {name:?}")),
+    }
+}
+
+/// Appends the monitor-link scenarios that `platforms` qualify
+/// (docs/for-humans/behaviour/monitor-link/acceptance.md, "What Windows
+/// runs"; #553): each with a Relay or Pair layer, at those layers alone,
+/// unless a Windows form (its ID and `-W`) replaces it. Their other layers
+/// are proven by the crates' own tests on every platform. Every row's ID
+/// counts, recorded or not: one already listed, here or before, is an
+/// error, as is an unknown layer.
+pub(crate) fn link_scenarios(
+    matrix: &str,
+    platforms: &[Platform],
+    scenarios: &mut Vec<Scenario>,
+) -> Result<(), String> {
+    let rows: Vec<Row<'_>> = rows(matrix, link_shape).collect();
+    let mut seen = BTreeSet::new();
+    for row in &rows {
+        once(row.id, scenarios, &seen)?;
+        seen.insert(row.id);
+    }
+    for row in &rows {
+        let mut layers = Vec::new();
+        for name in &row.layers {
+            layers.extend(link_layer(row.id, name)?);
+        }
+        layers.retain(|layer| matches!(layer, Layer::Relay | Layer::Pair));
+        let replaced = seen.contains(format!("{}-W", row.id).as_str());
+        if !layers.is_empty() && !replaced {
+            scenarios.push(scenario(row, layers, platforms));
+        }
     }
     Ok(())
 }
@@ -161,9 +256,12 @@ fn occurrences(cell: &str, ids: &BTreeSet<String>) -> Vec<(String, usize)> {
     let bytes = cell.as_bytes();
     for (start, _) in cell.char_indices() {
         let boundary = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        // The longest ID that starts here: `RLY-02-W`, not `RLY-02`, in
+        // `RLY-02-W` (#553).
         let candidate = ids
             .iter()
-            .find(|id| boundary && cell[start..].starts_with(id.as_str()));
+            .filter(|id| boundary && cell[start..].starts_with(id.as_str()))
+            .max_by_key(|id| id.len());
         let end = candidate.map(|id| start + id.len());
         let after =
             end.is_some_and(|end| bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric()));
@@ -345,7 +443,7 @@ mod tests {
 ";
         assert_eq!(
             parsed(unknown, &Platform::ALL),
-            Err("ENT-01: unknown layer \" Smoke\"".to_owned())
+            Err("ENT-01: unknown layer \"Smoke\"".to_owned())
         );
         let twice = "| ENT-01 | a | b | Monitor |
 | ENT-01 | c | d | Fault |
@@ -371,14 +469,112 @@ mod tests {
         );
     }
 
+    /// The monitor-link scenarios Windows records (#553): those with a Relay
+    /// or Pair layer, at those layers alone, a Windows form in place of its
+    /// scenario, from rows of ID, setup, result, decisions and layers.
+    #[test]
+    fn link_scenarios_are_their_relay_and_pair_layers() {
+        let matrix = "| ID | Setup | Required result | Decisions | Layers |
+| PAIR-01 | a | b | P1 | Link, Pair |
+| PAIR-05 | c | d | P2 | Link, Fault |
+| RLY-02 | e | f | X1 | Relay, Pair |
+| RLY-02-W | g | h | X1, M | Contract, Relay, Pair |
+| SEC-08 | i | j | T1 | Link |
+| WLNK-03 | k | l | M | Contract, Relay |
+| LIM-01 | m | n | Relay, Pair |
+";
+        let windows = [Platform::WindowsX86_64];
+        let mut read = Vec::new();
+        link_scenarios(matrix, &windows, &mut read).unwrap();
+        let got: Vec<(&str, &str, &str, &[Layer])> = read
+            .iter()
+            .map(|scenario| {
+                let (id, setup) = (scenario.id.as_str(), scenario.setup.as_str());
+                (id, setup, scenario.expected.as_str(), &scenario.layers[..])
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("PAIR-01", "a", "b", &[Layer::Pair][..]),
+                ("RLY-02-W", "g", "h", &[Layer::Relay, Layer::Pair][..]),
+                ("WLNK-03", "k", "l", &[Layer::Relay][..]),
+            ]
+        );
+        assert!(read.iter().all(|scenario| scenario.platforms == windows));
+        assert!(read.iter().all(|scenario| scenario.hosts.is_empty()));
+    }
+
+    /// Every monitor-link row's ID counts against the IDs already read, and
+    /// against its own document, whether or not Windows records it; an
+    /// unknown layer is an error.
+    #[test]
+    fn a_link_id_defined_twice_or_an_unknown_layer_is_an_error() {
+        let windows = [Platform::WindowsX86_64];
+        let link = |matrix: &str, read: &mut Vec<Scenario>| link_scenarios(matrix, &windows, read);
+        let mut monitor = parsed(
+            "| LIM-01 | a | b | Measure |
+",
+            &Platform::ALL,
+        )
+        .unwrap();
+        let unrecorded = "| LIM-01 | c | d | L4 | Link |
+";
+        assert_eq!(
+            link(unrecorded, &mut monitor),
+            Err("scenario LIM-01 is listed twice".to_owned())
+        );
+        let within = "| SEC-08 | a | b | T1 | Link |
+| SEC-08 | c | d | T2 | Pair |
+";
+        assert_eq!(
+            link(within, &mut Vec::new()),
+            Err("scenario SEC-08 is listed twice".to_owned())
+        );
+        let mut read = Vec::new();
+        link(
+            "| PAIR-01 | a | b | P1 | Pair |
+",
+            &mut read,
+        )
+        .unwrap();
+        assert_eq!(
+            scenarios(
+                "| PAIR-01 | c | d | Pair |
+",
+                &windows,
+                &mut read
+            ),
+            Err("scenario PAIR-01 is listed twice".to_owned())
+        );
+        assert_eq!(
+            link(
+                "| SEC-08 | a | b | T1 | Link, Wire |
+",
+                &mut Vec::new()
+            ),
+            Err("SEC-08: unknown layer \"Wire\"".to_owned())
+        );
+        assert_eq!(read.len(), 1);
+    }
+
     /// IDs are three or four capitals, a hyphen and two digits.
     #[test]
     fn scenario_ids_have_their_exact_shape() {
-        for id in ["ENT-01", "PERF-01", "DOC-02"] {
+        for id in ["ENT-01", "PERF-01", "DOC-02", "RLY-02-W", "WLNK-03"] {
             assert!(is_id(id), "{id}");
         }
         for not in [
-            "EN-01", "PERFS-01", "ENT-1", "ENT-001", "ent-01", "ENT01", "ENT-0a",
+            "EN-01",
+            "PERFS-01",
+            "ENT-1",
+            "ENT-001",
+            "ent-01",
+            "ENT01",
+            "ENT-0a",
+            "RLY-02-X",
+            "RLY-02-WW",
+            "RLY-W",
         ] {
             assert!(!is_id(not), "{not}");
         }
@@ -471,6 +667,12 @@ mod tests {
         assert!(claims(readme, "r", &known).is_empty());
         let readme = "| – LIM-04 (Monitor) – | `a_test` |\n";
         assert_eq!(claims(readme, "r", &known).len(), 1);
+        // A Windows form is its own ID, not its scenario's (#553).
+        let known = ids(&["RLY-02", "RLY-02-W"]);
+        let readme = "| RLY-02-W Pair: the form | `a_test` |\n";
+        let claimed = claims(readme, "r", &known);
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, "RLY-02-W");
     }
 
     /// Test names are backticked snake-case paths, globs included; files,

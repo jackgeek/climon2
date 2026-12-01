@@ -74,8 +74,8 @@ impl Source {
     /// contracts, faults and documentation checks hold from either.
     fn proves(self, layer: Layer) -> bool {
         match layer {
-            Layer::Library | Layer::Monitor => self == Self::Archive,
-            Layer::Contract | Layer::Fault | Layer::Docs => true,
+            Layer::Library | Layer::Monitor | Layer::Pair => self == Self::Archive,
+            Layer::Contract | Layer::Fault | Layer::Docs | Layer::Relay => true,
             Layer::Measure | Layer::HostManual => false,
         }
     }

@@ -277,3 +277,35 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   linked in `climon2-e2e/tests/dashboard.rs`.
 - `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.
+
+## Relay-layer scenarios of monitor links
+
+The Relay layer of the monitor link scenarios in
+`docs/for-humans/behaviour/monitor-link/acceptance.md`: the relay
+executable alone in a real terminal, or with a link peer stand-in in the
+hub monitor's role (`tests/relay.rs` and `tests/records.rs`, both Unix).
+Where no such test exists the row names the unit test, marked (unit). The
+Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
+
+| Scenario | Named test |
+|---|---|
+| WLNK-03 Relay: a port another socket holds is a start failure, 125, on Windows as everywhere; the exclusive bind itself is `climon2-platform`'s Contract | `tests/relay.rs`: `a_port_in_use_is_a_start_failure` |
+| RLY-01 Relay: the listener is bound at the start and shown; without a terminal, with a port in use or in a home another relay holds, the start fails | `the_relay_listens_shows_the_bound_address_and_stops_from_its_menu`, `the_relay_refuses_to_start_without_a_terminal`, `a_second_relay_in_one_home_fails_naming_the_first_and_two_homes_run_two`, `a_port_in_use_is_a_start_failure` |
+| RLY-02 Relay: each stop and each start failure has its status, and a clean stop names no log | `sigterm_stops_the_relay_with_143`, `a_hangup_signal_stops_the_relay_with_129`, `closed_terminal_input_stops_the_relay_with_129`, `the_relay_refuses_to_start_without_a_terminal`, `a_usage_error_is_2_and_touches_no_home`, `a_port_in_use_is_a_start_failure`, `bad_configuration_is_a_start_failure`, `a_clean_stop_names_no_log_and_the_log_records_the_run` |
+| RLY-03 Relay: the listen address from the flag, the setting or the default, IPv6 literals included | `the_relay_listens_shows_the_bound_address_and_stops_from_its_menu`, `relay_listen_is_used_and_the_flag_overrides_it`, `the_default_listen_address_is_loopback_7222`, `an_ipv6_literal_is_listened_on` |
+| RLY-04 Relay: an unlinked relay's dashboard | `rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes` |
+| RLY-05 Relay: the dashboard's boxes, pairing and forgetting | `rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes`, `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
+| RLY-06 Relay: a running relay has no control surface but its screen | `rly_06_a_running_relay_has_no_control_surface_but_its_screen` |
+| PAIR-02 Relay: the pair key mints an invitation and the pair box shows it | `rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes` |
+| PAIR-03 Relay: each failed attempt is reported and the third uses the invitation up | `pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up` |
+| SEC-05 Relay: eight unauthenticated connections and no more | `sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more` |
+| REV-02 Relay: a hub monitor sharing no link revision is shown as incompatible | `rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible` |
+| LIM-08 Relay: `relay.limits` is read once at the start and logged, and invalid limits are a start failure | `lim_08_relay_limits_are_read_once_at_the_start_and_logged`, `lim_08_invalid_relay_limits_are_a_start_failure` |
+| LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
+| LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc` |
+| LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
+| LOG-05 Relay: the start, the daily record and the stop are logged | `log_05_the_start_the_daily_record_and_the_stop_are_logged` |
+| LOG-07 Relay: a hostile hub monitor's name is logged and shown inert | `log_07_a_hostile_hub_monitors_name_is_logged_and_shown_inert` |
+| STO-02 Relay: a damaged store refuses the start and is never replaced | `start::tests::a_damaged_store_refuses_the_start` (unit) |
+| STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
+| WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `native::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |
