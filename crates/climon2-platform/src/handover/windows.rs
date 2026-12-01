@@ -353,23 +353,61 @@ mod tests {
         assert!(block.ends_with("\0\0"));
     }
 
+    /// Whether a program started later inherits the open `handle`.
+    fn inherits(handle: RawHandle) -> bool {
+        let mut flags = 0u32;
+        // The handle is open; the call writes one u32.
+        unsafe { windows_sys::Win32::Foundation::GetHandleInformation(handle, &mut flags) };
+        flags & HANDLE_FLAG_INHERIT != 0
+    }
+
+    /// A file this test opens, which no program inherits.
+    fn opened() -> File {
+        File::open(std::env::current_exe().unwrap()).unwrap()
+    }
+
     #[test]
     fn inheritance_is_set_and_cleared() {
-        let file = File::open(std::env::current_exe().unwrap()).unwrap();
-        let flags = |file: &File| {
-            let mut flags = 0u32;
-            // The handle is open; the call writes one u32.
-            unsafe {
-                windows_sys::Win32::Foundation::GetHandleInformation(
-                    file.as_raw_handle(),
-                    &mut flags,
-                )
-            };
-            flags & HANDLE_FLAG_INHERIT
-        };
+        let file = opened();
         inheritable(file.as_raw_handle(), true).unwrap();
-        assert_eq!(flags(&file), HANDLE_FLAG_INHERIT);
+        assert!(inherits(file.as_raw_handle()));
         inheritable(file.as_raw_handle(), false).unwrap();
-        assert_eq!(flags(&file), 0);
+        assert!(!inherits(file.as_raw_handle()));
+    }
+
+    /// A taken hand-over keeps both its listener and its lock from every
+    /// program the new relay starts.
+    #[test]
+    fn a_kept_hand_over_is_inherited_by_no_later_program() {
+        let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let file = opened();
+        let handles = [socket.as_raw_socket() as RawHandle, file.as_raw_handle()];
+        for handle in handles {
+            inheritable(handle, true).unwrap();
+        }
+        let kept = Handover::kept(socket, file).unwrap();
+        for handle in handles {
+            assert!(!inherits(handle));
+        }
+        drop(kept);
+    }
+
+    /// The new relay gets the handed handles, then each standard handle
+    /// that is set, once, and only those it adds are made inheritable.
+    #[test]
+    fn a_new_relay_inherits_the_handed_handles_and_each_set_standard_one_once() {
+        let files: Vec<File> = (0..4).map(|_| opened()).collect();
+        let [a, b, c, d] = [0, 1, 2, 3].map(|index| files[index].as_raw_handle());
+        let handed = [a, b];
+        let unset = [ptr::null_mut(), INVALID_HANDLE_VALUE];
+        assert_eq!(
+            inherited(&handed, [c, unset[0], unset[1]]).unwrap(),
+            [a, b, c]
+        );
+        assert!(inherits(c));
+        assert_eq!(inherited(&handed, [a, d, d]).unwrap(), [a, b, d]);
+        assert!(!inherits(a));
+        assert!(inherits(d));
+        assert_eq!(inherited(&handed, [unset[1], unset[0], b]).unwrap(), [a, b]);
     }
 }
