@@ -268,6 +268,17 @@ pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
     cases
 }
 
+/// The cases of [`matrix`] at `geometries` whose ID contains `only`, if
+/// given, leaving out the relay floods unless `relay_flood`: Windows skips
+/// LIM-13, as the owner decided (#519).
+pub fn selected(geometries: &[Geometry], only: Option<&str>, relay_flood: bool) -> Vec<Case> {
+    matrix(geometries)
+        .into_iter()
+        .filter(|case| relay_flood || case.scenario != Scenario::RelayFlood)
+        .filter(|case| only.is_none_or(|only| case.to_string().contains(only)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +363,32 @@ mod tests {
             ..cases[cases.len() - 1]
         };
         assert_eq!(three.remote(), 1);
+    }
+
+    /// `only` keeps the cases whose ID contains it; without `relay_flood`
+    /// no LIM-13 case is left, and every PERF-01 case is.
+    #[test]
+    fn a_selection_keeps_matching_cases_and_relay_floods_only_where_measured() {
+        let all = matrix(&GEOMETRIES);
+        assert_eq!(selected(&GEOMETRIES, None, true), all);
+        let local = selected(&GEOMETRIES, None, false);
+        let perf: Vec<Case> = all
+            .iter()
+            .copied()
+            .filter(|case| case.scenario != Scenario::RelayFlood)
+            .collect();
+        assert_eq!(local, perf);
+        let floods = selected(&GEOMETRIES, Some("LIM-13"), true);
+        assert_eq!(floods.len(), 6);
+        assert!(
+            floods
+                .iter()
+                .all(|case| case.scenario == Scenario::RelayFlood)
+        );
+        assert!(selected(&GEOMETRIES, Some("LIM-13"), false).is_empty());
+        let one = selected(&GEOMETRIES, Some("LIM-13/80x24/10/"), true);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].to_string(), "LIM-13/80x24/10/relay-flood");
     }
 
     #[test]

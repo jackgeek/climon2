@@ -239,10 +239,12 @@ terminal and prints nothing.
 The session hangs up its terminal, then always waits the full five seconds
 before it kills any jobs left. So a kill usually takes about five seconds.
 `c2 kill` exits 0 once the command has ended and the session is cleaned up. It
-exits 125 if that is not confirmed within 10 seconds. Attached clients exit
-with the command's status, which usually comes from the signal. On Linux, as
-when you close a terminal window, a command that reads the terminal may see it
-close before the hang-up signal arrives. It then ends with its own status
+exits 125 if that is not confirmed within 30 seconds. That allows 20 seconds
+for the client that `c2 kill` runs to start up, which a virus scanner can slow
+the first time it runs, and 10 seconds for the kill itself. Attached clients
+exit with the command's status, which usually comes from the signal. On Linux,
+as when you close a terminal window, a command that reads the terminal may see
+it close before the hang-up signal arrives. It then ends with its own status
 instead.
 
 When a client stops showing a session (detach, exit, kill, or another client

@@ -10,7 +10,7 @@
 mod sources;
 
 use sources::{
-    module_base, module_file, path_attribute, repository, requires_test, strings, test_only,
+    module_base, module_files, path_attribute, repository, requires_test, strings, test_only,
 };
 use std::{
     collections::BTreeSet,
@@ -96,8 +96,11 @@ impl Names {
                             self.items(inner, (&base, &base), hooked);
                         }
                         None => {
-                            let file = module_file((folder, base), &name, path.as_deref());
-                            self.read(&file, path.is_some(), hooked);
+                            for (file, by_path) in
+                                module_files((folder, base), &name, &module.attrs)
+                            {
+                                self.read(&file, by_path, hooked);
+                            }
                         }
                     }
                 }
@@ -815,12 +818,16 @@ fn hook_variables_are_the_names_only_test_hooks_code_holds() {
     let sample = tempfile::tempdir().unwrap();
     let source = sample.path().join("src");
     std::fs::create_dir_all(source.join("relay")).unwrap();
+    std::fs::create_dir_all(source.join("host")).unwrap();
     let files = [
         (
             "lib.rs",
             r#"
             #[cfg(all(unix, feature = "test-hooks"))]
             mod hooks;
+            #[cfg_attr(unix, path = "host/unix.rs")]
+            #[cfg_attr(windows, path = "host/windows.rs")]
+            mod host;
             mod relay;
             #[cfg(test)]
             mod tests {
@@ -835,6 +842,14 @@ fn hook_variables_are_the_names_only_test_hooks_code_holds() {
         (
             "hooks.rs",
             r#"pub fn clock() { std::env::var_os("CLIMON2_GATED_MODULE"); }"#,
+        ),
+        (
+            "host/unix.rs",
+            r#"#[cfg(feature = "test-hooks")] pub fn on() { let _ = "CLIMON2_GATED_UNIX"; }"#,
+        ),
+        (
+            "host/windows.rs",
+            r#"#[cfg(feature = "test-hooks")] pub fn on() { let _ = "CLIMON2_GATED_WINDOWS"; }"#,
         ),
         (
             "relay.rs",
@@ -868,6 +883,8 @@ fn hook_variables_are_the_names_only_test_hooks_code_holds() {
             "CLIMON2_GATED_MACRO",
             "CLIMON2_GATED_MODULE",
             "CLIMON2_GATED_STATEMENT",
+            "CLIMON2_GATED_UNIX",
+            "CLIMON2_GATED_WINDOWS",
         ]
     );
 }

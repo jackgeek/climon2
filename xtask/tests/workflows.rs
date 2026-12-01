@@ -1,6 +1,7 @@
 //! The PERF-01 measurement workflow's triggers and placement (#121; owner
 //! decisions, 2026-11-16): release candidates and manual dispatch on hosted
-//! macos-15, macos-15-intel and ubuntu-24.04, never pull requests, and never
+//! macos-15, macos-15-intel, ubuntu-24.04 and, since #388, windows-2025,
+//! never pull requests, and never
 //! gating publication; and release qualification (#122): always on all
 //! three native runners, between build and publish, blocking publication.
 
@@ -48,10 +49,12 @@ fn measurement_runs_only_on_dispatch_and_release_candidate_calls() {
 }
 
 #[test]
-fn measurement_covers_three_hosted_runners_and_every_geometry() {
+fn measurement_covers_four_hosted_runners_and_every_geometry() {
     let measure = workflow("measure.yml");
     let jobs = job(&measure, "measure");
-    assert!(jobs.contains(&"        runner: [macos-15, macos-15-intel, ubuntu-24.04]"));
+    assert!(
+        jobs.contains(&"        runner: [macos-15, macos-15-intel, ubuntu-24.04, windows-2025]")
+    );
     assert!(jobs.contains(&"        geometry: [\"80x24\", \"200x60\", \"500x200\"]"));
     assert!(
         jobs.iter().any(|line| line
