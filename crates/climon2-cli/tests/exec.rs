@@ -1465,15 +1465,16 @@ fn neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits() {
     layout.clean();
 }
 
-/// #139: a nested headless start, which needs no terminal and clears no
+/// #139: a nested detached start, which needs no terminal and clears no
 /// screen, warns on stderr without waiting; `--nested` silences it.
 #[test]
-fn a_nested_headless_start_warns_without_waiting_unless_deliberate() {
+fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
     let layout = Layout::new();
     for (options, expected) in [
-        (&["--headless"][..], format!("{NESTED_WARNING}\n")),
-        (&["--headless", "--nested"], String::new()),
-        (&["-n", "-h"], String::new()),
+        (&["--detached"][..], format!("{NESTED_WARNING}\n")),
+        (&["--detached", "--nested"], String::new()),
+        (&["-n", "--detached"], String::new()),
+        (&["--keep", "--detached"], format!("{NESTED_WARNING}\n")),
     ] {
         let output = layout
             .process()

@@ -6,7 +6,8 @@ sessions, and showing or releasing the climon2 home's owner.
 ```sh
 c2 exec bash --noprofile --norc
 c2 exec vim
-c2 exec --headless make test
+c2 exec --keep vim
+c2 exec --detached make test
 c2 attach 3f2a9c1e
 c2 kill 3f2a9c1e
 c2 list
@@ -18,7 +19,7 @@ c2 home release --force
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
-`-h` is short for `--headless`, and `-n` for `--nested`:
+`-n` is short for `--nested`; `--keep` and `--detached` have no short form:
 
 | Command | Shortcut |
 | --- | --- |
@@ -31,13 +32,13 @@ Every command has a one-letter shortcut that works exactly like the full name.
 
 ```sh
 c2 x vim
-c2 x -h make test
+c2 x --detached make test
 c2 a 3f2a9c1e
 c2 l --json
 c2 m
 ```
 
-For help, run `c2 --help`. `-h` is taken by `exec`.
+For help, run `c2 --help`. `-h` is not a shortcut for it.
 
 Your command keeps its arguments, working directory and environment. The one
 change is that it always sees `TERM=xterm-256color` and
@@ -50,13 +51,35 @@ this folder is the **climon2 home**.
 
 `exec` starts your command and attaches you to it.
 
-**Headless sessions.** `c2 exec --headless <command> [args...]` (or
-`c2 x -h`) starts the command in a [headless session](../../../GLOSSARY.md#sessions):
-one you are not attached to. It needs no terminal, so scripts and CI can start
-work in the background and come back to it later:
+**Kept sessions.** A session started by plain `exec`, an **ordinary session**,
+ends when its last client is lost to a closed terminal, a crash or a dropped
+connection. A
+[kept session](../../../GLOSSARY.md#sessions) keeps running with no clients at
+all instead. That is true from the start, after you detach, and after a client
+is lost by accident. It ends only when its command exits or you run `c2 kill`.
+`c2 list` shows it as `detached` whenever no client is attached. There are two
+ways to start one:
+
+- `c2 exec --keep <command> [args...]` starts a kept session and attaches you
+  to it at once, as `exec` does. Close the terminal and the session runs on;
+  `c2 attach` brings it back.
+- `c2 exec --detached <command> [args...]` starts a kept session without
+  attaching to it. `--detached` implies `--keep`, so giving both means the
+  same as `--detached` alone.
+
+`--keep` needs a terminal, as `exec` does. If the session starts but `--keep`
+cannot attach to it, `exec` exits 125 and prints why, then says the session is
+still running and how to attach to it:
+
+```text
+climon2: error: <why>; session <id> is still running; attach with: c2 attach <id> (logs: <folder>)
+```
+
+`--detached` needs no terminal, so scripts and CI can start work in the
+background and come back to it later:
 
 ```sh
-id=$(c2 exec --headless ./long-build.sh)
+id=$(c2 exec --detached ./long-build.sh)
 c2 attach "$id"
 ```
 
@@ -76,13 +99,14 @@ belongs to the session, not to this `c2` call.
 
 The session starts at the size of the terminal on stdin, or 80x24 if there is
 none. After that, the client in control sets its size, as in any session.
-`--` still separates climon2's options from your command:
-`c2 exec -- --headless` runs a command named `--headless`.
 
-A headless session keeps running with no clients at all. That is true from
-the start, after you detach, and after a client is lost by accident. It ends
-only when its command exits or you run `c2 kill`. `c2 list` shows it as
-`detached` whenever no client is attached.
+`--keep`, `--detached`, `--nested` and `--force` go before the command, in any
+order. Any other option there, such as `-h`, is a usage error (status 2).
+`--` separates climon2's options from your command:
+`c2 exec -- --keep` runs a command named `--keep`.
+
+There is no setting that makes every session kept: you choose it for each
+session.
 
 **Nested sessions.** A session started from inside another session is a
 [nested session](../../../GLOSSARY.md#sessions). Starting one is usually a
@@ -108,15 +132,16 @@ Press Enter to start it, or Ctrl+C to cancel.
 **Scripts wait too.** A script that runs `c2 exec` inside a session stops at
 this prompt until someone presses a key. Give it `--nested`.
 
-A headless session needs no terminal and clears no screen, so
-`c2 exec --headless` prints the warning to stderr and starts without waiting.
+A session started with `--detached` needs no terminal and clears no screen, so
+`c2 exec --detached` prints the warning to stderr and starts without waiting.
+`c2 exec --keep` attaches, so it warns and waits as `exec` does.
 
 If you mean to nest, add `--nested` (or `-n`). Then `exec` neither warns nor
-waits. `--nested` and `--headless` go before the command, in either order:
+waits. `--nested` goes before the command, with the other options in any order:
 
 ```sh
 c2 exec --nested vim
-c2 x -n -h make test
+c2 x -n --detached make test
 ```
 
 **Detach** by pressing the **escape prefix**, Ctrl+], then `d`. The session
@@ -177,7 +202,7 @@ attached.
 - If the last client leaves any other way (terminal closed, client crashed,
   connection lost), an ordinary session ends at once. Its terminal is hung up,
   and any jobs still running are killed five seconds later. There is no grace
-  period to reconnect. A headless session keeps running instead.
+  period to reconnect. A kept session keeps running instead.
 - A client also counts as lost if any of these happen:
   - its terminal takes no output for five seconds;
   - it falls more than 16 MiB behind;
@@ -185,7 +210,7 @@ attached.
     second for each 4 MiB redrawn.
 - An ordinary session ends if no client attaches within five seconds of its
   start. If its command exits before then, the exit is held for that first
-  client until the five seconds are up. Headless sessions have no such limit.
+  client until the five seconds are up. Kept sessions have no such limit.
 - When the command exits, every attached client exits with its status.
 - A [monitor](monitor.md) watching a session keeps it alive by taking over.
   If the controller leaves, in any way, and no other client is attached,
@@ -229,7 +254,7 @@ Terminal settings (termios) are restored exactly.
 
 | Status | Meaning |
 | --- | --- |
-| 0 | Detach or kill confirmed, or headless session created |
+| 0 | Detach or kill confirmed, or session created with `--detached` |
 | The command's own | The command finished while the client was attached |
 | 2 | Usage error |
 | 125 | climon2 failed |
@@ -244,7 +269,7 @@ Terminal settings (termios) are restored exactly.
 CREATED, VERSION, STATE, CLIENTS, COMMAND and ARGS.
 
 - STATE is `starting`, `attached`, `detached` or `terminating`. It is
-  `unknown` for a session that does not report it. A headless session is never
+  `unknown` for a session that does not report it. A kept session is never
   `starting`: it is `detached` whenever no client is attached.
 - CLIENTS counts attached clients, or shows `-` when unknown.
 
@@ -284,8 +309,8 @@ climon2: error: this climon2 home is in use by another machine or container (mac
 ```
 
 To use such a home anyway, give the command `--force`, for example
-`c2 list --force` or `c2 exec --force --headless make`. For `exec` it goes
-with `--headless` and `--nested` in any order; for the others it comes
+`c2 list --force` or `c2 exec --force --detached make`. For `exec` it goes
+with its other options in any order; for the others it comes
 first. `exec`,
 `attach`, `kill`, `list` and `monitor` take it. The command then runs
 without claiming the home and prints a warning naming its owner. Sessions the
@@ -328,7 +353,7 @@ shortcuts, escape prefix, leave policy and monitor:
 
 ```powershell
 c2 exec pwsh
-$id = c2 exec --headless pwsh -NoProfile -File .\long-build.ps1
+$id = c2 exec --detached pwsh -NoProfile -File .\long-build.ps1
 c2 attach $id
 c2 list
 c2 kill $id

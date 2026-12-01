@@ -69,20 +69,19 @@ A session whose daemon answers the hello handshake with the matching session ID.
 _Avoid_: Running session, active session
 
 **Detached session**:
-A live session that keeps running with no attachments: an ordinary session after a deliberate detach, or a headless session whenever it has none.
+A live session that keeps running with no attachments: an ordinary session after a deliberate detach, or a kept session whenever it has none.
 _Avoid_: Disconnected session, completed session
 
-**Headless session**:
-A session explicitly created to run without an initial interactive client and to
-remain alive with zero clients, including after later clients leave.
-_Avoid_: Persistent session
+**Kept session**:
+A session explicitly created to remain alive with zero clients from creation on, however its last client leaves, until its command completes or it is killed; it may be attached at creation or start detached.
+_Avoid_: Headless session, persistent session
 
 **Ordinary session**:
 A session created with an initial interactive client, which survives zero clients only after a deliberate detach, not before its first attachment or after an unexpected loss of its last.
 _Avoid_: Normal session, regular session
 
 **Lifetime policy**:
-Whether a session is ordinary or headless, fixed when the session is created.
+Whether a session is ordinary or kept, fixed when the session is created.
 _Avoid_: Session mode, persistence
 
 **Capabilities**:
