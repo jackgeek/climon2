@@ -557,7 +557,6 @@ mod tests {
         startup.serve()
     }
 
-    #[cfg(unix)]
     fn restart(climon2_home: &tempfile::TempDir) -> Outcome {
         Outcome::Restart(Restart {
             into: "0.0.97".parse().unwrap(),
@@ -567,9 +566,8 @@ mod tests {
 
     /// REV-08 (X19): a restart whose launcher cannot run fails with that
     /// error, once the links are closed and the terminal is given back;
-    /// nothing falls back to the version that was running.
-    /// The Unix restart (`unix.rs`); Windows restarts in #551.
-    #[cfg(unix)]
+    /// nothing falls back to the version that was running (REV-08-W on
+    /// Windows, where the launcher is started rather than run in place).
     #[test]
     fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
         let climon2_home = tempfile::tempdir().unwrap();
@@ -591,13 +589,14 @@ mod tests {
 
     /// A termination signal that comes while the relay closes its links
     /// for a restart stops it with that signal's ending: it restarts into
-    /// nothing, and its listener and its home's lock go with it.
-    /// The Unix restart (`unix.rs`); Windows restarts in #551.
-    #[cfg(unix)]
+    /// nothing, and its listener and its home's lock go with it. On
+    /// Windows the console events stand for the signals: 1 for a closed
+    /// console, 2 for Ctrl+C.
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
         let climon2_home = tempfile::tempdir().unwrap();
-        for signal in [15, 1] {
+        let signals = if cfg!(windows) { [1, 2] } else { [15, 1] };
+        for signal in signals {
             let serving = serving(&climon2_home);
             let address = serving.address;
             let ending = ended(restart(&climon2_home), serving, || {
