@@ -1064,7 +1064,7 @@ A native crash or abort in a client library ends the whole monitor and
 every client it hosts, with no cleanup promise, and so do uncatchable
 signals. Ordinary sessions then keep their own leave policy: the daemon
 treats the lost clients as it treats any client that disappears, and
-nothing promises an ordinary session survives; headless sessions allow zero
+nothing promises an ordinary session survives; kept sessions allow zero
 clients.
 
 The general log records `monitor started version=<folder>`, then

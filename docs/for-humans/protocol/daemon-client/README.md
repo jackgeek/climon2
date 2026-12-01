@@ -343,17 +343,17 @@ interactive work; Leave and repeated standalone Kill remain possible.
 This intentionally amends #58's final-attachment assumptions; it does not
 guarantee survival of a native monitor crash.
 
-`c2 exec --headless <command> [args...]` starts a
-[headless session](../../../../GLOSSARY.md#sessions) without an interactive client
+`c2 exec --detached <command> [args...]` starts a
+[kept session](../../../../GLOSSARY.md#sessions) without an interactive client
 and returns success only after daemon-confirmed creation. Zero-client survival
 lasts for that session's lifetime, even after later attachments disappear,
 until command completion or explicit Kill. That CLI spelling and lifetime are
-[implemented](../../behaviour/monitor/lifecycle.md#headless-creation-and-existing-cli-kill):
+[implemented](../../behaviour/monitor/lifecycle.md#kept-session-creation-and-existing-cli-kill):
 creation uses a private same-release daemon startup argument, not a wire
 message, and the frozen [hello reply](hello-reply.md)
-reports a headless session without attachments as `detached`. Existing
-`c2 kill <session>` ends headless sessions. Under this revision,
-succession stays as above for every session. The headless
+reports a kept session without attachments as `detached`. Existing
+`c2 kill <session>` ends kept sessions. Under this revision,
+succession stays as above for every session. The kept
 [lifetime policy](../../../../GLOSSARY.md#sessions) changes only what happens with
 no attachment: from creation on, and after succession leaves no participant,
 the session keeps running. The leave policy of
@@ -660,7 +660,7 @@ The [#63 terminal contract](../terminal-integration.md) owns rendering/applicati
 resize semantics and optional Focus, which the monitor implements
 ([#108](https://github.com/jackgeek/climon2/issues/108), [#109](https://github.com/jackgeek/climon2/issues/109), [#111](https://github.com/jackgeek/climon2/issues/111), [#112](https://github.com/jackgeek/climon2/issues/112)); [operational limits](../../behaviour/monitor/operational-limits.md) supplies numeric limits, deadlines
 and policy; [agreed lifecycle](../../behaviour/monitor/lifecycle.md) recovery, concurrent
-shutdown, cleanup/fail-stop, selector removal and headless lifetime.
+shutdown, cleanup/fail-stop, selector removal and kept lifetime.
 
 Future namespaced/revisioned opaque plugin relay must preserve IDs, truthful
 outcomes, authority/readiness and required records, including while revoked;
@@ -696,7 +696,7 @@ after a session failure, and its partial result after a failed cleanup or
 an unconfirmed termination. For monitors they cover Acquire by a
 registration, of a starting session too and after the Command final,
 succession (hand-back before the newest registration's promotion, leave
-policy only after it, in headless sessions too), Leave, a committed Kill,
+policy only after it, in kept sessions too), Leave, a committed Kill,
 an output queue overflow racing a hand-back, a promotion or a Leave (the lost
 connection departs first and never inherits control), and canonical
 restorations at the effective geometry, with a Restoration begin after every
@@ -715,7 +715,7 @@ and restoration ID. The daemon's lifecycle evidence
 revision too: startup and the hello deadline, exits, the final drain, the
 hang-up grace after every
 unexpected departure, Kill in its harder cases, terminal sizes, restoration,
-retention, PTY write ordering, saturation and the headless lifetime; the
+retention, PTY write ordering, saturation and the kept lifetime; the
 private-protocol tests it replaced were deleted with that protocol
 ([#104](https://github.com/jackgeek/climon2/issues/104)). The monitor's
 tests cover menus, Focus, local toast scope and deduplication over this
@@ -729,8 +729,8 @@ cleanup/fail-stop and passive recovery. The monitor implements this lifecycle
 tests now cover these obligations (EXT-01, EXT-02, REC-01, DEL-01 and DEL-02,
 mapped in the [monitor README](../../../../crates/climon2-monitor/README.md#specification-mapping)),
 and the daemon's tests the Leave/promotion races (CTL-04). They are implementation
-evidence, not conformance/performance claims. Headless creation and existing CLI kill of
-headless sessions already have executed evidence on the current protocol
+evidence, not conformance/performance claims. Kept-session creation and existing CLI kill of
+kept sessions already have executed evidence on the current protocol
 (HDL-01 in the [acceptance matrix](../../behaviour/monitor/acceptance.md)).
 The [acceptance matrix](../../behaviour/monitor/acceptance.md) is agreed in #62;
 native declarations are agreed in #71. Numerical budgets are
