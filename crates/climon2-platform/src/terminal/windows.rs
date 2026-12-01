@@ -45,7 +45,8 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, FALSE, HANDLE, TRUE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
         System::{
             Console::{
@@ -311,14 +312,14 @@ static INTERRUPTED_STATUS: AtomicU32 = AtomicU32::new(0);
 pub fn end_on_interrupt(status: u32) -> io::Result<()> {
     INTERRUPTED_STATUS.store(status, Ordering::SeqCst);
     // SAFETY: a handler routine that lives as long as the process.
-    check(unsafe { SetConsoleCtrlHandler(Some(interrupted), 1) })
+    check(unsafe { SetConsoleCtrlHandler(Some(interrupted), TRUE) })
 }
 
 /// Ends the process with the status [`end_on_interrupt`] set on Ctrl+C or
 /// Ctrl+Break, and leaves every other event to the next handler.
 unsafe extern "system" fn interrupted(event: u32) -> BOOL {
     if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
-        return 0;
+        return FALSE;
     }
     // SAFETY: the process's own pseudo-handle; ending it never returns.
     unsafe {
@@ -327,7 +328,7 @@ unsafe extern "system" fn interrupted(event: u32) -> BOOL {
             INTERRUPTED_STATUS.load(Ordering::SeqCst),
         )
     };
-    1
+    TRUE
 }
 
 /// The signal a console control event stands for; none for Ctrl+Break.
@@ -807,10 +808,25 @@ mod tests {
         use windows_sys::Win32::System::Console::{
             CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
         };
+        // A handler that ended the process anyway would end it with this,
+        // not with the 0 that passes a test run.
+        INTERRUPTED_STATUS.store(130, Ordering::SeqCst);
         for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
             // SAFETY: none of these events ends the process.
-            assert_eq!(unsafe { interrupted(event) }, 0, "{event}");
+            assert_eq!(unsafe { interrupted(event) }, FALSE, "{event}");
         }
+    }
+
+    /// Ending on an interrupt adds the handler, with its status, which
+    /// only then can be removed again.
+    #[test]
+    fn ending_on_an_interrupt_adds_the_handler() {
+        // SAFETY: a handler routine that lives as long as the process.
+        let remove = || unsafe { SetConsoleCtrlHandler(Some(interrupted), FALSE) };
+        assert_eq!(remove(), FALSE, "no handler was added yet");
+        end_on_interrupt(130).unwrap();
+        assert_eq!(INTERRUPTED_STATUS.load(Ordering::SeqCst), 130);
+        assert_eq!(remove(), TRUE);
     }
     use windows_sys::Win32::System::Console::{CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT};
 

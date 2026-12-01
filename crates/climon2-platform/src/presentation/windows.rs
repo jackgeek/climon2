@@ -71,4 +71,11 @@ mod tests {
         };
         assert_eq!(super::window_width(&info), 130);
     }
+
+    /// An instant past what a calendar can say is shown in UTC.
+    #[test]
+    fn an_instant_the_system_cannot_convert_has_no_offset() {
+        assert_eq!(super::utc_offset(u64::MAX), 0);
+        assert_eq!(super::utc_offset(i64::MAX as u64), 0);
+    }
 }
