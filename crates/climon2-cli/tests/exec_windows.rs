@@ -1,4 +1,4 @@
-//! #317: `c2 exec --headless` on Windows. A detached daemon, outside every
+//! #317: `c2 exec --detached` on Windows. A detached daemon, outside every
 //! job, runs the command in the bundled ConPTY inside a session job; `list`
 //! shows the session until the command exits, whose full status the daemon
 //! records. Without either bundled ConPTY file, and in a job the daemon
@@ -154,7 +154,7 @@ impl Home {
             .cwd(self.work())
     }
 
-    /// `c2 exec --headless -- <command>` outside the test's job.
+    /// `c2 exec --detached -- <command>` outside the test's job.
     fn exec(&self, install: &Install, command: &[&str]) -> Finished {
         self.exec_in(install, command, &[])
     }
@@ -162,7 +162,7 @@ impl Home {
     fn exec_in(&self, install: &Install, command: &[&str], jobs: &[JobShape]) -> Finished {
         let mut outside = self
             .outside(install)
-            .args(["exec", "--headless", "--"])
+            .args(["exec", "--detached", "--"])
             .args(command);
         for job in jobs {
             outside = outside.job(*job);
@@ -454,7 +454,7 @@ fn session_id(finished: &Finished) -> String {
 }
 
 #[test]
-fn a_headless_session_runs_detached_until_its_command_exits_with_its_full_status() {
+fn a_kept_session_runs_detached_until_its_command_exits_with_its_full_status() {
     let (install, home) = (Install::new(&[]), Home::new());
     let id = session_id(&home.exec(&install, HELD));
     let listed = home.list(&install);
@@ -499,7 +499,7 @@ fn the_command_sees_the_terminal_identity_and_its_session_at_the_fallback_size()
         .outside(&install)
         .env("TERM", "dumb")
         .env("COLORTERM", "none")
-        .args(["exec", "--headless", "--"])
+        .args(["exec", "--detached", "--"])
         .args(command)
         .run(Duration::from_secs(30))
         .unwrap();
@@ -536,7 +536,7 @@ fn exec_exits_125_when_a_bundled_conpty_file_is_missing() {
     }
 }
 
-/// #322: `exec --headless -- <command>` with `PATH` naming only `folders`
+/// #322: `exec --detached -- <command>` with `PATH` naming only `folders`
 /// under the scratch folder and `PATHEXT` set.
 fn exec_on_path(
     install: &Install,
@@ -549,7 +549,7 @@ fn exec_on_path(
     home.outside(install)
         .env("PATH", path.unwrap())
         .env("PATHEXT", pathext)
-        .args(["exec", "--headless", "--"])
+        .args(["exec", "--detached", "--"])
         .args(command)
         .run(Duration::from_secs(30))
         .unwrap()
@@ -655,7 +655,7 @@ fn exec_from_a_working_directory_over_260_characters_exits_126() {
     let finished = home
         .outside(&install)
         .env("CLIMON2_CLI_CWD", &long)
-        .args(["exec", "--headless", "--"])
+        .args(["exec", "--detached", "--"])
         .args(HELD)
         .run(Duration::from_secs(30))
         .unwrap();
@@ -1041,7 +1041,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
 }
 
 /// #437: a test run from inside a climon2 session starts `c2 exec` outside
-/// it, so neither the headless CLI outside the job nor the one in a
+/// it, so neither the detached CLI outside the job nor the one in a
 /// terminal of its own warns or waits at the nested prompt. The test runs
 /// again, outside every job, with the session's variables set; its own
 /// marker, not those variables, which a real session also sets, tells that

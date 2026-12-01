@@ -34,8 +34,8 @@ flowchart TB
         browser(["Browser with xterm.js<br/>future external consumer"])
 
         launcher -->|"execs current version"| cli
-        cli -->|"starts for exec and exec --headless"| daemon
-        cli -->|"exec (not --headless) / attach / kill: session version"| client
+        cli -->|"starts for every exec"| daemon
+        cli -->|"exec (not --detached) / attach / kill: session version"| client
         cli -->|"hello probes for discovery"| daemon
         daemon -->|"runs on session PTY"| command
         cli -->|"monitor / m: execs own version"| monitor
@@ -130,7 +130,7 @@ flowchart TB
 | Node | Purpose |
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
-| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--headless`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe` and waits for it. `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe` and waits for it. `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -412,10 +412,10 @@ and transport security remain unresolved;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. No implementation of a relay or a web monitor is claimed.
 
-`c2 exec --headless` returns after daemon-confirmed creation without
-starting an interactive client: the CLI starts the daemon, passing the headless
+`c2 exec --detached` returns after daemon-confirmed creation without
+starting an interactive client: the CLI starts the daemon, passing the kept
 policy as a private startup argument, and never execs the client. A
-[headless session](../../../GLOSSARY.md#sessions) keeps its explicit zero-client
+[kept session](../../../GLOSSARY.md#sessions) keeps its explicit zero-client
 survival policy throughout its lifetime, including after later clients
 unexpectedly leave; command completion or existing CLI Kill ends it. The
 [lifecycle decision](../behaviour/monitor/lifecycle.md) agrees this narrow exception, not
