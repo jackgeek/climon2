@@ -297,10 +297,10 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
 /// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
 /// queue and grants back what it reads, as a hub monitor does, but reads
-/// only 64 KiB a second. The relay hands the link no more than it takes, so
-/// its events wait on the relay, where it can drop them. The stream falls
-/// behind, and its Stream ended arrives before the mebibyte of events its
-/// credit allows has crossed the slow link.
+/// only 64 KiB a second. The stream ends as fallen behind, its Leave
+/// confirmed and a passive retry offered, and the session runs on: what the
+/// spec's no-credit rule promises. On Windows the end is bound by the
+/// credit plus the stall deadline, not by the credit alone (see below).
 #[test]
 fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     outside(
@@ -342,20 +342,34 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
                 panic!("{:?}", heard.said);
             };
             assert_eq!(ended.reason, EndReason::FellBehind, "{ended:?}");
-            // The end came from the relay's own backlog, before the reader's
-            // credit could run dry: it read less than the stream's credit.
-            // The bound is in bytes, not seconds, because LIM-11 promises no
-            // time, and how much is in flight before the relay feels the
-            // link is Windows' to tune: about 450 KB on the owner's VM and
-            // 700 KB on the runner, which at the stand-in's 64 KiB a second
-            // is 7 and 11.6 seconds. A relay that never felt the link would
-            // read the whole mebibyte first.
+            assert_eq!(ended.leave, LEAVE_CONFIRMED, "{ended:?}");
+            assert_eq!(
+                ended.retry,
+                climon2_core::native::RETRY_PASSIVE,
+                "{ended:?}"
+            );
+            // Windows' send autotuning can hold about a mebibyte, so the relay
+            // may feel no backpressure before the reader's credit is spent:
+            // the end can then come only once the credit has crossed the
+            // slow link and the events have waited out the stall deadline.
+            // The owner accepted that end (#659), so the bound is the credit
+            // plus what the reader takes during the stall deadline, with a
+            // second's slack; a relay that never ended the stream would read
+            // on until the reader's deadline.
+            let stall_seconds = 2;
+            let rate = slow.rate.unwrap() as usize;
+            let bound = slow.credit as usize + rate * (stall_seconds + 1);
             let total: usize = read.values().sum();
             assert!(
-                total < slow.credit as usize,
-                "read {total} bytes, the whole credit, before the end after {:?}; \
-                 bytes read in each second: {read:?}",
+                total <= bound,
+                "read {total} bytes, past the credit and the stall deadline ({bound}), \
+                 before the end after {:?}; bytes read in each second: {read:?}",
                 heard.after
+            );
+            let still = c2(&relay, &["list"]);
+            assert!(
+                String::from_utf8_lossy(&still.stdout).contains(&flood),
+                "the session ended: {still:?}"
             );
             relay.stop();
         },
