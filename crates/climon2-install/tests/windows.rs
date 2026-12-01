@@ -59,8 +59,8 @@ fn main() {
             tests::a_different_version_folder_in_use_is_refused_and_nothing_changes,
         ),
         (
-            "a_different_launcher_is_replaced_and_a_running_one_is_kept",
-            tests::a_different_launcher_is_replaced_and_a_running_one_is_kept,
+            "a_different_launcher_is_replaced_and_a_running_one_where_windows_allows",
+            tests::a_different_launcher_is_replaced_and_a_running_one_where_windows_allows,
         ),
         (
             "path_gets_one_literal_entry_of_the_same_registry_type",
@@ -485,6 +485,10 @@ mod support {
                     .unwrap(),
             )
         }
+
+        pub fn is_running(&mut self) -> bool {
+            self.0.try_wait().unwrap().is_none()
+        }
     }
 
     impl Drop for Running {
@@ -821,7 +825,7 @@ mod tests {
         assert_installed(&world, &home);
     }
 
-    pub fn a_different_launcher_is_replaced_and_a_running_one_is_kept() {
+    pub fn a_different_launcher_is_replaced_and_a_running_one_where_windows_allows() {
         let world = World::new();
         let home = world.home();
         let launcher = home.join("c2.exe");
@@ -834,23 +838,26 @@ mod tests {
         copy_self(&launcher);
         let running = fs::read(&launcher).unwrap();
         fs::write(home.join("current"), "0.0.1\n").unwrap();
-        let _running = Running::start(&launcher);
+        let mut held = Running::start(&launcher);
         let outcome = world.install(&[]);
-        let stdout: Vec<_> = outcome.succeeded().stdout.lines().collect();
-        assert_eq!(stdout.len(), 2, "{outcome:#?}");
-        let (start, end) = (
-            format!(
+        let stdout = &outcome.succeeded().stdout;
+        // NTFS refuses a rename over a running program; a ReFS Dev Drive allows it.
+        if fs::read(&launcher).unwrap() == running {
+            let kept = format!(
                 "climon2: kept {}, which is in use and could not be replaced (",
                 launcher.display()
-            ),
-            "); it runs this version too",
-        );
-        assert!(
-            stdout[0].starts_with(&start) && stdout[0].ends_with(end),
-            "{outcome:#?}"
-        );
-        assert_eq!(format!("{}\n", stdout[1]), added(&home));
-        assert_eq!(fs::read(&launcher).unwrap(), running);
+            );
+            let (first, rest) = stdout.split_once('\n').unwrap();
+            assert!(
+                first.starts_with(&kept) && first.ends_with("); it runs this version too"),
+                "{outcome:#?}"
+            );
+            assert_eq!(rest, added(&home), "{outcome:#?}");
+        } else {
+            assert_eq!(*stdout, added(&home), "{outcome:#?}");
+            assert_eq!(fs::read(&launcher).unwrap(), b"c2.exe one");
+        }
+        assert!(held.is_running());
         assert_eq!(
             fs::read_to_string(home.join("current")).unwrap(),
             format!("{VERSION}\n")

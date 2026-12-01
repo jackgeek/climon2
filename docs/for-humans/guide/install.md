@@ -115,7 +115,10 @@ entry to add by hand.
 Upgrades keep older version folders, and live sessions keep running on their
 own version. If a `c2` command is running during an upgrade, the installed
 `c2.exe` launcher is kept, which is safe because every launcher runs every
-version, and the next install made while none is running replaces it.
+version, and the next install made while none is running replaces it. On a
+Dev Drive, a Windows volume that uses the ReFS file system, Windows lets the
+installer replace a running `c2.exe`, so the launcher is replaced instead. That
+is equally safe: the running command carries on unharmed.
 
 To install from a browser download instead, unblock the zip before extracting
 it, check it against `SHA256SUMS` and run its installer. `install.exe` takes
