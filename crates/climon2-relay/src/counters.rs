@@ -12,6 +12,15 @@ use climon2_link::{
 };
 use std::time::Duration;
 
+/// A link to the hub monitor named `hub`, once it linked, that ended as
+/// `link` leaves a line saying why it was lost, as `cause` gives it, when
+/// it was.
+pub(crate) fn lost_link(hub: Option<&str>, link: &RelayLink, cause: &str) {
+    if let (Some(hub), Link::Ended(Ended::Lost)) = (hub, link) {
+        tracing::info!(hub, cause, "relay link lost");
+    }
+}
+
 /// One link's counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
@@ -310,6 +319,22 @@ mod tests {
         let line = logged(|| counters.record("laptop", &broken));
         assert!(line.contains("violations=2"), "{line}");
         assert_eq!(line.lines().count(), 1, "{line}");
+    }
+
+    /// A lost link leaves a line saying why, once its hub monitor linked;
+    /// a link that ended any other way, or never linked, leaves none.
+    #[test]
+    fn a_lost_link_says_why() {
+        let lost = Link::Ended(Ended::Lost);
+        let line = logged(|| lost_link(Some("laptop"), &lost, "the other end closed it"));
+        assert!(
+            line.contains("relay link lost hub=\"laptop\" cause=\"the other end closed it\""),
+            "{line}"
+        );
+        assert_eq!(line.lines().count(), 1, "{line}");
+        let closed = Link::Ended(Ended::Closed(HubClose::Stopped));
+        assert_eq!(logged(|| lost_link(Some("laptop"), &closed, "why")), "");
+        assert_eq!(logged(|| lost_link(None, &lost, "why")), "");
     }
 
     fn at(seconds: u64) -> Time {

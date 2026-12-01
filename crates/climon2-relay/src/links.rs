@@ -38,8 +38,8 @@ use climon2_core::{
 use climon2_link::HubRecord;
 use climon2_link::{
     Advertisement, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next,
-    Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord, Revisions,
-    StaticKey, Time, display_name, drive,
+    Noted, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord,
+    Revisions, StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
     clock,
@@ -530,9 +530,11 @@ fn connection(
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
     let mut wire = Wire::new(stream, relay.embedding.unsent_bytes, Arc::clone(&clear));
-    if let Err(error) = drive(&mut end, &mut wire, &mut System, between) {
+    let mut noted = Noted::new(&mut wire);
+    if let Err(error) = drive(&mut end, &mut noted, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
+    counters::lost_link(held.linked.as_deref(), end.link(), noted.cause());
     // The connection's place is free once its link is over, before its
     // socket lingers for the hub monitor's end (#549).
     place.authenticated();
