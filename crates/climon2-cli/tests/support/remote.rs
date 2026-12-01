@@ -119,7 +119,11 @@ pub fn controlled(relay: &RelayHome, id: &str) -> bool {
 pub fn controlled_until(relay: &RelayHome, id: &str, wanted: bool) {
     let deadline = Instant::now() + TIMEOUT;
     while controlled(relay, id) != wanted {
-        assert!(Instant::now() < deadline, "{id} controlled is not {wanted}");
+        assert!(
+            Instant::now() < deadline,
+            "{id} controlled is not {wanted}\nLOGS:\n{}",
+            super::evidence()
+        );
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -151,7 +155,11 @@ fn hand(relay: &RelayHome, name: &str, text: &[u8]) {
     let pending = relay.work().join(name);
     let deadline = Instant::now() + TIMEOUT;
     while pending.exists() {
-        assert!(Instant::now() < deadline, "{name} was never taken");
+        assert!(
+            Instant::now() < deadline,
+            "{name} was never taken\nLOGS:\n{}",
+            super::evidence()
+        );
         thread::sleep(Duration::from_millis(20));
     }
     let staged = relay.work().join(format!("{name}.new"));
@@ -194,7 +202,11 @@ pub fn received_by(relay: &RelayHome, title: &str, expected: &str) {
         if got == expected {
             return;
         }
-        assert!(Instant::now() < deadline, "received {got:?}");
+        assert!(
+            Instant::now() < deadline,
+            "received {got:?}\nLOGS:\n{}",
+            super::evidence()
+        );
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -216,7 +228,12 @@ pub fn sessions(relay: &RelayHome) -> Vec<String> {
 pub fn sessions_until(relay: &RelayHome, done: impl Fn(&[String]) -> bool) {
     let deadline = Instant::now() + TIMEOUT;
     while !done(&sessions(relay)) {
-        assert!(Instant::now() < deadline, "{:?}", sessions(relay));
+        assert!(
+            Instant::now() < deadline,
+            "{:?}\nLOGS:\n{}",
+            sessions(relay),
+            super::evidence()
+        );
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -279,7 +296,11 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
     if terminal.wait_for_text(text, TIMEOUT).is_err() {
-        panic!("{text:?} never shown:\n{}", terminal.screen());
+        panic!(
+            "{text:?} never shown:\n{}\nLOGS:\n{}",
+            terminal.screen(),
+            super::evidence()
+        );
     }
 }
 
