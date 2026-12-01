@@ -312,15 +312,15 @@ fn advertises(session: &Session, expected: (Lifecycle, u32, bool)) {
     }
 }
 
-/// CTL-04 and HDL-01 (Contract, headless succession over revision-1
-/// attachments): in a headless session the unexpected loss of the last
+/// CTL-04 and HDL-01 (Contract, kept-session succession over revision-1
+/// attachments): in a kept session the unexpected loss of the last
 /// attachment promotes the registered monitor, which gets Control granted
 /// (`successor`) at the session's geometry and controls the command. The
 /// promoted monitor's own loss then leaves the session running, detached
 /// with zero clients, and its command still reaches a later attachment.
 #[test]
-fn a_headless_session_promotes_a_monitor_and_outlives_its_loss() {
-    let mut session = crate::headless("lines");
+fn a_kept_session_promotes_a_monitor_and_outlives_its_loss() {
+    let mut session = crate::kept("lines");
     let controller = ready_attachment(&session, &[]);
     let mut watching = Attached::registered(&session);
     drop(controller);

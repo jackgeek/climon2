@@ -24,7 +24,7 @@ runs it as `exec` does.
 ```text
 climon2-daemon --session-id GUID --home CANONICAL_ABSOLUTE_HOME \
   --socket ABSOLUTE_SOCKET --version SEMVER --cli-pid PID \
-  --lifetime ordinary|headless --readiness-fd FD --rows ROWS --cols COLS \
+  --lifetime ordinary|kept --readiness-fd FD --rows ROWS --cols COLS \
   --scrollback-max-rows ROWS --assembly-records COUNT --assembly-bytes BYTES \
   --assembly-ms MILLISECONDS --cwd ABSOLUTE_CWD \
   [--log FILTER] -- COMMAND [ARG...]
@@ -39,7 +39,7 @@ that `exec` validated, each in its setting's range; they stay fixed for the
 session's lifetime (#98).
 `--lifetime` is the session's startup policy, its
 [lifetime policy](../../GLOSSARY.md#sessions): `ordinary` for `c2 exec`,
-`headless` for `c2 exec --headless` (see the leave policy below). Any other
+`kept` for `c2 exec --keep` and `c2 exec --detached` (see the leave policy below). Any other
 value is an invalid invocation. Core's `lifetime::Lifetime` owns both spellings.
 All tokens after `--` are untouched OS-string command arguments. The CLI
 resolves home/socket/version, computes the session environment, and supplies
@@ -407,7 +407,7 @@ attachment's restoration is confirmed, or after the five-second initial attach
 window. However the session then ends, a revision-1 connection that
 opened after the exit, and so learned the result only from its Initial
 metadata, gets that result as Command final as it ends, so each opened
-connection gets exactly one (#259). A headless session has no initial attach window, so its exit is reported
+connection gets exactly one (#259). A kept session has no initial attach window, so its exit is reported
 at once unless an attachment is restoring. Final status comes
 exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
@@ -421,8 +421,8 @@ The leave policy applies after succession: while another attachment remains,
 or a passive registration is promoted, the session continues; after an
 accepted final detach it keeps running with no idle timeout; a final
 unexpected departure, `Kill`, daemon TERM, an authoritative failure or no
-attachment within five seconds of readiness begins shutdown. The headless
-startup policy (`--lifetime headless`) changes only the zero-attachment cases:
+attachment within five seconds of readiness begins shutdown. The kept
+startup policy (`--lifetime kept`) changes only the zero-attachment cases:
 the session advertises `detached` whenever it has no attachment, from readiness
 on (never `starting`), has no initial attach window, and stays `detached` after
 a final unexpected departure. It therefore ends only on command completion,
@@ -515,7 +515,7 @@ The lifecycle evidence of
 [#103](https://github.com/jackgeek/climon2/issues/103): each behaviour the
 private-protocol tests proved before #104 deleted them, with the revision-1
 tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
-`terminal.rs`, `headless.rs` and the scenario modules below).
+`terminal.rs`, `kept.rs` and the scenario modules below).
 
 | Behaviour | Revision-1 tests |
 |---|---|
@@ -557,7 +557,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Repeated synchronized-update begins, and an open update's latch | `repeated_sync_begins_do_not_hold_a_grant`, `an_open_synchronized_update_is_not_released_before_its_deadline` |
 | Stalled readers | `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost`, `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds` |
 | Saturation | `saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes` |
-| The headless policy of #78 | the HDL-01 rows of [Monitor acceptance scenarios](#monitor-acceptance-scenarios) |
+| The kept policy of #78 | the HDL-01 rows of [Monitor acceptance scenarios](#monitor-acceptance-scenarios) |
 
 The fixture reports any pixel size with its size, so every size assertion
 also checks that none is reported.
@@ -718,18 +718,18 @@ cleanup; logs intentionally survive.
 Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/monitor/acceptance.md),
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
-loop. Each test's doc comment cites its ID and case. A headless session's
+loop. Each test's doc comment cites its ID and case. A kept session's
 fixture ends itself after two minutes (`DAEMON_FIXTURE_LIFE`), so a test killed
 before it ends its session cannot leave that session running forever.
 
 | Scenario | Named test |
 |---|---|
-| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_headless_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the headless session is gone while an ordinary reference session started before it still advertises `starting` | `a_headless_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
+| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting` | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
-| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_headless_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
-| HDL-01 and CTL-04 headless succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_headless_session_promotes_a_monitor_and_outlives_its_loss` |
-| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::tests::a_new_headless_session_is_detached_and_outlives_its_initial_deadline`, `control::tests::a_headless_session_survives_the_departure_of_its_last_attachment` (unit) |
-| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_headless_session_with_zero_clients` |
+| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
+| HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
+| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
+| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
 | HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |
