@@ -589,14 +589,12 @@ mod tests {
 
     /// A termination signal that comes while the relay closes its links
     /// for a restart stops it with that signal's ending: it restarts into
-    /// nothing, and its listener and its home's lock go with it. On
-    /// Windows the console events stand for the signals: 1 for a closed
-    /// console, 2 for Ctrl+C.
+    /// nothing, and its listener and its home's lock go with it. Each
+    /// platform names the signals it sends.
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
         let climon2_home = tempfile::tempdir().unwrap();
-        let signals = if cfg!(windows) { [1, 2] } else { [15, 1] };
-        for signal in signals {
+        for signal in crate::native::STOPPING_SIGNALS {
             let serving = serving(&climon2_home);
             let address = serving.address;
             let ending = ended(restart(&climon2_home), serving, || {
