@@ -50,7 +50,7 @@ READMEs. The Library layer's
 [second-release fixture](../../../../GLOSSARY.md#testing)
 ([#97](https://github.com/jackgeek/climon2/issues/97)) runs both releases'
 libraries in one process, against sessions of each release's own daemon, for
-LIB-01 and LIB-03. Headless
+LIB-01 and LIB-03. Kept-session
 creation is implemented; its HDL-01 Contract cases and its Monitor-layer cases
 through the packaged CLI are mapped in the daemon and packaged-test READMEs,
 and its monitor-row case in the monitor README. Resolving this
@@ -117,7 +117,7 @@ Windows (agreed, partly implemented,
 [#327](https://github.com/jackgeek/climon2/issues/327)): the monitor and the
 client library are full peers in the first Windows release, so x86-64 Windows
 MSVC on `windows-2025` becomes a fourth qualified platform. Every monitor,
-client-library and headless `exec` scenario runs in the Windows Test job, and
+client-library and detached `exec` scenario runs in the Windows Test job, and
 the programs inside its sessions run under `pwsh`. Terminal-facing monitor
 scenarios (rendering, input routing, resize, the selector, toasts, the bell
 and attention reports) run under both
@@ -296,7 +296,7 @@ and [shutdown/error calls](../../protocol/monitor-client/README.md#errors-termin
 | EXT-02 | Repeat prefix+x/signals; lose Leave response, stall workers/loaders/discovery or hold deliveries beyond budget. | Deadline is not restarted; unrelated cleanup progresses. Current unconfirmed required Leave or cleanup means failure. Bounded whole-process fail-stop attempts host restoration/clear and reports affected identities/unconfirmed work, never false join/detach or forced unload/thread kill. | Library, Monitor, Fault |
 | EXT-03 | Exit orderly, send catchable SIGINT/SIGTERM/SIGHUP, type Ctrl+C, break host output and cause shared render failure. | Terminal modes/settings and root clear precede final diagnostics on clean exit. Ctrl+C is app input; signals use common cleanup and signal-style success status. Shared failure/cleanup/restore failure uses climon2 error code; broken output is explicit best effort, native crash/uncatchable signal has no cleanup promise. | Monitor, Fault |
 | EXT-04 | Finish/fail a selected command or safely clean a local error, then cleanly exit; separately have prior uncertain transport loss. | Monitor does not inherit command exit code. Resolved local errors/old closed-and-cleaned uncertainty do not poison clean exit, nor retroactively become accepted Leave; uncertainty for a possibly active connection closed during this shutdown does fail exit. | Monitor, Fault |
-| HDL-01 | Run `c2 exec --headless <command> [args...]`, fail creation, add/remove later attachments and finally complete/Kill. | Creation success only after daemon confirmation, no initial interactive client. Explicit [headless session](../../../../GLOSSARY.md#sessions) survives zero clients throughout lifetime, including later unexpected loss, until command completion/Kill. Existing CLI Kill works; ordinary leave policy remains unchanged, and CLI Kill does not dismiss another monitor's row. | Contract, Monitor |
+| HDL-01 | Run `c2 exec --detached <command> [args...]`, fail creation, add/remove later attachments and finally complete/Kill. | Creation success only after daemon confirmation, no initial interactive client. Explicit [kept session](../../../../GLOSSARY.md#sessions) survives zero clients throughout lifetime, including later unexpected loss, until command completion/Kill. Existing CLI Kill works; ordinary leave policy remains unchanged, and CLI Kill does not dismiss another monitor's row. | Contract, Monitor |
 
 ## Limits and measured qualification
 
@@ -415,7 +415,7 @@ The following are reusable starting points, not monitor acceptance evidence:
 | Existing source | Capability and boundary |
 |---|---|
 | [Terminal harness](../../../../crates/climon2-test-term/src/terminal.rs), especially modes at lines 94-154 and screen/history/query/host-signal handling at 156-240, with the [terminal oracle](../../../../GLOSSARY.md#testing)'s [cell and cursor views](../../../../crates/climon2-test-term/src/cell.rs), [host signals](../../../../crates/climon2-test-term/src/signals.rs) and [input injection](../../../../crates/climon2-test-term/src/input.rs) | Native PTY and emulated host with screen/history and mode/query assertions; useful for driving the actual monitor. Per-cell text, width (wide and combining characters), colours and rendition, and cursor position, visibility, shape and blink; OSC 7501 reports and BEL captured with exact bytes, in the order the host's parser acts on them; focus, SGR mouse (press, drag, release, wheel) and bracketed-paste injection only in the modes the application enabled. [Generic terminal](../../../../crates/climon2-fixtures/tests/terminal.rs) and TUI fixture tests prove these against independently specified expectations, and the packaged monitor tests apply them to the monitor. The host ignores blinking-text SGR, so neither it nor the oracle can show it. The oracle's cell, cursor and host-signal views use the same engine as production [`climon2-vt`](../../../../crates/climon2-vt/Cargo.toml), `alacritty_terminal` 0.26.0 with vte 0.15, so an interpretation that engine makes, such as a Unicode width, a wide character at the right margin or DECSCUSR 0 as a steady block, looks correct to both. Monitor TRM tests therefore keep literal, hand-written expectations and never take them from the oracle's view of a session's own output. The harness reader never calls vte's `stop_sync`, so the oracle applies a synchronized update only at its end (or after 2 MiB more output), not after vte's 150 ms timeout: a monitor that held an update open would pass where a real host would show the half-drawn frame, and while an update spans reads `host_signals()` runs ahead of `cells()` and `cursor()`. The monitor never writes a synchronized update to its host ([#112](https://github.com/jackgeek/climon2/issues/112)): while an application's update is open it keeps painting the canvas it painted before it, so the packaged TRM-01 case only shows an update spanning two writes arriving whole, and the hold itself is proven by the monitor's pure supplement. |
-| [Isolation](../../../../crates/climon2-test-term/src/isolation.rs), lines 149-252 | Per-test home/environment, owned processes and leak checks. Ordinary cleanup expectations must be adapted to the deliberately surviving headless/detached sessions owned by a test. |
+| [Isolation](../../../../crates/climon2-test-term/src/isolation.rs), lines 149-252 | Per-test home/environment, owned processes and leak checks. Ordinary cleanup expectations must be adapted to the deliberately surviving kept and detached sessions owned by a test. |
 | [TUI fixture tests](../../../../crates/climon2-fixtures/tests/tui.rs), lines 7-118 | Alternate screen, cursor queries, focus, mouse, paste and resize reports through a PTY, with the exact input bytes the fixture received. They currently test the fixture and harness, not the monitor. |
 | [Packaged tests](../../../../crates/climon2-e2e/tests/packaged.rs), lines 11-43 and 68-180 | Real installer/launcher/CLI/daemon/client path and application-observed runtime/resize/log-privacy checks. The same route's public client-library and monitor cases are the other suites the [packaged-test README](../../../../crates/climon2-e2e/README.md) maps. |
 | [Native documentation checks](../../protocol/monitor-client/check.py), lines 14-94 | C declaration/example compilation for both target layouts, reference reachability and relative links. No linked production library or runtime call evidence. |
@@ -438,6 +438,6 @@ or plugin test endpoints. Core title/status/activity/attention and monitor
 notifications are required. Progress metadata is required where specified,
 not a progress-bar interface. Remote forwarding/security, monitor support on
 platforms other than macOS, Linux and Windows, user naming/renaming, persisted final archives, old-version cleanup and
-selector creation remain deferred. Confirmed Delete and explicit CLI headless
+selector creation remain deferred. Confirmed Delete and explicit CLI kept-session
 creation are in scope. No new session-survival or native-crash isolation guarantee
 is introduced.

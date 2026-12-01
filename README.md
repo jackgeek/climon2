@@ -35,13 +35,13 @@ curl -fsSL https://github.com/jackgeek/climon2/releases/latest/download/install.
 export PATH="$HOME/.local/share/climon2:$PATH"
 ```
 
-Start a few sessions in the background. `--headless` starts a session without
+Start a few sessions in the background. `--detached` starts a session without
 showing it:
 
 ```sh
-c2 exec --headless make test
-c2 exec --headless npm run dev
-c2 exec --headless bash
+c2 exec --detached make test
+c2 exec --detached npm run dev
+c2 exec --detached bash
 ```
 
 Open the monitor:
@@ -73,7 +73,8 @@ You can also use one session at a time, in any terminal:
 | Command | Short | What it does |
 | --- | --- | --- |
 | `c2 exec <command>` | `c2 x` | Start a session and show it here |
-| `c2 exec --headless <command>` | `c2 x -h` | Start a session in the background and print its ID |
+| `c2 exec --keep <command>` | `c2 x --keep` | Start a session that keeps running when you close this terminal, and show it here |
+| `c2 exec --detached <command>` | `c2 x --detached` | Start a session in the background and print its ID |
 | `c2 attach <id>` | `c2 a` | Show a running session here |
 | `c2 list` | `c2 l` | List running sessions |
 | `c2 kill <id>` | `c2 k` | End a session |

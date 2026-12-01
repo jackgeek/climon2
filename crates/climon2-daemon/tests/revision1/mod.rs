@@ -4,8 +4,8 @@
 //! tests; expectations are written out by hand from the wire reference.
 mod clipboard;
 mod ending;
-mod headless;
 mod interactive;
+mod kept;
 mod limits;
 mod notifications;
 mod passive;

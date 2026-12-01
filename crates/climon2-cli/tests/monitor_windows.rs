@@ -117,12 +117,12 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// Starts a headless session running [`WATCHED`] as `name`, and returns
+/// Starts a kept session running [`WATCHED`] as `name`, and returns
 /// its id.
-fn headless(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
+fn kept(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
     let output =
         climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
-            .args(["exec", "--headless"])
+            .args(["exec", "--detached"])
             .arg(pwsh)
             .args([
                 "-NoLogo",
@@ -343,8 +343,8 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let alpha = headless(&package, &home, &pwsh, "Alpha");
-    let beta = headless(&package, &home, &pwsh, "Beta");
+    let alpha = kept(&package, &home, &pwsh, "Alpha");
+    let beta = kept(&package, &home, &pwsh, "Beta");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Alpha");
     keys_flow(&mut terminal, &home, "Alpha");
@@ -395,7 +395,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Flood");
+    kept(&package, &home, &pwsh, "Flood");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Flood");
     keys_flow(&mut terminal, &home, "Flood");
@@ -440,7 +440,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
     wait(&mut terminal, &home, &format!("SIZE {} {COLS}", ROWS - 1));
@@ -489,10 +489,10 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
-    headless(&package, &home, &pwsh, "Beta");
+    kept(&package, &home, &pwsh, "Beta");
     glance(&mut terminal, &home, "Beta");
     report_state(&home, "Beta", "idle");
     let toast = terminal.wait_for_screen(TIMEOUT, |screen| {
@@ -562,7 +562,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let alpha = headless(&package, &home, &pwsh, "Alpha");
+    let alpha = kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
     terminal.close();
@@ -756,7 +756,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     );
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     terminal.send("\x1ds").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
         screen.lines().any(|line| line.starts_with(" ║Starting"))

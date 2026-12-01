@@ -306,10 +306,10 @@ mod tests {
             Lifetime::Ordinary
         );
         assert_eq!(
-            Options::parse(with_lifetime("headless")).unwrap().lifetime,
-            Lifetime::Headless
+            Options::parse(with_lifetime("kept")).unwrap().lifetime,
+            Lifetime::Kept
         );
-        for value in ["", "Headless", "persistent"] {
+        for value in ["", "Kept", "headless", "persistent"] {
             assert!(Options::parse(with_lifetime(value)).is_err(), "{value:?}");
         }
     }
