@@ -125,7 +125,11 @@ fn chosen(terminal: &mut Terminal, title: &str) {
             return;
         }
     }
-    panic!("{title} never chosen:\n{}", terminal.screen());
+    panic!(
+        "{title} never chosen:\n{}\nLOGS:\n{}",
+        terminal.screen(),
+        support::evidence()
+    );
 }
 
 /// Waits until `terminal` no longer shows `text`.
@@ -335,6 +339,10 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
             let gamma = ordinary(&relay, "Gamma");
             let mut attach = attach(&relay, &alpha);
             shows(&mut attach, "SIZE 24 80");
+            // Its restoration can show the size before it is over: the hub
+            // monitor takes Alpha over only once the attach shows live
+            // output, so the takeover never meets a restoring client.
+            past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &running());
             for title in ["Alpha", "Beta", "Gamma"] {
