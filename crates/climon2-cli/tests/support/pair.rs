@@ -353,7 +353,11 @@ impl RelayHome {
 
     /// Waits for the outer shell to say the relay exited with `status`.
     pub fn exited(&mut self, status: u32) {
-        self.wait_for(&format!("OUTER-STATUS={status}"));
+        // A relay killed mid-redraw leaves the cursor where its last write
+        // did, so `pwsh` may print the status across the end of a row: the
+        // rows are read as one line, as a wrapped row fills to its edge.
+        let text = format!("OUTER-STATUS={status}");
+        self.wait_for_screen(|screen| screen.replace('\n', "").contains(&text));
     }
 
     /// The relay's process, by the note on its home's lock.
