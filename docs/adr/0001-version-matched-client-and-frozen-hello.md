@@ -60,13 +60,13 @@ concurrent shutdown and bounded whole-process fail-stop (implemented by
 [#118](https://github.com/jackgeek/climon2/issues/118)). Accepted Leave,
 closure, final outcome and local cleanup/join remain separate evidence; no
 indeterminate work, including Kill, is replayed.
-`c2 exec --headless <command> [args...]` is implemented: it returns after
+`c2 exec --detached <command> [args...]` is implemented: it returns after
 daemon-confirmed creation and permits zero clients for the session's entire
 lifetime, including after later attachment loss, until completion or Kill.
-Existing CLI kill is preserved and tested with headless sessions. The CLI hands
-the headless policy to the daemon it starts, which is always of its own
+Existing CLI kill is preserved and tested with kept sessions. The CLI hands
+the kept policy to the daemon it starts, which is always of its own
 version, as a private startup argument (`--lifetime`). Frozen hello and wire
-schemas are unchanged: a headless session without attachments advertises the
+schemas are unchanged: a kept session without attachments advertises the
 existing `detached` lifecycle. Ordinary leave policy and native crash exposure
 are unchanged. [Numerical budgets](../for-humans/behaviour/monitor/operational-limits.md) and
 [native declarations](../for-humans/protocol/monitor-client/README.md) are now agreed;

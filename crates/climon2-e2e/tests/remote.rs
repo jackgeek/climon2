@@ -20,11 +20,11 @@ use serde_json::Value;
 use std::{fs, thread, time::Duration};
 use support::{
     Package, kill_session,
-    pair::{RelayHome, headless, hub_monitor, leave, lists, pair, pair_piped, rename},
+    pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename},
     stand_in::StandInRelay,
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 
 /// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
@@ -39,7 +39,7 @@ const RELAYED: &str = "/bin/bash -c until";
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     let hub = Package::new();
-    let local = headless(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &["/bin/sleep", "120"]);
     let mut zebra = RelayHome::start_in_session();
     let mut yak = RelayHome::start();
     pair(&hub, &mut zebra);
@@ -57,7 +57,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     );
     assert!(!monitor.screen().contains("relay --listen"), "own session");
 
-    let later = headless(&yak.package, &["/bin/sleep", "121"]);
+    let later = kept(&yak.package, &["/bin/sleep", "121"]);
     lists(
         &mut monitor,
         &[
@@ -116,8 +116,8 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let stopped = headless(&relay.package, &["/bin/sleep", "121"]);
-    let ended = headless(&relay.package, &["/bin/sleep", "122"]);
+    let stopped = kept(&relay.package, &["/bin/sleep", "121"]);
+    let ended = kept(&relay.package, &["/bin/sleep", "122"]);
     let mut monitor = hub_monitor(&hub);
     let all: [&[&str]; 3] = [
         &["yak", RELAYED],
@@ -174,7 +174,7 @@ fn advertised(id: &str, command: &str) -> Advertisement {
 #[test]
 fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
     let hub = Package::new();
-    let local = headless(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &["/bin/sleep", "120"]);
     let alpha = StandInRelay::advertising(vec![advertised(&local, "alpha-copy")]);
     let beta = StandInRelay::advertising(vec![advertised(&local, "beta-copy")]);
     for stand_in in [&alpha, &beta] {

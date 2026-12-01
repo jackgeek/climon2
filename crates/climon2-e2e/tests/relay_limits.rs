@@ -28,7 +28,7 @@ use std::{
 };
 use support::{
     Package, TIMEOUT, kill_session,
-    pair::{RelayHome, headless, hub_monitor_with, leave, lists, pair, rename, rows},
+    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
 };
 
 const MIB: u64 = 1 << 20;
@@ -40,7 +40,7 @@ const RELEASE: u64 = 64 * MIB;
 const CLIENT: u64 = 262_144 + 3 * MIB + 3 * 2 * MIB;
 /// What one open connection holds: one read and its largest record.
 const BUFFERS: u64 = 16_384 + MIB;
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 /// A run report's Leave confirmed by the session daemon, as the client
 /// interface numbers it.
@@ -113,7 +113,7 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     let total = RELEASE + BUFFERS + 2 * CLIENT - 1;
     let config = relay_limits(json!({"memory": {"total_bytes": total}}));
     let mut relay = RelayHome::start_configured(&config);
-    let second = headless(&relay.package, &["/bin/sleep", "120"]);
+    let second = kept(&relay.package, &["/bin/sleep", "120"]);
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
@@ -394,10 +394,10 @@ fn stand_in(
     (said, opened.elapsed())
 }
 
-/// A headless session of `relay`'s that writes about 1.3 MB a second for
+/// A kept session of `relay`'s that writes about 1.3 MB a second for
 /// two minutes.
 fn flooding(relay: &RelayHome) -> String {
-    headless(
+    kept(
         &relay.package,
         &[
             "/bin/bash",
@@ -494,7 +494,7 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     let mut relay = RelayHome::start_with(&[("CLIMON2_RELAY_SESSIONS_MOST", "8")]);
     let others: Vec<String> = (0..9)
-        .map(|_| headless(&relay.package, &["/bin/sleep", "120"]))
+        .map(|_| kept(&relay.package, &["/bin/sleep", "120"]))
         .collect();
     let hub = Package::new();
     pair(&hub, &mut relay);
@@ -531,7 +531,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
 fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     let config = relay_limits(json!({"deadlines": {"leave_ms": 3000}}));
     let mut relay = RelayHome::start_configured(&config);
-    let stuck = headless(&relay.package, &["/bin/sleep", "120"]);
+    let stuck = kept(&relay.package, &["/bin/sleep", "120"]);
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);

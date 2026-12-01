@@ -116,7 +116,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
                 return;
             };
             let hub = hub().unwrap();
-            let secret = relay.headless(PRINTER);
+            let secret = relay.kept(PRINTER);
             pair(&hub, &mut relay);
             hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
             let mut monitor = hub.monitor(MODEL);

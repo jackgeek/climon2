@@ -214,7 +214,7 @@ test hooks. The daemon is the daemon library behind a thin main that serves
 only 0.0.97 and gives its session's command `CLIMON2_SECOND_RELEASE_DAEMON`;
 each test session turns that into its title, so a library relays over
 `title-v1` which release's daemon it is connected to. Each release's CLI
-starts headless sessions served by its own folder's daemon. The host loads
+starts kept sessions served by its own folder's daemon. The host loads
 both releases' libraries through the shared loader (`script` input
 `releases`; each `create` step names its `release`) and runs instances of
 both at the same time. Releases ship no private dependencies, so
@@ -261,8 +261,8 @@ retirement case for `list`, `attach` and `kill`.
 ## Specification mapping
 
 Each test also has a specification doc comment in `tests/packaged.rs`, for
-session continuity (plan section 6.1) in `tests/continuity.rs`, or for headless
-sessions in `tests/headless.rs`.
+session continuity (plan section 6.1) in `tests/continuity.rs`, or for kept
+sessions in `tests/kept.rs`.
 
 | Requirement | Named packaged test |
 |---|---|
@@ -577,27 +577,31 @@ and the ambiguous selector (random GUIDs; CLI
 `a_selector_must_match_exactly_one_live_session`). Daemon raw-socket (6.2) and
 client bridge (6.3) scenarios are mapped in those crates' test doc comments.
 
-### Headless sessions (spec #73, acceptance matrix HDL-01)
+### Kept sessions (spec #73, acceptance matrix HDL-01)
 
 Monitor-layer evidence through the packaged CLI on macOS and Linux, in
-`tests/headless.rs` unless noted. The Contract-layer cases are mapped in the
+`tests/kept.rs` unless noted. The Contract-layer cases are mapped in the
 daemon README. Scripted runs have stdin from `/dev/null` and pipes for
 output, so no terminal is involved; a CLI still running at its deadline is
 killed and reaped and its test fails. Every run goes through `c2`, the installed launcher. Every
-headless session command ends itself after two minutes, so even a test
+kept session command ends itself after two minutes, so even a test
 killed before cleaning up cannot leave a session running forever.
 
 | Scenario | Named packaged test |
 |---|---|
-| Confirmed scenario: from a script with no terminal, exactly the full lowercase GUID and a newline, status 0 only once the session is listed `detached` with no client, 80x24 start; HDL-01 command completion with zero clients | `installed_headless_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24` |
-| Confirmed scenario: a terminal on stdin sets the initial size, with stdout captured as in `id=$(c2 exec --headless …)`; HDL-01 existing `c2 kill` ends a headless session | `installed_headless_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it` |
-| HDL-01 failed creation: 127, 126 and 125 with exec's diagnostics, nothing on stdout, nothing left | `installed_headless_creation_failures_keep_exec_statuses_and_diagnostics` |
-| HDL-01 failed creation and CFG-01 (exec case): an invalid `monitor` section, a wrong type or an out-of-range limit, refused with 125 before any session side effect: nothing on stdout, only the general log written, nothing left | `installed_headless_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect` |
-| HDL-01 creation with an unwritable stdout (owner decision of 2026-11-13): status 0, nothing on stderr, the session keeps running, listed `detached`, until its command completes | `installed_headless_exec_that_cannot_print_the_guid_leaves_the_session_running` |
-| HDL-01 zero clients past the initial attach window (ordered, not slept: the next step follows the Kill of a reference session whose command ignores hang-up, which is confirmed only after the five-second hang-up grace), after a killed client and after a deliberate detach, then Kill | `installed_headless_session_survives_zero_clients_a_killed_client_and_a_detach` |
+| Confirmed scenario: from a script with no terminal, exactly the full lowercase GUID and a newline, status 0 only once the session is listed `detached` with no client, 80x24 start; HDL-01 command completion with zero clients | `installed_detached_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24` |
+| Confirmed scenario: a terminal on stdin sets the initial size, with stdout captured as in `id=$(c2 exec --detached …)`; HDL-01 existing `c2 kill` ends a kept session | `installed_detached_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it` |
+| HDL-01 failed creation: 127, 126 and 125 with exec's diagnostics, nothing on stdout, nothing left | `installed_detached_creation_failures_keep_exec_statuses_and_diagnostics` |
+| HDL-01 failed creation and CFG-01 (exec case): an invalid `monitor` section, a wrong type or an out-of-range limit, refused with 125 before any session side effect: nothing on stdout, only the general log written, nothing left | `installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect` |
+| HDL-01 creation with an unwritable stdout (owner decision of 2026-11-13): status 0, nothing on stderr, the session keeps running, listed `detached`, until its command completes | `installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running` |
+| HDL-01 zero clients past the initial attach window (ordered, not slept: the next step follows the Kill of a reference session whose command ignores hang-up, which is confirmed only after the five-second hang-up grace), after a killed client and after a deliberate detach, then Kill | `installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach` |
 | HDL-01 ordinary leave policy unchanged | `killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing` (`tests/packaged.rs`) |
+| #423 `--keep`: attaches at once with no ID printed; once that client is killed the session runs on, `detached`, and a later client attaches; then Kill | `installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client` |
+| #423 `--keep` needs a terminal (125, nothing created) unless `--detached` is given too, in either order, which is `--detached` alone | `installed_keep_exec_needs_a_terminal_unless_detached_too` |
+| #423 nested `--keep` warns and waits as ordinary exec does; Ctrl+C leaves no session | `installed_nested_keep_exec_asks_before_it_starts` |
+| #423 failed attach: the client cannot run, so `--keep` exits 125 with the error, `session <id> is still running; attach with: c2 attach <id>` on one line; the session runs on, `detached`, and attaches once the client can run | `installed_keep_exec_whose_attach_fails_reports_the_session_still_running` |
 
-The HDL-01 cases that need a monitor discovering sessions wait for it: headless
+The HDL-01 cases that need a monitor discovering sessions wait for it: kept-session
 rows appearing in the selector ([#106](https://github.com/jackgeek/climon2/issues/106))
 and `c2 kill` leaving an independently running monitor's row in place
 ([#116](https://github.com/jackgeek/climon2/issues/116)).

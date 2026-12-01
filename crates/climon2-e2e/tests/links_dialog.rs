@@ -18,8 +18,8 @@ use std::fs;
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, hub_monitor_with,
-        leave, links, links_file, lists, pair, pair_piped, rename,
+        RelayHome, disconnect, fingerprint, host_name, hub_monitor, hub_monitor_with, kept, leave,
+        links, links_file, lists, pair, pair_piped, rename,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -179,7 +179,7 @@ fn names(hub: &Package) -> Vec<String> {
 #[test]
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
-    let local = headless(&hub, &["/bin/sleep", "123"]);
+    let local = kept(&hub, &["/bin/sleep", "123"]);
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
     let empty = open(&mut monitor);

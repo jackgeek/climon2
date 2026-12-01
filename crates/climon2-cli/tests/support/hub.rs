@@ -137,11 +137,11 @@ impl Hub {
         serde_json::from_str(&text).unwrap()
     }
 
-    /// Starts a local headless session titled `name`, and returns its id.
+    /// Starts a local kept session titled `name`, and returns its id.
     pub fn local(&self, name: &str) -> String {
         let mut command = Command::new(self.package.launcher());
         let output = climon2_test_term::process_outside_any_session(&mut command)
-            .args(["exec", "--headless"])
+            .args(["exec", "--detached"])
             .arg(&self.pwsh)
             .args([
                 "-NoLogo",

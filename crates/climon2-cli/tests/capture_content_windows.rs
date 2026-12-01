@@ -284,7 +284,7 @@ fn record(name: &str) -> (Vec<String>, Vec<Entry>) {
     (notes, entries)
 }
 
-/// Starts the script's session headless in its directory, and gives its id
+/// Starts the script's session detached in its directory, and gives its id
 /// and that directory.
 fn start(relay: &RelayHome, script: &Script) -> ([u8; 16], PathBuf) {
     let base = relay.home.0.path().join("sessions-here");
@@ -295,7 +295,7 @@ fn start(relay: &RelayHome, script: &Script) -> ([u8; 16], PathBuf) {
     };
     fs::create_dir_all(&directory).unwrap();
     let mut command = Command::new(relay.package.launcher());
-    climon2_test_term::process_outside_any_session(&mut command).args(["exec", "--headless"]);
+    climon2_test_term::process_outside_any_session(&mut command).args(["exec", "--detached"]);
     match script.program {
         Program::Pwsh(text) => {
             let file = relay.home.0.path().join("script.ps1");

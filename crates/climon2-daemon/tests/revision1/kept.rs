@@ -1,22 +1,22 @@
-//! Daemon lifecycle over revision 1 (#103), the headless policy of #78: a
-//! headless session's lifetime with zero clients and with revision-1
+//! Daemon lifecycle over revision 1 (#103), the kept policy of #78: a
+//! kept session's lifetime with zero clients and with revision-1
 //! attachments that come and go.
 use super::{
     end_by_kill, exited,
     interactive::{Attached, geometry, ready_attachment},
 };
-use crate::{Session, headless};
+use crate::{Session, kept};
 use climon2_core::hello::Lifecycle;
 
-/// HDL-01 (Contract layer), zero clients from startup: a headless session
+/// HDL-01 (Contract layer), zero clients from startup: a kept session
 /// advertises `detached` from startup on and outlives the five-second
 /// initial attach window. The reference ordinary session starts after it,
 /// so its end at its own initial deadline shows that window has passed for
-/// the headless one, whose command still runs and reports its exit to a
+/// the kept one, whose command still runs and reports its exit to a
 /// later revision-1 attachment.
 #[test]
-fn a_headless_session_advertises_detached_and_outlives_the_initial_attach_window() {
-    let mut session = headless("exit");
+fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
+    let mut session = kept("exit");
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Detached, 0, false)
@@ -44,17 +44,17 @@ fn a_headless_session_advertises_detached_and_outlives_the_initial_attach_window
 }
 
 /// HDL-01 (Contract layer), command completion with zero clients and no
-/// initial attach hold: a headless session whose command ends before
+/// initial attach hold: a kept session whose command ends before
 /// anything attaches ends with it, cleaned up, without keeping the exit for
 /// an initial attachment. The ordinary reference session starts first and
 /// nothing attaches to it, so its initial attach window closes before a
-/// later session's would: it still advertising `starting` once the headless
-/// session is gone shows the headless one held nothing until its own
+/// later session's would: it still advertising `starting` once the kept
+/// session is gone shows the kept one held nothing until its own
 /// deadline. A standalone Kill then ends the reference.
 #[test]
-fn a_headless_session_ends_with_its_command_without_the_initial_attach_hold() {
+fn a_kept_session_ends_with_its_command_without_the_initial_attach_hold() {
     let ordinary = Session::start("exit");
-    let mut session = headless("early");
+    let mut session = kept("early");
     session.finish();
     assert_eq!(
         crate::advertised_state(&ordinary),
@@ -63,15 +63,15 @@ fn a_headless_session_ends_with_its_command_without_the_initial_attach_hold() {
     end_by_kill(ordinary);
 }
 
-/// HDL-01 (Contract layer), later attachments come and go: a headless
+/// HDL-01 (Contract layer), later attachments come and go: a kept
 /// session stays `detached` after its last revision-1 attachment leaves and
 /// after its last attachment is lost, a loss that ends an ordinary session
 /// (`every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`).
 /// A later attachment still restores it, and its command still runs and
 /// reports its exit.
 #[test]
-fn a_headless_session_survives_the_leave_and_the_loss_of_its_last_attachment() {
-    let mut session = headless("exit");
+fn a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment() {
+    let mut session = kept("exit");
     ready_attachment(&session, &[]).leave();
     assert_eq!(
         crate::advertised_state(&session),
@@ -104,11 +104,11 @@ fn a_headless_session_survives_the_leave_and_the_loss_of_its_last_attachment() {
     session.finish();
 }
 
-/// HDL-01 (Contract layer), Kill: a headless session with zero clients ends
+/// HDL-01 (Contract layer), Kill: a kept session with zero clients ends
 /// on a standalone Kill, confirmed only after cleanup.
 #[test]
-fn kill_ends_a_headless_session_with_zero_clients() {
-    let session = headless("exit");
+fn kill_ends_a_kept_session_with_zero_clients() {
+    let session = kept("exit");
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Detached, 0, false)

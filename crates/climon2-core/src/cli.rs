@@ -1,6 +1,6 @@
 //! CLI argument data without terminal, process or environment access.
 use crate::{
-    lifetime::Lifetime, monitor::MonitorArgs, relay::RelayArgs, selector::Selector,
+    lifetime::Start, monitor::MonitorArgs, relay::RelayArgs, selector::Selector,
     session::NestedStart,
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
@@ -14,7 +14,7 @@ pub struct CommandArgs {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CliArgs {
     Exec {
-        lifetime: Lifetime,
+        start: Start,
         nested: NestedStart,
         command: CommandArgs,
     },
@@ -49,7 +49,7 @@ impl UsageError {
     }
 }
 
-pub const USAGE: &str = "usage: c2 exec|x [--force] [--headless|-h] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]";
+pub const USAGE: &str = "usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]";
 
 impl fmt::Display for UsageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -180,13 +180,9 @@ fn parse_flag(name: Option<&str>, remaining: &[OsString]) -> Result<CliArgs, Usa
 
 fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     let mut args = arguments.into_iter().peekable();
-    let options = exec_options(&mut args);
+    let options = exec_options(&mut args)?;
     let exec = CliArgs::Exec {
-        lifetime: if options.contains(&ExecOption::Headless) {
-            Lifetime::Headless
-        } else {
-            Lifetime::Ordinary
-        },
+        start: start(&options),
         nested: if options.contains(&ExecOption::Nested) {
             NestedStart::Deliberate
         } else {
@@ -206,19 +202,32 @@ fn forced(command: CliArgs, force: bool) -> CliArgs {
     }
 }
 
+/// `--detached` implies `--keep`, so with both it is `--detached` alone.
+fn start(options: &[ExecOption]) -> Start {
+    if options.contains(&ExecOption::Detached) {
+        Start::Detached
+    } else if options.contains(&ExecOption::Keep) {
+        Start::Kept
+    } else {
+        Start::Ordinary
+    }
+}
+
 /// exec's options. `--force` (ADR 0014) is one of them, so it goes in any
 /// order with the others, as the other commands' only option it comes first.
 #[derive(Clone, Copy, PartialEq)]
 enum ExecOption {
-    Headless,
+    Keep,
+    Detached,
     Nested,
     Force,
 }
 
-/// Each of exec's options: its long form and its short form. `--force` has
-/// no short form, so its long form stands in for one.
-const EXEC_OPTIONS: [(&str, &str, ExecOption); 3] = [
-    ("--headless", "-h", ExecOption::Headless),
+/// Each of exec's options: its long form and its short form. An option with
+/// no short form has its long form stand in for one.
+const EXEC_OPTIONS: [(&str, &str, ExecOption); 4] = [
+    ("--keep", "--keep", ExecOption::Keep),
+    ("--detached", "--detached", ExecOption::Detached),
     ("--nested", "-n", ExecOption::Nested),
     ("--force", "--force", ExecOption::Force),
 ];
@@ -233,18 +242,28 @@ impl ExecOption {
 }
 
 /// exec's leading options, in any order, each at most once: a repeated
-/// option is the command.
-fn exec_options(args: &mut Peekable<vec::IntoIter<OsString>>) -> Vec<ExecOption> {
+/// option is the command. Any other flag before the command is a usage
+/// error; `--` ends the options, so a command can still start with `-`.
+fn exec_options(
+    args: &mut Peekable<vec::IntoIter<OsString>>,
+) -> Result<Vec<ExecOption>, UsageError> {
     let mut options = Vec::new();
-    while let Some(option) = args
-        .peek()
-        .and_then(ExecOption::of)
-        .filter(|option| !options.contains(option))
-    {
-        options.push(option);
+    while let Some(arg) = args.peek() {
+        match ExecOption::of(arg) {
+            Some(option) if !options.contains(&option) => options.push(option),
+            None if is_flag(arg) => return Err(UsageError),
+            _ => break,
+        }
         args.next();
     }
-    options
+    Ok(options)
+}
+
+/// A `-` and at least one character more, other than `--`: a lone `-` is a
+/// command's name.
+fn is_flag(arg: &OsString) -> bool {
+    let bytes = arg.as_encoded_bytes();
+    bytes.len() > 1 && bytes[0] == b'-' && arg != "--"
 }
 
 /// An optional `--`, then a nonempty command and its untouched arguments.

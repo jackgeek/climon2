@@ -210,7 +210,8 @@ mod unix {
 
         /// Records the process groups of members currently on the terminal.
         pub fn observe(&mut self) -> io::Result<()> {
-            for member in self.members(listed_pids(ProcessList::Terminal, self.terminal.0)?) {
+            let listed = listed_pids(ProcessList::Terminal, self.terminal.0, self.id)?;
+            for member in self.members(listed) {
                 if let Some(group) = group_of(member)
                     && !self.groups.contains(&group)
                 {
@@ -250,9 +251,9 @@ mod unix {
         }
 
         fn candidates(&self) -> io::Result<Vec<NonZeroU32>> {
-            let mut candidates = listed_pids(ProcessList::Terminal, self.terminal.0)?;
+            let mut candidates = listed_pids(ProcessList::Terminal, self.terminal.0, self.id)?;
             for group in &self.groups {
-                candidates.extend(listed_pids(ProcessList::Group, group.get())?);
+                candidates.extend(listed_pids(ProcessList::Group, group.get(), self.id)?);
             }
             Ok(candidates)
         }

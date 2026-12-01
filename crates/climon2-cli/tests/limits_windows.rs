@@ -79,7 +79,7 @@ fn id(text: &str) -> [u8; 16] {
 /// A session titled `Flood` that writes 64 KiB of `x` every 50 ms, about
 /// 1.3 MB a second, until the work folder holds `finish`.
 fn flooding(relay: &RelayHome) -> String {
-    relay.headless(
+    relay.kept(
         "param($Dir)\n\
          $b = [char]7; $e = [char]27\n\
          [Console]::Write(\"$e]2;Flood$b\")\n\
