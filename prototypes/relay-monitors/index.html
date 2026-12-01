@@ -1,0 +1,220 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throw me away. Not relay code.
+  Question (wayfinder ticket #688): how does the relay's dashboard show
+  several monitors of one hub home? The relay's user still sees one hub.
+  Three structurally different variants, ?variant=A|B|C, each driven through
+  scenarios with ?scenario=. An HTML mock of a 100x26 terminal.
+  Open by double-clicking. Use the bar at the bottom, or keys 1-3 for the
+  variant, Left/Right for the scenario and s for the stop box.
+-->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYPE: relay dashboard with several monitors</title>
+<style>
+  :root { --bg:#111418; --fg:#d6dae0; --dim:#6b737e; }
+  body { margin:0; background:#0a0c0e; color:var(--fg); font:14px/1.25 ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,Menlo,monospace; }
+  header { padding:10px 16px; color:var(--dim); } header b { color:var(--fg); }
+  .wrap { display:flex; gap:20px; padding:0 16px 130px; flex-wrap:wrap; }
+  pre { margin:0; background:var(--bg); padding:8px 10px; border-radius:6px; white-space:pre; }
+  .cap { color:var(--dim); margin:6px 0 4px; }
+  .bar-cyn{background:#39b8cf;color:#000} .bar-red{background:#d9584a;color:#000}
+  .notes { max-width:440px; color:#aab; font-family:system-ui,sans-serif; font-size:14px; line-height:1.45; }
+  .notes h3 { margin:6px 0; color:#fff; } .notes li { margin:3px 0; }
+  .bar { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); background:#1c2128; border:1px solid #333b45;
+         border-radius:10px; padding:8px 12px; display:flex; gap:14px; align-items:center; font-family:system-ui,sans-serif; font-size:13px; flex-wrap:wrap; max-width:96vw; }
+  .bar button { background:#2a313b; color:#dde; border:1px solid #3a434f; border-radius:6px; padding:4px 9px; cursor:pointer; }
+  .bar button.on { background:#3d6bd6; color:#fff; border-color:#3d6bd6; }
+  .grp { display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
+</style></head><body>
+<header><b>PROTOTYPE</b>: the relay's dashboard with several monitors of one hub home (ticket #688). Throwaway. Keys: 1-3 variant, ←/→ scenario, s stop box.</header>
+<div class="wrap">
+  <div><div class="cap" id="cap"></div><pre id="screen"></pre></div>
+  <div class="notes" id="notes"></div>
+</div>
+<div class="bar">
+  <div class="grp"><span>Variant</span><span id="vbtns"></span></div>
+  <div class="grp"><span>Scenario</span><span id="sbtns"></span></div>
+  <div class="grp"><button id="stop">s Stop box</button></div>
+</div>
+<script>
+const W = 100, FP = '630d:cd29:66c4:3366:9112:5448:bbb2:5b4f', HUB = 'laptop', REL = '0.0.98';
+const id = n => `0d5c0000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+const chars = s => [...s];
+const pad = (s, n) => { const c = chars(s); return c.length >= n ? c.slice(0, n).join('') : s + ' '.repeat(n - c.length); };
+const box = (title, lines, w, h) => {
+  const out = ['┌' + pad(title, w - 2).replace(/ +$/, m => '─'.repeat(m.length)) + '┐'];
+  for (let i = 0; i < h - 2; i++) out.push('│' + pad(lines[i] ?? '', w - 2) + '│');
+  out.push('└' + '─'.repeat(w - 2) + '┘');
+  return out;
+};
+const beside = (a, b) => a.map((line, i) => line + (b[i] ?? ''));
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// A monitor: n is the number the relay gives it (lowest free), addr where it
+// connects from, ago how long it has been linked.
+const M = (n, addr, ago) => ({ n, addr, ago });
+// A session: ctl is the monitor that controls it (0 for none), open the
+// monitors that have it open without control.
+const S = (n, cmd, ctl = 0, open = []) => ({ id: id(n), cmd, ctl, open });
+const SESSIONS = [S(1, '/bin/bash', 1, [3]), S(2, 'vim notes.md', 2), S(3, 'cargo test', 0, [1, 2]), S(4, 'htop'), S(5, 'claude', 3)];
+const three = [M(1, '10.0.0.7:50123', '2h 14m'), M(2, '10.0.0.7:50640', '38m'), M(3, '100.64.0.2:41822', '4m')];
+const eight = [...three, M(4, '10.0.0.7:51002', '3m'), M(5, '10.0.0.7:51010', '3m'), M(6, '10.0.0.9:40112', '2m'), M(7, '10.0.0.9:40120', '2m'), M(8, '100.64.0.2:41990', '1m')];
+const only = n => SESSIONS.map(s => ({ ...s, ctl: s.ctl === n ? n : 0, open: s.open.filter(m => m === n) }));
+const without = n => SESSIONS.map(s => ({ ...s, ctl: s.ctl === n ? 0 : s.ctl, open: s.open.filter(m => m !== n) }));
+
+const SCENARIOS = [
+  { key: 'one', name: 'One monitor', monitors: three.slice(0, 1), sessions: only(1),
+    events: [['09:50:02', 'paired'], ['09:50:03', 'join', 1, '10.0.0.7:50123', 1]],
+    note: 'Today\'s case. Each variant should stay close to the dashboard as it is now.' },
+  { key: 'three', name: 'Three monitors', monitors: three, sessions: SESSIONS,
+    events: [['09:50:03', 'join', 1, '10.0.0.7:50123', 1], ['11:26:40', 'join', 2, '10.0.0.7:50640', 2], ['12:00:11', 'join', 3, '100.64.0.2:41822', 3]],
+    note: 'Monitor 1 controls bash while monitor 3 watches it. Monitors 1 and 2 both have cargo test open and neither controls it.' },
+  { key: 'drop', name: 'One of three ends', monitors: [three[0], three[2]], sessions: without(2),
+    events: [['11:26:40', 'join', 2, '10.0.0.7:50640', 2], ['12:00:11', 'join', 3, '100.64.0.2:41822', 3], ['12:04:57', 'leave', 2, '', 2]],
+    note: 'Monitor 2 exited. The relay stays linked (A9): an event line and nothing else. Monitor 3 keeps its number.' },
+  { key: 'full', name: 'Eight, a ninth refused', monitors: eight, sessions: SESSIONS,
+    events: [['12:01:30', 'join', 6, '10.0.0.9:40112', 6], ['12:01:31', 'join', 7, '10.0.0.9:40120', 7], ['12:02:44', 'join', 8, '100.64.0.2:41990', 8], ['12:03:05', 'full', 0, '10.0.0.9:40388', 8]],
+    note: 'The most a relay admits (A4). Checks the density of each variant.' },
+  { key: 'lost', name: 'The last one ends', monitors: [], sessions: [],
+    events: [['12:04:57', 'leave', 2, '', 2], ['12:09:13', 'leave', 3, '', 1], ['12:09:40', 'lost', 1, '', 0]],
+    note: 'Only now does the relay enter "link lost, waiting", exactly as it does today.' },
+];
+
+const EVENT = {
+  paired: () => `paired with ${HUB} ${FP}`,
+  lost: () => `link to ${HUB} ended: lost`,
+  full: (v, n, addr) => `refused ${HUB} from ${addr} (unauthenticated): relay full, 8 monitors linked`,
+  join: (v, n, addr, count) => v === 'A'
+    ? `${HUB} linked from ${addr} (unauthenticated) · ${plural(count, 'monitor')} linked`
+    : `${HUB} monitor ${n} linked from ${addr} (unauthenticated)`,
+  leave: (v, n, addr, count) => v === 'A'
+    ? `a link to ${HUB} ended: lost · ${plural(count, 'monitor')} still linked`
+    : `link to ${HUB} monitor ${n} ended: lost · ${plural(count, 'monitor')} still linked`,
+};
+const events = (v, sc) => sc.events.map(([at, kind, ...rest]) => `${at} ${EVENT[kind](v, ...rest)}`);
+const counts = sc => {
+  const controlled = sc.sessions.filter(s => s.ctl).length;
+  const open = sc.sessions.filter(s => !s.ctl && s.open.length).length;
+  return `${sc.sessions.length} served · ◇ ${open} open · ◆ ${controlled} controlled`;
+};
+const addresses = sc => {
+  const hosts = [...new Set(sc.monitors.map(m => m.addr.split(':')[0]))];
+  return hosts.length === 1 ? hosts[0] : `${hosts.length} addresses`;
+};
+const linked = sc => sc.monitors.length > 0;
+const idle = ['Not looking at sessions', 'while no hub monitor is linked'];
+const remembered = (sc, extra) => [`${HUB} · ${linked(sc) ? 'linked' + extra : 'waiting'}`, `  ${FP}`, 'desk · last linked 2026-11-27', '  91a2:07fe:3c11:58d0:aa41:02b9:6e7c:d315'];
+const lostTop = [` Link lost, waiting for ${HUB}`, ' Dropped 12s ago · 0.0.0.0:7222'];
+
+// A: counts only. Nothing on the screen tells one monitor from another.
+function variantA(sc) {
+  const n = sc.monitors.length;
+  const top = !linked(sc) ? lostTop : [
+    ` Linked with ${HUB}` + (n > 1 ? ` · ${n} monitors` : ''),
+    ` ${FP} from ${addresses(sc)} (unauthenticated) · linked ${sc.monitors[0].ago} · climon2 ${REL}`];
+  const rows = sc.sessions.map(s => {
+    const watchers = s.open.length + (s.ctl ? 1 : 0);
+    const mark = s.ctl ? '◆' : s.open.length ? '◇' : ' ';
+    return `${mark}${watchers > 1 ? watchers : ' '} ${s.id} ${s.cmd}`;
+  });
+  const sessions = linked(sc) ? [counts(sc), ...rows] : idle;
+  const upper = beside(box(' Sessions ', sessions, 60, 10), box(' Remembered hub monitors ', remembered(sc, n > 1 ? ` · ${n} monitors` : ''), 40, 10));
+  return { top, body: [...upper, ...box(' Events ', events('A', sc), W, 13)],
+    stop: n > 1 ? `${HUB} is linked by ${n} monitors.` : `${HUB} is linked.`,
+    notes: ['A count after the hub\'s name, in the status bar and the remembered pane.', 'A session is ◆ when any monitor controls it and ◇ when any has it open. The digit after the mark says how many monitors have it open, when more than one.', 'Monitors are never told apart: event lines say "a link ended", not which.', 'Closest to today. Cheapest to build and test.'] };
+}
+
+// B: a pane with a row per monitor; session marks carry monitor numbers.
+function variantB(sc) {
+  const n = sc.monitors.length;
+  const top = !linked(sc) ? lostTop : [
+    ` Linked with ${HUB}` + (n > 1 ? ` · ${n} monitors` : ''),
+    ` ${FP} · linked ${sc.monitors[0].ago} · climon2 ${REL}`];
+  const rows = sc.sessions.map(s => {
+    const marks = (s.ctl ? `◆${s.ctl}` : '') + (s.open.length ? `${s.ctl ? ' ' : ''}◇${s.open.join(',')}` : '');
+    return `${pad(marks, 8)} ${s.id} ${s.cmd}`;
+  });
+  const sessions = linked(sc) ? [counts(sc), ...rows] : idle;
+  const monitors = linked(sc) ? sc.monitors.map(m => {
+    const ctl = sc.sessions.filter(s => s.ctl === m.n).length, open = sc.sessions.filter(s => s.open.includes(m.n)).length;
+    return `${m.n} ${pad(m.addr, 17)} ${pad(m.ago, 7)} ◇ ${open} ◆ ${ctl}`;
+  }) : ['None linked'];
+  const right = [...box(' Linked monitors (unauthenticated addresses) ', monitors, 40, 10), ...box(' Remembered hub monitors ', remembered(sc, ''), 40, 6)];
+  const upper = beside(box(' Sessions ', sessions, 60, 16), right);
+  return { top, body: [...upper, ...box(' Events ', events('B', sc), W, 7)],
+    stop: n > 1 ? `${HUB} is linked by ${n} monitors.` : `${HUB} is linked.`,
+    notes: ['A new pane lists each linked monitor: its number, where it connects from, how long it has been linked, and how many sessions it has open and controls.', 'The relay numbers monitors 1 to 8, lowest free number first. A number is the relay\'s own and means nothing on the hub.', 'Session marks say who: ◆1 ◇3 is controlled by monitor 1 and open on monitor 3.', 'Event lines name the monitor by its number.', 'The events pane gives up 6 rows to the new pane.'] };
+}
+
+// C: monitors first. Each monitor is a heading with its sessions under it.
+function variantC(sc) {
+  const n = sc.monitors.length;
+  const top = !linked(sc) ? lostTop : [
+    ` Linked with ${HUB}` + (n > 1 ? ` · ${n} monitors` : ''),
+    ` ${FP} · climon2 ${REL} · ${counts(sc)}`];
+  const tree = [];
+  for (const m of sc.monitors) {
+    const mine = sc.sessions.filter(s => s.ctl === m.n || s.open.includes(m.n));
+    tree.push(`Monitor ${m.n} from ${m.addr} (unauthenticated) · linked ${m.ago}` + (mine.length ? '' : ' · nothing open'));
+    for (const s of mine) tree.push(`  ${s.ctl === m.n ? '◆' : '◇'} ${s.id} ${s.cmd}`);
+  }
+  const idleSessions = sc.sessions.filter(s => !s.ctl && !s.open.length);
+  if (linked(sc) && idleSessions.length) {
+    tree.push('Served and not open');
+    for (const s of idleSessions) tree.push(`    ${s.id} ${s.cmd}`);
+  }
+  const left = box(' Monitors and their sessions ', linked(sc) ? tree : idle, 68, 16);
+  if (tree.length > 14) left[14] = '│' + pad(`… ${tree.length - 13} more lines`, 66) + '│';
+  const upper = beside(left, [...box(' Remembered ', remembered(sc, '').map(l => l.replace(/^(\s+\S{14}).*/, '$1…')), 32, 16)]);
+  return { top, body: [...upper, ...box(' Events ', events('C', sc), W, 7)],
+    stop: n > 1 ? `${HUB} is linked by ${n} monitors.` : `${HUB} is linked.`,
+    notes: ['The sessions pane becomes a list of monitors, each with the sessions it has open (◇) or controls (◆) under it.', 'A session open on two monitors appears twice. Sessions nobody has open are listed last.', 'Answers "what is that monitor doing?" at a glance; answering "who has this session?" means scanning.', 'With eight monitors it overflows and needs scrolling, which the dashboard does not have today.'] };
+}
+
+const VARIANTS = { A: ['Counts only', variantA], B: ['Monitors pane', variantB], C: ['Monitors first', variantC] };
+const KEYS = { true: ' p Pair  c Cut the link  f Forget  s Stop', false: ' p Pair  f Forget  s Stop' };
+const params = new URLSearchParams(location.search);
+let variant = VARIANTS[params.get('variant')] ? params.get('variant') : 'A';
+let scenario = Math.max(0, SCENARIOS.findIndex(s => s.key === params.get('scenario')));
+let stopBox = false;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+function overlay(body, lines) {
+  const w = 52, boxed = box(' Stop the relay? ', lines.map(l => ' ' + l), w, lines.length + 2), left = (W - w) / 2, at = 3;
+  boxed.forEach((line, i) => {
+    const row = chars(body[at + i]);
+    body[at + i] = row.slice(0, left).join('') + line + row.slice(left + w).join('');
+  });
+}
+
+function draw() {
+  const sc = SCENARIOS[scenario], [name, render] = VARIANTS[variant], view = render(sc);
+  if (stopBox) overlay(view.body, [linked(sc) ? view.stop : 'No hub monitor is linked now.', linked(sc) && sc.monitors.length > 1 ? 'Sessions keep running, and every link closes.' : 'Sessions keep running, and the link closes.', '', '[ Cancel ]     Stop  ']);
+  const bar = linked(sc) ? 'bar-cyn' : 'bar-red';
+  document.getElementById('screen').innerHTML = [`<span class="${bar}">${esc(pad(view.top[0], W))}</span>`, esc(pad(view.top[1], W)), ...view.body.map(esc), esc(KEYS[linked(sc)])].join('\n');
+  document.getElementById('cap').textContent = `${variant} (${name}) · ${sc.name} · 100 x 26`;
+  document.getElementById('notes').innerHTML = `<h3>${variant}: ${name}</h3><ul>${view.notes.map(n => `<li>${n}</li>`).join('')}</ul><h3>Scenario: ${sc.name}</h3><p>${sc.note}</p><h3>Every variant</h3><ul><li>The relay's user sees one hub: one remembered entry, and cut, forget and stop act on all its monitors together.</li><li>The status bar stays "Linked" while at least one monitor is linked.</li></ul>`;
+  const buttons = (host, items, current, pick) => {
+    host.innerHTML = '';
+    items.forEach(([key, label]) => {
+      const b = document.createElement('button');
+      b.textContent = label; b.className = key === current ? 'on' : ''; b.onclick = () => pick(key);
+      host.appendChild(b);
+    });
+  };
+  buttons(document.getElementById('vbtns'), Object.entries(VARIANTS).map(([k, [n]]) => [k, `${k} ${n}`]), variant, k => { variant = k; draw(); });
+  buttons(document.getElementById('sbtns'), SCENARIOS.map((s, i) => [i, s.name]), scenario, i => { scenario = i; draw(); });
+  document.getElementById('stop').className = stopBox ? 'on' : '';
+  history.replaceState(null, '', `?variant=${variant}&scenario=${sc.key}`);
+}
+document.getElementById('stop').onclick = () => { stopBox = !stopBox; draw(); };
+addEventListener('keydown', e => {
+  if ('123'.includes(e.key)) variant = 'ABC'['123'.indexOf(e.key)];
+  else if (e.key === 'ArrowRight') scenario = (scenario + 1) % SCENARIOS.length;
+  else if (e.key === 'ArrowLeft') scenario = (scenario + SCENARIOS.length - 1) % SCENARIOS.length;
+  else if (e.key === 's') stopBox = !stopBox;
+  else return;
+  draw();
+});
+draw();
+</script></body></html>
