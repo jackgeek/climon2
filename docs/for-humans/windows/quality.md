@@ -19,8 +19,8 @@ job runs those listed as `WINDOWS_SUITE` in `xtask/src/quality.rs`. The
 session suites in `climon2-e2e` and the monitor acceptance matrix's own
 suites do not build there yet, and the Archive job
 runs no end-to-end suite yet. What a [release](#release) needs from Windows is
-built ([#330](https://github.com/jackgeek/climon2/issues/330)), except
-measuring PERF-01 on Windows. Also not built: the Authenticode test and the memory summary under
+built ([#330](https://github.com/jackgeek/climon2/issues/330)), and so is
+measuring PERF-01 on Windows ([#388](https://github.com/jackgeek/climon2/issues/388)). Not built: the Authenticode test and the memory summary under
 [Facts only CI can show](#facts-only-ci-can-show). It was agreed in
 [Define Windows quality and CI qualification](https://github.com/jackgeek/climon2/issues/214)
 and is the specification the Windows port implements.
