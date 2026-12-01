@@ -115,9 +115,17 @@ fn boot_seconds() -> io::Result<u64> {
         .map_err(io::Error::other)
 }
 
-pub(super) fn listed_pids(kind: ProcessList, which: u32) -> io::Result<Vec<NonZeroU32>> {
+/// The processes of `session` on one terminal or in one process group. Procfs has no
+/// such list, so every entry is visited, but only this session's are read: `getsid` skips
+/// the others, which costs one system call instead of reading and parsing a stat file
+/// (#645).
+pub(super) fn listed_pids(
+    kind: ProcessList,
+    which: u32,
+    session: i32,
+) -> io::Result<Vec<NonZeroU32>> {
     fs::read_dir("/proc")?
-        .filter_map(|entry| matching_pid(entry, kind, which).transpose())
+        .filter_map(|entry| matching_pid(entry, kind, which, session).transpose())
         .collect()
 }
 
@@ -125,18 +133,36 @@ fn matching_pid(
     entry: io::Result<fs::DirEntry>,
     kind: ProcessList,
     which: u32,
+    session: i32,
 ) -> io::Result<Option<NonZeroU32>> {
-    let Some(value) = entry?
-        .file_name()
-        .to_str()
-        .and_then(|name| name.parse().ok())
-    else {
+    let Some(value) = numbered(&entry?) else {
         return Ok(None);
     };
+    if outside(value, session) {
+        return Ok(None);
+    }
     if identity(value)?.is_some_and(|info| matches(info, kind, which)) {
         return Ok(NonZeroU32::new(value));
     }
     Ok(None)
+}
+
+/// The process ID a procfs entry names; other entries name no process.
+fn numbered(entry: &fs::DirEntry) -> Option<u32> {
+    entry
+        .file_name()
+        .to_str()
+        .and_then(|name| name.parse().ok())
+}
+
+/// Whether the kernel says the process is in another session. A process it cannot answer
+/// for (gone, or refused) is not known to be outside: procfs then tells absence from a
+/// failure, as it did before this check.
+fn outside(value: u32, session: i32) -> bool {
+    // SAFETY: getsid only reads the process table. Procfs names fit a pid_t, and a value
+    // that did not would name no process, which getsid cannot answer for.
+    let found = unsafe { libc::getsid(value as i32) };
+    found != -1 && found != session
 }
 
 fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
@@ -146,5 +172,46 @@ fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
     match kind {
         ProcessList::Group => info.group == which,
         ProcessList::Terminal => info.terminal == which,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProcessList, listed_pids, outside};
+
+    fn own() -> (u32, i32, u32) {
+        let pid = std::process::id();
+        let session = unsafe { libc::getsid(0) };
+        let group = unsafe { libc::getpgid(0) };
+        (pid, session, group.unsigned_abs())
+    }
+
+    #[test]
+    fn a_process_of_another_session_is_outside_it() {
+        let (pid, session, _) = own();
+        assert!(!outside(pid, session));
+        assert!(outside(pid, session + 1));
+    }
+
+    /// Only the kernel's answer that a process is in another session skips its procfs
+    /// entry; a process `getsid` cannot answer for is left to procfs, which knows absence
+    /// from a failure.
+    #[test]
+    fn a_process_getsid_cannot_answer_for_is_not_known_to_be_outside() {
+        let (_, session, _) = own();
+        assert!(!outside(i32::MAX.unsigned_abs(), session));
+    }
+
+    #[test]
+    fn only_processes_of_the_given_session_are_listed() {
+        let (pid, session, group) = own();
+        let listed = |session| {
+            listed_pids(ProcessList::Group, group, session)
+                .unwrap()
+                .iter()
+                .any(|listed| listed.get() == pid)
+        };
+        assert!(listed(session));
+        assert!(!listed(session + 1));
     }
 }
