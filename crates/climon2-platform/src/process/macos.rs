@@ -71,8 +71,13 @@ pub fn before_fork() {
 }
 
 /// The kernel's list of processes of one terminal or one process group. Slots it did not
-/// fill stay 0, which is no process.
-pub(super) fn listed_pids(kind: ProcessList, which: u32) -> io::Result<Vec<NonZeroU32>> {
+/// fill stay 0, which is no process. The kernel already scopes the list, so the session is
+/// left to the caller's membership check.
+pub(super) fn listed_pids(
+    kind: ProcessList,
+    which: u32,
+    _session: i32,
+) -> io::Result<Vec<NonZeroU32>> {
     let kind = kind as u32;
     let needed =
         listed(unsafe { libc::proc_listpids(kind, which, std::ptr::null_mut(), SIZE_QUERY) })?;

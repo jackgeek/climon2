@@ -131,6 +131,11 @@ enum Membership {
 /// A HUP-ignoring child of the fixture: in the fixture's own process group, in its own
 /// process group (a job), or in its own session.
 fn spawn_member(membership: Membership) -> Child {
+    spawn_child("ignore", membership).0
+}
+
+/// A child fixture in `mode`, and every line it printed up to `fixture-ready`.
+fn spawn_child(mode: &str, membership: Membership) -> (Child, String) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -139,7 +144,7 @@ fn spawn_member(membership: Membership) -> Child {
             "owned_process_fixture",
             "--nocapture",
         ])
-        .env("CLIMON2_PLATFORM_FIXTURE", "ignore")
+        .env("CLIMON2_PLATFORM_FIXTURE", mode)
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
     unsafe {
@@ -161,7 +166,7 @@ fn spawn_member(membership: Membership) -> Child {
     while !line.contains("fixture-ready") {
         assert_ne!(reader.read_line(&mut line).unwrap(), 0);
     }
-    child
+    (child, line)
 }
 
 fn reported(lines: &str, key: &str) -> u32 {
@@ -212,6 +217,19 @@ fn owned_process_fixture() {
         println!("fixture-ready");
         std::io::stdout().flush().unwrap();
         let _ = member.wait();
+        std::process::exit(0);
+    }
+    if mode == "orphan" {
+        // The job's parent exits, so the job is no longer the leader's descendant.
+        let (mut parent, lines) = spawn_child("orphaning", Membership::LeaderGroup);
+        parent.wait().unwrap();
+        println!("job={}", reported(&lines, "job="));
+    }
+    if mode == "orphaning" {
+        let job = spawn_member(Membership::Job);
+        println!("job={}", job.id());
+        println!("fixture-ready");
+        std::io::stdout().flush().unwrap();
         std::process::exit(0);
     }
     if mode == "self-kill" {
@@ -595,6 +613,41 @@ fn issue19_kill_session_reaches_the_leaders_group_without_later_observation() {
     }
     assert!(grouped, "the member must still be in the leader's group");
     assert!(member_gone, "a member of the leader's group survived");
+}
+
+/// #645: a job whose parent exited was reparented away from the leader, so it is not the
+/// leader's descendant, but it is still on the session's terminal: observing records its
+/// group, and the kill reaches it after the leader died and the terminal detached.
+#[test]
+#[cfg(target_os = "linux")]
+fn issue645_kill_session_reaches_an_orphaned_job_that_is_not_the_leaders_descendant() {
+    let (mut child, _master, lines, terminal) = reporting_fixture("orphan");
+    let job = reported(&lines, "job=");
+    let mut session = process::TerminalSession::new(child.id(), terminal).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let orphaned = parent_of(job) != child.id();
+    let own_job = unsafe { libc::getpgid(job as i32) } == job as i32;
+    session.kill().unwrap();
+    let job_gone = gone(job);
+    unsafe {
+        libc::kill(job as i32, libc::SIGKILL);
+    }
+    assert!(orphaned, "the job must not be the leader's child");
+    assert!(own_job, "the job must lead its own process group");
+    assert!(job_gone, "an orphaned job of the session survived");
+}
+
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> u32 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 /// #19: only a character device can name the terminal that scopes a session kill.
