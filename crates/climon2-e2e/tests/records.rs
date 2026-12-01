@@ -237,7 +237,7 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
 /// every dial. The first failed dial after a loss is an INFO record with
 /// its error, later ones DEBUG only; a link up says how many dials it
 /// took; a link that ends says why and leaves its counters with how long
-/// it was up.
+/// it was up, and a lost one says what lost it.
 #[test]
 fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     let hub = Package::new();
@@ -266,6 +266,12 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     let log = says(&hub, "monitor", "relay link counters", 1);
     assert!(log.contains("relay link ended relay="), "{log}");
     assert!(log.contains("why=\"link lost\""), "{log}");
+    // A killed relay's connection is closed or reset by its system: the
+    // loss names that, not the link code.
+    let lost = lines(&log, "relay link lost");
+    assert_eq!(lost.len(), 1, "{log}");
+    let closed = ["the other end closed the connection", "receiving failed: "];
+    assert!(closed.iter().any(|cause| lost[0].contains(cause)), "{log}");
     let counters = lines(&log, "relay link counters")[0];
     for field in [
         "up_seconds=",

@@ -292,10 +292,16 @@ pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// Waits until `text` shows; a failure names every log.
+/// Waits until `text` shows; a failure names every log of `home`, and the
+/// end of every log of every home alive on this thread, so a hub
+/// monitor's failed exit shows its relay's side too.
 pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
     if let Err(error) = terminal.wait_for_text(text, TIMEOUT) {
-        panic!("{error}\nLOGS:\n{}", home.logs());
+        panic!(
+            "{error}\nLOGS:\n{}\nEVERY HOME:\n{}",
+            home.logs(),
+            evidence()
+        );
     }
 }
 

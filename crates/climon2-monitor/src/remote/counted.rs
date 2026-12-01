@@ -3,7 +3,7 @@
 //! or ended for falling behind, and the session streams the relay broke a
 //! rule of, each of which is logged.
 
-use climon2_link::{Cause, EndReason, HubRecord, HubStream, RelayStream};
+use climon2_link::{Cause, EndReason, Ended, HubLink, HubRecord, HubStream, Link, RelayStream};
 
 /// What one link did, seen from the hub monitor (R15).
 #[derive(Clone, Copy, Default)]
@@ -40,6 +40,14 @@ impl Counters {
             tracing::info!(relay, stream, "relay broke the rules of a session stream");
             self.violations += 1;
         }
+    }
+}
+
+/// A link to the relay the user calls `relay` that ended as `link` leaves
+/// a line saying why it was lost, as `cause` gives it, when it was.
+pub(super) fn lost(relay: &str, link: &HubLink, cause: &str) {
+    if *link == Link::Ended(Ended::Lost) {
+        tracing::info!(relay, cause, "relay link lost");
     }
 }
 
@@ -121,6 +129,24 @@ mod tests {
         assert!(
             log.contains("relay broke the rules of a session stream relay=\"buildbox\" stream=5"),
             "{log}"
+        );
+    }
+
+    /// A lost link leaves a line saying why; a link that ended any other
+    /// way leaves none.
+    #[test]
+    fn a_lost_link_says_why() {
+        let lost_link = Link::Ended(Ended::Lost);
+        let log = crate::tests::logged(|| lost("buildbox", &lost_link, "the relay closed it"));
+        assert!(
+            log.contains("relay link lost relay=\"buildbox\" cause=\"the relay closed it\""),
+            "{log}"
+        );
+        assert_eq!(log.lines().count(), 1, "{log}");
+        let closed = Link::Ended(Ended::Left(climon2_link::HubClose::Stopped));
+        assert_eq!(
+            crate::tests::logged(|| lost("buildbox", &closed, "why")),
+            ""
         );
     }
 }

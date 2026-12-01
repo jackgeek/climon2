@@ -604,7 +604,7 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Ended, Hello, HubClose, HubEnd, Link, Next, Opening, PublicKey, Randomness,
+        Carrier, Ended, Hello, HubClose, HubEnd, Link, Next, Noted, Opening, PublicKey, Randomness,
         RelayRecord, Revisions, StaticKey, Time, display_name, drive,
     };
     use climon2_platform::{
@@ -940,23 +940,27 @@ mod hold {
                 let watcher = scope.spawn(|| watch(watched, &over, &withdrawn));
                 let between =
                     |end: &mut HubEnd| Ok(self.between(end, relay, &mut linked, &withdrawn));
-                let _ = drive(&mut end, &mut wire, &mut System, between);
+                let mut noted = Noted::new(&mut wire);
+                let _ = drive(&mut end, &mut noted, &mut System, between);
+                let cause = noted.cause().to_owned();
                 over.store(true, Ordering::Relaxed);
                 watcher.thread().unpark();
-                self.ended(relay, &end, linked, &wire)
+                self.ended(relay, &end, linked, &wire, &cause)
             })
         }
 
         /// The link connection to `relay` that `end` held is over, linked
         /// as `linked` says: how it ended, and how long it was linked.
         /// One that never linked and was not refused is a failed dial. One
-        /// that linked leaves a line of counters, carried over `wire`.
+        /// that linked leaves a line of counters, carried over `wire`, and
+        /// one that was lost a line saying why, as `cause` gives it.
         fn ended(
             &self,
             relay: &Relay,
             end: &HubEnd,
             linked: Option<Linked>,
             wire: &Wire,
+            cause: &str,
         ) -> (Ending, Duration) {
             let ending = redial::ended(end.opening(), end.link());
             let Some(linked) = linked else {
@@ -966,6 +970,7 @@ mod hold {
             self.refused.set(None);
             self.relayed.lost(linked.connection);
             tracing::info!(relay = relay.name, why = ending.why, "relay link ended");
+            super::counted::lost(&relay.name, end.link(), cause);
             let up = self.clock.now().saturating_duration_since(linked.at);
             let broke =
                 u64::from(*end.link() == Link::Ended(Ended::Left(HubClose::ProtocolViolation)));
