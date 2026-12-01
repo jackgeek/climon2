@@ -111,7 +111,6 @@ mod support {
         process::{Child, Command, Stdio},
         ptr,
         sync::atomic::{AtomicU32, Ordering},
-        time::{Duration, Instant},
     };
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LocalFree},
@@ -345,7 +344,6 @@ mod support {
         pub status: i32,
         pub stdout: String,
         pub stderr: String,
-        pub took: Duration,
     }
 
     impl Outcome {
@@ -441,13 +439,11 @@ mod support {
                 .env("LOCALAPPDATA", self.local())
                 .envs(&self.variables)
                 .stdin(Stdio::null());
-            let started = Instant::now();
             let output = command.output().unwrap();
             Outcome {
                 status: output.status.code().unwrap(),
                 stdout: String::from_utf8(output.stdout).unwrap(),
                 stderr: String::from_utf8(output.stderr).unwrap(),
-                took: started.elapsed(),
             }
         }
     }
@@ -628,7 +624,7 @@ mod harness {
 #[cfg(windows)]
 mod tests {
     use crate::support::*;
-    use std::{collections::BTreeMap, fs, os::windows::ffi::OsStrExt, path::Path, time::Duration};
+    use std::{collections::BTreeMap, fs, os::windows::ffi::OsStrExt, path::Path};
     use windows_sys::Win32::System::Registry::{REG_DWORD, REG_EXPAND_SZ, REG_SZ};
 
     const USAGE: &str = "usage: install [--dir <directory>] [--no-modify-path]";
@@ -754,7 +750,8 @@ mod tests {
             "cannot lock {}; is another installer running?",
             home.join("install.lock").display()
         ));
-        assert!(outcome.took < Duration::from_secs(10), "{outcome:#?}");
+        // The test holds the lock throughout, so an installer that waited for
+        // it would never end.
         assert!(!home.join(VERSION).exists());
         assert_eq!(world.registry.path(), None);
         drop(lock);

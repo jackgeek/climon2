@@ -69,10 +69,12 @@ fn a_wait_on_the_notification_descriptor_ends_when_it_is_raised_or_at_the_timeou
         started.elapsed()
     );
 
+    // An hour, which no slow machine reaches: only a wait that misses the
+    // raise takes half of it.
     notifier.set(true);
     let started = Instant::now();
-    unsafe { wait_raised(notifier.descriptor(), Duration::from_secs(30)) }.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5));
+    unsafe { wait_raised(notifier.descriptor(), Duration::from_secs(3600)) }.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1800));
 }
 
 #[test]

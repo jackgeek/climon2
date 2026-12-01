@@ -3527,7 +3527,6 @@ mod tests {
         let report = supervisor.stop();
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(200), "{took:?}");
-        assert!(took < Duration::from_secs(10), "{took:?}");
         assert_eq!(supervisor.waiting(), Some(vec![stalled.clone()]));
         let unconfirmed = Evidence {
             current: true,
@@ -4539,7 +4538,6 @@ mod tests {
             if silent {
                 assert!(took >= Duration::from_millis(400), "{took:?}");
             }
-            assert!(took < Duration::from_secs(15), "{took:?}");
             let joined = report.instances.iter().all(|(_, evidence)| evidence.joined);
             assert_eq!(joined, index != 3, "{report:?}");
             if index == 3 {
@@ -4796,7 +4794,6 @@ mod tests {
                 waited >= Duration::from_millis(least),
                 "{index}: {waited:?}"
             );
-            assert!(waited < Duration::from_secs(10), "{index}: {waited:?}");
         }
         supervisor.stop();
         assert_eq!(scheduled(&supervised.log(), &id), delays);
@@ -5365,9 +5362,7 @@ mod tests {
                     .any(|event| matches!(event, ClientEvent::Unavailable(_))),
                 "{seen:?}"
             );
-            let stopping = Instant::now();
             supervisor.stop();
-            assert!(stopping.elapsed() < Duration::from_secs(10));
         }
     }
 

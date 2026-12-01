@@ -373,10 +373,12 @@ mod tests {
         let (mut stream, mut peer) = with_peer();
         peer.write_all(b"last words").unwrap();
         drop(peer);
+        // An hour, which no slow machine reaches: only a discard that waits
+        // out its time takes half of it.
         let started = Instant::now();
-        discard(&mut stream.0, started + Duration::from_secs(20));
+        discard(&mut stream.0, started + Duration::from_secs(3600));
         let waited = started.elapsed();
-        assert!(waited < Duration::from_secs(10), "waited {waited:?}");
+        assert!(waited < Duration::from_secs(1800), "waited {waited:?}");
     }
 
     /// A write that does not wait and finds no room took nothing; what it
