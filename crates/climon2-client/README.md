@@ -55,7 +55,8 @@ termination returns 0 whatever the command's status. Every failure is status
 125 with the diagnostic kill gave before #100 (owner decision on #100):
 - a Kill sent and then outliving `kill_ms`, or never answered:
   `termination of session <id> was not confirmed`, the CLI's message for its
-  own ten-second bound;
+  own thirty-second backstop (twenty seconds for this executable to start,
+  then `kill_ms`, #470);
 - a hello the daemon leaves unanswered, which fails at the frozen two-second
   hello deadline and never sends the Kill: `session <id> did not respond`;
 - a connection that cannot be made, closes (also inside a frame) or fails,

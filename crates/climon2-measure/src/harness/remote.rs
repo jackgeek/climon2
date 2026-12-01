@@ -7,7 +7,7 @@ use super::{
     Probes, SETUP,
     candidate::{Candidate, Session, User},
     forward::Forwarder,
-    options,
+    host, options,
     sampler::{Baseline, Streaks},
     selector, switch,
 };
@@ -92,7 +92,7 @@ impl Remote {
     /// and gives how many: the relay connects only briefly to a session it
     /// then refuses as out of resources, and a loaded hub monitor's streams
     /// may open after its local sessions' clients.
-    pub fn settle(&mut self, baseline: Baseline) -> u32 {
+    pub fn settle(&mut self, baseline: &Baseline) -> u32 {
         let mut streaks = Streaks::default();
         let start = Instant::now();
         loop {
@@ -120,7 +120,7 @@ impl Remote {
 
     /// The relay's root process.
     pub fn pid(&self) -> i32 {
-        self.terminal.pid()
+        host::pid(&self.terminal)
     }
 
     /// The relay's side of the run at the window's end, before the hub
@@ -158,8 +158,7 @@ impl Drop for Remote {
     /// Ends the relay outright, then its sessions: the hub monitor has
     /// left, so no session is controlled through it.
     fn drop(&mut self) {
-        // SAFETY: the relay's terminal leads a process group of its own.
-        unsafe { libc::killpg(self.pid(), libc::SIGKILL) };
+        host::end_all(&self.terminal);
         self.user.end(&self.sessions);
     }
 }
