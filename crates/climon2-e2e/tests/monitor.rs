@@ -5992,12 +5992,11 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
 
 /// Has the selected [`watched`] session `title` write `modes`, then
 /// `marker`, and waits until a whole frame shows `marker` on its first row:
-/// the monitor's model of the session then has those modes.
+/// the monitor's model of the session then has those modes. The marker
+/// before can show before the session removes its file, so [`emit`] waits
+/// for that removal, which would otherwise take these.
 fn set_modes(package: &Package, terminal: &Terminal, title: &str, modes: &[u8], marker: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.mode.new"));
-    fs::write(&staged, [modes, marker.as_bytes()].concat()).unwrap();
-    fs::rename(&staged, home.join(format!("{title}.mode"))).unwrap();
+    emit(package, title, &[modes, marker.as_bytes()].concat());
     whole_frame_shows(terminal, marker, |screen| {
         screen
             .lines()
