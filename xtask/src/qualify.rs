@@ -1096,7 +1096,7 @@ mod tests {
     /// 76-scenario matrix with every layer named (CLP-01 to CLP-03 since
     /// #476), followed by the Windows
     /// scenarios (#330), WIN-01 to WIN-11 in the Contract layer and the
-    /// checklist, WINM-01 to WINM-16 in the Host manual layer, each for both
+    /// checklist, WINM-01 to WINM-20 in the Host manual layer, each for both
     /// hosts but WINM-12, VS Code's alone, then the 80 monitor-link
     /// scenarios Windows runs, at their Relay and Pair layers (#553). Every scenario-to-test row in a
     /// crate README names tests, and each WIN scenario is claimed; the
@@ -1104,7 +1104,7 @@ mod tests {
     #[test]
     fn the_matrix_readmes_and_owner_records_are_consistent() {
         let scenarios = matrix(root()).unwrap();
-        assert_eq!(scenarios.len(), 183);
+        assert_eq!(scenarios.len(), 187);
         let (shared, windows) = scenarios.split_at(76);
         assert!(
             shared
@@ -1115,7 +1115,7 @@ mod tests {
         assert_eq!(cases, 181);
         let hosts = ["Windows Terminal".to_owned(), "VS Code".to_owned()];
         let (contracts, rest) = windows.split_at(11);
-        let (checklist, links) = rest.split_at(16);
+        let (checklist, links) = rest.split_at(20);
         for (index, scenario) in contracts.iter().enumerate() {
             assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
             let id = format!("WIN-{:02}", index + 1);
