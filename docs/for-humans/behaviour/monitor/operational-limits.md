@@ -218,8 +218,8 @@ and it does not modify daemon `scrollback.max_rows`.
 | `history.max_rows` | 10000 |
 | `resources.stack_bytes` | 2097152 (2 MiB per owner/worker thread) |
 | `resources.max_workers_per_client` | 2 |
-| `resources.descriptors_per_client` | 8 |
-| `resources.descriptors_per_load` | 4 |
+| `resources.descriptors_per_client` | 12 |
+| `resources.descriptors_per_load` | 12 |
 | `resources.descriptor_headroom` | 64 |
 | `resources.release_bytes` | 67108864 (64 MiB per newly opened release) |
 
