@@ -511,7 +511,7 @@ const EFFECTIVE: &str = r#"{
     "limits": {
       "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
       "history": {"max_rows": 200},
-      "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 8, "descriptors_per_load": 4, "descriptor_headroom": 64, "release_bytes": 67108864},
+      "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 12, "descriptors_per_load": 12, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},
       "transfer": {"chunk_bytes": 65536, "drain_records": 64, "drain_payload_bytes": 65536},
       "payload": {"wire_frame_bytes": 1048576, "metadata_record_bytes": 16384, "title_bytes": 4096, "notification_title_bytes": 4096, "notification_body_bytes": 8192, "assembly_records": 32, "assembly_bytes": 65536},
@@ -9158,10 +9158,10 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 
 /// LIM-04 (Monitor, Fault: operating-system limits; #120): admission keeps
 /// descriptors within the process's soft descriptor limit less
-/// `resources.descriptor_headroom` (64). With the limit at 84, the
-/// release's 4 and two clients' 8 each fill it: two sessions start and a
+/// `resources.descriptor_headroom` (64). With the limit at 100, the
+/// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
-/// limit to exactly 92 admits it, and it shows the not-controlled
+/// limit to exactly 112 admits it, and it shows the not-controlled
 /// placeholder (#400).
 #[cfg(target_os = "linux")]
 #[test]
@@ -9181,7 +9181,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         FakeDaemon::start(&package, one, "2026-01-01T00:00:01.000Z", idle("One"), &ear),
         FakeDaemon::start(&package, two, "2026-01-01T00:00:02.000Z", idle("Two"), &ear),
     ];
-    let mut terminal = outer_sized(&package, "ulimit -Sn 84; c2 monitor", WIDE);
+    let mut terminal = outer_sized(&package, "ulimit -Sn 100; c2 monitor", WIDE);
     top_row_starts(&terminal, "One ");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, STATUS, "One");
@@ -9195,7 +9195,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     ));
     listed_with(&terminal, "Awaiting resources", &format!("fake {three}"));
     enter_on(&mut terminal, three);
-    let short = "not enough file descriptors: 8 needed, 0 available";
+    let short = "not enough file descriptors: 12 needed, 0 available";
     top_row_starts(&terminal, &format!("fake {three} | {short}"));
     let (pid, _) = monitor_process(&package);
     let mut limit = libc::rlimit {
@@ -9207,7 +9207,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
         0
     );
-    limit.rlim_cur = 92;
+    limit.rlim_cur = 112;
     // SAFETY: prlimit sets only the monitor's soft limit, keeping its hard one.
     assert_eq!(
         unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
