@@ -550,18 +550,30 @@ fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
 fn a_stream_dropped_while_its_peer_sends_still_delivers_what_it_sent() {
     let (mut closing, mut peer) = pair();
     closing.write_all(b"goodbye").expect("the last words go");
+    // The peer talks until a little after the drop, however slowly a loaded
+    // machine runs the test, and then stops well inside the stream's
+    // linger: a peer that outtalks the linger is reset, as it would be in
+    // use.
+    let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = std::sync::Arc::clone(&dropped);
     let sender = std::thread::spawn(move || {
-        for _ in 0..20 {
+        let mut seen: Option<Instant> = None;
+        while seen.is_none_or(|seen| seen.elapsed() < Duration::from_millis(30)) {
             if peer.write_all(b"still talking").is_err() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
+            if seen.is_none() && told.load(std::sync::atomic::Ordering::SeqCst) {
+                seen = Some(Instant::now());
+            }
         }
         let words = read_exactly(&mut peer, 7);
         drop(peer);
         words
     });
     std::thread::sleep(Duration::from_millis(20));
+    // Told first, as the drop waits out the linger before it returns.
+    dropped.store(true, std::sync::atomic::Ordering::SeqCst);
     drop(closing);
     assert_eq!(sender.join().unwrap(), b"goodbye");
 }
