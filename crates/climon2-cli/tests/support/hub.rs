@@ -302,7 +302,11 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed:\n{}", terminal.screen());
+        panic!(
+            "wanted {wanted:?}, listed:\n{}\nLOGS:\n{}",
+            terminal.screen(),
+            super::evidence()
+        );
     }
 }
 
@@ -310,14 +314,22 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
 pub fn strip_says(terminal: &mut Terminal, said: &str) {
     let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
     if terminal.wait_for_screen(TIMEOUT, explained).is_err() {
-        panic!("{said:?} never in the strip:\n{}", terminal.screen());
+        panic!(
+            "{said:?} never in the strip:\n{}\nLOGS:\n{}",
+            terminal.screen(),
+            super::evidence()
+        );
     }
 }
 
 /// Waits until `text` shows.
 pub fn shows(terminal: &mut Terminal, text: &str) {
     if terminal.wait_for_text(text, TIMEOUT).is_err() {
-        panic!("{text:?} never shown:\n{}", terminal.screen());
+        panic!(
+            "{text:?} never shown:\n{}\nLOGS:\n{}",
+            terminal.screen(),
+            super::evidence()
+        );
     }
 }
 
@@ -363,7 +375,11 @@ pub fn in_box(terminal: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<Stri
         all
     };
     if terminal.wait_for_screen(TIMEOUT, found).is_err() {
-        panic!("{wanted:?} never in {title:?}:\n{}", terminal.screen());
+        panic!(
+            "{wanted:?} never in {title:?}:\n{}\nLOGS:\n{}",
+            terminal.screen(),
+            super::evidence()
+        );
     }
     matched.into_inner()
 }
