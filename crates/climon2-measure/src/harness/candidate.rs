@@ -195,7 +195,7 @@ impl User {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
-    /// A headless session of `measure`'s workload titled `title`, writing
+    /// A kept session of `measure`'s workload titled `title`, writing
     /// `rate` bytes a second, with an attention channel if asked for.
     pub fn start(
         &self,
@@ -209,7 +209,7 @@ impl User {
             .then(|| Attention::create(self.home(), title))
             .transpose()?;
         let rate = rate.to_string();
-        let mut args: Vec<&OsStr> = ["exec", "--headless"].map(OsStr::new).to_vec();
+        let mut args: Vec<&OsStr> = ["exec", "--detached"].map(OsStr::new).to_vec();
         args.push(measure.as_os_str());
         args.extend(["workload", "--title", title, "--rate", &rate].map(OsStr::new));
         if let Some(attention) = &attention {
