@@ -36,9 +36,11 @@ const WINDOWS_TRIGGERS: &[&str] = &[
     "crates/climon2-cli/tests/monitor_links_windows.rs",
     "crates/climon2-cli/tests/packaged_windows.rs",
     "crates/climon2-cli/tests/relay_windows.rs",
-    // The Pair layer's Windows suites (#550).
+    // The Pair layer's Windows suites (#550), and its content fixtures (#552).
     "crates/climon2-cli/tests/authority_windows.rs",
+    "crates/climon2-cli/tests/capture_content_windows.rs",
     "crates/climon2-cli/tests/commands_windows.rs",
+    "crates/climon2-cli/tests/content_windows.rs",
     "crates/climon2-cli/tests/dialog_windows.rs",
     "crates/climon2-cli/tests/forget_windows.rs",
     "crates/climon2-cli/tests/gaps_windows.rs",
