@@ -6,8 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// One monotonic deadline from selection to confirmation (plan 1.7).
-const DEADLINE: Duration = Duration::from_secs(10);
+/// The client's start-up, up to submitting its Kill: launch, library load and
+/// instance creation, which a cold first launch under a virus scan slows (#470).
+const STARTUP: Duration = Duration::from_secs(20);
+/// The client's own `kill_ms`, which bounds everything from submitting the Kill.
+const KILL: Duration = Duration::from_secs(10);
+/// One monotonic backstop from selection to confirmation (plan 1.7): the CLI
+/// cannot see when its client is up, so it allows both bounds in a row.
+const DEADLINE: Duration = STARTUP.saturating_add(KILL);
 const POLL: Duration = Duration::from_millis(10);
 
 pub fn run(home: &std::path::Path, selector: &Selector) -> Result<u32, Error> {
