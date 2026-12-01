@@ -189,4 +189,11 @@ mod tests {
         assert_eq!(fitted(lines.clone(), rows - 1).len(), lines.len() - blanks);
         assert_eq!(fitted(lines.clone(), 0).len(), lines.len() - blanks);
     }
+
+    /// Only blank lines go: a line one cell wide stays.
+    #[test]
+    fn a_short_terminal_keeps_a_line_one_cell_wide() {
+        let lines = vec![Line::from("x"), Line::default()];
+        assert_eq!(fitted(lines, 0), [Line::from("x")]);
+    }
 }

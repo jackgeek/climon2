@@ -377,6 +377,41 @@ mod tests {
         assert_eq!(remote.name(&key), "yak");
     }
 
+    /// Only taking the links over holds the relays the store remembers: a
+    /// monitor that holds them already, or that sees another monitor of
+    /// its home take them, holds none anew.
+    #[test]
+    fn only_taking_the_links_over_holds_the_remembered_relays() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = HomeLayout::at(folder.path()).unwrap();
+        let mut relays = climon2_core::pairing::Pairings::default();
+        relays
+            .insert(Relay {
+                name: "denizen".to_owned(),
+                address: "127.0.0.1:9".to_owned(),
+                relay_public_key: StoredKey::new([3; 32]),
+                public_key: StoredKey::new([4; 32]),
+                private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
+                paired_at: 1,
+                last_linked_at: None,
+                disconnected: true,
+                forgotten_by_relay: false,
+            })
+            .unwrap();
+        let store = KeyStore::open(&remote.home.links()).unwrap();
+        climon2_core::pairing::save_relays(&store, &relays).unwrap();
+
+        remote.holder = Holder::This;
+        assert!(remote.held_by(Holder::This).is_empty(), "held already");
+        remote.holder = Holder::Nobody;
+        assert!(
+            remote.held_by(Holder::Another).is_empty(),
+            "another holds them"
+        );
+        assert!(remote.relays.is_empty());
+    }
+
     /// A live state that cannot be written is not taken as written: the
     /// next publish writes it, once it can.
     #[test]
