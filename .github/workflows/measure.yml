@@ -2,8 +2,8 @@ name: Measure
 
 # PERF-01 measurement (#121) of the exact candidate artifacts: on release
 # candidates (Release calls it for -rc tags) and on manual dispatch, never on
-# pull requests. Each job runs one geometry of the matrix on one hosted runner
-# and uploads its report. A missed target is a failed Measure case in that
+# pull requests. Each job runs one geometry of the matrix on one hosted runner,
+# windows-2025 among them (#388), and uploads its report. A missed target is a failed Measure case in that
 # report, needing the owner's written disposition (#122 blocks qualification
 # until then); it does not fail the job. Only a harness error does.
 on:
@@ -38,7 +38,12 @@ jobs:
             platform: macos-universal
           - runner: ubuntu-24.04
             platform: linux-x86_64-gnu
+          - runner: windows-2025
+            platform: windows-x86_64-msvc
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +53,10 @@ jobs:
           key: dist-${{ matrix.platform }}
       - name: Require native architecture and install target slices
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test "$PROCESSOR_ARCHITECTURE" = AMD64
+            rustup show active-toolchain
+          elif [[ "$RUNNER_OS" == Linux ]]; then
             test "$(uname -m)" = x86_64
             sudo apt-get update -qq
             sudo apt-get install -y clang libclang-dev
@@ -72,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, ubuntu-24.04]
+        runner: [macos-15, macos-15-intel, ubuntu-24.04, windows-2025]
         geometry: ["80x24", "200x60", "500x200"]
         include:
           - runner: macos-15
@@ -81,7 +89,16 @@ jobs:
             platform: macos-universal
           - runner: ubuntu-24.04
             platform: linux-x86_64-gnu
+          # Release qualification takes this runner's reports for
+          # windows-x86_64 (release.yml). The harness runs
+          # itself again outside the runner's job, which refuses breakaway,
+          # so that the session daemons can leave it (#388).
+          - runner: windows-2025
+            platform: windows-x86_64-msvc
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       # Restore the Rust cache before downloading the archive: a partial-match
@@ -97,6 +114,10 @@ jobs:
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test "$PROCESSOR_ARCHITECTURE" = AMD64
+            exit
+          fi
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
           test "$(uname -m)" = "$expected"
@@ -110,15 +131,19 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           cd target/dist
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sha256sum -c SHA256SUMS
-          else
+          if [[ "$RUNNER_OS" == macOS ]]; then
             shasum -a 256 -c SHA256SUMS
+          else
+            sha256sum -c SHA256SUMS
           fi
-          archives=(climon2-*-"$PLATFORM".tar.gz)
+          extension=tar.gz
+          if [[ "$RUNNER_OS" == Windows ]]; then extension=zip; fi
+          archives=(climon2-*-"$PLATFORM"."$extension")
           test "${#archives[@]}" = 1
           test -f "${archives[0]}"
-          echo "CLIMON2_MEASURE_ARCHIVE=$PWD/${archives[0]}" >> "$GITHUB_ENV"
+          archive="$PWD/${archives[0]}"
+          if [[ "$RUNNER_OS" == Windows ]]; then archive="$(cygpath -w "$archive")"; fi
+          echo "CLIMON2_MEASURE_ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Build the measurement harness
         run: cargo build --release --locked -p climon2-measure
       - name: Measure this geometry on this exact artifact

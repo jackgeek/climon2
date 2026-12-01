@@ -23,7 +23,7 @@ cargo xtask measure --archive target/dist/climon2-0.1.0-linux-x86_64-gnu.tar.gz 
 
 | Flag | Meaning |
 |---|---|
-| `--archive <file>` | The exact `.tar.gz` release archive for this host's platform. It is installed by its own `install --dir`; nothing is rebuilt or substituted. |
+| `--archive <file>` | The exact release archive for this host's platform, `.tar.gz` or, on Windows, `.zip`. It is installed by its own `install --dir` (`install.exe --dir --no-modify-path` on Windows); nothing is rebuilt or substituted. |
 | `--out <dir>` | Where `report.json` (every sample) and `report.md` (the summary) are written, after every case. |
 | `--seconds <1..=600>` | Each scenario's window, 60 by default: the owner's decision. **A shorter window is for local proof only**; the report's environment then says `REDUCED ... not qualification evidence`. |
 | `--geometry <80x24\|200x60\|500x200>` | Only these geometries (repeatable; default all three). The workflow runs one per job. |
@@ -39,11 +39,44 @@ never echoes during setup, an archive that does not install) leaves that case
 ## Where it runs
 
 The [Measure workflow](../../.github/workflows/measure.yml) runs on hosted
-`macos-15`, `macos-15-intel` and `ubuntu-24.04`, one job per runner and
+`macos-15`, `macos-15-intel`, `ubuntu-24.04` and `windows-2025`, one job per runner and
 geometry, on release candidates (the Release workflow calls it for `-rc.N`
 tags, without gating publication) and on manual dispatch, which builds the
 candidate artifacts itself. It never runs on pull requests. Each job uploads
 `measure-<runner>-<geometry>` and appends its `report.md` to the job summary.
+
+## On Windows
+
+The harness runs the same cases on Windows (#388), with these differences:
+
+- **Outside every job.** A session daemon must leave the job its `c2 exec`
+  runs in, and the `windows-2025` runner's job, like cargo's, refuses
+  breakaway. A run that finds itself in a job starts itself again outside
+  every job through WMI, as `climon2-test-term`'s Windows relay does for the
+  tests, and passes on that run's output and status.
+- **Each user** has its own short `LOCALAPPDATA` (`climon2-test-term`'s
+  `local_app_data`), so its sessions' socket paths fit, and its own
+  `CLIMON2_HOME` and `USERPROFILE`. Every `c2` it runs has a console no one
+  sees.
+- **Sampling** reads `GetProcessTimes`, the working set, the handle count
+  and a Toolhelp process snapshot. Handles stand for descriptors: a client's
+  connection adds three to its daemon. The first daemon to make a home's
+  runtime folder holds more handles than those after it, so each daemon's
+  own count before any client is its baseline there, and a daemon started
+  later is judged by the mode. The monitor's and a client's own counts are
+  the last process of the chain the launcher starts and waits for: `c2.exe`,
+  the CLI, then the monitor or the client.
+- **Stopping** a daemon is `NtSuspendProcess`, resuming it
+  `NtResumeProcess`; attention is asked through a named pipe in place of a
+  FIFO.
+- **Escape** is pressed as the host's key and followed by `z`: the monitor
+  holds a lone Escape until the next key (INP-02), and the pseudoconsole
+  drops the focus report that ends that wait on Unix. The global action is
+  timed from the Escape, and the `z` reaches the session, which discards it.
+- **A standalone client is ready** once its session's start line shows: a
+  pseudoconsole does not show whether the client reads its input raw.
+- **The environment** gives the Windows version and build as `ver` prints
+  it, and the runner image as `ImageVersion`.
 
 ## The matrix
 
@@ -135,8 +168,9 @@ admitted count and the stream counts are recorded with no target.
 `report.md` gives each relay a row under "Relays", and `report.json` keeps
 it under each run's `relay`.
 
-The measurement needs macOS or Linux, like the rest of this harness. Windows
-skips LIM-13, as the owner decided.
+LIM-13 runs on macOS and Linux. Windows skips it, as the owner decided: the
+harness leaves the relay floods out of the matrix there, and `--only LIM-13`
+selects no case.
 
 ## What it records
 
@@ -149,7 +183,8 @@ per run. `report.json` keeps every latency sample.
 - **Processor and memory.** Every 250 ms (`sampler.rs`): processor time,
   resident memory, threads and descriptors of the client process trees (the
   monitor, or every attach client) and, separately, of every session daemon;
-  procfs on Linux, `proc_pidinfo` on macOS. Usage is processor time over wall
+  procfs on Linux, `proc_pidinfo` on macOS, process queries on Windows
+  ([On Windows](#on-windows)). Usage is processor time over wall
   time, and summed resident memory's mean and maximum.
 - **Attributable components.** On Linux, the monitor's resident memory by
   mapping at the end of the window: its image, client library images, other
