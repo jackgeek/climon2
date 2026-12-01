@@ -1197,13 +1197,13 @@ mod tests {
         assert_eq!(relayed.outgoing(), [record(2, HubStream::Credit(23))]);
     }
 
-    /// LIM-04 (#412, item 10): each Event drained is read as its record and
+    /// LIM-10 (#412, item 10): each Event drained is read as its record and
     /// grants back the credit it used, its record's length; a request the
     /// relay refused is answered refused, and monitor Open's makes the client
     /// unavailable. The notifier is raised while anything waits and cleared
     /// once nothing does.
     #[test]
-    fn lim_04_each_event_drained_grants_its_credit_back() {
+    fn lim_10_each_event_drained_grants_its_credit_back() {
         let relayed = relayed();
         let connection = relayed.linked();
         let told = told();

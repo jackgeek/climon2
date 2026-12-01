@@ -818,11 +818,11 @@ mod tests {
         assert_eq!(cursor, super::tests::cursor(2, 2));
     }
 
-    /// SEL-01 (pure supplement; #199, item 1): a hub monitor's list has a
+    /// SEL-04 (pure supplement; #199, item 1): a hub monitor's list has a
     /// machine column between status and title, as wide as the widest
     /// machine in display cells, `local` or the relay's name.
     #[test]
-    fn sel_01_a_hub_monitor_lists_a_machine_column_between_status_and_title() {
+    fn sel_04_a_hub_monitor_lists_a_machine_column_between_status_and_title() {
         let mut rows = rows(&[("Idle", "vim"), ("Unavailable", "top"), ("Idle", "htop")]);
         for (row, machine) in rows.iter_mut().zip(["local", "ビルド", "laptop"]) {
             row.machine = Some(machine.to_owned());
@@ -882,14 +882,14 @@ mod tests {
         );
     }
 
-    /// SEL-03 (pure supplement; #199, item 3): a hub monitor's selector
+    /// SEL-06 (pure supplement; #199, item 3): a hub monitor's selector
     /// has a status strip on the row above the footer, or on the last row
     /// without key hints, which costs the list one row and keeps the
     /// highlight in view; it ends in "…" when too long and is blank when
     /// there is nothing to say. The footer has the first claim on a box
     /// too small for both.
     #[test]
-    fn sel_03_a_hub_monitors_strip_sits_above_the_footer() {
+    fn sel_06_a_hub_monitors_strip_sits_above_the_footer() {
         let rows = letters(4);
         let area = Rect::new(0, 0, 51, 9);
         let inside = |lines: &[String]| -> Vec<String> {

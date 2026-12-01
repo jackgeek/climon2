@@ -169,9 +169,9 @@ mod tests {
         redial::ended(&Opening::Pending, &Link::Ended(Ended::Closed(reason)))
     }
 
-    /// SEL-02 (#199, item 2): the four labels a down relay's rows say.
+    /// SEL-05 (#199, item 2): the four labels a down relay's rows say.
     #[test]
-    fn sel_02_a_down_relays_rows_say_one_of_four_labels() {
+    fn sel_05_a_down_relays_rows_say_one_of_four_labels() {
         let labels = [
             Label::LinkLost,
             Label::OnHold,
@@ -207,22 +207,22 @@ mod tests {
         assert_eq!(even, Behind::Relay, "an equal newest is not behind");
     }
 
-    /// SEL-03 (#199, item 3): with no down row highlighted, the strip has
+    /// SEL-06 (#199, item 3): with no down row highlighted, the strip has
     /// one state mark per relay, in order: filled while linked.
     #[test]
-    fn sel_03_the_summary_marks_each_relay_linked_or_not() {
+    fn sel_06_the_summary_marks_each_relay_linked_or_not() {
         let links = [("buildbox", true), ("mac-mini", false), ("yak", true)];
         assert_eq!(summary(links), "● buildbox  ○ mac-mini  ● yak");
         assert_eq!(summary([("solo", false)]), "○ solo");
         assert_eq!(summary([]), "");
     }
 
-    /// SEL-03 (#199, item 3): over a down relay's row, the strip names the
+    /// SEL-06 (#199, item 3): over a down relay's row, the strip names the
     /// relay and the reason, then what happens next: redialling with the
     /// next attempt in whole seconds rounded up, retrying every minute
     /// while refused, which machine to upgrade, or not dialling.
     #[test]
-    fn sel_03_the_strip_says_why_a_relay_is_down_and_what_happens_next() {
+    fn sel_06_the_strip_says_why_a_relay_is_down_and_what_happens_next() {
         let now = Instant::now();
         let at = |wait: Duration| Some(now + wait);
         let millisecond = Duration::from_millis(1);

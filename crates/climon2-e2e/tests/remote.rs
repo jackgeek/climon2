@@ -1,5 +1,5 @@
 //! #502 (spec #488): the Pair layer of ADV-01, ADV-03, ADV-04, ADV-05 and
-//! SEL-01. Packaged relays, each in its own climon2 home with real session
+//! SEL-04. Packaged relays, each in its own climon2 home with real session
 //! daemons, advertise their sessions to a packaged hub monitor over
 //! loopback, and the hub monitor lists them in its selector beside its
 //! local sessions, with a machine column, each with the status its session
@@ -27,7 +27,7 @@ use support::{
 /// The headless session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 
-/// ADV-01, ADV-03 and SEL-01 at the Pair layer: two relays, one of them
+/// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
 /// its local session, with a machine column between status and title:

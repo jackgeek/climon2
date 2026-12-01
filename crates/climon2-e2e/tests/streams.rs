@@ -1,5 +1,5 @@
 //! #503 (spec #488): the Pair layer of STR-01, STR-02, STR-04, STR-05,
-//! STR-06, LIM-01 and LIM-04. A packaged hub monitor drives sessions on a
+//! STR-06, LIM-07 and LIM-10. A packaged hub monitor drives sessions on a
 //! packaged relay's machine, real session daemons behind it, through
 //! session streams: it takes control, types, resizes, kills and deletes as
 //! it does locally, while a local client can always take a session back.
@@ -322,7 +322,7 @@ fn listings(package: &Package) -> u64 {
         .sum()
 }
 
-/// LIM-01 at the Pair layer (LM1-2): remote sessions count against
+/// LIM-07 at the Pair layer (LM1-2): remote sessions count against
 /// `monitor.limits` as local ones do, with no budget of their own: each
 /// stream reserves its queues and one frame and nothing for a client
 /// library, and the link holds its buffers beside them, as the advertised
@@ -330,7 +330,7 @@ fn listings(package: &Package) -> u64 {
 /// listings and two streams, the third remote session waits as
 /// `Awaiting resources`, saying what is short.
 #[test]
-fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
+fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
     let (hub, relay) = linked(&["yak"]);
     watched(&relay.package, "Alpha");
     watched(&relay.package, "Beta");
@@ -372,13 +372,13 @@ fn lim_01_remote_sessions_count_against_the_hub_monitors_own_limits() {
     hub.assert_clean();
 }
 
-/// LIM-04 at the Pair layer (LM10, W15): one remote session floods its
+/// LIM-10 at the Pair layer (LM10, W15): one remote session floods its
 /// output while the hub monitor holds only what its event queue has room
 /// for; another session on the same link still takes the hub monitor's
 /// input, a session started meanwhile is still advertised, and the
 /// flooding session is neither failed nor ended.
 #[test]
-fn lim_04_a_flooding_remote_session_never_stalls_the_link() {
+fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     let (hub, relay) = linked(&["yak"]);
     headless(
         &relay.package,

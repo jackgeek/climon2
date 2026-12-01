@@ -1,4 +1,4 @@
-//! LIM-07's remote sessions (spec #488): a relay of the candidate in a user
+//! LIM-13's remote sessions (spec #488): a relay of the candidate in a user
 //! of its own, whose home holds the remote sessions, paired with the case's
 //! hub monitor through a [`Forwarder`] that carries the relay's bytes
 //! slowly. The relay runs at the default `relay.limits`.
