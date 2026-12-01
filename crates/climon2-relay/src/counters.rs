@@ -259,8 +259,10 @@ mod tests {
             opened(),
             refused(Cause::OutOfResources),
             refused(Cause::NotAdvertised),
+            refused(Cause::LibraryFailed),
             ended(EndReason::FellBehind),
             ended(EndReason::ClientEnded),
+            ended(EndReason::StreamViolation),
         ];
         let mut taking = Taking(true);
         let mut counted = Counted {

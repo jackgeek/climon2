@@ -12,3 +12,14 @@ pub(crate) fn moved() -> std::time::Duration {
     let millis = held.and_then(|held| held.trim().parse().ok());
     std::time::Duration::from_millis(millis.unwrap_or(0))
 }
+
+#[cfg(test)]
+mod tests {
+    /// Without `CLIMON2_RELAY_CLOCK`, which no unit test sets, the relay's
+    /// long timers are not moved at all.
+    #[test]
+    fn without_the_variable_the_timers_are_not_moved() {
+        assert_eq!(std::env::var_os("CLIMON2_RELAY_CLOCK"), None);
+        assert_eq!(super::moved(), std::time::Duration::ZERO);
+    }
+}

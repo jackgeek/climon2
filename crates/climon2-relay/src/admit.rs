@@ -358,18 +358,20 @@ mod tests {
     /// reservation; one whose handle opened keeps it, as the handle stays.
     #[test]
     fn lim_09_only_a_release_whose_handle_opened_keeps_its_reservation() {
-        let admitting = admitting(2 * RELEASE);
         let missing = Refusal::Library(Failure::MissingLibrary, "gone".into());
-        let refused = admitting.release(&version("2.5.0"), || Err(missing.clone()));
+        let never_opened = admitting(RELEASE);
+        let refused = never_opened.release(&version("2.5.0"), || Err(missing.clone()));
         assert_eq!(refused.err(), Some(Unadmitted::Refused(missing)));
+        let next = never_opened.release(&version("2.7.0"), || loaded(requirements()));
+        assert!(next.is_ok(), "2.5.0 holds nothing");
+
         let opened = Refusal::Library(Failure::WrongRelease, "wrong".into());
-        let refused = admitting.release(&version("2.6.0"), || Err(opened.clone()));
+        let kept = admitting(RELEASE);
+        let refused = kept.release(&version("2.6.0"), || Err(opened.clone()));
         assert_eq!(refused.err(), Some(Unadmitted::Refused(opened)));
-        let third = admitting.release(&version("2.7.0"), || loaded(requirements()));
-        assert!(third.is_ok(), "2.5.0 holds nothing");
-        let fourth = admitting.release(&version("2.8.0"), || loaded(requirements()));
+        let next = kept.release(&version("2.8.0"), || loaded(requirements()));
         assert!(
-            matches!(fourth.err(), Some(Unadmitted::Short(_))),
+            matches!(next.err(), Some(Unadmitted::Short(_))),
             "2.6.0 holds its own"
         );
     }

@@ -170,7 +170,6 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let row = |offset: u16, height: u16| Rect::new(area.x, area.y + offset, area.width, height);
     let body = row(1, area.height.saturating_sub(2));
     let panes = row(2, body.height.saturating_sub(1));
-    buffer.set_style(row(0, 1).intersection(area), bar);
     Line::styled(state, bar).render(row(0, 1).intersection(area), buffer);
     Line::raw(detail).render(row(1, 1).intersection(body), buffer);
     panes::render(view, panes, buffer);

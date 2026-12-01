@@ -58,16 +58,23 @@ impl Drop for LinkStream {
         if !self.2.load(Ordering::Relaxed) || self.0.shutdown(std::net::Shutdown::Write).is_err() {
             return;
         }
-        let end = Instant::now() + LINGER;
-        let mut discarded = [0; 4096];
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            let read = self
-                .0
-                .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-                .and_then(|()| self.0.read(&mut discarded));
-            if !matches!(read, Ok(1..)) {
-                return;
-            }
+        discard(&mut self.0, Instant::now() + LINGER);
+    }
+}
+
+/// Reads and discards what `stream`'s peer sends until the peer ends, the
+/// stream fails or `end` passes.
+fn discard(stream: &mut TcpStream, end: Instant) {
+    // Spelled `0u8`: what is read is never looked at, so any first value
+    // would do, an equivalent mutant.
+    let mut discarded = [0u8; 4096];
+    let remaining = || end.checked_duration_since(Instant::now());
+    while let Some(left) = remaining().filter(|left| !left.is_zero()) {
+        let read = stream
+            .set_read_timeout(Some(left))
+            .and_then(|()| stream.read(&mut discarded));
+        if !matches!(read, Ok(1..)) {
+            return;
         }
     }
 }
@@ -326,6 +333,50 @@ mod tests {
         assert_eq!(attempts.into_inner(), 1);
 
         assert_eq!(whole(Duration::from_secs(5), |_| Ok(7)).unwrap(), 7);
+    }
+
+    /// A stream on loopback, and its peer as a plain socket.
+    fn with_peer() -> (LinkStream, TcpStream) {
+        let listener = listen(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let peer = TcpStream::connect(listener.local_address().unwrap()).unwrap();
+        (listener.accept(Duration::from_secs(10)).unwrap(), peer)
+    }
+
+    /// A dropped stream that has written waits [`LINGER`] for a peer that
+    /// neither sends nor ends.
+    #[test]
+    fn a_dropped_stream_that_wrote_waits_for_a_silent_peer() {
+        let (mut closing, _peer) = with_peer();
+        closing.write_all(b"goodbye").unwrap();
+        let started = Instant::now();
+        drop(closing);
+        let waited = started.elapsed();
+        assert!(waited >= LINGER, "waited only {waited:?}");
+    }
+
+    /// Discarding goes on while the peer still sends, until the time is up.
+    #[test]
+    fn discarding_goes_on_while_the_peer_sends() {
+        let (mut stream, mut peer) = with_peer();
+        peer.write_all(b"still talking").unwrap();
+        let started = Instant::now();
+        let wait = Duration::from_millis(300);
+        discard(&mut stream.0, started + wait);
+        let waited = started.elapsed();
+        assert!(waited >= wait, "gave up after {waited:?}");
+    }
+
+    /// Discarding ends as soon as the peer ends, long before its time is up,
+    /// once what the peer sent first is read.
+    #[test]
+    fn discarding_ends_once_the_peer_ends() {
+        let (mut stream, mut peer) = with_peer();
+        peer.write_all(b"last words").unwrap();
+        drop(peer);
+        let started = Instant::now();
+        discard(&mut stream.0, started + Duration::from_secs(20));
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_secs(10), "waited {waited:?}");
     }
 
     /// A write that does not wait and finds no room took nothing; what it
