@@ -303,3 +303,32 @@ fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer
 fn length(cells: usize) -> Constraint {
     Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each row `boxed` draws in a 40 by 10 area, with `lines` under
+    /// `title`, without the spaces around the box.
+    fn drawn(title: &str, lines: Vec<Line<'static>>) -> Vec<String> {
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buffer = Buffer::empty(area);
+        boxed(title, lines, area, &mut buffer);
+        let row = |y| {
+            (0..area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        (0..area.height).map(|y| row(y).trim().to_owned()).collect()
+    }
+
+    /// A box is never narrower than its title, which shows whole over
+    /// lines narrower than it, and each line keeps a column of space from
+    /// the border.
+    #[test]
+    fn a_box_shows_its_whole_title_and_pads_its_lines() {
+        let rows = drawn(" A longer title ", vec![Line::from("x")]);
+        assert!(rows.contains(&"┌ A longer title ┐".to_owned()), "{rows:#?}");
+        assert!(rows.iter().any(|row| row.starts_with("│ x ")), "{rows:#?}");
+    }
+}

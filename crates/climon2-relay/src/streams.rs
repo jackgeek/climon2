@@ -1776,7 +1776,8 @@ pub(crate) mod tests {
     }
 
     /// An event longer than the hub monitor accepts is dropped and the next
-    /// one goes out.
+    /// one goes out. The pass that drops it sent nothing, so it does not
+    /// say it did ([`serve`] checks).
     #[test]
     fn an_event_too_long_for_the_hub_monitor_is_dropped() {
         let relay = Relay::new(&["2.4.0"]);
@@ -1788,7 +1789,8 @@ pub(crate) mod tests {
         streams.hear(vec![open(1, 8)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         link.on(1);
-        the_fake(8).deliver(vec![display(b"far too long"), display(b"ok")]);
+        the_fake(8).deliver(vec![display(b"far too long")]);
+        the_fake(8).deliver(vec![display(b"ok")]);
         served(&mut streams, &mut link, |_, link| has(link, 1));
         assert_eq!(link.on(1), [shown(b"ok")]);
         streams.close();
