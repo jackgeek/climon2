@@ -14,10 +14,6 @@
 //! never rewritten, so a changed byte in one is a failure to explain, not a
 //! reason to record again. Nothing else ever writes these files.
 
-#[path = "../../../climon2-link/tests/content/mod.rs"]
-mod content;
-mod event;
-mod hub;
 #[allow(dead_code, unused_imports)]
 #[path = "../../tests/support/mod.rs"]
 mod support;
@@ -28,9 +24,11 @@ use climon2_link::{
     HubRecord, HubStream, OpenStream, RelayRecord, RelayStream,
     client::{self, Arguments, Authority, Data, Request},
 };
+use climon2_link_peers::{
+    capture::hub::Hub,
+    content::{self, Entry},
+};
 use climon2_test_term::process_command;
-use content::Entry;
-use hub::Hub;
 use std::{
     ffi::{OsStr, OsString},
     fs,

@@ -77,6 +77,10 @@ pub fn script(replay: Replay, heard: Heard) -> super::stand_in::Script {
     let mut said = false;
     let mut next = 0;
     let mut generation = 0;
+    // Once the stream has ended nothing more goes out on it, as a relay
+    // sends nothing after Stream ended: a request the hub monitor sent as it
+    // ended crossed it, and is left unanswered.
+    let mut ended = false;
     Box::new(move |end: &mut RelayEnd| {
         if !matches!(end.link(), Link::Established(_)) {
             return Next::Wait;
@@ -98,8 +102,14 @@ pub fn script(replay: Replay, heard: Heard) -> super::stand_in::Script {
             if let HubStream::Open(open) = &record.record {
                 generation = open.generation;
             }
+            if ended {
+                let crossed = format!("after the end {:?}", record.record);
+                heard.lock().unwrap().push(crossed);
+                continue;
+            }
             let answers = answer(&replay.turns, &mut next, &record.record, &heard, generation);
             for answer in answers {
+                ended |= matches!(answer, RelayStream::Ended(_));
                 let record = RelayRecord::Stream {
                     stream: record.stream,
                     record: answer,

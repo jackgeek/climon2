@@ -162,6 +162,7 @@ flowchart TB
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
     link_peers --> core
+    link_peers --> embed
     link_peers --> link
     link_peers --> platform
     link_peers --> test_term

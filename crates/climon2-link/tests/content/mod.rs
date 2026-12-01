@@ -20,9 +20,11 @@
 //!   session's advertisement.
 //!
 //! Every value in these files is platform-neutral: a recording from one
-//! operating system replays on every other. A fixture is written only by the
-//! capture command (`cargo run -p climon2-e2e --example capture_content`),
-//! which adds the files that are missing and never rewrites one.
+//! operating system replays on every other. A fixture is written only by a
+//! capture command, which adds the files that are missing and never rewrites
+//! one: `cargo run -p climon2-e2e --example capture_content` on macOS and
+//! Linux, and `CLIMON2_CAPTURE_CONTENT=1 cargo test -p climon2-cli --test
+//! capture_content_windows` on Windows (#552).
 
 // Each test binary compiles this module for itself and uses its own part.
 #![allow(dead_code)]
