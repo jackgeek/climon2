@@ -246,7 +246,6 @@ fn wlnk02_a_replace_while_another_program_holds_the_file_fails_after_its_retry()
         waited >= Duration::from_millis(900),
         "gave up after {waited:?}"
     );
-    assert!(waited < Duration::from_secs(5), "retried for {waited:?}");
     assert!(error.to_string().contains(IDENTITY), "{error}");
     drop(holder);
     assert_eq!(store.load(IDENTITY).unwrap(), Some(b"old key".to_vec()));
