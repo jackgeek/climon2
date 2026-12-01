@@ -143,8 +143,12 @@ dispatch or shell-specific logic.
   `getsid == leader` and not be the caller, and is signalled through a
   non-zero-PID-only kill. macOS asks the kernel for scoped candidate lists;
   Linux must enumerate procfs, but filters both candidates and session
-  membership before signaling. Zombies are not live Linux candidates.
-  macOS detaches the terminal from the session when the leader exits, so
+  membership before signaling. It asks `getsid` for every procfs entry and
+  reads the stat file only of the session's own processes, which makes a look
+  several times cheaper (#645). It does not walk only the leader's
+  descendants: a job whose parent exited is reparented outside them yet stays
+  on the terminal, and its group must still be recorded. Zombies are not live
+  Linux candidates. macOS detaches the terminal from the session when the leader exits, so
   `observe()` records the members' job groups while the leader lives.
   `kill()` observes once more, then SIGKILLs members in bounded rounds until
   none remain; it works after the leader was reaped. Processes that started
