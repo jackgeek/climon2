@@ -1,25 +1,29 @@
-//! Headless sessions (spec #73, ticket #78) through the installed product on
-//! macOS and GNU/Linux: the confirmed headless-creation scenarios and the
-//! Monitor-layer cases of HDL-01. Each test owns the headless session it
-//! starts, ends it by command completion or CLI kill, and finishes with
-//! `assert_clean()`; a failing test's `Package` kills what it owns. Every
-//! session command ends itself after two minutes, so even a test killed
-//! before cleaning up cannot leave a headless session running forever.
+//! Kept sessions (spec #73, tickets #78 and #423) through the installed
+//! product on macOS and GNU/Linux: the confirmed creation scenarios of
+//! `c2 exec --detached` and `c2 exec --keep`, and the Monitor-layer cases of
+//! HDL-01. Each test owns the kept session it starts, ends it by command
+//! completion or CLI kill, and finishes with `assert_clean()`; a failing
+//! test's `Package` kills what it owns. Every session command ends itself
+//! after two minutes, so even a test killed before cleaning up cannot leave a
+//! kept session running forever.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
+use climon2_core::session::PROMPT;
 use climon2_test_term::Terminal;
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{fs, process::Output};
+use std::{fs, os::unix::fs::PermissionsExt, process::Output};
 use support::{
     Package, TIMEOUT, detach, kill_session, scripted, scripted_to, type_until, wait_file,
 };
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A bash loop that waits for `$HOME/<name>`, giving up after two minutes.
 fn until_file(name: &str) -> String {
@@ -41,15 +45,15 @@ fn size_then_hold() -> String {
 /// script before it could write `survived`.
 fn alive_after_go() -> String {
     format!(
-        "{}\necho HEADLESS-ALIVE\n: > \"$HOME/survived\"\n\
+        "{}\necho KEPT-ALIVE\n: > \"$HOME/survived\"\n\
          while [ \"$SECONDS\" -lt 120 ]; do IFS= read -r -t 1 line && echo \"READ-$line\"; done\n\
          exit 3",
         until_file("go")
     )
 }
 
-fn headless_args(script: &str) -> [&str; 5] {
-    ["exec", "--headless", "/bin/bash", "-c", script]
+fn detached_args(script: &str) -> [&str; 5] {
+    ["exec", "--detached", "/bin/bash", "-c", script]
 }
 
 /// The session the CLI created: exactly the full lowercase GUID and a newline
@@ -93,7 +97,7 @@ fn detached() -> Value {
 /// ignores hang-up ends only when the five-second hang-up grace runs out.
 fn outlast_the_initial_attach_window(package: &Package) {
     let script = format!("trap '' HUP\n{}", until_file("never"));
-    let output = scripted(package, "c2", &headless_args(&script));
+    let output = scripted(package, "c2", &detached_args(&script));
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -116,17 +120,17 @@ fn attach(package: &Package, id: &str) -> Terminal {
     Terminal::spawn(command, 30, 120).unwrap()
 }
 
-/// Confirmed scenario (headless GUID output, no-TTY 80x24 start) and HDL-01
+/// Confirmed scenario (detached GUID output, no-TTY 80x24 start) and HDL-01
 /// (Monitor layer), creation and completion cases. From a script with no
-/// terminal, `c2 exec --headless` prints exactly the session's full lowercase
+/// terminal, `c2 exec --detached` prints exactly the session's full lowercase
 /// GUID and a newline and exits 0 only once the daemon confirmed creation: the
 /// session is already listed, `detached` with no client, when the CLI
 /// returns. Its command starts at 80x24, its later status 3 is not the CLI's,
 /// and its completion ends the session with zero clients.
 #[test]
-fn installed_headless_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24() {
+fn installed_detached_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24() {
     let package = Package::new();
-    let output = scripted(&package, "c2", &headless_args(&size_then_hold()));
+    let output = scripted(&package, "c2", &detached_args(&size_then_hold()));
     let id = created(&package, &output);
     assert_eq!(listed_state(&package, &id), detached());
     assert_eq!(wait_file(&package.isolation.home().join("size")), "24 80\n");
@@ -136,18 +140,18 @@ fn installed_headless_exec_from_a_script_prints_only_the_guid_and_starts_at_80x2
     assert!(package.list().is_empty());
 }
 
-/// Confirmed scenario (headless TTY size) and HDL-01 (Monitor layer), Kill case:
-/// as in the README's `id=$(c2 exec --headless …)`, stdin is a terminal and stdout is not. The
+/// Confirmed scenario (detached TTY size) and HDL-01 (Monitor layer), Kill case:
+/// as in the README's `id=$(c2 exec --detached …)`, stdin is a terminal and stdout is not. The
 /// session starts at the stdin terminal's size, the GUID and its newline are
-/// the only output, and existing CLI kill ends the headless session.
+/// the only output, and existing CLI kill ends the kept session.
 #[test]
-fn installed_headless_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it() {
+fn installed_detached_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it() {
     let package = Package::new();
     let mut command = package.command("/bin/bash");
     command.args([
         "-c",
-        r#"c2 exec --headless /bin/bash -c "$1" > "$HOME/id""#,
-        "headless",
+        r#"c2 exec --detached /bin/bash -c "$1" > "$HOME/id""#,
+        "kept",
         &size_then_hold(),
     ]);
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
@@ -171,12 +175,12 @@ fn installed_headless_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it()
     package.assert_clean();
 }
 
-/// HDL-01 (Monitor layer), failed creation: headless creation failures keep
+/// HDL-01 (Monitor layer), failed creation: detached creation failures keep
 /// exec's exit statuses and diagnostics, print nothing on stdout and leave no
 /// session behind: 127 for a missing command, 126 for one that cannot be
 /// executed, and the climon2 error code 125 for invalid configuration.
 #[test]
-fn installed_headless_creation_failures_keep_exec_statuses_and_diagnostics() {
+fn installed_detached_creation_failures_keep_exec_statuses_and_diagnostics() {
     let package = Package::new();
     let unexecutable = package.isolation.home().join("not-executable");
     fs::write(&unexecutable, "not executable").unwrap();
@@ -203,7 +207,7 @@ fn installed_headless_creation_failures_keep_exec_statuses_and_diagnostics() {
             )
             .unwrap();
         }
-        let output = scripted(&package, "c2", &["exec", "--headless", command]);
+        let output = scripted(&package, "c2", &["exec", "--detached", command]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(status), "{stderr}");
         assert!(output.stdout.is_empty(), "{command}");
@@ -215,14 +219,14 @@ fn installed_headless_creation_failures_keep_exec_statuses_and_diagnostics() {
     }
 }
 
-/// HDL-01 (Monitor layer), failed creation, and CFG-01 (exec case): headless
+/// HDL-01 (Monitor layer), failed creation, and CFG-01 (exec case): detached
 /// exec validates the `monitor` section too, a wrong type and an
 /// out-of-range limit alike, and refuses it with the climon2 error code 125
 /// before any session side effect: nothing is printed on stdout, the logs
 /// directory holds only the general log, and no session log, metadata, socket
 /// or process is left.
 #[test]
-fn installed_headless_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect() {
+fn installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect() {
     let package = Package::new();
     let logs = package.isolation.climon2_home().join("logs");
     for (config, diagnostic) in [
@@ -240,7 +244,7 @@ fn installed_headless_exec_rejects_an_invalid_monitor_section_before_any_session
             config,
         )
         .unwrap();
-        let output = scripted(&package, "c2", &headless_args("exit 0"));
+        let output = scripted(&package, "c2", &detached_args("exit 0"));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(125), "{config}: {stderr}");
         assert!(output.stdout.is_empty(), "{config}");
@@ -259,18 +263,18 @@ fn installed_headless_exec_rejects_an_invalid_monitor_section_before_any_session
 
 /// HDL-01 (Monitor layer), creation when the session ID cannot be printed
 /// (owner decision of 2026-11-13 on #78): success means the session was
-/// created, so with stdout unwritable headless exec still exits 0 with
+/// created, so with stdout unwritable detached exec still exits 0 with
 /// nothing on stderr, and the session keeps running, listed `detached`, until
 /// its command completes.
 #[test]
-fn installed_headless_exec_that_cannot_print_the_guid_leaves_the_session_running() {
+fn installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running() {
     let package = Package::new();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let output = scripted_to(
         &package,
         "c2",
-        &headless_args(&until_file("finish")),
+        &detached_args(&until_file("finish")),
         writer.into(),
     );
     assert_eq!(
@@ -288,15 +292,15 @@ fn installed_headless_exec_that_cannot_print_the_guid_leaves_the_session_running
 }
 
 /// HDL-01 (Monitor layer), zero-client lifetime while attachments come and
-/// go: a headless session survives with zero clients past the five-second
+/// go: a kept session survives with zero clients past the five-second
 /// initial attach window, after its only attached client is killed and after
 /// a client deliberately detaches, staying `detached` each time; then CLI kill
 /// ends it. The daemon answers the first listing only once serving, so that
 /// window, had the session one, would close within five seconds of it.
 #[test]
-fn installed_headless_session_survives_zero_clients_a_killed_client_and_a_detach() {
+fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     let package = Package::new();
-    let output = scripted(&package, "c2", &headless_args(&alive_after_go()));
+    let output = scripted(&package, "c2", &detached_args(&alive_after_go()));
     let id = created(&package, &output);
     assert_eq!(listed_state(&package, &id), detached());
     outlast_the_initial_attach_window(&package);
@@ -305,7 +309,7 @@ fn installed_headless_session_survives_zero_clients_a_killed_client_and_a_detach
     assert_eq!(listed_state(&package, &id), detached());
 
     let mut client = attach(&package, &id);
-    client.wait_for_text("HEADLESS-ALIVE", TIMEOUT).unwrap();
+    client.wait_for_text("KEPT-ALIVE", TIMEOUT).unwrap();
     kill(Pid::from_raw(package.client_pid()), Signal::SIGKILL).unwrap();
     assert_eq!(client.wait_exit(TIMEOUT).unwrap(), 137);
     drop(client);
@@ -313,12 +317,156 @@ fn installed_headless_session_survives_zero_clients_a_killed_client_and_a_detach
     assert_eq!(listed_state(&package, &id), detached());
 
     let mut client = attach(&package, &id);
-    client.wait_for_text("HEADLESS-ALIVE", TIMEOUT).unwrap();
+    client.wait_for_text("KEPT-ALIVE", TIMEOUT).unwrap();
     type_until(&mut client, "ping\n", "READ-ping");
     detach(&mut client, &id);
     drop(client);
     assert_eq!(listed_state(&package, &id), detached());
 
+    kill_session(&package, &id);
+    assert!(package.list().is_empty());
+    package.assert_clean();
+}
+
+/// Answers each line it reads with `READ-<line>` until two minutes have passed.
+fn answering() -> String {
+    "while [ \"$SECONDS\" -lt 120 ]; do IFS= read -r -t 1 line && echo \"READ-$line\"; done\nexit 3"
+        .to_owned()
+}
+
+/// `c2 exec --keep <bash script>` in a terminal wide enough that no
+/// diagnostic wraps, with `env` set over the isolated environment.
+fn kept_in_a_terminal(package: &Package, script: &str, env: &[(&str, &str)]) -> Terminal {
+    let mut command = package.command("c2");
+    command.args(["exec", "--keep", "/bin/bash", "-c", script]);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    Terminal::spawn(command, 30, 400).unwrap()
+}
+
+/// #423, `--keep`: exec attaches to the kept session at once, printing no ID,
+/// as an ordinary exec does. Once that client is lost (killed, not detached)
+/// the session keeps running, `detached`, where an ordinary session would
+/// end; a later client attaches to it, and CLI kill ends it.
+#[test]
+fn installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client() {
+    let package = Package::new();
+    let mut client = kept_in_a_terminal(&package, &answering(), &[]);
+    type_until(&mut client, "ping\n", "READ-ping");
+    let id = package.metadata().session_id.to_string();
+    assert!(!client.screen().contains(&id), "{}", client.screen());
+    assert_eq!(
+        listed_state(&package, &id),
+        json!({"lifecycle": "attached", "attachments": 1, "controlled": true})
+    );
+    kill(Pid::from_raw(package.client_pid()), Signal::SIGKILL).unwrap();
+    assert_eq!(client.wait_exit(TIMEOUT).unwrap(), 137);
+    drop(client);
+    // The killed client's connection closed before this listing connected.
+    assert_eq!(listed_state(&package, &id), detached());
+
+    let mut client = attach(&package, &id);
+    type_until(&mut client, "pong\n", "READ-pong");
+    detach(&mut client, &id);
+    drop(client);
+    kill_session(&package, &id);
+    assert!(package.list().is_empty());
+    package.assert_clean();
+}
+
+/// #423, `--keep`: it attaches, so like an ordinary exec it needs a terminal
+/// and fails with 125 before creating anything, where `--detached` needs
+/// none. Given with `--detached`, in either order, it is `--detached` alone.
+#[test]
+fn installed_keep_exec_needs_a_terminal_unless_detached_too() {
+    let package = Package::new();
+    let output = scripted(
+        &package,
+        "c2",
+        &["exec", "--keep", "/bin/bash", "-c", "exit 0"],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(125), "{stderr}");
+    assert!(output.stdout.is_empty(), "{stderr}");
+    assert!(stderr.contains("c2 exec needs a terminal"), "{stderr}");
+    package.assert_clean();
+    assert!(package.list().is_empty());
+
+    let script = until_file("finish");
+    for options in [["--keep", "--detached"], ["--detached", "--keep"]] {
+        let args = [&["exec"][..], &options, &["/bin/bash", "-c", &script]].concat();
+        let output = scripted(&package, "c2", &args);
+        let id = created(&package, &output);
+        assert_eq!(listed_state(&package, &id), detached(), "{options:?}");
+        touch(&package, "finish");
+        package.assert_clean();
+        fs::remove_file(package.isolation.home().join("finish")).unwrap();
+    }
+}
+
+/// #423, `--keep` nested in another session: it attaches, and its client
+/// clears the screen, so it warns and waits as an ordinary exec does. Ctrl+C
+/// cancels it, leaving no session.
+#[test]
+fn installed_nested_keep_exec_asks_before_it_starts() {
+    let package = Package::new();
+    let mut terminal =
+        kept_in_a_terminal(&package, &answering(), &[("CLIMON2_SESSION_ID", "outer")]);
+    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    assert!(
+        terminal
+            .screen()
+            .contains("Starting climon2 session nested for the 1st time"),
+        "{}",
+        terminal.screen()
+    );
+    terminal.send([0x03]).unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    package.assert_clean();
+    assert!(package.list().is_empty());
+}
+
+/// #423, failed attach: when `--keep` creates the session but cannot attach
+/// to it (here its version's client cannot be executed), exec fails with the
+/// attach's error, says the session is still running and names it. The
+/// session runs on, `detached`, and attaches once the client can run.
+#[test]
+fn installed_keep_exec_whose_attach_fails_reports_the_session_still_running() {
+    let package = Package::private();
+    let client = package
+        .executable_home()
+        .join(VERSION)
+        .join("climon2-client");
+    let mode = |mode| fs::set_permissions(&client, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o600);
+    let mut terminal = kept_in_a_terminal(&package, &answering(), &[]);
+    assert_eq!(
+        terminal.wait_exit(TIMEOUT).unwrap(),
+        125,
+        "{}",
+        terminal.screen()
+    );
+    let id = package.metadata().session_id.to_string();
+    let screen = terminal.screen();
+    let report = screen.trim();
+    assert!(report.starts_with("climon2: error: "), "{screen}");
+    assert!(report.contains("Permission denied"), "{screen}");
+    assert!(
+        report.contains(&format!(
+            "; session {id} is still running; attach with: c2 attach {id} (logs: "
+        )),
+        "{screen}"
+    );
+    assert_eq!(report.lines().count(), 1, "{screen}");
+    drop(terminal);
+    assert_eq!(listed_state(&package, &id), detached());
+
+    mode(0o755);
+    let mut client = attach(&package, &id);
+    type_until(&mut client, "ping\n", "READ-ping");
+    detach(&mut client, &id);
+    drop(client);
     kill_session(&package, &id);
     assert!(package.list().is_empty());
     package.assert_clean();

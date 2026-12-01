@@ -230,8 +230,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `getsid == leader` and not be the caller, and is signalled through a
   non-zero-PID-only kill. macOS asks the kernel for scoped candidate lists;
   Linux must enumerate procfs, but filters both candidates and session
-  membership before signaling. Zombies are not live Linux candidates.
-  macOS detaches the terminal from the session when the leader exits, so
+  membership before signaling. It asks `getsid` for every procfs entry and
+  reads the stat file only of the session's own processes, which makes a look
+  several times cheaper (#645). It does not walk only the leader's
+  descendants: a job whose parent exited is reparented outside them yet stays
+  on the terminal, and its group must still be recorded. Zombies are not live
+  Linux candidates. macOS detaches the terminal from the session when the leader exits, so
   `observe()` records the members' job groups while the leader lives.
   `kill()` observes once more, then SIGKILLs members in bounded rounds until
   none remain; it works after the leader was reaped. Processes that started
@@ -456,7 +460,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   stamps its lines by (#515); `columns` is the visible console window's
   width, or 80 when stdout is not a console.
 
-For the session daemon and headless `exec` (#317; docs/for-humans/windows/lifecycle.md,
+For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):
 
 - `src/daemon/windows.rs`: `spawn` starts the daemon with one
@@ -535,7 +539,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `ERROR_TOO_MANY_OPEN_FILES`).
 
 `tests/pty_windows.rs` proves the PTY seam against the pinned ConPTY that
-`climon2-test-term` fetches and verifies; headless `exec`'s tests in
+`climon2-test-term` fetches and verifies; detached `exec`'s tests in
 `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;

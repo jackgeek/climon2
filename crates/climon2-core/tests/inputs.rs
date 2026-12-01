@@ -1,7 +1,7 @@
 //! #29 recovered baseline / #17: exact argv and inherited session environment.
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs},
-    lifetime::Lifetime,
+    lifetime::Start,
     monitor::{Edit, Link, MonitorArgs, Verb},
     selector::Selector,
     session::*,
@@ -25,7 +25,7 @@ fn value<'a>(env: &'a SessionEnvironment, name: &str) -> &'a OsStr {
 fn issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors() {
     let args = ["exec", "some command", "--flag", "", "a b", "日本語", "--"];
     let CliArgs::Exec {
-        lifetime: Lifetime::Ordinary,
+        start: Start::Ordinary,
         nested: NestedStart::Warned,
         command,
     } = CliArgs::parse(args.map(OsString::from)).unwrap()
@@ -38,7 +38,7 @@ fn issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_erro
         args[2..].iter().map(OsString::from).collect::<Vec<_>>()
     );
     let CliArgs::Exec {
-        lifetime: Lifetime::Ordinary,
+        start: Start::Ordinary,
         nested: NestedStart::Warned,
         command: literal,
     } = CliArgs::parse(["exec", "--", "-command", ""].map(OsString::from)).unwrap()
@@ -88,54 +88,115 @@ fn issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_erro
     }
 }
 
-/// Confirmed scenario (headless sessions, #73/#78): `exec --headless [--]
-/// <command>` creates a headless session. `--` still ends climon2's options,
-/// so `exec -- --headless` runs a command literally named `--headless`, and
-/// nothing after the command is interpreted.
+/// #423: `exec --keep [--] <command>` starts a kept session and attaches to
+/// it; `exec --detached` starts one without attaching, and implies `--keep`,
+/// so the two together, in either order, are `--detached` alone. `--` still
+/// ends climon2's options, so `exec -- --keep` runs a command literally named
+/// `--keep`, and nothing after the command is interpreted.
 #[test]
-fn exec_headless_selects_the_headless_lifetime_and_double_dash_keeps_it_literal() {
+fn exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    let exec = |lifetime, command: &str, args: &[&str]| CliArgs::Exec {
-        lifetime,
+    let exec = |start, command: &str, args: &[&str]| CliArgs::Exec {
+        start,
         nested: NestedStart::Warned,
         command: CommandArgs {
             command: command.into(),
             args: args.iter().map(OsString::from).collect(),
         },
     };
-    let headless = Lifetime::Headless;
-    let ordinary = Lifetime::Ordinary;
+    let (ordinary, kept, detached) = (Start::Ordinary, Start::Kept, Start::Detached);
     for (args, expected) in [
         (
-            &["exec", "--headless", "cmd", "--headless", ""][..],
-            exec(headless, "cmd", &["--headless", ""]),
+            &["exec", "--keep", "cmd", "--keep", ""][..],
+            exec(kept, "cmd", &["--keep", ""]),
         ),
         (
-            &["exec", "--headless", "--", "--headless"],
-            exec(headless, "--headless", &[]),
+            &["exec", "--detached", "cmd", "--detached", ""],
+            exec(detached, "cmd", &["--detached", ""]),
         ),
         (
-            &["exec", "--headless", "--", "cmd", "--"],
-            exec(headless, "cmd", &["--"]),
+            &["exec", "--keep", "--detached", "cmd"],
+            exec(detached, "cmd", &[]),
         ),
         (
-            &["exec", "--", "--headless", "cmd"],
-            exec(ordinary, "--headless", &["cmd"]),
+            &["exec", "--detached", "--keep", "cmd"],
+            exec(detached, "cmd", &[]),
         ),
         (
-            &["exec", "cmd", "--headless"],
-            exec(ordinary, "cmd", &["--headless"]),
+            &["exec", "--keep", "--", "--detached"],
+            exec(kept, "--detached", &[]),
+        ),
+        (
+            &["exec", "--detached", "--", "cmd", "--"],
+            exec(detached, "cmd", &["--"]),
+        ),
+        (
+            &["exec", "--", "--keep", "cmd"],
+            exec(ordinary, "--keep", &["cmd"]),
+        ),
+        (
+            &["exec", "cmd", "--detached"],
+            exec(ordinary, "cmd", &["--detached"]),
+        ),
+        // Only once each: a repeated option is the command.
+        (
+            &["exec", "--keep", "--keep", "cmd"],
+            exec(kept, "--keep", &["cmd"]),
+        ),
+        (
+            &["exec", "--detached", "--keep", "--detached"],
+            exec(detached, "--detached", &[]),
         ),
     ] {
         assert_eq!(parse(args).unwrap(), expected, "{args:?}");
     }
     for bad in [
-        &["exec", "--headless"][..],
-        &["exec", "--headless", "--"],
-        &["exec", "--headless", ""],
-        &["exec", "--headless", "--", ""],
+        &["exec", "--keep"][..],
+        &["exec", "--detached", "--"],
+        &["exec", "--keep", "--detached", ""],
+        &["exec", "--detached", "--", ""],
     ] {
         assert_eq!(parse(bad).unwrap_err().exit_code(), 2, "{bad:?}");
+    }
+}
+
+/// #423: before the command, any flag that is not one of exec's options is
+/// a usage error (2), so the removed `--headless` and its short form `-h`
+/// are, with no alias. A lone `-` is a command, and after `--` or once the
+/// command is read, no argument is a flag.
+#[test]
+fn exec_rejects_any_other_flag_before_the_command() {
+    let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
+    for exec_name in ["exec", "x"] {
+        for tail in [
+            &["--headless", "make"][..],
+            &["--headless"],
+            &["-h", "make"],
+            &["--persist", "make"],
+            &["--keep", "-h", "make"],
+            &["-n", "--force", "--unknown", "make"],
+            &["-k", "make"],
+            &["-d", "make"],
+        ] {
+            let args = [&[exec_name][..], tail].concat();
+            assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
+        }
+        for (tail, command, rest) in [
+            (&["-", "make"][..], "-", &["make"][..]),
+            (&["--", "--headless", "make"], "--headless", &["make"]),
+            (&["--keep", "--", "-h"], "-h", &[]),
+            (&["make", "--headless", "-h"], "make", &["--headless", "-h"]),
+        ] {
+            let args = [&[exec_name][..], tail].concat();
+            let Ok(CliArgs::Exec {
+                command: parsed, ..
+            }) = parse(&args)
+            else {
+                panic!("{args:?}")
+            };
+            assert_eq!(parsed.command, command, "{args:?}");
+            assert_eq!(parsed.args, rest, "{args:?}");
+        }
     }
 }
 
@@ -597,7 +658,7 @@ fn issue133_home_takes_nothing_or_release() {
 
 /// #133 / ADR 0014: `--force` makes exec, attach, kill, list, monitor (with
 /// any of its verbs) and relay use a home another host owns; the rest parses as without it. It is one of exec's
-/// options, in any order with `--headless` and `--nested` (#139), and the
+/// options, in any order with `--keep`, `--detached` and `--nested` (#139), and the
 /// first argument of the others. A second `--force` is exec's command, as a
 /// repeated option is, and a usage error elsewhere; `home` takes it only after
 /// `release`.
@@ -606,8 +667,8 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
     for tail in [
         &["exec", "make", "test"][..],
-        &["exec", "--headless", "make"],
-        &["x", "-h", "--", "--force"],
+        &["exec", "--detached", "make"],
+        &["x", "--keep", "--", "--force"],
         &["attach", "01234567"],
         &["a", "ABCDE-F0"],
         &["kill", "01234567"],
@@ -634,7 +695,7 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     assert_eq!(
         command,
         CliArgs::Exec {
-            lifetime: Lifetime::Ordinary,
+            start: Start::Ordinary,
             nested: NestedStart::Warned,
             command: CommandArgs {
                 command: "--force".into(),
@@ -643,30 +704,31 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
         }
     );
     // Among exec's options `--force` goes in any order, once, and combines
-    // with `--headless` and `--nested`.
-    let deliberate = |lifetime| CliArgs::Exec {
-        lifetime,
+    // with `--keep`, `--detached` and `--nested`.
+    let deliberate = |start| CliArgs::Exec {
+        start,
         nested: NestedStart::Deliberate,
         command: CommandArgs {
             command: "cmd".into(),
             args: vec![],
         },
     };
-    for (args, lifetime) in [
+    for (args, start) in [
+        (&["exec", "--force", "--nested", "cmd"][..], Start::Ordinary),
+        (&["x", "-n", "--force", "cmd"], Start::Ordinary),
+        (&["exec", "--keep", "--force", "-n", "cmd"], Start::Kept),
         (
-            &["exec", "--force", "--nested", "cmd"][..],
-            Lifetime::Ordinary,
+            &["x", "--nested", "--detached", "--force", "--", "cmd"],
+            Start::Detached,
         ),
-        (&["x", "-n", "--force", "cmd"], Lifetime::Ordinary),
-        (&["exec", "-h", "--force", "-n", "cmd"], Lifetime::Headless),
         (
-            &["x", "--nested", "--headless", "--force", "--", "cmd"],
-            Lifetime::Headless,
+            &["x", "--force", "--detached", "-n", "--keep", "cmd"],
+            Start::Detached,
         ),
     ] {
         let (command, force) = parse(args).unwrap().unforced();
         assert!(force, "{args:?}");
-        assert_eq!(command, deliberate(lifetime), "{args:?}");
+        assert_eq!(command, deliberate(start), "{args:?}");
     }
     let (command, force) = parse(&["exec", "--nested", "--force", "--force"])
         .unwrap()
@@ -866,18 +928,20 @@ const SHORTCUTS: [(&str, &str); 7] = [
 #[test]
 fn shortcuts_parse_exactly_as_their_full_commands() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    let tails: [&[&str]; 27] = [
+    let tails: [&[&str]; 29] = [
         &[],
         &["--listen", "127.0.0.1:7222"],
         &["--listen", "localhost:7222"],
         &["cmd", "--flag", ""],
         &["--", "-cmd"],
-        &["--headless"],
-        &["--headless", "make", "test"],
-        &["--headless", "--", "--headless"],
-        &["-h"],
-        &["-h", "make", "-h"],
-        &["-h", "--", ""],
+        &["--detached"],
+        &["--detached", "make", "test"],
+        &["--detached", "--", "--detached"],
+        &["--keep"],
+        &["--keep", "make", "--keep"],
+        &["--keep", "--detached", "--", ""],
+        &["--headless", "make"],
+        &["-h", "make"],
         &["--json"],
         &["--json", "--json"],
         &["01234567"],
@@ -893,7 +957,7 @@ fn shortcuts_parse_exactly_as_their_full_commands() {
         &["--force"],
         &["--force", "--json"],
         &["--force", "01234567"],
-        &["--force", "--headless", "make"],
+        &["--force", "--detached", "make"],
     ];
     for (full, shortcut) in SHORTCUTS {
         let mut accepted = 0;
@@ -904,49 +968,6 @@ fn shortcuts_parse_exactly_as_their_full_commands() {
             accepted += usize::from(parse(&short).is_ok());
         }
         assert!(accepted > 0, "{shortcut} accepted nothing");
-    }
-}
-
-/// #287: `-h` is `--headless`'s short form under exactly its rules: only
-/// among exec's leading options (#139 adds `--nested`), and `--` still ends
-/// climon2's options.
-#[test]
-fn exec_dash_h_is_headless_only_as_the_first_argument() {
-    let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    let exec = |lifetime, command: &str, args: &[&str]| CliArgs::Exec {
-        lifetime,
-        nested: NestedStart::Warned,
-        command: CommandArgs {
-            command: command.into(),
-            args: args.iter().map(OsString::from).collect(),
-        },
-    };
-    let headless = Lifetime::Headless;
-    let ordinary = Lifetime::Ordinary;
-    for exec_name in ["exec", "x"] {
-        for (tail, expected) in [
-            (
-                &["-h", "make", "test"][..],
-                exec(headless, "make", &["test"]),
-            ),
-            (&["-h", "cmd", "-h", ""], exec(headless, "cmd", &["-h", ""])),
-            (&["-h", "--", "-h"], exec(headless, "-h", &[])),
-            (&["-h", "--", "cmd", "--"], exec(headless, "cmd", &["--"])),
-            (&["--", "-h", "cmd"], exec(ordinary, "-h", &["cmd"])),
-            (&["make", "-h"], exec(ordinary, "make", &["-h"])),
-            // Only one option: a second is the command.
-            (
-                &["-h", "--headless", "cmd"],
-                exec(headless, "--headless", &["cmd"]),
-            ),
-        ] {
-            let args = [&[exec_name][..], tail].concat();
-            assert_eq!(parse(&args).unwrap(), expected, "{args:?}");
-        }
-        for tail in [&["-h"][..], &["-h", "--"], &["-h", ""], &["-h", "--", ""]] {
-            let args = [&[exec_name][..], tail].concat();
-            assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
-        }
     }
 }
 
@@ -983,24 +1004,28 @@ fn every_command_has_its_own_single_letter_shortcut() {
         .map(|(full, shortcut)| format!("{full}|{shortcut}"))
         .collect();
     assert_eq!(named, expected, "{}", cli::USAGE);
-    assert!(cli::USAGE.contains("[--headless|-h]"), "{}", cli::USAGE);
+    assert!(
+        cli::USAGE.contains("[--keep] [--detached] [--nested|-n]"),
+        "{}",
+        cli::USAGE
+    );
 }
 
 /// #139: `--nested`, or `-n`, starts a nested session deliberately. exec's
-/// options come first, in either order, each at most once: a repeated one is
+/// options come first, in any order, each at most once: a repeated one is
 /// the command, and `--` still ends them.
 #[test]
-fn exec_nested_option_is_a_leading_option_beside_headless() {
+fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    let exec = |lifetime, nested, command: &str, args: &[&str]| CliArgs::Exec {
-        lifetime,
+    let exec = |start, nested, command: &str, args: &[&str]| CliArgs::Exec {
+        start,
         nested,
         command: CommandArgs {
             command: command.into(),
             args: args.iter().map(OsString::from).collect(),
         },
     };
-    let (headless, ordinary) = (Lifetime::Headless, Lifetime::Ordinary);
+    let (ordinary, kept, detached) = (Start::Ordinary, Start::Kept, Start::Detached);
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
     for exec_name in ["exec", "x"] {
         for (tail, expected) in [
@@ -1012,18 +1037,18 @@ fn exec_nested_option_is_a_leading_option_beside_headless() {
                 &["-n", "cmd", "-n"],
                 exec(ordinary, deliberate, "cmd", &["-n"]),
             ),
-            (&["-n", "-h", "cmd"], exec(headless, deliberate, "cmd", &[])),
+            (&["-n", "--keep", "cmd"], exec(kept, deliberate, "cmd", &[])),
             (
-                &["--headless", "--nested", "--", "-n"],
-                exec(headless, deliberate, "-n", &[]),
+                &["--detached", "--nested", "--", "-n"],
+                exec(detached, deliberate, "-n", &[]),
             ),
             (
                 &["-n", "-n", "cmd"],
                 exec(ordinary, deliberate, "-n", &["cmd"]),
             ),
             (
-                &["-h", "-n", "-h", "cmd"],
-                exec(headless, deliberate, "-h", &["cmd"]),
+                &["--keep", "-n", "--keep", "cmd"],
+                exec(kept, deliberate, "--keep", &["cmd"]),
             ),
             (&["--", "-n", "cmd"], exec(ordinary, warned, "-n", &["cmd"])),
             (
@@ -1034,18 +1059,24 @@ fn exec_nested_option_is_a_leading_option_beside_headless() {
             let args = [&[exec_name][..], tail].concat();
             assert_eq!(parse(&args).unwrap(), expected, "{args:?}");
         }
-        for tail in [&["-n"][..], &["--nested", "--"], &["-n", "-h"], &["-n", ""]] {
+        for tail in [
+            &["-n"][..],
+            &["--nested", "--"],
+            &["-n", "--detached"],
+            &["-n", ""],
+        ] {
             let args = [&[exec_name][..], tail].concat();
             assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
         }
     }
-    assert!(cli::USAGE.contains("[--headless|-h] [--nested|-n] <command>"));
+    assert!(cli::USAGE.contains("[--keep] [--detached] [--nested|-n] <command>"));
 }
 
-/// #139: only a warned nested start shows anything: the warning, and for an
-/// ordinary session, whose client clears the screen, the prompt as well.
+/// #139: only a warned nested start shows anything: the warning, and for a
+/// session `exec` attaches to, whose client clears the screen, the prompt as
+/// well (#423: a kept one too, unless it starts detached).
 #[test]
-fn only_a_warned_nested_start_warns_and_only_an_ordinary_one_asks() {
+fn only_a_warned_nested_start_warns_and_only_one_that_attaches_asks() {
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
     let top = SessionEnvironment::for_session(&id, &[]).unwrap();
     let nested = SessionEnvironment::for_session(
@@ -1057,21 +1088,21 @@ fn only_a_warned_nested_start_warns_and_only_an_ordinary_one_asks() {
     )
     .unwrap();
     let warning = "Starting climon2 session nested for the 2nd time";
-    for lifetime in [Lifetime::Ordinary, Lifetime::Headless] {
-        for start in [NestedStart::Warned, NestedStart::Deliberate] {
-            assert_eq!(top.notice(lifetime, start), Notice::Quiet);
+    for start in [Start::Ordinary, Start::Kept, Start::Detached] {
+        for nesting in [NestedStart::Warned, NestedStart::Deliberate] {
+            assert_eq!(top.notice(start, nesting), Notice::Quiet);
         }
+        assert_eq!(nested.notice(start, NestedStart::Deliberate), Notice::Quiet);
+    }
+    for start in [Start::Ordinary, Start::Kept] {
         assert_eq!(
-            nested.notice(lifetime, NestedStart::Deliberate),
-            Notice::Quiet
+            nested.notice(start, NestedStart::Warned),
+            Notice::Ask(warning),
+            "{start:?}"
         );
     }
     assert_eq!(
-        nested.notice(Lifetime::Ordinary, NestedStart::Warned),
-        Notice::Ask(warning)
-    );
-    assert_eq!(
-        nested.notice(Lifetime::Headless, NestedStart::Warned),
+        nested.notice(Start::Detached, NestedStart::Warned),
         Notice::Warn(warning)
     );
     assert_eq!(PROMPT, "Press Enter to start it, or Ctrl+C to cancel.");

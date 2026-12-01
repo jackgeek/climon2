@@ -24,7 +24,7 @@ use support::{
     remote::{enter, finish, logged, shows},
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 
@@ -291,7 +291,7 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     hub.assert_clean();
 }
 
-/// A headless session on `package`'s machine running `script` in bash,
+/// A kept session on `package`'s machine running `script` in bash,
 /// started in a folder named `WORKDIR-MARK` with `SECRET_ENV` set to
 /// `ENVIRONMENT-MARK`.
 fn marked(package: &Package, script: &str) {
@@ -300,7 +300,7 @@ fn marked(package: &Package, script: &str) {
     let isolated = package.command("c2");
     let mut command = climon2_test_term::process_command(package.executable_home().join("c2"));
     command
-        .args(["exec", "--headless", "/bin/bash", "-c", script])
+        .args(["exec", "--detached", "/bin/bash", "-c", script])
         .env_clear()
         .envs(isolated.iter_full_env_as_str())
         .env("SECRET_ENV", "ENVIRONMENT-MARK")

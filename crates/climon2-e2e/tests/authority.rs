@@ -20,12 +20,12 @@ use std::{
 use support::{
     Package, TIMEOUT,
     pair::{
-        RelayHome, disconnect, fingerprint, headless, host_name, hub_monitor, leave, links_file,
-        lists, pair, pair_piped, rename, says, times,
+        RelayHome, disconnect, fingerprint, host_name, hub_monitor, kept, leave, links_file, lists,
+        pair, pair_piped, rename, says, times,
     },
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
@@ -82,7 +82,7 @@ fn initially_controls_printf(monitor: &mut Terminal) -> bool {
 fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
-    let secret = headless(
+    let secret = kept(
         &relay.package,
         &[
             "/bin/bash",

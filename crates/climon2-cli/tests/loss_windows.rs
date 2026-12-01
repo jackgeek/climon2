@@ -324,7 +324,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
 /// LOSS-04 at the Pair and Fault layers (L6): a relay killed outright with
 /// `TerminateProcess` leaves nothing. The ordinary session whose only
 /// participant it was ends, as it does when a monitor is killed; the
-/// headless session and the session with a local attachment are
+/// kept session and the session with a local attachment are
 /// unaffected, the attachment taking its session back.
 #[test]
 fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
@@ -335,7 +335,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
                 return;
             };
             let alpha = watched(&relay, "Alpha");
-            let headless = watched(&relay, "Beta");
+            let kept = watched(&relay, "Beta");
             let gamma = ordinary(&relay, "Gamma");
             let mut attach = attach(&relay, &alpha);
             shows(&mut attach, "SIZE 24 80");
@@ -360,7 +360,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
             }
             let listed = listed(&relay);
             assert!(
-                listed.contains(&alpha) && listed.contains(&headless),
+                listed.contains(&alpha) && listed.contains(&kept),
                 "{listed:?}"
             );
 

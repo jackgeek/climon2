@@ -192,7 +192,7 @@ pub struct RelayHome {
 }
 
 impl RelayHome {
-    /// Starts a headless session, then `c2 relay` on any loopback port, and
+    /// Starts a kept session, then `c2 relay` on any loopback port, and
     /// waits until the relay shows the address it listens on.
     pub fn start() -> Self {
         Self::started(&["relay", "--listen", "127.0.0.1:0"])
@@ -248,7 +248,7 @@ impl RelayHome {
     }
 
     fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
-        let session = headless_session(&package, seconds);
+        let session = kept_session(&package, seconds);
         let mut relay = package.command("c2");
         relay.args(args);
         for (name, value) in env {
@@ -264,7 +264,7 @@ impl RelayHome {
         }
     }
 
-    /// The headless session the home started with.
+    /// The kept session the home started with.
     pub fn session(&self) -> &str {
         &self.session
     }
@@ -507,17 +507,17 @@ fn pin_shown(screen: &str) -> Option<String> {
     screen.get(at..at + 9).map(str::to_owned)
 }
 
-/// A headless session that runs for at most `seconds`: a real session
+/// A kept session that runs for at most `seconds`: a real session
 /// daemon in `package`'s home.
-fn headless_session(package: &Package, seconds: u32) -> String {
+fn kept_session(package: &Package, seconds: u32) -> String {
     let script = format!(r#"until [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#);
     let script = script.as_str();
-    headless(package, &["/bin/bash", "-c", script])
+    kept(package, &["/bin/bash", "-c", script])
 }
 
-/// A headless session running `command` in `package`'s home, by its ID.
-pub fn headless(package: &Package, command: &[&str]) -> String {
-    let mut args = vec!["exec", "--headless"];
+/// A kept session running `command` in `package`'s home, by its ID.
+pub fn kept(package: &Package, command: &[&str]) -> String {
+    let mut args = vec!["exec", "--detached"];
     args.extend_from_slice(command);
     let output = scripted(package, "c2", &args);
     assert_eq!(output.status.code(), Some(0), "{output:?}");

@@ -24,7 +24,7 @@ use std::{
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, disconnect, headless, host_name, hub_monitor, leave, links_file, lists, pair,
+        RelayHome, disconnect, host_name, hub_monitor, kept, leave, links_file, lists, pair,
         pair_piped, rename, strip,
     },
     proxy::Proxy,
@@ -129,7 +129,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let hub = Package::new();
     let mut yak = RelayHome::start();
     pair(&hub, &mut yak);
-    let sleeping = headless(&yak.package, &["/bin/sleep", "121"]);
+    let sleeping = kept(&yak.package, &["/bin/sleep", "121"]);
     let cut = Arc::new(AtomicBool::new(false));
     let held = cutting(advertised(1, "held-cmd"), &cut);
     paired(&hub, &held);

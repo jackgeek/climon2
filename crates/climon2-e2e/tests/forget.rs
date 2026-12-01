@@ -22,7 +22,7 @@ use support::{
     },
 };
 
-/// The headless session every relay home starts with.
+/// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// How the hub monitor's log says a relay forgot it.
