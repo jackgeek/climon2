@@ -5,7 +5,9 @@
 #[path = "support/sources.rs"]
 mod sources;
 
-use sources::{module_base, module_file, normal, path_attribute, repository, test_only};
+use sources::{
+    module_base, module_files, normal, path_attribute, path_attributes, repository, test_only,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -156,13 +158,13 @@ fn declared(
                 declared(inner, (&base, &base), testing, found);
             }
             None => {
-                let file = module_file((folder, base), &name, path.as_deref());
-                if testing
-                    || path
-                        .as_deref()
-                        .is_some_and(|path| tests_path(Path::new(path)))
-                {
-                    found.push(normal(&file));
+                let paths = path_attributes(&module.attrs);
+                let files = module_files((folder, base), &name, &module.attrs);
+                for (index, (file, _)) in files.into_iter().enumerate() {
+                    let named = paths.get(index);
+                    if testing || named.is_some_and(|path| tests_path(Path::new(path))) {
+                        found.push(normal(&file));
+                    }
                 }
             }
         }
@@ -322,6 +324,9 @@ fn inline_test_guard_names_each_out_of_line_test_module() {
         mod checks;
         #[path = "native/unix.rs"]
         mod native;
+        #[cfg_attr(unix, path = "host/unix.rs")]
+        #[cfg_attr(windows, path = "host/tests.rs")]
+        mod host;
         #[cfg(test)]
         mod tests_inline {
             mod helper;
@@ -339,6 +344,7 @@ fn inline_test_guard_names_each_out_of_line_test_module() {
             "crates/a/src/parent/tests.rs",
             "crates/a/src/parent/replay.rs",
             "crates/a/src/checks/tests.rs",
+            "crates/a/src/host/tests.rs",
             "crates/a/src/parent/tests_inline/helper.rs",
             "crates/a/src/other/tests/fixtures.rs",
         ]

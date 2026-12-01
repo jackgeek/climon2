@@ -42,18 +42,46 @@ pub fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-/// The `#[path = "..."]` an item carries.
+/// The `#[path = "..."]` an item carries, or the first path a
+/// `#[cfg_attr(<predicate>, path = "...")]` can give it.
 pub fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
-    attrs.iter().find_map(|attribute| match &attribute.meta {
-        syn::Meta::NameValue(pair) if pair.path.is_ident("path") => match &pair.value {
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(path),
-                ..
-            }) => Some(path.value()),
+    path_attributes(attrs).into_iter().next()
+}
+
+/// Every path an item's `#[path = "..."]` and its
+/// `#[cfg_attr(<predicate>, path = "...")]` attributes can give it: a module
+/// each platform loads from its own file is the same module in each.
+pub fn path_attributes(attrs: &[syn::Attribute]) -> Vec<String> {
+    attrs
+        .iter()
+        .filter_map(|attribute| match &attribute.meta {
+            syn::Meta::NameValue(pair) if pair.path.is_ident("path") => literal(&pair.value),
+            syn::Meta::List(list) if list.path.is_ident("cfg_attr") => list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .ok()?
+                .iter()
+                .skip(1)
+                .find_map(|meta| match meta {
+                    syn::Meta::NameValue(pair) if pair.path.is_ident("path") => {
+                        literal(&pair.value)
+                    }
+                    _ => None,
+                }),
             _ => None,
-        },
+        })
+        .collect()
+}
+
+fn literal(value: &syn::Expr) -> Option<String> {
+    match value {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(path),
+            ..
+        }) => Some(path.value()),
         _ => None,
-    })
+    }
 }
 
 /// `path` with each `.` and `name/..` taken out, as the module system
@@ -80,6 +108,24 @@ pub fn module_file((folder, base): (&Path, &Path), name: &str, path: Option<&str
         None if base.join(name).join("mod.rs").exists() => base.join(name).join("mod.rs"),
         None => base.join(format!("{name}.rs")),
     }
+}
+
+/// Each file an out-of-line module `name` with `attrs` can be read from,
+/// and whether a path attribute chose it: one per path its attributes can
+/// give, or the file the module system finds without one.
+pub fn module_files(
+    (folder, base): (&Path, &Path),
+    name: &str,
+    attrs: &[syn::Attribute],
+) -> Vec<(PathBuf, bool)> {
+    let paths = path_attributes(attrs);
+    if paths.is_empty() {
+        return vec![(module_file((folder, base), name, None), false)];
+    }
+    paths
+        .iter()
+        .map(|path| (module_file((folder, base), name, Some(path)), true))
+        .collect()
 }
 
 /// The folder a module file's own out-of-line modules are read from: its
