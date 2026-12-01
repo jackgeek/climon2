@@ -101,7 +101,8 @@ impl LinkListener {
 
 /// Whether `socket` is listening for connections.
 fn listening(socket: &TcpListener) -> io::Result<bool> {
-    let mut accepting: i32 = 0;
+    // A placeholder: the call overwrites it before it is read.
+    let mut accepting = i32::default();
     let mut length = size_of::<i32>() as i32;
     // The option is an i32, written into `accepting`, whose size `length`
     // gives.
