@@ -119,7 +119,7 @@ fn configure(package: &Package, client: Value) {
     fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
 }
 
-/// A headless session titled `title`, holding its status at Running with a
+/// A kept session titled `title`, holding its status at Running with a
 /// root OSC 7501 report, that prints whatever `$HOME/<title>.copy` holds,
 /// then removes it, until `$HOME/finish` exists.
 fn copying(package: &Package, title: &str) {
@@ -129,7 +129,7 @@ fn copying(package: &Package, title: &str) {
          if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; rm \"$HOME/{title}.copy\"; fi; \
          sleep 0.05; done"
     );
-    let args = ["exec", "--headless", "/bin/bash", "-c", &script];
+    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }

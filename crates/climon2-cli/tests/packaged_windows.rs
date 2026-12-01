@@ -265,9 +265,9 @@ fn host(package: &Package, home: &Home, shell: &Path, job: JobShape) -> Terminal
     terminal
 }
 
-/// Typed in a hosted shell: a headless session running `cmd`, which waits
+/// Typed in a hosted shell: a kept session running `cmd`, which waits
 /// for input that never comes, then the status `exec` exited with.
-const HEADLESS_EXEC: &str = "c2 exec --headless -- cmd /d; \"EXEC-STATUS=$LASTEXITCODE\"";
+const DETACHED_EXEC: &str = "c2 exec --detached -- cmd /d; \"EXEC-STATUS=$LASTEXITCODE\"";
 
 /// The shell profile's start-up, with the prompt `<name>> `, no line
 /// predictions (which would show earlier commands) and no saved history.
@@ -407,7 +407,7 @@ fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host
     };
     let (package, home) = (Package::new(), Home::new());
     let mut terminal = host(&package, &home, &pwsh, JobShape::AllowsBreakaway);
-    enter(&mut terminal, HEADLESS_EXEC);
+    enter(&mut terminal, DETACHED_EXEC);
     wait(&mut terminal, &home, "EXEC-STATUS=0");
     // Dropping the host closes its job, which ends every process in it.
     drop(terminal);
@@ -428,7 +428,7 @@ fn from_a_job_that_refuses_breakaway_exec_exits_125() {
     };
     let (package, home) = (Package::new(), Home::new());
     let mut terminal = host(&package, &home, &pwsh, JobShape::RefusesBreakaway);
-    enter(&mut terminal, HEADLESS_EXEC);
+    enter(&mut terminal, DETACHED_EXEC);
     wait(&mut terminal, &home, "EXEC-STATUS=125");
     assert!(
         terminal
@@ -461,7 +461,7 @@ fn through_start_process_wait_from_each_powershell_exec_exits_125() {
         enter(
             &mut terminal,
             "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
-             -ArgumentList 'exec','--headless','--','cmd','/d'; \
+             -ArgumentList 'exec','--detached','--','cmd','/d'; \
              \"EXEC-STATUS=$($c2.ExitCode)\"",
         );
         wait(&mut terminal, &home, "EXEC-STATUS=125");
@@ -763,12 +763,12 @@ fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() 
 }
 
 /// WIN-01, Windows Terminal model: closing the host of a client attached to a
-/// headless session ends the client with 129 and leaves the session running,
+/// kept session ends the client with 129 and leaves the session running,
 /// to be attached again.
 #[test]
-fn closing_the_host_of_a_headless_sessions_client_leaves_the_session_running() {
+fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
     if rerun_outside(
-        "closing_the_host_of_a_headless_sessions_client_leaves_the_session_running",
+        "closing_the_host_of_a_kept_sessions_client_leaves_the_session_running",
         OUTSIDE,
     ) {
         return;
@@ -776,7 +776,7 @@ fn closing_the_host_of_a_headless_sessions_client_leaves_the_session_running() {
     let (shell, path) = Profile::session();
     let (package, home) = (Package::new(), Home::new());
     let mut arguments = exec_arguments(shell, &path);
-    arguments.splice(1..1, ["--headless".into(), "--".into()]);
+    arguments.splice(1..1, ["--detached".into(), "--".into()]);
     let started = home.run(&package, &borrowed(&arguments));
     assert_eq!(started.status.code(), Some(0), "{started:?}");
     let session = home.session();

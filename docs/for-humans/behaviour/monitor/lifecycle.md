@@ -15,8 +15,8 @@ Read the [domain glossary](../../../../GLOSSARY.md), [status mechanics](../sessi
 
 **Implemented with packaged evidence:** the empty
 [monitor](../../../../GLOSSARY.md#sessions) of [#74](https://github.com/jackgeek/climon2/issues/74),
-and headless creation and lifetime of [#78](https://github.com/jackgeek/climon2/issues/78),
-specified [below](#headless-creation-and-existing-cli-kill), and
+and kept-session creation and lifetime of [#78](https://github.com/jackgeek/climon2/issues/78),
+specified [below](#kept-session-creation-and-existing-cli-kill), and
 [selector Delete](#selector-delete-terminate-and-remove) of
 [#117](https://github.com/jackgeek/climon2/issues/117). The
 [monitor and selection lifetime](#monitor-and-selection-lifetime) is
@@ -167,7 +167,7 @@ nor a final event erases that obligation.
 
 Trusted native code may fault or abort the entire monitor and every hosted client.
 There is no thread-level native-crash containment, forced library unloading or
-universal session-survival promise. Ordinary non-headless sessions still use the
+universal session-survival promise. Ordinary sessions still use the
 established leave policy and agreed passive succession.
 
 ## Coordinated shutdown
@@ -227,22 +227,24 @@ or failed host restoration uses the existing climon2 error code. Catchable
 signal-initiated exit uses signal-style status after successful cleanup; cleanup
 failure instead uses the climon2 error code.
 
-## Headless creation and existing CLI kill
+## Kept-session creation and existing CLI kill
 
-**Implemented** (#78). `c2 exec --headless <command> [args...]` starts no
-interactive client and returns success only after daemon-confirmed successful
-session creation. A later command outcome is the session's outcome, not the
+**Implemented** (#78, #423). `c2 exec --detached <command> [args...]` starts
+a kept session with no interactive client and returns success only after
+daemon-confirmed successful session creation. `c2 exec --keep` creates the
+session the same way, then attaches to it as `c2 attach` would; if that attach
+fails, it reports the failure, says the session is still running and names it. A later command outcome is the session's outcome, not the
 already-returned CLI's status. Creation failure must be reported truthfully.
 
-Headless is an explicit, durable per-session
+Kept is an explicit, durable per-session
 [lifetime policy](../../../../GLOSSARY.md#sessions) chosen at creation: zero clients are
 allowed from startup and throughout that session's lifetime, including after the
 last client unexpectedly disappears. The session ends on command completion or
 explicit Kill. [Ordinary sessions](../../../../GLOSSARY.md#sessions) retain their
 existing leave policy; deliberate detach retains its established behavior.
-This narrowly scoped headless lifetime exception does not make every session
+This narrowly scoped kept lifetime exception does not make every session
 persistent or add native-crash isolation.
-The developer confirmed on 2026-11-08 that a headless session reports the
+The developer confirmed on 2026-11-08 that a kept session reports the
 existing `detached` lifecycle whenever it has no attachment, from startup on;
 the five-second initial attach window and its exit hold do not apply. The owner
 decided on 2026-11-13 that success means the session was created: when its
@@ -250,7 +252,7 @@ session ID cannot be written to stdout, the session keeps running and the CLI
 still exits 0.
 
 `c2 kill <session>` already exists. Preserve it and require it to terminate
-headless sessions using the same authoritative Kill semantics. Selector
+kept sessions using the same authoritative Kill semantics. Selector
 Delete adds confirmation and run-local dismissal, not a different wire Kill.
 CLI kill does not dismiss rows in an independently running monitor.
 
@@ -276,12 +278,12 @@ manual screenshots or assertions about this documentation:
 - Identity-safe default-Cancel Delete, completion racing with confirmation,
   duplicate suppression, kill rejection/indeterminate outcome, cleanup before
   dismissal, no same-run rediscovery and non-acquiring selection fallback.
-- Headless creation acknowledgement and zero-client survival before/after
-  attachment loss; command completion and existing CLI kill of headless sessions.
+- Kept-session creation acknowledgement and zero-client survival before/after
+  attachment loss; command completion and existing CLI kill of kept sessions.
   Delivered as HDL-01 evidence in the daemon's lifecycle tests and the packaged
-  headless tests; their mappings are in the
+  kept-session tests; their mappings are in the
   [daemon](../../../../crates/climon2-daemon/README.md#monitor-acceptance-scenarios) and
-  [packaged-test](../../../../crates/climon2-e2e/README.md#headless-sessions-spec-73-acceptance-matrix-hdl-01)
+  [packaged-test](../../../../crates/climon2-e2e/README.md#kept-sessions-spec-73-acceptance-matrix-hdl-01)
   READMEs.
 
 These obligations supplement [final monitor acceptance](https://github.com/jackgeek/climon2/issues/62).
