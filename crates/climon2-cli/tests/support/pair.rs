@@ -81,7 +81,7 @@ pub struct RelayHome {
 }
 
 impl RelayHome {
-    /// Starts a headless session, then `c2 relay` on any loopback port under
+    /// Starts a kept session, then `c2 relay` on any loopback port under
     /// `model`, and waits until the relay shows the address it listens on;
     /// `None` where `pwsh` is missing locally.
     pub fn start(model: HostModel) -> Option<Self> {
@@ -134,7 +134,7 @@ impl RelayHome {
         let pwsh = controlled_pwsh()?;
         let package = Package::new();
         fs::create_dir_all(work(&home)).unwrap();
-        let session = headless(&package, &home, &pwsh, SESSION);
+        let session = kept(&package, &home, &pwsh, SESSION);
         let launched = Launch {
             package: &package,
             home: &home,
@@ -174,7 +174,7 @@ impl RelayHome {
         self.model
     }
 
-    /// The headless session the home started with.
+    /// The kept session the home started with.
     pub fn session(&self) -> &str {
         &self.session
     }
@@ -267,11 +267,11 @@ impl RelayHome {
             .contains(&climon2_test_term::HostSignal::Bell)
     }
 
-    /// Starts another headless session in the relay's home running the
+    /// Starts another kept session in the relay's home running the
     /// `pwsh` script `script`, which gets the work folder as its one
     /// argument and must end once that holds `finish`; its id.
-    pub fn headless(&self, script: &str) -> String {
-        headless(&self.package, &self.home, &self.pwsh, script)
+    pub fn kept(&self, script: &str) -> String {
+        kept(&self.package, &self.home, &self.pwsh, script)
     }
 
     /// Stops the relay from its menu and starts it again on the address it
@@ -462,17 +462,17 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// A headless session in the relay's home running the `pwsh` script
+/// A kept session in the relay's home running the `pwsh` script
 /// `script` with the work folder as its one argument, by its id: a real
 /// session daemon behind the relay. The script must end once the work
 /// folder holds `finish`.
-fn headless(package: &Package, home: &Home, pwsh: &Path, script: &str) -> String {
+fn kept(package: &Package, home: &Home, pwsh: &Path, script: &str) -> String {
     let count = fs::read_dir(work(home)).unwrap().count();
     let file = work(home).join(format!("session-{count}.ps1"));
     fs::write(&file, script).unwrap();
     let mut command = Command::new(package.launcher());
     let output = climon2_test_term::process_outside_any_session(&mut command)
-        .args(["exec", "--headless"])
+        .args(["exec", "--detached"])
         .arg(pwsh)
         .args([
             "-NoLogo",

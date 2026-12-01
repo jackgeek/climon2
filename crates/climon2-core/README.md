@@ -181,13 +181,16 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   canonicalization, UID, ownership/mode checks and socket operations.
 - `cli::CliArgs::parse`: arguments **exclude** argv[0]. Exec retains
   `CommandArgs { command: OsString, args: Vec<OsString> }`, including empty
-  trailing arguments and option-looking tokens, a `lifetime`: `--headless`
-  or its short form `-h` selects `Headless`, otherwise `Ordinary`; and a
+  trailing arguments and option-looking tokens, a `lifetime::Start`:
+  `--detached` selects `Detached`, else `--keep` selects `Kept`, otherwise
+  `Ordinary` (#423); and a
   `nested` start: `--nested` or `-n` selects `session::NestedStart::Deliberate`,
-  otherwise `Warned` (#139). exec's options come first, in either order, each
-  at most once; a repeated one is the command. An
-  optional `--` then separates exec from a command, so `exec -- --headless`
-  runs a command named `--headless`. Attach and kill take exactly one
+  otherwise `Warned` (#139). exec's options (`--keep`, `--detached`,
+  `--nested`, `--force`) come first, in any order, each at most once; a
+  repeated one is the command, and any other argument starting with `-`
+  there, `--headless` and `-h` included, is a usage error. An
+  optional `--` then separates exec from a command, so `exec -- --detached`
+  runs a command named `--detached`. Attach and kill take exactly one
   `selector::Selector`. List permits only `--json`; `monitor` takes nothing
   or one of its verbs (`monitor::MonitorArgs`: `pair`, `list`, `edit`,
   `disconnect`, `reconnect` and `forget`, each with a one-letter shortcut,
@@ -197,9 +200,12 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   parses under its single-letter shortcut (`x`, `a`, `k`, `l`, `m`), listed
   by `cli::commands()`; `r` is reserved for `relay` (#287).
   `UsageError::exit_code` returns 2; `cli::USAGE` is the usage line.
-- `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Headless`
+- `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Kept`
   (zero clients allowed until command completion or Kill). `name`/`FromStr`
-  spell the daemon's `--lifetime ordinary|headless` startup argument.
+  spell the daemon's `--lifetime ordinary|kept` startup argument.
+  `lifetime::Start` is how `exec` starts a session: `Ordinary`, `Kept`
+  (`--keep`) or `Detached` (`--detached`); `lifetime()` gives its policy and
+  `attaches()` whether exec attaches to it at once.
 - `selector::Selector`: 1 to 32 hex digits after removing hyphens and folding
   case; anything else is a `UsageError`. `select` picks exactly one candidate by
   unique prefix or full ID; no match or ambiguity (listing every full ID) is a
@@ -331,10 +337,10 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   means nested; malformed enclosing
   depth means 1. `depth` is nonzero; an increment beyond u32 returns
   `DepthOverflow`. `nested_warning` contains exact stderr text without newline.
-  `ordinal` handles English teen/century exceptions. `notice(lifetime,
+  `ordinal` handles English teen/century exceptions. `notice(start,
   nested)` is what exec shows before it starts the session (#139): `Quiet` at
-  top level or for a `Deliberate` start, else `Warn` for a headless session
-  and `Ask` (the warning, then `PROMPT`) for an ordinary one.
+  top level or for a `Deliberate` start, else `Warn` for a session started
+  detached and `Ask` (the warning, then `PROMPT`) for one exec attaches to.
   `Answer::read` takes `Input`s (one key, `Gone`, or `Ended(status)`) from
   a closure until Enter (CR or LF, `Start`) or Ctrl+C (`Cancel`), ignoring
   other keys and taking nothing after the answer; `Gone` and `Ended` answer
@@ -390,7 +396,8 @@ Integration tests call only these public boundaries:
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
 | #105 home layout: the monitor preference file at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
-| #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` is `--headless`; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `exec_dash_h_is_headless_only_as_the_first_argument`, `issue29_help_and_version_flags_take_no_arguments` |
+| #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
+| #423 any other flag before exec's command is a usage error: the removed `--headless` and `-h` have no alias | `exec_rejects_any_other_flag_before_the_command` |
 | CFG-01 (Contract): missing file, objects and fields mean every documented default; `show_key_hints` and `bell` are independent booleans; every setting's range at its limit and one past it, overflow of its native type included, a range refusal naming its setting; null, wrong types and duplicates at every level; unknown and unrelated settings, the removed toast limits included, ignored; the client library's share within a client's budget; the cross-field rules at their limit and one past, the daemon's assembly limits in no monitor total; one read of the home's file | `cfg01_missing_objects_and_fields_mean_every_documented_default`, `cfg01_hints_and_bell_are_independent_booleans`, `cfg01_every_setting_accepts_the_lower_limit_of_its_range`, `cfg01_every_setting_accepts_the_upper_limit_of_its_range`, `cfg01_one_past_every_range_is_rejected`, `cfg01_null_is_an_error_for_every_known_setting`, `cfg01_wrong_types_are_errors`, `cfg01_duplicate_known_fields_are_errors`, `cfg01_unknown_and_unrelated_settings_are_ignored`, `cfg01_sub_budgets_fit_their_totals`, `cfg01_reservations_fit_the_total`, `cfg01_other_monitor_byte_budgets_fit_the_total`, `cfg01_the_removed_toast_limits_are_ignored`, `cfg01_daemon_owned_assembly_limits_are_outside_the_total`, `cfg01_client_queues_fit_the_queue_and_client_budgets`, `lim01_the_client_library_share_fits_the_client_budget`, `cfg01_progress_reserves_leave_room_in_their_event_allowances`, `cfg01_the_largest_chunk_fits_usable_capacity`, `cfg01_the_largest_record_fits_usable_capacity`, `cfg01_quanta_and_retry_delays_are_ordered`, `cfg01_the_snapshot_is_one_read_of_the_home_configuration` |
 | LIM-01 (Monitor, #108, #119, #120): the monitor reads its library, model, discovery, scheduling, UI and admission limits from the snapshot, the library's share of the client budget apart from the model's | `the_monitor_reads_its_library_discovery_and_scheduling_limits` |
 | CFG-01 (Contract, exec and attach cases): exec validates the `monitor` section, attach ignores it, and neither refuses a null escape prefix | `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` |
@@ -402,8 +409,9 @@ Integration tests call only these public boundaries:
 | INP-01 (Contract): the monitor shares the client bindings and their rules, refuses a null escape prefix and accepts a null take-control key | `inp01_the_monitor_needs_an_escape_prefix_but_not_a_take_control_key` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md) spells out every client and monitor default and keeps the Escape/Alt warning above `escape_prefix` | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
-| #139 `--nested`/`-n` beside `--headless`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_headless`, `only_a_warned_nested_start_warns_and_only_an_ordinary_one_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
-| Confirmed headless scenario (#73/#78): `exec --headless [--]`, literal `exec -- --headless` | `exec_headless_selects_the_headless_lifetime_and_double_dash_keeps_it_literal` |
+| #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
+| Kept sessions (#73/#78, #423): `exec --keep [--]` and `exec --detached [--]`, both meaning `--detached`, literal `exec -- --keep` | `exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal` |
+| #423 a start's lifetime policy and whether exec attaches; the daemon's `--lifetime` spellings | `lifetime::tests::a_start_gives_the_lifetime_policy_and_whether_exec_attaches`, `lifetime::tests::each_lifetime_parses_from_its_name_and_nothing_else_does` (unit) |
 | #17 / #20 exit mapping | `issue17_failures_remain_distinct_from_command_status_and_signal_mapping` |
 | DOC-01 (Contract case for the daemon wire pages and the hello reply): every published example decodes to its documented values and re-encodes byte-identically, except the hello reply without revision 1, which climon2 no longer encodes and only decodes | `published_request_examples_round_trip_byte_identically`, `published_control_request_examples_round_trip_byte_identically`, `published_focus_examples_round_trip_byte_identically`, `published_response_and_fatal_error_examples_round_trip_byte_identically`, `published_core_metadata_examples_round_trip_byte_identically`, `published_control_and_restoration_examples_round_trip_byte_identically`, `published_binary_examples_round_trip_byte_identically`, `every_revision1_page_example_is_exercised`, `published_hello_reply_examples_decode_and_the_encoded_ones_round_trip` |
 | COM-01 (codec case): revision 1 needs its token and valid frame limits, otherwise unavailable; known families; unique, disjoint capability arrays; the daemon's reply leads with exactly the frozen tokens and keeps the state beside its revision-1 advertisement; the published hello examples carry these advertisements | `a_revision1_advertisement_needs_its_token_and_valid_frame_limits`, `advertised_families_are_the_known_revision1_tokens`, `revision1_support_is_advertised_beside_the_frozen_tokens_and_state`, `capability_arrays_are_unique_case_sensitive_and_disjoint`, `the_daemon_reply_leads_with_the_frozen_tokens_and_a_state_beside_the_mandatory_reply`, `published_hello_reply_examples_decode_and_the_encoded_ones_round_trip` |

@@ -22,7 +22,7 @@ pub const TAKE_CONTROL: &str = "\x14";
 /// written to `<title>.state`, and shows on its third row, once, each text
 /// written to `<title>.say`, until the work folder holds `finish`. Its id.
 pub fn watched(relay: &RelayHome, title: &str) -> String {
-    relay.headless(&watching(title))
+    relay.kept(&watching(title))
 }
 
 /// What a [`watched`] session titled `title` runs.
@@ -146,7 +146,7 @@ while (-not (Test-Path "$Dir\finish")) {
     Start-Sleep -Milliseconds 50
 }
 "#;
-    relay.headless(&script.replace("TITLE", title))
+    relay.kept(&script.replace("TITLE", title))
 }
 
 /// Writes `text` to `name` in `relay`'s work folder in one rename, once the

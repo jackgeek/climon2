@@ -262,7 +262,7 @@ enum Argument {
 struct Call {
     name: String,
     /// The path's segments before the name: `["support", "remote"]` for
-    /// `support::remote::headless(..)`.
+    /// `support::remote::kept(..)`.
     qualifier: Vec<String>,
     arguments: Option<Vec<Argument>>,
 }
@@ -975,27 +975,27 @@ fn hook_guard_reads_a_name_in_the_callers_own_file_first() {
 
 #[test]
 fn hook_guard_follows_imports_and_module_paths() {
-    let quiet = r#"pub fn headless(package: &Package) {}"#;
+    let quiet = r#"pub fn kept(package: &Package) {}"#;
     let hooked = r#"
         use super::scripted_with;
-        pub fn headless(package: &Package) { scripted_with(&[("CLIMON2_HOOK", "1")]); }
-        pub fn watched(package: &Package) { super::quiet::headless(package) }
+        pub fn kept(package: &Package) { scripted_with(&[("CLIMON2_HOOK", "1")]); }
+        pub fn watched(package: &Package) { super::quiet::kept(package) }
     "#;
     let support = r#"
         pub mod hooked;
         pub mod quiet;
         pub fn scripted_with(env: &[(&str, &str)]) {}
-        pub fn indirect() { hooked::headless(&package) }
+        pub fn indirect() { hooked::kept(&package) }
     "#;
     let suite = r#"
         mod support;
-        use support::{quiet::headless, hooked::{self, watched}};
+        use support::{quiet::kept, hooked::{self, watched}};
         #[test]
-        fn imported_quiet() { headless(&package); watched(&package); }
+        fn imported_quiet() { kept(&package); watched(&package); }
         #[test]
-        fn through_a_module_alias() { hooked::headless(&package); }
+        fn through_a_module_alias() { hooked::kept(&package); }
         #[test]
-        fn through_a_full_path() { support::hooked::headless(&package); }
+        fn through_a_full_path() { support::hooked::kept(&package); }
         #[test]
         fn through_the_support_root() { support::indirect(); }
     "#;
@@ -1007,9 +1007,9 @@ fn hook_guard_follows_imports_and_module_paths() {
             ("suite.rs", suite),
         ]),
         [
-            "suite.rs: through_a_module_alias sets CLIMON2_HOOK (via headless)",
-            "suite.rs: through_a_full_path sets CLIMON2_HOOK (via headless)",
-            "suite.rs: through_the_support_root sets CLIMON2_HOOK (via indirect, headless)",
+            "suite.rs: through_a_module_alias sets CLIMON2_HOOK (via kept)",
+            "suite.rs: through_a_full_path sets CLIMON2_HOOK (via kept)",
+            "suite.rs: through_the_support_root sets CLIMON2_HOOK (via indirect, kept)",
         ]
     );
 }

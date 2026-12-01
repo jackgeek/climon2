@@ -4,7 +4,7 @@ use climon2_core::{
     cli::CommandArgs,
     config::{Assembly, ConfigSource, ExecConfig},
     layout::{ExecutableLayout, HomeLayout, VersionBinary},
-    lifetime::Lifetime,
+    lifetime::Start,
     metadata::SessionMetadata,
     protocol::TerminalSize,
     session::{NestedStart, Notice, PROMPT, SessionEnvironment},
@@ -28,20 +28,20 @@ use std::{
 /// `force` is `exec --force`: the daemon too uses a home it does not own.
 pub fn run(
     home: &Path,
-    (lifetime, force): (Lifetime, bool),
+    (start, force): (Start, bool),
     nested: NestedStart,
     command: CommandArgs,
     general: &LogFile,
     filter: Option<&str>,
 ) -> Result<u32, Error> {
-    let (config, layout, session) = checked(home, lifetime, general)?;
+    let (config, layout, session) = checked(home, start, general)?;
     // The working and runtime directories are checked before the prompt, so
     // no one is asked to start a session that is bound to fail.
-    let startup = Startup::new(home, &layout, &session.id, (lifetime, force), &config)?;
-    if let Some(status) = confirm(session.environment.notice(lifetime, nested))? {
+    let startup = Startup::new(home, &layout, &session.id, (start, force), &config)?;
+    if let Some(status) = confirm(session.environment.notice(start, nested))? {
         return Ok(status);
     }
-    start(
+    begin(
         &startup,
         session.environment,
         command,
@@ -55,17 +55,17 @@ pub fn run(
 /// before anything is created.
 fn checked(
     home: &Path,
-    lifetime: Lifetime,
+    start: Start,
     general: &LogFile,
 ) -> Result<(ExecConfig, ExecutableLayout, NewSession), Error> {
-    let (config, layout) = prepare(home, lifetime)?;
+    let (config, layout) = prepare(home, start)?;
     let session = NewSession::create().map_err(|error| error.logged(general.path()))?;
     Ok((config, layout, session))
 }
 
-/// Switches to the session's own log, then starts its daemon and, for an
-/// ordinary session, its client.
-fn start(
+/// Switches to the session's own log, then starts its daemon and, unless
+/// the session starts detached, its client.
+fn begin(
     startup: &Startup<'_>,
     environment: SessionEnvironment,
     command: CommandArgs,
@@ -84,9 +84,9 @@ fn start(
 }
 
 /// Configuration and terminals are checked before anything is created.
-fn prepare(home: &Path, lifetime: Lifetime) -> Result<(ExecConfig, ExecutableLayout), Error> {
+fn prepare(home: &Path, start: Start) -> Result<(ExecConfig, ExecutableLayout), Error> {
     let config = exec_config(home)?;
-    Ok((config, preflight(lifetime)?))
+    Ok((config, preflight(start)?))
 }
 
 /// A session's ID and the environment its command gets.
@@ -109,9 +109,9 @@ impl NewSession {
     }
 }
 
-/// Shows `notice`: a headless session's warning on stderr; the warning and
-/// prompt on the terminal itself, stdout, which an ordinary exec has checked
-/// is one, then waits for the answer. The status to exit with unless it was
+/// Shows `notice`: a detached start's warning on stderr; the warning and
+/// prompt on the terminal itself, stdout, which an exec that attaches has
+/// checked is one, then waits for the answer. The status to exit with unless it was
 /// Enter.
 fn confirm(notice: Notice<'_>) -> io::Result<Option<u32>> {
     match notice {
@@ -140,10 +140,10 @@ fn exec_config(home: &Path) -> Result<ExecConfig, Error> {
         .map_err(|error| Error::new(125, error))
 }
 
-/// TTY checks happen before anything is created or spawned; a headless
-/// session needs no terminal.
-fn preflight(lifetime: Lifetime) -> io::Result<ExecutableLayout> {
-    if lifetime == Lifetime::Ordinary {
+/// TTY checks happen before anything is created or spawned; a session
+/// started detached needs no terminal.
+fn preflight(start: Start) -> io::Result<ExecutableLayout> {
+    if start.attaches() {
         terminal::require_ttys()?;
     }
     crate::executable_layout()
@@ -170,7 +170,7 @@ struct Startup<'a> {
     home: &'a Path,
     layout: &'a ExecutableLayout,
     id: &'a SessionId,
-    lifetime: Lifetime,
+    start: Start,
     force: bool,
     max_history_rows: u32,
     assembly: Assembly,
@@ -184,7 +184,7 @@ impl Startup<'_> {
         home: &'a Path,
         layout: &'a ExecutableLayout,
         id: &'a SessionId,
-        (lifetime, force): (Lifetime, bool),
+        (start, force): (Start, bool),
         config: &ExecConfig,
     ) -> Result<Startup<'a>, Error> {
         let socket = RuntimeDirectory::prepare(home)?.socket_path(id)?;
@@ -194,7 +194,7 @@ impl Startup<'_> {
             home,
             layout,
             id,
-            lifetime,
+            start,
             force,
             metadata,
             socket,
@@ -253,7 +253,7 @@ impl Startup<'_> {
             .arg("--cli-pid")
             .arg(std::process::id().to_string())
             .arg("--lifetime")
-            .arg(self.lifetime.name())
+            .arg(self.start.lifetime().name())
             .arg("--rows")
             .arg(size.rows.to_string())
             .arg("--cols")
@@ -284,18 +284,44 @@ impl Startup<'_> {
         })
     }
 
-    /// Ordinary exec becomes the client; headless exec only reports the session.
-    /// `daemon` stops the session unless the CLI succeeds.
+    /// Ordinary and kept exec become the client; detached exec only reports
+    /// the session. `daemon` stops an ordinary session unless the CLI
+    /// succeeds; a kept one runs on whatever happens next.
     fn finish(
         &self,
         daemon: Started<'_>,
         filter: Option<&str>,
         settings: climon2_core::keys::ClientSettings,
     ) -> Result<u32, Error> {
-        match self.lifetime {
-            Lifetime::Ordinary => self.handoff(filter, settings),
-            Lifetime::Headless => Ok(self.announce(daemon)),
+        match self.start {
+            Start::Ordinary => self.handoff(filter, settings),
+            Start::Kept => self.keep(daemon, filter, settings),
+            Start::Detached => Ok(self.announce(daemon)),
         }
+    }
+
+    /// `--keep`: the session is created as `--detached` creates it, then
+    /// attached to. If the attach fails, the session still runs, and the
+    /// failure says so and names it.
+    fn keep(
+        &self,
+        daemon: Started<'_>,
+        filter: Option<&str>,
+        settings: climon2_core::keys::ClientSettings,
+    ) -> Result<u32, Error> {
+        daemon.disarm();
+        self.handoff(filter, settings)
+            .map_err(|error| self.still_running(error))
+    }
+
+    fn still_running(&self, mut error: Error) -> Error {
+        tracing::warn!(error = %error.message, "cannot attach to the kept session");
+        error.message = format!(
+            "{}; session {id} is still running; attach with: c2 attach {id}",
+            error.message,
+            id = self.id
+        );
+        error
     }
 
     /// The daemon confirmed creation, so the session outlives this CLI and
@@ -307,7 +333,7 @@ impl Startup<'_> {
         if let Err(error) = writeln!(stdout, "{}", self.id).and_then(|()| stdout.flush()) {
             tracing::warn!(%error, "cannot print the session ID");
         }
-        tracing::debug!(session_id = %self.id, "headless session started");
+        tracing::debug!(session_id = %self.id, "detached session started");
         0
     }
 
@@ -358,7 +384,7 @@ impl Startup<'_> {
 /// TIOCGWINSZ's value for an unknown dimension.
 const UNKNOWN: u16 = 0;
 
-/// The stdin terminal's size; without one (headless exec), the fallback for
+/// The stdin terminal's size; without one (detached exec), the fallback for
 /// an unknown size, 80x24.
 fn terminal_size() -> TerminalSize {
     let unknown = TerminalSize {

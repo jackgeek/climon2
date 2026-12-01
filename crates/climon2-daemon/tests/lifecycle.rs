@@ -607,12 +607,12 @@ fn issue133_a_daemon_records_its_origin() {
     session.finish();
 }
 
-/// A session started like `c2 exec --headless` would start it. Its fixture
+/// A session started like `c2 exec --detached` would start it. Its fixture
 /// ends itself after two minutes, so a test killed before it ends its session
 /// cannot leave that session running forever.
-fn headless(mode: &str) -> Session {
+fn kept(mode: &str) -> Session {
     Session::configured(mode, |command, _| {
-        *command = replace_option(command, "--lifetime", "headless");
+        *command = replace_option(command, "--lifetime", "kept");
         command.env("DAEMON_FIXTURE_LIFE", "120");
     })
 }

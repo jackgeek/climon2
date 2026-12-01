@@ -1,17 +1,17 @@
 # climon2-cli
 
-CLI orchestration for `exec [--force] [--headless] [--nested] COMMAND [ARG...]`, `attach SESSION-ID`,
+CLI orchestration for `exec [--force] [--keep] [--detached] [--nested] COMMAND [ARG...]`, `attach SESSION-ID`,
 `kill SESSION-ID`, `list [--json]`, `monitor`, `relay` and `home [release]`. Each command has a
-single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `r`, `h`), `-h` is the short form of `--headless`, `-n` of
+single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `r`, `h`), `-n` is the short form of
 `--nested` (#139), and help has only `--help` (#287). exec's options come
-before the command, in either order, each at most once. `--force` (ADR 0014) is one of exec's options and the first argument of
+before the command, in any order, each at most once. `--force` (ADR 0014) is one of exec's options and the first argument of
 attach, kill, list, monitor and relay. The usage string is
-`usage: c2 exec|x [--force] [--headless|-h] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]`.
+`usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]`.
 
 `run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error>`
 excludes argv[0]. `Error` exposes `code`, `message`, and optional absolute `logs`.
-A successful ordinary exec or attach replaces the CLI process with the metadata
-version's client; a successful headless exec returns 0; a successful monitor
+A successful ordinary or `--keep` exec, or attach, replaces the CLI process with
+the metadata version's client; a successful detached exec returns 0; a successful monitor
 or relay replaces it with the CLI's own version's `climon2-monitor` or
 `climon2-relay`. Usage errors
 (including a malformed session selector) are 2; climon2 failures are 125; daemon
@@ -37,7 +37,7 @@ Every command that uses a climon2 home checks its owner first, in `logged`,
 before it prunes logs or starts, attaches, lists or kills anything (ADR 0014,
 #133). A home another machine or container owns exits 125 with the refusal,
 unless `--force` was given (`CliArgs::Forced`; among `exec`'s options, in any
-order with `--headless` and `--nested`, and first for the others). The owner
+order with exec's other options, and first for the others). The owner
 check runs before `exec`'s nested-session prompt. With `--force` a foreign or unreadable
 record only warns, the home is used unclaimed, and `exec` passes
 `--home-owner forced` to its daemon;
@@ -63,7 +63,7 @@ another host is kept`, debug) and keeps it. `tests/owner.rs` (every OS):
 stale session whose daemon has exited, the sessions it keeps, and a live
 session listed to the width of a pinned-ConPTY console.
 `tests/exec_windows.rs` runs a version folder of the CLI, daemon and pinned
-ConPTY outside cargo's job (which refuses breakaway): a headless session is
+ConPTY outside cargo's job (which refuses breakaway): a kept session is
 listed as detached with its daemon in no job and ends with its command,
 whose full status the daemon logs; the command sees the terminal identity
 and its session ID at 80x24; a missing ConPTY file or a job the daemon
@@ -75,7 +75,7 @@ the working directory holds it; a file on `PATH` that is not a program is
 program takes it; and a working directory over 260 characters, given through
 the `CLIMON2_CLI_CWD` test hook because Windows cannot start the CLI there, is
 126 with no daemon left (`WIN-11`). With the client executable and its library in the version folder too,
-`kill` of a headless session exits 0 once the session is cleaned up, after
+`kill` of a kept session exits 0 once the session is cleaned up, after
 the pseudoconsole closed, the full five-second grace passed and the session
 job ended a hidden-console child with `0xC000013A`. Where the Microsoft
 Store build of PowerShell 7 is installed, a session runs it through its app
@@ -119,7 +119,7 @@ and `0xC000013A`, `259` and `0xFFFFFFFF` from an ordinary `exec` pass through
 the client, the CLI and `c2.exe` unchanged (`WIN-10`, #322).
 The same file holds `WIN-01` and `WIN-02` (#323): closing the host of an
 attached ordinary session ends the client with 129 and then the session;
-closing the host of a client attached to a headless session leaves the
+closing the host of a client attached to a kept session leaves the
 session running, and closing a shell a session was detached from leaves it
 running too, each to be attached again; and after `c2 kill` two attached
 clients of a `pwsh`, `powershell` or `cmd.exe` session both exit with
@@ -161,15 +161,15 @@ Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
 general log and prunes old logs before any command. Exec reads and validates the
-whole `config.jsonc`, its `monitor` section included, then, unless headless,
+whole `config.jsonc`, its `monitor` section included, then, unless detached,
 checks stdin and stdout TTYs, all before any session side effect. It resolves
 canonical companions
 from its own canonical version-layout path and generates one v4 GUID. Core
 projects the exact OS-string command environment (a depth overflow is 125
 here, recorded in the general log, which the error names). It then resolves
 the runtime directory and the working directory (126), so a start bound to
-fail is never offered. Then, for a nested start without `--nested` (#139), a headless exec
-prints core's nesting warning to stderr. An ordinary exec instead opens
+fail is never offered. Then, for a nested start without `--nested` (#139), a detached exec
+prints core's nesting warning to stderr. An exec that attaches instead opens
 `climon2-platform`'s `terminal::Prompt` on stdin and stdout, both terminals:
 raw, earlier input discarded, the warning and core's `PROMPT` written to
 stdout, so a redirected stderr cannot hide them. It reads one key at a time,
@@ -185,21 +185,23 @@ creates the socket. Core
 provides the depth/ordinal rules; `TERM=xterm-256color` and
 `COLORTERM=truecolor` are always set. The command's inherited `CLIMON2_HOME`
 and `CLIMON2_LOG` are not rewritten. The initial size is the stdin terminal's,
-or 80x24 when stdin is not a terminal (only possible for headless exec). It
+or 80x24 when stdin is not a terminal (only possible for detached exec). It
 is taken as the daemon starts, after any nested prompt, so for a nested
 start it is the size when Enter answers the prompt (#437).
 
 Daemon startup uses the exact private interface documented in
 `../climon2-daemon/README.md`, including `--scrollback-max-rows` and the
 notification assembly limits (`--assembly-records`, `--assembly-bytes`,
-`--assembly-ms`, from `monitor.limits`) from the validated configuration and `--lifetime ordinary|headless`; readiness fd and
+`--assembly-ms`, from `monitor.limits`) from the validated configuration and `--lifetime ordinary|kept`; readiness fd and
 untouched command arguments are appended inside the platform spawn callback. The
 real five-second readiness deadline cleans metadata/socket on failure. After
 Ready, an armed guard sends TERM to the daemon, waits up to six seconds, then
-KILLs it if metadata/client handoff fails. Headless exec instead disarms the
+KILLs it if metadata/client handoff fails. Detached exec instead disarms the
 guard, leaving the session running, writes the session ID and a newline to
 stdout and exits 0; when stdout cannot be written, it only logs that and still
-exits 0. The exact frozen client invocation is derived
+exits 0. `--keep` exec disarms the guard too, then hands off as ordinary exec
+does; if the handoff fails, the error keeps its status and adds
+`; session <id> is still running; attach with: c2 attach <id>` (#423). The exact frozen client invocation is derived
 from the published metadata; client home/filter configuration travels only
 through its environment, and the validated client settings through the
 `CLIMON2_CLIENT_STARTUP` envelope.
@@ -286,7 +288,7 @@ resizes it (#437).
 - `nested_warning_uses_exact_ordinal_and_overflow_never_spawns`
 - `a_nested_start_keeps_its_warning_on_screen_until_enter_and_ctrl_c_cancels_it`,
   `neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits`,
-  `a_nested_headless_start_warns_without_waiting_unless_deliberate`,
+  `a_nested_detached_start_warns_without_waiting_unless_deliberate`,
   `the_nested_prompt_shows_on_the_terminal_when_stderr_is_redirected`,
   `a_signal_while_the_prompt_waits_exits_with_its_status_and_restores_the_terminal`,
   `after_enter_sigterm_and_sighup_end_exec_while_the_session_starts`,
@@ -314,8 +316,8 @@ resizes it (#437).
   (uses `CLIMON2_CLI_HOLD`; also LIM-01, exec-provided assembly limits: a
   later edit leaves the daemon's notification assembly limits unchanged)
 
-Headless exec (`exec --headless`, HDL-01 and the confirmed headless scenarios)
-is proven through the installed launcher in `../climon2-e2e/tests/headless.rs`;
+Kept-session exec (`exec --keep` and `exec --detached`, HDL-01, #423 and the
+confirmed kept-session scenarios) is proven through the installed launcher in `../climon2-e2e/tests/kept.rs`;
 its scenario table is in that crate's README.
 
 `tests/attach.rs` covers selection and capability checks for attach and kill:
@@ -335,7 +337,8 @@ The `monitor`/`m` hand-off is proven through the installed launcher, `c2`, by `c
 `installed_monitor_and_m_open_the_same_monitor` (ENT-01),
 `installed_monitor_arguments_are_a_usage_error` (derived argument refusal) and
 `missing_installed_monitor_fails_naming_its_version`.
-`tests/scaffold.rs` checks the exact usage line.
+`tests/scaffold.rs` checks the exact usage line, and that the removed
+`exec --headless` and `exec -h` are usage errors (#423).
 
 `tests/list.rs` covers discovery, stale cleanup and presentation, including
 `list_shows_version_state_and_clients_only_when_advertised`,
@@ -382,7 +385,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
 | DSC-06 (CLI part): `attach` and `kill` of real sessions, with their statuses and cleanup, are unchanged | `tests/exec.rs`: `packaged_client_can_detach_and_reattach_to_a_live_session`, `kill_terminates_a_detached_session_silently_after_cleanup`, `kill_while_attached_gives_the_client_the_signal_status`, `attach_overwrites_an_inherited_kill_envelope`, `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
-| WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a headless session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_headless_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_headless_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
+| WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
 | WIN-03 Contract: a job that allows breakaway leaves the session alive after the host; a job that refuses it, or `Start-Process -Wait` from either PowerShell, exits 125 | `tests/packaged_windows.rs`: `from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host`, `from_a_job_that_refuses_breakaway_exec_exits_125`, `through_start_process_wait_from_each_powershell_exec_exits_125` |
 | WIN-04 Contract: the key table reaches the session as the expected bytes under each host model | `tests/host_models_windows.rs`: `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code` |

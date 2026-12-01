@@ -280,7 +280,7 @@ fn record(name: &str) -> (Vec<String>, Vec<Entry>) {
     (notes, entries)
 }
 
-/// Starts the script's session headless, its daemon on the fixed status
+/// Starts the script's session detached, its daemon on the fixed status
 /// clock, and gives its ID, the directory it started in and a note when
 /// the file system refused the script's directory name.
 fn start(package: &Package, script: &Script) -> ([u8; 16], PathBuf, Option<String>) {
@@ -292,7 +292,7 @@ fn start(package: &Package, script: &Script) -> ([u8; 16], PathBuf, Option<Strin
     let output = process_command(package.executable_home().join("c2"))
         .args([
             OsStr::new("exec"),
-            OsStr::new("--headless"),
+            OsStr::new("--detached"),
             OsStr::new(script.command),
         ])
         .args(&script.arguments)
