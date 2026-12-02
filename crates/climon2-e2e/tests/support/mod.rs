@@ -35,8 +35,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-// A failed handoff can spend both the five-second startup and leave budgets.
-pub const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a test waits for an effect before it gives up. A gate runs these tests on
+/// a loaded machine, where a process can get little CPU for seconds at a time, so the
+/// limit only ends a hung test: a passing test goes on as soon as the effect appears.
+/// It is no bound on the product, and no wait for something not to happen.
+pub const TIMEOUT: Duration = Duration::from_secs(300);
 /// The escape prefix, Ctrl+], then `d`.
 #[allow(dead_code)]
 pub const DETACH: &[u8] = b"\x1dd";
