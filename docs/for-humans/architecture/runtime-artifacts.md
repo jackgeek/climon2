@@ -431,7 +431,12 @@ with the arguments it was given, as it execs the monitor. The relay binds its
 TCP listener, shows its own screen and stops; since #502 it probes its
 machine's daemons only while a hub monitor is linked, and since #503 it loads
 each session's own version's client library through the shared loader to run
-a client for each session stream its hub monitor opens. The Windows release ships it as `climon2-relay.exe` (#548), and it runs
+a client for each session stream its hub monitor opens. Each of those clients
+writes its own log,
+`<climon2 home>/logs/<session-id>/library-<UTC second>-<pid>-<monitor>-<generation>.log`,
+where `<monitor>` is the first 8 hexadecimal digits of the monitor instance ID
+of the monitor that opened the stream
+([#746](https://github.com/jackgeek/climon2/issues/746)). The Windows release ships it as `climon2-relay.exe` (#548), and it runs
 the same on Windows, with a firewall warning when it listens off loopback
 ([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
 not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).

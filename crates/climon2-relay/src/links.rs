@@ -52,7 +52,7 @@ use std::{
     io,
     net::SocketAddr,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
@@ -517,11 +517,17 @@ fn connection(
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
-    let mut end =
-        end.admitting(move |hub, monitor| admission(&remembered, &authority, number, hub, monitor));
+    // The monitor instance the connection's Hello states names each of
+    // its streams' library logs (#746).
+    let instance = Arc::<OnceLock<MonitorInstance>>::default();
+    let stated = Arc::clone(&instance);
+    let mut end = end.admitting(move |hub, monitor| {
+        let _ = stated.set(monitor);
+        admission(&remembered, &authority, number, hub, monitor)
+    });
     let mut held = Held::new(number, address);
     let mut advertising = None;
-    let mut streams = Streams::new(&relay.embedding, admitted.id());
+    let mut streams = Streams::new(&relay.embedding, admitted.id()).of(instance);
     limited(&stream);
     let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
