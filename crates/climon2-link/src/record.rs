@@ -190,14 +190,16 @@ pub enum RelayClose {
     NotPaired = 4,
     /// The relay is on hold.
     OnHold = 5,
-    /// The relay is busy with another hub monitor.
+    /// The relay is busy with another hub home.
     Busy = 6,
-    /// A newly paired hub monitor replaced this one.
+    /// A new pairing replaced this hub home's link.
     Replaced = 7,
     /// The other end broke the protocol.
     ProtocolViolation = 8,
-    /// The hub monitor's own newer connection is the link now.
+    /// A newer connection of the same monitor instance is the link now.
     Superseded = 9,
+    /// The relay has as many linked monitors of the hub home as it takes.
+    Full = 10,
 }
 
 impl Reason for RelayClose {
@@ -213,6 +215,7 @@ impl Reason for RelayClose {
         Self::Replaced,
         Self::ProtocolViolation,
         Self::Superseded,
+        Self::Full,
     ];
 
     fn code(self) -> u16 {
@@ -221,7 +224,7 @@ impl Reason for RelayClose {
 }
 
 /// How each relay reason reads, as the Close page names it, by code from 1.
-const RELAY_NAMES: [&str; 9] = [
+const RELAY_NAMES: [&str; 10] = [
     "cut by the relay's user",
     "relay stopping",
     "relay restarting for an upgrade",
@@ -231,6 +234,7 @@ const RELAY_NAMES: [&str; 9] = [
     "replaced by a newly paired hub monitor",
     VIOLATION,
     "superseded by its own new connection",
+    "relay full",
 ];
 
 /// The reason as the Close page names it.

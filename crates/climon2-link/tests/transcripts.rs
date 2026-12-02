@@ -80,7 +80,7 @@ fn at(seconds: u64) -> Cue {
 /// A relay that remembers the hub monitor of the frozen vector and refuses
 /// it with `reason`.
 fn refusing(reason: RelayClose) -> RelayEnd {
-    relay_end(relay_key(), &[hub_key().public()]).admitting(move |_| Some(reason))
+    relay_end(relay_key(), &[hub_key().public()]).admitting(move |_, _| Some(reason))
 }
 
 /// A scenario of a link connection between the frozen vector's two ends,
@@ -201,6 +201,13 @@ fn revision_1() -> Vec<Scenario> {
             "The link connection of handshake to a relay that refuses it as replaced\n\
              by a newly paired hub monitor: Close alone, \"replaced\" (7).",
             || refusing(RelayClose::Replaced),
+        ),
+        refusal(
+            "refusal-full",
+            "The link connection of handshake to a relay that already has as many
+             linked monitors of the hub home as it takes: Close alone, \"relay full\"
+             (10).",
+            || refusing(RelayClose::Full),
         ),
         linking(
             "link",
@@ -403,6 +410,7 @@ fn rev_07_each_transcript_is_the_exchange_it_names() {
         ("refusal-on-hold", RelayClose::OnHold),
         ("refusal-busy", RelayClose::Busy),
         ("refusal-replaced", RelayClose::Replaced),
+        ("refusal-full", RelayClose::Full),
     ];
     for (name, reason) in refusals {
         let (hub, relay, _) = replayed(name);

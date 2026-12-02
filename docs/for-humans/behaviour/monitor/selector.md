@@ -135,7 +135,7 @@ The dialog lists every relay the [hub monitor](../../../../GLOSSARY.md#monitor-l
 remembers, one row each: its name, its state, the release its relay named on
 its last link in this run (`-` until then), the address the monitor dials, and
 the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
-`Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
+`Relay full`, `Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
 them, `Pair again` for a relay that no longer remembers this monitor, and
 `Dialling` until a dial says how it went. Up and Down move the highlight. A
 detail strip under the table gives the highlighted relay's key fingerprint and
@@ -212,13 +212,14 @@ items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/is
 While a relay's link is down, each of its rows without a final outcome
 says why in place of its status, sorting where Disconnected rows sort,
 until a link to it is established again. Every way a link ends maps onto
-one of the first four labels, and a dial its user asked for shows the
-fifth until it links or fails:
+one of the first five labels, and a dial its user asked for shows the
+sixth until it links or fails:
 
 | Label | The link ended because | What the hub monitor does |
 |---|---|---|
 | `Link lost` | it was lost, or a dial failed; the relay stopped, restarted for an upgrade, or took a newer connection from this monitor; either end broke the protocol | redials it after the backoff (every minute after a protocol violation) |
-| `On hold` | the relay's user cut the link or holds the relay, or another hub monitor has it or replaced this one | retries every minute |
+| `On hold` | the relay's user cut the link or holds the relay, or another [hub home](../../../../GLOSSARY.md#monitor-links) has it or replaced this one | retries every minute |
+| `Relay full` | the relay already links 8 monitors of this climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)) | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
 | `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
 | `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |

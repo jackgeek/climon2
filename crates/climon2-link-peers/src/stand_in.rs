@@ -266,7 +266,7 @@ impl Advertiser {
             );
             let refused = self.refusal.filter(|&(taken, _)| linked >= taken);
             if let Some((_, reason)) = refused {
-                link = link.admitting(move |_| Some(reason));
+                link = link.admitting(move |_, _| Some(reason));
             }
             linked += 1;
             let mut wire = Wire {

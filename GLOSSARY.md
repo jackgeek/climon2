@@ -334,6 +334,14 @@ _Avoid_: Link version, protocol version
 The remembered trust between one hub monitor and one relay, created by a link invitation and ended when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
 
+**Hub home**:
+A relay's remembered entry for one pairing: the climon2 home whose monitors may link with that relay, whatever number of them do.
+_Avoid_: Hub, hub machine, remembered hub
+
+**Linked monitor**:
+One monitor of a hub home, as a relay sees it while that monitor's link with the relay is established.
+_Avoid_: Connected monitor, hub connection, link holder
+
 **Monitor instance ID**:
 The random value that tells one running monitor apart from the other monitors of its climon2 home on a monitor link.
 _Avoid_: Monitor ID, monitor number, process ID

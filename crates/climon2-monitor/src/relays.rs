@@ -49,8 +49,8 @@ impl std::fmt::Display for Paired {
 pub struct RelayView {
     pub relay: PublicKey,
     pub name: String,
-    /// `Linked`, `Link lost`, `On hold`, `Upgrade`, `Disconnected` or
-    /// `Pair again`; `Dialling` until the first dial since the monitor
+    /// `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`,
+    /// `Disconnected` or `Pair again`; `Dialling` until the first dial since the monitor
     /// started or its user acted says how it went.
     pub state: &'static str,
     /// The release its relay named when it last linked in this run.
@@ -210,14 +210,18 @@ mod tests {
         );
     }
 
-    /// #474, item 2: the six states, and Dialling until a dial says how
-    /// it went.
+    /// #474, item 2, and spec #705, A4: the seven states, and Dialling
+    /// until a dial says how it went.
     #[test]
     fn each_standing_shows_its_state() {
+        use climon2_link::{Ended, Link, Opening, RelayClose};
+        let refused = Link::Ended(Ended::Closed(RelayClose::Full));
+        let full = redial::ended(&Opening::Pending, &refused);
         let states = [
             (Standing::Dialling, "Dialling"),
             (Standing::Linked, "Linked"),
             (down(redial::LOST, None), "Link lost"),
+            (down(full, None), "Relay full"),
             (down(redial::DISCONNECTED, None), "Disconnected"),
             (down(redial::NOT_PAIRED, None), "Pair again"),
             (down(redial::incompatible(Behind::Monitor), None), "Upgrade"),
