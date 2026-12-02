@@ -1,25 +1,105 @@
 //! Test-only hooks: compiled only with `test-hooks`, which release builds
 //! never enable (ADR 0004).
+//!
+//! The relay's clock reads as the file `CLIMON2_RELAY_CLOCK` names says
+//! (`climon2_platform::hook_clock`). A number moves the relay's long timers
+//! on by that many milliseconds (#515), so that a packaged scenario can
+//! wait out a minute or a day (monitor-link acceptance, Durations); each
+//! connection's link keeps the system's clock. `=` and a number makes the
+//! long timers and every connection's link stand still that many
+//! milliseconds past what the clock read when it first found that form, so
+//! that a scenario can hold the silence threshold on a clock no slow
+//! machine moves. Without the variable, or before the file says either,
+//! nothing is moved.
+use climon2_platform::hook_clock::{self, HookClock};
+use std::{sync::OnceLock, time::Duration};
 
-/// How far the relay's long timers are moved on (#515): by the
-/// milliseconds held in the file `CLIMON2_RELAY_CLOCK` names, so that a
-/// packaged scenario can wait out a minute or a day (monitor-link
-/// acceptance, Durations). Without the variable, or with a file that
-/// holds no number, they are not moved.
-pub(crate) fn moved() -> std::time::Duration {
-    let file = std::env::var_os("CLIMON2_RELAY_CLOCK");
-    let held = file.and_then(|file| std::fs::read_to_string(file).ok());
-    let millis = held.and_then(|held| held.trim().parse().ok());
-    std::time::Duration::from_millis(millis.unwrap_or(0))
+/// The relay's hook clock.
+fn clock() -> &'static HookClock {
+    static CLOCK: OnceLock<HookClock> = OnceLock::new();
+    CLOCK.get_or_init(|| HookClock::named_by("CLIMON2_RELAY_CLOCK"))
+}
+
+/// The time the relay's long timers run on while this process's clock
+/// reads `system`.
+pub(crate) fn long_time(system: Duration) -> Duration {
+    long(clock(), system)
+}
+
+fn long(clock: &HookClock, system: Duration) -> Duration {
+    clock.read(system).time
+}
+
+/// The time the calling thread steps its connection's link at while this
+/// process's clock reads `system`.
+pub(crate) fn link_time(system: Duration) -> Duration {
+    link(clock(), system)
+}
+
+/// `system`, unless `clock` stands still: a number in its file moves the
+/// long timers only, since a link moved on 15 seconds is lost.
+fn link(clock: &HookClock, system: Duration) -> Duration {
+    let reading = clock.read(system);
+    hook_clock::step(reading.still);
+    reading.still.map_or(system, |_| reading.time)
+}
+
+/// The step this thread just made left its link established. On a clock
+/// that stands still the log says so, once for each reading: the step ends
+/// a link that has heard nothing for too long at its reading before it
+/// does anything else, so the line shows that the link's timers were
+/// evaluated at that reading and kept the link.
+pub(crate) fn link_kept() {
+    hook_clock::kept("link", hook_clock::stepped());
 }
 
 #[cfg(test)]
 mod tests {
-    /// Without `CLIMON2_RELAY_CLOCK`, which no unit test sets, the relay's
-    /// long timers are not moved at all.
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// A clock whose file holds `text`, and the file's folder.
+    fn holding(text: &str) -> (HookClock, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clock");
+        std::fs::write(&file, text).unwrap();
+        (HookClock::of(Some(file)), folder)
+    }
+
+    /// Without `CLIMON2_RELAY_CLOCK`, which no unit test sets, neither the
+    /// relay's long timers nor its links are moved at all.
     #[test]
-    fn without_the_variable_the_timers_are_not_moved() {
+    fn without_the_variable_nothing_is_moved() {
         assert_eq!(std::env::var_os("CLIMON2_RELAY_CLOCK"), None);
-        assert_eq!(super::moved(), std::time::Duration::ZERO);
+        assert_eq!(long_time(SECOND * 3), SECOND * 3);
+        assert_eq!(link_time(SECOND * 3), SECOND * 3);
+        assert_eq!(hook_clock::stepped(), None);
+    }
+
+    /// A number moves the long timers on and leaves each link the system's
+    /// clock.
+    #[test]
+    fn a_number_moves_only_the_long_timers() {
+        let (clock, _folder) = holding("60000");
+        assert_eq!(long(&clock, SECOND), SECOND * 61);
+        assert_eq!(link(&clock, SECOND), SECOND);
+        assert_eq!(hook_clock::stepped(), None);
+    }
+
+    /// A standstill stops the long timers and every link at the same
+    /// reading, and a link's thread knows how far past the origin it
+    /// stepped.
+    #[test]
+    fn a_standstill_stops_the_long_timers_and_the_links() {
+        let (clock, _folder) = holding("=14999");
+        let stood = SECOND + Duration::from_millis(14_999);
+        assert_eq!(long(&clock, SECOND), stood);
+        assert_eq!(long(&clock, SECOND * 40), stood);
+        assert_eq!(link(&clock, SECOND * 50), stood);
+        assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(14_999)));
+        link_kept();
+        let again = hook_clock::kept_line("link", hook_clock::stepped());
+        assert_eq!(again, None, "said by link_kept");
     }
 }
