@@ -679,6 +679,16 @@ two.
 A mutant's run stops at its first failing test program and ends the others,
 so a killed mutant costs no more than that program.
 
+Each test program also has a timeout of its own there. The run that measures
+the stage timeouts notes how long each program takes, and each gets 10 times
+its longest run, and at least ten seconds. A mutant that makes one program
+hang is then killed at that program's timeout. Without it the mutant waited
+out its stage's, which is 10 times the run of every program in the stage: 36
+seconds for the library tests and 288 for the monitor's integration tests, in
+a gate where 15 of 113 mutants hung. The load rounds run their suites under
+the same program timeouts, so a program that load alone would push past its
+timeout fails the measurement before any mutant runs.
+
 ## The Mac's test threads
 
 The Mac's gate runs its tests 4 at a time as well

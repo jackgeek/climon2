@@ -682,6 +682,33 @@ fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_mad
     assert_eq!(orders(&fixture), ["unit\nslow\n"], "{output}");
 }
 
+/// Gate speed-up (2026-12-02): workers run each test program under its own measured
+/// timeout, so the load suites do too. A program that load pushes past its timeout would
+/// be a killed mutant in a worker; here it fails the measurement, named.
+#[test]
+fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
+    let fixture = staged("", 30.0).at_once(Some("2"));
+    // Under load the integration test takes six seconds.
+    fs::write(
+        fixture.root().join("stage-timeouts.json.programs"),
+        r#"{"load-fixture tests/slow.rs": 2.0, "load-fixture unittests src/lib.rs": 600.0}"#,
+    )
+    .unwrap();
+    let (success, output) = fixture.measure(1, 1);
+    assert!(!success, "{output}");
+    assert!(output.contains("--test slow"), "{output}");
+    let logs = fixture.logs();
+    let suite = logs
+        .iter()
+        .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
+        .unwrap();
+    let text = fs::read_to_string(suite).unwrap();
+    assert!(
+        text.contains("Killed `load-fixture tests/slow.rs`: it outlived its 2.0s program timeout"),
+        "{text}"
+    );
+}
+
 /// The owner kept the load measurement so a load-sensitive run cannot pass as a killed mutant:
 /// a stage that fails, or outlives its stage timeout, under load fails the measurement, and
 /// that suite runs no later stage.

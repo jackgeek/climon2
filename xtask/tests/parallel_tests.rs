@@ -30,6 +30,8 @@ fn {name}() {{
     assert!(env::var_os("CARGO").is_some());
     assert_eq!(env::var_os("CLIMON2_TEST_JOBS"), None);
     assert_eq!(env::var_os("CLIMON2_TESTS_ABANDON"), None);
+    assert_eq!(env::var_os("CLIMON2_TEST_PROGRAM_TIMES"), None);
+    assert_eq!(env::var_os("CLIMON2_TEST_PROGRAM_TIMEOUTS"), None);
     assert_eq!(env::args().nth(1).as_deref(), Some("--test-threads=1"));
     fs::write(Path::new(&notes).join("{name}"), std::process::id().to_string()).unwrap();
     if let Ok(awaited) = env::var("FIXTURE_AWAIT_{name}") {{
@@ -118,6 +120,8 @@ impl Workspace {
             // What the quality scripts set, which no test program may see.
             .env("CLIMON2_TEST_JOBS", jobs)
             .env_remove("CLIMON2_TESTS_ABANDON")
+            .env_remove("CLIMON2_TEST_PROGRAM_TIMES")
+            .env_remove("CLIMON2_TEST_PROGRAM_TIMEOUTS")
             .env_remove("FIXTURE_FAIL");
         // A gate's coverage run builds instrumented, into its own folder.
         for inherited in [
@@ -282,4 +286,64 @@ fn an_abandoning_run_ends_at_the_first_failure_while_other_programs_still_run() 
         alive,
         "the hung program was gone before its caller ended it"
     );
+}
+
+/// Gate speed-up (2026-12-02): a mutant that made one test program hang held its run for
+/// the whole stage's timeout, ten times the run of every program in the stage. Told
+/// where, the script notes how long each passing program took, by its package and what it
+/// tests, keeping a longer time already noted; and given timeouts by those names, it
+/// kills a program that outlives its own, which has then failed, while the others run on.
+#[test]
+fn each_program_is_timed_and_one_that_outlives_its_own_timeout_is_killed() {
+    let workspace = Workspace::new();
+    let times = workspace.temp.path().join("times.json");
+    fs::write(&times, r#"{"first tests/meet.rs": 5000.0}"#).unwrap();
+    let output = workspace
+        .command("4", &[])
+        .env("CLIMON2_TEST_PROGRAM_TIMES", &times)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let noted: std::collections::BTreeMap<String, f64> =
+        serde_json::from_str(&fs::read_to_string(&times).unwrap()).unwrap();
+    let names: Vec<_> = noted.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "first tests/meet.rs",
+            "first unittests src/lib.rs",
+            "second tests/meet.rs",
+            "second unittests src/lib.rs",
+        ]
+    );
+    assert_eq!(
+        noted["first tests/meet.rs"], 5000.0,
+        "the longer time is kept"
+    );
+    assert!(noted["second tests/meet.rs"] < 300.0, "{noted:?}");
+
+    let workspace = Workspace::new();
+    let timeouts = workspace.temp.path().join("timeouts.json");
+    let limits = r#"{"second tests/meet.rs": 1.5, "first tests/meet.rs": 600.0}"#;
+    fs::write(&timeouts, limits).unwrap();
+    let output = workspace
+        .command("4", &["--no-fail-fast"])
+        .env("CLIMON2_TEST_PROGRAM_TIMEOUTS", &timeouts)
+        // Waits for a test that never runs: only its timeout ends it.
+        .env("FIXTURE_AWAIT_second_meet", "nothing")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert_eq!(output.status.code(), Some(101), "{text}");
+    assert!(
+        text.contains("Killed `second tests/meet.rs`: it outlived its 1.5s program timeout"),
+        "{text}"
+    );
+    assert!(
+        text.contains("error: test failed, to rerun pass `-p second --test meet`"),
+        "{text}"
+    );
+    for passed in ["first_unit", "first_meet", "second_unit"] {
+        assert!(text.contains(&format!("{passed} ... ok")), "{text}");
+    }
 }

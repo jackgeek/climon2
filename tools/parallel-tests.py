@@ -24,12 +24,22 @@ hold `--no-fail-fast`; those already running finish. When the environment variab
 running programs to its caller, which must end them: a mutant's run does, so that a
 killed mutant costs no more than its first failing program.
 
-The test programs do not see `CLIMON2_TEST_JOBS`, by which the quality scripts are
-told to use this, or `CLIMON2_TESTS_ABANDON`: a test that runs those scripts decides
-for itself.
+A hung test program would otherwise hold its run until its caller's timeout for the
+whole run, which for a mutant is ten times a stage of dozens of programs. So each
+program can have a timeout of its own. Where `CLIMON2_TEST_PROGRAM_TIMES` names a file,
+this notes there how long each passing program took, in seconds by the program's name
+(its package, then what Cargo's `Running` line says it tests), keeping the longer time
+where the file already has one. Where `CLIMON2_TEST_PROGRAM_TIMEOUTS` names a file of
+timeouts by those names, a program that outlives its own is killed and has failed, with
+exit status 124.
+
+The test programs see none of these variables, nor `CLIMON2_TEST_JOBS`, by which the
+quality scripts are told to use this: a test that runs those scripts decides for
+itself.
 """
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import json
 import os
 from pathlib import Path
 import re
@@ -44,7 +54,12 @@ from typing import NamedTuple
 # Cargo's exit status for failed tests.
 FAILED = 101
 # Set for this script and its callers only, never for a test program.
-PRIVATE = ("CLIMON2_TEST_JOBS", "CLIMON2_TESTS_ABANDON")
+PRIVATE = (
+    "CLIMON2_TEST_JOBS", "CLIMON2_TESTS_ABANDON", "CLIMON2_TEST_PROGRAM_TIMES",
+    "CLIMON2_TEST_PROGRAM_TIMEOUTS",
+)
+# A test program killed at its timeout exits as `timeout` does.
+TIMED_OUT = 124
 # Cargo's line before it starts a test program: what the program tests, and its path.
 RUNNING = re.compile(r"^\s+Running (unittests )?(\S+) \((.+)\)$")
 PRINTING = threading.Lock()
@@ -126,18 +141,38 @@ def rerun(program, heading):
     return f"-p {package} {selection}"
 
 
-def run_program(program, heading):
+def named(program, heading):
+    """The name a program's time and timeout go by: its package, then what it tests."""
+    running = RUNNING.match(heading)
+    tested = f"{running[1] or ''}{running[2]}" if running else Path(program.command[0]).name
+    return f"{program.environment.get('CARGO_PKG_NAME', '?')} {tested}"
+
+
+def run_program(program, heading, timeout=None, times=None):
     """Runs one test program as Cargo would have, prints its output whole under
-    `heading`, and returns its exit status."""
+    `heading`, and returns its exit status: TIMED_OUT once it outlives `timeout`
+    seconds, when it is killed. A passing program's seconds go in `times`, if given."""
+    started = time.monotonic()
     with tempfile.TemporaryFile() as output:
-        code = subprocess.run(
-            program.command, cwd=program.folder, env=program.environment,
-            stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-        ).returncode
+        try:
+            code = subprocess.run(
+                program.command, cwd=program.folder, env=program.environment,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                timeout=timeout,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            code = TIMED_OUT
+        if code == 0 and times is not None:
+            times[named(program, heading)] = time.monotonic() - started
         with PRINTING:
             print(heading, flush=True)
             output.seek(0)
             sys.stdout.buffer.write(output.read())
+            if code == TIMED_OUT:
+                print(
+                    f"Killed `{named(program, heading)}`: "
+                    f"it outlived its {timeout:.1f}s program timeout"
+                )
             if code:
                 print(f"error: test failed, to rerun pass `{rerun(program, heading)}`")
             if code < 0:
@@ -168,6 +203,24 @@ def run_all(runs, jobs, keep_going, abandon):
     return passed
 
 
+def program_timeouts():
+    """Each program's timeout by its name, where the caller gave them."""
+    path = os.environ.get("CLIMON2_TEST_PROGRAM_TIMEOUTS")
+    return {} if path is None else json.loads(Path(path).read_text())
+
+
+def note_times(times):
+    """Adds `times` to the file the caller named for them, if it named one, keeping the
+    longer time of a program the file already holds."""
+    path = os.environ.get("CLIMON2_TEST_PROGRAM_TIMES")
+    if path is None:
+        return
+    noted = json.loads(Path(path).read_text()) if Path(path).is_file() else {}
+    for name, seconds in times.items():
+        noted[name] = max(seconds, noted.get(name, 0.0))
+    Path(path).write_text(json.dumps(noted))
+
+
 def main(arguments):
     cargo, jobs, *rest = arguments
     if "--no-run" in split(rest)[0]:
@@ -177,16 +230,18 @@ def main(arguments):
         code, programs, headings = listed(cargo, rest, notes)
     if code:
         return code
-    runs = [
-        (lambda program=program: run_program(
-            program,
-            headings.get(Path(program.command[0]).name, f"     Running {program.command[0]}"),
-        ))
-        for program in programs
-    ]
+    timeouts, times = program_timeouts(), {}
+
+    def run(program):
+        fallback = f"     Running {program.command[0]}"
+        heading = headings.get(Path(program.command[0]).name, fallback)
+        return run_program(program, heading, timeouts.get(named(program, heading)), times)
+
+    runs = [(lambda program=program: run(program)) for program in programs]
     passed = run_all(
         runs, int(jobs), "--no-fail-fast" in rest, "CLIMON2_TESTS_ABANDON" in os.environ,
     )
+    note_times(times)
     print(
         f"Ran {len(runs)} test programs, {jobs} at a time, in "
         f"{time.monotonic() - started:.1f}s.",
