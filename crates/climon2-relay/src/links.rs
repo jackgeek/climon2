@@ -1235,6 +1235,11 @@ mod tests {
                 (1, 0),
                 "{shown:?}"
             );
+            // The first monitor's socket has lingered unread until here, with
+            // its link's end already recorded and the second monitor linked.
+            // Closing it lets the relay's wait for it end at once: left alone
+            // the relay waits a second for a monitor that reads nothing.
+            drop(wire);
             let counters = "relay link counters hub=\"lingerer\"";
             relay.until(|_| crate::tests::everywhere().contains(counters));
             let log = crate::tests::everywhere();
