@@ -81,7 +81,7 @@ impl Monitor {
     /// While a dial of `relay` its user asked for is under way, its rows
     /// say `Dialling` and recover as it is retried (owner decision on #512,
     /// 2026-11-29).
-    fn dialling(&mut self, relay: &PublicKey) {
+    pub(super) fn dialling(&mut self, relay: &PublicKey) {
         if self.remote.standing(relay) != Some(Standing::Dialling) {
             return;
         }
