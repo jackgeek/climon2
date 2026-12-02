@@ -336,6 +336,64 @@ fn a_run_of_unit_and_integration_tests_is_made_as_two_each_with_its_timeout() {
     );
 }
 
+/// The stage timeouts file `text` holds, by stage.
+fn timeouts(text: &str) -> std::collections::BTreeMap<String, f64> {
+    serde_json::from_str(text).unwrap()
+}
+
+/// The mutator runs the unmutated suite itself, unloaded, before any worker starts. Where
+/// `CLIMON2_MUTATION_MEASURE` gives a timeout factor, that run times the suite's runs and
+/// writes their timeouts, so the gate makes no run of the suite only to time it. A
+/// worker's run applies what was written and writes nothing.
+#[test]
+fn the_mutators_own_run_of_the_suite_measures_the_timeouts_where_asked() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let file = root.join("measured.json");
+    let run = |folder: &Path| {
+        fixture
+            .command(&[], folder)
+            .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", &file)
+            .env("CLIMON2_MUTATION_MEASURE", "10")
+            .output()
+            .unwrap()
+    };
+
+    let output = run(&root);
+    assert!(output.status.success(), "{output:?}");
+    let measured = timeouts(&fs::read_to_string(&file).unwrap());
+    let keys: Vec<_> = measured.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["-p alpha", "-p beta", "suite"]);
+    assert_eq!(measured["-p alpha"], 60.0);
+    // It ran in the warm build, in place.
+    let built = fs::read_to_string(root.join("target/mutation-tests/built")).unwrap();
+    assert!(built.lines().all(|line| line == "in place"), "{built}");
+
+    let written = r#"{"-p alpha": 61.0, "-p beta": 61.0, "suite": 600.0}"#;
+    fs::write(&file, written).unwrap();
+    let output = run(&fixture.overlay("first", "crates/alpha/src/lib.rs"));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+}
+
+/// A suite that fails unmutated fails the mutator's own run, measuring or not.
+#[test]
+fn a_measuring_run_of_a_failing_suite_fails() {
+    let mut fixture = Fixture::new();
+    fixture.failure = Some("test");
+    let root = fixture.root();
+    let output = fixture
+        .command(&[], &root)
+        .env(
+            "CLIMON2_MUTATION_STAGE_TIMEOUTS",
+            root.join("measured.json"),
+        )
+        .env("CLIMON2_MUTATION_MEASURE", "10")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+}
+
 /// A test may start a program that an earlier run of the suite builds, as the CLI's
 /// tests start the daemon. A kept build holds that program as some earlier mutant or
 /// gate left it, or not at all once Cargo forgot its package.
