@@ -598,14 +598,20 @@ const SLOW: &str = "#[test]\nfn slow() {\n    if !load_fixture::under_load() {\n
 
 /// A fixture whose library test does `unit_under_load` under load, with the integration test
 /// `slow`, and hand-written stage timeouts for `--lib` and `--test slow`, with the suite's
-/// timeout, which is too short for any run and no stage here.
+/// timeout, `suite_timeout`, which is no stage here but the limit of each suite's whole run.
 fn staged(unit_under_load: &str, library_timeout: f64) -> Fixture {
+    staged_within(unit_under_load, library_timeout, 600.0)
+}
+
+fn staged_within(unit_under_load: &str, library_timeout: f64, suite_timeout: f64) -> Fixture {
     let fixture = Fixture::new(&STAGED.replace("UNIT_UNDER_LOAD", unit_under_load));
     fs::create_dir(fixture.root().join("tests")).unwrap();
     fs::write(fixture.root().join("tests/slow.rs"), SLOW).unwrap();
     fs::write(
         fixture.root().join("stage-timeouts.json"),
-        format!(r#"{{"--lib": {library_timeout:.1}, "--test slow": 30.0, "suite": 0.001}}"#),
+        format!(
+            r#"{{"--lib": {library_timeout:.1}, "--test slow": 30.0, "suite": {suite_timeout:.1}}}"#
+        ),
     )
     .unwrap();
     fixture
@@ -640,6 +646,40 @@ fn each_load_suite_runs_the_workers_stages_in_order_under_their_own_timeouts() {
         ["unit\nslow\nunit\nslow\n", "unit\nslow\nunit\nslow\n"],
         "{output}"
     );
+}
+
+/// Gate speed-up (owner decision, 2026-12-02): the stage timeouts hold the suite's, which
+/// `test-mutation.py` measured in an unloaded run of the suite just before. The load
+/// measurement takes that as the mutation timeout and makes no unloaded run of its own:
+/// it used to run the suite once more only to time it. A suite whose whole run, stages
+/// and all, outlives it is killed at it, as a mutant's run is.
+#[test]
+fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_made() {
+    let fixture = staged("", 5.0);
+    let (success, output) = fixture.measure(1, 1);
+    assert!(success, "{output}");
+    assert!(
+        output.contains("The mutation timeout is 600.0s, from the stage timeouts"),
+        "{output}"
+    );
+    assert!(!output.contains("Unloaded baseline"), "{output}");
+    let names = |fixture: &Fixture| {
+        let mut names: Vec<_> = fixture
+            .logs()
+            .iter()
+            .map(|log| log.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&fixture), ["r1-worker-1.log", "warm.log"]);
+
+    // Under load the integration test takes six seconds: past a three-second timeout.
+    let fixture = staged_within("", 5.0, 3.0);
+    let (success, output) = fixture.measure(1, 1);
+    assert!(!success, "{output}");
+    assert!(output.contains("the 3.0s mutation timeout"), "{output}");
+    assert_eq!(orders(&fixture), ["unit\nslow\n"], "{output}");
 }
 
 /// The owner kept the load measurement so a load-sensitive run cannot pass as a killed mutant:
