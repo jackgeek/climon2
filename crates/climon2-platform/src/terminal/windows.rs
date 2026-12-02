@@ -688,6 +688,8 @@ impl Prompt {
     fn take_record(&mut self) -> io::Result<Option<Input>> {
         match wait_records(self.input.as_handle(), 1) {
             Ok(records) => {
+                #[cfg(feature = "test-hooks")]
+                trace(&records);
                 self.typed.extend(self.keys.feed(&records));
                 Ok(None)
             }
@@ -733,6 +735,44 @@ impl Drop for ConsoleHandler {
 impl Drop for Prompt {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+/// Test hook: appends one line for each record a prompt took to the file
+/// `CLIMON2_PROMPT_TRACE` names, so a test whose key started nothing can
+/// say whether the key reached the prompt.
+#[cfg(feature = "test-hooks")]
+fn trace(records: &[INPUT_RECORD]) {
+    let Some(path) = std::env::var_os("CLIMON2_PROMPT_TRACE") else {
+        return;
+    };
+    let lines: String = records.iter().map(described).collect();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(lines.as_bytes());
+    }
+}
+
+/// One line saying what `record` is: a key with its direction, character,
+/// virtual key and repeat count; a window size; or another type's number.
+#[cfg(feature = "test-hooks")]
+fn described(record: &INPUT_RECORD) -> String {
+    match u32::from(record.EventType) {
+        KEY_EVENT => {
+            // SAFETY: a key record's active member is its key event.
+            let key = unsafe { record.Event.KeyEvent };
+            // SAFETY: the character is UTF-16 under ReadConsoleInputW.
+            let unit = unsafe { key.uChar.UnicodeChar };
+            format!(
+                "key down={} unit={unit:04x} vk={:02x} repeat={}\n",
+                key.bKeyDown, key.wVirtualKeyCode, key.wRepeatCount
+            )
+        }
+        WINDOW_BUFFER_SIZE_EVENT => "size\n".to_owned(),
+        other => format!("other {other}\n"),
     }
 }
 
@@ -839,6 +879,21 @@ mod tests {
         record.Event.KeyEvent.wRepeatCount = repeat;
         record.Event.KeyEvent.uChar.UnicodeChar = unit;
         record
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn a_traced_record_says_what_it_is() {
+        assert_eq!(
+            described(&key(0x0d, true, 1)),
+            "key down=1 unit=000d vk=00 repeat=1\n"
+        );
+        assert_eq!(described(&resize()), "size\n");
+        let focus = INPUT_RECORD {
+            EventType: 0x10,
+            ..INPUT_RECORD::default()
+        };
+        assert_eq!(described(&focus), "other 16\n");
     }
 
     fn resize() -> INPUT_RECORD {
