@@ -132,20 +132,25 @@ pub(super) fn abandonable<T: Send + 'static>(
     dial: impl FnOnce() -> T + Send + 'static,
     mut abandoned: impl FnMut() -> bool,
 ) -> io::Result<Option<T>> {
-    let (done, dialled) = mpsc::channel();
-    thread::Builder::new()
-        .name("relay dial".into())
-        .spawn(move || {
-            let _ = done.send(dial());
-        })?;
+    let dialled = started(dial)?;
     loop {
-        if let Some(dialled) = waited(&dialled)? {
-            return Ok(Some(dialled));
-        }
-        if abandoned() {
-            return Ok(None);
+        match waited(&dialled) {
+            Ok(None) if !abandoned() => {}
+            settled => return settled,
         }
     }
+}
+
+/// Starts `dial` on a thread of its own: where it gives its result.
+fn started<T: Send + 'static>(
+    dial: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<mpsc::Receiver<T>> {
+    let (done, dialled) = mpsc::channel();
+    let run = move || drop(done.send(dial()));
+    thread::Builder::new()
+        .name("relay dial".into())
+        .spawn(run)?;
+    Ok(dialled)
 }
 
 /// What the dial gives on `dialled` within one [`REST`], if it gives
