@@ -1603,14 +1603,38 @@ per home holds its links (the storage resolution of #407, items 13-15).
   disconnect or a reconnect of a relay another monitor forgot meanwhile
   is refused with `this relay is no longer remembered`; forgetting it
   again succeeds and says nothing.
-- **`c2 monitor list` has no live state for now** (`listing.rs`). The one
-  status file the holding monitor wrote, `links/links-status.json`, went
-  with the holder: no monitor writes it, and `listing::list` reads
-  neither it nor `links/monitor.lock`. Until each monitor writes a status
-  file of its own (#712; spec #705, S1 to S6), `list` gives what the
-  store knows, with a monitor running as with none: a record that says
-  Disconnected or Pair again gives the state and why, and a connected
-  relay's state and release are unknown.
+- **`c2 monitor list` gives the best live state** (`listing.rs`,
+  `status.rs`, `remote/published.rs`; #712, spec #705, S1 to S6). Each
+  running monitor writes the live state, release and reason of each of
+  its relays' links to an owner-only file of its own,
+  `links/status/<name>.json`, whenever they change, and holds the lock on
+  `links/status/<name>.lock` (`home_lock`) for as long as it runs;
+  `<name>` is its monitor instance ID (`Greeting`), all 32 hexadecimal
+  digits, so a status file matches the relay's log line for that monitor.
+  The folder is
+  owner-only too (`KeyStore`). A file whose lock is free is stale:
+  `listing::list` reads only the files of running monitors and deletes
+  the stale ones it finds, and so does a monitor as it starts. A running
+  monitor's damaged status file is skipped with a warning in the log
+  (`status file skipped`), and the others still count; `c2 monitor list`
+  writes that warning to the CLI's general log. Each relay
+  is listed once: `Linked` if any running monitor is linked, otherwise the
+  first of `Dialling`, `Link lost`, `Relay full`, `On hold` and `Upgrade`
+  that any reports, then any other, with the reason and release of the
+  monitor whose state was chosen. A record that says Disconnected or Pair
+  again gives the state and why whatever the monitors report. With none
+  running, the store alone gives the state. A `links/links-status.json`
+  or `links/monitor.lock` an earlier build left is never read. A sweep
+  deletes a monitor's files only while it holds that monitor's lock
+  itself (`home_lock::Held::remove`). A starting monitor that a sweep
+  came between making its lock file and locking it finds, on Unix, that
+  its path no longer names the file it locked (`Held::names`) and, on
+  Windows, that the file is gone, and makes and locks it again. If a
+  later change keeps the instance ID across restarts, a restarted monitor
+  takes over its own stale file, since the sweep and the starter both try
+  the lock first. A known limit: a
+  monitor that hangs keeps its lock, so its last states are trusted until
+  it ends (S5).
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named

@@ -281,7 +281,7 @@ hold the numbers the scenarios quote.
 | CMD-01 | Run each `c2 monitor` verb by its full name and one-letter shortcut, bare `c2 monitor`, and an unknown verb. | Each verb works under both spellings. The bare command still starts the monitor. An unknown verb is a usage error with status 2. | CM6 | Contract, Pair |
 | CMD-02 | Run `edit` with a name, an address, both and neither. Name a relay by exact name, by fingerprint prefix, ambiguously, and where one relay's name is another's fingerprint prefix. Use a host name as an address and change what it resolves to. | `edit` needs at least one flag. A relay is its exact name or an unambiguous fingerprint prefix, and the name wins a clash. No match, or several, fails with 125 and lists the matches. A host name is resolved at each dial. | CM7-9 | Contract, Pair |
 | CMD-03 | Run `edit`, `disconnect`, `reconnect` and `forget` with and without a monitor running, including when nothing would change, and `reconnect` on a relay showing `Pair again`. | Each returns once the store is written, dials nothing and prints nothing. A command that changes nothing exits 0. `forget` asks nothing. `reconnect` on `Pair again` fails with 125 and says to pair. | CM16-19 | Contract, Pair |
-| CMD-04 | Run `c2 monitor list` and `list --json` with a monitor holding the links, with none, and with a stale status file left behind. | The columns are NAME, STATE, VERSION, ADDRESS, LAST LINKED and FINGERPRINT; JSON adds the pairing date and the reason a link is down. Live state comes from an owner-only status file, trusted only while a monitor holds the links lock. Otherwise STATE shows what the store knows and the rest show `-`. | CM21-23 | Contract, Pair |
+| CMD-04 | Run `c2 monitor list` and `list --json` with two monitors in different states, after killing one outright, with none running, and with a leftover `links/links-status.json` and `links/monitor.lock`. | The columns are NAME, STATE, VERSION, ADDRESS, LAST LINKED and FINGERPRINT; JSON adds the pairing date and the reason a link is down. There is one row per relay. STATE is the best state any running monitor reports, with `Disconnected` and `Pair again` from the store overriding. Live state comes from one owner-only file per monitor in `links/status/`, trusted while its lock is held; a killed monitor's file is ignored and deleted. With none running STATE shows what the store knows and the rest `-`. The leftover files are ignored. | CM21-23, S1-S4, S6 | Contract, Pair |
 
 ## Records and secrets
 
@@ -387,12 +387,13 @@ connection.
 Not built yet: HOME-02 and HOME-09 at the Fault layer, and the last
 sentence of HOME-11: the pairer's two records of the older pairing wait for
 the work that forgets it
-([#711](https://github.com/jackgeek/climon2/issues/711)). CMD-04 keeps the wording the
-holding monitor gave it until
-[#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
-monitor writes `links/links-status.json` any more, so until then `c2
-monitor list` gives only what the store knows: `Disconnected` or `Pair
-again`, and no state or release for a relay that is connected.
+([#711](https://github.com/jackgeek/climon2/issues/711)).
+
+The S decisions rewrite CMD-04, in
+[Commands and configuration](#commands-and-configuration): each running
+monitor writes its own status file, and `c2 monitor list` gives the best
+state any of them reports
+([#712](https://github.com/jackgeek/climon2/issues/712)).
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor reads the store again every quarter of a second, in real time:

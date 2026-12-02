@@ -14,9 +14,14 @@ use std::io::Write;
 use unicode_width::UnicodeWidthStr;
 
 /// Prints the relays this home remembers: a table, or one line of JSON.
+/// What it warns of, such as a running monitor's damaged status file, goes
+/// to the CLI's general log, at the level `CLIMON2_LOG` sets (R1).
 pub(crate) fn list(json: bool) -> Result<u32, Error> {
-    let startup = Startup::read()?;
-    let listed = listing::list(&startup.home).map_err(|error| Error::new(CLIMON2_ERROR, error))?;
+    let startup = Startup::read_command()?;
+    let filter = std::env::var("CLIMON2_LOG").ok();
+    let dispatch = startup.log.dispatch(filter.as_deref())?;
+    let listed = crate::logging::everywhere(&dispatch, || listing::list(&startup.home));
+    let listed = listed.map_err(|error| Error::new(CLIMON2_ERROR, error))?;
     let text = [table, as_json][usize::from(json)](&listed);
     let written = std::io::stdout().lock().write_all(text.as_bytes());
     written.map_err(|error| Error::new(CLIMON2_ERROR, error))?;

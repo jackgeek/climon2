@@ -4,18 +4,18 @@
 //! what it knows: the name, the address, the dates, and whether its user
 //! disconnected it or it forgot this hub monitor.
 //!
-//! No monitor holds a home's links (#709; spec #705, M7), so no monitor
-//! writes the home's one live status file any more, and nothing here
-//! reads `links/monitor.lock` or a `links/links-status.json` left behind:
-//! neither says anything of the monitors that run now. Until each monitor
-//! writes a status file of its own (#712; spec #705, S1-S6), `list` gives
-//! what the store knows whether or not a monitor runs, as it always has
-//! with none running: no live state, and no release.
+//! Every running monitor of a home gives the live state of its own links,
+//! through its status file (#712; spec #705, S1-S6, `status.rs`). Each
+//! relay is listed once, in the best state any running monitor reports,
+//! with the reason and release of the monitor whose state was chosen; the
+//! store's `Disconnected` and `Pair again` override it. With no monitor
+//! running, the store alone gives the state. A `links/links-status.json`
+//! or `links/monitor.lock` an earlier build left behind is never read.
 
-use crate::{down, redial};
+use crate::{down, redial, status};
 use climon2_core::{
     layout::HomeLayout,
-    pairing::{self, Relay},
+    pairing::{self, LinkStatus, Relay},
 };
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
@@ -28,8 +28,8 @@ pub struct Listed {
     /// Its state, as the links dialog names it: none when the store says
     /// nothing of it.
     pub state: Option<String>,
-    /// The release it stated when it last linked: none until a monitor
-    /// writes its live state (#712).
+    /// The release it stated when it last linked to the running monitor
+    /// whose state was chosen.
     pub version: Option<String>,
     pub address: String,
     /// When it last linked, in seconds since the Unix epoch.
@@ -49,23 +49,56 @@ pub fn list(home: &HomeLayout) -> io::Result<Vec<Listed>> {
     }
     let store = KeyStore::open(&home.links())?;
     let relays = pairing::load_relays(&store)?;
-    Ok(relays.records().iter().map(listed).collect())
+    let live = status::live(&home.links())?;
+    let listed = relays.records().iter().map(|relay| listed(relay, &live));
+    Ok(listed.collect())
 }
 
-/// `relay` as listed: its link standing as its store record says, if it
-/// says anything.
-fn listed(relay: &Relay) -> Listed {
-    let stored = stored(relay);
+/// `relay` as listed, its link standing as the best of the `live` states
+/// of each running monitor says: what its store record says of it
+/// overrides any live state.
+fn listed(relay: &Relay, live: &[Vec<LinkStatus>]) -> Listed {
+    let best = best(live, relay);
+    let (state, why) = stored(relay).map_or_else(
+        || {
+            let state = best.map(|status| status.state.clone());
+            (state, best.and_then(|status| status.why.clone()))
+        },
+        |(state, why)| (Some(state.to_owned()), Some(why.to_owned())),
+    );
     Listed {
         name: relay.name.clone(),
-        state: stored.map(|(state, _)| state.to_owned()),
-        version: None,
+        state,
+        version: best.and_then(|status| status.release.clone()),
         address: relay.address.clone(),
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
-        why: stored.map(|(_, why)| why.to_owned()),
+        why,
     }
+}
+
+/// The best state any running monitor reports of `relay` (S2): the first
+/// reported of the most hopeful.
+fn best<'a>(live: &'a [Vec<LinkStatus>], relay: &Relay) -> Option<&'a LinkStatus> {
+    let reported = live.iter().flatten();
+    let of_relay = reported.filter(|status| status.relay_public_key == relay.relay_public_key);
+    of_relay.min_by_key(|status| rank(&status.state))
+}
+
+/// Where `state` stands among the states, the most hopeful first: any
+/// other comes after them all.
+fn rank(state: &str) -> usize {
+    let order = [
+        crate::relays::LINKED,
+        down::Label::Dialling.text(),
+        down::Label::LinkLost.text(),
+        down::Label::RelayFull.text(),
+        down::Label::OnHold.text(),
+        "Upgrade",
+    ];
+    let place = order.iter().position(|hopeful| *hopeful == state);
+    place.unwrap_or(order.len())
 }
 
 /// What the store says of `relay`'s link, as its state and why, if it

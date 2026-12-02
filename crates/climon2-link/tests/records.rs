@@ -364,6 +364,12 @@ fn home_03_a_hello_ends_with_its_monitor_instance() {
     let stated = MonitorInstance::from_bytes(wire::INSTANCE);
     assert_eq!(peer.hello.monitor_instance(), stated);
     assert_eq!(stated.short(), "8f3a510c", "as a log names it");
+    let full: String = wire::INSTANCE
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(stated.hex(), full, "as a status file is named (#712)");
+    assert!(full.starts_with("8f3a510c") && full.len() == 32);
 
     for instance in [[0x00; 16], [0xff; 16]] {
         let body = hello_body(b"2", b"", &[], 4_096);

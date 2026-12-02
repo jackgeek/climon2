@@ -1,4 +1,4 @@
-//! #513, #709 (STO-05, STO-06, STO-07, CMD-04, HOME-01; resolution #407,
+//! #513, #709, #712 (STO-05, STO-06, STO-07, CMD-04, HOME-01; resolution #407,
 //! items 7 and 13-15; resolution #478, items 16 and 22; spec #705, M1 and
 //! M6-M8): no monitor holds a home's links, so every monitor of a home
 //! dials its own, and each acts on what the link commands and the home's
@@ -9,9 +9,11 @@
 //! `c2 monitor pair` leaves it.
 
 mod common;
+#[path = "../../climon2-platform/tests/support/key_files.rs"]
+mod key_files;
 
 use climon2_core::{layout::HomeLayout, monitor::Edit};
-use climon2_link::{Ended, HubClose, Link, PublicKey};
+use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose};
 use climon2_monitor::{
     Action, Change, Event, LinkNews, Linking, Monitor, System as Clock, links, listing, remembered,
 };
@@ -366,51 +368,137 @@ fn home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link() {
     leave(&mut second);
 }
 
-/// STO-07 (ST7; spec #705, M4): a monitor records in the store when each
-/// relay last linked, and `list` gives it with what the store knows of the
-/// relay. CMD-04's live state is not written by any monitor now that none
-/// holds the links (M7): #712 rewrites this test for the status file each
-/// monitor will write, and until then `list` gives no live state and no
-/// release, with a monitor running as with none.
+/// Steps each of `monitors` until `c2 monitor list` gives the first relay
+/// as `done` wants it, and gives it; with no time bound.
+fn listed_until(
+    monitors: &mut [&mut Monitor],
+    home: &HomeLayout,
+    done: impl Fn(&listing::Listed) -> bool,
+) -> listing::Listed {
+    let deadline = Instant::now() + GENEROUS;
+    loop {
+        for monitor in monitors.iter_mut() {
+            monitor.step(&Clock, &Fake);
+        }
+        let first = listing::list(home).unwrap().remove(0);
+        if done(&first) {
+            return first;
+        }
+        assert!(Instant::now() < deadline, "listed {first:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The files in `home`'s status folder.
+fn status_files(home: &HomeLayout) -> Vec<std::path::PathBuf> {
+    let entries = std::fs::read_dir(home.links().join("status")).unwrap();
+    let mut files: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    files.sort();
+    files
+}
+
+/// Seconds since the Unix epoch, now.
+fn wall() -> u64 {
+    let now = std::time::SystemTime::now();
+    now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// CMD-04 (spec #705, S1-S4, S6) and STO-07 (ST7, M4): two monitors of one
+/// home, one linked with a relay and one it refuses as full, each write
+/// their live states to an owner-only status file of their own, under a
+/// lock each holds. `list` gives the relay once, as `Linked`, with the
+/// release the linked monitor heard. Once the linked monitor ends without
+/// leaving, its states are ignored and its files deleted, and `list` gives
+/// the other's `Relay full` and its reason. With none running it gives
+/// what the store knows. The leftover `links/links-status.json` and
+/// `links/monitor.lock` of an earlier build are neither read nor changed.
+/// Every wait is for the effect, with no time bound.
 ///
 /// STO-07 (Monitor, the hub monitor's side): when each relay last linked.
 #[test]
-fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
+fn cmd_04_each_running_monitor_writes_its_live_state_and_the_best_wins() {
     let (_directory, root) = home();
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
-    let mut monitor = started(&root);
-    let served = relay.serve_release("9.8.7", own.public());
-    served.say(session(1, "vim"));
-    until_rows(&mut monitor, &[ROW]);
     let home = layout(&root);
-    let listed = |monitor: &mut Monitor, state: Option<&str>| {
-        until(monitor, |_| {
-            let listed = listing::list(&home).unwrap();
-            listed[0].state.as_deref() == state && listed[0].last_linked_at.is_some()
+    let leftover = [
+        (home.links().join("monitor.lock"), "pid 1"),
+        (
+            home.links().join("links-status.json"),
+            r#"{"version":1,"relays":[]}"#,
+        ),
+    ];
+    for (path, contents) in &leftover {
+        std::fs::write(path, contents).unwrap();
+    }
+    let before = wall();
+    let mut monitors = [started(&root), started(&root)];
+    let hub = own.public();
+    let served = thread::scope(|scope| {
+        let refused = scope.spawn(|| relay.refuse(hub, RelayClose::Full));
+        let served = relay.serve_release("9.8.7", hub);
+        let [first, second] = &mut monitors;
+        let linked = listed_until(&mut [first, second], &home, |listed| {
+            listed.state.as_deref() == Some("Linked")
         });
-        listing::list(&home).unwrap().remove(0)
-    };
-    let linked = listed(&mut monitor, None);
-    assert_eq!((linked.version.as_deref(), linked.why), (None, None));
-    let wall = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let last = linked.last_linked_at.unwrap();
-    assert!(last.abs_diff(wall) < 60, "{last} against {wall}");
-    assert_eq!(records(&root)[0].last_linked_at, Some(last));
-    assert!(!home.links().join("links-status.json").exists());
+        assert_eq!(
+            (linked.version.as_deref(), &linked.why),
+            (Some("9.8.7"), &None)
+        );
+        let last = linked.last_linked_at.unwrap();
+        assert!((before..=wall()).contains(&last), "{last} from {before}");
+        assert_eq!(records(&root)[0].last_linked_at, Some(last));
+        refused.join().unwrap();
+        let full = |monitor: &Monitor| monitor.relays()[0].state == "Relay full";
+        let deadline = Instant::now() + GENEROUS;
+        while !(full(first) || full(second)) {
+            assert!(Instant::now() < deadline, "no monitor was refused as full");
+            first.step(&Clock, &Fake);
+            second.step(&Clock, &Fake);
+            thread::sleep(Duration::from_millis(5));
+        }
+        served
+    });
 
-    remembered::disconnect(&home, "buildbox").unwrap();
-    let disconnected = listed(&mut monitor, Some("Disconnected"));
-    assert_eq!(disconnected.why.as_deref(), Some("disconnected"));
-    let key = relay.identity.public();
-    let over = Some(climon2_monitor::LinkState::Over("disconnected"));
-    until(&mut monitor, |monitor| monitor.link_state(&key) == over);
+    let files = status_files(&home);
+    assert_eq!(files.len(), 4, "{files:?}");
+    key_files::assert_owner_only_folder(&home.links().join("status"));
+    for file in &files {
+        key_files::assert_owner_only_file(file);
+    }
+
+    // The linked monitor ends without leaving: its lock goes, its files
+    // stay until `list` finds them.
+    let linked = monitors
+        .iter()
+        .position(|monitor| monitor.relays()[0].state == "Linked")
+        .unwrap();
+    let [first, second] = monitors;
+    let (gone, mut left) = if linked == 0 {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    drop(gone);
     served.ended();
-    leave(&mut monitor);
+    let full = listed_until(&mut [&mut left], &home, |listed| {
+        listed.state.as_deref() == Some("Relay full")
+    });
+    assert_eq!(
+        (full.version, full.why.as_deref()),
+        (None, Some("relay full"))
+    );
+    assert_eq!(status_files(&home).len(), 2);
+
+    leave(&mut left);
+    drop(left);
+    let none = listing::list(&home).unwrap().remove(0);
+    assert_eq!((none.state, none.version, none.why), (None, None, None));
+    assert_eq!(status_files(&home), Vec::<std::path::PathBuf>::new());
+    for (path, contents) in &leftover {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), *contents);
+    }
 }
 
 /// Owner decision, 2026-11-29: a Reconnect while the relay waits to be

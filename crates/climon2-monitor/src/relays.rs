@@ -81,7 +81,7 @@ pub struct Offers {
 
 /// The state of a relay that forgot this hub monitor (#474, item 2).
 pub(crate) const PAIR_AGAIN: &str = "Pair again";
-const LINKED: &str = "Linked";
+pub(crate) const LINKED: &str = "Linked";
 
 /// How the links dialog lists `known`, its link standing as `standing`
 /// says at `now` on the links' clock.

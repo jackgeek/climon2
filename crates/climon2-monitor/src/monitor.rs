@@ -725,6 +725,7 @@ impl Monitor {
         self.hear(now);
         self.pairing();
         self.watched();
+        self.remote.publish();
         while let Ok((id, event)) = self.supervisor.reports.try_recv() {
             self.work.push(id, event);
         }
