@@ -127,16 +127,40 @@ fn general_log_name(role: Role, at: SystemTime, pid: u32) -> io::Result<String> 
 /// monitor's own general log and from the session's other generations, even
 /// within one second (#116's retries). The library creates the file itself.
 pub fn library_log(home: &Path, id: &SessionId, generation: u64) -> io::Result<PathBuf> {
+    instance_log(home, id, &generation.to_string())
+}
+
+/// Where a relay's library instance for session `id` logs, for the linked
+/// monitor whose monitor instance ID starts `monitor`, in that monitor's
+/// connection `generation`: a new
+/// `library-<stamp>-<pid>-<monitor>-<generation>.log`, as [`library_log`]
+/// makes one. Two monitors of one hub home count their generations apart,
+/// so they may open one session in the same second with the same
+/// generation: the monitor in the name keeps their logs apart (#746).
+pub fn relayed_library_log(
+    home: &Path,
+    id: &SessionId,
+    monitor: &str,
+    generation: u64,
+) -> io::Result<PathBuf> {
+    instance_log(home, id, &format!("{monitor}-{generation}"))
+}
+
+/// A library instance's log for session `id` in `home`, its name ending in
+/// `instance`, in that session's private log directory, which this creates.
+fn instance_log(home: &Path, id: &SessionId, instance: &str) -> io::Result<PathBuf> {
     let logs = home.join("logs");
     crate::private::private_directory(&logs)?;
     let directory = logs.join(id.as_str());
     crate::private::private_directory(&directory)?;
-    let name = format!(
-        "library-{}-{}-{generation}.log",
-        file_stamp(SystemTime::now())?,
-        std::process::id()
-    );
+    let name = instance_log_name(SystemTime::now(), std::process::id(), instance)?;
     Ok(directory.join(name))
+}
+
+/// The name of the log of the library instance `instance` that the process
+/// `pid` creates at `at`.
+fn instance_log_name(at: SystemTime, pid: u32, instance: &str) -> io::Result<String> {
+    Ok(format!("library-{}-{pid}-{instance}.log", file_stamp(at)?))
 }
 
 impl LogFile {
@@ -399,6 +423,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A monitor's library log is named by its second, its pid and its
+    /// connection generation; a relay's by the linked monitor too, so two
+    /// monitors of one hub home that open one session in the same second
+    /// with the same generation get logs of their own (#746). Each is in
+    /// the session's log directory, which is created.
+    #[test]
+    fn a_library_log_is_named_for_its_instance_and_a_relays_for_its_monitor_too() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(
+            instance_log_name(at, 41, "aabbccdd-7").unwrap(),
+            "library-20270115T080000Z-41-aabbccdd-7.log"
+        );
+        let home = tempfile::tempdir().unwrap();
+        let id: SessionId = "00000000-0000-4000-8000-000000000001".parse().unwrap();
+        let directory = home.path().join("logs").join(id.as_str());
+        let pid = std::process::id();
+        let own = library_log(home.path(), &id, 7).unwrap();
+        assert!(directory.is_dir());
+        let name = |log: &Path| log.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(own.parent(), Some(&*directory));
+        assert!(name(&own).starts_with("library-2"), "{own:?}");
+        assert!(name(&own).ends_with(&format!("Z-{pid}-7.log")), "{own:?}");
+        let relayed = |monitor| relayed_library_log(home.path(), &id, monitor, 7).unwrap();
+        let (one, other) = (relayed("aabbccdd"), relayed("11223344"));
+        assert_eq!(one.parent(), Some(&*directory));
+        assert!(name(&one).starts_with("library-2"), "{one:?}");
+        assert!(
+            name(&one).ends_with(&format!("Z-{pid}-aabbccdd-7.log")),
+            "{one:?}"
+        );
+        assert!(
+            name(&other).ends_with(&format!("Z-{pid}-11223344-7.log")),
+            "{other:?}"
+        );
     }
 
     /// One second's names run out after the hundredth: then the open
