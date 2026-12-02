@@ -1244,6 +1244,21 @@ and 9).
   there and does not dial it. The thread waits on the record, so `pair
   <relay>` with a new PIN, which replaces the record without the mark and
   with a fresh keypair, is dialled at once.
+- **Every monitor of the home follows** (#710, #762; spec #705, M3 to M6).
+  A pairing belongs to the home, so each relay's link thread reads its
+  record every quarter second while it dials, is linked or waits
+  (`remote/withdrawn.rs`). Once the record carries the mark, every other
+  monitor leaves its link, abandons a dial under way or ends its wait, and
+  dials no more. A record with another keypair is a new pairing: a monitor
+  waiting out the relay's "replaced" dials at once with the new key, and a
+  dial under way with the old key is abandoned. A forget and a disconnect
+  abandon a dial under way too; an edited address waits for that dial to
+  end. The connect runs on a thread of its own, which an abandoned dial
+  leaves to end by itself: nothing is sent on what it reaches. When the
+  home last linked (`last_linked_at`) is written by every monitor that
+  links, and by a pairing, and never moves backwards. `tests/forget.rs`
+  proves each on a clock that stands still, so only the store ends a wait
+  or a dial.
 - **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
   forget` runs, deletes the record and the keypair for that pairing, and
   dials nothing. A running monitor notices within a quarter second: a live

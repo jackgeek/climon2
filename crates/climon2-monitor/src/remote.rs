@@ -18,7 +18,11 @@
 //! a home dials its own link to each remembered relay with the home's
 //! pairing, and none knows of another. A watcher (`watch.rs`) brings what
 //! other processes write to the store to the roster, so every monitor
-//! applies a change of the store to its own links (M6).
+//! applies a change of the store to its own links (M6). Each link's thread
+//! reads its relay's record too, while it dials, is linked or waits: a
+//! record that is gone, disconnected or marked as forgotten by the relay
+//! ends its link and the dial under way, and a new pairing is dialled at
+//! once (#710, #762; M3, M5; `withdrawn.rs`).
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
@@ -45,6 +49,7 @@ mod counted;
 mod pairing;
 mod roster;
 mod watch;
+mod withdrawn;
 
 pub(crate) use watch::Stored;
 
@@ -288,7 +293,7 @@ impl Remote {
             .known_mut(relay)
             .expect("only a remembered relay is heard");
         known.release = Some(crate::registry::literal(release));
-        known.last_linked_at = Some(*at);
+        known.last_linked_at = known.last_linked_at.max(Some(*at));
     }
 
     /// The remembered relay with key `relay`.
@@ -629,10 +634,10 @@ mod tests {
     }
 
     /// The links' clock of a test: it stands still until it is moved.
-    struct Still(std::sync::Mutex<Instant>);
+    pub(super) struct Still(std::sync::Mutex<Instant>);
 
     impl Still {
-        fn new() -> Arc<Self> {
+        pub(super) fn new() -> Arc<Self> {
             Arc::new(Self(std::sync::Mutex::new(Instant::now())))
         }
 
