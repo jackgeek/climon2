@@ -20,16 +20,17 @@ pub(super) enum Status {
 
 impl Status {
     /// The status file of a monitor starting in the home whose links
-    /// folder is `links`: started now if the folder is there.
-    pub(super) fn starting(links: &Path) -> Self {
+    /// folder is `links`, named `name`, its instance ID: started now if
+    /// the folder is there.
+    pub(super) fn starting(links: &Path, name: &str) -> Self {
         if links.exists() {
-            return Self::started(links);
+            return Self::started(links, name);
         }
         Self::Waiting
     }
 
-    fn started(links: &Path) -> Self {
-        Own::start(links).map_or_else(
+    fn started(links: &Path, name: &str) -> Self {
+        Own::start(links, name.to_owned()).map_or_else(
             |error| {
                 tracing::warn!(%error, "links status not written");
                 Self::Broken
@@ -40,9 +41,9 @@ impl Status {
 
     /// Writes `statuses`, starting the file first if it waits and they
     /// tell of a relay.
-    fn write(&mut self, links: &Path, statuses: Vec<LinkStatus>) {
+    fn write(&mut self, links: &Path, name: &str, statuses: Vec<LinkStatus>) {
         if matches!(self, Self::Waiting) && !statuses.is_empty() {
-            *self = Self::started(links);
+            *self = Self::started(links, name);
         }
         if let Self::Writing(own) = self {
             own.write(statuses);
@@ -55,7 +56,8 @@ impl Remote {
     /// file, when it changed since the last write.
     pub(crate) fn publish(&mut self) {
         let statuses = self.statuses();
-        self.status.write(&self.home.links(), statuses);
+        let name = self.shared.dialling.greeting.instance();
+        self.status.write(&self.home.links(), &name, statuses);
     }
 
     /// Each remembered relay's live state, in the store's order.
@@ -83,6 +85,8 @@ mod tests {
     use crate::redial;
     use climon2_link::PublicKey;
     use std::sync::Arc;
+
+    const INSTANCE: &str = "0123456789abcdef0123456789abcdef";
 
     fn known(key: u8, release: Option<&str>) -> Known {
         Known {
@@ -138,7 +142,7 @@ mod tests {
     fn cmd_04_each_relays_state_release_and_reason_are_written() {
         let directory = tempfile::tempdir().unwrap();
         let mut remote = remote(directory.path());
-        remote.status = Status::starting(&remote.home.links());
+        remote.status = Status::starting(&remote.home.links(), INSTANCE);
         assert!(matches!(remote.status, Status::Waiting));
         // A pairing made since the monitor started made the folder.
         std::fs::create_dir(remote.home.links()).unwrap();
@@ -162,7 +166,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut remote = remote(directory.path());
         remote.relays.clear();
-        remote.status = Status::starting(&remote.home.links());
+        remote.status = Status::starting(&remote.home.links(), INSTANCE);
         remote.publish();
         assert!(matches!(remote.status, Status::Waiting));
         assert!(!remote.home.links().exists());
@@ -176,7 +180,7 @@ mod tests {
         let mut remote = remote(directory.path());
         let links = remote.home.links();
         std::fs::write(&links, "not a folder").unwrap();
-        remote.status = Status::starting(&links);
+        remote.status = Status::starting(&links, INSTANCE);
         assert!(matches!(remote.status, Status::Broken));
 
         std::fs::remove_file(&links).unwrap();
@@ -192,7 +196,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let remote = remote(directory.path());
         std::fs::create_dir(remote.home.links()).unwrap();
-        let status = Status::starting(&remote.home.links());
+        let status = Status::starting(&remote.home.links(), INSTANCE);
         assert!(matches!(status, Status::Writing(_)));
         let folder = remote.home.links().join(crate::status::FOLDER);
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);

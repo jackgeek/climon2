@@ -1594,7 +1594,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   its relays' links to an owner-only file of its own,
   `links/status/<name>.json`, whenever they change, and holds the lock on
   `links/status/<name>.lock` (`home_lock`) for as long as it runs;
-  `<name>` is 16 hexadecimal digits it draws at its start. The folder is
+  `<name>` is its monitor instance ID (`Greeting`), all 32 hexadecimal
+  digits, so a status file matches the relay's log line for that monitor.
+  The folder is
   owner-only too (`KeyStore`). A file whose lock is free is stale:
   `listing::list` reads only the files of running monitors and deletes
   the stale ones it finds, and so does a monitor as it starts. A running
@@ -1612,7 +1614,10 @@ per home holds its links (the storage resolution of #407, items 13-15).
   itself (`home_lock::Held::remove`). A starting monitor that a sweep
   came between making its lock file and locking it finds, on Unix, that
   its path no longer names the file it locked (`Held::names`) and, on
-  Windows, that the file is gone, and draws a new name. A known limit: a
+  Windows, that the file is gone, and makes and locks it again. If a
+  later change keeps the instance ID across restarts, a restarted monitor
+  takes over its own stale file, since the sweep and the starter both try
+  the lock first. A known limit: a
   monitor that hangs keeps its lock, so its last states are trusted until
   it ends (S5).
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the

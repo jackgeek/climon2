@@ -217,6 +217,7 @@ impl Remote {
         links: Links,
     ) -> io::Result<Self> {
         let remembered = remembered(home)?;
+        let name = dialling.greeting.instance();
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let relays: Vec<_> = remembered.iter().map(Known::of).collect();
@@ -256,7 +257,7 @@ impl Remote {
             watched,
             watcher,
             rewritten,
-            status: published::Status::starting(&home.links()),
+            status: published::Status::starting(&home.links(), &name),
         };
         remote.publish();
         Ok(remote)

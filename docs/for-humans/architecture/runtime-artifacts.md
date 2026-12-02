@@ -478,8 +478,10 @@ one left behind is ignored.
 **Current (#712):** each running monitor writes the live state of its own
 links to an owner-only file of its own, `links/status/<name>.json`, whenever
 that state changes, and holds the lock on `links/status/<name>.lock` for as
-long as it runs. `<name>` is 16 hexadecimal digits the monitor draws at its
-start, and the `links/status/` folder is owner-only too. The operating
+long as it runs. `<name>` is all 32 hexadecimal digits of the monitor
+instance ID, so a status file matches the relay's log line for that
+monitor. The `links/status/`
+folder is owner-only too. The operating
 system lets a lock go when its holder ends, however it ends, so a file whose
 lock is free is stale. `c2 monitor list` reads only the files of running
 monitors and lists each relay once, in the best state any of them reports;

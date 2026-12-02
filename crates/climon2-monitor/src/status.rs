@@ -1,8 +1,9 @@
 //! Each running monitor's status file (#712; spec #705, S3): every monitor
 //! of a home writes the live state of its own links to an owner-only file
 //! of its own in `links/status/`, `<name>.json`, and holds the lock on
-//! `<name>.lock` beside it for as long as it runs. `<name>` is 16
-//! hexadecimal digits the monitor draws at its start. The operating system
+//! `<name>.lock` beside it for as long as it runs. `<name>` is the
+//! monitor's instance ID, 32 hexadecimal digits, so a status file matches
+//! the relay's log line for that monitor. The operating system
 //! lets the lock go when the monitor ends, however it ends, so a file whose
 //! lock is free is stale: `c2 monitor list` reads only the files of
 //! monitors that run, and it and a starting monitor delete the stale files
@@ -12,14 +13,15 @@
 //! lock itself, so it never deletes a running monitor's. A monitor makes
 //! its lock file before it locks it, and a sweep at that instant takes the
 //! file for a stale one: on Unix the monitor then holds the lock of a
-//! deleted file, and on Windows finds the file gone. Either way it draws a
-//! new name and makes and locks its file again (`hold_with`).
+//! deleted file, and on Windows finds the file gone. Either way it makes
+//! and locks its file again (`hold_with`). Should a later change keep the
+//! ID across restarts, a restarted monitor takes over its own stale file,
+//! since the sweep and the starter both try the lock first.
 
 use climon2_core::pairing::{self, LinkStatus};
 use climon2_platform::{
     home_lock::{self, Held, Taken},
     key_storage::KeyStore,
-    randomness,
 };
 use std::{
     collections::BTreeMap,
@@ -44,11 +46,11 @@ impl Own {
     /// The status file of a monitor starting now in the home whose links
     /// folder is `links`: the stale files there are deleted first, then
     /// the monitor holds a lock of its own, making the folder owner-only
-    /// when it is missing.
-    pub(crate) fn start(links: &Path) -> io::Result<Self> {
+    /// when it is missing, named `name`: its instance ID.
+    pub(crate) fn start(links: &Path, name: String) -> io::Result<Self> {
         let store = KeyStore::open(&links.join(FOLDER))?;
         swept(&store)?;
-        let (name, held) = hold(&store)?;
+        let held = hold(&store, &name)?;
         Ok(Self {
             store,
             name,
@@ -115,24 +117,23 @@ fn swept(store: &KeyStore) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// How many names a starting monitor draws before it gives up holding a
-/// lock: each is lost only to a sweep or another monitor that came between
-/// making its lock file and locking it.
+/// How many times a starting monitor makes and locks its file before it
+/// gives up: each is lost only to a sweep that came between making its
+/// lock file and locking it.
 const ATTEMPTS: usize = 8;
 
-/// A name for a monitor starting now, and the lock of its status file in
-/// `store`, held.
-fn hold(store: &KeyStore) -> io::Result<(String, Held)> {
-    hold_with(store, |_| {})
+/// The lock of the status file of the monitor named `name` in `store`,
+/// held.
+fn hold(store: &KeyStore, name: &str) -> io::Result<Held> {
+    hold_with(store, name, |_| {})
 }
 
 /// [`hold`], with `between` run on each lock file once it is made and
 /// before it is locked: the instant a sweep can take it for a stale one.
-fn hold_with(store: &KeyStore, mut between: impl FnMut(&Path)) -> io::Result<(String, Held)> {
+fn hold_with(store: &KeyStore, name: &str, mut between: impl FnMut(&Path)) -> io::Result<Held> {
     for _ in 0..ATTEMPTS {
-        let name = format!("{:016x}", randomness::u64()?);
-        if let Some(held) = attempt(&lock(store, &name), &mut between)? {
-            return Ok((name, held));
+        if let Some(held) = attempt(&lock(store, name), &mut between)? {
+            return Ok(held);
         }
     }
     Err(io::Error::other("no status lock could be held"))
@@ -215,6 +216,13 @@ mod tests {
         }
     }
 
+    /// A monitor instance ID, a new one each call.
+    fn instance() -> String {
+        static NEXT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("{next:032x}")
+    }
+
     /// A home's links folder, in a folder of its own.
     fn links() -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
@@ -251,7 +259,7 @@ mod tests {
     #[test]
     fn cmd_04_a_monitors_states_are_read_while_it_runs() {
         let (_directory, links) = links();
-        let mut own = Own::start(&links).unwrap();
+        let mut own = Own::start(&links, instance()).unwrap();
         own.write(vec![status(1, "Linked"), status(2, "Dialling")]);
         assert_eq!(
             live(&links).unwrap(),
@@ -262,7 +270,7 @@ mod tests {
             names(&links),
             [format!("{name}.json"), format!("{name}.lock")]
         );
-        assert_eq!(name.len(), 16, "{name}");
+        assert_eq!(name.len(), 32, "{name}");
         assert!(
             name.chars().all(|digit| digit.is_ascii_hexdigit()),
             "{name}"
@@ -279,12 +287,12 @@ mod tests {
     #[test]
     fn cmd_04_a_damaged_status_file_is_skipped_with_a_warning() {
         let (directory, links) = links();
-        let damaged = Own::start(&links).unwrap();
+        let damaged = Own::start(&links, instance()).unwrap();
         damaged
             .store
             .store(&file(&damaged.name), b"{broken")
             .unwrap();
-        let mut other = Own::start(&links).unwrap();
+        let mut other = Own::start(&links, instance()).unwrap();
         other.write(vec![status(1, "Linked")]);
         let log = climon2_platform::logging::LogFile::general(directory.path()).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
@@ -311,8 +319,8 @@ mod tests {
     #[test]
     fn cmd_04_list_deletes_the_stale_files_it_finds() {
         let (_directory, links) = links();
-        let silent = Own::start(&links).unwrap();
-        let mut writing = Own::start(&links).unwrap();
+        let silent = Own::start(&links, instance()).unwrap();
+        let mut writing = Own::start(&links, instance()).unwrap();
         writing.write(vec![status(3, "On hold")]);
         ended(&links, "00000000000000aa", &[status(1, "Linked")]);
         let mut before = names(&links);
@@ -344,7 +352,7 @@ mod tests {
     fn a_status_lock_that_cannot_be_made_fails_the_start() {
         let (_directory, links) = links();
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
-        let error = hold_with(&store, |path| {
+        let error = hold_with(&store, &instance(), |path| {
             let _ = fs::remove_file(path);
             let _ = fs::create_dir(path);
         });
@@ -356,9 +364,9 @@ mod tests {
     #[test]
     fn cmd_04_a_starting_monitor_deletes_the_stale_files_it_finds() {
         let (_directory, links) = links();
-        let first = Own::start(&links).unwrap();
+        let first = Own::start(&links, instance()).unwrap();
         ended(&links, "00000000000000bb", &[status(1, "Linked")]);
-        let second = Own::start(&links).unwrap();
+        let second = Own::start(&links, instance()).unwrap();
         let mut held = [first.name, second.name].map(|name| format!("{name}.lock"));
         held.sort();
         assert_eq!(names(&links), held);
@@ -377,7 +385,7 @@ mod tests {
     #[test]
     fn states_are_written_when_they_change_until_written() {
         let (_directory, links) = links();
-        let mut own = Own::start(&links).unwrap();
+        let mut own = Own::start(&links, instance()).unwrap();
         let path = links.join(FOLDER).join(file(&own.name));
         own.write(vec![status(1, "Linked")]);
         fs::remove_file(&path).unwrap();
@@ -396,7 +404,7 @@ mod tests {
     /// monitor has made its lock file but not yet locked it takes that file
     /// for a stale one and deletes it. The starting monitor finds the lock
     /// it took no longer named by its path, or on Windows finds the file
-    /// gone, and holds a lock under a new name; that monitor's files then
+    /// gone, and makes and locks its file again; that monitor's files then
     /// survive every sweep, while a truly stale monitor's are deleted.
     #[test]
     fn cmd_04_a_sweep_between_making_and_locking_spares_the_starting_monitor() {
@@ -404,23 +412,21 @@ mod tests {
         ended(&links, "00000000000000ee", &[status(9, "Linked")]);
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
         let mut swept_at = Vec::new();
-        let (name, held) = hold_with(&store, |path| {
-            if swept_at.is_empty() {
-                swept_at.push(path.to_owned());
+        let name = "0123456789abcdef0123456789abcdef";
+        let held = hold_with(&store, name, |path| {
+            swept_at.push(path.to_owned());
+            if swept_at.len() == 1 {
                 assert_eq!(live(&links).unwrap(), Vec::<Vec<LinkStatus>>::new());
             }
         })
         .unwrap();
-        let [first] = &swept_at[..] else {
-            panic!("swept at {swept_at:?}");
-        };
-        assert_ne!(first, &lock(&store, &name), "the swept name was kept");
-        assert!(held.names(&lock(&store, &name)).unwrap());
+        assert_eq!(swept_at.len(), 2, "made and locked again: {swept_at:?}");
+        assert!(held.names(&lock(&store, name)).unwrap());
         assert_eq!(names(&links), [format!("{name}.lock")]);
 
         let mut own = Own {
             store,
-            name: name.clone(),
+            name: name.to_owned(),
             _held: held,
             written: None,
         };
@@ -432,27 +438,24 @@ mod tests {
         );
     }
 
-    /// CMD-04 (S3): a starting monitor whose drawn name another monitor's
-    /// lock holds draws another, and the other's files are left alone.
+    /// CMD-04 (S3): a starting monitor whose lock a sweep holds tries
+    /// again, and holds it once the sweep lets it go.
     #[test]
-    fn a_starting_monitor_draws_again_when_its_name_is_held() {
+    fn a_starting_monitor_tries_again_while_its_lock_is_busy() {
         let (_directory, links) = links();
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
-        let mut others = Vec::new();
-        let (name, _held) = hold_with(&store, |path| {
-            if others.is_empty() {
-                let Taken::Held(other) = home_lock::take(path).unwrap() else {
-                    panic!("the lock was busy");
-                };
-                others.push((path.to_owned(), other));
+        let mut sweep = Vec::new();
+        let name = instance();
+        let held = hold_with(&store, &name, |path| {
+            if sweep.is_empty() {
+                sweep.push(home_lock::take(path).unwrap());
+            } else {
+                sweep.clear();
             }
         })
         .unwrap();
-        let [(other, _)] = &others[..] else {
-            panic!("others {others:?}");
-        };
-        assert_ne!(other, &lock(&store, &name));
-        assert!(other.is_file());
+        assert!(held.names(&lock(&store, &name)).unwrap());
+        assert!(sweep.is_empty(), "the lock was held at the first try");
     }
 
     /// A starting monitor that holds no lock after every attempt fails to
@@ -462,7 +465,7 @@ mod tests {
         let (_directory, links) = links();
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
         let mut held = Vec::new();
-        let error = hold_with(&store, |path| {
+        let error = hold_with(&store, &instance(), |path| {
             held.push(home_lock::take(path).unwrap());
         })
         .unwrap_err();
