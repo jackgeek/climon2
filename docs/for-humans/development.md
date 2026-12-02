@@ -81,7 +81,9 @@ many CPUs as it has, up to 16.
 packaged tests (built by the installer), ShellCheck, append-only metadata
 fixtures, proofs that instrumentation and worker isolation work, a CRAP score
 of 5 or less on every shipped function (using coverage), and mutation testing
-with no survivors.
+with no survivors. It runs the tests in its coverage build, and once more in a
+build without coverage before it mutates. `cargo xtask test` runs them alone,
+without coverage.
 
 Test code is not shipped, so neither score applies to it: an inline
 `mod tests`, a crate's `tests/` folder, and a test-only module file under its
