@@ -82,6 +82,12 @@ pub(crate) fn take_over(value: &OsString, lock: &Path) -> io::Result<(LinkListen
     Handover::take(value, lock).map(Handover::into_parts)
 }
 
+/// The console events a test sends a relay that is closing its links for
+/// a restart, standing for the signals: 1 for a closed console, 2 for
+/// Ctrl+C.
+#[cfg(test)]
+pub(crate) const STOPPING_SIGNALS: [u32; 2] = [1, 2];
+
 #[cfg(test)]
 mod tests {
     use super::*;

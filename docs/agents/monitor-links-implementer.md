@@ -67,6 +67,9 @@ decides how hard you may build:
   uses 2 build jobs and 2 test threads while a gate runs, and refuses
   `llvm-cov` and the mutator then. Without a gate it uses the job count you
   set.
+- **On Windows under `pwsh`**, keep `tools/agents/bin` off your `PATH`:
+  pwsh cannot run its bash `cargo`. Run `bash tools/agents/gate-state.sh`
+  yourself before any build, and wait while it says `running`.
 - `tools/agents/gate-state.sh` prints `running` or `idle`. When a step needs
   the machine and a gate is running, start `tools/agents/gate-wait.sh` in the
   background, do any light work meanwhile, and carry on with that step when
@@ -78,6 +81,9 @@ decides how hard you may build:
 ## Quality commands
 
 Pinned tools live in `/home/jack/dev/climon2.worktrees/ml-gate-a/.metrics/tools/venv/bin/python`.
+That path is on the Linux machine only. On Windows, run `cargo xtask
+setup-quality` in your worktree once, with `CLIMON2_QUALITY_PYTHON` set as
+[Windows quality](../for-humans/windows/quality.md) says.
 
 ```sh
 mkdir -p target/coverage/rust
