@@ -5,13 +5,18 @@
 //! `links/relays.json`.
 
 mod common;
+#[path = "pair/instance.rs"]
+mod instance;
 
 use climon2_core::{layout::HomeLayout, pairing};
 use climon2_link::{
-    Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next, PublicKey,
-    Randomness, RelayEnd, RelayLink, Revisions, StaticKey, Time, drive,
+    Carrier, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, MonitorInstance,
+    Next, PublicKey, Randomness, RelayEnd, RelayLink, Revisions, StaticKey, Time, drive,
 };
-use climon2_monitor::links::{self, Paired, Pin, Refusal, Unnamed, Unpaired};
+use climon2_monitor::{
+    Greeting,
+    links::{self, Paired, Pin, Refusal, Unnamed, Unpaired},
+};
 use climon2_platform::{
     clock, host_name,
     key_storage::KeyStore,
@@ -67,6 +72,8 @@ fn key() -> StaticKey {
 struct Seen {
     paired: Invitation,
     link: RelayLink,
+    /// The monitor instance the Hello of the link connection stated.
+    instance: Option<MonitorInstance>,
 }
 
 /// A relay made from the link code, with its own identity and name. Once
@@ -122,6 +129,7 @@ impl TestRelay {
                 return Seen {
                     paired,
                     link: Link::Pending,
+                    instance: None,
                 };
             };
             let hello = Hello::new("9.9.9", &name, LARGEST_RECORD).unwrap();
@@ -132,19 +140,31 @@ impl TestRelay {
                 hello,
             );
             let stream = listener.accept(WAIT).unwrap();
-            drive(&mut linking, &mut Wire(stream), &mut System, |_| {
+            let mut instance = None;
+            drive(&mut linking, &mut Wire(stream), &mut System, |end| {
+                instance = instance.or(stated(end));
                 Ok(Next::Wait)
             })
             .unwrap();
             Seen {
                 paired,
                 link: linking.link().clone(),
+                instance,
             }
         }));
     }
 
     fn seen(&mut self) -> Seen {
         self.served.take().unwrap().join().unwrap()
+    }
+}
+
+/// The monitor instance the hub monitor's Hello stated to `end`, once
+/// linked.
+fn stated(end: &RelayEnd) -> Option<MonitorInstance> {
+    match end.link() {
+        Link::Established(peer) => Some(peer.hello.monitor_instance()),
+        _ => None,
     }
 }
 
@@ -169,12 +189,14 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 }
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
-    links::pair(home, address, None, pin.clone(), LARGEST_RECORD)
+    let greeting = Greeting::starting(LARGEST_RECORD);
+    links::pair(home, address, None, pin.clone(), greeting)
 }
 
 /// [`pair`], remembering the relay as `name`, as `--name` asks.
 fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
-    links::pair(home, address, Some(name), pin.clone(), LARGEST_RECORD)
+    let greeting = Greeting::starting(LARGEST_RECORD);
+    links::pair(home, address, Some(name), pin.clone(), greeting)
 }
 
 fn pin(typed: &str) -> Pin {

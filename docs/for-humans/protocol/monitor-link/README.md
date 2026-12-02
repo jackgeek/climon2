@@ -91,7 +91,7 @@ Records on stream 0:
 
 | Record | Tag | Direction | Purpose |
 |---|---|---|---|
-| [Hello](hello.md) | `0x01` | Both | State release, name, capabilities and the largest record accepted. |
+| [Hello](hello.md) | `0x01` | Both | State release, name, capabilities, the largest record accepted and the monitor instance ID. |
 | [Close](close.md) | `0x02` | Both | End or refuse the link with a reason. |
 | [Session](session.md) | `0x10` | Relay -> hub monitor | Advertise one session, new or changed. |
 | [Session withdrawn](session-withdrawn.md) | `0x11` | Relay -> hub monitor | Withdraw a session proven stale. |

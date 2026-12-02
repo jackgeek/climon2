@@ -18,19 +18,46 @@ const TEXT_MOST: usize = 64;
 /// The most capability tokens one Hello lists.
 const TOKENS_MOST: usize = 64;
 
-/// What each end states in its Hello: its release, its suggested name and
-/// the longest record it accepts. Link revision 1 publishes no capability
-/// token, so a Hello made here lists none and tokens received are ignored.
+/// A monitor instance ID: the 16 bytes that tell one monitor process of a
+/// hub home from the home's other monitors. Any 16 bytes are valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorInstance([u8; 16]);
+
+impl MonitorInstance {
+    /// What a relay states in its Hello, which a hub monitor neither
+    /// checks nor uses: 16 zero bytes.
+    pub const RELAY: Self = Self([0; 16]);
+
+    /// The monitor instance ID with these bytes.
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    /// Its first 8 hexadecimal digits, as a log names a monitor.
+    pub fn short(&self) -> String {
+        self.0[..4]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+/// What each end states in its Hello: its release, its suggested name, the
+/// longest record it accepts and its monitor instance ID. Link revision 1
+/// publishes no capability token, so a Hello made here lists none and
+/// tokens received are ignored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
     release: String,
     name: String,
     largest_record: u32,
+    monitor_instance: MonitorInstance,
 }
 
 impl Hello {
-    /// A Hello, or nothing when it breaks a limit: `release` is 1 to 64
-    /// bytes, `name` at most 64 bytes and `largest_record` at least 4,096.
+    /// A relay's Hello, or nothing when it breaks a limit: `release` is 1
+    /// to 64 bytes, `name` at most 64 bytes and `largest_record` at least
+    /// 4,096. A hub monitor's Hello is this [`Hello::from_monitor`].
     pub fn new(release: &str, name: &str, largest_record: u32) -> Option<Self> {
         let valid = !release.is_empty()
             && release.len() <= TEXT_MOST
@@ -40,7 +67,22 @@ impl Hello {
             release: release.to_owned(),
             name: name.to_owned(),
             largest_record,
+            monitor_instance: MonitorInstance::RELAY,
         })
+    }
+
+    /// This Hello as the monitor process `instance` states it.
+    pub fn from_monitor(self, instance: MonitorInstance) -> Self {
+        Self {
+            monitor_instance: instance,
+            ..self
+        }
+    }
+
+    /// The sender's monitor instance ID; a relay's is
+    /// [`MonitorInstance::RELAY`].
+    pub fn monitor_instance(&self) -> MonitorInstance {
+        self.monitor_instance
     }
 
     /// The sender's climon2 release version. Hostile text when received.
@@ -66,6 +108,7 @@ impl Hello {
             name: self.name.clone(),
             capabilities: Vec::new(),
             largest_record: self.largest_record,
+            monitor_instance: self.monitor_instance.0,
         }
         .put(&mut record);
         record
@@ -78,9 +121,11 @@ impl Hello {
         let hello = layout::decode(body, HelloLayout::take)?;
         let tokens = &hello.capabilities;
         let listed = tokens.len() <= TOKENS_MOST && tokens.iter().all(|t| t.len() <= TEXT_MOST);
+        let instance = MonitorInstance(hello.monitor_instance);
         listed
             .then(|| Hello::new(&hello.release, &hello.name, hello.largest_record))
             .flatten()
+            .map(|stated| stated.from_monitor(instance))
     }
 }
 
@@ -91,6 +136,7 @@ layout! {
         name: String,
         capabilities: Vec<String>,
         largest_record: u32,
+        monitor_instance: [u8; 16],
     }
 }
 
