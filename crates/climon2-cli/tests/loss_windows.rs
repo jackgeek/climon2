@@ -14,7 +14,8 @@
 //! and the 60 seconds before a refusing relay is dialled again are checked
 //! to the millisecond on those clocks. A release archive has no hooks:
 //! there each check waits for the loss or the redial, and holds only that
-//! it came no sooner than it may.
+//! it came no sooner than it may, counted from a moment the test itself
+//! saw.
 #![cfg(windows)]
 // Each test binary uses part of it.
 #[allow(dead_code)]
@@ -140,20 +141,27 @@ fn kept(what: &str, at: u64) -> String {
 /// lost once no unit has been heard for 15 seconds.
 ///
 /// A release archive has no hook, so there the loss is waited for in real
-/// time and only a lower bound holds: the last unit was heard at most 5
-/// seconds before `cut`, a keepalive apart, so the loss comes no sooner
-/// than 9 seconds after it, a second allowed for a keepalive under way.
+/// time and only a lower bound holds: the loss shows no sooner than 15
+/// seconds after `heard`, the earliest moment the end can have heard its
+/// last unit ([`Cutting::last_heard`]). The bound counts from there and
+/// not from the cut, since an end that was slow before the cut heard its
+/// last unit long before it; a slow machine only makes the loss show
+/// later.
 fn notices_silence(
     clock: Option<&StillClock>,
-    cut: Instant,
+    heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
     holds: impl FnOnce() -> bool,
     lost: impl FnOnce(),
 ) {
     let Some(clock) = clock else {
         lost();
-        let noticed = cut.elapsed();
-        assert!(noticed >= Duration::from_secs(9), "after {noticed:?}");
+        let noticed = heard().elapsed();
+        assert!(
+            noticed >= Duration::from_millis(SILENCE),
+            "after {noticed:?}\nLOGS:\n{}",
+            support::evidence()
+        );
         return;
     };
     clock.set(SILENCE - 1);
@@ -209,36 +217,56 @@ fn readdress(hub: &Hub, address: &str) {
 /// direction of it.
 type Cut = Arc<Mutex<Option<(usize, Option<Direction>)>>>;
 
+/// When a [`Cutting`] proxy last took a chunk to send on, for each
+/// connection and direction.
+type Last = Arc<Mutex<Vec<(usize, Direction, Instant)>>>;
+
 /// A proxy to the relay that drops what the test names.
 struct Cutting {
     proxy: Proxy,
     cut: Cut,
+    last: Last,
 }
 
 impl Cutting {
     fn new(relay: &RelayHome) -> Self {
-        let cut: Cut = Arc::default();
-        let proxy = Proxy::tampering(relay.listen(), dropping(&cut));
-        Self { proxy, cut }
+        let (cut, last) = (Cut::default(), Last::default());
+        let proxy = Proxy::tampering(relay.listen(), dropping(&cut, &last));
+        Self { proxy, cut, last }
     }
 
     /// As [`Cutting::new`], but holding the relay's side of a connection
     /// open after the hub monitor closes its side.
     fn holding(relay: &RelayHome) -> Self {
-        let cut: Cut = Arc::default();
-        let proxy = Proxy::holding(relay.listen(), dropping(&cut));
-        Self { proxy, cut }
+        let (cut, last) = (Cut::default(), Last::default());
+        let proxy = Proxy::holding(relay.listen(), dropping(&cut, &last));
+        Self { proxy, cut, last }
     }
 
     /// From now on drops `direction` of `connection`, or all of it.
     fn cut(&self, connection: usize, direction: Option<Direction>) {
         *self.cut.lock().unwrap() = Some((connection, direction));
     }
+
+    /// The earliest moment an end of `connection` that hears from one of
+    /// `directions` can have heard its last unit: when the proxy last took
+    /// a chunk to send on that way, before it sent it. An end hears a unit
+    /// no sooner than the proxy took its last bytes.
+    fn last_heard(&self, connection: usize, directions: &[Direction]) -> Instant {
+        let last = self.last.lock().unwrap();
+        let heard = |direction: &Direction| {
+            let way = (connection, *direction);
+            let taken = last.iter().find(|taken| (taken.0, taken.1) == way);
+            taken.expect("the link carried units both ways").2
+        };
+        directions.iter().map(heard).min().unwrap()
+    }
 }
 
-/// What a [`Cutting`] proxy does with each chunk.
-fn dropping(cut: &Cut) -> impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static {
-    let cut = Arc::clone(cut);
+/// What a [`Cutting`] proxy does with each chunk: it drops what `cut`
+/// names, and notes in `last` when it took each chunk it sends on.
+fn dropping(cut: &Cut, last: &Last) -> impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static {
+    let (cut, last) = (Arc::clone(cut), Arc::clone(last));
     move |chunk: Chunk, bytes: &[u8]| {
         let dropped = match *cut.lock().unwrap() {
             Some((connection, None)) => connection == chunk.connection,
@@ -247,7 +275,14 @@ fn dropping(cut: &Cut) -> impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static {
             }
             None => false,
         };
-        [bytes.to_vec(), Vec::new()][usize::from(dropped)].clone()
+        if dropped {
+            return Vec::new();
+        }
+        let way = (chunk.connection, chunk.direction);
+        let mut last = last.lock().unwrap();
+        last.retain(|taken| (taken.0, taken.1) != way);
+        last.push((way.0, way.1, Instant::now()));
+        bytes.to_vec()
     }
 }
 
@@ -344,7 +379,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             cutting.cut(0, Some(Direction::ToHub));
             notices_silence(
                 clocks.hub.as_ref(),
-                Instant::now(),
+                || cutting.last_heard(0, &[Direction::ToHub]),
                 || hub.general_logs(),
                 || !monitor.screen().contains(RECONNECTING),
                 || shows_at_last(|| monitor.screen(), RECONNECTING),
@@ -363,7 +398,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             cutting.cut(1, Some(Direction::ToRelay));
             notices_silence(
                 clocks.relay.as_ref(),
-                Instant::now(),
+                || cutting.last_heard(1, &[Direction::ToRelay]),
                 || logged(&relay.home, "relay-"),
                 || !relay.screen().contains(&lost),
                 || shows_at_last(|| relay.screen(), &lost),
@@ -481,7 +516,9 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
             let lost = format!(" Link lost, waiting for {}", host_name());
             notices_silence(
                 clocks.relay.as_ref(),
-                Instant::now(),
+                // Either end may notice first: once the hub monitor has,
+                // it closes the connection, and the relay shows the loss.
+                || cutting.last_heard(0, &[Direction::ToRelay, Direction::ToHub]),
                 || logged(&relay.home, "relay-"),
                 || !relay.screen().contains(&lost),
                 || shows_at_last(|| relay.screen(), &lost),

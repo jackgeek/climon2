@@ -72,8 +72,9 @@ of LOSS-01, LOSS-02 and LOSS-07 are proven this way:
 
 A run against a release archive has no hook. It proves only what real time
 can prove on a slow machine: that the loss or the redial comes, and that it
-comes no sooner than it may (9 seconds after the proxy stops carrying bytes
-for LOSS-01 and LOSS-02, and 60 seconds after the refusal for LOSS-07).
+comes no sooner than it may. For LOSS-01 and LOSS-02 that is 15 seconds
+after the on-path proxy last took bytes to carry to the end that notices,
+and for LOSS-07 it is 60 seconds after the refusal.
 
 ### Blanket checks
 
