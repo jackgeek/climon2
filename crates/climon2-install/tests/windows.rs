@@ -94,6 +94,10 @@ fn main() {
             "a_path_change_is_broadcast_to_running_programs",
             tests::a_path_change_is_broadcast_to_running_programs,
         ),
+        (
+            "a_key_an_ended_process_left_behind_starts_empty",
+            tests::a_key_an_ended_process_left_behind_starts_empty,
+        ),
     ]);
 }
 
@@ -218,13 +222,22 @@ mod support {
 
     impl Registry {
         fn new() -> Self {
-            let path = format!(
-                r"{PARENT}\{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::SeqCst)
-            );
-            open(&path);
-            Self(path)
+            let next = NEXT.fetch_add(1, Ordering::SeqCst);
+            Self::named(&format!("{}-{next}", std::process::id()))
+        }
+
+        /// The key `name`, empty. A test process that is ended leaves its keys
+        /// behind, and a later one may be given its process number.
+        pub fn named(name: &str) -> Self {
+            let registry = Self(format!(r"{PARENT}\{name}"));
+            registry.empty();
+            registry
+        }
+
+        /// Removes everything in the key, whatever access a test left on it.
+        fn empty(&self) {
+            self.secure("Environment", "D:(A;;KA;;;WD)");
+            unsafe { RegDeleteTreeW(open(&self.0), ptr::null()) };
         }
 
         fn value(&self, key: &str, name: &str) -> Option<(Vec<u8>, REG_VALUE_TYPE)> {
@@ -326,9 +339,8 @@ mod support {
 
     impl Drop for Registry {
         fn drop(&mut self) {
-            self.secure("Environment", "D:(A;;KA;;;WD)");
+            self.empty();
             unsafe {
-                RegDeleteTreeW(open(&self.0), ptr::null());
                 RegDeleteKeyW(
                     open(PARENT),
                     wide(self.0.rsplit('\\').next().unwrap()).as_ptr(),
@@ -999,5 +1011,18 @@ mod tests {
         assert_eq!(broadcasts(&[]), "1");
         // A reinstall changes nothing, so it broadcasts nothing.
         assert_eq!(broadcasts(&[]), "0");
+    }
+
+    pub fn a_key_an_ended_process_left_behind_starts_empty() {
+        let name = format!("{}-left", std::process::id());
+        let left = Registry::named(&name);
+        left.set_path(REG_SZ, r"C:\one");
+        left.set_record(r"C:\one");
+        // As `a_registry_failure_fails_the_install` leaves it when it is ended.
+        left.secure("Environment", "D:P(A;;KR;;;WD)");
+        std::mem::forget(left);
+        let registry = Registry::named(&name);
+        assert_eq!(registry.path(), None);
+        assert_eq!(registry.record(), None);
     }
 }
