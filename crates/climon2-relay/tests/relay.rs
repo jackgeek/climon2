@@ -356,14 +356,19 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
 }
 
 /// RLY-01 (X4), RLY-02 (CM5): without a terminal the relay refuses to start:
-/// 125, the reason and its log on stderr, and nothing bound.
+/// 125, the reason and its log on stderr, and nothing bound. The test holds
+/// the port the relay is told to listen on from before the relay starts
+/// until it has ended, so no other process can take it meanwhile: a relay
+/// that tried to bind it would fail on the port being taken, and say that
+/// instead of that it needs a terminal.
 #[test]
 fn the_relay_refuses_to_start_without_a_terminal() {
     let home = Isolation::new();
-    let port = free_port(&[]);
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
     let output = scripted(&home, &["--listen", &format!("127.0.0.1:{port}")]);
     assert_start_failure(&output, &home, "c2 relay needs a terminal");
-    TcpListener::bind(("127.0.0.1", port)).expect("the relay bound nothing");
+    drop(held);
     assert!(!home.climon2_home().join("links").exists());
 }
 
