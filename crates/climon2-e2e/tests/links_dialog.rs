@@ -511,9 +511,10 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
     assert_eq!(names(&hub), [host.clone(), "yak".to_owned()]);
     let received = String::from_utf8_lossy(&monitor.received()).into_owned();
-    for secret in [pin.as_str(), digits.as_str(), &digits[4..]] {
-        assert!(!received.contains(secret), "the PIN reached the terminal");
-    }
+    assert_eq!(
+        climon2_test_term::shown::pin(&received, &pin, &digits),
+        None
+    );
 
     let own = links_file(&hub, "relays.json").unwrap();
     let own = fingerprint(own["relays"][1]["public_key"].as_str().unwrap());
