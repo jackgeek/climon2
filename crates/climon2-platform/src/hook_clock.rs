@@ -61,6 +61,13 @@ impl Held {
     /// Takes what the file says now, the system's clock reading `system`,
     /// and gives the reading.
     fn take(&mut self, said: Option<Said>, system: Duration) -> Reading {
+        self.hear(said, system);
+        self.reading(system)
+    }
+
+    /// Keeps what the file says now, the system's clock reading `system`: a
+    /// standstill from then on, or a move of a clock that still runs.
+    fn hear(&mut self, said: Option<Said>, system: Duration) {
         match (self.origin, said) {
             (_, Some(Said::Still(at))) => {
                 self.origin = self.origin.or(Some(system.saturating_add(self.moved)));
@@ -69,6 +76,10 @@ impl Held {
             (None, Some(Said::Moved(by))) => self.moved = by,
             _ => {}
         }
+    }
+
+    /// The reading while the system's clock reads `system`.
+    fn reading(&self, system: Duration) -> Reading {
         match self.origin {
             Some(origin) => Reading {
                 time: origin.saturating_add(self.still),
