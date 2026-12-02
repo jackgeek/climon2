@@ -15,6 +15,7 @@ mod cell;
 mod exit;
 #[cfg(unix)]
 mod hello;
+pub mod hook_clock;
 mod input;
 #[cfg(unix)]
 mod isolation;

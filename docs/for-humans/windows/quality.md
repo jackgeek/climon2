@@ -222,6 +222,28 @@ non-administrator account. The Test job still runs it on every pull request.
 The VM runs with UAC off, so the gate runs with a full administrator token,
 as the runner does.
 
+### Running the CLI's Windows tests locally
+
+The CLI's Windows tests start the monitor and the relay that Cargo last built
+into `target/debug`. Its loss tests (`loss_windows.rs`) need those two
+programs built with their test hooks, which this command does:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+```
+
+A plain `cargo build -p climon2-monitor-tui` or `cargo build -p climon2-relay`
+replaces them with programs that have no hooks. The loss tests then fail,
+with a message that says so and names the command above. Run that command
+again before the tests:
+
+```sh
+cargo test --locked -p climon2-cli --test loss_windows
+```
+
+[Monitor link scenarios](qualification.md#monitor-link-scenarios) says what
+these tests cover.
+
 ## Source ownership
 
 Windows-only code lives only in registered `windows.rs` files, listed

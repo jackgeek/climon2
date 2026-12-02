@@ -525,6 +525,10 @@ fn connection(
     limited(&stream);
     let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
+        #[cfg(feature = "test-hooks")]
+        if matches!(end.link(), Link::Established(_)) {
+            crate::hooks::link_kept();
+        }
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
@@ -920,14 +924,13 @@ fn advertise(
 }
 
 /// The time now on the clock the relay's long timers run on (R8, R12):
-/// this process's, moved on in a test build as `hooks::moved` says, so
+/// this process's, moved on in a test build as `hooks::long_time` says, so
 /// that a packaged scenario can wait out a minute or a day.
 fn moved() -> Time {
+    let system = clock::monotonic();
     #[cfg(feature = "test-hooks")]
-    let moved = crate::hooks::moved();
-    #[cfg(not(feature = "test-hooks"))]
-    let moved = Duration::ZERO;
-    Time::since_start(clock::monotonic() + moved)
+    let system = crate::hooks::long_time(system);
+    Time::since_start(system)
 }
 
 /// The operating system's generator, which is all the link code draws on.

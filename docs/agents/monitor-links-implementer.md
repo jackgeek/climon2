@@ -99,6 +99,19 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo build --workspace   # before mutating relay or e
 Run the packaged end-to-end suites after `cargo build --workspace`: a
 per-crate build leaves binaries without test hooks.
 
+**On Windows**, before the CLI's loss tests (`cargo test --locked -p
+climon2-cli --test loss_windows`), build the hooked monitor and relay:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+```
+
+Never run `cargo build -p climon2-monitor-tui` or `cargo build -p
+climon2-relay` between that command and the tests: it replaces the two
+programs with unhooked ones, and the loss tests then fail after three
+minutes with a message that says so. Run the command above again to repair
+it.
+
 ## Report
 
 At most fifteen lines, in this order:
