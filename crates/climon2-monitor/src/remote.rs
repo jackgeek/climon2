@@ -65,6 +65,9 @@ pub(crate) enum Heard {
     },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
+    /// The relay's link left its wait for a reconnect or a new pairing,
+    /// and dials (#733).
+    Dialling(PublicKey),
     /// A link connection to the relay ended, or a dial failed, as
     /// `ending` says: it is dialled again at `next` on the links' clock, or
     /// never.
@@ -457,9 +460,10 @@ impl Heard {
     /// The relay whose link heard this.
     fn relay(&self) -> &PublicKey {
         match self {
-            Self::Linked { relay, .. } | Self::Advertised(relay, _) | Self::Down { relay, .. } => {
-                relay
-            }
+            Self::Linked { relay, .. }
+            | Self::Advertised(relay, _)
+            | Self::Dialling(relay)
+            | Self::Down { relay, .. } => relay,
         }
     }
 }
@@ -469,6 +473,7 @@ fn state(heard: &Heard) -> Option<(PublicKey, Standing)> {
     match heard {
         Heard::Linked { relay, .. } => Some((*relay, Standing::Linked)),
         Heard::Advertised(..) => None,
+        Heard::Dialling(relay) => Some((*relay, Standing::Dialling)),
         Heard::Down {
             relay,
             ending,
@@ -804,7 +809,7 @@ mod hold {
                 thread::sleep(REST);
                 return true;
             }
-            self.told.set(None);
+            self.leaves_wait();
             let (ending, up) = self.dial(relay);
             if ending == redial::NOT_PAIRED {
                 self.forgotten_by_relay(relay);
@@ -844,6 +849,17 @@ mod hold {
                 ending,
                 next: None,
             });
+        }
+
+        /// The relay is dialled: when its link waited for a reconnect or a
+        /// new pairing, the monitor hears that it dials now. Its link's
+        /// thread is the one witness of every such dial: the store's
+        /// watcher misses a disconnect and a reconnect that are both
+        /// stored between two of its looks (#733).
+        fn leaves_wait(&self) {
+            if self.told.take().is_some() {
+                let _ = self.report.send(Heard::Dialling(self.relay));
+            }
         }
 
         /// Records that the relay forgot the pairing `dialled` was dialled
@@ -1244,6 +1260,7 @@ mod hold {
 
     #[cfg(test)]
     mod tests {
+        use super::super::LinkState;
         use super::*;
         use climon2_core::pairing::{PrivateKey, PublicKey as Stored};
         use std::sync::mpsc;
@@ -1332,6 +1349,64 @@ mod hold {
             assert!(linking.goes_on(redial::FORGOTTEN));
             stored(None);
             assert!(!linking.goes_on(redial::DISCONNECTED));
+        }
+
+        /// Where the monitor's link to the relay stands after each thing
+        /// one turn of `linking` told it, for a record that is dialled:
+        /// the dial reaches nothing, and the wait after it ends at once.
+        fn turned(linking: &mut Linking, remote: &mut super::super::Remote) -> Vec<LinkState> {
+            linking.stopping.store(true, Ordering::Relaxed);
+            let dialled = Relay {
+                address: "no port".to_owned(),
+                ..waiting(false, false)
+            };
+            assert!(linking.turn(&dialled));
+            let told: Vec<_> = remote.heard.try_iter().collect();
+            let stands = |heard: &Heard| {
+                remote.follow(heard);
+                remote.state(&linking.relay).unwrap()
+            };
+            told.iter().map(stands).collect()
+        }
+
+        /// #733: a link that leaves a wait for a reconnect or for a new
+        /// pairing tells the monitor that it dials, so the relay shows
+        /// Dialling though the store's watcher saw no change: a disconnect
+        /// and a reconnect both stored between two of its looks. A link
+        /// that waited for nothing tells only how its dial went.
+        #[test]
+        fn a_link_that_leaves_its_wait_tells_that_it_dials() {
+            let over = [
+                (waiting(true, false), "disconnected"),
+                (
+                    waiting(false, true),
+                    "the relay no longer remembers this monitor",
+                ),
+            ];
+            for (waits, why) in over {
+                let (mut linking, heard, _directory) = linking();
+                let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+                remote.heard = heard;
+                remote.know(&waits);
+                linking.waiting_for(&waits);
+                remote.heard();
+                let state = remote.state(&linking.relay);
+                assert_eq!(state, Some(LinkState::Over(why)));
+                assert!(remote.stored().is_empty(), "the watcher saw no change");
+
+                let states = turned(&mut linking, &mut remote);
+                assert_eq!(states.first(), Some(&LinkState::Dialling), "{why}");
+                assert_eq!(states.len(), 2, "then how the dial went: {states:?}");
+            }
+
+            let (mut linking, heard, _directory) = linking();
+            let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+            remote.heard = heard;
+            let states = turned(&mut linking, &mut remote);
+            assert!(
+                matches!(states[..], [LinkState::Redialling { .. }]),
+                "{states:?}"
+            );
         }
     }
 }

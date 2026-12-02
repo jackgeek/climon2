@@ -185,19 +185,26 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             let linked = format!(" Linked with {}", host_name());
             relay.wait_for(&linked);
 
+            // The proxy refuses the redial until the test has seen both
+            // ends in the gap: a redial takes about a second, and a screen
+            // that lasts a second can be gone before a slow machine looks.
+            cutting.proxy.refuse(true);
             cutting.cut(0, Some(Direction::ToHub));
             within_15_seconds(timed(|| shows(&mut monitor, RECONNECTING)));
             assert!(monitor.screen().contains("SIZE 29 120"), "history kept");
             monitor.send("in the gap").unwrap();
             relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
+            cutting.proxy.refuse(false);
             relay.wait_for(&linked);
             chosen(&mut monitor, "Alpha");
             hides(&mut monitor, RECONNECTING);
 
+            cutting.proxy.refuse(true);
             cutting.cut(1, Some(Direction::ToRelay));
             let lost = format!(" Link lost, waiting for {}", host_name());
             within_15_seconds(timed(|| relay.wait_for(&lost)));
             shows(&mut monitor, RECONNECTING);
+            cutting.proxy.refuse(false);
             relay.wait_for(&linked);
             let got = fs::read_to_string(relay.work().join("Alpha.got")).unwrap_or_default();
             assert!(!got.contains("gap"), "{got:?}");
@@ -298,6 +305,9 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
             lists(&mut monitor, &running());
             controlled.taken_by(&mut monitor);
 
+            // The proxy refuses the redial until the test has seen what
+            // the relay did with its sessions while the link was down.
+            cutting.proxy.refuse(true);
             cutting.cut(0, None);
             within_15_seconds(timed(|| {
                 relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
@@ -306,6 +316,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
             let log = logged(&relay.home, "relay-");
             let ended = log.matches("session stream ended").count();
             assert!(ended >= 4, "every stream ended with its link: {log}");
+            cutting.proxy.refuse(false);
 
             relay.wait_for(&format!(" Linked with {}", host_name()));
             monitor.send("\x1ds").unwrap();

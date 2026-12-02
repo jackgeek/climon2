@@ -185,6 +185,39 @@ fn a_relay_paired_again_is_dialled_with_the_new_key() {
     remembering.leave();
 }
 
+/// #733 (owner decision on #512, 2026-11-29): a relay paired again while
+/// the monitor runs shows as Dialling, in its link's state and on its
+/// rows, while its link dials it; this relay takes the connection but has
+/// not answered yet. Its link's thread tells so itself: the store's
+/// watcher never shows a relay that forgot this monitor as dialled.
+#[test]
+fn a_relay_paired_again_shows_dialling_while_its_link_dials() {
+    let mut remembering = Remembering::new();
+    let served = remembering.relay.serve(remembering.own);
+    served.say(session(1, "vim"));
+    remembering.until(LinkState::Linked);
+    served.close(RelayClose::NotPaired);
+    remembering.until(NOT_PAIRED);
+
+    let (again, own) = record(&remembering.relay, "buildbox");
+    remember(&remembering.root, std::slice::from_ref(&again));
+    let deadline = Instant::now() + GENEROUS;
+    let rows = |monitor: &Monitor| monitor.rows().into_iter().map(shown).collect::<Vec<_>>();
+    while rows(&remembering.monitor) != ["Dialling|buildbox|vim"] {
+        let shown = rows(&remembering.monitor);
+        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
+        remembering.monitor.step(&climon2_monitor::System, &Fake);
+        thread::sleep(Duration::from_millis(5));
+    }
+    let key = remembering.key();
+    let state = remembering.monitor.link_state(&key);
+    assert_eq!(state, Some(LinkState::Dialling));
+    let served = remembering.relay.serve(own.public());
+    remembering.until(LinkState::Linked);
+    drop(served);
+    remembering.leave();
+}
+
 /// STO-04 (ST9, P18): the hub monitor's user forgets a linked relay: its
 /// record, with the keypair for that pairing, leaves the store, and the
 /// link closes at once with "forgotten by the hub monitor". Nothing dials
