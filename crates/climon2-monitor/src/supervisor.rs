@@ -4516,6 +4516,11 @@ mod tests {
                 &id,
                 Script {
                     silent,
+                    // Asked only once the deadline has passed, it must not
+                    // confirm then either: an instance that ended at once
+                    // could still be joined by shutdown's last look, when
+                    // the supervisor's thread ran late.
+                    stalls: index == 3,
                     ..Script::default()
                 },
             );
@@ -4544,6 +4549,8 @@ mod tests {
                 // The deadline passed while settling input: shutdown said
                 // once whom it waits for.
                 assert_eq!(supervisor.waiting(), Some(vec![id.clone()]));
+                assert!(world().first_asks.contains_key(&guid(&id)), "never asked");
+                let_go(&id);
             }
             let id = guid(&id);
             until(|world| world.seen.contains(&(id, Seen::OwnerExited)));

@@ -316,6 +316,68 @@ fn the_windows_test_job_runs_the_smoke_test_on_the_dist_zip() {
     );
 }
 
+/// The Windows Test job keeps what tells a program that crashed from one
+/// that was ended from outside (PR #716's run of 2026-12-02: a hub monitor
+/// left with 0xC0000005 and no other trace). Before any test, Windows is
+/// told to write a small dump of every program that crashes; when the job
+/// fails, the climon2 programs' dumps and the Application log's crash
+/// records are uploaded and kept three days.
+#[test]
+fn the_windows_test_job_uploads_crash_evidence_when_it_fails() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let step = |name: &str| -> Vec<&str> {
+        let title = format!("- name: {name}");
+        let at = test
+            .iter()
+            .position(|line| line.trim() == title)
+            .unwrap_or_else(|| panic!("no step {name:?}: {test:#?}"));
+        test[at + 1..]
+            .iter()
+            .take_while(|line| !line.trim_start().starts_with("- "))
+            .map(|line| line.trim())
+            .collect()
+    };
+    let position = |start: &str| {
+        test.iter()
+            .position(|line| line.trim().starts_with(start))
+            .unwrap_or_else(|| panic!("no line {start:?}"))
+    };
+
+    let dumps = step("Keep a small dump of every program that crashes");
+    assert!(
+        dumps
+            .iter()
+            .any(|line| line.contains(r"Windows Error Reporting\LocalDumps")),
+        "{dumps:#?}"
+    );
+    for value in ["DumpFolder", "DumpType -Value 1", "DumpCount -Value 10"] {
+        assert!(dumps.iter().any(|line| line.contains(value)), "{value}");
+    }
+    assert!(
+        position("- name: Keep a small dump") < position("- name: Test the neutral crates"),
+        "dumps are asked for before the first test"
+    );
+
+    let collect = step("Collect the climon2 programs' crash evidence");
+    assert!(collect.contains(&"if: failure()"), "{collect:#?}");
+    for kept in ["c2.exe.*.dmp", "climon2*.dmp", "Id = 1000"] {
+        assert!(collect.iter().any(|line| line.contains(kept)), "{kept}");
+    }
+
+    let upload = step("Upload the crash evidence");
+    for line in [
+        "if: failure()",
+        "uses: actions/upload-artifact@v4",
+        "name: crash-evidence-windows-2025",
+        "path: ${{ runner.temp }}/crash-evidence",
+        "if-no-files-found: ignore",
+        "retention-days: 3",
+    ] {
+        assert!(upload.contains(&line), "{line}: {upload:#?}");
+    }
+}
+
 /// #327: the Windows Test job builds and tests the monitor before the CLI's
 /// tests start it, and checks the native interface's declarations and
 /// examples with MSVC.
