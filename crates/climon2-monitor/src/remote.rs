@@ -14,11 +14,11 @@
 //! `relayed.rs`). The bytes are the link code's (`climon2-link`); the time
 //! is the links' clock, which the monitor's consumer gives.
 //!
-//! Only one monitor per home holds its links (#513, ST13-15): the first
-//! takes the links lock; a later one holds none until the lock is free. A
-//! watcher (`watch.rs`) brings what other processes write to the store to
-//! the roster, and the monitor holding the links writes their live state
-//! for `c2 monitor list`.
+//! No monitor holds a home's links (#709; spec #705, M7): every monitor of
+//! a home dials its own link to each remembered relay with the home's
+//! pairing, and none knows of another. A watcher (`watch.rs`) brings what
+//! other processes write to the store to the roster, so every monitor
+//! applies a change of the store to its own links (M6).
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
@@ -26,7 +26,7 @@ use crate::{Greeting, monitor::Clock, redial::Ending, relayed::Relays};
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
-    pairing::{LinkStatus, Pairings, Relay},
+    pairing::{Pairings, Relay},
 };
 use climon2_embed::admission::Amount;
 use climon2_link::{Advertisement, PublicKey};
@@ -184,16 +184,13 @@ pub(crate) struct Remote {
     links: Links,
     /// The pairing under way, if one is.
     pairing: Option<Receiver<pairing::Outcome>>,
-    /// Who holds the home's links, as last told.
-    holder: watch::Holder,
     /// What the watcher tells.
     watched: Receiver<watch::Watched>,
     /// The watcher's thread.
     watcher: Option<std::thread::JoinHandle<()>>,
-    /// The links lock, while this monitor holds it.
-    lock: watch::Lock,
-    /// The live state as last written.
-    published: Vec<LinkStatus>,
+    /// Set as this monitor writes the store itself: the watcher then
+    /// tells how the store stands at its next look, changed or not.
+    rewritten: Arc<AtomicBool>,
 }
 
 /// How long a dropped [`Remote`] waits for its links to close, so their
@@ -203,9 +200,9 @@ const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 impl Remote {
     /// Starts holding the link of each relay remembered in `home`, dialling
     /// each one not disconnected, on `clock`, each thread logging to
-    /// `dispatch`, unless another monitor holds the home's links; then
-    /// watches for that to change and for the store to change. A store
-    /// that cannot be read is an error. `links` counts every relay held.
+    /// `dispatch`, whatever other monitors of the home do; then watches
+    /// for the store to change. A store that cannot be read is an error.
+    /// `links` counts every relay held.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
@@ -213,14 +210,10 @@ impl Remote {
         dispatch: &tracing::Dispatch,
         links: Links,
     ) -> io::Result<Self> {
-        let (holder, held) = watch::holder(&home.links())?;
-        let lock = Arc::new(std::sync::Mutex::new(held));
-        let store = remembered(home)?;
-        let held: &[Relay] = [&[][..], &store][usize::from(holder == watch::Holder::This)];
-        let remembered = held.to_vec();
+        let remembered = remembered(home)?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
-        let relays: Vec<_> = store.iter().map(Known::of).collect();
+        let relays: Vec<_> = remembered.iter().map(Known::of).collect();
         links.count(remembered.len());
         let shared = Shared {
             dialling,
@@ -239,8 +232,9 @@ impl Remote {
         let streams = held
             .iter()
             .map(|(key, held)| (*key, Arc::clone(&held.relayed)));
-        let (watched, watcher) = watching(home, (holder, &lock), &store, &shared)?;
-        let mut remote = Self {
+        let rewritten = Arc::<AtomicBool>::default();
+        let (watched, watcher) = watching(home, &remembered, &shared, &rewritten)?;
+        Ok(Self {
             heard,
             relays,
             states: states.collect(),
@@ -253,14 +247,10 @@ impl Remote {
             home: home.clone(),
             links,
             pairing: None,
-            holder,
             watched,
             watcher,
-            lock,
-            published: Vec::new(),
-        };
-        remote.publish();
-        Ok(remote)
+            rewritten,
+        })
     }
 
     /// Every remembered relay, in the order the store keeps them.
@@ -283,7 +273,6 @@ impl Remote {
         for each in &heard {
             self.follow(each);
         }
-        self.publish();
         heard
     }
 
@@ -326,9 +315,6 @@ impl Remote {
     /// otherwise one state mark per remembered relay. None while the
     /// monitor remembers no relay.
     pub(crate) fn strip(&self, highlighted: Option<&PublicKey>) -> Option<String> {
-        if self.held_elsewhere() {
-            return Some(watch::HELD_ELSEWHERE.to_owned());
-        }
         if self.relays.is_empty() {
             return None;
         }
@@ -390,11 +376,9 @@ impl Remote {
     }
 
     /// Every link closes as "hub monitor stopped", and none is dialled
-    /// again; the links lock is let go, so that a monitor started now
-    /// holds the links.
+    /// again.
     pub(crate) fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
-        watch::locked(&self.lock).take();
     }
 }
 
@@ -418,19 +402,20 @@ impl Drop for Remote {
     }
 }
 
-/// Starts the watcher of `home`'s links, which holds `lock` and has seen
-/// `store`: where it tells what it sees, and its thread.
+/// Starts the watcher of `home`'s links, which has seen `store`: where it
+/// tells what it sees, and its thread.
 fn watching(
     home: &HomeLayout,
-    lock: (watch::Holder, &watch::Lock),
     store: &[Relay],
     shared: &Shared,
+    rewritten: &Arc<AtomicBool>,
 ) -> io::Result<(
     Receiver<watch::Watched>,
     Option<std::thread::JoinHandle<()>>,
 )> {
     let stopping = Arc::clone(&shared.stopping);
-    let (watcher, watched) = watch::Watcher::new(home.links(), lock, store, stopping);
+    let (watcher, watched) = watch::Watcher::new(home.links(), store, stopping);
+    let watcher = watcher.told_again_when(Arc::clone(rewritten));
     let thread = watcher.spawn(shared.dispatch.clone())?;
     Ok((watched, Some(thread)))
 }
@@ -637,11 +622,9 @@ mod tests {
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
             pairing: None,
-            holder: watch::Holder::Nobody,
             watched: mpsc::channel().1,
             watcher: None,
-            lock: Arc::default(),
-            published: Vec::new(),
+            rewritten: Arc::default(),
         }
     }
 

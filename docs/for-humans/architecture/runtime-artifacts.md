@@ -431,7 +431,12 @@ with the arguments it was given, as it execs the monitor. The relay binds its
 TCP listener, shows its own screen and stops; since #502 it probes its
 machine's daemons only while a hub monitor is linked, and since #503 it loads
 each session's own version's client library through the shared loader to run
-a client for each session stream its hub monitor opens. The Windows release ships it as `climon2-relay.exe` (#548), and it runs
+a client for each session stream its hub monitor opens. Each of those clients
+writes its own log,
+`<climon2 home>/logs/<session-id>/library-<UTC second>-<pid>-<monitor>-<generation>.log`,
+where `<monitor>` is the first 8 hexadecimal digits of the monitor instance ID
+of the monitor that opened the stream
+([#746](https://github.com/jackgeek/climon2/issues/746)). The Windows release ships it as `climon2-relay.exe` (#548), and it runs
 the same on Windows, with a firewall warning when it listens off loopback
 ([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
 not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).
@@ -460,12 +465,16 @@ the keys, and the copy is the same identity as the original.
 `forget` reach the same executable the same way. None of them dials: each
 reads or changes the hub monitor's `links/relays.json` and returns, and every
 process that changes that file holds the lock on `links/relays.lock` while it
-does. Only one monitor per climon2 home holds its links: the first takes the
-lock on `links/monitor.lock`, dials every relay the file remembers, watches
-the file for changes the commands make, and writes each link's live state to
-`links/links-status.json`, which `list` reads only while that lock is held. A
-later monitor shows local sessions only until the lock is free, then takes the
-links over. The same holds on Windows (#549).
+does. The same holds on Windows (#549).
+
+**Current (#709):** no monitor holds a home's links. Every monitor of a
+climon2 home dials every relay `links/relays.json` remembers, with the home's
+pairing, and reads that file again every quarter of a second for changes
+that the commands and the other monitors make. `links/monitor.lock` is
+retired: nothing makes, locks or reads it, and one left by an earlier build
+is ignored. No monitor writes `links/links-status.json` either, and `list`
+does not read one left behind: it gives what `links/relays.json` knows, until
+each monitor writes a status file of its own (#712).
 
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session
