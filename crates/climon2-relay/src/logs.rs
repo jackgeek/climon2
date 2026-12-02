@@ -50,10 +50,14 @@ pub(crate) fn link_ended(hub: &str, monitor: &MonitorInstance, why: &str, monito
     );
 }
 
-/// The last link to the hub home called `hub` was lost, for `cause`: the
-/// relay waits for that home from now on (G3).
-pub(crate) fn link_lost(hub: &str, cause: &str) {
-    tracing::info!(hub, cause, "relay link lost");
+/// A link ended, and the relay waits from now on for the hub home called
+/// `hub`, if it does: its last link was lost, for `cause` (G3). A link that
+/// ended while another monitor of its home is linked, or any other way,
+/// leaves nothing here.
+pub(crate) fn link_lost(hub: Option<&str>, cause: &str) {
+    if let Some(hub) = hub {
+        tracing::info!(hub, cause, "relay link lost");
+    }
 }
 
 /// The events-pane line `line` as an INFO record (R4), which names the
@@ -149,12 +153,10 @@ mod tests {
             let second = link(&mut authority, 0xb2);
             link_up(&shown("laptop"), &instance(0xb2), second, Some(1));
             let stopped = Link::Ended(Ended::Closed(HubClose::Stopped));
-            assert_eq!(authority.ended(0xa1, &stopped, NOON), None);
-            assert_eq!(
-                authority.ended(0xb2, &LOST, NOON).as_deref(),
-                Some("laptop")
-            );
-            link_lost("laptop", "the other end closed it");
+            let waited = authority.ended(0xa1, &stopped, NOON);
+            link_lost(waited.as_deref(), "not the last");
+            let waited = authority.ended(0xb2, &LOST, NOON);
+            link_lost(waited.as_deref(), "the other end closed it");
         });
         assert_eq!(
             records(&log),
