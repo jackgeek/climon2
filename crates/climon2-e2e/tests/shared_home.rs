@@ -244,6 +244,9 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
     second.resize(22, 90).unwrap();
     shows(&mut second, "SIZE 21 90");
     assert!(controlled(&relay, &alpha));
+    // HOME-07 (V1; #713): the relay marks the session one monitor controls
+    // and counts the two that have it open.
+    relay.wait_for(&format!("◆2 {alpha} "));
 
     // Delete from each: a Kill across that monitor's own stream.
     for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
