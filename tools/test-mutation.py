@@ -50,6 +50,10 @@ for its build and one for its tests: the time, the worker, the mutated source, t
 `build` or `test`, the seconds it took and its exit status, separated by tabs. It shows
 which stage killed each mutant and what it cost.
 
+Where `CLIMON2_TEST_JOBS` gives a number, every run of tests here goes through
+`parallel-tests.py`, which runs that many test programs at once and, in a stage, stops at
+the first that fails.
+
 Each stage's tests, measured or not, write to a file rather than to the caller's pipe, and
 get a temporary directory of their own. When they end or time out, every process they
 started is killed:
@@ -241,7 +245,18 @@ def name(selection):
 
 
 def cargo_test(cargo, selection, target=TARGET):
-    return [cargo, "test", *selection, "--locked", "--target-dir", str(target)]
+    return [*test_runner(cargo), *selection, "--locked", "--target-dir", str(target)]
+
+
+def test_runner(cargo):
+    """The start of a command that takes `cargo test`'s arguments: `cargo test` itself,
+    which runs one test program at a time, or where `CLIMON2_TEST_JOBS` gives a number,
+    `parallel-tests.py`, which runs that many at once."""
+    jobs = os.environ.get("CLIMON2_TEST_JOBS")
+    if jobs is None:
+        return [cargo, "test"]
+    script = Path(__file__).resolve().with_name("parallel-tests.py")
+    return [sys.executable, str(script), cargo, jobs]
 
 
 def names(selection, package):
@@ -409,6 +424,9 @@ def contain(command, timeout, build=IN_PLACE):
     pipe."""
     scratch = short_directory(Path(tempfile.gettempdir()))
     environment = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
+    if "CLIMON2_TEST_JOBS" in environment:
+        # The sweep below ends what a failed run of several test programs leaves running.
+        environment["CLIMON2_TESTS_ABANDON"] = "1"
     try:
         with tempfile.TemporaryFile() as output:
             process = subprocess.Popen(

@@ -12,6 +12,9 @@ use std::{
 
 struct Fixture {
     directory: tempfile::TempDir,
+    /// How many test programs each suite runs at once (`CLIMON2_TEST_JOBS`); None for
+    /// `cargo test`'s one at a time.
+    at_once: Option<&'static str>,
 }
 
 impl Fixture {
@@ -30,7 +33,15 @@ impl Fixture {
         )
         .unwrap();
         fs::write(root.join("src/lib.rs"), test).unwrap();
-        Self { directory }
+        Self {
+            directory,
+            at_once: None,
+        }
+    }
+
+    fn at_once(mut self, jobs: Option<&'static str>) -> Self {
+        self.at_once = jobs;
+        self
     }
 
     fn root(&self) -> &Path {
@@ -70,7 +81,11 @@ impl Fixture {
             .arg(stages)
             .env("CARGO_TARGET_DIR", &forbidden)
             .env("CARGO_BUILD_TARGET_DIR", &forbidden)
-            .env("CARGO_BUILD_BUILD_DIR", &forbidden);
+            .env("CARGO_BUILD_BUILD_DIR", &forbidden)
+            .env_remove("CLIMON2_TEST_JOBS");
+        if let Some(jobs) = self.at_once {
+            command.env("CLIMON2_TEST_JOBS", jobs);
+        }
         command
     }
 
@@ -328,14 +343,23 @@ pub fn under_load() -> bool {
 }
 "#;
 
+/// Also where each suite runs several test programs at once (gate speed-up, 2026-12-02):
+/// the report names the same tests and targets.
 #[test]
 fn load_sensitive_failures_are_named_concisely_without_retrying() {
+    for at_once in [None, Some("3")] {
+        load_sensitive_failures_are_named(at_once);
+    }
+}
+
+fn load_sensitive_failures_are_named(at_once: Option<&'static str>) {
     let fixture = Fixture::new(&format!(
         "{UNDER_LOAD}\
          #[test]\nfn first_failure() {{ assert!(!under_load(), \"first defect\"); }}\n\
          #[test]\nfn second_failure() {{ assert!(!under_load(), \"second defect\"); }}\n\
          #[test]\nfn passing_neighbor() {{}}\n"
-    ));
+    ))
+    .at_once(at_once);
     fs::create_dir(fixture.root().join("tests")).unwrap();
     fs::write(
         fixture.root().join("tests/other.rs"),

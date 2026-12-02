@@ -115,7 +115,11 @@ impl Coverage {
 
     /// A `cargo` command built and run with instrumentation in this session.
     pub(crate) fn cargo(&self) -> Command {
-        let mut command = Command::new(env!("CARGO"));
+        self.instrumented(Command::new(env!("CARGO")))
+    }
+
+    /// `command`, run in this session: what it builds and runs is instrumented.
+    fn instrumented(&self, mut command: Command) -> Command {
         command
             .current_dir(&self.root)
             .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -127,17 +131,18 @@ impl Coverage {
         command
     }
 
-    /// `cargo test` of `selection` in this session, its profile written at exit where
-    /// the selection is self-contained.
-    pub(crate) fn test(&self, selection: &[&str]) -> Command {
-        let mut command = self.cargo();
+    /// The tests of `selection` in this session, run by `runner`, a command that takes
+    /// `cargo test`'s arguments (`quality::cargo_test`). Their profile is written at exit
+    /// where the selection is self-contained.
+    pub(crate) fn test(&self, runner: Command, selection: &[&str]) -> Command {
+        let mut command = self.instrumented(runner);
         if self_contained(selection) {
             command.env(
                 "LLVM_PROFILE_FILE",
                 Path::new(self.profile()).with_file_name(AT_EXIT),
             );
         }
-        command.arg("test").args(selection).arg("--locked");
+        command.args(selection).arg("--locked");
         command
     }
 
@@ -185,7 +190,9 @@ mod tests {
             (&["climon2-vt", "-p"], &continuous),
         ];
         for (selection, profile) in runs {
-            let command = coverage.test(selection);
+            let mut runner = Command::new("cargo");
+            runner.arg("test");
+            let command = coverage.test(runner, selection);
             assert_eq!(
                 set(&command, "LLVM_PROFILE_FILE"),
                 Some(profile.as_os_str()),

@@ -638,6 +638,34 @@ workers without debug info, which halves that.
 
 Change the values in `quality.yml` to resize either.
 
+## Test programs at once
+
+Cargo builds each crate's unit tests, and each file in its `tests/` folder,
+into a **test program**, and `cargo test` runs a workspace's test programs one
+after another. climon2 has about 300, and most of their time goes on waiting
+for the daemons, relays and terminals they start. Run that way on the 32-CPU
+Omarchy PC, the suite took eleven minutes with one or two CPUs busy, and a
+gate runs the suite at least seven times.
+
+So on Linux the gate runs its test programs several at once, with
+`tools/parallel-tests.py`. The script has Cargo build and start every test
+program as usual, but under a test runner that only notes the program, with
+the folder, environment and arguments Cargo gave it. It then runs the noted
+programs at once, each exactly as noted. Cargo still runs the documentation
+tests itself. The whole suite then takes about a minute.
+
+| Variable | Usual value | What it sets |
+| --- | --- | --- |
+| `CLIMON2_GATE_TEST_JOBS` | 16 | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 8 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+
+Setting either to `0` gives that part of the gate back to `cargo test`. On
+Windows and macOS nothing changes unless a variable is set: neither has been
+measured. `cargo xtask test` alone still uses `cargo test`.
+
+A mutant's run stops at its first failing test program and ends the others,
+so a killed mutant costs no more than that program.
+
 ## The Mac's test threads
 
 The Mac's gate runs its tests 4 at a time as well

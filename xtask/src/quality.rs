@@ -54,6 +54,18 @@ const HOST_WORKERS_VARIABLE: &str = "CLIMON2_MUTATION_WORKERS";
 /// do not starve each other's timing tests (docs/for-humans/quality-runners.md,
 /// "Sharing the PC").
 const WORKER_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_JOBS";
+/// How many test programs each of the gate's own runs of the suite has running at once
+/// (`tools/parallel-tests.py`), where `cargo test` runs one at a time. The suite's
+/// programs mostly wait on the processes they start: one at a time, its 300 programs
+/// took eleven minutes on a 32-CPU machine that stayed idle, and 16 at a time took 67 s.
+/// It applies on Linux, where it was measured; elsewhere, and where this is `0`,
+/// `cargo test` runs the suite.
+const GATE_TEST_JOBS_VARIABLE: &str = "CLIMON2_GATE_TEST_JOBS";
+const GATE_TEST_JOBS: &str = "16";
+/// The same for each mutation worker, and so for the stage-timeout measurement and the
+/// load rounds, which must run the tests as the workers do.
+const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
+const WORKER_TEST_JOBS: &str = "8";
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
 /// Rounds of the ticket gate's mutation-load measurement (`cargo xtask check`).
@@ -707,9 +719,46 @@ const SUITE: &[&[&str]] = if cfg!(windows) {
     &[&["--workspace"]]
 };
 
+/// How many test programs run at once: `given`, the variable's value, or else `usual` on
+/// Linux. None, for `cargo test`'s one at a time, elsewhere and where `given` is `0`.
+fn test_jobs(given: Option<OsString>, usual: &str) -> Option<OsString> {
+    let jobs = given.or_else(|| cfg!(target_os = "linux").then(|| usual.into()))?;
+    (jobs != "0").then_some(jobs)
+}
+
+/// A command that takes `cargo test`'s arguments and runs those tests for the gate
+/// itself: several test programs at once where [`GATE_TEST_JOBS_VARIABLE`] applies.
+pub(crate) fn cargo_test(root: &Path) -> io::Result<Command> {
+    let jobs = test_jobs(env::var_os(GATE_TEST_JOBS_VARIABLE), GATE_TEST_JOBS);
+    cargo_test_at_once(root, jobs)
+}
+
+fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command> {
+    let Some(jobs) = jobs else {
+        let mut command = Command::new(env!("CARGO"));
+        command.arg("test");
+        return Ok(command);
+    };
+    let python = venv_python(root);
+    if !python.is_file() {
+        return Err(io::Error::other(
+            "quality tools are missing; run cargo xtask setup-quality",
+        ));
+    }
+    let mut command = Command::new(python);
+    command
+        .arg(root.join("tools/parallel-tests.py"))
+        .arg(env!("CARGO"))
+        .arg(jobs);
+    Ok(command)
+}
+
 /// Names the suite to the quality scripts when it is only part of the workspace; without
-/// it they test the whole workspace. It also applies the worker job limit.
+/// it they test the whole workspace. It also applies the worker job limit, and says how
+/// many test programs a worker runs at once.
 fn suite_environment(command: &mut Command) -> &mut Command {
+    let jobs = test_jobs(env::var_os(WORKER_TEST_JOBS_VARIABLE), WORKER_TEST_JOBS);
+    worker_test_jobs(command, jobs);
     if SUITE != [["--workspace"]] {
         command.env(
             "CLIMON2_MUTATION_SUITE",
@@ -735,6 +784,15 @@ fn worker_limits(command: &mut Command, jobs: Option<OsString>) -> &mut Command 
             .env("RUST_TEST_THREADS", &jobs);
     }
     command
+}
+
+/// Tells a quality script how many test programs each of its test runs has running at
+/// once, or with None that `cargo test` runs them.
+fn worker_test_jobs(command: &mut Command, jobs: Option<OsString>) -> &mut Command {
+    match jobs {
+        Some(jobs) => command.env("CLIMON2_TEST_JOBS", jobs),
+        None => command.env_remove("CLIMON2_TEST_JOBS"),
+    }
 }
 
 fn changed_sources(root: &Path, base: &OsStr) -> io::Result<Vec<PathBuf>> {
@@ -1134,7 +1192,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     }
     let coverage = Coverage::prepare(root, &root.join("target/coverage-build"))?;
     for selection in SUITE {
-        run(&mut coverage.test(selection))?;
+        run(&mut coverage.test(cargo_test(root)?, selection))?;
     }
     coverage.report(&report)?;
     if fs::metadata(&report)?.len() == 0 {
@@ -2967,6 +3025,55 @@ No selected line holds a mutation site; nothing to mutate.
                 "{scope:?}"
             );
         }
+    }
+
+    /// Gate speed-up (2026-12-02): on Linux the gate's own runs of the suite and its
+    /// workers' start several test programs at once; elsewhere, or told `0`, they leave
+    /// the programs to `cargo test`, one at a time, as before.
+    #[test]
+    fn test_runs_start_several_programs_at_once_on_linux_unless_told_otherwise() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(test_jobs(None, "16"), linux.then(|| "16".into()));
+        assert_eq!(test_jobs(Some("3".into()), "16"), Some("3".into()));
+        assert_eq!(test_jobs(Some("0".into()), "16"), None);
+
+        let arguments = |command: &Command| {
+            let program = command.get_program().to_owned();
+            let arguments = command.get_args().map(OsStr::to_owned);
+            std::iter::once(program)
+                .chain(arguments)
+                .collect::<Vec<_>>()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let plain = cargo_test_at_once(root.path(), None).unwrap();
+        assert_eq!(arguments(&plain), [env!("CARGO"), "test"]);
+        // Without the pinned tools' Python nothing can run the programs at once.
+        cargo_test_at_once(root.path(), Some("4".into())).unwrap_err();
+        let python = venv_python(root.path());
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        let at_once = cargo_test_at_once(root.path(), Some("4".into())).unwrap();
+        assert_eq!(
+            arguments(&at_once),
+            [
+                python.as_os_str(),
+                root.path().join("tools/parallel-tests.py").as_os_str(),
+                OsStr::new(env!("CARGO")),
+                OsStr::new("4"),
+            ]
+        );
+
+        let told = |jobs: Option<&str>| {
+            let mut script = Command::new("python");
+            worker_test_jobs(&mut script, jobs.map(OsString::from));
+            script
+                .get_envs()
+                .map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
+                .collect::<Vec<_>>()
+        };
+        let name = OsString::from("CLIMON2_TEST_JOBS");
+        assert_eq!(told(Some("8")), [(name.clone(), Some("8".into()))]);
+        assert_eq!(told(None), [(name, None)]);
     }
 
     #[test]
