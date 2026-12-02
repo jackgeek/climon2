@@ -21,9 +21,9 @@ use std::{
 };
 use support::{
     Home, TIMEOUT,
-    hub::{Hub, lists},
+    hub::{Hub, escape, lists},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says},
-    remote::watched,
+    remote::{enter, watched},
 };
 
 climon2_test_term::outside_relay!();
@@ -305,12 +305,34 @@ fn of(home: &Home, role: &str, text: &str, monitor: &str, count: usize) -> Vec<S
     }
 }
 
-/// Starts another monitor of `hub`'s home, which lists the session titled
-/// Alpha: the monitor, and the 8 digits it logged of its monitor instance,
-/// which `known` gains.
+/// Waits until `monitor`'s top row satisfies `done`, saying `what` if it
+/// never does.
+fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
+    let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
+    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+        panic!("{what}:\n{}", monitor.screen());
+    }
+}
+
+/// Starts another monitor of `hub`'s home, and takes control of the session
+/// titled Alpha from it: the monitor, and the 8 digits it logged of its
+/// monitor instance, which `known` gains.
+///
+/// A monitor that starts takes control of the first row in its status
+/// order, which is whichever session's status changed last, so it is not
+/// always Alpha. Once that choice has settled, Alpha is selected by its
+/// title, which takes control of it from whichever monitor had it.
 fn started(hub: &Hub, known: &mut Vec<String>) -> (Terminal, String) {
     let mut monitor = hub.monitor(MODEL);
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
+    top(&mut monitor, "nothing chosen", |top| {
+        top.contains("| Controlling")
+    });
+    escape(&mut monitor);
+    enter(&mut monitor, "Alpha");
+    top(&mut monitor, "Alpha not controlled", |top| {
+        top.starts_with("Alpha") && top.contains("| Controlling")
+    });
     says(&hub.home, "monitor", INSTANCE, known.len() + 1);
     let log = logged(&hub.home, "monitor");
     let stated = lines(&log, INSTANCE).into_iter();
@@ -341,23 +363,23 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
             pair(&hub, &mut relay);
             let alpha = watched(&relay, "Alpha");
             let opened = format!("session stream opened session={alpha}");
-            let gained = "hub monitor gained control of a session";
+            let gained = format!("hub monitor gained control of a session session={alpha}");
             let mut known = Vec::new();
 
             let (first, a) = started(&hub, &mut known);
             let up = of(&relay.home, "relay", "relay link up", &a, 1);
             assert!(up[0].contains(" monitors=1 "), "{up:?}");
             of(&relay.home, "relay", &opened, &a, 1);
-            of(&relay.home, "relay", gained, &a, 1);
+            of(&relay.home, "relay", &gained, &a, 1);
 
             let (second, b) = started(&hub, &mut known);
             let up = of(&relay.home, "relay", "relay link up", &b, 1);
             assert!(up[0].contains(" monitors=2 "), "{up:?}");
             of(&relay.home, "relay", "· 2 monitors linked\"", &b, 1);
             of(&relay.home, "relay", &opened, &b, 1);
-            of(&relay.home, "relay", gained, &b, 1);
-            let lost = "hub monitor lost control of a session";
-            of(&relay.home, "relay", lost, &a, 1);
+            of(&relay.home, "relay", &gained, &b, 1);
+            let lost = format!("hub monitor lost control of a session session={alpha}");
+            of(&relay.home, "relay", &lost, &a, 1);
 
             hub.leave(second);
             let ended = of(&relay.home, "relay", "relay link ended hub=", &b, 1);
