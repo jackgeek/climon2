@@ -7,8 +7,8 @@ mod support;
 mod wire;
 
 use climon2_link::{
-    Advertisement, End, Ended, HubEnd, HubRecord, Input, Link, RelayClose, RelayEnd, RelayRecord,
-    Time,
+    Advertisement, End, Ended, HubEnd, HubRecord, Input, Link, MonitorInstance, RelayClose,
+    RelayEnd, RelayRecord, Time,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -353,13 +353,14 @@ fn auth_04_a_remembered_key_is_refused_with_the_admissions_reason() {
         (RelayClose::OnHold, 5),
         (RelayClose::Busy, 6),
         (RelayClose::Replaced, 7),
+        (RelayClose::Full, 10),
     ];
     let remembered = [key(0x55).public(), key(0x66).public()];
     for (reason, code) in reasons {
         let refusing = |remembered: &[_]| {
             let refused = key(0x55).public();
             relay_end(relay_key(), remembered)
-                .admitting(move |hub| (*hub == refused).then_some(reason))
+                .admitting(move |hub, _| (*hub == refused).then_some(reason))
         };
 
         let (relay, units, closed) = answer_to(refusing(&remembered), 0x55);
@@ -379,16 +380,16 @@ fn auth_04_a_remembered_key_is_refused_with_the_admissions_reason() {
 /// U6, W3: a relay decides whether to admit a remembered hub monitor when
 /// its Hello arrives, the moment the relay first treats it as linked, and
 /// not at the handshake, which anyone who recorded one can replay. It asks
-/// once, of that hub monitor's key, and never for a key it does not
-/// remember.
+/// once, of that hub monitor's key and the monitor instance its Hello
+/// states (spec #705, R5), and never for a key it does not remember.
 #[test]
 fn the_admission_is_asked_once_when_the_hello_arrives() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let refusal = Arc::new(Mutex::new(None));
     let admitting = |remembered: &[_]| {
         let (asked, refusal) = (Arc::clone(&asked), Arc::clone(&refusal));
-        relay_end(relay_key(), remembered).admitting(move |hub| {
-            asked.lock().unwrap().push(*hub);
+        relay_end(relay_key(), remembered).admitting(move |hub, instance| {
+            asked.lock().unwrap().push((*hub, instance));
             *refusal.lock().unwrap()
         })
     };
@@ -400,7 +401,8 @@ fn the_admission_is_asked_once_when_the_hello_arrives() {
     let hello = stand_in.record(&wire::HELLO);
     let output = step(&mut relay, SECOND, Input::Bytes(&hello));
     assert_eq!(stand_in.open(&output.bytes), [close_unit(6)]);
-    assert_eq!(*asked.lock().unwrap(), [key(0x55).public()]);
+    let instance = MonitorInstance::from_bytes(wire::INSTANCE);
+    assert_eq!(*asked.lock().unwrap(), [(key(0x55).public(), instance)]);
 
     asked.lock().unwrap().clear();
     let (_, units, _) = answer_to(admitting(&[key(0x66).public()]), 0x55);

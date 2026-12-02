@@ -9,7 +9,7 @@ use crate::opening::{
 use crate::pairing::invitation::Seat;
 use crate::pairing::relay::RelayRun as PairingRunAtRelay;
 use crate::pairing::{Invitations, PairingRun, RUN_WAIT};
-use crate::record::{Hello, RelayClose};
+use crate::record::{Hello, MonitorInstance, RelayClose};
 use crate::stream::{HubRecord, RelayRecord};
 use crate::{End, Input, Output, Randomness, Time};
 use std::time::Duration;
@@ -76,17 +76,18 @@ impl RelayEnd {
     }
 
     /// This end, asking `admission` whether to refuse a remembered hub
-    /// monitor, and why. It is asked once, of that hub monitor's key, when
-    /// its Hello arrives: the moment the relay would first treat it as
-    /// linked, since a handshake alone can be replayed. A reason it gives
-    /// answers the Hello with a Close alone, in place of the relay's own
-    /// Hello; the protocol's refusals are "on hold", "busy" and "replaced".
+    /// monitor, and why. It is asked once, of that hub monitor's key and
+    /// the monitor instance its Hello states, when that Hello arrives: the
+    /// moment the relay would first treat it as linked, since a handshake
+    /// alone can be replayed. A reason it gives answers the Hello with a
+    /// Close alone, in place of the relay's own Hello; the protocol's
+    /// refusals are "on hold", "busy", "replaced" and "relay full".
     /// A hub monitor the relay does not remember gets "not paired" and
     /// the admission is never asked of it. Without an admission every
     /// remembered hub monitor is admitted.
     pub fn admitting(
         self,
-        admission: impl FnMut(&PublicKey) -> Option<RelayClose> + Send + 'static,
+        admission: impl FnMut(&PublicKey, MonitorInstance) -> Option<RelayClose> + Send + 'static,
     ) -> Self {
         Self {
             link: self.link.map(|link| link.admitting(Box::new(admission))),
