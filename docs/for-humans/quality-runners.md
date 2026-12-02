@@ -546,7 +546,9 @@ full workspace except on Windows. There the suite is a list of `cargo test`
 runs and a mutant has no earlier stages: it runs the entries that name its own
 crate first, so its own tests can kill it before another crate's run, and then
 the rest in order. Before any mutant runs,
-`tools/test-mutation.py` times each stage once, unloaded. Each earlier stage
+`tools/test-mutation.py` times each stage once, unloaded. On Windows that
+timing is not a run of its own: the mutator runs the unchanged suite once
+itself before it starts any mutant, and that run is the one timed. Each earlier stage
 then gets 10 times its run, and the mutant's whole run gets 10 times one run
 of the suite, which keeps it inside the mutator's own timeout. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a

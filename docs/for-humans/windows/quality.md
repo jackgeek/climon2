@@ -274,7 +274,8 @@ process ended by `TerminateProcess` keeps its coverage counters, and fails if
 it does not; the daemon is often ended that way in tests.
 
 **Timeouts.** On Windows a mutant's tests are the `WINDOWS_SUITE` runs, in
-order. Before any mutant runs, the gate times one unloaded run of them, and
+order. Before any mutant runs, the mutator runs them once on the unchanged
+source with nothing else running; that run is timed, and
 each mutant's whole run then has 10 times that. A mutant that outlives it
 counts as killed. When each run ends, whether it passed, failed or timed out,
 `tools/test-mutation.py` ends every process the tests started, so a test that
