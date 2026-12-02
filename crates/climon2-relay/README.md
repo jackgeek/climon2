@@ -80,7 +80,18 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   session ID only; and one line of counters per ended link
   (`counters.rs`). Connections that fail before authentication are DEBUG
   lines only, summed up at most once a minute, and every 24 hours the
-  relay says it is still running. A log that reaches its 8 MiB cap is
+  relay says it is still running, with how many monitors are linked.
+  The log tells the linked monitors of a hub home apart, which the screen
+  never does (#714; resolution #689, `logs.rs`). Every record about one
+  connection has `monitor`, the first 8 hexadecimal digits of the monitor
+  instance ID its Hello stated: "relay link up", with `monitors`, the
+  number linked now; "relay link ended", with `why` and the number still
+  linked; "relay link counters"; the session records; and the record of
+  an event line about one connection. A cut, a forget and a replacing
+  pairing stay one record for the hub home, followed by one "relay link
+  ended" for each connection closed, and "relay link lost" is written only
+  when the last link is lost. Refusals are counted for the hub home and
+  the reason, "relay full" among them, apart from violations. A log that reaches its 8 MiB cap is
   said once in the events pane. Names a hub monitor suggests are logged
   without control characters. In a test build the minute and the day run
   on a clock moved on by the milliseconds held in the file
@@ -267,7 +278,8 @@ for macOS and Linux only.
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced, superseded and full, the closes it orders, and what the screen shows of the links. |
 | `home` | The hub home that is linked and its linked monitors, told apart by monitor instance: who joins, whom a new connection supersedes, when the relay is full, and who is left when one ends. |
 | `counters` | One link's counters, and the connections that fail before authentication with the daily record. |
-| `repeats` | A refusal or a violation recorded once until its reason changes or the hub monitor links. |
+| `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, and an event line's record. |
+| `repeats` | A refusal or a violation recorded once until its reason changes or a monitor of the hub home links. |
 | `hooks` | Test builds only: the clock the long timers are moved on by. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
@@ -353,6 +365,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | HOME-05, the relay's part: one `relay.limits` budget for every linked monitor, a refusal reaching its own monitor only, and each connection advertised its own 128 sessions | `streams::tests::several::home_05_one_budget_is_shared_and_a_refusal_reaches_its_monitor_only`, `links::tests::several::home_05_each_linked_monitor_is_advertised_its_own_128_sessions` (unit) |
 | HOME-06 Relay: a cut, a hold, a forget, a stop and a new pairing reach every linked monitor, and the reservation admits the whole newly paired home | `tests/home.rs`: `home_06_a_cut_a_hold_and_a_forget_reach_every_linked_monitor`, `home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor`; the upgrade restart in `links::tests::several::home_06_a_stop_and_an_upgrade_restart_close_every_linked_monitor` (unit) |
 | HOME-07 Relay: with one, two and eight linked monitors the status bar, the detail row, the remembered pane, the event lines and the stop box count them as V1 to V8 specify; with one every text is unchanged, and the relay waits for its hub only when the last one ends. The session marks and their digit are proven on Windows against a packaged relay with a real session (`climon2-cli`'s `tests/authority_windows.rs`), and by the unit tests with the sessions gathered from every linked monitor | `tests/home.rs`: `home_07_one_linked_monitor_reads_as_it_always_did`, `home_07_two_linked_monitors_are_counted_and_the_last_to_end_is_waited_for`, `home_07_eight_linked_monitors_are_counted_down_to_the_last`; `counted::tests`, `panes::tests::home_07_several_linked_monitors_are_counted_in_the_panes`, `screen::tests::home_07_several_linked_monitors_are_counted_in_the_status_bar_and_detail` and `home::tests::home_07_event_lines_count_the_linked_monitors_and_name_none` (unit) |
+| HOME-11 Relay: the log names each linked monitor by 8 digits of its instance on its link up, link ended, counters and session records, with the counts linked; a ninth monitor's refusals are recorded once for the hub home; a cut is one record and then one "link ended" for each connection; "relay link lost" waits for the last link; the daily record counts the monitors | `tests/home.rs`: `home_11_the_relays_log_tells_its_linked_monitors_apart`; `logs::tests::home_11_*`; `streams::tests::several::home_11_each_session_record_names_the_monitor_whose_stream_it_is` |
 | LOG-07 Relay: a hostile hub monitor's name is logged and shown inert | `log_07_a_hostile_hub_monitors_name_is_logged_and_shown_inert` |
 | STO-02 Relay: a damaged store refuses the start and is never replaced | `start::tests::a_damaged_store_refuses_the_start` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
