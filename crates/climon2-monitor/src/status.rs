@@ -45,11 +45,8 @@ impl Own {
     /// when it is missing.
     pub(crate) fn start(links: &Path) -> io::Result<Self> {
         let store = KeyStore::open(&links.join(FOLDER))?;
-        for (name, files) in monitors(&store)? {
-            running(&store, &name, &files)?;
-        }
-        let name = format!("{:016x}", randomness::u64()?);
-        let held = held(home_lock::take(&lock(&store, &name))?)?;
+        swept(&store)?;
+        let (name, held) = hold(&store)?;
         Ok(Self {
             store,
             name,
@@ -76,18 +73,42 @@ impl Own {
 /// links folder is `links`, one list for each that has written its own;
 /// the stale files found are deleted. No status folder is made.
 pub(crate) fn live(links: &Path) -> io::Result<Vec<Vec<LinkStatus>>> {
+    let Some(store) = existing(links)? else {
+        return Ok(Vec::new());
+    };
+    let running = swept(&store)?.into_iter();
+    let written = running.map(|name| pairing::load_links_status(&store, &file(&name)));
+    written.filter_map(Result::transpose).collect()
+}
+
+/// The status folder of the home whose links folder is `links`, if it
+/// has one.
+fn existing(links: &Path) -> io::Result<Option<KeyStore>> {
     let folder = links.join(FOLDER);
     if !folder.exists() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    let store = KeyStore::open(&folder)?;
-    let mut live = Vec::new();
-    for (name, files) in monitors(&store)? {
-        if running(&store, &name, &files)? {
-            live.extend(pairing::load_links_status(&store, &file(&name))?);
+    KeyStore::open(&folder).map(Some)
+}
+
+/// The names of the monitors whose files `store` keeps that run; the
+/// files of those that do not are deleted.
+fn swept(store: &KeyStore) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for (name, files) in monitors(store)? {
+        if running(store, &name, &files)? {
+            names.push(name);
         }
     }
-    Ok(live)
+    Ok(names)
+}
+
+/// A name for a monitor starting now, and the lock of its status file in
+/// `store`, held.
+fn hold(store: &KeyStore) -> io::Result<(String, Held)> {
+    let name = format!("{:016x}", randomness::u64()?);
+    let held = held(home_lock::take(&lock(store, &name))?)?;
+    Ok((name, held))
 }
 
 /// The lock just taken, or an error if another holds it.
