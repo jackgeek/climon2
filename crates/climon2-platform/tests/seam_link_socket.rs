@@ -708,3 +708,33 @@ fn a_stream_waits_until_it_can_send_or_read() {
         .expect("room to send again");
     assert!(!readable);
 }
+
+/// #718: a reader looping short reads at bytes that trickle in gets bytes
+/// or an expired wait each time, never another error, and every byte once
+/// and in order.
+#[test]
+fn short_reads_of_trickling_bytes_expire_or_give_bytes_and_lose_nothing() {
+    let (mut writer, mut reader) = pair();
+    let pattern: Vec<u8> = (0..4096u32).map(|at| (at % 251) as u8).collect();
+    let trickled = pattern.clone();
+    let writing = thread::spawn(move || {
+        for byte in trickled.chunks(1) {
+            writer.write_all(byte).expect("a byte is written");
+            thread::yield_now();
+        }
+        writer
+    });
+    let mut received = Vec::with_capacity(pattern.len());
+    let mut buffer = [0; 64];
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while received.len() < pattern.len() {
+        assert!(Instant::now() < deadline, "{} bytes", received.len());
+        match reader.read(&mut buffer, Duration::from_millis(1)) {
+            Ok(0) => panic!("the stream ended after {} bytes", received.len()),
+            Ok(read) => received.extend_from_slice(&buffer[..read]),
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}"),
+        }
+    }
+    drop(writing.join().unwrap());
+    assert!(received == pattern, "bytes out of order");
+}
