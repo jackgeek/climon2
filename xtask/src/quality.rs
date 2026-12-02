@@ -57,15 +57,21 @@ const WORKER_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_JOBS";
 /// How many test programs each of the gate's own runs of the suite has running at once
 /// (`tools/parallel-tests.py`), where `cargo test` runs one at a time. The suite's
 /// programs mostly wait on the processes they start: one at a time, its 300 programs
-/// took eleven minutes on a 32-CPU machine that stayed idle, and 16 at a time took 67 s.
+/// took eleven minutes on a 32-CPU machine that stayed idle, and 8 at a time took 89 s.
+/// At 16 it took 67 s, but one coverage run in three then failed a test that ran out
+/// of time.
 /// It applies on Linux, where it was measured; elsewhere, and where this is `0`,
 /// `cargo test` runs the suite.
 const GATE_TEST_JOBS_VARIABLE: &str = "CLIMON2_GATE_TEST_JOBS";
-const GATE_TEST_JOBS: &str = "16";
+const GATE_TEST_JOBS: &str = "8";
 /// The same for each mutation worker, and so for the stage-timeout measurement and the
-/// load rounds, which must run the tests as the workers do.
+/// load rounds, which must run the tests as the workers do. Unset, the workers share
+/// [`WORKERS_TEST_PROGRAMS`].
 const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
-const WORKER_TEST_JOBS: &str = "8";
+/// The test programs a gate's mutation workers run at once between them. With 8 workers
+/// running 8 each, the machine's load average passed 250 and every suite of a load round
+/// failed on tests that ran out of time; `cargo test`'s one each makes 8.
+const WORKERS_TEST_PROGRAMS: u16 = 16;
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
 /// Rounds of the ticket gate's mutation-load measurement (`cargo xtask check`).
@@ -756,8 +762,11 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
 /// Names the suite to the quality scripts when it is only part of the workspace; without
 /// it they test the whole workspace. It also applies the worker job limit, and says how
 /// many test programs a worker runs at once.
-fn suite_environment(command: &mut Command) -> &mut Command {
-    let jobs = test_jobs(env::var_os(WORKER_TEST_JOBS_VARIABLE), WORKER_TEST_JOBS);
+fn suite_environment<'a>(command: &'a mut Command, workers: &str) -> &'a mut Command {
+    let jobs = test_jobs(
+        env::var_os(WORKER_TEST_JOBS_VARIABLE),
+        &shared_test_jobs(workers),
+    );
     worker_test_jobs(command, jobs);
     if SUITE != [["--workspace"]] {
         command.env(
@@ -784,6 +793,12 @@ fn worker_limits(command: &mut Command, jobs: Option<OsString>) -> &mut Command 
             .env("RUST_TEST_THREADS", &jobs);
     }
     command
+}
+
+/// Each of `workers` workers' share of [`WORKERS_TEST_PROGRAMS`], at least one.
+fn shared_test_jobs(workers: &str) -> String {
+    let workers = workers.parse::<u16>().unwrap_or(u16::MAX).max(1);
+    (WORKERS_TEST_PROGRAMS / workers).max(1).to_string()
 }
 
 /// Tells a quality script how many test programs each of its test runs has running at
@@ -1207,19 +1222,20 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     if !baseline_measures(scope) {
         // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
         let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
-        run(
-            suite_environment(own_targets(&mut python_script(root, "test-mutation.py")))
-                .arg(MUTATION_TIMEOUT_FACTOR)
-                .arg(&stage_timeouts)
-                .args(paths),
-        )?;
+        run(suite_environment(
+            own_targets(&mut python_script(root, "test-mutation.py")),
+            &workers,
+        )
+        .arg(MUTATION_TIMEOUT_FACTOR)
+        .arg(&stage_timeouts)
+        .args(paths))?;
     }
     if let Some(rounds) = scope.load_rounds() {
         // Its stage timeouts cover each stage's build too, so it builds as the workers do.
-        run(suite_environment(own_targets(&mut python_script(
-            root,
-            "check-mutation-load.py",
-        )))
+        run(suite_environment(
+            own_targets(&mut python_script(root, "check-mutation-load.py")),
+            &workers,
+        )
         .args([
             "--workers",
             &workers,
@@ -1240,7 +1256,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, &sources)?;
+    verify_worker_baseline(root, &sources, &workers)?;
     mutate(root, &workers, run, scope, &stage_timeouts)
 }
 
@@ -1274,7 +1290,7 @@ fn mutate(
 ) -> io::Result<()> {
     clear_mutation_history(root)?;
     let mut mutation = mutation_command(root)?;
-    suite_environment(timed(&mut mutation, scope, stage_timeouts)).args([
+    suite_environment(timed(&mut mutation, scope, stage_timeouts), workers).args([
         "--use-existing-coverage",
         "--mutate-all",
         "--max-workers",
@@ -1319,11 +1335,11 @@ fn python_script(root: &Path, script: &str) -> Command {
     command
 }
 
-fn verify_worker_baseline(root: &Path, sources: &[PathBuf]) -> io::Result<()> {
-    run(suite_environment(own_targets(&mut python_script(
-        root,
-        "check-mutation-workspace.py",
-    )))
+fn verify_worker_baseline(root: &Path, sources: &[PathBuf], workers: &str) -> io::Result<()> {
+    run(suite_environment(
+        own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+        workers,
+    )
     .args(sources))
 }
 
@@ -3036,6 +3052,10 @@ No selected line holds a mutation site; nothing to mutate.
         assert_eq!(test_jobs(None, "16"), linux.then(|| "16".into()));
         assert_eq!(test_jobs(Some("3".into()), "16"), Some("3".into()));
         assert_eq!(test_jobs(Some("0".into()), "16"), None);
+        // The workers share 16 programs at once, and each runs at least one.
+        for (workers, each) in [("1", "16"), ("2", "8"), ("3", "5"), ("8", "2"), ("40", "1")] {
+            assert_eq!(shared_test_jobs(workers), each, "{workers}");
+        }
 
         let arguments = |command: &Command| {
             let program = command.get_program().to_owned();
