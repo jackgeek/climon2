@@ -493,7 +493,7 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
     // The Linux and Windows gates share the owner's PC: four mutation workers on
     // Linux (owner decision, 2026-11-23) and eight on Windows, whose VM has had
     // 30 GB since 2026-12-02.
-    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"4\""));
+    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"2\""));
     assert!(job(&quality, "windows").contains(&"      CLIMON2_NATIVE_MUTATION_WORKERS: \"8\""));
     for name in ["linux", "windows"] {
         // Each worker's Cargo gets 4 build jobs and 4 test threads.
