@@ -29,7 +29,7 @@ use crate::{
         Embedding, Outbox, Streams,
         turns::{self, Paced},
     },
-    wire::{TICK, Wire},
+    wire::{LinkClock, TICK, Wire},
 };
 use climon2_core::{
     SessionId,
@@ -242,6 +242,8 @@ struct Relay {
     door: Door,
     /// The connections that failed before authentication (R8, R12).
     unauthenticated: Arc<Mutex<Unauthenticated>>,
+    /// The clock every connection's link runs on.
+    clock: LinkClock,
 }
 
 impl Relay {
@@ -285,6 +287,9 @@ pub(crate) struct Links {
     /// authentication.
     #[cfg(test)]
     unauthenticated: Arc<Mutex<Unauthenticated>>,
+    /// The connections' clock, which the tests move on.
+    #[cfg(test)]
+    clock: LinkClock,
 }
 
 impl Links {
@@ -306,6 +311,7 @@ impl Links {
         remembered.told(&invitations);
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(remembered.held()))));
         let unauthenticated = Arc::new(Mutex::new(Unauthenticated::new(moved())));
+        let clock = LinkClock::default();
         let relay = Arc::new(Relay {
             identity,
             hello: largest(name, embedding.limits.wire_frame_bytes),
@@ -317,6 +323,7 @@ impl Links {
             embedding,
             unauthenticated: Arc::clone(&unauthenticated),
             door: Door::default(),
+            clock: clock.clone(),
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
@@ -332,6 +339,8 @@ impl Links {
             acceptor: Some(acceptor),
             #[cfg(test)]
             unauthenticated,
+            #[cfg(test)]
+            clock,
         }
     }
 
@@ -529,7 +538,8 @@ fn connection(
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
-    let mut wire = Wire::new(stream, relay.embedding.unsent_bytes, Arc::clone(&clear));
+    let unsent = relay.embedding.unsent_bytes;
+    let mut wire = Wire::new(stream, unsent, Arc::clone(&clear), relay.clock.clone());
     let mut noted = Noted::new(&mut wire);
     if let Err(error) = drive(&mut end, &mut noted, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
@@ -1054,6 +1064,7 @@ mod tests {
                 link_socket::dial(self.address, WAIT).unwrap(),
                 u64::MAX,
                 Arc::default(),
+                LinkClock::default(),
             )
         }
 
@@ -1666,19 +1677,22 @@ mod tests {
             relay.fed.feed(Heard::Found(live(last, &long)));
         }
         relay.fed.feed(Heard::Passed { complete: false });
-        let deadline = silent + Duration::from_secs(25);
-        while !matches!(relay.links.shown().state, crate::authority::State::Lost(_)) {
+        let lost = || matches!(relay.links.shown().state, crate::authority::State::Lost(_));
+        // Not before the 15 seconds: so far only real time has passed.
+        assert!(
+            !lost() || silent.elapsed() >= Duration::from_secs(14),
+            "{:?}",
+            silent.elapsed()
+        );
+        relay.links.clock.move_on(Duration::from_secs(15));
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        while !lost() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the relay never heard the silence"
             );
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(10));
         }
-        assert!(
-            silent.elapsed() >= Duration::from_secs(14),
-            "{:?}",
-            silent.elapsed()
-        );
         drop(wire);
     }
 
