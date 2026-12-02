@@ -517,8 +517,9 @@ fn connection(
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
+    let from = (number, address);
     let mut end =
-        end.admitting(move |hub, monitor| admission(&remembered, &authority, number, hub, monitor));
+        end.admitting(move |hub, monitor| admission(&remembered, &authority, from, hub, monitor));
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());
@@ -607,7 +608,7 @@ fn forsaken(link: &Link<RelayClose, HubClose>, relay: &Relay, key: Option<Public
 }
 
 /// What answers the Hello of the monitor `monitor` of the hub home `hub` on
-/// connection `number`: "not paired" once that home is forgotten, though it
+/// connection `number` from `from`: "not paired" once that home is forgotten, though it
 /// was remembered when its connection began, and otherwise the relay's
 /// consent. It is decided under
 /// the consent's lock, which a forget holds while it forgets, so a Hello
@@ -616,7 +617,7 @@ fn forsaken(link: &Link<RelayClose, HubClose>, relay: &Relay, key: Option<Public
 fn admission(
     remembered: &Remembered,
     authority: &Consent,
-    number: u64,
+    (number, from): (u64, SocketAddr),
     hub: &PublicKey,
     monitor: MonitorInstance,
 ) -> Option<RelayClose> {
@@ -628,7 +629,7 @@ fn admission(
     if let Some(reason) = refusal {
         // Recorded under the name the relay remembers it by (R6, R9).
         let wall = clock::wall().as_secs();
-        consent.refused(hub, &remembered.name(hub), reason, wall);
+        consent.refused(hub, &remembered.name(hub), from, reason, wall);
     }
     refusal
 }
@@ -1052,23 +1053,16 @@ mod tests {
             let (own, _) = relay.pair(relay.mint(), "laptop");
             let first = relay.monitor(&own, 1);
             let second = relay.monitor(&own, 2);
-            let linked = "linked to laptop";
-            relay.until(|shown| {
-                shown
-                    .events
-                    .iter()
-                    .filter(|line| line.contains(linked))
-                    .count()
-                    == 2
-            });
+            relay.until(|shown| lines(shown, "(unauthenticated) · 2 monitors linked") == 1);
 
             assert_eq!(second.let_go(), left(), "it was not superseded");
             let ended = "link to laptop ended: hub monitor disconnected by its user";
-            let shown = relay.until(|shown| lines(shown, ended) == 1);
+            let still = format!("a {ended} · 1 monitor still linked");
+            let shown = relay.until(|shown| lines(shown, &still) == 1);
             assert!(matches!(shown.state, State::Linked(..)), "{shown:?}");
             assert_eq!(first.let_go(), left(), "the first link stayed");
             let shown = relay.until(|shown| shown.state == State::Listening);
-            assert_eq!(lines(&shown, ended), 2, "{shown:?}");
+            assert_eq!(lines(&shown, ended), 1, "{shown:?}");
             assert_eq!(relay.remembered().len(), 1, "one remembered entry");
         }
 
@@ -1082,8 +1076,8 @@ mod tests {
             let (own, _) = relay.pair(relay.mint(), "laptop");
             let mut linked = relay.monitors(&own, 8);
             assert_eq!(relay.dials(&own, 9), closed(RelayClose::Full));
-            let refused = format!("refused laptop {}: relay full", own.public().fingerprint());
-            let shown = relay.until(|shown| lines(shown, &refused) == 1);
+            let refused = "(unauthenticated): relay full, 8 monitors linked";
+            let shown = relay.until(|shown| lines(shown, refused) == 1);
             assert!(matches!(shown.state, State::Linked(..)), "{shown:?}");
 
             let again = relay.monitor(&own, 3);
@@ -1092,7 +1086,7 @@ mod tests {
             assert_eq!(relay.dials(&own, 9), closed(RelayClose::Full), "still 8");
 
             assert_eq!(linked.remove(0).let_go(), left());
-            let ended = "link to laptop ended: hub monitor disconnected by its user";
+            let ended = "ended: hub monitor disconnected by its user · 7 monitors still linked";
             relay.until(|shown| lines(shown, ended) == 1);
             let ninth = relay.monitor(&own, 9);
             assert_eq!(relay.dials(&own, 1), closed(RelayClose::Full), "8 again");
@@ -1161,7 +1155,8 @@ mod tests {
             assert_eq!(newly.remove(0).let_go_as(HubClose::Stopped), {
                 Link::Ended(Ended::Left(HubClose::Stopped))
             });
-            relay.until(|shown| lines(shown, "ended: hub monitor stopped") == 1);
+            let ended = "ended: hub monitor stopped · 1 monitor still linked";
+            relay.until(|shown| lines(shown, ended) == 1);
             assert_eq!(relay.dials(&old, 1), closed(RelayClose::Busy), "one is up");
             assert_eq!(newly.remove(0).let_go(), left());
         }
@@ -2701,6 +2696,17 @@ mod tests {
         (folder, Remembered::new(files, pairings), hub)
     }
 
+    /// What answers the Hello of a monitor of `hub` on connection `number`.
+    fn hello(
+        known: &Remembered,
+        consent: &Consent,
+        number: u64,
+        hub: &PublicKey,
+    ) -> Option<RelayClose> {
+        let from = (number, SocketAddr::from(([127, 0, 0, 1], 9)));
+        admission(known, consent, from, hub, MonitorInstance::RELAY)
+    }
+
     /// ST8 (#507): a hub monitor whose connection began while it was
     /// remembered, and which is forgotten before its Hello arrives, is
     /// answered "not paired"; a remembered one is admitted, and a key the
@@ -2710,16 +2716,10 @@ mod tests {
         let (_folder, remembered, hub) = remembering();
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
         let stranger = PublicKey::from_bytes([2; 32]);
-        let refused = admission(
-            &remembered,
-            &authority,
-            1,
-            &stranger,
-            MonitorInstance::RELAY,
-        );
+        let refused = hello(&remembered, &authority, 1, &stranger);
         assert_eq!(refused, Some(RelayClose::NotPaired));
         remembered.forget(&hub).unwrap();
-        let refused = admission(&remembered, &authority, 2, &hub, MonitorInstance::RELAY);
+        let refused = hello(&remembered, &authority, 2, &hub);
         assert_eq!(refused, Some(RelayClose::NotPaired));
     }
 
@@ -2732,8 +2732,7 @@ mod tests {
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
         let forgetting = authority.lock();
         let admitted = thread::scope(|scope| {
-            let waiting =
-                scope.spawn(|| admission(&remembered, &authority, 1, &hub, MonitorInstance::RELAY));
+            let waiting = scope.spawn(|| hello(&remembered, &authority, 1, &hub));
             thread::sleep(Duration::from_millis(100));
             remembered.forget(&hub).unwrap();
             drop(forgetting);
