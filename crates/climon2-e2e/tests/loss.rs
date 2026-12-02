@@ -9,17 +9,23 @@
 //! selected session it controlled that nobody controls since.
 //! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
+//!
+//! The 15 seconds of silence and the 60 seconds before a refusing relay is
+//! dialled again are not bounded in real time, so no check of them fails on
+//! a slow machine. In a test build both ends' hook clocks stand still from
+//! before each process starts ([`Clocks`]), and those times are checked to
+//! the millisecond on them. A release archive has no hooks: there a loss is
+//! waited for, and holds only that it came no sooner than it may.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
 use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, hook_clock::StillClock};
 use serde_json::json;
 use std::{
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -28,8 +34,8 @@ use support::{
     Package, TIMEOUT,
     library::archive,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
-        lists, pair_piped, strip,
+        RelayHome, host_name, hub_monitor, hub_monitor_in, leave, links_file, lists, pair,
+        pair_piped, rename, strip,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -38,9 +44,21 @@ use support::{
 
 const RECONNECTING: &str = "Reconnecting...";
 
+/// How long a wait for a lost link or a redial lasts before it gives up:
+/// minutes, so that it only ends a hung test.
+const GIVE_UP: Duration = Duration::from_secs(180);
+/// The silence threshold of link revision 1.
+const SILENCE: u64 = 15_000;
+/// Further than any wait of the default backoff, whose cap is 8 seconds.
+const PAST_BACKOFF: u64 = 30_000;
+
 /// What a [`Cutting`] proxy drops: everything on one connection, or one
 /// direction of it.
 type Cut = Arc<Mutex<Option<(usize, Option<Direction>)>>>;
+
+/// When a [`Cutting`] proxy last took a chunk to send on, for each
+/// connection and direction.
+type Last = Arc<Mutex<Vec<(usize, Direction, Instant)>>>;
 
 /// How a [`Cutting`] proxy is made.
 type Made = fn(std::net::SocketAddr, Box<support::proxy::Tamper>) -> Proxy;
@@ -49,6 +67,7 @@ type Made = fn(std::net::SocketAddr, Box<support::proxy::Tamper>) -> Proxy;
 struct Cutting {
     proxy: Proxy,
     cut: Cut,
+    last: Last,
 }
 
 impl Cutting {
@@ -63,8 +82,10 @@ impl Cutting {
     }
 
     fn made(relay: &RelayHome, proxy: Made) -> Self {
-        let cut: Cut = Arc::default();
-        let cutting = Arc::clone(&cut);
+        let (cut, last) = (Cut::default(), Last::default());
+        let (cutting, taken) = (Arc::clone(&cut), Arc::clone(&last));
+        // Drops what the test names, and notes when it took each chunk it
+        // sends on.
         let tamper = move |chunk: support::proxy::Chunk, bytes: &[u8]| {
             let dropped = match *cutting.lock().unwrap() {
                 Some((connection, None)) => connection == chunk.connection,
@@ -73,12 +94,33 @@ impl Cutting {
                 }
                 None => false,
             };
-            [bytes.to_vec(), Vec::new()][usize::from(dropped)].clone()
+            if dropped {
+                return Vec::new();
+            }
+            let way = (chunk.connection, chunk.direction);
+            let mut taken = taken.lock().unwrap();
+            taken.retain(|sent| (sent.0, sent.1) != way);
+            taken.push((way.0, way.1, Instant::now()));
+            bytes.to_vec()
         };
         Self {
             proxy: proxy(relay.listen(), Box::new(tamper)),
             cut,
+            last,
         }
+    }
+
+    /// The earliest moment an end of `connection` that hears from one of
+    /// `directions` can have heard its last unit: when the proxy last took
+    /// a chunk to send on that way, before it sent it.
+    fn last_heard(&self, connection: usize, directions: &[Direction]) -> Instant {
+        let last = self.last.lock().unwrap();
+        let heard = |direction: &Direction| {
+            let way = (connection, *direction);
+            let taken = last.iter().find(|taken| (taken.0, taken.1) == way);
+            taken.expect("the link carried units both ways").2
+        };
+        directions.iter().map(heard).min().unwrap()
     }
 
     /// From now on drops `direction` of `connection`, or all of it.
@@ -125,21 +167,149 @@ fn hides(terminal: &mut Terminal, text: &str) {
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
-/// How long `wait` takes.
-fn timed(wait: impl FnOnce()) -> Duration {
-    let started = Instant::now();
-    wait();
-    started.elapsed()
+/// The hook clocks of a scenario's hub monitor and relay in a test build,
+/// each standing still from before its process starts: from then on a
+/// link's time passes only when the scenario sets a clock, so a link's
+/// last unit was heard at exactly 0 and every wait on a clock is exact.
+/// Against a release archive there are none, and time is real.
+struct Clocks {
+    hub: Option<StillClock>,
+    relay: Option<StillClock>,
+    _folder: tempfile::TempDir,
 }
 
-/// A silence noticed when the silence threshold says: at most 15 seconds
-/// after the last unit heard, which came at most 5 seconds before the cut.
-fn within_15_seconds(noticed: Duration) {
-    let (least, most) = (Duration::from_secs(9), Duration::from_secs(17));
-    assert!(
-        noticed >= least && noticed <= most,
-        "noticed after {noticed:?}"
-    );
+impl Clocks {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
+        Self {
+            hub: still("hub-clock"),
+            relay: still("relay-clock"),
+            _folder: folder,
+        }
+    }
+
+    /// What names the hub monitor's links' clock to it: nothing against a
+    /// release archive, which has no hook to read it.
+    fn hub_hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
+        hook("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
+    }
+
+    /// What names the relay's clock to it: nothing against a release
+    /// archive.
+    fn relay_hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
+        hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
+}
+
+/// A relay that reads `clocks`' relay clock, and a hub paired with it that
+/// knows it as `yak`.
+fn linked_on(clocks: &Clocks) -> (Package, RelayHome) {
+    let hub = Package::new();
+    let mut relay = RelayHome::start_with(&clocks.relay_hook());
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    (hub, relay)
+}
+
+/// Waits, for minutes at most, until what `log` gives holds `line`.
+fn logs(log: impl Fn() -> String, line: &str) {
+    let deadline = Instant::now() + GIVE_UP;
+    while !log().contains(line) {
+        assert!(
+            Instant::now() < deadline,
+            "never logged {line:?}:\n{}",
+            log()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What a test build's log says once a link's thread, with its clock
+/// standing still `at` milliseconds past its origin, has evaluated the
+/// timers of `what` and they have not run out (`hook_clock::kept`).
+fn kept(what: &str, at: u64) -> String {
+    format!("test hook: {what} kept at {at} ms on a clock standing still")
+}
+
+/// Waits, for minutes at most, until the screen `screen` gives shows `text`.
+fn shows_at_last(screen: impl Fn() -> String, text: &str) {
+    let deadline = Instant::now() + GIVE_UP;
+    while !screen().contains(text) {
+        assert!(
+            Instant::now() < deadline,
+            "{text:?} never shown:\n{}",
+            screen()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One end notices silence when the silence threshold says, and not
+/// before; `lost` waits until it shows the loss, and `holds` says whether
+/// it still shows the link.
+///
+/// In a test build the end's clock `clock` stands at 0, where it heard the
+/// link's last unit. Set 1 millisecond short of the threshold, the end
+/// must keep the link, and `log` shows that it did: the end writes its
+/// `link kept` line only after a step of the link made at that very
+/// reading left the link established. Set to the threshold, the end must
+/// lose the link; the wait for that gives up after minutes. 15 seconds
+/// exactly is the bound the spec states.
+///
+/// A release archive has no hook, so there the loss is waited for in real
+/// time and only a lower bound holds: the loss shows no sooner than 15
+/// seconds after `heard`, the earliest moment the end can have heard its
+/// last unit ([`Cutting::last_heard`]). A slow machine only makes the loss
+/// show later.
+fn notices_silence(
+    clock: Option<&StillClock>,
+    heard: impl FnOnce() -> Instant,
+    log: impl Fn() -> String,
+    holds: impl FnOnce() -> bool,
+    lost: impl FnOnce(),
+) {
+    let Some(clock) = clock else {
+        lost();
+        let noticed = heard().elapsed();
+        assert!(
+            noticed >= Duration::from_millis(SILENCE),
+            "after {noticed:?}"
+        );
+        return;
+    };
+    clock.set(SILENCE - 1);
+    logs(log, &kept("link", SILENCE - 1));
+    assert!(holds(), "lost before the silence threshold");
+    clock.set(SILENCE);
+    lost();
+}
+
+/// The hub monitor, whose link ended with its links' clock standing at
+/// `at`, dials again. In a test build its backoff waits on that clock, so
+/// the scenario moves it past the wait, once the log shows that the
+/// monitor waits: moved sooner, the wait would start from the new reading.
+/// Gives where the clock stands now.
+fn redials(clock: Option<&StillClock>, hub: &Package, at: u64) -> u64 {
+    let Some(clock) = clock else {
+        return at;
+    };
+    logs(|| logged(hub, "monitor"), &kept("redial wait", at));
+    clock.set(at + PAST_BACKOFF);
+    at + PAST_BACKOFF
 }
 
 /// LOSS-01 and LOSS-05 at the Pair and Fault layers, with LOSS-09's
@@ -150,15 +320,16 @@ fn within_15_seconds(noticed: Duration) {
 /// connection closes, shows that it waits for the hub monitor, and takes
 /// the redial. Then the proxy stops carrying the hub monitor's bytes and
 /// the relay loses the link within 15 seconds. Neither drop forgets
-/// anyone.
+/// anyone. Each end's 15 seconds are held as [`notices_silence`] says.
 #[test]
 fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
-    let (hub, mut relay) = linked(&["yak"]);
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
     let remembered = remembered_keys(&relay);
     watched(&relay.package, "Alpha");
     let cutting = Cutting::new(&relay);
     readdress(&hub, &cutting.proxy.address().to_string());
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
     lists(
         &mut monitor,
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -168,19 +339,40 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     let linked = format!(" Linked with {}", host_name());
     relay.wait_for(&linked);
 
+    // The proxy refuses the redial until the test has seen both ends in
+    // the gap: a redial takes about a second, and a screen that lasts a
+    // second can be gone before a slow machine looks.
+    cutting.proxy.refuse(true);
     cutting.cut(0, Some(Direction::ToHub));
-    within_15_seconds(timed(|| shows(&mut monitor, RECONNECTING)));
+    notices_silence(
+        clocks.hub.as_ref(),
+        || cutting.last_heard(0, &[Direction::ToHub]),
+        || logged(&hub, "monitor"),
+        || !monitor.screen().contains(RECONNECTING),
+        || shows_at_last(|| monitor.screen(), RECONNECTING),
+    );
     assert!(monitor.screen().contains("SIZE 29 120"), "history kept");
     monitor.send("in the gap").unwrap();
-    relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
+    let lost = format!(" Link lost, waiting for {}", host_name());
+    relay.wait_for(&lost);
+    cutting.proxy.refuse(false);
+    let at = redials(clocks.hub.as_ref(), &hub, SILENCE);
     relay.wait_for(&linked);
     chosen(&mut monitor, "Alpha");
     hides(&mut monitor, RECONNECTING);
 
+    cutting.proxy.refuse(true);
     cutting.cut(1, Some(Direction::ToRelay));
-    let lost = format!(" Link lost, waiting for {}", host_name());
-    within_15_seconds(timed(|| relay.wait_for(&lost)));
+    notices_silence(
+        clocks.relay.as_ref(),
+        || cutting.last_heard(1, &[Direction::ToRelay]),
+        || logged(&relay.package, "relay-"),
+        || !relay.screen().contains(&lost),
+        || shows_at_last(|| relay.screen(), &lost),
+    );
     shows(&mut monitor, RECONNECTING);
+    cutting.proxy.refuse(false);
+    redials(clocks.hub.as_ref(), &hub, at);
     relay.wait_for(&linked);
     let got = fs::read(relay.package.isolation.home().join("Alpha.got")).unwrap_or_default();
     assert!(!String::from_utf8_lossy(&got).contains("gap"), "{got:?}");
@@ -280,22 +472,37 @@ fn running() -> [&'static [&'static str]; 4] {
 /// stream ended with its link.
 #[test]
 fn loss_02_every_ending_leaves_each_session_to_its_succession() {
-    let (hub, mut relay) = linked(&["yak"]);
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
     let mut controlled = Controlled::new(&relay);
     let cutting = Cutting::new(&relay);
     readdress(&hub, &cutting.proxy.address().to_string());
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
     lists(&mut monitor, &running());
     controlled.taken_by(&mut monitor);
 
+    // The proxy refuses the redial until the test has seen what the relay
+    // did with its sessions while the link was down. In a test build the
+    // hub monitor's clock stands still too, so it is the relay that ends
+    // the link, as [`notices_silence`] says.
+    cutting.proxy.refuse(true);
     cutting.cut(0, None);
-    within_15_seconds(timed(|| {
-        relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
-    }));
+    let lost = format!(" Link lost, waiting for {}", host_name());
+    notices_silence(
+        clocks.relay.as_ref(),
+        // Either end may notice first: once the hub monitor has, it closes
+        // the connection, and the relay shows the loss.
+        || cutting.last_heard(0, &[Direction::ToRelay, Direction::ToHub]),
+        || logged(&relay.package, "relay-"),
+        || !relay.screen().contains(&lost),
+        || shows_at_last(|| relay.screen(), &lost),
+    );
     controlled.left(&relay);
     let log = logged(&relay.package, "relay-");
     let ended = log.matches("session stream ended").count();
     assert!(ended >= 4, "every stream ended with its link: {log}");
+    cutting.proxy.refuse(false);
+    redials(clocks.hub.as_ref(), &hub, 0);
 
     relay.wait_for(&format!(" Linked with {}", host_name()));
     monitor.send("\x1ds").unwrap();
@@ -439,56 +646,6 @@ fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
     })
 }
 
-/// The links' clock in a test build: the system's, moved on by the
-/// milliseconds its hook's file holds.
-struct LinkClock {
-    hook: PathBuf,
-    /// Each move: when it was made, and the milliseconds it moved the
-    /// clock on by from then.
-    moves: Vec<(Instant, u64)>,
-}
-
-impl LinkClock {
-    /// The links' clock of `hook`, not moved yet.
-    fn at(hook: PathBuf) -> Self {
-        let clock = Self {
-            hook,
-            moves: Vec::new(),
-        };
-        clock.write(0);
-        clock
-    }
-
-    /// Moves the links' clock on so that it reads `at` milliseconds after
-    /// what it read at `from`.
-    fn set(&mut self, from: Instant, at: u64) {
-        let real = from.elapsed().as_millis() as u64;
-        let moved = (self.offset(from) + at).checked_sub(real).unwrap();
-        self.moves.push((Instant::now(), moved));
-        self.write(moved);
-    }
-
-    /// The hook's file holds `moved`, all at once: a monitor never reads it
-    /// half written.
-    fn write(&self, moved: u64) {
-        let written = self.hook.with_extension("new");
-        fs::write(&written, moved.to_string()).unwrap();
-        fs::rename(written, &self.hook).unwrap();
-    }
-
-    /// How far the clock was moved on at `instant`, in milliseconds.
-    fn offset(&self, instant: Instant) -> u64 {
-        let made = self.moves.iter().rev().find(|(made, _)| *made <= instant);
-        made.map_or(0, |(_, moved)| *moved)
-    }
-
-    /// The time from `earlier` to `later` on the links' clock.
-    fn between(&self, earlier: Instant, later: Instant) -> Duration {
-        let moved = self.offset(later) - self.offset(earlier);
-        later - earlier + Duration::from_millis(moved)
-    }
-}
-
 /// In how many whole seconds the strip over the highlighted row says the
 /// stand-in is dialled next, while it says the stand-in refused as busy and
 /// is retried every minute.
@@ -503,13 +660,12 @@ fn next_attempt(screen: &str) -> Option<u64> {
 }
 
 /// Waits until the strip says the next attempt comes in a number of
-/// seconds that `wanted` takes, and returns when it did.
-fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) -> Instant {
+/// seconds that `wanted` takes.
+fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) {
     let said = |screen: &str| next_attempt(screen).is_some_and(&wanted);
     if monitor.wait_for_screen(TIMEOUT, said).is_err() {
         panic!("the strip never said so:\n{}", monitor.screen());
     }
-    Instant::now()
 }
 
 /// The strip says a wait of a minute: at most 60 seconds, and seen within
@@ -518,19 +674,27 @@ fn a_minute(seconds: u64) -> bool {
     (55..=60).contains(&seconds)
 }
 
-/// LOSS-07 at the Pair and Fault layers (K8), on the test build's clock
-/// hook: a relay that closes its link as busy, then refuses every link as
-/// busy, is dialled every 60 seconds, never sooner and with no growth.
-/// Its row stays, on hold, and the strip over it says it is retried every
-/// minute. The links' clock moves only once that strip says the hub
-/// monitor waits its minute, never while a dial is under way: a dial's
-/// opening waits on that clock too, and a clock moved on a minute during
-/// it ends it as lost. Each wait is measured on the links' clock from the
-/// refusal, which comes before the monitor starts its wait, and from the
-/// strip's first saying so, which comes after. A release archive has no
-/// hook, so there the scenario waits only in real time, within its 15
-/// seconds: after the refusal the monitor does not redial on the backoff,
-/// whose first delays are 1 and 2 seconds.
+/// LOSS-07 at the Pair and Fault layers (K8): a relay that closes its link
+/// as busy, then refuses every link as busy, is dialled every 60 seconds,
+/// never sooner and with no growth. Its row stays, on hold, and the strip
+/// over it says it is retried every minute.
+///
+/// In a test build the hub monitor's links' clock stands still from before
+/// the monitor starts, so the refusal comes at 0 and each wait is exact.
+/// With the clock 1 millisecond short of the minute the monitor must not
+/// dial. Its log shows that it did not: the link's thread writes its
+/// `redial wait kept` line only when it has compared that very reading
+/// with the moment of the next dial and found it not yet come. A monitor
+/// that dialled at that reading writes the line too, once it waits for
+/// the dial after, but only after the proxy accepted its dial: so the
+/// scenario also holds that the proxy has accepted none by then. With the
+/// clock at the minute it must dial; the wait for that gives up after
+/// minutes. Further minutes go the same way, so the wait does not grow.
+/// 60 seconds exactly is the bound the spec states.
+///
+/// A release archive has no hook, so there the scenario waits only in real
+/// time, within its 15 seconds: after the refusal the monitor does not
+/// redial on the backoff, whose first delays are 1 and 2 seconds.
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
@@ -541,13 +705,11 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let address = proxy.address().to_string();
     let output = pair_piped(&hub, &address, &format!("{}\n", stand_in.pin()), &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let hook = hub.isolation.home().join("link-clock");
-    let mut clock = LinkClock::at(hook.clone());
+    let clocks = Clocks::new();
     let retry = json!({"limits": {"retry": {"jitter_percent": 0}}});
-    let hooked = [("CLIMON2_MONITOR_LINK_CLOCK", hook.to_str().unwrap())];
-    let mut monitor = hub_monitor_in(&hub, retry, &hooked);
+    let mut monitor = hub_monitor_in(&hub, retry, &clocks.hub_hook());
     let dialled = |count: usize| {
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = Instant::now() + GIVE_UP;
         while proxy.accepted().len() < count {
             assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
             thread::sleep(Duration::from_millis(20));
@@ -559,25 +721,26 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     lists(&mut monitor, &[&["stand-in", "busy-cmd"]]);
     monitor.send("busy-cmd").unwrap();
     lists(&mut monitor, &[&["On hold", "stand-in", "busy-cmd"]]);
-    let mut seen = attempted(&mut monitor, a_minute);
-    let mut refused = closed.lock().unwrap().unwrap();
+    attempted(&mut monitor, a_minute);
+    assert!(
+        closed.lock().unwrap().is_some(),
+        "the stand-in closed as busy"
+    );
     assert_eq!(proxy.accepted().len(), 3);
-    if archive() {
-        thread::sleep(Duration::from_secs(4));
-        assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
-    } else {
-        for count in 4..=6 {
-            clock.set(refused, 60_000 - 1_500);
-            attempted(&mut monitor, |seconds| seconds <= 5);
-            thread::sleep(Duration::from_millis(500));
-            clock.set(refused, 60_000 + 500);
-            let redialled = dialled(count);
-            let waited = clock.between(refused, redialled);
-            assert!(waited >= Duration::from_secs(60), "sooner: {waited:?}");
-            let waited = clock.between(seen, redialled);
-            assert!(waited < Duration::from_secs(65), "later: {waited:?}");
-            seen = attempted(&mut monitor, a_minute);
-            refused = redialled;
+    match &clocks.hub {
+        Some(clock) => {
+            for (dials, minute) in [(4, 60_000), (5, 120_000), (6, 180_000)] {
+                clock.set(minute - 1);
+                logs(|| logged(&hub, "monitor"), &kept("redial wait", minute - 1));
+                assert_eq!(proxy.accepted().len(), dials - 1, "sooner");
+                clock.set(minute);
+                dialled(dials);
+                attempted(&mut monitor, a_minute);
+            }
+        }
+        None => {
+            thread::sleep(Duration::from_secs(4));
+            assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
         }
     }
 
@@ -598,16 +761,24 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
 /// link.
 #[test]
 fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
-    let (hub, mut relay) = linked(&["yak"]);
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
     let cutting = Cutting::holding(&relay);
     readdress(&hub, &cutting.proxy.address().to_string());
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
     lists(&mut monitor, &[&["yak", RELAYED]]);
     relay.wait_for(&format!(" Linked with {}", host_name()));
 
     cutting.cut(0, Some(Direction::ToHub));
+    // In a test build the hub monitor's clock, standing still, is set to
+    // the silence threshold and then past its redial wait; the relay's
+    // stands still throughout, so the relay never finds the link silent.
+    if let Some(clock) = &clocks.hub {
+        clock.set(SILENCE);
+    }
+    redials(clocks.hub.as_ref(), &hub, SILENCE);
     let superseded = "hub monitor's link superseded by its own new connection";
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + GIVE_UP;
     while !logged(&relay.package, "relay-").contains(superseded) {
         assert!(
             Instant::now() < deadline,
@@ -628,12 +799,12 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
 /// selected session it does not control shows.
 const PLACEHOLDER: &str = "This session is ";
 
-/// A hub monitor that waits 5 seconds before each redial, so the gap is
-/// long enough for what a test does in it.
-fn gapped(hub: &support::Package) -> Terminal {
+/// A hub monitor that waits 5 seconds before each redial, reading
+/// `clocks`' hub clock.
+fn gapped(hub: &support::Package, clocks: &Clocks) -> Terminal {
     let retry = json!({"limits": {"retry":
         {"initial_ms": 5000, "cap_ms": 5000, "jitter_percent": 0}}});
-    hub_monitor_with(hub, retry)
+    hub_monitor_in(hub, retry, &clocks.hub_hook())
 }
 
 /// Whether `c2 list` on `package`'s machine says session `id` has a
@@ -660,20 +831,31 @@ fn controlled_until(package: &support::Package, id: &str, wanted: bool) {
 /// The link through `cutting`'s connection `connection` goes silent to
 /// the hub monitor, which loses it and closes it; the relay leaves every
 /// session at once, and `during` runs in the gap, given the relay's
-/// machine, before the hub monitor's redial links again.
+/// machine, before the hub monitor's redial links again: the proxy
+/// refuses every redial until `during` has returned. In a test build the
+/// hub monitor's clock stands at `at`, where it heard the link's last
+/// unit; it is set to the silence threshold past that, and past the redial
+/// wait once `during` has run. Gives where that clock stands afterwards.
 fn gap(
-    relay: &mut RelayHome,
+    (clocks, at): (&Clocks, u64),
+    (hub, relay): (&Package, &mut RelayHome),
     monitor: &mut Terminal,
-    cutting: &Cutting,
-    connection: usize,
+    (cutting, connection): (&Cutting, usize),
     during: impl FnOnce(&support::Package),
-) {
+) -> u64 {
+    cutting.proxy.refuse(true);
     cutting.cut(connection, Some(Direction::ToHub));
-    shows(monitor, RECONNECTING);
+    if let Some(clock) = &clocks.hub {
+        clock.set(at + SILENCE);
+    }
+    shows_at_last(|| monitor.screen(), RECONNECTING);
     relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
     during(&relay.package);
+    cutting.proxy.refuse(false);
+    let at = redials(clocks.hub.as_ref(), hub, at + SILENCE);
     relay.wait_for(&format!(" Linked with {}", host_name()));
     hides(monitor, RECONNECTING);
+    at
 }
 
 /// Waits two seconds, so whatever the hub monitor would do by itself
@@ -699,12 +881,13 @@ fn rows() -> [&'static [&'static str]; 3] {
 /// monitor shows the placeholder, and the local client keeps control.
 #[test]
 fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
-    let (hub, mut relay) = linked(&["yak"]);
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
     let alpha = watched(&relay.package, "Alpha");
     let beta = watched(&relay.package, "Beta");
     let cutting = Cutting::new(&relay);
     readdress(&hub, &cutting.proxy.address().to_string());
-    let mut monitor = gapped(&hub);
+    let mut monitor = gapped(&hub, &clocks);
     lists(&mut monitor, &rows());
     for title in ["Beta", "Alpha"] {
         chosen(&mut monitor, title);
@@ -713,10 +896,16 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     controlled_until(&relay.package, &alpha, true);
     controlled_until(&relay.package, &beta, true);
 
-    gap(&mut relay, &mut monitor, &cutting, 0, |machine| {
-        controlled_until(machine, &alpha, false);
-        assert!(!controlled(machine, &beta));
-    });
+    let at = gap(
+        (&clocks, 0),
+        (&hub, &mut relay),
+        &mut monitor,
+        (&cutting, 0),
+        |machine| {
+            controlled_until(machine, &alpha, false);
+            assert!(!controlled(machine, &beta));
+        },
+    );
     controlled_until(&relay.package, &alpha, true);
     settle();
     assert!(!controlled(&relay.package, &beta), "Beta was not selected");
@@ -727,14 +916,20 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     );
 
     let mut attach = None;
-    gap(&mut relay, &mut monitor, &cutting, 1, |machine| {
-        controlled_until(machine, &alpha, false);
-        let mut command = machine.command("c2");
-        command.args(["attach", &alpha]);
-        let mut local = Terminal::spawn(command, 24, 80).unwrap();
-        shows(&mut local, "SIZE 24 80");
-        attach = Some(local);
-    });
+    gap(
+        (&clocks, at),
+        (&hub, &mut relay),
+        &mut monitor,
+        (&cutting, 1),
+        |machine| {
+            controlled_until(machine, &alpha, false);
+            let mut command = machine.command("c2");
+            command.args(["attach", &alpha]);
+            let mut local = Terminal::spawn(command, 24, 80).unwrap();
+            shows(&mut local, "SIZE 24 80");
+            attach = Some(local);
+        },
+    );
     let mut attach = attach.unwrap();
     shows(&mut monitor, PLACEHOLDER);
     settle();
@@ -765,12 +960,13 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// placeholder and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
-    let (hub, mut relay) = linked(&["yak"]);
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
     let alpha = watched(&relay.package, "Alpha");
     watched(&relay.package, "Beta");
     let cutting = Cutting::new(&relay);
     readdress(&hub, &cutting.proxy.address().to_string());
-    let mut monitor = gapped(&hub);
+    let mut monitor = gapped(&hub, &clocks);
     lists(&mut monitor, &rows());
     chosen(&mut monitor, "Alpha");
     shows(&mut monitor, "SIZE 29 120");
@@ -780,10 +976,16 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     shows(&mut local, "SIZE 24 80");
     shows(&mut monitor, PLACEHOLDER);
 
-    gap(&mut relay, &mut monitor, &cutting, 0, |machine| {
-        support::detach(&mut local, &alpha);
-        controlled_until(machine, &alpha, false);
-    });
+    gap(
+        (&clocks, 0),
+        (&hub, &mut relay),
+        &mut monitor,
+        (&cutting, 0),
+        |machine| {
+            support::detach(&mut local, &alpha);
+            controlled_until(machine, &alpha, false);
+        },
+    );
     shows(&mut monitor, PLACEHOLDER);
     settle();
     assert!(
