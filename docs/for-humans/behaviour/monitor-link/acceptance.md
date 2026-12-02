@@ -315,6 +315,15 @@ and Relay layers, each with a
 | HOME-05 | Exhaust `relay.limits` from one monitor, then open a stream from another. From a stand-in, advertise and queue control traffic past the per-connection bounds on one connection while another is linked. | The second monitor's stream is refused and shows `Awaiting resources` in that monitor only. The 128 advertised sessions, the control queue bounds, the largest record and stream credit apply to each connection separately. | A5, A6 | Link, Pair, Fault |
 | HOME-06 | With several monitors linked: cut, forget, stop, restart for an upgrade, and pair anew. Dial from every monitor while on hold. Dial from a second hub home while one connection is up, and during a new pairing's reservation. | Each act closes every connection of the hub home with its reason. A hold refuses them all. The other hub home is refused as busy while at least one connection is up. The reservation admits every monitor of the newly paired home and nobody else. | A7, A8, R7 | Relay, Pair |
 
+Built so far ([#708](https://github.com/jackgeek/climon2/issues/708)):
+HOME-04 at its three layers, HOME-05 at the Link layer and HOME-06 at the
+Relay layer. Stand-ins play the linked monitors in all of them. Not built
+yet: HOME-05 and HOME-06 at the Pair layer, and the part of LIM-09 that says
+no other monitor of the home is told of a refused stream. Each needs two
+packaged monitors of one climon2 home linked at once, and until
+[#709](https://github.com/jackgeek/climon2/issues/709) one monitor of a
+home holds its links.
+
 ## One link implementation
 
 The map requires the code that speaks between a relay and a hub monitor to be
