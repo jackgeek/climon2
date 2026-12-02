@@ -110,7 +110,7 @@ jobs:
     timeout-minutes: 240
     env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
-      # Two workers, which share 16 test programs at once: 8 each, and so 8 in
+      # Two workers, which share 24 test programs at once: 12 each, and so 12 in
       # the gate's unloaded runs of the suite too (owner decision, 2026-12-02,
       # docs/for-humans/quality-runners.md, "Test programs at once").
       CLIMON2_MUTATION_WORKERS: "2"

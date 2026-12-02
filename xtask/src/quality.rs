@@ -38,7 +38,7 @@ const TOOLS: [(&str, &str, &str); 2] = [
 const LLVM_COV: &str = "0.9.1";
 /// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
 /// On Linux, where the workers share [`WORKERS_TEST_PROGRAMS`] test programs at once, 2
-/// (owner decision, 2026-12-02): each then runs 8 programs at once, and so do the gate's
+/// (owner decision, 2026-12-02): each then runs 12 programs at once, and so do the gate's
 /// unloaded runs of the suite, which use a worker's number. With 8 workers of 2 programs
 /// the same gate took 41 minutes, not 20. Elsewhere 8, each running one program at a time.
 const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
@@ -71,10 +71,12 @@ const GATE_TEST_JOBS: &str = "8";
 /// load rounds, which must run the tests as the workers do. Unset, the workers share
 /// [`WORKERS_TEST_PROGRAMS`].
 const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
-/// The test programs a gate's mutation workers run at once between them. With 8 workers
-/// running 8 each, the machine's load average passed 250 and every suite of a load round
-/// failed on tests that ran out of time; `cargo test`'s one each makes 8.
-const WORKERS_TEST_PROGRAMS: u16 = 16;
+/// The test programs a gate's mutation workers run at once between them: 24, the most
+/// that passed. At 32 the hub monitor's ten-second shutdown deadline passed in an
+/// end-to-end test (it exited 125), and at 64 the machine's load average passed 250 and
+/// every suite of a load round failed on tests that ran out of time. `cargo test`'s one
+/// each makes 8 for 8 workers.
+const WORKERS_TEST_PROGRAMS: u16 = 24;
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
 /// Rounds of the ticket gate's mutation-load measurement (`cargo xtask check`).
@@ -3055,8 +3057,14 @@ No selected line holds a mutation site; nothing to mutate.
         assert_eq!(test_jobs(None, "16"), linux.then(|| "16".into()));
         assert_eq!(test_jobs(Some("3".into()), "16"), Some("3".into()));
         assert_eq!(test_jobs(Some("0".into()), "16"), None);
-        // The workers share 16 programs at once, and each runs at least one.
-        for (workers, each) in [("1", "16"), ("2", "8"), ("3", "5"), ("8", "2"), ("40", "1")] {
+        // The workers share 24 programs at once, and each runs at least one.
+        for (workers, each) in [
+            ("1", "24"),
+            ("2", "12"),
+            ("3", "8"),
+            ("8", "3"),
+            ("40", "1"),
+        ] {
             assert_eq!(shared_test_jobs(workers), each, "{workers}");
         }
 
