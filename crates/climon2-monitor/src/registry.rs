@@ -2102,7 +2102,8 @@ mod tests {
             for (label, text, now, recovery) in [
                 (Label::LinkLost, "Link lost", 10, &retrying),
                 (Label::OnHold, "On hold", 11, &retrying),
-                (Label::Disconnected, "Disconnected", 12, &rejected),
+                (Label::RelayFull, "Relay full", 12, &retrying),
+                (Label::Disconnected, "Disconnected", 13, &rejected),
             ] {
                 registry.down(FIRST, recovery, label, at(now));
                 let down = format!("{text}|{now}");
@@ -2115,7 +2116,7 @@ mod tests {
                 assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(recovery));
             }
             registry.relinked(FIRST);
-            let labels = ["Link lost", "On hold", "Upgrade"];
+            let labels = ["Link lost", "On hold", "Relay full", "Upgrade"];
             let rows = registry.rows();
             let still = rows
                 .iter()

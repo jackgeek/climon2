@@ -19,6 +19,9 @@ pub(crate) enum Label {
     /// holds it, or another hub monitor has it): it is retried every
     /// minute.
     OnHold,
+    /// The relay has as many linked monitors of this home as it takes
+    /// (spec #705, A4): it is retried every minute.
+    RelayFull,
     /// The two share no link revision, and this machine must upgrade.
     Upgrade(Behind),
     /// It is not dialled: its user disconnected it, or the pairing is over.
@@ -29,9 +32,10 @@ pub(crate) enum Label {
 }
 
 /// What each label but Upgrade says.
-const TEXTS: [(Label, &str); 4] = [
+const TEXTS: [(Label, &str); 5] = [
     (Label::LinkLost, "Link lost"),
     (Label::OnHold, "On hold"),
+    (Label::RelayFull, "Relay full"),
     (Label::Disconnected, "Disconnected"),
     (Label::Dialling, "Dialling"),
 ];
@@ -169,19 +173,28 @@ mod tests {
         redial::ended(&Opening::Pending, &Link::Ended(Ended::Closed(reason)))
     }
 
-    /// SEL-05 (#199, item 2): the four labels a down relay's rows say.
+    /// SEL-05 (#199, item 2; spec #705, A4): the five labels a down
+    /// relay's rows say.
     #[test]
-    fn sel_05_a_down_relays_rows_say_one_of_four_labels() {
+    fn sel_05_a_down_relays_rows_say_one_of_five_labels() {
         let labels = [
             Label::LinkLost,
             Label::OnHold,
+            Label::RelayFull,
             Label::Upgrade(Behind::Relay),
             Label::Upgrade(Behind::Monitor),
             Label::Disconnected,
         ];
         assert_eq!(
             labels.map(Label::text),
-            ["Link lost", "On hold", "Upgrade", "Upgrade", "Disconnected"]
+            [
+                "Link lost",
+                "On hold",
+                "Relay full",
+                "Upgrade",
+                "Upgrade",
+                "Disconnected"
+            ]
         );
     }
 
@@ -256,6 +269,11 @@ mod tests {
                 closed(RelayClose::OnHold),
                 at(60 * SECOND),
                 "on hold; retrying every minute, next attempt in 60s",
+            ),
+            (
+                closed(RelayClose::Full),
+                at(60 * SECOND),
+                "relay full; retrying every minute, next attempt in 60s",
             ),
             (
                 closed(RelayClose::Cut),

@@ -1147,10 +1147,10 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
-| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
+| Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Relay full` (#708), `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
 | Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
 | Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
-| Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
+| Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
 | Canvas, above the oldest history row kept once older rows were discarded (#112; the glossary's truncation notice, owner decision 2026-11-16) | `[climon2: older session scrollback was discarded]` | `screen.rs` |
@@ -1183,7 +1183,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
 | Key introduction, Delete (#117, owner decision: fn+⌫ on macOS) | `Del  Delete the highlighted session`; on macOS `Del (fn+⌫)  Delete the highlighted session` | `selector.rs` |
-| Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's key bar (#474, item 4) | `p Pair` (`p Pair again` for a relay that forgot this monitor), `d Disconnect`, `r Reconnect`, `e Edit`, `Del Forget` (`Del (fn+⌫) Forget` on macOS), `Esc Close` (`<prefix> then <prefix> Close` with Ctrl+[ as the prefix), each only while it applies | the terminal interface's `links/draw.rs` |
 | Links dialog with no relays (#474, item 5) | `No relays are remembered.`, `A relay serves another machine's sessions to this monitor.`, `To pair with one, run c2 relay on that machine and press p there`, `for a PIN, then press p here and type the relay's address and PIN.` | `links/draw.rs` |
@@ -1393,8 +1393,8 @@ silence threshold, both fixed by link revision 1, and redials by itself
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
   to `cap_ms` with `jitter_percent`, kept per relay, with no end, and
   starts again from the first only once a link has stayed up 15 seconds.
-  After on hold, cut, busy, replaced, incompatible and protocol violation,
-  60 seconds with the same jitter, with no growth. After "not paired" (the
+  After on hold, cut, busy, replaced, relay full, incompatible and protocol
+  violation, 60 seconds with the same jitter, with no growth. After "not paired" (the
   relay forgot this monitor) and the monitor's own disconnect, never.
 - **Dialling sooner.** A starting monitor dials every relay that is not
   disconnected at once. `Linking::Relay(relay, Change::Reconnect)` dials a relay
@@ -1482,7 +1482,8 @@ of #199, items 2 to 6).
   since the monitor first heard that label. Link lost: a lost link or
   failed dial, relay stopping, relay restarting for an upgrade, superseded
   and protocol violation, all redialled by themselves. On hold: cut, on
-  hold, busy and replaced, a relay refusing this monitor for now. Upgrade:
+  hold, busy and replaced, a relay refusing this monitor for now. Relay
+  full: the relay already links 8 monitors of this home (#708). Upgrade:
   no shared link revision. Disconnected: this monitor's user disconnected
   it, the relay no longer remembers this monitor, forgotten, and the
   monitor stopped, none of them dialled again. A link established again

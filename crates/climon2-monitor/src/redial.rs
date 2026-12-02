@@ -3,11 +3,11 @@
 //! failed dial) it waits `monitor.limits.retry`'s backoff, kept per relay,
 //! which starts again from its first delay only once a link has stayed up
 //! 15 seconds. Against a relay that is alive but refusing (on hold, cut,
-//! busy, replaced, incompatible, protocol violation) it waits 60 seconds,
-//! varied by the same jitter, with no growth. After "forgotten" and after
-//! its own user's disconnect it never dials. There is no attempt-count
-//! cutoff. Each ending also says what the relay's rows show while its link
-//! is down (#511, `down.rs`).
+//! busy, replaced, relay full, incompatible, protocol violation) it waits
+//! 60 seconds, varied by the same jitter, with no growth. After
+//! "forgotten" and after its own user's disconnect it never dials. There
+//! is no attempt-count cutoff. Each ending also says what the relay's rows
+//! show while its link is down (#511, `down.rs`).
 
 use crate::{
     down::{Behind, Label},
@@ -69,7 +69,7 @@ pub(crate) const fn incompatible(behind: Behind) -> Ending {
 }
 
 /// How the relay's Close goes on.
-const RELAY_CLOSES: [(RelayClose, Ending); 9] = [
+const RELAY_CLOSES: [(RelayClose, Ending); 10] = [
     (RelayClose::Cut, ending(Pace::Slow, "cut", Label::OnHold)),
     (
         RelayClose::Stopping,
@@ -95,6 +95,10 @@ const RELAY_CLOSES: [(RelayClose, Ending); 9] = [
     ),
     (RelayClose::ProtocolViolation, VIOLATION),
     (RelayClose::Superseded, LOST),
+    (
+        RelayClose::Full,
+        ending(Pace::Slow, "relay full", Label::RelayFull),
+    ),
 ];
 
 /// Either end found the other breaking the protocol.
@@ -263,10 +267,10 @@ mod tests {
     /// LOSS-07 (K6, K8, K10) and SEL-05 (#199, item 2): how each ending
     /// goes on, the word its rows' diagnostic gives, and what its rows say
     /// while the link is down: every close reason maps onto one of the
-    /// four labels.
+    /// five labels.
     #[test]
     fn loss_07_and_sel_05_each_ending_has_its_pace_and_its_rows_label() {
-        use Label::{Disconnected, LinkLost, OnHold};
+        use Label::{Disconnected, LinkLost, OnHold, RelayFull};
         let paces = [
             (RelayClose::Cut, Pace::Slow, "cut", OnHold),
             (
@@ -297,6 +301,7 @@ mod tests {
                 LinkLost,
             ),
             (RelayClose::Superseded, Pace::Backoff, "link lost", LinkLost),
+            (RelayClose::Full, Pace::Slow, "relay full", RelayFull),
         ];
         for (reason, pace, why, label) in paces {
             let expected = Ending { pace, why, label };
