@@ -59,6 +59,11 @@ is given the stage timeouts gives the test programs those: a mutant that makes o
 program hang is killed at that program's timeout, not at its stage's, which is ten times
 the run of every program in the stage.
 
+While it times the earlier stages, the measurement has `parallel-tests.py` report each
+crate's unit-test program that takes over a second unloaded, with its slowest tests
+(`Slow unit tests: ...`): that program's run, times ten, is what each mutant that makes
+it wait costs.
+
 Each stage's tests, measured or not, write to a file rather than to the caller's pipe, and
 get a temporary directory of their own. When they end or time out, every process they
 started is killed:
@@ -92,6 +97,10 @@ MINIMUM_TIMEOUT = 2.0
 NAMED_MINIMUM_TIMEOUT = 60.0
 # The least timeout of one test program: most take well under a second unloaded.
 PROGRAM_MINIMUM_TIMEOUT = 10.0
+# How long a crate's unit-test program may take unloaded before the measurement reports
+# it: one that takes a second has the least timeout with the usual factor of ten, and
+# every second more is ten seconds more for each mutant that makes the program wait.
+UNIT_PROGRAM_BUDGET = 1.0
 TARGET = "target/mutation-tests"
 # Where each Windows worker's build is kept from one mutated file to the next.
 KEPT = "target/mutation-kept"
@@ -765,10 +774,13 @@ def measure(cargo, timeout_factor, output, early):
     os.environ["CLIMON2_TEST_PROGRAM_TIMES"] = str(times.resolve())
     timeouts = {}
     if early is not None:
+        # Only the earlier stages hold unit tests alone; the report is `parallel-tests.py`'s.
+        os.environ["CLIMON2_TEST_UNIT_BUDGET"] = str(UNIT_PROGRAM_BUDGET)
         for stage, command in early:
             seconds = timed(command)
             timeouts[stage] = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
             print(f"Stage `{stage}` took {seconds:.1f}s unloaded.", file=sys.stderr)
+        del os.environ["CLIMON2_TEST_UNIT_BUDGET"]
         named = "CLIMON2_MUTATION_SUITE" in os.environ
         seconds = 0.0
         for stage, command in runs:
