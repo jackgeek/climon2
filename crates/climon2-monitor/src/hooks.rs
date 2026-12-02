@@ -1,6 +1,11 @@
 //! Test-only fault injection: compiled only with `test-hooks`, which release
 //! builds never enable (ADR 0004).
-use std::io;
+use climon2_platform::hook_clock::{self, HookClock};
+use std::{
+    cell::Cell,
+    io,
+    time::{Duration, Instant},
+};
 
 /// Whether `CLIMON2_MONITOR_FAULT=<point>` selects this point.
 fn selected(point: &str) -> bool {
@@ -51,39 +56,162 @@ pub fn stall(point: &str) {
     }
 }
 
-/// The clock the relays' links run on in a test build: the system's,
-/// moved on by the milliseconds held in the file that
-/// `CLIMON2_MONITOR_LINK_CLOCK` names, so that a packaged scenario can
-/// wait out a duration over 15 seconds (monitor-link acceptance,
-/// Durations). Without the variable, or with a file that holds no number,
-/// it is the system's clock.
+/// The clock the relays' links run on in a test build: the system's, as
+/// the file that `CLIMON2_MONITOR_LINK_CLOCK` names says
+/// (`climon2_platform::hook_clock`). A number moves it on by that many
+/// milliseconds, so that a packaged scenario can wait out a duration over
+/// 15 seconds (monitor-link acceptance, Durations). `=` and a number makes
+/// it stand still that many milliseconds past what it read when it first
+/// found that form, so that a scenario can hold a time bound on a clock no
+/// slow machine moves. Without the variable, or before the file says
+/// either, it is the system's clock.
 pub fn link_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
-    let file = std::env::var_os("CLIMON2_MONITOR_LINK_CLOCK").map(std::path::PathBuf::from);
-    std::sync::Arc::new(Moved(file))
+    let clock = HookClock::named_by("CLIMON2_MONITOR_LINK_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
 }
 
-/// The system's clock, moved on by what a file holds.
-struct Moved(Option<std::path::PathBuf>);
+/// The system's clock, as a hook file says.
+struct Moved {
+    /// When it was made: the hook clock counts the system's time from then.
+    made: Instant,
+    clock: HookClock,
+}
+
+thread_local! {
+    /// The reading [`Moved`] last gave this thread, and how far past its
+    /// origin the clock stood then, if it stood still.
+    static READ: Cell<Option<(Instant, Option<Duration>)>> = const { Cell::new(None) };
+}
 
 impl Moved {
-    fn offset(&self) -> std::time::Duration {
-        let held = self
-            .0
-            .as_ref()
-            .and_then(|file| std::fs::read_to_string(file).ok());
-        let millis = held.and_then(|held| held.trim().parse().ok());
-        millis
-            .map(std::time::Duration::from_millis)
-            .unwrap_or_default()
+    fn new(clock: HookClock) -> Self {
+        let made = Instant::now();
+        Self { made, clock }
     }
 }
 
 impl crate::Clock for Moved {
-    fn now(&self) -> std::time::Instant {
-        std::time::Instant::now() + self.offset()
+    fn now(&self) -> Instant {
+        let reading = self.clock.read(self.made.elapsed());
+        // A file may name a time no clock reaches.
+        let now = self.made.checked_add(reading.time).unwrap_or(self.made);
+        READ.set(Some((now, reading.still)));
+        now
     }
 
     fn wall(&self) -> std::time::SystemTime {
         std::time::SystemTime::now()
+    }
+}
+
+/// How far past its origin the links' clock stood when it gave this thread
+/// `reading`, if that is the reading it last gave it and it stood still.
+fn stood(reading: Instant) -> Option<Duration> {
+    let (read, still) = READ.get()?;
+    still.filter(|_| read == reading)
+}
+
+/// This thread steps a relay's link at `now`, a reading of the links'
+/// clock.
+pub(crate) fn stepped(now: Instant) {
+    hook_clock::step(stood(now));
+}
+
+/// The step this thread just made left its link established. On a clock
+/// that stands still the log says so, once for each reading: the step ends
+/// a link that has heard nothing for too long at its reading before it
+/// does anything else, so the line shows that the link's timers were
+/// evaluated at that reading and kept the link.
+pub(crate) fn link_kept() {
+    hook_clock::kept("link", hook_clock::stepped());
+}
+
+/// This thread compared `now`, a reading of the links' clock, with the
+/// moment to dial a relay again, which was `due` or not. On a clock that
+/// stands still the log says that the wait was kept, once for each reading
+/// at which the moment had not come.
+pub(crate) fn redial_evaluated(now: Instant, due: bool) {
+    let waits = stood(now).filter(|_| !due);
+    hook_clock::kept("redial wait", waits);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Clock;
+
+    /// The links' clock of a file that holds `text`, the file and its
+    /// folder.
+    fn holding(text: &str) -> (Moved, std::path::PathBuf, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clock");
+        std::fs::write(&file, text).unwrap();
+        let clock = Moved::new(HookClock::of(Some(file.clone())));
+        (clock, file, folder)
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_LINK_CLOCK`, so the links' clock
+    /// is the system's.
+    #[test]
+    fn without_the_variable_the_links_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_LINK_CLOCK"), None);
+        let clock = link_clock();
+        let before = Instant::now();
+        let now = clock.now();
+        assert!(before <= now && now <= Instant::now());
+        assert_eq!(stood(now), None);
+        let wall = std::time::SystemTime::now();
+        assert!(clock.wall() >= wall);
+    }
+
+    #[test]
+    fn a_number_moves_the_links_clock_on() {
+        let (clock, _file, _folder) = holding("3600000");
+        let before = Instant::now() + Duration::from_secs(3600);
+        let now = clock.now();
+        assert!(before <= now, "{:?}", now - Instant::now());
+        assert!(now <= Instant::now() + Duration::from_secs(3600));
+        assert_eq!(stood(now), None);
+    }
+
+    /// A clock that stands still reads the same until the file names
+    /// another number, then that much later.
+    #[test]
+    fn a_standstill_stops_the_links_clock_until_the_file_moves_it() {
+        let (clock, file, _folder) = holding("=0");
+        let origin = clock.now();
+        assert!(origin <= Instant::now());
+        assert_eq!(stood(origin), Some(Duration::ZERO));
+        while Instant::now() == origin {}
+        assert_eq!(clock.now(), origin);
+        std::fs::write(&file, "=14999").unwrap();
+        let later = clock.now();
+        assert_eq!(later - origin, Duration::from_millis(14_999));
+        assert_eq!(stood(later), Some(Duration::from_millis(14_999)));
+        assert_eq!(stood(origin), None, "not the reading it last gave");
+    }
+
+    /// A step at a reading that stands still, which leaves its link
+    /// established, and a redial not yet due at one, are each said once;
+    /// at a reading the clock did not give, nothing is.
+    #[test]
+    fn what_a_standstill_kept_is_said_once() {
+        let (clock, _file, _folder) = holding("=250");
+        let now = clock.now();
+        let said = |what| hook_clock::kept_line(what, hook_clock::stepped());
+        stepped(now + Duration::from_millis(1));
+        assert_eq!(said("probe"), None);
+        stepped(now);
+        assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(250)));
+        link_kept();
+        assert_eq!(said("link"), None, "said by link_kept");
+        redial_evaluated(now, true);
+        redial_evaluated(now + Duration::from_millis(1), false);
+        let unsaid = hook_clock::kept_line("redial wait", stood(now));
+        assert!(unsaid.is_some(), "a redial that is due waits for nothing");
+        assert!(hook_clock::kept_line("probe", stood(now)).is_some());
+        redial_evaluated(now, false);
+        let again = hook_clock::kept_line("redial wait", stood(now));
+        assert_eq!(again, None, "said by redial_evaluated");
     }
 }

@@ -383,6 +383,17 @@ Windows wait and the CLI's spawn-and-wait hand-off are bodies inside
 product in the harness's Windows host through its existing `dev` edge to
 `climon2-test-term`.
 
+**Current (#488, hook clock):** no edge between two crates changes.
+`climon2-platform` gains a `test-hooks` feature, which the monitor library's
+and the relay's `test-hooks` features turn on: it compiles the hook clock
+that both read in a test build (`hook_clock.rs`), and release builds never
+enable it. `climon2-platform` and `climon2-monitor-tui` each gain a `dev` edge
+to themselves, which no diagram shows, as `climon2-cli` and `climon2-relay`
+have: the platform's builds the hook clock for its own tests, and the
+terminal interface's, on Windows only, builds `test-hooks` into the
+`climon2-monitor` binary that `cargo test -p climon2-monitor-tui` leaves for
+the CLI's Windows tests, whose loss scenarios move the links' clock.
+
 **Current (#327):** the edges are unchanged. `climon2-monitor` builds on
 Windows with its existing edges: its host input, notification waits, native
 paths, preference file and fail-stop exit go through `climon2-platform`'s

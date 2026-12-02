@@ -1384,7 +1384,20 @@ silence threshold, both fixed by link revision 1, and redials by itself
   terminal interface gives the system's; in a test build,
   `hooks::link_clock` moves it on by the milliseconds the file named by
   `CLIMON2_MONITOR_LINK_CLOCK` holds, so a packaged scenario can wait out a
-  duration over 15 seconds. A contract test gives a clock it moves by hand.
+  duration over 15 seconds. When the file holds `=` and a number, the clock
+  stands still instead: it reads that many milliseconds past its origin,
+  which is what it read when the monitor first found that form, and moves
+  only when the file names another number. `=0` written before the monitor
+  starts stops the clock from its first reading. Once it stands still it
+  never runs again, and a file that is missing or holds neither form
+  changes nothing. A scenario uses this form to hold a time bound that a
+  slow machine must not break. On such a clock the log says `test hook:
+  link kept at N ms` after a link's step at that reading left the link
+  established, and `test hook: redial wait kept at N ms` when the redial
+  timer was compared with that reading and had not run out, each once for
+  each reading; a scenario reads them to see that a timer was evaluated
+  before its bound. The file's forms are `climon2-platform`'s
+  `hook_clock.rs`. A contract test gives a clock it moves by hand.
   A dial's opening waits on the same clock, for at most 10 seconds, so a
   scenario moves it only while no dial is under way: moved a minute
   during an opening, it ends that dial as lost, on the backoff.

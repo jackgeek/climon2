@@ -25,8 +25,10 @@ const WRITE_WAIT: Duration = Duration::from_millis(1);
 /// is over.
 const FINISH: Duration = Duration::from_secs(1);
 
-/// The clock a relay's link connections run on: this process's. A unit test
-/// moves it on, to pass a wait the link code makes without waiting it out.
+/// The clock a relay's link connections run on: this process's, which
+/// stands still in a test build while `hooks::link_time` says so. A unit
+/// test moves it on, to pass a wait the link code makes without waiting it
+/// out.
 #[derive(Clone, Default)]
 pub(crate) struct LinkClock {
     /// How far a test moved it on, in milliseconds.
@@ -40,7 +42,10 @@ impl LinkClock {
         let moved = Duration::from_millis(self.moved.load(Ordering::Relaxed));
         #[cfg(not(test))]
         let moved = Duration::ZERO;
-        Time::since_start(clock::monotonic() + moved)
+        let system = clock::monotonic();
+        #[cfg(feature = "test-hooks")]
+        let system = crate::hooks::link_time(system);
+        Time::since_start(system + moved)
     }
 
     #[cfg(test)]

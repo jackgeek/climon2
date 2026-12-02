@@ -15,6 +15,8 @@ pub mod handover;
 pub mod handover;
 pub mod home;
 pub mod home_lock;
+#[cfg(feature = "test-hooks")]
+pub mod hook_clock;
 pub mod host_name;
 pub mod key_storage;
 pub mod library;
