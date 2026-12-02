@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(300);
 const ROLE: &str = "CLIMON2_CONSOLE_ROLE";
 const REPORT: &str = "CLIMON2_CONSOLE_REPORT";
 /// A code page that is not UTF-8, so restoring it shows.

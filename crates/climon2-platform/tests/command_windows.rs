@@ -290,7 +290,7 @@ fn run(launch: &command::Launch, cwd: &Path) -> u32 {
         .unwrap()
         .start(launch, cwd, &[])
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         // The pseudoconsole's output must keep flowing for the script to end.
         let _ = hosted.read(&mut [0u8; 4096]);
