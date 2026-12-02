@@ -311,7 +311,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     }
     relay.wait_for(LINKED);
     // The pairing command's first link, then each monitor's.
-    says(&relay.package, "relay", "linked to ", 3);
+    says(&relay.package, "relay", "relay link up", 3);
 
     silent(&c2(&hub, &["m", "d", &host]));
     // The pairing command's link closed so too, then each monitor's.
@@ -325,7 +325,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     }
 
     silent(&c2(&hub, &["m", "r", &host]));
-    says(&relay.package, "relay", "linked to ", 5);
+    says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     silent(&c2(&hub, &["m", "e", &host, "--name", "yak"]));
     for monitor in &mut monitors {
@@ -392,7 +392,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
         row(monitor, &linked, full);
     }
     // The pairing's check link, then each monitor's own.
-    says(&relay.package, "relay", "linked to ", 3);
+    says(&relay.package, "relay", "relay link up", 3);
     relay.wait_for(LINKED);
 
     // Disconnected in the second monitor's dialog: both links close,
@@ -411,7 +411,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     for monitor in [&mut first, &mut second] {
         row(monitor, &linked, full);
     }
-    says(&relay.package, "relay", "linked to ", 5);
+    says(&relay.package, "relay", "relay link up", 5);
     for monitor in [&mut first, &mut second] {
         close(monitor, " Links ");
         lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
@@ -461,7 +461,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
         open(monitor);
         row(monitor, &["yak", "Linked", RELEASE, &address], "p Pair");
     }
-    says(&relay.package, "relay", "linked to ", 3);
+    says(&relay.package, "relay", "relay link up", 3);
 
     // The second monitor's form opens on the name yak.
     second.send("e").unwrap();
@@ -560,7 +560,7 @@ fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
-    says(&relay.package, "relay", "linked to ", 2);
+    says(&relay.package, "relay", "relay link up", 2);
     let linked = listed(&hub).remove(0);
     assert_eq!(
         (&linked["state"], &linked["version"], &linked["why"]),
