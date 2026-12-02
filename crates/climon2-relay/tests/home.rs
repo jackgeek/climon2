@@ -7,7 +7,8 @@
 //! V1-V8). A relay restarting for an upgrade is proven
 //! over real links in the relay's unit tests, and for one monitor by the
 //! upgrade scenarios. HOME-04's Fault part has an on-path proxy of this
-//! file's own between one stand-in and the relay.
+//! file's own between one stand-in and the relay. HOME-11 reads the relay's
+//! general log, as the logging resolution (#689, G1-G4, G7) says it reads.
 
 use climon2_link::{
     Ended, Hello, HubClose, HubEnd, Introduction, Link, MonitorInstance, Next, PairingRun, Pin,
@@ -16,6 +17,7 @@ use climon2_link::{
 use climon2_platform::link_socket::{self, LinkStream};
 use climon2_test_term::{Isolation, Terminal};
 use std::{
+    fs,
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
@@ -39,10 +41,13 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// How a stand-in hub monitor's link ended.
 type HubLink = Link<HubClose, RelayClose>;
 
-/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home.
+/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home. A
+/// test build's relay moves its long timers on by what the file
+/// `relay-clock` in `home` holds, once a test writes it.
 fn start(home: &Isolation) -> Terminal {
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
+    relay.env("CLIMON2_RELAY_CLOCK", home.home().join("relay-clock"));
     home.terminal(relay, 30, 200)
 }
 
@@ -818,5 +823,129 @@ fn home_07_eight_linked_monitors_are_counted_down_to_the_last() {
     shows_under(&mut terminal, " Link lost, waiting for laptop", lost, 1);
     shows(&mut terminal, "│laptop · waiting ");
     stop(&mut terminal);
+    home.assert_clean();
+}
+
+/// What the relay's general log in `home` holds.
+fn logged(home: &Isolation) -> String {
+    let general = home.climon2_home().join("logs/general");
+    let logs = fs::read_dir(general).unwrap();
+    logs.map(|log| fs::read_to_string(log.unwrap().path()).unwrap())
+        .collect()
+}
+
+/// Waits until the relay's log in `home` says `text` `count` times, and
+/// gives its lines that say `text`.
+fn says(home: &Isolation, text: &str, count: usize) -> Vec<String> {
+    let began = Instant::now();
+    loop {
+        let log = logged(home);
+        let said: Vec<_> = log.lines().filter(|line| line.contains(text)).collect();
+        if said.len() >= count {
+            assert_eq!(said.len(), count, "{text:?}:\n{log}");
+            return said.into_iter().map(str::to_owned).collect();
+        }
+        assert!(began.elapsed() < GENEROUS, "{text:?} x{count}:\n{log}");
+        thread::sleep(LOOK);
+    }
+}
+
+/// The record of `log` that is `record` about the monitor `instance`, from
+/// that monitor's 8 digits on.
+fn of_monitor(log: &[String], instance: u8) -> &str {
+    let monitor = format!("monitor=\"{}\"", format!("{instance:02x}").repeat(4));
+    let about: Vec<_> = log.iter().filter(|line| line.contains(&monitor)).collect();
+    assert_eq!(about.len(), 1, "{monitor}: {log:#?}");
+    &about[0][about[0].find(&monitor).unwrap()..]
+}
+
+/// HOME-11 at the Relay layer (G1-G4, G7): the relay's log tells its
+/// linked monitors apart by the first 8 digits of their monitor instance,
+/// which its screen never shows. Each connection leaves one "link up" with
+/// the count now linked, one "link ended" with why and the count still
+/// linked, and one line of counters. A ninth monitor refused again and
+/// again is recorded once for its hub home, and the repeats are told when
+/// a monitor of that home links. A cut is one record, followed by one
+/// "link ended" for each connection it closed. "Relay link lost" is
+/// written only when the last link is lost, and the daily record counts
+/// the linked monitors.
+#[test]
+fn home_11_the_relays_log_tells_its_linked_monitors_apart() {
+    let home = Isolation::new();
+    let mut terminal = start(&home);
+    let address = listening(&mut terminal);
+    let (laptop, relay) = pair(&mut terminal, address, "laptop");
+    let mut linked = links(relay, &laptop, "laptop", 8);
+    shows(&mut terminal, " Linked with laptop · 8 monitors");
+    let up = says(&home, "relay link up hub=\"laptop\"", 8);
+    for monitor in 1..=8 {
+        let counted = format!(" monitors={monitor} fingerprint=");
+        assert!(of_monitor(&up, monitor).contains(&counted), "{up:#?}");
+    }
+
+    for _ in 0..3 {
+        assert_eq!(dials(relay, &laptop, 9), closed(RelayClose::Full));
+    }
+    let stopped = linked.remove(0).leave(Leave::Close(HubClose::Stopped));
+    assert_eq!(stopped, Link::Ended(Ended::Left(HubClose::Stopped)));
+    let ended = says(&home, "relay link ended hub=\"laptop\"", 1);
+    let why = " why=\"hub monitor stopped\" monitors=7";
+    assert!(of_monitor(&ended, 1).ends_with(why), "{ended:#?}");
+    linked.push(link(relay, &laptop, "laptop", 9));
+    let told = "· 8 monitors linked (relay full 2 more times before)\" monitor=\"09090909\"";
+    says(&home, told, 1);
+    let refused = says(&home, "event=\"refused laptop from 127.0.0.1:", 1);
+    assert!(
+        refused[0].ends_with("relay full, 8 monitors linked\""),
+        "{refused:#?}"
+    );
+
+    fs::write(home.home().join("relay-clock"), "86400000").unwrap();
+    let daily = says(&home, "relay still running", 1);
+    let counted = " links=\"linked to laptop, 8 monitors\" ";
+    assert!(daily[0].contains(counted), "{daily:#?}");
+
+    let dropped = linked.remove(0).leave(Leave::Drop);
+    assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
+    let ended = says(&home, "relay link ended hub=\"laptop\"", 2);
+    let why = " why=\"link lost\" monitors=7";
+    assert!(of_monitor(&ended, 2).ends_with(why), "{ended:#?}");
+
+    terminal.send("c").unwrap();
+    shows(&mut terminal, " On hold");
+    assert_eq!(self::ended(linked), vec![closed(RelayClose::Cut); 7]);
+    let cut = says(&home, "ended: cut by the relay's user\"", 1);
+    assert!(!cut[0].contains("monitor="), "the hub home's: {cut:#?}");
+    let closed_by_it = says(&home, "why=\"cut by the relay's user\"", 7);
+    for (still, monitor) in [3, 4, 5, 6, 7, 8, 9].into_iter().rev().enumerate() {
+        let counted = format!(" monitors={still}");
+        assert!(of_monitor(&closed_by_it, monitor).ends_with(&counted));
+    }
+    let counters = says(&home, "relay link counters hub=\"laptop\"", 9);
+    for monitor in 1..=9 {
+        of_monitor(&counters, monitor);
+    }
+
+    terminal.send("a").unwrap();
+    shows(&mut terminal, " accepting links");
+    for (left, monitor) in links(relay, &laptop, "laptop", 2).into_iter().enumerate() {
+        let dropped = monitor.leave(Leave::Drop);
+        assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
+        says(&home, "why=\"link lost\"", left + 2);
+    }
+    shows(&mut terminal, " Link lost, waiting for laptop");
+    let lost = says(&home, "relay link lost hub=\"laptop\" cause=", 1);
+    assert!(!lost[0].contains("monitor="), "the hub home's: {lost:#?}");
+    stop(&mut terminal);
+    for once in ["event=\"on hold: ", "event=\"accepting links\""] {
+        says(&home, once, 1);
+    }
+    let log = logged(&home);
+    assert!(
+        !terminal.screen().contains("01010101"),
+        "never on the screen"
+    );
+    assert_eq!(log.matches("relay link up ").count(), 11, "{log}");
+    assert_eq!(log.matches("relay link ended ").count(), 11, "{log}");
     home.assert_clean();
 }
