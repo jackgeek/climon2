@@ -235,21 +235,25 @@ fn cmd_04_with_no_monitor_running_killed_ones_are_ignored() {
     );
 }
 
-/// CMD-04: a running monitor's damaged status file is an error, as any
-/// damaged file of the store is.
+/// CMD-04: a running monitor's damaged status file is skipped, and the
+/// other running monitors' states still count: here the best of them.
 #[test]
-fn cmd_04_a_running_monitors_damaged_status_file_is_an_error() {
+fn cmd_04_a_running_monitors_damaged_status_file_is_skipped() {
     let (_directory, home) = home();
-    three(&home);
-    let _running = running(&home, "00000000000000aa", &[]);
+    let [buildbox, ..] = three(&home);
+    let _damaged = running(&home, "00000000000000aa", &[]);
     let store = KeyStore::open(&home.links().join("status")).unwrap();
     store.store("00000000000000aa.json", b"{broken").unwrap();
-    let error = listing::list(&home).unwrap_err();
+    let dialling = status(1, "Dialling", Some("1.0.0"), Some("dialling"));
+    let _other = running(&home, "00000000000000bb", &[dialling]);
+    let listed_now = listing::list(&home).unwrap();
+    let best = listed(&buildbox, Some("Dialling"), Some("1.0.0"), Some("dialling"));
+    assert_eq!(listed_now[0], best);
+    assert_eq!(listed_now.len(), 3);
+    let files = status_files(&home);
     assert!(
-        error
-            .to_string()
-            .starts_with("damaged pairing file 00000000000000aa.json"),
-        "{error}"
+        files.contains(&"00000000000000aa.json".to_owned()),
+        "{files:?}"
     );
 }
 

@@ -169,8 +169,10 @@ remembers and win over all of these. With no monitor running, the state is
 only what the home remembers, and a relay that is connected shows `-` for its
 state and release. Each running monitor keeps its state in a file of its own
 in `links/status/`, which only you can read; a monitor that was killed leaves
-its file behind, and `list` ignores it and deletes it. A monitor that hangs
-is still taken at its word until it ends. Edit needs at least one of `--name` and
+its file behind, and `list` ignores it and deletes it. If a running
+monitor's file is damaged, `list` leaves that monitor out, lists what the
+others say, and writes a warning to the general log in the climon2 home. A
+monitor that hangs is still taken at its word until it ends. Edit needs at least one of `--name` and
 `--address`. Apart from `pair`, none of them dials: each changes what the
 home remembers, and every running monitor notices within a second. Each prints
 nothing and exits 0 on success, and exits 125 with a reason otherwise.

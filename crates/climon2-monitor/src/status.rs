@@ -71,14 +71,24 @@ impl Own {
 
 /// The live link states of every monitor that runs in the home whose
 /// links folder is `links`, one list for each that has written its own;
-/// the stale files found are deleted. No status folder is made.
+/// the stale files found are deleted. A running monitor's damaged file is
+/// skipped with a warning in the log. No status folder is made.
 pub(crate) fn live(links: &Path) -> io::Result<Vec<Vec<LinkStatus>>> {
     let Some(store) = existing(links)? else {
         return Ok(Vec::new());
     };
     let running = swept(&store)?.into_iter();
-    let written = running.map(|name| pairing::load_links_status(&store, &file(&name)));
-    written.filter_map(Result::transpose).collect()
+    Ok(running.filter_map(|name| written(&store, &name)).collect())
+}
+
+/// What the running monitor named `name` wrote in `store`, if it wrote
+/// anything that can be read: a file that cannot is skipped with a
+/// warning.
+fn written(store: &KeyStore, name: &str) -> Option<Vec<LinkStatus>> {
+    pairing::load_links_status(store, &file(name)).unwrap_or_else(|error| {
+        tracing::warn!(%error, monitor = name, "status file skipped");
+        None
+    })
 }
 
 /// The status folder of the home whose links folder is `links`, if it
@@ -227,6 +237,39 @@ mod tests {
         drop(own);
         assert_eq!(live(&links).unwrap(), Vec::<Vec<LinkStatus>>::new());
         assert_eq!(names(&links), Vec::<String>::new());
+    }
+
+    /// CMD-04: a running monitor's damaged status file is skipped with a
+    /// warning in the log, naming the monitor and the damage; the other
+    /// running monitors' states are still read, and the file is kept.
+    #[test]
+    fn cmd_04_a_damaged_status_file_is_skipped_with_a_warning() {
+        let (directory, links) = links();
+        let damaged = Own::start(&links).unwrap();
+        damaged
+            .store
+            .store(&file(&damaged.name), b"{broken")
+            .unwrap();
+        let mut other = Own::start(&links).unwrap();
+        other.write(vec![status(1, "Linked")]);
+        let log = climon2_platform::logging::LogFile::general(directory.path()).unwrap();
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        let read = tracing::dispatcher::with_default(&dispatch, || live(&links).unwrap());
+        assert_eq!(read, [vec![status(1, "Linked")]]);
+        let written = fs::read_to_string(log.path()).unwrap();
+        let warned = written
+            .lines()
+            .find(|line| line.contains("status file skipped"));
+        let warned = warned.unwrap_or_else(|| {
+            panic!(
+                "no warning in:
+{written}"
+            )
+        });
+        assert!(warned.contains("WARN"), "{warned}");
+        assert!(warned.contains(&damaged.name), "{warned}");
+        assert!(warned.contains("damaged pairing file"), "{warned}");
+        assert!(names(&links).contains(&file(&damaged.name)));
     }
 
     /// CMD-04 (S3): `list` deletes every file of a monitor that ended

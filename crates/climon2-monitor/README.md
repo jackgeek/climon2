@@ -1597,7 +1597,10 @@ per home holds its links (the storage resolution of #407, items 13-15).
   `<name>` is 16 hexadecimal digits it draws at its start. The folder is
   owner-only too (`KeyStore`). A file whose lock is free is stale:
   `listing::list` reads only the files of running monitors and deletes
-  the stale ones it finds, and so does a monitor as it starts. Each relay
+  the stale ones it finds, and so does a monitor as it starts. A running
+  monitor's damaged status file is skipped with a warning in the log
+  (`status file skipped`), and the others still count; `c2 monitor list`
+  writes that warning to the CLI's general log. Each relay
   is listed once: `Linked` if any running monitor is linked, otherwise the
   first of `Dialling`, `Link lost`, `Relay full`, `On hold` and `Upgrade`
   that any reports, then any other, with the reason and release of the
