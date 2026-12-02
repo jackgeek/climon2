@@ -7,19 +7,10 @@
 
 use crate::streams::Outbox;
 use climon2_link::{
-    Cause, EndReason, Ended, Link, Opening, PairingRun, Refused, RelayClose, RelayLink,
-    RelayRecord, RelayStream, Time,
+    Cause, EndReason, Ended, Link, MonitorInstance, Opening, PairingRun, Refused, RelayClose,
+    RelayLink, RelayRecord, RelayStream, Time,
 };
 use std::time::Duration;
-
-/// A link to the hub monitor named `hub`, once it linked, that ended as
-/// `link` leaves a line saying why it was lost, as `cause` gives it, when
-/// it was.
-pub(crate) fn lost_link(hub: Option<&str>, link: &RelayLink, cause: &str) {
-    if let (Some(hub), Link::Ended(Ended::Lost)) = (hub, link) {
-        tracing::info!(hub, cause, "relay link lost");
-    }
-}
 
 /// One link's counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,14 +39,16 @@ impl Counters {
         }
     }
 
-    /// Records the link's summary line, for the hub monitor named `hub`,
-    /// once it has ended as `link`: a violation that closed it counts too.
-    pub(crate) fn record(mut self, hub: &str, link: &RelayLink) {
+    /// Records the link's summary line, for the connection of `monitor` of
+    /// the hub home named `hub`, once it has ended as `link`: a violation
+    /// that closed it counts too.
+    pub(crate) fn record(mut self, hub: &str, monitor: &MonitorInstance, link: &RelayLink) {
         if *link == Link::Ended(Ended::Left(RelayClose::ProtocolViolation)) {
             self.violations += 1;
         }
         tracing::info!(
             hub,
+            monitor = monitor.short(),
             streams_opened = self.opened,
             streams_refused_for_resources = self.refused_for_resources,
             streams_fell_behind = self.fell_behind,
@@ -308,35 +301,20 @@ mod tests {
             received: 512,
             violations: 1,
         };
-        let line = logged(|| counters.record("laptop", &Link::Ended(Ended::Lost)));
+        let monitor = MonitorInstance::from_bytes([0xc3; 16]);
+        let line = logged(|| counters.record("laptop", &monitor, &Link::Ended(Ended::Lost)));
         assert!(
             line.contains(
-                "relay link counters hub=\"laptop\" streams_opened=3 \
+                "relay link counters hub=\"laptop\" monitor=\"c3c3c3c3\" streams_opened=3 \
                  streams_refused_for_resources=1 streams_fell_behind=2 \
                  bytes_to_hub_monitor=4096 bytes_from_hub_monitor=512 violations=1"
             ),
             "{line}"
         );
         let broken = Link::Ended(Ended::Left(RelayClose::ProtocolViolation));
-        let line = logged(|| counters.record("laptop", &broken));
+        let line = logged(|| counters.record("laptop", &monitor, &broken));
         assert!(line.contains("violations=2"), "{line}");
         assert_eq!(line.lines().count(), 1, "{line}");
-    }
-
-    /// A lost link leaves a line saying why, once its hub monitor linked;
-    /// a link that ended any other way, or never linked, leaves none.
-    #[test]
-    fn a_lost_link_says_why() {
-        let lost = Link::Ended(Ended::Lost);
-        let line = logged(|| lost_link(Some("laptop"), &lost, "the other end closed it"));
-        assert!(
-            line.contains("relay link lost hub=\"laptop\" cause=\"the other end closed it\""),
-            "{line}"
-        );
-        assert_eq!(line.lines().count(), 1, "{line}");
-        let closed = Link::Ended(Ended::Closed(HubClose::Stopped));
-        assert_eq!(logged(|| lost_link(Some("laptop"), &closed, "why")), "");
-        assert_eq!(logged(|| lost_link(None, &lost, "why")), "");
     }
 
     fn at(seconds: u64) -> Time {
