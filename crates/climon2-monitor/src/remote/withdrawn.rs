@@ -139,13 +139,23 @@ pub(super) fn abandonable<T: Send + 'static>(
             let _ = done.send(dial());
         })?;
     loop {
-        match dialled.recv_timeout(REST) {
-            Ok(dialled) => return Ok(Some(dialled)),
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(io::Error::other("the dial ended without a result"));
-            }
-            Err(RecvTimeoutError::Timeout) if abandoned() => return Ok(None),
-            Err(RecvTimeoutError::Timeout) => {}
+        if let Some(dialled) = waited(&dialled)? {
+            return Ok(Some(dialled));
+        }
+        if abandoned() {
+            return Ok(None);
+        }
+    }
+}
+
+/// What the dial gives on `dialled` within one [`REST`], if it gives
+/// anything by then; an error once it has ended without giving anything.
+fn waited<T>(dialled: &mpsc::Receiver<T>) -> io::Result<Option<T>> {
+    match dialled.recv_timeout(REST) {
+        Ok(dialled) => Ok(Some(dialled)),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(io::Error::other("the dial ended without a result"))
         }
     }
 }
