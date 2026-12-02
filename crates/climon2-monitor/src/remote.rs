@@ -188,6 +188,9 @@ pub(crate) struct Remote {
     watched: Receiver<watch::Watched>,
     /// The watcher's thread.
     watcher: Option<std::thread::JoinHandle<()>>,
+    /// Set as this monitor writes the store itself: the watcher then
+    /// tells how the store stands at its next look, changed or not.
+    rewritten: Arc<AtomicBool>,
 }
 
 /// How long a dropped [`Remote`] waits for its links to close, so their
@@ -229,7 +232,8 @@ impl Remote {
         let streams = held
             .iter()
             .map(|(key, held)| (*key, Arc::clone(&held.relayed)));
-        let (watched, watcher) = watching(home, &remembered, &shared)?;
+        let rewritten = Arc::<AtomicBool>::default();
+        let (watched, watcher) = watching(home, &remembered, &shared, &rewritten)?;
         Ok(Self {
             heard,
             relays,
@@ -245,6 +249,7 @@ impl Remote {
             pairing: None,
             watched,
             watcher,
+            rewritten,
         })
     }
 
@@ -403,12 +408,14 @@ fn watching(
     home: &HomeLayout,
     store: &[Relay],
     shared: &Shared,
+    rewritten: &Arc<AtomicBool>,
 ) -> io::Result<(
     Receiver<watch::Watched>,
     Option<std::thread::JoinHandle<()>>,
 )> {
     let stopping = Arc::clone(&shared.stopping);
     let (watcher, watched) = watch::Watcher::new(home.links(), store, stopping);
+    let watcher = watcher.told_again_when(Arc::clone(rewritten));
     let thread = watcher.spawn(shared.dispatch.clone())?;
     Ok((watched, Some(thread)))
 }
@@ -617,6 +624,7 @@ mod tests {
             pairing: None,
             watched: mpsc::channel().1,
             watcher: None,
+            rewritten: Arc::default(),
         }
     }
 

@@ -64,6 +64,8 @@ pub(super) struct Watcher {
     sent: Vec<Seen>,
     report: Sender<Watched>,
     stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The monitor wrote the store itself since the last look.
+    again: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Watcher {
@@ -80,8 +82,22 @@ impl Watcher {
             sent: seen(relays),
             report,
             stopping,
+            again: std::sync::Arc::default(),
         };
         (watcher, watched)
+    }
+
+    /// This watcher, which tells how the store stands at its next look,
+    /// changed or not, whenever `again` is set. Its monitor sets it as it
+    /// writes the store itself: the roster then knows the record as
+    /// written, and another process may change it back before the next
+    /// look, which would see the store as last told.
+    pub(super) fn told_again_when(
+        mut self,
+        again: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.again = again;
+        self
     }
 
     /// Watches every [`REST`] on a thread of its own until the monitor
@@ -118,10 +134,12 @@ impl Watcher {
         Ok(())
     }
 
-    /// Tells of the store's `relays` when they changed since last told.
+    /// Tells of the store's `relays` when they changed since last told,
+    /// or when the monitor wrote the store itself since the last look.
     fn tell(&mut self, relays: Vec<Relay>) {
         let now = seen(&relays);
-        if now != self.sent {
+        let again = self.again.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if again || now != self.sent {
             self.sent = now;
             let _ = self.report.send(relays);
         }
@@ -325,6 +343,72 @@ mod tests {
         assert!(look(&mut watcher).is_empty());
         remember(&home, &[]);
         assert_eq!(look(&mut watcher), [seen(&[])]);
+    }
+
+    /// STO-05 (M6; seen on 2026-12-02): this monitor's dialog disconnects
+    /// a relay and another monitor's reconnects it before the watcher
+    /// looks again. The store then stands as the watcher last told it,
+    /// while the roster knows the relay as disconnected: its dialog
+    /// offered Reconnect for a link that was up, for good. A monitor that
+    /// wrote the store itself is told how the store stands at the next
+    /// look, changed or not.
+    #[test]
+    fn sto_05_a_change_made_here_and_undone_elsewhere_between_looks_is_followed() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = HomeLayout::at(folder.path()).unwrap();
+        let paired = record("denizen", 4);
+        let key = named(&paired).0;
+        remember(&remote.home, std::slice::from_ref(&paired));
+        remote.know(&paired);
+        let again = Arc::clone(&remote.rewritten);
+        let (watcher, watched) = Watcher::new(remote.home.links(), &[paired], Arc::default());
+        let mut watcher = watcher.told_again_when(again);
+        remote.watched = watched;
+        let offers = |remote: &Remote| remote.listed()[0].offers;
+
+        remote.disconnect(&key, true).unwrap();
+        assert!(offers(&remote).reconnect);
+        crate::links::disconnect(&remote.home, &key, false).unwrap();
+        watcher.turn().unwrap();
+        assert_eq!(remote.stored(), [Stored::Dialled(key)]);
+        assert!(offers(&remote).disconnect && !offers(&remote).reconnect);
+
+        // Told once: the store as it stands is not told at every look.
+        watcher.turn().unwrap();
+        assert!(remote.watched.try_iter().next().is_none());
+    }
+
+    /// Each change this monitor's dialog writes has the watcher tell the
+    /// store again; what the watcher itself brought does not, or it would
+    /// tell at every look for good.
+    #[test]
+    fn only_what_this_monitor_wrote_itself_is_told_again() {
+        use std::sync::atomic::Ordering;
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = HomeLayout::at(folder.path()).unwrap();
+        let paired = record("denizen", 4);
+        let key = named(&paired).0;
+        remember(&remote.home, std::slice::from_ref(&paired));
+        let again = Arc::clone(&remote.rewritten);
+        let asked = || again.swap(false, Ordering::Relaxed);
+
+        assert_eq!(
+            remote.reconcile(std::slice::from_ref(&paired)),
+            [Stored::Added(key)]
+        );
+        assert!(remote.reconcile(std::slice::from_ref(&paired)).is_empty());
+        assert!(!asked(), "what the watcher brought");
+        remote.edit(&key, Some("yak"), None).unwrap();
+        assert!(asked(), "an edit");
+        remote.disconnect(&key, true).unwrap();
+        assert!(asked(), "a disconnect");
+        remote.hold_paired(&paired).unwrap();
+        assert!(asked(), "a pairing's outcome");
+        remote.forget(&key).unwrap();
+        assert!(asked(), "a forget");
+        remote.stopping.store(true, Ordering::Relaxed);
     }
 
     /// STO-05, STO-06 (M6, M7): a relay another process paired is held
