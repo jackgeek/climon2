@@ -132,6 +132,9 @@ struct Stream {
     /// Whether the client controls its session: it was granted control
     /// and has not had it revoked since.
     controls: bool,
+    /// The first 8 digits of the monitor instance whose stream it is, as
+    /// each of its records in the log names it (spec #705, G2).
+    monitor: String,
 }
 
 impl<'a> Streams<'a> {
@@ -153,6 +156,14 @@ impl<'a> Streams<'a> {
     pub(crate) fn of(mut self, monitor: Arc<OnceLock<MonitorInstance>>) -> Self {
         self.monitor = monitor;
         self
+    }
+
+    /// The first 8 digits of the monitor instance the connection's Hello
+    /// stated, which name its streams' library logs (#746) and each
+    /// session record in the relay's log (G2).
+    fn monitor(&self) -> String {
+        let stated = self.monitor.get();
+        stated.unwrap_or(&MonitorInstance::RELAY).short()
     }
 
     /// Acts on what the hub monitor sent on session streams. `advertised`
@@ -235,9 +246,11 @@ impl<'a> Streams<'a> {
         }
         let owner = spawned?;
         let id = metadata.session_id.clone();
-        tracing::info!(session = %id, stream, "session stream opened");
+        let monitor = self.monitor();
+        tracing::info!(session = %id, monitor, stream, "session stream opened");
         Ok(Stream {
             id,
+            monitor,
             generation,
             capabilities: loaded.capabilities,
             controlled: live.controlled,
@@ -316,11 +329,7 @@ impl<'a> Streams<'a> {
             filter: &embedding.filter,
         };
         let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
-        let monitor = self
-            .monitor
-            .get()
-            .unwrap_or(&MonitorInstance::RELAY)
-            .short();
+        let monitor = self.monitor();
         let startup =
             Startup::relayed(&environment, metadata, generation, &monitor).map_err(failed)?;
         let tell = self.tell.clone();
@@ -355,7 +364,8 @@ impl<'a> Streams<'a> {
             return;
         };
         if matches!(request.arguments, Arguments::Kill(_)) {
-            tracing::info!(session = %live.id, stream, "hub monitor asked to kill a session");
+            let monitor = &live.monitor;
+            tracing::info!(session = %live.id, monitor, stream, "hub monitor asked to kill a session");
         }
         let submitted = records::submitted(request);
         // SAFETY: the native request points into `request` and `submitted`,
@@ -530,7 +540,8 @@ impl Stream {
             .starved
             .map(|since| now.saturating_duration_since(since));
         if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
-            tracing::warn!(session = %self.id, stream, "session stream fell behind");
+            let monitor = &self.monitor;
+            tracing::warn!(session = %self.id, monitor, stream, "session stream fell behind");
             self.reason = Some(EndReason::FellBehind);
             self.shut_down();
         }
@@ -560,7 +571,8 @@ impl Stream {
             "hub monitor lost control of a session",
             "hub monitor gained control of a session",
         ];
-        tracing::info!(session = %self.id, "{}", what[usize::from(controls)]);
+        let monitor = &self.monitor;
+        tracing::info!(session = %self.id, monitor, "{}", what[usize::from(controls)]);
         self.controls = controls;
     }
 
@@ -660,7 +672,8 @@ impl Stream {
         if let Some(owner) = &self.owner {
             owner.release();
         }
-        tracing::info!(session = %self.id, stream, reason = ?ended.reason, "session stream ended");
+        let monitor = &self.monitor;
+        tracing::info!(session = %self.id, monitor, stream, reason = ?ended.reason, "session stream ended");
         send(outbox, stream, RelayStream::Ended(ended));
         true
     }
@@ -879,6 +892,61 @@ pub(crate) mod tests {
                 streams.0.close();
                 served(&mut streams.0, &mut streams.1, |streams, _| streams.idle());
             }
+        }
+
+        /// HOME-11 (G2): each session record in the relay's log names the
+        /// monitor whose stream it is, by the first 8 digits of the monitor
+        /// instance its connection's Hello stated: a stream opened, control
+        /// gained and lost, a Kill request, a stream that fell behind and a
+        /// stream ended.
+        #[test]
+        fn home_11_each_session_record_names_the_monitor_whose_stream_it_is() {
+            let mut relay = Relay::new(&["2.4.0"]);
+            relay.embedding.limits.delivery_stall_ms = 4000;
+            let stated = Arc::new(OnceLock::from(MonitorInstance::from_bytes([0xaa; 16])));
+            let mut streams = Streams::new(&relay.embedding, 0).of(stated);
+            let mut link = Link::default();
+            let start = Instant::now();
+            let at = |millis| start + Duration::from_millis(millis);
+            let kill = Request {
+                id: 7,
+                arguments: Arguments::Kill(Vec::new()),
+            };
+            let log = logged(|| {
+                streams.hear(vec![open(1, 0x75)], advertised, &mut link);
+                served(&mut streams, &mut link, |_, link| has(link, 1));
+                let fake = the_fake(0x75);
+                fake.deliver(vec![plain(native::GRANTED), plain(native::REVOKED)]);
+                served(&mut streams, &mut link, |_, link| has(link, 3));
+                let asked = vec![on(1, HubStream::Request(kill))];
+                streams.hear(asked, advertised, &mut link);
+                link.room = Some(0);
+                fake.deliver(vec![display(b"one")]);
+                served_at(&mut streams, &mut link, start, |_, _| {
+                    fake.state().queue.is_empty()
+                });
+                streams.serve(&mut link, at(3000));
+                streams.close();
+                served_at(&mut streams, &mut link, at(3000), |streams, _| {
+                    streams.idle()
+                });
+            });
+            let session = crate::advertise::tests::id(0x75);
+            let said: Vec<_> = log
+                .lines()
+                .filter_map(|line| line.split_once("climon2_relay::streams: "))
+                .map(|(_, said)| said)
+                .collect();
+            let named = format!("session={session} monitor=\"aaaaaaaa\"");
+            let expected = [
+                format!("session stream opened {named} stream=1"),
+                format!("hub monitor gained control of a session {named}"),
+                format!("hub monitor lost control of a session {named}"),
+                format!("hub monitor asked to kill a session {named} stream=1"),
+                format!("session stream fell behind {named} stream=1"),
+                format!("session stream ended {named} stream=1 reason=FellBehind"),
+            ];
+            assert_eq!(said, expected, "{log}");
         }
 
         /// HOME-01 and HOME-02 at the relay (A10, A11): two linked monitors that
@@ -1854,7 +1922,7 @@ pub(crate) mod tests {
         });
         // LOG-03 (R7): a Kill request, by session ID only.
         let killed = format!(
-            "hub monitor asked to kill a session session={} stream=1",
+            "hub monitor asked to kill a session session={} monitor=\"00000000\" stream=1",
             crate::advertise::tests::id(6)
         );
         assert!(log.contains(&killed), "{log}");

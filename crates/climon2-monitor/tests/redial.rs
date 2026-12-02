@@ -404,7 +404,8 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
 }
 
 /// R (story 112): a relay that refuses every redial for the same reason
-/// is logged once, and again only when its reason changes.
+/// is logged once, and again only when its reason changes. "Relay full" is
+/// recorded like the other refusals (spec #705, G5; HOME-11).
 #[test]
 fn a_refusal_is_logged_once_until_its_reason_changes() {
     let mut dialling = Dialling::new(STEADY);
@@ -413,6 +414,8 @@ fn a_refusal_is_logged_once_until_its_reason_changes() {
         (RelayClose::Busy, "busy"),
         (RelayClose::Busy, "busy"),
         (RelayClose::OnHold, "on hold"),
+        (RelayClose::Full, "relay full"),
+        (RelayClose::Full, "relay full"),
     ] {
         dialling.relay.refuse(own, reason);
         dialling.redials_in(60 * SECOND, why);
@@ -430,7 +433,8 @@ fn a_refusal_is_logged_once_until_its_reason_changes() {
             .filter(|line| line.contains(&format!("why=\"{why}\"")))
             .count()
     };
-    assert_eq!((refused("busy"), refused("on hold")), (1, 1), "{logged}");
+    let each = (refused("busy"), refused("on hold"), refused("relay full"));
+    assert_eq!(each, (1, 1, 1), "{logged}");
     dialling.leave();
 }
 
