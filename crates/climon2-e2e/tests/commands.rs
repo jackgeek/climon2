@@ -94,9 +94,12 @@ fn listed_as(hub: &Package, state: Value) -> Value {
     }
 }
 
-/// How many links the relay has recorded.
+/// How many links the relay has logged coming up. Its event line
+/// `linked to ` counts no link here: it is written only for a hub home's
+/// first linked monitor, and a second monitor's link is written as
+/// `<name> linked from ...`.
 fn links(relay: &RelayHome) -> usize {
-    times(&relay.package, "relay", "linked to ")
+    times(&relay.package, "relay", "relay link up")
 }
 
 /// The lines inside the box on `screen` whose top border starts with
@@ -202,14 +205,17 @@ fn no_retired_files(hub: &Package) {
     }
 }
 
-/// A local session in `hub`'s home, which the selector lists as `local`.
+/// A local session in `hub`'s home, which the selector lists as `local`
+/// while the home remembers a relay, and with no machine column while it
+/// remembers none. The test kills it at its end: the hour only ends a
+/// session that a failed test left, long after any wait has given up.
 fn local(hub: &Package) -> String {
     kept(
         hub,
         &[
             "/bin/bash",
             "-c",
-            r#"until [ "$SECONDS" -ge 120 ]; do sleep 0.1; done"#,
+            r#"until [ "$SECONDS" -ge 3600 ]; do sleep 0.1; done"#,
         ],
     )
 }
@@ -335,7 +341,8 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
 
     silent(&c2(&hub, &["monitor", "forget", "yak"]));
     for monitor in &mut monitors {
-        lists(monitor, &[&["local", RELAYED]]);
+        // No relay is remembered, so no machine column says `local`.
+        lists(monitor, &[&[RELAYED]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
@@ -369,7 +376,8 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let mut first = hub_monitor(&hub);
     let mut second = hub_monitor(&hub);
     for monitor in [&mut first, &mut second] {
-        lists(monitor, &[&["local", RELAYED]]);
+        // No relay is remembered yet, so no machine column says `local`.
+        lists(monitor, &[&[RELAYED]]);
         open(monitor);
         none_listed(monitor);
     }
@@ -428,7 +436,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     for monitor in [&mut first, &mut second] {
         none_listed(monitor);
         close(monitor, " Links ");
-        lists(monitor, &[&["local", RELAYED]]);
+        lists(monitor, &[&[RELAYED]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
