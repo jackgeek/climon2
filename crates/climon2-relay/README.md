@@ -15,7 +15,8 @@ is established it advertises the live sessions of its home (#502), and it
 runs a client for each session stream its hub monitor opens (#503). It
 links one hub home at a time, and its user can cut the link and hold;
 every deliberate close carries its reason (#506). Up to 8 monitors of that
-hub home are linked at once, each over a connection of its own (#708). When the current version
+hub home are linked at once, each over a connection of its own (#708), and
+the screen counts them without telling one from another (#713). When the current version
 changes it restarts itself into it in the same terminal (#509). Its screen
 is the dashboard, with panes for sessions, remembered hub monitors and
 events, and boxes to pair, forget and stop (#510). All of it runs within
@@ -144,8 +145,20 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   `relay.limits` is one budget for them all. The relay is linked while one
   monitor is: a connection that ends while others stay up leaves an event
   line, and the screen waits for the hub only once the last link is lost.
-  With several linked, the screen names the hub home as its first linked
-  monitor named it and shows that monitor's sessions. A cut, a forget, a
+  With several linked, the screen counts them and never tells one from
+  another (`counted.rs`, #713; resolution #688, V1-V8). The status bar and
+  the hub's entry in the remembered pane add ` · <n> monitors`. The detail
+  row shows the host they all connect from, or `<n> addresses`, with the
+  span and the release of the monitor linked longest. The sessions pane
+  lists the sessions any of them is served; a session is ◆ when any
+  controls it, otherwise ◇ when any has it open, with a digit straight
+  after the mark when more than one does. A further monitor's link is the
+  event line `<name> linked from <address> (unauthenticated) · <n> monitors
+  linked`, one that ends while others stay is `a link to <name> ended:
+  <reason> · <n> monitors still linked`, and a ninth is `refused <name>
+  from <address> (unauthenticated): relay full, 8 monitors linked`. The
+  stop box says `<name> is linked by <n> monitors.` and that every link
+  closes. With one linked monitor every text is as it was. A cut, a forget, a
   stop, an upgrade restart and a new pairing close every connection, and a
   new pairing's 30 seconds admit every monitor of the newly paired home. `c` cuts the link, closing it as cut, and holds
   the relay; `a` accepts links again. A new pairing lifts a hold and closes
@@ -333,6 +346,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | HOME-04 Relay and Fault: 8 monitors of one hub home link, a ninth is refused as relay full until one leaves, a redial at 8 supersedes, and the checks run in order; a redial supersedes the connection an on-path proxy holds open and silent, which closes with reason 9 | `tests/home.rs`: `home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth`, `home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open`; `home::tests` and `links::tests::several` (unit) |
 | HOME-05, the relay's part: one `relay.limits` budget for every linked monitor, a refusal reaching its own monitor only, and each connection advertised its own 128 sessions | `streams::tests::several::home_05_one_budget_is_shared_and_a_refusal_reaches_its_monitor_only`, `links::tests::several::home_05_each_linked_monitor_is_advertised_its_own_128_sessions` (unit) |
 | HOME-06 Relay: a cut, a hold, a forget, a stop and a new pairing reach every linked monitor, and the reservation admits the whole newly paired home | `tests/home.rs`: `home_06_a_cut_a_hold_and_a_forget_reach_every_linked_monitor`, `home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor`; the upgrade restart in `links::tests::several::home_06_a_stop_and_an_upgrade_restart_close_every_linked_monitor` (unit) |
+| HOME-07 Relay: with one, two and eight linked monitors the status bar, the detail row, the remembered pane, the event lines and the stop box count them as V1 to V8 specify; with one every text is unchanged, and the relay waits for its hub only when the last one ends. The session marks and their digit are proven on Windows against a packaged relay with a real session (`climon2-cli`'s `tests/authority_windows.rs`), and by the unit tests with the sessions gathered from every linked monitor | `tests/home.rs`: `home_07_one_linked_monitor_reads_as_it_always_did`, `home_07_two_linked_monitors_are_counted_and_the_last_to_end_is_waited_for`, `home_07_eight_linked_monitors_are_counted_down_to_the_last`; `counted::tests`, `panes::tests::home_07_several_linked_monitors_are_counted_in_the_panes`, `screen::tests::home_07_several_linked_monitors_are_counted_in_the_status_bar_and_detail` and `home::tests::home_07_event_lines_count_the_linked_monitors_and_name_none` (unit) |
 | LOG-07 Relay: a hostile hub monitor's name is logged and shown inert | `log_07_a_hostile_hub_monitors_name_is_logged_and_shown_inert` |
 | STO-02 Relay: a damaged store refuses the start and is never replaced | `start::tests::a_damaged_store_refuses_the_start` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
