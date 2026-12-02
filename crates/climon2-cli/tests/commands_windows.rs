@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
+    TIMEOUT, evidence,
     hub::{Hub, escape, in_box, lists, strip_says},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
     processes,
@@ -84,17 +84,44 @@ fn listed(hub: &Hub) -> Vec<Value> {
 }
 
 /// Waits until `c2 m l --json` lists the first relay in state `state`, and
-/// gives that relay as listed.
-fn listed_as(hub: &Hub, state: Value) -> Value {
+/// gives that relay as listed. On giving up it names `step` and gives the
+/// evidence of [`gave_up`].
+fn listed_as(hub: &Hub, step: &str, state: Value) -> Value {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         let first = listed(hub).remove(0);
         if first["state"] == state {
             return first;
         }
-        assert!(Instant::now() < deadline, "listed as {first}, not {state}");
+        if Instant::now() >= deadline {
+            gave_up(hub, step, &format!("listed as {first}, not {state}"));
+        }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Fails `step`, which saw `what`: with every file in `hub`'s status folder
+/// and its contents, and the end of every log of every live home, the CLI's
+/// and the relay's among them.
+fn gave_up(hub: &Hub, step: &str, what: &str) -> ! {
+    let folder = hub.home.home().join("links").join("status");
+    let mut files = String::new();
+    for name in status_files(hub) {
+        let text = fs::read_to_string(folder.join(&name))
+            .unwrap_or_else(|error| format!("(unread: {error})"));
+        files.push_str(&format!(
+            "== {name}
+{text}
+"
+        ));
+    }
+    panic!(
+        "{step}: {what}
+status folder:
+{files}logs:
+{}",
+        evidence()
+    );
 }
 
 /// Opens `monitor`'s links dialog with prefix+l.
@@ -490,8 +517,9 @@ fn status_files(hub: &Hub) -> Vec<String> {
 }
 
 /// Runs `c2 m l --json` until `done` holds of what it lists and of the
-/// status folder after it, and gives the first relay as listed.
-fn listed_when(hub: &Hub, done: impl Fn(&Value, &[String]) -> bool) -> Value {
+/// status folder after it, and gives the first relay as listed. On giving
+/// up it names `step` and gives the evidence of [`gave_up`].
+fn listed_when(hub: &Hub, step: &str, done: impl Fn(&Value, &[String]) -> bool) -> Value {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         let first = listed(hub).remove(0);
@@ -499,7 +527,9 @@ fn listed_when(hub: &Hub, done: impl Fn(&Value, &[String]) -> bool) -> Value {
         if done(&first, &files) {
             return first;
         }
-        assert!(Instant::now() < deadline, "listed {first} beside {files:?}");
+        if Instant::now() >= deadline {
+            gave_up(hub, step, &format!("listed {first} beside {files:?}"));
+        }
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -584,7 +614,7 @@ fn cmd_04_list_gives_the_best_state_any_running_monitor_reports() {
 
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &[&[RELAYED]]);
-            let linked = listed_when(&hub, |listed, files| {
+            let linked = listed_when(&hub, "the first monitor links", |listed, files| {
                 listed["state"] == "Linked" && files.len() == 4
             });
             assert_eq!(
@@ -605,25 +635,29 @@ fn cmd_04_list_gives_the_best_state_any_running_monitor_reports() {
                 "{table}"
             );
             silent(&hub.c2(&["m", "d", &host_name()], ""));
-            let down = listed_as(&hub, json!("Disconnected"));
+            let down = listed_as(&hub, "m d disconnects", json!("Disconnected"));
             assert_eq!(down["why"], "disconnected");
             silent(&hub.c2(&["m", "r", &host_name()], ""));
-            listed_as(&hub, json!("Linked"));
+            listed_as(&hub, "m r links again", json!("Linked"));
 
             // Killed outright: its states are ignored and its files go.
             let pid = processes::one(&hub.package.folder, "climon2-monitor.exe");
             climon2_test_term::end_process(pid);
             drop(monitor);
-            let left = listed_when(&hub, |_, files| files.len() == 2);
+            let left = listed_when(&hub, "the killed monitor is swept", |_, files| {
+                files.len() == 2
+            });
             assert_eq!(live(&left), dialling);
             assert_eq!(status_files(&hub), [STAND_IN_FILE, STAND_IN_LOCK]);
 
             // A monitor that leaves is ignored as well.
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &[&[RELAYED]]);
-            listed_as(&hub, json!("Linked"));
+            listed_as(&hub, "a second monitor links", json!("Linked"));
             hub.leave(monitor);
-            let left = listed_when(&hub, |_, files| files.len() == 2);
+            let left = listed_when(&hub, "the leaving monitor is swept", |_, files| {
+                files.len() == 2
+            });
             assert_eq!(live(&left), dialling);
 
             drop(stand_in);
