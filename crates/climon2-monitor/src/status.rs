@@ -247,6 +247,18 @@ mod tests {
         assert!(before.contains(&format!("{}.lock", silent.name)));
     }
 
+    /// CMD-04 (S3): a stale monitor's files are never read, even one that
+    /// cannot be deleted, here a folder where its status file would be.
+    #[test]
+    fn cmd_04_a_stale_monitors_files_are_never_read() {
+        let (_directory, links) = links();
+        let folder = links.join(FOLDER);
+        KeyStore::open(&folder).unwrap();
+        fs::create_dir(folder.join("00000000000000cc.json")).unwrap();
+        assert_eq!(live(&links).unwrap(), Vec::<Vec<LinkStatus>>::new());
+        assert_eq!(names(&links), ["00000000000000cc.json"]);
+    }
+
     /// CMD-04 (S3): a starting monitor deletes the stale files it finds,
     /// and leaves a running monitor's alone.
     #[test]
