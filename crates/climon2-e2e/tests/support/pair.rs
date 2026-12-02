@@ -3,7 +3,7 @@
 //! climon2 home, joined over loopback TCP, with a real session daemon behind
 //! the relay. Each home is a [`Package`] of the one installed release.
 
-use super::{Package, TIMEOUT, kill_session, scripted};
+use super::{Package, TIMEOUT, scripted};
 use climon2_test_term::{Terminal, process_command};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -330,8 +330,15 @@ impl RelayHome {
     /// Ends the home's session, once the relay has ended, and checks that
     /// nothing the home ran is left.
     pub fn finish(self) {
-        kill_session(&self.package, &self.session);
+        self.end_session();
         self.package.assert_clean();
+    }
+
+    /// Has the home's kept session end by itself: its command goes on until
+    /// this file appears. A kill would hang its terminal up, and the daemon
+    /// then always waits out its five-second hang-up grace.
+    fn end_session(&self) {
+        fs::write(self.package.isolation.home().join(SESSION_DONE), b"").unwrap();
     }
 
     /// The address the relay listens on, as its screen shows it.
@@ -465,7 +472,7 @@ impl RelayHome {
     /// [`RelayHome::stop`], giving back the home to read what it left.
     pub fn stopped(mut self) -> Package {
         self.quit();
-        kill_session(&self.package, &self.session);
+        self.end_session();
         self.package.assert_clean();
         self.package
     }
@@ -510,10 +517,15 @@ fn pin_shown(screen: &str) -> Option<String> {
 /// A kept session that runs for at most `seconds`: a real session
 /// daemon in `package`'s home.
 fn kept_session(package: &Package, seconds: u32) -> String {
-    let script = format!(r#"until [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#);
+    let script = format!(
+        r#"until [ -e "$HOME/{SESSION_DONE}" ] || [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#
+    );
     let script = script.as_str();
     kept(package, &["/bin/bash", "-c", script])
 }
+
+/// The file in a relay home's `HOME` that ends its kept session.
+const SESSION_DONE: &str = "relay-home-session-done";
 
 /// A kept session running `command` in `package`'s home, by its ID.
 pub fn kept(package: &Package, command: &[&str]) -> String {
