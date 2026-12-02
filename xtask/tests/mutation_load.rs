@@ -687,14 +687,19 @@ fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_mad
 /// that suite runs no later stage.
 #[test]
 fn a_load_stage_that_fails_or_outlives_its_stage_timeout_fails_the_measurement() {
-    for (unit_under_load, expected) in [
-        ("panic!(\"unit defect under load\");", "unit"),
+    // The stage's timeout runs from Cargo's start, and on a loaded machine Cargo can take
+    // seconds to reach the test. So the stage that must fail by its test has a timeout it
+    // cannot reach, and the one that must outlive its timeout has one long enough for
+    // the test to have begun, and a test that never ends by itself.
+    for (unit_under_load, library_timeout, expected) in [
+        ("panic!(\"unit defect under load\");", 600.0, "    1  unit"),
         (
-            "std::thread::sleep(std::time::Duration::from_secs(30));",
+            "std::thread::sleep(std::time::Duration::from_secs(600));",
+            10.0,
             "stage timeout",
         ),
     ] {
-        let fixture = staged(unit_under_load, 2.0);
+        let fixture = staged(unit_under_load, library_timeout);
         let (success, output) = fixture.measure(1, 1);
         assert!(!success, "{output}");
         assert!(output.contains(expected), "{output}");
