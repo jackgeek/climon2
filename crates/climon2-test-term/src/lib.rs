@@ -13,6 +13,7 @@ pub mod blanket;
 mod cell;
 #[cfg(unix)]
 mod exit;
+pub mod give_up;
 #[cfg(unix)]
 mod hello;
 pub mod hook_clock;
