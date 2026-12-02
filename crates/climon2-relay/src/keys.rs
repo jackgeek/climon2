@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(bar(&State::Listening), " p Pair  f Forget  s Stop");
         assert_eq!(bar(&State::Lost(lost)), " p Pair  f Forget  s Stop");
         assert_eq!(
-            bar(&State::Linked(linked, Sessions::default())),
+            bar(&State::Linked(linked.into(), Sessions::default())),
             " p Pair  c Cut the link  f Forget  s Stop"
         );
         assert_eq!(

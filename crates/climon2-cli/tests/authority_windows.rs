@@ -5,6 +5,8 @@
 //! again with its dashboard's keys; a hub monitor's user disconnects and
 //! reconnects a relay with `c2 monitor disconnect` and `reconnect`.
 //! Expectations are the Unix suite's (`climon2-e2e`'s `authority`).
+//! HOME-07's session marks at the Relay layer are here too (#713): two
+//! stand-in monitors of one hub home open and control the relay's session.
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI
 //! runner, so each test runs again outside every job
@@ -14,6 +16,10 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_link_peers::{
+    HubRecord, HubStream, OpenStream, RelayRecord, RelayStream, client,
+    hub::{self as peers, Monitor},
+};
 use climon2_test_term::{HostModel, Terminal};
 use std::{cell::Cell, thread, time::Duration};
 use support::{
@@ -287,6 +293,111 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
             relay.wait_for(LINKED);
             assert_eq!(times(&relay.home, "relay", "linked to "), 3);
             hub.leave(monitor);
+            relay.stop();
+        },
+    );
+}
+
+/// One record on a stand-in monitor's one session stream.
+fn on_stream(record: HubStream) -> HubRecord {
+    HubRecord { stream: 1, record }
+}
+
+/// The stand-in `monitor` opens the session with the bytes `session` as a
+/// monitor's client does, in its connection generation `generation`, once
+/// the relay has advertised it. The relay names a stream's library log by
+/// its second and the generation, so two streams to one session opened in
+/// one second need generations of their own.
+fn open(monitor: &Monitor, session: [u8; 16], generation: u64) {
+    let advertised = |record: &RelayRecord| match record {
+        RelayRecord::Advertisement(climon2_link_peers::Advertisement::Session(listed)) => {
+            (listed.id == session).then_some(())
+        }
+        _ => None,
+    };
+    monitor.hears(TIMEOUT, advertised);
+    monitor.send(on_stream(HubStream::Open(OpenStream {
+        session,
+        generation,
+        credit: 1 << 20,
+    })));
+    let opened = |record: &RelayRecord| match record {
+        RelayRecord::Stream {
+            record: RelayStream::Opened(_),
+            ..
+        } => Some(()),
+        _ => None,
+    };
+    monitor.hears(TIMEOUT, opened);
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    monitor.send(on_stream(HubStream::Request(client::Request {
+        id: 1,
+        arguments: client::Arguments::Open(client::Open {
+            mode: climon2_core::native::MONITOR,
+            geometry: client::Geometry {
+                columns: 0,
+                rows: 0,
+            },
+            required: names(&climon2_link_peers::REQUIRED),
+            optional: Vec::new(),
+        }),
+    })));
+}
+
+/// Waits until one whole screen of `relay`'s has the status bar `status`,
+/// the sessions pane's count `count` and a session row starting `row`.
+fn marked(relay: &mut RelayHome, status: &str, count: &str, row: &str) {
+    relay.wait_for_screen(|screen| {
+        let top = screen.lines().next().unwrap_or_default().trim_end();
+        top == status && screen.contains(count) && screen.contains(row)
+    });
+}
+
+/// HOME-07 at the Relay layer (V1, V3; #713), with real sessions: two
+/// monitors of one hub home, each with its own monitor instance ID, link
+/// with a packaged relay that serves one session. The session's row is
+/// marked `◇` once a monitor has it open and `◆` once one controls it. While
+/// both are linked a digit after the mark counts the monitors that have it
+/// open, when more than one does, and a space keeps its place otherwise. The
+/// pane counts the session once however many have it open. With one monitor
+/// linked, before the second links and after it leaves, the status bar and
+/// the row read as they always did.
+#[test]
+fn home_07_a_session_several_monitors_open_is_marked_with_how_many() {
+    outside(
+        "home_07_a_session_several_monitors_open_is_marked_with_how_many",
+        || {
+            let Some(mut relay) = RelayHome::start(MODEL) else {
+                return;
+            };
+            let pin = relay.mint();
+            let home = peers::pair(relay.listen(), &pin, TIMEOUT).unwrap();
+            let id = relay.session().to_owned();
+            let session = id.parse::<climon2_core::SessionId>().unwrap().bytes();
+            let (one, several) = (" Linked with laptop", " Linked with laptop · 2 monitors");
+            let counted = |open: u8, controlled: u8| {
+                format!("│1 served · ◇ {open} open · ◆ {controlled} controlled")
+            };
+
+            let first = home.monitor(relay.listen(), 1, TIMEOUT);
+            marked(&mut relay, one, &counted(0, 0), &format!("│  {id} "));
+            open(&first, session, 1);
+            marked(&mut relay, one, &counted(1, 0), &format!("│◇ {id} "));
+
+            let second = home.monitor(relay.listen(), 2, TIMEOUT);
+            marked(&mut relay, several, &counted(1, 0), &format!("│◇  {id} "));
+            open(&second, session, 2);
+            marked(&mut relay, several, &counted(1, 0), &format!("│◇2 {id} "));
+            first.send(on_stream(HubStream::Request(client::Request {
+                id: 2,
+                arguments: client::Arguments::TakeControl(1),
+            })));
+            marked(&mut relay, several, &counted(0, 1), &format!("│◆2 {id} "));
+
+            second.leave();
+            marked(&mut relay, one, &counted(0, 1), &format!("│◆ {id} "));
+            first.leave();
+            relay.wait_for(" Listening");
             relay.stop();
         },
     );

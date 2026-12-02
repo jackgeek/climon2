@@ -23,6 +23,7 @@
 //! event line (#510, RT10, RT12).
 
 use crate::{
+    counted::{self, Hub},
     home::{self, Home},
     moments::{Offset, stamp},
     repeats::Repeats,
@@ -136,7 +137,7 @@ impl Incompatible {
     }
 }
 
-/// A session the linked hub monitor has a session stream open to.
+/// A session a linked monitor has a session stream open to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Open {
     pub(crate) id: SessionId,
@@ -152,8 +153,8 @@ pub(crate) struct Served {
     pub(crate) command: String,
 }
 
-/// The sessions the relay serves the linked hub monitor, and those it has
-/// open (RT2).
+/// The sessions the relay serves a linked monitor, and those it has open
+/// (RT2); or those of the hub home's every linked monitor (`counted.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sessions {
     pub(crate) served: Vec<Served>,
@@ -168,8 +169,8 @@ pub(crate) struct Sessions {
 pub(crate) enum State {
     /// No hub monitor is linked.
     Listening,
-    /// A hub monitor is linked, with the sessions served and open.
-    Linked(Linked, Sessions),
+    /// A hub home is linked, with its monitors' sessions served and open.
+    Linked(Hub, Sessions),
     /// The link with this hub monitor was lost, and the relay waits for
     /// it, listening; it never dials (U19).
     Lost(Lost),
@@ -241,29 +242,35 @@ impl Authority {
 
     /// The linked monitor on `connection` named itself:
     /// it is shown as `linked`, and an event line at `wall` records it
-    /// (U15). Nothing rings and nothing is written into a session.
-    /// The repeats of what was last recorded about it are told (R9).
+    /// (U15), counting its home's linked monitors past the first (V5).
+    /// Nothing rings and nothing is written into a session. The repeats
+    /// of what was last recorded about its hub home are told (R9).
     pub(crate) fn linked(&mut self, connection: u64, linked: Linked, wall: u64) {
-        let line = format!(
-            "linked to {} {} from {}",
-            linked.name, linked.fingerprint, linked.address
-        );
-        let Some((key, monitor)) = self.monitor(connection) else {
+        let named = |home: &mut Home| Some((home.key(), home.names(connection, &linked)?));
+        let Some((key, count)) = self.home().and_then(named) else {
             return;
         };
-        monitor.shown = Some(linked);
         self.incompatible = None;
         let told = self.repeats.linked(&key);
+        let line = counted::joined(&linked, count);
         self.event(wall, &format!("{line}{told}"));
     }
 
-    /// The remembered hub monitor `hub`, named `name`, was refused at
-    /// `wall` for `reason` (R6): an event line says so the first time, and
-    /// again only once the reason changes or it has linked (R9).
-    pub(crate) fn refused(&mut self, hub: &PublicKey, name: &str, reason: RelayClose, wall: u64) {
+    /// A monitor of the remembered hub home `hub`, named `name`, dialled
+    /// from `from` and was refused at `wall` for `reason` (R6): an event
+    /// line says so the first time, and again only once the reason changes
+    /// or a monitor of that home has linked (R9).
+    pub(crate) fn refused(
+        &mut self,
+        hub: &PublicKey,
+        name: &str,
+        from: SocketAddr,
+        reason: RelayClose,
+        wall: u64,
+    ) {
         if let Some(told) = self.repeats.again(hub, &reason.to_string()) {
-            let line = format!("refused {name} {}: {reason}{told}", hub.fingerprint());
-            self.event(wall, &line);
+            let line = counted::refused(name, &hub.fingerprint(), from, reason);
+            self.event(wall, &format!("{line}{told}"));
         }
     }
 
@@ -334,17 +341,17 @@ impl Authority {
     }
 
     /// The link on `connection` ended as `link` says, at `wall`. If it was
-    /// a linked monitor's, it is one no more and an event line says why;
-    /// one a newer link superseded says so. The relay waits for the hub
-    /// home only once the last of its links is lost (spec #705, A9). A
-    /// drop sets no hold and lifts none (U20).
+    /// a linked monitor's, it is one no more and an event line says why,
+    /// and how many are still linked (V5); one a newer link superseded
+    /// says so. The relay waits for the hub home only once the last of its
+    /// links is lost (spec #705, A9). A drop sets no hold, lifts none (U20).
     pub(crate) fn ended(&mut self, connection: u64, link: &Link<RelayClose, HubClose>, wall: u64) {
         let order = self.orders.remove(&connection);
         let Some(left) = self.left(connection, link) else {
             return self.superseded(order, wall);
         };
-        let line = format!("link to {} ended: {}", left.name, why(link));
-        let lost = left.last && *link == Link::Ended(Ended::Lost);
+        let line = counted::ended(&left.name, &why(link), left.still);
+        let lost = left.still == 0 && *link == Link::Ended(Ended::Lost);
         self.lost = lost.then(|| Lost {
             name: left.name,
             fingerprint: left.key.fingerprint(),
@@ -509,9 +516,7 @@ impl Authority {
             Consent::OnHold(cut) => State::OnHold(cut.clone()),
             Consent::Accepting {
                 linked: Some(home), ..
-            } if let Some((shown, sessions)) = home.shown() => {
-                State::Linked(shown.clone(), sessions.clone())
-            }
+            } if let Some((hub, sessions)) = home.shown() => State::Linked(hub, sessions),
             Consent::Accepting { .. } => self.idle(),
         }
     }
@@ -667,7 +672,7 @@ mod tests {
         authority.linked(1, shown("laptop"), NOON);
         assert_eq!(
             authority.shown().state,
-            State::Linked(shown("laptop"), Sessions::default())
+            State::Linked(shown("laptop").into(), Sessions::default())
         );
         assert_eq!(authority.order(1), None);
         assert!(!matches!(authority.shown().state, State::OnHold(_)));
@@ -711,7 +716,7 @@ mod tests {
         assert_eq!(authority.order(1), None, "an ended connection's order goes");
         assert_eq!(
             authority.shown().state,
-            State::Linked(shown("laptop-2"), Sessions::default())
+            State::Linked(shown("laptop-2").into(), Sessions::default())
         );
         assert_eq!(
             authority.admit(3, hub(0x22), ONE, at(2)),
@@ -941,7 +946,7 @@ mod tests {
         authority.linked(2, shown("stranger"), NOON);
         assert_eq!(
             authority.shown().state,
-            State::Linked(shown("laptop"), sessions)
+            State::Linked(shown("laptop").into(), sessions)
         );
     }
 
@@ -1089,11 +1094,12 @@ mod tests {
     fn log_04_a_repeated_refusal_is_recorded_once_and_its_repeats_told() {
         let mut authority = Authority::starting(false);
         let print = hub(0x11).fingerprint();
+        let from = (Ipv4Addr::new(10, 0, 0, 9), 40_388).into();
         for _ in 0..3 {
-            authority.refused(&hub(0x11), "laptop", RelayClose::Busy, NOON);
+            authority.refused(&hub(0x11), "laptop", from, RelayClose::Busy, NOON);
         }
-        authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 1);
-        authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 2);
+        authority.refused(&hub(0x11), "laptop", from, RelayClose::OnHold, NOON + 1);
+        authority.refused(&hub(0x11), "laptop", from, RelayClose::OnHold, NOON + 2);
         authority.admit(1, hub(0x11), ONE, at(0));
         authority.linked(1, shown("laptop"), NOON + 3);
         assert_eq!(

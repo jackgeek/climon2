@@ -1,9 +1,10 @@
-//! #708 (spec #705): several monitors of one hub home, at the Relay layer.
-//! HOME-04 and HOME-06: the relay executable in a real terminal, with a
-//! stand-in hub monitor made from the link code for each linked monitor,
-//! each stating a monitor instance of its own. Expectations come from the
-//! relay admission resolution (#684, A2-A9) and the link revision 1
-//! resolution (#687, R5-R7). A relay restarting for an upgrade is proven
+//! #708 and #713 (spec #705): several monitors of one hub home, at the Relay
+//! layer. HOME-04, HOME-06 and HOME-07: the relay executable in a real
+//! terminal, with a stand-in hub monitor made from the link code for each
+//! linked monitor, each stating a monitor instance of its own. Expectations
+//! come from the relay admission resolution (#684, A2-A9), the link
+//! revision 1 resolution (#687, R5-R7) and the dashboard resolution (#688,
+//! V1-V8). A relay restarting for an upgrade is proven
 //! over real links in the relay's unit tests, and for one monitor by the
 //! upgrade scenarios. HOME-04's Fault part has an on-path proxy of this
 //! file's own between one stand-in and the relay.
@@ -310,10 +311,10 @@ fn home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth() {
     assert_eq!(dials(relay, &key(), 1), closed(RelayClose::NotPaired));
     assert_eq!(dials(relay, &desktop, 1), closed(RelayClose::Busy));
     assert_eq!(dials(relay, &laptop, 9), closed(RelayClose::Full));
-    let print = laptop.public().fingerprint();
+    shows(&mut terminal, " refused laptop from 127.0.0.1:");
     shows(
         &mut terminal,
-        &format!(" refused laptop {print}: relay full"),
+        " (unauthenticated): relay full, 8 monitors linked",
     );
 
     let again = link(relay, &laptop, "laptop", 3);
@@ -327,8 +328,8 @@ fn home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth() {
 
     let stopped = linked.remove(0).leave(Leave::Close(HubClose::Stopped));
     assert_eq!(stopped, Link::Ended(Ended::Left(HubClose::Stopped)));
-    let left = " link to laptop ended: hub monitor stopped";
-    shows_under(&mut terminal, " Linked with laptop", left, 1);
+    let left = " a link to laptop ended: hub monitor stopped · 7 monitors still linked";
+    shows_under(&mut terminal, " Linked with laptop · 7 monitors", left, 1);
     let ninth = link(relay, &laptop, "laptop", 9);
     assert_eq!(
         dials(relay, &laptop, 1),
@@ -466,13 +467,12 @@ fn home_06_a_cut_a_hold_and_a_forget_reach_every_linked_monitor() {
     for (left, monitor) in links(relay, &laptop, "laptop", 3).into_iter().enumerate() {
         let dropped = monitor.leave(Leave::Drop);
         assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
-        let status = [" Linked with laptop", " Link lost, waiting for laptop"];
-        shows_under(
-            &mut terminal,
-            status[usize::from(left == 2)],
-            lost,
-            left + 1,
-        );
+        let status = [
+            " Linked with laptop · 2 monitors",
+            " Linked with laptop",
+            " Link lost, waiting for laptop",
+        ];
+        shows_under(&mut terminal, status[left], lost, left + 1);
     }
 
     let linked = links(relay, &laptop, "laptop", 3);
@@ -526,7 +526,7 @@ fn home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor() {
     assert_eq!(dials(relay, &laptop, 1), closed(RelayClose::Busy));
     let stopped = newly.remove(0).leave(Leave::Close(HubClose::Stopped));
     assert_eq!(stopped, Link::Ended(Ended::Left(HubClose::Stopped)));
-    let left = " link to desktop ended: hub monitor stopped";
+    let left = " a link to desktop ended: hub monitor stopped · 1 monitor still linked";
     shows_under(&mut terminal, " Linked with desktop", left, 1);
     assert_eq!(
         dials(relay, &laptop, 1),
@@ -537,11 +537,286 @@ fn home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor() {
     newly.push(link(relay, &desktop, "desktop", 1));
     terminal.send("s").unwrap();
     shows(&mut terminal, "┌ Stop the relay? ");
-    shows(&mut terminal, "│ desktop is linked.");
+    shows(&mut terminal, "│ desktop is linked by 2 monitors.");
     terminal.send("\x1b[C").unwrap();
     shows(&mut terminal, "│   Cancel     [ Stop ]");
     terminal.send("\r").unwrap();
     assert_eq!(ended(newly), vec![closed(RelayClose::Stopping); 2]);
     assert_eq!(terminal.wait_exit(GENEROUS).unwrap(), 0);
+    home.assert_clean();
+}
+
+/// The seconds a span the relay's screen gives lasts: `45s`, `3m 07s`,
+/// `2h 14m`. None for a span read while it was being drawn.
+fn seconds(span: &str) -> Option<u64> {
+    let unit = |part: &str| {
+        let each = [("s", 1), ("m", 60), ("h", 3600), ("d", 86_400)];
+        let (name, seconds) = each.iter().find(|(name, _)| part.ends_with(name))?;
+        let count = part.strip_suffix(name)?.parse::<u64>().ok()?;
+        Some(count * seconds)
+    };
+    span.split(' ').map(unit).sum()
+}
+
+/// The status bar and the detail row of `screen`.
+fn top(screen: &str) -> (&str, &str) {
+    let mut rows = screen.lines().map(str::trim_end);
+    (rows.next().unwrap_or(""), rows.next().unwrap_or(""))
+}
+
+/// Waits until the status bar is `status` and the detail row says the hub
+/// home with the key fingerprint `print` is linked from `whence`, a port
+/// following when `whence` ends with a colon; how long the row says it has
+/// been linked, in seconds.
+fn linked_from(terminal: &mut Terminal, status: &str, print: &str, whence: &str) -> u64 {
+    let start = format!(" {print} from {whence}");
+    let span = |screen: &str| {
+        let (bar, detail) = top(screen);
+        let rest = detail.strip_prefix(&start).filter(|_| bar == status)?;
+        let (port, rest) = rest.split_once(" (unauthenticated) · linked ")?;
+        let (span, release) = rest.split_once(" · ")?;
+        let whole = port.is_empty() != whence.ends_with(':') && release == "climon2 9.9.9";
+        seconds(span).filter(|_| whole)
+    };
+    let shown = std::cell::Cell::new(None);
+    until(terminal, &format!("{status} with {start}"), |screen| {
+        shown.set(span(screen));
+        shown.get().is_some()
+    });
+    shown.get().expect("the matched screen showed it")
+}
+
+/// Waits until one screen shows every text of `texts` under the status bar
+/// `status` and over the key bar of a linked relay, which nothing changes;
+/// that screen.
+fn linked_screen(terminal: &mut Terminal, status: &str, texts: &[&str]) -> String {
+    let matched = std::cell::RefCell::new(String::new());
+    let whole = |screen: &str| {
+        let mut rows = screen.lines().map(str::trim_end);
+        let bars = rows.next() == Some(status) && rows.next_back() == Some(LINKED_KEYS);
+        let whole = bars && texts.iter().all(|text| screen.contains(text));
+        if whole {
+            screen.clone_into(&mut matched.borrow_mut());
+        }
+        whole
+    };
+    until(terminal, &format!("{status} with {texts:?}"), whole);
+    matched.into_inner()
+}
+
+/// Opens the stop box, waits until it reads `lines`, and cancels it, which
+/// is the button chosen.
+fn asks_to_stop(terminal: &mut Terminal, lines: [&str; 2]) {
+    terminal.send("s").unwrap();
+    shows(terminal, "┌ Stop the relay? ");
+    for line in lines {
+        shows(terminal, &format!("│ {line} "));
+    }
+    shows(terminal, "│ [ Cancel ]     Stop  ");
+    terminal.send("\r").unwrap();
+    until(terminal, "the stop box closed", |screen| {
+        !screen.contains("┌ Stop the relay? ")
+    });
+}
+
+/// HOME-07 at the Relay layer (V1-V7), with one linked monitor: every text
+/// is the one a relay showed before it linked several. The status bar
+/// names the hub and counts nothing, the detail row shows the monitor's
+/// address with its port, the remembered pane says linked, the event lines
+/// and the stop box are those of one link, and the lost link is waited
+/// for.
+#[test]
+fn home_07_one_linked_monitor_reads_as_it_always_did() {
+    let home = Isolation::new();
+    let mut terminal = start(&home);
+    let address = listening(&mut terminal);
+    let (laptop, relay) = pair(&mut terminal, address, "laptop");
+    let print = laptop.public().fingerprint();
+    let monitor = link(relay, &laptop, "laptop", 1);
+
+    let alone = " Linked with laptop";
+    linked_from(&mut terminal, alone, &print, "127.0.0.1:");
+    let joined = format!(" linked to laptop {print} from 127.0.0.1:");
+    let texts = [
+        "│0 served · ◇ 0 open · ◆ 0 controlled ",
+        "│laptop · linked  ",
+        joined.as_str(),
+    ];
+    let screen = linked_screen(&mut terminal, alone, &texts);
+    for counted in ["monitors linked", "· 1 monitor", "linked by"] {
+        assert!(!screen.contains(counted), "{counted}:\n{screen}");
+    }
+    asks_to_stop(
+        &mut terminal,
+        [
+            "laptop is linked.",
+            "Sessions keep running, and the link closes.",
+        ],
+    );
+
+    let dropped = monitor.leave(Leave::Drop);
+    assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
+    let lost = " link to laptop ended: link lost";
+    shows_under(&mut terminal, " Link lost, waiting for laptop", lost, 1);
+    until(&mut terminal, "waiting, with no link counted", |screen| {
+        let waiting = screen.contains("│laptop · waiting ");
+        waiting && !screen.contains(" a link to ") && !screen.contains("still linked")
+    });
+    stop(&mut terminal);
+    home.assert_clean();
+}
+
+/// The key bar while a hub home is linked, by one monitor or by several.
+const LINKED_KEYS: &str = " p Pair  c Cut the link  f Forget  s Stop";
+
+/// HOME-07 at the Relay layer (V1-V8, A9), with two linked monitors: the
+/// status bar and the remembered pane add the count, the detail row shows
+/// the one host both connect from and the span of the monitor linked
+/// longest, the second link's event line and the stop box give the count,
+/// and the key bar is unchanged. When one ends the relay stays linked,
+/// says how many still are, and reads as for one monitor again. It waits
+/// for its hub only when the last one ends.
+#[test]
+fn home_07_two_linked_monitors_are_counted_and_the_last_to_end_is_waited_for() {
+    let home = Isolation::new();
+    let mut terminal = start(&home);
+    let address = listening(&mut terminal);
+    let (laptop, relay) = pair(&mut terminal, address, "laptop");
+    let print = laptop.public().fingerprint();
+    let first = link(relay, &laptop, "laptop", 1);
+    let alone = " Linked with laptop";
+    // The first has been linked for a while before the second joins, so
+    // that a screen that gave the newer link's span would show it.
+    let (mut longest, began) = (0, Instant::now());
+    while longest < 3 {
+        assert!(began.elapsed() < GENEROUS, "linked for {longest}s");
+        thread::sleep(LOOK);
+        longest = linked_from(&mut terminal, alone, &print, "127.0.0.1:");
+    }
+    let second = link(relay, &laptop, "laptop", 2);
+
+    let both = " Linked with laptop · 2 monitors";
+    let span = linked_from(&mut terminal, both, &print, "127.0.0.1");
+    assert!(span >= longest, "{span}s, the longest {longest}s");
+    let joined = format!(" linked to laptop {print} from 127.0.0.1:");
+    let texts = [
+        "│laptop · linked · 2 monitors ",
+        joined.as_str(),
+        " laptop linked from 127.0.0.1:",
+        " (unauthenticated) · 2 monitors linked ",
+    ];
+    let screen = linked_screen(&mut terminal, both, &texts);
+    for told in [
+        "0101010101010101",
+        "0202020202020202",
+        "monitor 1",
+        "monitor 2",
+    ] {
+        assert!(!screen.contains(told), "{told} tells a monitor:\n{screen}");
+    }
+    asks_to_stop(
+        &mut terminal,
+        [
+            "laptop is linked by 2 monitors.",
+            "Sessions keep running, and every link closes.",
+        ],
+    );
+
+    let stopped = first.leave(Leave::Close(HubClose::Stopped));
+    assert_eq!(stopped, Link::Ended(Ended::Left(HubClose::Stopped)));
+    let left = " a link to laptop ended: hub monitor stopped · 1 monitor still linked";
+    linked_from(&mut terminal, alone, &print, "127.0.0.1:");
+    let screen = linked_screen(&mut terminal, alone, &[left, "│laptop · linked  "]);
+    assert_eq!(screen.matches(" ended: ").count(), 1, "{screen}");
+    assert!(!screen.contains("Link lost"), "{screen}");
+    assert!(!screen.contains("· linked · "), "{screen}");
+    asks_to_stop(
+        &mut terminal,
+        [
+            "laptop is linked.",
+            "Sessions keep running, and the link closes.",
+        ],
+    );
+
+    let dropped = second.leave(Leave::Drop);
+    assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
+    let lost = " link to laptop ended: link lost";
+    until(&mut terminal, "waiting for the last one alone", |screen| {
+        let waiting = top(screen).0 == " Link lost, waiting for laptop";
+        let last = screen.matches(lost).count() == 1;
+        waiting && last && !screen.contains(" a link to laptop ended: link lost")
+    });
+    stop(&mut terminal);
+    home.assert_clean();
+}
+
+/// HOME-07 at the Relay layer (V1-V8, A9), with eight linked monitors:
+/// each link after the first is an event line that says how many are
+/// linked, the status bar, the remembered pane and the stop box say 8, and
+/// a ninth monitor's refusal says where it dialled from and that 8 are
+/// linked. As they end one by one the relay stays linked and counts those
+/// still linked, down to one, and "Link lost, waiting for" shows only when
+/// the last one ends. No line tells one monitor from another.
+#[test]
+fn home_07_eight_linked_monitors_are_counted_down_to_the_last() {
+    let home = Isolation::new();
+    let mut terminal = start(&home);
+    let address = listening(&mut terminal);
+    let (laptop, relay) = pair(&mut terminal, address, "laptop");
+    let print = laptop.public().fingerprint();
+    let mut linked = Vec::new();
+    for count in 1..=8 {
+        linked.push(link(relay, &laptop, "laptop", count));
+        let counted = format!(" Linked with laptop · {count} monitors");
+        let status = [counted.as_str(), " Linked with laptop"][usize::from(count == 1)];
+        let joined = format!(" (unauthenticated) · {count} monitors linked ");
+        let line = [joined.as_str(), " linked to laptop "][usize::from(count == 1)];
+        shows_under(&mut terminal, status, line, 1);
+    }
+    let eight = " Linked with laptop · 8 monitors";
+    linked_from(&mut terminal, eight, &print, "127.0.0.1");
+    assert_eq!(dials(relay, &laptop, 9), closed(RelayClose::Full));
+    let texts = [
+        "│laptop · linked · 8 monitors ",
+        " refused laptop from 127.0.0.1:",
+        " (unauthenticated): relay full, 8 monitors linked ",
+    ];
+    let screen = linked_screen(&mut terminal, eight, &texts);
+    assert_eq!(screen.matches(" laptop linked from 127.0.0.1:").count(), 7);
+    for each in 1..=9 {
+        let instance = format!("{each:02x}").repeat(8);
+        assert!(!screen.contains(&instance), "{instance}:\n{screen}");
+        let numbered = format!("monitor {each}");
+        assert!(!screen.contains(&numbered), "{numbered}:\n{screen}");
+    }
+    asks_to_stop(
+        &mut terminal,
+        [
+            "laptop is linked by 8 monitors.",
+            "Sessions keep running, and every link closes.",
+        ],
+    );
+
+    for (ended, monitor) in linked.into_iter().enumerate() {
+        let still = 7 - ended;
+        if still == 0 {
+            let dropped = monitor.leave(Leave::Drop);
+            assert!(matches!(dropped, Link::Established(_)), "{dropped:?}");
+            break;
+        }
+        let stopped = monitor.leave(Leave::Close(HubClose::Stopped));
+        assert_eq!(stopped, Link::Ended(Ended::Left(HubClose::Stopped)));
+        let monitors = ["monitors", "monitor"][usize::from(still == 1)];
+        let left = format!(
+            " a link to laptop ended: hub monitor stopped · {still} {monitors} still linked"
+        );
+        let counted = format!(" Linked with laptop · {still} monitors");
+        let status = [counted.as_str(), " Linked with laptop"][usize::from(still == 1)];
+        shows_under(&mut terminal, status, &left, 1);
+    }
+    let lost = " link to laptop ended: link lost";
+    shows_under(&mut terminal, " Link lost, waiting for laptop", lost, 1);
+    shows(&mut terminal, "│laptop · waiting ");
+    stop(&mut terminal);
     home.assert_clean();
 }
