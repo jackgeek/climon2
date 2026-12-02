@@ -627,11 +627,25 @@ fn measurement_times_each_earlier_stage_once_in_the_warm_build() {
         timeouts.keys().collect::<Vec<_>>(),
         ["--lib", "--test terminal", "suite"]
     );
+    // Each timeout is ten times the run the measurement reports, which is at least the
+    // stage's sleep: no upper bound on real time, which a loaded machine stretches.
+    let took = |start: &str| {
+        let rest = run.output.split_once(start).expect(start).1;
+        let seconds: f64 = rest.split_once("s unloaded").unwrap().0.parse().unwrap();
+        seconds
+    };
+    let ten_times = |timeout: f64, run: f64| (timeout - 10.0 * run).abs() <= 0.6;
     let library = timeouts["--lib"];
-    assert!((3.0..6.0).contains(&library), "{library}");
+    assert!(library >= 3.0, "{library}");
+    assert!(
+        ten_times(library, took("Stage `--lib` took ")),
+        "{}",
+        run.output
+    );
     assert_eq!(timeouts["--test terminal"], 2.0);
     let suite = timeouts["suite"];
-    assert!((4.0..7.0).contains(&suite), "{suite}");
+    assert!(suite >= 4.0, "{suite}");
+    assert!(ten_times(suite, took("The suite took ")), "{}", run.output);
 }
 
 /// With no source to mutate, nothing is timed.
