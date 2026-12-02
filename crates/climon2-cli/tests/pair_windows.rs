@@ -329,6 +329,10 @@ fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
             relay.press("f");
             relay.wait_for("┌ Forget a hub monitor ");
             relay.press("\x1b");
+            // The next key waits until the box has closed: an Escape with a
+            // letter right behind it reads as one key, Alt and that letter,
+            // which closes nothing and stops nothing.
+            relay.wait_for_screen(|screen| !screen.contains("┌ Forget a hub monitor "));
             drop(proxy);
             relay.stop();
         },
