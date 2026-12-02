@@ -99,21 +99,14 @@ impl Handover {
         // A handed socket is checked through Winsock, which nothing in a new
         // process has started yet.
         started_winsock()?;
-        // The relay that restarted handed both handles to this process. Each
-        // stays unowned, so open, until both have proved to be what they are
-        // named as.
-        let (socket, file) = unsafe {
-            (
-                ManuallyDrop::new(TcpListener::from_raw_socket(listener as u64)),
-                ManuallyDrop::new(File::from_raw_handle(held)),
-            )
-        };
-        LinkListener::check_handed(&socket)?;
-        Held::check_handed(&file, lock)?;
-        let (socket, file) = (
-            ManuallyDrop::into_inner(socket),
-            ManuallyDrop::into_inner(file),
-        );
+        let (socket, file) = checked(listener, held, lock)?;
+        Self::kept(socket, file)
+    }
+
+    /// The hand-over of `socket` and `file`, once both have proved to be
+    /// what they are named as: no program this process starts later gets
+    /// either.
+    fn kept(socket: TcpListener, file: File) -> io::Result<Self> {
         inheritable(socket.as_raw_socket() as RawHandle, false)?;
         inheritable(file.as_raw_handle(), false)?;
         Ok(Self {
@@ -121,6 +114,27 @@ impl Handover {
             lock: Held::from_handed(file),
         })
     }
+}
+
+/// The handed `listener` and `held` handles, owned, once the first has
+/// proved to be a listening socket and the second an open of the lock file
+/// at `lock` while its lock is held. Either refused leaves both open.
+fn checked(listener: RawHandle, held: RawHandle, lock: &Path) -> io::Result<(TcpListener, File)> {
+    // The relay that restarted handed both handles to this process. Each
+    // stays unowned, so open, until both have proved to be what they are
+    // named as.
+    let (socket, file) = unsafe {
+        (
+            ManuallyDrop::new(TcpListener::from_raw_socket(listener as u64)),
+            ManuallyDrop::new(File::from_raw_handle(held)),
+        )
+    };
+    LinkListener::check_handed(&socket)?;
+    Held::check_handed(&file, lock)?;
+    Ok((
+        ManuallyDrop::into_inner(socket),
+        ManuallyDrop::into_inner(file),
+    ))
 }
 
 /// Starts Winsock for this process; it stays started.
@@ -180,20 +194,8 @@ fn create(
     let mut line = command_line(std::iter::once(program.as_os_str()).chain(command.get_args()));
     let environment = environment(command);
     let standard = standard();
-    let mut inherited: Vec<RawHandle> = handed.to_vec();
-    for handle in standard {
-        let usable = !handle.is_null() && handle != INVALID_HANDLE_VALUE;
-        if usable && !inherited.contains(&handle) {
-            inheritable(handle, true)?;
-            inherited.push(handle);
-        }
-    }
-    let mut attributes = Attributes::new(1)?;
-    attributes.update(
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        inherited.as_ptr().cast(),
-        size_of_val(inherited.as_slice()),
-    )?;
+    let inherited = inherited(handed, standard)?;
+    let mut attributes = handle_list(&inherited)?;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -223,6 +225,36 @@ fn create(
     })?;
     let (process, _thread, _pid) = started(information);
     Ok(process)
+}
+
+/// The handles the new program gets: `handed`, then each of `standard`
+/// that is open and not already among them, made inheritable.
+fn inherited(handed: &[RawHandle; 2], standard: [RawHandle; 3]) -> io::Result<Vec<RawHandle>> {
+    let mut inherited: Vec<RawHandle> = handed.to_vec();
+    for handle in standard.into_iter().filter(|handle| usable(*handle)) {
+        if !inherited.contains(&handle) {
+            inheritable(handle, true)?;
+            inherited.push(handle);
+        }
+    }
+    Ok(inherited)
+}
+
+/// Whether `handle` is a standard handle a process has: one that is set.
+fn usable(handle: RawHandle) -> bool {
+    !handle.is_null() && handle != INVALID_HANDLE_VALUE
+}
+
+/// An attribute list whose handle list is `inherited`, which must stay as
+/// it is until the process is created.
+fn handle_list(inherited: &[RawHandle]) -> io::Result<Attributes> {
+    let mut attributes = Attributes::new(1)?;
+    attributes.update(
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        inherited.as_ptr().cast(),
+        size_of_val(inherited),
+    )?;
+    Ok(attributes)
 }
 
 /// This process's standard input, output and error handles.
@@ -321,23 +353,61 @@ mod tests {
         assert!(block.ends_with("\0\0"));
     }
 
+    /// Whether a program started later inherits the open `handle`.
+    fn inherits(handle: RawHandle) -> bool {
+        let mut flags = 0u32;
+        // The handle is open; the call writes one u32.
+        unsafe { windows_sys::Win32::Foundation::GetHandleInformation(handle, &mut flags) };
+        flags & HANDLE_FLAG_INHERIT != 0
+    }
+
+    /// A file this test opens, which no program inherits.
+    fn opened() -> File {
+        File::open(std::env::current_exe().unwrap()).unwrap()
+    }
+
     #[test]
     fn inheritance_is_set_and_cleared() {
-        let file = File::open(std::env::current_exe().unwrap()).unwrap();
-        let flags = |file: &File| {
-            let mut flags = 0u32;
-            // The handle is open; the call writes one u32.
-            unsafe {
-                windows_sys::Win32::Foundation::GetHandleInformation(
-                    file.as_raw_handle(),
-                    &mut flags,
-                )
-            };
-            flags & HANDLE_FLAG_INHERIT
-        };
+        let file = opened();
         inheritable(file.as_raw_handle(), true).unwrap();
-        assert_eq!(flags(&file), HANDLE_FLAG_INHERIT);
+        assert!(inherits(file.as_raw_handle()));
         inheritable(file.as_raw_handle(), false).unwrap();
-        assert_eq!(flags(&file), 0);
+        assert!(!inherits(file.as_raw_handle()));
+    }
+
+    /// A taken hand-over keeps both its listener and its lock from every
+    /// program the new relay starts.
+    #[test]
+    fn a_kept_hand_over_is_inherited_by_no_later_program() {
+        let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let file = opened();
+        let handles = [socket.as_raw_socket() as RawHandle, file.as_raw_handle()];
+        for handle in handles {
+            inheritable(handle, true).unwrap();
+        }
+        let kept = Handover::kept(socket, file).unwrap();
+        for handle in handles {
+            assert!(!inherits(handle));
+        }
+        drop(kept);
+    }
+
+    /// The new relay gets the handed handles, then each standard handle
+    /// that is set, once, and only those it adds are made inheritable.
+    #[test]
+    fn a_new_relay_inherits_the_handed_handles_and_each_set_standard_one_once() {
+        let files: Vec<File> = (0..4).map(|_| opened()).collect();
+        let [a, b, c, d] = [0, 1, 2, 3].map(|index| files[index].as_raw_handle());
+        let handed = [a, b];
+        let unset = [ptr::null_mut(), INVALID_HANDLE_VALUE];
+        assert_eq!(
+            inherited(&handed, [c, unset[0], unset[1]]).unwrap(),
+            [a, b, c]
+        );
+        assert!(inherits(c));
+        assert_eq!(inherited(&handed, [a, d, d]).unwrap(), [a, b, d]);
+        assert!(!inherits(a));
+        assert!(inherits(d));
+        assert_eq!(inherited(&handed, [unset[1], unset[0], b]).unwrap(), [a, b]);
     }
 }

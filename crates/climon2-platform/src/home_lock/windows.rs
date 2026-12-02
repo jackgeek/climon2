@@ -124,9 +124,7 @@ impl super::Held {
     /// lock file at `path` while the lock is held. Nothing about it is
     /// changed.
     pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
-        let named = reader(path)?;
-        let held = matches!(lock(path)?, Lock::Busy(_));
-        if identity(file)? != identity(&named)? || !held {
+        if !holds(file, path)? {
             return Err(io::Error::other(format!(
                 "handle {} does not hold the lock on {}",
                 file.as_raw_handle() as usize,
@@ -140,6 +138,24 @@ impl super::Held {
     pub(crate) fn from_handed(file: File) -> Self {
         Self(file)
     }
+}
+
+/// Whether `file` is open on the lock file at `path` while its lock is
+/// held. The file stays open by name while the lock is tried, as it was
+/// when the lock was taken.
+fn holds(file: &File, path: &Path) -> io::Result<bool> {
+    let named = reader(path)?;
+    Ok(held(path)? && same_file(file, &named)?)
+}
+
+/// Whether `one` and `other` are open on the same file.
+fn same_file(one: &File, other: &File) -> io::Result<bool> {
+    Ok(identity(one)? == identity(other)?)
+}
+
+/// Whether someone holds the lock on the lock file at `path`.
+fn held(path: &Path) -> io::Result<bool> {
+    Ok(matches!(lock(path)?, Lock::Busy(_)))
 }
 
 /// The volume and the file index `file` is open on: the same for every open

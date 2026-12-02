@@ -73,9 +73,23 @@ fn discard(stream: &mut TcpStream, end: Instant) {
         let read = stream
             .set_read_timeout(Some(left))
             .and_then(|()| stream.read(&mut discarded));
-        if !matches!(read, Ok(1..)) {
+        if !goes_on(&read) {
             return;
         }
+    }
+}
+
+/// Whether discarding goes on after a read that gave `read`: it read
+/// bytes, or its timeout fired. Windows can fire a read timeout a little
+/// before the time it was given, so a timeout goes back to the deadline,
+/// which decides; the peer's end or any other error ends it.
+fn goes_on(read: &io::Result<usize>) -> bool {
+    match read {
+        Ok(count) => *count > 0,
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ),
     }
 }
 
@@ -377,6 +391,19 @@ mod tests {
         discard(&mut stream.0, started + Duration::from_secs(20));
         let waited = started.elapsed();
         assert!(waited < Duration::from_secs(10), "waited {waited:?}");
+    }
+
+    /// Discarding goes on after bytes and after a timeout, which Windows
+    /// can fire early, so the deadline alone ends the wait; the peer's end
+    /// and any other error end it at once.
+    #[test]
+    fn discarding_goes_on_after_bytes_and_timeouts_only() {
+        let error = |kind: io::ErrorKind| goes_on(&Err(kind.into()));
+        assert!(goes_on(&Ok(1)));
+        assert!(!goes_on(&Ok(0)));
+        assert!(error(io::ErrorKind::TimedOut));
+        assert!(error(io::ErrorKind::WouldBlock));
+        assert!(!error(io::ErrorKind::ConnectionReset));
     }
 
     /// A write that does not wait and finds no room took nothing; what it

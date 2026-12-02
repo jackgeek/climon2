@@ -85,3 +85,8 @@ pub(crate) fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> 
 pub(crate) fn take_over(value: &OsString, lock: &Path) -> io::Result<(LinkListener, Held)> {
     Handover::take(value, lock).map(Handover::into_parts)
 }
+
+/// The signals a test sends a relay that is closing its links for a
+/// restart: a termination and a hang-up.
+#[cfg(test)]
+pub(crate) const STOPPING_SIGNALS: [u32; 2] = [15, 1];
