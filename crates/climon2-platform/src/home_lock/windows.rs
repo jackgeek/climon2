@@ -250,4 +250,15 @@ mod tests {
         assert!(!busy(&io::Error::from_raw_os_error(5)));
         assert!(!busy(&io::Error::other("no code")));
     }
+
+    /// #712: a lock file deleted between the two steps is not found when
+    /// its lock is tried.
+    #[test]
+    fn a_lock_file_deleted_before_it_is_locked_is_not_found() {
+        let (_folder, path) = lock_file("one.lock");
+        let opened = super::super::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let error = opened.take().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
 }

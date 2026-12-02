@@ -190,16 +190,4 @@ mod tests {
         let _other = take(&path).unwrap();
         assert!(!held.names(&path).unwrap());
     }
-
-    /// #712: on Windows a lock file deleted between the two steps is not
-    /// found when its lock is tried.
-    #[cfg(windows)]
-    #[test]
-    fn a_lock_file_deleted_before_it_is_locked_is_not_found() {
-        let (_folder, path) = lock_file();
-        let opened = open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        let error = opened.take().unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    }
 }
