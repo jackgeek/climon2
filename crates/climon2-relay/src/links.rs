@@ -988,8 +988,13 @@ mod tests {
             /// "laptop", and holds its link.
             fn monitor(&self, own: &StaticKey, byte: u8) -> Holding {
                 let holding = self.hold_as(own.clone(), "laptop", instance(byte));
-                let linked = holding.established.recv_timeout(GENEROUS);
-                linked.expect("the monitor links");
+                if holding.established.recv_timeout(GENEROUS).is_err() {
+                    let (ended, shown) = (holding.held.join(), self.links.shown());
+                    panic!(
+                        "monitor {byte} did not link: {ended:?}
+{shown:?}"
+                    );
+                }
                 holding
             }
 
