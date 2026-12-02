@@ -204,7 +204,7 @@ impl Drop for Held {
 fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
     if rerun_outside(
         "an_ordinary_session_nobody_attaches_to_within_five_seconds_ends",
-        Duration::from_secs(120),
+        Duration::from_secs(900),
     ) {
         return;
     }

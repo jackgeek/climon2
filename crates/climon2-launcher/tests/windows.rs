@@ -243,7 +243,7 @@ mod companion {
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), 0);
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0), 0);
         }
-        let deadline = Instant::now() + Duration::from_secs(300);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while SEEN.load(Ordering::SeqCst) != both && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
