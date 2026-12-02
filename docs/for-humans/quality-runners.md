@@ -563,9 +563,11 @@ whichever worker is current through one fixed path there. A worker therefore
 copies the gate's build once and afterwards builds only what a mutant
 changed. Without that, every mutated file began with each worker copying
 several gigabytes and building every crate again, about a minute and a half
-for each file. A kept build stays for the next gate, and starts again when
-`Cargo.lock` or `rust-toolchain.toml` changes. Deleting `target/mutation-kept`
-is always safe.
+for each file. Before any mutant runs, the gate builds and tests the unchanged
+source in one worker, to tell a broken worker from a killed mutant; that
+check has a kept build of the same kind. A kept build stays for the next
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+Deleting `target/mutation-kept` is always safe.
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left

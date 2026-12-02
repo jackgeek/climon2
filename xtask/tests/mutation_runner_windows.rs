@@ -75,6 +75,7 @@ impl Call {
 struct Fixture {
     temp: tempfile::TempDir,
     failure: Option<&'static str>,
+    suite: &'static str,
 }
 
 impl Fixture {
@@ -92,6 +93,7 @@ impl Fixture {
         Self {
             temp,
             failure: None,
+            suite: SUITE,
         }
     }
 
@@ -131,7 +133,7 @@ impl Fixture {
             .args(arguments)
             .current_dir(folder)
             .env("CLIMON2_MUTATION_CARGO", self.root().join("cargo.cmd"))
-            .env("CLIMON2_MUTATION_SUITE", SUITE)
+            .env("CLIMON2_MUTATION_SUITE", self.suite)
             .env("MUTATION_RUNNER_JOURNAL", self.root().join("calls"))
             .env_remove("CLIMON2_MUTATION_STAGE_TIMEOUTS")
             .env_remove("CLIMON2_MUTATION_TIMINGS")
@@ -284,4 +286,53 @@ fn each_run_of_a_named_suite_is_given_a_timeout_of_its_own() {
     assert_eq!(measured["-p alpha"], 60.0);
     assert_eq!(measured["-p beta"], 60.0);
     assert!(measured["suite"] < 60.0, "{measured:?}");
+}
+
+#[test]
+fn a_run_of_unit_and_integration_tests_is_made_as_two_each_with_its_timeout() {
+    let mut fixture = Fixture::new();
+    fixture.suite =
+        r#"[["-p","alpha","--lib","--bins","--test","one","--test","two"],["-p","beta"]]"#;
+    let root = fixture.root();
+    let timeouts = root.join("measured.json");
+    let cargo = root.join("cargo.cmd");
+    let arguments = [
+        root.to_str().unwrap(),
+        cargo.to_str().unwrap(),
+        "10",
+        timeouts.to_str().unwrap(),
+        "crates/beta/src/lib.rs",
+    ];
+    let output = fixture.command(&arguments, &root).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let measured: std::collections::BTreeMap<String, f64> =
+        serde_json::from_str(&fs::read_to_string(timeouts).unwrap()).unwrap();
+    let keys: Vec<_> = measured.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "-p alpha --lib --bins",
+            "-p alpha --test one --test two",
+            "-p beta",
+            "suite"
+        ]
+    );
+
+    // A mutant makes the same runs, its own package's first.
+    let calls = fixture.mutant("first", "crates/alpha/src/lib.rs");
+    let selections: Vec<_> = calls
+        .iter()
+        .map(|call| {
+            let end = call.arguments.iter().position(|a| a == "--locked").unwrap();
+            call.arguments[1..end].join(" ")
+        })
+        .collect();
+    assert_eq!(
+        selections,
+        [
+            "-p alpha --lib --bins",
+            "-p alpha --test one --test two",
+            "-p beta"
+        ]
+    );
 }
