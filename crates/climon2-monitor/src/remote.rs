@@ -22,7 +22,7 @@
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
-use crate::{monitor::Clock, redial::Ending, relayed::Relays};
+use crate::{Greeting, monitor::Clock, redial::Ending, relayed::Relays};
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
@@ -117,11 +117,11 @@ impl Standing {
     }
 }
 
-/// How the hub monitor links: the ceiling its Hello states, and the
-/// backoff it redials a relay by.
+/// How the hub monitor links: what its Hello states, and the backoff it
+/// redials a relay by.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Dialling {
-    pub(crate) largest_record: u32,
+    pub(crate) greeting: Greeting,
     pub(crate) retry: Backoff,
 }
 
@@ -596,6 +596,7 @@ mod hold {
     //! One relay's link, held on a thread of its own.
     use super::{Heard, Held, Shared, counted::Counters};
     use crate::{
+        Greeting,
         redial::{self, Ending, Redial},
         relayed::Relayed,
         supervisor::backoff,
@@ -605,7 +606,7 @@ mod hold {
         pairing::{self, Relay},
     };
     use climon2_link::{
-        Carrier, Ended, Hello, HubClose, HubEnd, Link, Next, Noted, Opening, PublicKey, Randomness,
+        Carrier, Ended, HubClose, HubEnd, Link, Next, Noted, Opening, PublicKey, Randomness,
         RelayRecord, Revisions, StaticKey, Time, display_name, drive,
     };
     use climon2_platform::{
@@ -689,7 +690,7 @@ mod hold {
         let held = Linking {
             store: KeyStore::open(&home.links())?,
             relay: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()),
-            largest_record: shared.dialling.largest_record,
+            greeting: shared.dialling.greeting,
             redial: Redial::new(shared.dialling.retry),
             report: shared.report.clone(),
             stopping: Arc::clone(&shared.stopping),
@@ -712,7 +713,7 @@ mod hold {
     struct Linking {
         store: KeyStore,
         relay: PublicKey,
-        largest_record: u32,
+        greeting: Greeting,
         redial: Redial,
         report: Sender<Heard>,
         stopping: Arc<AtomicBool>,
@@ -924,8 +925,7 @@ mod hold {
         fn link(&self, relay: &Relay, stream: LinkStream) -> (Ending, Duration) {
             let own = StaticKey::from_private(*relay.private_key.expose());
             let name = display_name(&host_name::get().unwrap_or_default());
-            let hello = Hello::new(env!("CARGO_PKG_VERSION"), &name, self.largest_record)
-                .expect("this release's Hello is valid");
+            let hello = self.greeting.hello(&name);
             let mut end = HubEnd::dialling(Revisions::published(), own, self.relay, hello);
             let mut linked = None;
             let (over, withdrawn) = (AtomicBool::new(false), OnceLock::new());
@@ -1270,7 +1270,7 @@ mod hold {
             let linking = Linking {
                 store: KeyStore::open(&directory.path().join("links")).unwrap(),
                 relay: PublicKey::from_bytes([3; 32]),
-                largest_record: 1024,
+                greeting: Greeting::starting(1024),
                 redial: Redial::new(climon2_core::config::Limits::default().retry()),
                 report,
                 stopping: Arc::default(),
@@ -1363,7 +1363,7 @@ mod tests {
             threads: threads.collect(),
             shared: Shared {
                 dialling: Dialling {
-                    largest_record: 1024,
+                    greeting: Greeting::starting(1024),
                     retry: climon2_core::config::Limits::default().retry(),
                 },
                 clock,

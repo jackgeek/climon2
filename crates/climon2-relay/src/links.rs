@@ -945,7 +945,9 @@ mod tests {
     };
     use crate::authority::State;
     use climon2_link::Carrier;
-    use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
+    use climon2_link::{
+        HubEnd, HubRecord, HubStream, Invitation, MonitorInstance, OpenStream, Pin, RelayStream,
+    };
     use climon2_platform::link_socket;
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
@@ -1945,41 +1947,59 @@ mod tests {
         assert_eq!(revision(&Opening::Failed), None);
     }
 
-    /// LOSS-09 (U7, U19-20): while a hub monitor's link is established, a
-    /// new link from the same hub monitor takes its place: the old one is
-    /// closed as "superseded by your own new connection". The screen named
-    /// the linked hub monitor, and nobody is forgotten.
+    /// LOSS-09 as amended (U7, U19-20; spec #705, R7): superseding holds
+    /// per monitor instance. While a link is established, a new connection
+    /// whose Hello states the same monitor instance takes its place: the
+    /// old one is closed as "superseded by your own new connection". The
+    /// screen named the linked hub monitor, and nobody is forgotten. Until
+    /// a relay admits several monitors of one hub home (#708), a connection
+    /// that states another instance replaces the older one the same way.
     #[test]
-    fn loss_09_a_new_link_from_the_same_hub_monitor_supersedes_its_old_one() {
-        let relay = running();
-        let (own, _) = relay.pair(relay.mint(), "laptop");
-        let (linked, established) = mpsc::channel();
-        let mut wire = relay.dial();
-        let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
-        let mut hub = HubEnd::dialling(
-            Revisions::published(),
-            own.clone(),
-            relay.identity.public(),
-            hello,
-        );
-        let old = thread::spawn(move || {
-            let between = |hub: &mut HubEnd| {
-                if matches!(hub.link(), Link::Established(_)) {
-                    let _ = linked.send(());
-                }
-                Ok(Next::Wait)
+    fn loss_09_a_new_link_from_the_same_monitor_instance_supersedes_its_old_one() {
+        let hello = |instance: u8| {
+            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+            hello.from_monitor(MonitorInstance::from_bytes([instance; 16]))
+        };
+        for (older, newer) in [(7, 7), (7, 9)] {
+            let relay = running();
+            let (own, _) = relay.pair(relay.mint(), "laptop");
+            let dialling = |instance| {
+                let (own, relay) = (own.clone(), relay.identity.public());
+                HubEnd::dialling(Revisions::published(), own, relay, hello(instance))
             };
-            drive(&mut hub, &mut wire, &mut System, between).unwrap();
-            hub.link().clone()
-        });
-        established.recv_timeout(WAIT).unwrap();
-        relay.shows(|state| matches!(state, State::Linked(linked, _) if linked.name == "laptop"));
+            let (linked, established) = mpsc::channel();
+            let (mut wire, mut hub) = (relay.dial(), dialling(older));
+            let old = thread::spawn(move || {
+                let between = |hub: &mut HubEnd| {
+                    if matches!(hub.link(), Link::Established(_)) {
+                        let _ = linked.send(());
+                    }
+                    Ok(Next::Wait)
+                };
+                drive(&mut hub, &mut wire, &mut System, between).unwrap();
+                hub.link().clone()
+            });
+            established.recv_timeout(WAIT).unwrap();
+            relay.shows(
+                |state| matches!(state, State::Linked(linked, _) if linked.name == "laptop"),
+            );
 
-        let new = relay.link(own, "laptop");
-        assert_eq!(new, Link::Ended(Ended::Left(HubClose::Disconnected)));
-        let old = old.join().unwrap();
-        assert_eq!(old, Link::Ended(Ended::Closed(RelayClose::Superseded)));
-        assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
+            let mut new = dialling(newer);
+            let leave = |hub: &mut HubEnd| {
+                let linked = matches!(hub.link(), Link::Established(_));
+                Ok(match linked && hub.close(HubClose::Disconnected).is_ok() {
+                    true => Next::Step,
+                    false => Next::Wait,
+                })
+            };
+            drive(&mut new, &mut relay.dial(), &mut System, leave).unwrap();
+            let left = Link::Ended(Ended::Left(HubClose::Disconnected));
+            assert_eq!(new.link(), &left, "{newer}");
+            let old = old.join().unwrap();
+            let superseded = Link::Ended(Ended::Closed(RelayClose::Superseded));
+            assert_eq!(old, superseded, "{older} then {newer}");
+            assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
+        }
     }
 
     /// STO-03 (ST8, RT12): forgetting the linked hub monitor deletes its

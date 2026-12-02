@@ -15,8 +15,8 @@ use climon2_core::{
 };
 use climon2_link::{
     Advertisement, Carrier, Cause, EndReason, Hello, HubRecord, HubStream, Introduction,
-    Invitations, Link, Next, Opening, PublicKey, Randomness, RelayClose, RelayEnd, RelayLink,
-    RelayRecord, RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened,
+    Invitations, Link, MonitorInstance, Next, Opening, PublicKey, Randomness, RelayClose, RelayEnd,
+    RelayLink, RelayRecord, RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened,
     StreamRefused, Time,
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
@@ -42,6 +42,9 @@ use std::{
 };
 
 pub const WAIT: Duration = Duration::from_secs(20);
+/// How long a wait for an effect goes on before a test gives up: a slow
+/// machine never fails one.
+pub const GENEROUS: Duration = Duration::from_secs(300);
 pub const LARGEST_RECORD: u32 = 1_048_576;
 /// The redial wait the monitors here are configured with.
 pub const CONFIG: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
@@ -156,6 +159,8 @@ pub struct Served {
     heard: Arc<Mutex<Vec<HubRecord>>>,
     /// The bytes the relay sent and received over the connection.
     carried: Arc<Mutex<(u64, u64)>>,
+    /// The monitor instance the hub monitor's Hello stated, once linked.
+    greeted: Arc<Mutex<Option<MonitorInstance>>>,
 }
 
 impl TestRelay {
@@ -242,6 +247,8 @@ impl TestRelay {
         let streams = self.streams;
         let carried = Arc::new(Mutex::new((0, 0)));
         let counted = Arc::clone(&carried);
+        let greeted = Arc::new(Mutex::new(None));
+        let stated = Arc::clone(&greeted);
         let ended = thread::spawn(move || {
             let stream = listener.accept(WAIT).unwrap();
             let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
@@ -256,6 +263,9 @@ impl TestRelay {
             }
             let mut generations = BTreeMap::new();
             let between = |end: &mut RelayEnd| {
+                if let Link::Established(peer) = end.link() {
+                    *stated.lock().unwrap() = Some(peer.hello.monitor_instance());
+                }
                 let answered = answer(end, streams, &book, &mut generations);
                 Ok(follow(end, &scripted, answered))
             };
@@ -267,6 +277,7 @@ impl TestRelay {
             ended,
             heard,
             carried,
+            greeted,
         }
     }
 
@@ -576,6 +587,19 @@ impl Served {
     pub fn close(self, reason: RelayClose) {
         self.script.send(Script::Close(reason)).unwrap();
         self.ended.join().unwrap();
+    }
+
+    /// The monitor instance the hub monitor's Hello stated, once the link
+    /// is established.
+    pub fn instance(&self) -> MonitorInstance {
+        let deadline = Instant::now() + GENEROUS;
+        loop {
+            if let Some(instance) = *self.greeted.lock().unwrap() {
+                return instance;
+            }
+            assert!(Instant::now() < deadline, "no link was established");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Drops the connection and waits until its thread has.
