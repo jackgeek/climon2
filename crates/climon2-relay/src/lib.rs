@@ -13,6 +13,7 @@ mod admit;
 mod advertise;
 mod authority;
 mod boxes;
+mod counted;
 mod counters;
 mod dashboard;
 mod desk;
