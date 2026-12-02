@@ -392,6 +392,9 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
+    /// A wait no machine is slow enough to use up.
+    const HOUR: Duration = Duration::from_secs(3600);
+
     /// The CPU time this thread has used, user and kernel.
     fn thread_cpu() -> Duration {
         use windows_sys::Win32::{
@@ -418,12 +421,14 @@ mod tests {
         let events: Vec<_> = (0..70).map(|_| event()).collect();
         set(&events[69]);
 
-        let started = Instant::now();
         let mut watches: Vec<_> = events.iter().map(|e| Watch::event(e.as_handle())).collect();
-        let ready = wait(&mut watches, Duration::from_secs(30)).unwrap();
+        // A wait that ran out would report it ready too, so the time tells
+        // them apart: an hour's wait, over in less than half of one.
+        let started = Instant::now();
+        let ready = wait(&mut watches, HOUR).unwrap();
 
         assert_eq!(ready, 1);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < HOUR / 2);
         assert!(watches[69].ready() && !watches[0].ready() && !watches[63].ready());
     }
 
@@ -446,8 +451,8 @@ mod tests {
             set(&setter);
         });
         let started = Instant::now();
-        assert_eq!(wait(&mut watches, Duration::from_secs(30)).unwrap(), 1);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(wait(&mut watches, HOUR).unwrap(), 1);
+        assert!(started.elapsed() < HOUR / 2);
         assert!(watches[63].ready() && !watches[64].ready());
         thread.join().unwrap();
     }

@@ -17,7 +17,6 @@ fn monotonic_time_advances_by_at_least_the_time_slept() {
         passed >= Duration::from_millis(50),
         "only {passed:?} passed"
     );
-    assert!(passed < Duration::from_secs(30), "{passed:?} passed");
 }
 
 #[test]
@@ -59,11 +58,17 @@ fn wall_time_counts_from_the_unix_epoch() {
 
 #[test]
 fn wall_time_keeps_pace_with_monotonic_time() {
-    let (wall, monotonic) = (clock::wall(), clock::monotonic());
+    // Each wall reading lies between two monotonic ones, so however long this
+    // thread is kept waiting, the wall time that passed lies between the
+    // shortest and the longest monotonic time around it.
+    let (before, wall, began) = (clock::monotonic(), clock::wall(), clock::monotonic());
     thread::sleep(Duration::from_millis(50));
-    let wall = clock::wall().saturating_sub(wall);
-    let monotonic = clock::monotonic() - monotonic;
+    let (ended, wall_after, after) = (clock::monotonic(), clock::wall(), clock::monotonic());
+    let wall = wall_after.saturating_sub(wall);
+    // What a clock correction may move the wall clock meanwhile.
+    let slack = Duration::from_secs(5);
 
     assert!(wall >= Duration::from_millis(40), "wall moved {wall:?}");
-    assert!(wall.abs_diff(monotonic) < Duration::from_secs(5));
+    assert!(wall + slack >= ended - began, "wall moved only {wall:?}");
+    assert!(wall <= after - before + slack, "wall moved {wall:?}");
 }

@@ -397,11 +397,12 @@ impl Remote {
 
 impl Drop for Remote {
     /// Every link closes as "hub monitor stopped": each thread is given
-    /// [`CLOSING`] to send its Close, and one still dialling is left.
+    /// [`CLOSING`] on the links' clock to send its Close, and one still
+    /// dialling is left.
     fn drop(&mut self) {
         self.stop();
-        let deadline = Instant::now() + CLOSING;
-        let left = || deadline.saturating_duration_since(Instant::now());
+        let deadline = self.clock.now() + CLOSING;
+        let left = || deadline.saturating_duration_since(self.clock.now());
         let watching = || {
             self.watcher
                 .as_ref()
@@ -1381,54 +1382,100 @@ mod tests {
         }
     }
 
-    /// AUTH-04 ("hub monitor stopped"): a dropped Remote waits for its
-    /// link threads to send their Close and end, but no longer than
-    /// [`CLOSING`], and not at all once they have.
-    #[test]
-    fn a_dropped_remote_waits_for_its_links_to_close_for_at_most_two_seconds() {
-        let stopping = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&stopping);
-        let closing = thread::spawn(move || {
+    /// The links' clock of a test: it stands still until it is moved.
+    struct Still(std::sync::Mutex<Instant>);
+
+    impl Still {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(std::sync::Mutex::new(Instant::now())))
+        }
+
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap() += by;
+        }
+    }
+
+    impl Clock for Still {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::SystemTime::UNIX_EPOCH
+        }
+    }
+
+    /// A link thread that closes a moment after it sees `stopping`, and
+    /// whether it has.
+    fn closing(stopping: &Arc<AtomicBool>) -> (thread::JoinHandle<()>, Arc<AtomicBool>) {
+        let (seen, closed) = (Arc::clone(stopping), Arc::new(AtomicBool::new(false)));
+        let ended = Arc::clone(&closed);
+        let thread = thread::spawn(move || {
             while !seen.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(5));
             }
             thread::sleep(Duration::from_millis(300));
+            ended.store(true, Ordering::Relaxed);
         });
-        let dropped = Instant::now();
-        drop(holding(vec![closing], stopping));
-        let waited = dropped.elapsed();
-        assert!(waited >= Duration::from_millis(300), "{waited:?}");
-        assert!(waited < Duration::from_secs(1), "{waited:?}");
+        (thread, closed)
+    }
 
-        let stuck = thread::spawn(|| thread::sleep(Duration::from_secs(5)));
-        let dropped = Instant::now();
-        drop(holding(vec![stuck], Arc::new(AtomicBool::new(false))));
-        let waited = dropped.elapsed();
-        assert!(waited >= CLOSING, "{waited:?}");
-        assert!(waited < CLOSING + Duration::from_secs(1), "{waited:?}");
+    /// AUTH-04 ("hub monitor stopped"): a dropped Remote waits for its
+    /// link threads to send their Close and end, but no longer than
+    /// [`CLOSING`] on the links' clock, and not at all once they have.
+    #[test]
+    fn a_dropped_remote_waits_for_its_links_to_close_for_at_most_two_seconds() {
+        // While the clock stands still no wait gives up, so a drop that
+        // returns found every thread ended.
+        let on = |clock: &Arc<Still>, mut remote: Remote| {
+            remote.clock = Arc::clone(clock) as LinkClock;
+            remote
+        };
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (link, closed) = closing(&stopping);
+        drop(on(&Still::new(), holding(vec![link], stopping)));
+        assert!(closed.load(Ordering::Relaxed), "a closing link was left");
 
-        let done = thread::spawn(|| {});
-        thread::sleep(Duration::from_millis(50));
-        let dropped = Instant::now();
-        drop(holding(vec![done], Arc::new(AtomicBool::new(false))));
-        assert!(dropped.elapsed() < Duration::from_millis(100));
+        // A link that never closes is left once CLOSING has passed: it is
+        // let go only after the drop.
+        let (let_go, held) = mpsc::channel::<()>();
+        let stuck = thread::spawn(move || {
+            let _ = held.recv();
+        });
+        let (clock, dropped) = (Still::new(), Arc::new(AtomicBool::new(false)));
+        let (moving, done) = (Arc::clone(&clock), Arc::clone(&dropped));
+        let mover = thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                moving.advance(CLOSING);
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        drop(on(
+            &clock,
+            holding(vec![stuck], Arc::new(AtomicBool::new(false))),
+        ));
+        dropped.store(true, Ordering::Relaxed);
+        mover.join().unwrap();
+        let_go.send(()).unwrap();
+
+        // A link that has ended is not waited for: on a clock that stands
+        // still, waiting out CLOSING would never end.
+        let ended = thread::spawn(|| {});
+        while !ended.is_finished() {
+            thread::yield_now();
+        }
+        drop(on(
+            &Still::new(),
+            holding(vec![ended], Arc::new(AtomicBool::new(false))),
+        ));
 
         // #513: the store's watcher is waited for as a link thread is.
         let stopping = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&stopping);
-        let watcher = thread::spawn(move || {
-            while !seen.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(5));
-            }
-            thread::sleep(Duration::from_millis(300));
-        });
-        let mut remote = holding(Vec::new(), stopping);
+        let (watcher, closed) = closing(&stopping);
+        let mut remote = on(&Still::new(), holding(Vec::new(), stopping));
         remote.watcher = Some(watcher);
-        let dropped = Instant::now();
         drop(remote);
-        let waited = dropped.elapsed();
-        assert!(waited >= Duration::from_millis(300), "{waited:?}");
-        assert!(waited < Duration::from_secs(1), "{waited:?}");
+        assert!(closed.load(Ordering::Relaxed), "a closing watcher was left");
     }
 
     /// A record of the relay with key byte `relay`, paired with the hub
