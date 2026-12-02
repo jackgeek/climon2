@@ -71,18 +71,24 @@ impl Hub {
     /// address; with more, their host when they all connect from one, and
     /// otherwise how many hosts they connect from.
     pub(crate) fn whence(&self) -> String {
-        let host = self.longest.address.ip();
-        let mut hosts = vec![host];
+        if self.others.is_empty() {
+            return self.longest.address.to_string();
+        }
+        match self.hosts() {
+            1 => self.longest.address.ip().to_string(),
+            hosts => format!("{hosts} addresses"),
+        }
+    }
+
+    /// How many hosts the hub home's linked monitors connect from.
+    fn hosts(&self) -> usize {
+        let mut hosts = vec![self.longest.address.ip()];
         for other in &self.others {
             if !hosts.contains(other) {
                 hosts.push(*other);
             }
         }
-        match (self.others.len(), hosts.len()) {
-            (0, _) => self.longest.address.to_string(),
-            (_, 1) => host.to_string(),
-            (_, hosts) => format!("{hosts} addresses"),
-        }
+        hosts.len()
     }
 }
 
