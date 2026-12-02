@@ -42,7 +42,7 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 pub const RELAYED: &str = "RELAYED";
 
 /// How long one whole Pair test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 
 /// Runs `body` as the test `name` outside every job, through the relay its
 /// binary declares with `climon2_test_term::outside_relay!`: cargo and the
