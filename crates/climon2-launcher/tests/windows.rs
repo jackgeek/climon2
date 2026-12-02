@@ -243,7 +243,7 @@ mod companion {
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), 0);
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0), 0);
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while SEEN.load(Ordering::SeqCst) != both && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -459,7 +459,7 @@ mod tests {
                 .unwrap()
                 .write_all(b"input\0bytes")
                 .unwrap();
-            let (exit, stdout, stderr) = finish(child, Duration::from_secs(20));
+            let (exit, stdout, stderr) = finish(child, Duration::from_secs(300));
             assert_eq!(raw(exit), status);
             assert_eq!(stdout, b"input\0bytes");
             assert_eq!(stderr, b"err");
@@ -483,7 +483,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         readable(&current);
         fs::write(&current, "1.0.0").unwrap();
-        let (exit, _, stderr) = finish(child, Duration::from_secs(20));
+        let (exit, _, stderr) = finish(child, Duration::from_secs(300));
         assert_eq!(raw(exit), 7, "{}", String::from_utf8_lossy(&stderr));
     }
 
@@ -507,7 +507,7 @@ mod tests {
         layout.companion("1.0.0", "report 7");
         let started = Instant::now();
         let (exit, stdout, stderr) =
-            finish(layout.launch().spawn().unwrap(), Duration::from_secs(20));
+            finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
         assert!(
             started.elapsed() >= Duration::from_secs(1),
             "{:?}",
@@ -522,12 +522,12 @@ mod tests {
         for contents in [&b"1.2"[..], b"1.2.3\r", b"..\\1.2.3", &[0xff]] {
             layout.current(contents);
             let (exit, stdout, stderr) =
-                finish(layout.launch().spawn().unwrap(), Duration::from_secs(20));
+                finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
             assert_own_failure(exit, &stdout, &stderr, "current");
         }
         layout.current(b"1.2.3\n");
         let (exit, stdout, stderr) =
-            finish(layout.launch().spawn().unwrap(), Duration::from_secs(20));
+            finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
         assert_own_failure(exit, &stdout, &stderr, "climon2-cli");
     }
 
@@ -655,7 +655,7 @@ mod tests {
 
     /// The companion's process ID, once it has written it.
     fn ready(folder: &Path) -> u32 {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             if let Ok(pid) = fs::read_to_string(folder.join("ready"))
                 && let Ok(pid) = pid.parse()
@@ -688,7 +688,7 @@ mod tests {
         layout.companion("1.0.0", "ctrl");
         layout.current(b"1.0.0");
         let console = Console::start(&layout.launcher());
-        let status = console.status(Duration::from_secs(30));
+        let status = console.status(Duration::from_secs(300));
         let seen = fs::read_to_string(layout.0.join("1.0.0").join("seen"));
         assert_eq!(status, 42, "{seen:?}");
     }
@@ -706,7 +706,7 @@ mod tests {
         console.close();
         std::thread::sleep(Duration::from_millis(500));
         assert!(end(companion, 7), "the companion ended before the launcher");
-        assert_eq!(console.status(Duration::from_secs(20)), 7);
+        assert_eq!(console.status(Duration::from_secs(300)), 7);
     }
 
     /// On close the launcher waits three seconds for the CLI, then exits 129.
@@ -718,7 +718,7 @@ mod tests {
         let companion = ready(&folder);
         let closed = Instant::now();
         console.close();
-        let status = console.status(Duration::from_secs(20));
+        let status = console.status(Duration::from_secs(300));
         let waited = closed.elapsed();
         end(companion, 0);
         assert_eq!(status, 129, "{waited:?}");

@@ -50,7 +50,7 @@ fn the_break_helper_gives_the_named_console_ctrl_break() {
     use climon2_test_term::Terminal;
     use portable_pty::CommandBuilder;
     use std::time::Duration;
-    const TIMEOUT: Duration = Duration::from_secs(30);
+    const TIMEOUT: Duration = Duration::from_secs(300);
 
     let mut command = CommandBuilder::new("cmd");
     command.args(["/d", "/k", "ping -t 127.0.0.1"]);

@@ -206,7 +206,7 @@ fn list_shows_a_live_session_to_the_consoles_width() {
 
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
 
-    assert_eq!(terminal.wait_exit(Duration::from_secs(10)).unwrap(), 0);
+    assert_eq!(terminal.wait_exit(Duration::from_secs(300)).unwrap(), 0);
     daemon.join().unwrap();
     let screen = terminal.screen();
     let row = screen

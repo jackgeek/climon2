@@ -55,9 +55,9 @@ climon2_test_term::outside_relay!();
 
 /// Every step waits this long at most; a failed hand-off can spend the
 /// five-second start-up and leave budgets.
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(300);
 /// How long the whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(240);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";

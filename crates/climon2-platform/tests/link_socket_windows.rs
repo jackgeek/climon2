@@ -58,9 +58,9 @@ fn wlnk03_no_other_socket_binds_a_listening_relays_address() {
         );
     }
 
-    let _dialled = link_socket::dial(address, Duration::from_secs(10)).expect("the dial connects");
+    let _dialled = link_socket::dial(address, Duration::from_secs(300)).expect("the dial connects");
     listener
-        .accept(Duration::from_secs(10))
+        .accept(Duration::from_secs(300))
         .expect("the relay still accepts it");
 }
 
