@@ -26,6 +26,7 @@ mod ownership;
 pub mod ptrace;
 #[cfg(unix)]
 mod shell;
+pub mod shown;
 mod signals;
 #[cfg(unix)]
 mod temp_home;
