@@ -1096,6 +1096,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     let (seen, hold) = (home.work().join("seen.txt"), home.work().join("hold"));
     let mut command = nested_command(&install, &home, &[], SIZED_HELD);
     command.env("CLIMON2_CLI_HOLD", &hold);
+    command.env("CLIMON2_PROMPT_TRACE", hold.with_extension("trace"));
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
     terminal
         .wait_for_text(PROMPT, Duration::from_secs(300))
@@ -1116,13 +1117,53 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
         if let Some(size) = mode_size(&text) {
             break size;
         }
-        assert!(Instant::now() < deadline, "{text:?}\n{}", terminal.screen());
+        assert!(
+            Instant::now() < deadline,
+            "no size seen: {text:?}\n{}",
+            stalled(&mut terminal, &home, &hold)
+        );
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(size, "40x120");
     fs::write(&hold, b"").unwrap();
     release_the_only_session(&mut terminal, &home);
     home.wait_until_ended(&install);
+}
+
+/// Where a session that Enter should have started stands, for a failure
+/// to show: whether the CLI got past its prompt to its hold, the input
+/// records its prompt took (`CLIMON2_PROMPT_TRACE`; none from a release
+/// archive), the screen, the last bytes the terminal received, the home's
+/// files and every log under the home.
+fn stalled(terminal: &mut Terminal, home: &Home, hold: &Path) -> String {
+    let held = hold.with_extension("held").exists();
+    let took = fs::read_to_string(hold.with_extension("trace")).unwrap_or_default();
+    let received = terminal.received();
+    let tail = String::from_utf8_lossy(&received[received.len().saturating_sub(400)..])
+        .escape_debug()
+        .to_string();
+    let mut files = String::new();
+    let mut folders = vec![home.home()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "log") {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                files.push_str(&format!("{}:\n{text}\n", path.display()));
+            } else {
+                files.push_str(&format!("{}\n", path.display()));
+            }
+        }
+    }
+    format!(
+        "the CLI reached its hold after the prompt: {held}\n\
+         the records its prompt took:\n{took}win32 input mode: {}\n\
+         screen:\n{}\nlast bytes received: {tail}\nthe home:\n{files}",
+        terminal.win32_input_mode(),
+        terminal.screen(),
+    )
 }
 
 /// `<lines>x<columns>` from `mode con`'s report, once both its lines are
