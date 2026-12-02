@@ -514,9 +514,13 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     }
 
     leave(monitor);
-    for id in &others {
-        kill_session(&relay.package, id);
-    }
+    // All at once: each kill waits out its session's five-second hang-up
+    // grace, and nine one after another took 45 seconds.
+    thread::scope(|scope| {
+        for id in &others {
+            scope.spawn(|| kill_session(&relay.package, id));
+        }
+    });
     relay.stop();
     hub.assert_clean();
 }
