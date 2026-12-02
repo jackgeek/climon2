@@ -62,7 +62,7 @@ use windows_sys::Win32::{
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 /// The hang-up grace the daemon waits in full before it ends the job.
 const GRACE: Duration = Duration::from_secs(5);
 

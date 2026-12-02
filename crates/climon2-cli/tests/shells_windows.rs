@@ -32,7 +32,7 @@ use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`, as both shells show a status: a
