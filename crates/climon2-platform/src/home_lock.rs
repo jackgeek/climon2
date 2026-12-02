@@ -2,8 +2,14 @@
 //! holds on a file in a climon2 home, so that a second relay in the same home
 //! refuses to start and can say which relay is running.
 //!
-//! - [`take`] holds the lock, or reports the note its holder left.
+//! - [`take`] holds the lock, or reports the note its holder left;
+//!   [`open`] and [`Opened::take`] do it in two steps.
 //! - [`Held::note`] leaves that note.
+//! - [`Held::names`] tells whether the file at a path is still the one the
+//!   lock is held on, and [`Held::remove`] deletes the file and lets the
+//!   lock go: so that whoever deletes a lock file deletes it only while it
+//!   holds the lock, and a taker whose file was deleted before it locked
+//!   it can tell (#712).
 //! - On Unix a held lock can be handed to the program this process becomes
 //!   by exec (`handover.rs`, `home_lock/unix.rs`): the lock stays with the
 //!   open file across it. Windows hands it over in #551.
@@ -46,9 +52,28 @@ enum Lock {
 /// it is missing and never opening it through a link. The folder must
 /// exist. A new holder starts with no note, whatever the last one left.
 pub fn take(path: &Path) -> io::Result<Taken> {
-    match native::lock(path)? {
-        Lock::Held(file) => Held::emptied(file).map(Taken::Held),
-        Lock::Busy(mut file) => Ok(Taken::Busy(note(&mut file))),
+    open(path)?.take()
+}
+
+/// The lock file at `path`, made owner-only when it is missing and, on
+/// Unix, open, its lock not yet tried: the first step of [`take`].
+#[derive(Debug)]
+pub struct Opened(native::Opened);
+
+/// Makes the lock file at `path` as [`take`] makes it, without trying its
+/// lock.
+pub fn open(path: &Path) -> io::Result<Opened> {
+    native::opened(path).map(Opened)
+}
+
+impl Opened {
+    /// Tries the lock, as [`take`] does. On Windows, a file deleted since it
+    /// was made is an error of kind `NotFound`.
+    pub fn take(self) -> io::Result<Taken> {
+        match native::tried(self.0)? {
+            Lock::Held(file) => Held::emptied(file).map(Taken::Held),
+            Lock::Busy(mut file) => Ok(Taken::Busy(note(&mut file))),
+        }
     }
 }
 
@@ -74,6 +99,23 @@ impl Held {
         Ok(Self(file))
     }
 
+    /// Whether the file at `path` is the one this lock is held on: not when
+    /// it is gone, or another file has its name. On Unix a file can be
+    /// deleted while it is open, so one deleted between [`open`] and
+    /// [`Opened::take`] is locked to no purpose; on Windows the holder's
+    /// open lets no one delete or replace it.
+    pub fn names(&self, path: &Path) -> io::Result<bool> {
+        native::names(&self.0, path)
+    }
+
+    /// Deletes the lock file at `path` and lets the lock go. On Unix the
+    /// file is deleted while the lock is held. Windows cannot delete a file
+    /// its holder has open, so there the lock goes first, and the file is
+    /// left, with an error, when another taker opened it meanwhile.
+    pub fn remove(self, path: &Path) -> io::Result<()> {
+        native::remove(self.0, path)
+    }
+
     /// Replaces the note a later taker is given.
     pub fn note(&mut self, text: &str) -> io::Result<()> {
         self.0.set_len(0)?;
@@ -89,3 +131,75 @@ mod native;
 #[cfg(windows)]
 #[path = "home_lock/windows.rs"]
 mod native;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The path of a lock file in a new private folder, and that folder.
+    fn lock_file() -> (tempfile::TempDir, std::path::PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let private = folder.path().join("private");
+        crate::private::private_directory(&private).unwrap();
+        (folder, private.join("one.lock"))
+    }
+
+    fn held(taken: Taken) -> Held {
+        let Taken::Held(held) = taken else {
+            panic!("the lock was busy");
+        };
+        held
+    }
+
+    /// #712: taken in two steps, the lock is the one `take` gives: held
+    /// once, busy for the next taker, and on the file its path names.
+    #[test]
+    fn a_lock_opened_then_taken_is_held_on_the_file_its_path_names() {
+        let (_folder, path) = lock_file();
+        let opened = open(&path).unwrap();
+        assert!(path.is_file());
+        let held = held(opened.take().unwrap());
+        assert!(held.names(&path).unwrap());
+        assert!(matches!(
+            open(&path).unwrap().take().unwrap(),
+            Taken::Busy(_)
+        ));
+        drop(held);
+        assert!(matches!(take(&path).unwrap(), Taken::Held(_)));
+    }
+
+    /// #712: removing a held lock deletes its file and lets the lock go.
+    #[test]
+    fn a_removed_lock_is_gone_and_free() {
+        let (_folder, path) = lock_file();
+        held(take(&path).unwrap()).remove(&path).unwrap();
+        assert!(!path.exists());
+        held(take(&path).unwrap());
+    }
+
+    /// #712: on Unix a lock file deleted, or replaced, between the two steps
+    /// is locked, but its path no longer names it.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_deleted_before_it_is_locked_is_not_named() {
+        let (_folder, path) = lock_file();
+        let opened = open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let held = held(opened.take().unwrap());
+        assert!(!held.names(&path).unwrap());
+        let _other = take(&path).unwrap();
+        assert!(!held.names(&path).unwrap());
+    }
+
+    /// #712: on Windows a lock file deleted between the two steps is not
+    /// found when its lock is tried.
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_file_deleted_before_it_is_locked_is_not_found() {
+        let (_folder, path) = lock_file();
+        let opened = open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let error = opened.take().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+}

@@ -160,7 +160,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   writing and lets others only read it, so every other taker is refused with a
   sharing violation and then reads the note. `tests/home_lock_windows.rs`
   checks WLNK-07: the holder's child does not hold the lock, and it is free at
-  once after `TerminateProcess`.
+  once after `TerminateProcess`. For the monitors' status files (#712),
+  `home_lock::open` and `Opened::take` take a lock in two steps;
+  `Held::names(&Path)` tells whether the path still names the file locked
+  (on Unix a file can be deleted between the steps; on Windows the holder's
+  open lets no one delete it, and a file deleted between the steps is
+  `NotFound` at `take`); and `Held::remove(&Path)` deletes the lock file,
+  on Unix while the lock is held and on Windows just after it goes, since
+  Windows deletes no file its holder has open.
 - `handover::Handover` is a relay's listener and its home's lock on their
   way to the relay that replaces it for an upgrade (#509).
   `Handover::pass(&mut Command)` gives both up, open across exec, and names

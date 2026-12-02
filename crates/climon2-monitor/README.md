@@ -1607,11 +1607,14 @@ per home holds its links (the storage resolution of #407, items 13-15).
   monitor whose state was chosen. A record that says Disconnected or Pair
   again gives the state and why whatever the monitors report. With none
   running, the store alone gives the state. A `links/links-status.json`
-  or `links/monitor.lock` an earlier build left is never read. Known
-  limits: a monitor that hangs keeps its lock, so its last states are
-  trusted until it ends (S5); and on Unix a `list` that looks in the
-  instant between a starting monitor making its lock file and locking it
-  takes that monitor's files for stale ones.
+  or `links/monitor.lock` an earlier build left is never read. A sweep
+  deletes a monitor's files only while it holds that monitor's lock
+  itself (`home_lock::Held::remove`). A starting monitor that a sweep
+  came between making its lock file and locking it finds, on Unix, that
+  its path no longer names the file it locked (`Held::names`) and, on
+  Windows, that the file is gone, and draws a new name. A known limit: a
+  monitor that hangs keeps its lock, so its last states are trusted until
+  it ends (S5).
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named
