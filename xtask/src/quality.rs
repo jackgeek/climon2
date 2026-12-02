@@ -1134,11 +1134,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     }
     let coverage = Coverage::prepare(root, &root.join("target/coverage-build"))?;
     for selection in SUITE {
-        run(coverage
-            .cargo()
-            .arg("test")
-            .args(*selection)
-            .arg("--locked"))?;
+        run(&mut coverage.test(selection))?;
     }
     coverage.report(&report)?;
     if fs::metadata(&report)?.len() == 0 {
