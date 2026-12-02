@@ -131,7 +131,10 @@ fn kept(what: &str, at: u64) -> String {
 /// the end writes its `link kept` line only after a step it made at that
 /// very reading left the link established. So the line is written because
 /// the silence check ran at 14.999 seconds and passed; a keepalive or a
-/// screen that merely coincided could not show that. Set to the threshold,
+/// screen that merely coincided could not show that. An end that lost the
+/// link at that reading writes no such line while the link stays down,
+/// and the scenario then holds that the end still shows the link. Set to
+/// the threshold,
 /// the end must lose the link; the wait for that gives up after minutes.
 /// 15 seconds exactly is the tightest bound the spec states: a link is
 /// lost once no unit has been heard for 15 seconds.
@@ -696,7 +699,10 @@ fn dialled(proxy: &Proxy, count: usize) -> Instant {
 /// `redial wait kept` line only when it has compared that very reading
 /// with the moment of the next dial and found it not yet come, so the
 /// line is written because the redial timer was evaluated at 59.999
-/// seconds and kept waiting. With the clock at the minute it must dial;
+/// seconds and kept waiting. A monitor that dialled at that reading writes
+/// the line too, once it waits for the dial after, but only after the
+/// proxy accepted its dial: so the scenario also holds that the proxy has
+/// accepted none by then. With the clock at the minute it must dial;
 /// the wait for that gives up after minutes. A second minute goes the
 /// same way, so the wait does not grow. 60 seconds exactly is the bound
 /// the spec states.
