@@ -1,5 +1,6 @@
 //! The Pair layer of CMD-01, CMD-03, CMD-04, DLG-03, STO-05, STO-06 and the
-//! command parts of PAIR-09 on Windows (#550, #709; spec #488, spec #705).
+//! command parts of PAIR-09 on Windows (#550, #709, #712; spec #488, spec
+//! #705).
 //! Packaged hub monitors link to packaged relays over loopback, with real
 //! session daemons behind them, under the Windows Terminal model. Every
 //! change is made by `c2 monitor` and its shortcut `c2 m`, or, in STO-05,
@@ -14,6 +15,7 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_platform::{home_lock, key_storage::KeyStore};
 use climon2_test_term::{HostModel, Terminal};
 use serde_json::{Value, json};
 use std::{
@@ -475,18 +477,73 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     );
 }
 
-/// CMD-04 (CM21, CM23; spec #705, M7) and STO-07 (ST7): `list` shows each
-/// relay's name, state, release, address, last link and fingerprint, and
-/// `--json` adds the pairing date and why a link is down. No monitor
-/// holds the links, so none writes the home's one status file: with a
-/// monitor linked as with none, `list` gives what the store knows, a
-/// disconnect included, and STATE and VERSION of a connected relay are
-/// `-`. A `links\links-status.json` and a `links\monitor.lock` left by an
-/// earlier build are ignored. #712 gives `list` each monitor's live state.
+/// The files in `hub`'s status folder, `links\status`.
+fn status_files(hub: &Hub) -> Vec<String> {
+    let folder = hub.home.home().join("links").join("status");
+    let entries = fs::read_dir(folder).unwrap();
+    let name = |entry: std::io::Result<fs::DirEntry>| {
+        entry.unwrap().file_name().to_string_lossy().into_owned()
+    };
+    let mut names: Vec<_> = entries.map(name).collect();
+    names.sort();
+    names
+}
+
+/// Runs `c2 m l --json` until `done` holds of what it lists and of the
+/// status folder after it, and gives the first relay as listed.
+fn listed_when(hub: &Hub, done: impl Fn(&Value, &[String]) -> bool) -> Value {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let first = listed(hub).remove(0);
+        let files = status_files(hub);
+        if done(&first, &files) {
+            return first;
+        }
+        assert!(Instant::now() < deadline, "listed {first} beside {files:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A monitor of `hub`'s home that runs, played by this test: it holds the
+/// lock of a status file of its own and reports the relay with key `key`
+/// as `Dialling`, with a release and a reason no packaged monitor gives.
+/// It ends, outright, when the lock is dropped.
+fn stand_in(hub: &Hub, key: &Value) -> home_lock::Held {
+    let folder = hub.home.home().join("links").join("status");
+    let store = KeyStore::open(&folder).unwrap();
+    let home_lock::Taken::Held(held) = home_lock::take(&folder.join(STAND_IN_LOCK)).unwrap() else {
+        panic!("the stand-in's lock is held already");
+    };
+    let states = json!({"version": 1, "relays": [{
+        "relay_public_key": key, "state": "Dialling", "release": "0.0.2", "why": "stand-in",
+    }]});
+    store
+        .store(STAND_IN_FILE, format!("{states}\n").as_bytes())
+        .unwrap();
+    held
+}
+
+const STAND_IN_LOCK: &str = "00000000000000aa.lock";
+const STAND_IN_FILE: &str = "00000000000000aa.json";
+
+/// CMD-04 (spec #705, S1-S4, S6) and STO-07 (ST7): `list` shows each relay
+/// once with its name, state, release, address, last link and
+/// fingerprint, and `--json` adds the pairing date and why a link is down.
+/// Each running monitor writes its live states to an owner-only file of
+/// its own in `links\status`, under a lock it holds. A monitor played by
+/// the test says `Dialling`; with a packaged monitor linked as well, STATE
+/// is `Linked` and VERSION this build's release, and a disconnect from the
+/// store overrides both. Once that monitor is killed outright its states
+/// are ignored and its files deleted, and the played monitor's `Dialling`
+/// shows with its reason and release; a monitor that left is ignored as
+/// well. With none running `list` gives what the store knows. A
+/// `links\links-status.json` and a `links\monitor.lock` left by an earlier
+/// build are ignored. Each wait is for the effect, with no bound on real
+/// time.
 #[test]
-fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
+fn cmd_04_list_gives_the_best_state_any_running_monitor_reports() {
     outside(
-        "cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files",
+        "cmd_04_list_gives_the_best_state_any_running_monitor_reports",
         || {
             let Some(mut relay) = RelayHome::start(MODEL) else {
                 return;
@@ -517,36 +574,61 @@ fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
             fs::write(links.join("monitor.lock"), "pid 1").unwrap();
             assert_eq!(listed(&hub).remove(0), unknown);
 
+            let stand_in = stand_in(&hub, &record["relay_public_key"]);
+            let dialling = (json!("Dialling"), json!("0.0.2"), json!("stand-in"));
+            let live = |listed: &Value| {
+                let field = |name: &str| listed[name].clone();
+                (field("state"), field("version"), field("why"))
+            };
+            assert_eq!(live(&listed(&hub).remove(0)), dialling);
+
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 2);
-            let linked = listed(&hub).remove(0);
+            let linked = listed_when(&hub, |listed, files| {
+                listed["state"] == "Linked" && files.len() == 4
+            });
             assert_eq!(
-                (&linked["state"], &linked["version"], &linked["why"]),
-                (&Value::Null, &Value::Null, &Value::Null)
+                live(&linked),
+                (json!("Linked"), json!(RELEASE), Value::Null)
             );
             assert!(linked["last_linked_at"].as_u64() >= record["last_linked_at"].as_u64());
             let table = hub.ran(&["m", "l"]);
             let lines: Vec<_> = table.lines().collect();
+            assert_eq!(lines.len(), 2, "one row per relay: {table}");
             assert!(
                 lines[0].starts_with("NAME") && lines[0].ends_with("LAST LINKED  FINGERPRINT"),
                 "{table}"
             );
             assert!(lines[1].starts_with(&host_name()), "{table}");
-            assert!(!lines[1].contains("Linked"), "{table}");
-
+            assert!(
+                lines[1].contains("Linked") && lines[1].contains(RELEASE),
+                "{table}"
+            );
             silent(&hub.c2(&["m", "d", &host_name()], ""));
             let down = listed_as(&hub, json!("Disconnected"));
             assert_eq!(down["why"], "disconnected");
             silent(&hub.c2(&["m", "r", &host_name()], ""));
-            relay.wait_for(LINKED);
-            assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
+            listed_as(&hub, json!("Linked"));
 
+            // Killed outright: its states are ignored and its files go.
             let pid = processes::one(&hub.package.folder, "climon2-monitor.exe");
             climon2_test_term::end_process(pid);
             drop(monitor);
+            let left = listed_when(&hub, |_, files| files.len() == 2);
+            assert_eq!(live(&left), dialling);
+            assert_eq!(status_files(&hub), [STAND_IN_FILE, STAND_IN_LOCK]);
+
+            // A monitor that leaves is ignored as well.
+            let mut monitor = hub.monitor(MODEL);
+            lists(&mut monitor, &[&[RELAYED]]);
+            listed_as(&hub, json!("Linked"));
+            hub.leave(monitor);
+            let left = listed_when(&hub, |_, files| files.len() == 2);
+            assert_eq!(live(&left), dialling);
+
+            drop(stand_in);
             assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
+            assert_eq!(status_files(&hub), Vec::<String>::new());
             let lock = fs::read_to_string(links.join("monitor.lock")).unwrap();
             assert_eq!(lock, "pid 1", "the leftover lock was written");
             let status = fs::read_to_string(links.join("links-status.json")).unwrap();

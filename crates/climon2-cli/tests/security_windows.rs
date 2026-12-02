@@ -405,9 +405,10 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// SEC-07-W (T6, M48, M119): as a second account that is not an
-/// administrator, opening `links\`, each file in it and the relay's logs
-/// is denied on both machines. Each home is in a
-/// folder under the system drive's root, which that account may enter, so
+/// administrator, opening `links\`, each file in it, the hub monitor's
+/// status folder with its status file and lock, and the relay's logs is
+/// denied on both machines. Each home is in a folder under the system
+/// drive's root, which that account may enter, so
 /// only the private descriptors keep it out, and an ordinary file there
 /// shows it can read what they do not cover. The relay's listener gives it
 /// no more than any network attacker: a bad opening is closed without a
@@ -437,11 +438,23 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &[&[RELAYED]]);
             relay.wait_for(LINKED);
+            // Each monitor's status file and its lock (#712).
+            let status = hub.home.home().join("links").join("status");
+            let written = files(&status);
+            let json = written
+                .iter()
+                .filter(|path| path.extension() == Some("json".as_ref()));
+            assert_eq!(
+                json.count(),
+                1,
+                "the monitor writes its status file: {written:?}"
+            );
 
             let mut denied = Vec::new();
             for home in [&relay.home, &hub.home] {
                 let links = home.home().join("links");
                 denied.push(links.clone());
+                denied.push(links.join("status"));
                 denied.extend(files(&links));
                 denied.push(home.home().join("logs"));
             }
@@ -463,6 +476,7 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
             });
             let (ordinary, opened) = results;
             assert!(ordinary.is_ok(), "an ordinary file: {ordinary:?}");
+            assert!(opened.iter().any(|(path, _)| path == &status));
             for (path, result) in opened {
                 let error = result
                     .err()
