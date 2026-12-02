@@ -126,11 +126,13 @@ pub(crate) fn link_kept() {
     hook_clock::kept("link", hook_clock::stepped());
 }
 
-/// This thread found, at `now` on the links' clock, that the moment to
-/// dial a relay again had not come. On a clock that stands still the log
-/// says so, once for each reading.
-pub(crate) fn redial_waits(now: Instant) {
-    hook_clock::kept("redial wait", stood(now));
+/// This thread compared `now`, a reading of the links' clock, with the
+/// moment to dial a relay again, which was `due` or not. On a clock that
+/// stands still the log says that the wait was kept, once for each reading
+/// at which the moment had not come.
+pub(crate) fn redial_evaluated(now: Instant, due: bool) {
+    let waits = stood(now).filter(|_| !due);
+    hook_clock::kept("redial wait", waits);
 }
 
 #[cfg(test)]
@@ -203,8 +205,13 @@ mod tests {
         assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(250)));
         link_kept();
         assert_eq!(said("link"), None, "said by link_kept");
-        redial_waits(now);
+        redial_evaluated(now, true);
+        redial_evaluated(now + Duration::from_millis(1), false);
+        let unsaid = hook_clock::kept_line("redial wait", stood(now));
+        assert!(unsaid.is_some(), "a redial that is due waits for nothing");
+        assert!(hook_clock::kept_line("probe", stood(now)).is_some());
+        redial_evaluated(now, false);
         let again = hook_clock::kept_line("redial wait", stood(now));
-        assert_eq!(again, None, "said by redial_waits");
+        assert_eq!(again, None, "said by redial_evaluated");
     }
 }
