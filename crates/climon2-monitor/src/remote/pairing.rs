@@ -3,6 +3,7 @@
 //! seconds. One runs at a time. Its outcome is the relay paired with and
 //! its record, or why it did not pair, as the user reads it.
 use super::Remote;
+use crate::Greeting;
 use climon2_core::{layout::HomeLayout, pairing::Relay};
 use climon2_link::Pin;
 use std::{sync::mpsc, thread};
@@ -22,13 +23,13 @@ impl Remote {
         }
         let (sent, outcome) = mpsc::channel();
         let home = self.home.clone();
-        let largest_record = self.shared.dialling.largest_record;
+        let greeting = self.shared.dialling.greeting;
         let dispatch = self.shared.dispatch.clone();
         let started = thread::Builder::new()
             .name("pairing".into())
             .spawn(move || {
                 tracing::dispatcher::with_default(&dispatch, || {
-                    let _ = sent.send(run(&home, &address, pin, largest_record));
+                    let _ = sent.send(run(&home, &address, pin, greeting));
                 });
             });
         started.map_err(|error| error.to_string())?;
@@ -49,8 +50,8 @@ impl Remote {
 }
 
 /// Pairs with the relay at `address` by `pin`, as `c2 monitor pair` does.
-fn run(home: &HomeLayout, address: &str, pin: Pin, largest_record: u32) -> Outcome {
-    let paired = crate::links::pair_at(home, address, pin, largest_record);
+fn run(home: &HomeLayout, address: &str, pin: Pin, greeting: Greeting) -> Outcome {
+    let paired = crate::links::pair_at(home, address, pin, greeting);
     recorded(address, &paired);
     let paired = paired.map_err(|unpaired| unpaired.to_string())?;
     held(home, paired)
