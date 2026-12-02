@@ -80,7 +80,8 @@ mutate --mutate-slice <k> mutates the whole shipped files in slice k of 10, chos
 each file's path; main mutates the next slice on each squash-merge.
 On Windows it tests only what builds there, after the sentinel and a probe that a killed
 process keeps its coverage. Windows builds no check, tooling-probe or release-check.
-Each load round runs 8 workspace suites at once before mutating, even with nothing to mutate;
+Each load round runs a workspace suite for every mutation worker at once (2 on Linux, 8
+elsewhere) before mutating, even with nothing to mutate;
 mutate skips it. Logs remain in target/flake-logs.
 Cross-architecture execution of the same final archive is enforced in CI.";
 

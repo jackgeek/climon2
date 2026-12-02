@@ -94,7 +94,7 @@ bounds each mutant's whole run. When a stage ends, every process its tests
 started is ended, detached daemons included
 ([Quality runners](quality-runners.md#timeouts)). After timing one unloaded
 full-workspace run, each round
-runs 8 suites concurrently, each in a private warm-build copy and its own
+runs a suite for each mutation worker concurrently (2 on Linux, 8 elsewhere), each in a private warm-build copy and its own
 session. Each suite rehearses a mutant's run on the unchanged workspace: the
 earlier stages in order under their stage timeouts, then the full workspace,
 all within the mutator's timeout (10 times the unloaded full-workspace run).

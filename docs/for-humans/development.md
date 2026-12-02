@@ -166,7 +166,8 @@ limit for the whole run (10 times the unchanged whole-workspace run, at least
 mutating, even when no changed shipped code needs mutating. The gate first
 times one whole-workspace run with nothing else running, in the warm build.
 Then it runs its rounds (one for the ticket gate, five for the full gate). Each
-round runs 8 suites at once, each in its own copy of the warm build
+round runs a suite for each mutation worker at once (two on Linux, eight
+elsewhere), each in its own copy of the warm build
 (copy-on-write where the file system supports it). Each suite acts out a
 mutant's run on the unchanged workspace, in its own session: the first two
 stages in order, each under its stage limit, then the whole workspace, all
