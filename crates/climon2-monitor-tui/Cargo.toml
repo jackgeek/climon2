@@ -31,5 +31,12 @@ unicode-width = "0.2.3"
 climon2-vt = { path = "../climon2-vt" }
 tempfile = "3.27.0"
 
+# On Unix climon2-test-term builds the monitor with its test hooks; on
+# Windows its tests ask for them themselves, as the relay's do, so that the
+# climon2-monitor.exe they build reads the links' clock hook the CLI's
+# packaged loss tests move.
+[target.'cfg(windows)'.dev-dependencies]
+climon2-monitor-tui = { path = ".", features = ["test-hooks"] }
+
 [lints]
 workspace = true
