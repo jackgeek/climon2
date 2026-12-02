@@ -61,11 +61,13 @@ comments on #488 before writing code.
 ## Test timing check
 
 `cargo test -p xtask --test test_timing` holds test code to the timing rules
-of `AGENTS.md`. Run it after touching a test. Its header states the rules.
+of `AGENTS.md`: no real clock and no real timer outside a `give_up.rs`. Run
+it after touching a test or a test-support crate. Its header states the
+rules.
 
 - **A new fault fails it,** naming the line and the sentence broken: mend the
-  test. A sleep belongs in the `loop` or `while` that polls; a bound or a
-  timeout on real time is a named constant of at least 60 s.
+  test. Make time pass on a hook clock, and wait for an effect with
+  `climon2_test_term::give_up::wait_for`, which takes no limit.
 - **A mended fault fails it too,** asking for a lower count: lower that line
   of `xtask/tests/test_timing_baseline.txt`, or write the file afresh with
   the command its header gives. A count never goes up.
