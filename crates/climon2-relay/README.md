@@ -13,8 +13,9 @@ So far it binds its listener, shows a minimal screen and stops cleanly
 and it accepts links from the hub monitors it remembers (#501). While a link
 is established it advertises the live sessions of its home (#502), and it
 runs a client for each session stream its hub monitor opens (#503). It
-links one hub monitor at a time, and its user can cut the link and hold;
-every deliberate close carries its reason (#506). When the current version
+links one hub home at a time, and its user can cut the link and hold;
+every deliberate close carries its reason (#506). Up to 8 monitors of that
+hub home are linked at once, each over a connection of its own (#708). When the current version
 changes it restarts itself into it in the same terminal (#509). Its screen
 is the dashboard, with panes for sessions, remembered hub monitors and
 events, and boxes to pair, forget and stop (#510). All of it runs within
@@ -124,9 +125,20 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   is refused as replaced until the newly paired one's own monitor has
   linked or 30 seconds pass. The pairing command's first link, which it
   closes as "hub monitor disconnected", does not end that.
-  A new link from the hub monitor already linked supersedes its old one,
-  which closes as "superseded by your own new connection", so a half-dead
-  link never locks it out. `c` cuts the link, closing it as cut, and holds
+  A new link that states the monitor instance of one already linked
+  supersedes that one, which closes as "superseded by your own new
+  connection", so a half-dead link never locks it out. One that states
+  another instance of the same hub home joins it, up to 8 linked monitors;
+  a ninth is refused as "relay full" (`home.rs`, #708). The checks run in
+  this order: not paired, on hold, busy, replaced, supersede, full. Each
+  linked monitor has its own advertisement and session streams, and
+  `relay.limits` is one budget for them all. The relay is linked while one
+  monitor is: a connection that ends while others stay up leaves an event
+  line, and the screen waits for the hub only once the last link is lost.
+  With several linked, the screen names the hub home as its first linked
+  monitor named it and shows that monitor's sessions. A cut, a forget, a
+  stop, an upgrade restart and a new pairing close every connection, and a
+  new pairing's 30 seconds admit every monitor of the newly paired home. `c` cuts the link, closing it as cut, and holds
   the relay; `a` accepts links again. A new pairing lifts a hold and closes
   the current link as replaced. The hold is recorded in
   `links/hub-monitors.json`; a relay its user starts lifts it, and only the
@@ -224,7 +236,8 @@ for macOS and Linux only.
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
 | `upgrade` | The watch on `current`: when a restart for an upgrade is due, and what the screen says of it. |
-| `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced and superseded, the closes it orders, and what the screen shows of the links. |
+| `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced, superseded and full, the closes it orders, and what the screen shows of the links. |
+| `home` | The hub home that is linked and its linked monitors, told apart by monitor instance: who joins, whom a new connection supersedes, when the relay is full, and who is left when one ends. |
 | `counters` | One link's counters, and the connections that fail before authentication with the daily record. |
 | `repeats` | A refusal or a violation recorded once until its reason changes or the hub monitor links. |
 | `hooks` | Test builds only: the clock the long timers are moved on by. |
@@ -265,7 +278,9 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   what it advertises, opens and closes a session stream, supersedes one
   hub monitor's old link with its new one, refuses a second as busy, cuts,
   holds and accepts links, replaces the link on a new pairing, and
-  restarts for an upgrade with a stream open. `streams.rs`
+  restarts for an upgrade with a stream open. `links/tests/several.rs` and
+  `streams/tests/several.rs` do the same with several monitors of one hub
+  home linked, and `home.rs` has the pure rows (#708). `streams.rs`
   runs streams over a fake client library; `records.rs`
   checks every record kind and request against the protocol's layouts.
 - The Pair layer's advertisement scenarios are in
@@ -283,7 +298,8 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
 The Relay layer of the monitor link scenarios in
 `docs/for-humans/behaviour/monitor-link/acceptance.md`: the relay
 executable alone in a real terminal, or with a link peer stand-in in the
-hub monitor's role (`tests/relay.rs` and `tests/records.rs`, both Unix).
+hub monitor's role (`tests/relay.rs` and `tests/records.rs`, both Unix, and
+`tests/home.rs`, which runs on Windows too).
 Where no such test exists the row names the unit test, marked (unit). The
 Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 
@@ -305,6 +321,9 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc` |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
 | LOG-05 Relay: the start, the daily record and the stop are logged | `log_05_the_start_the_daily_record_and_the_stop_are_logged` |
+| HOME-04 Relay: 8 monitors of one hub home link, a ninth is refused as relay full until one leaves, a redial at 8 supersedes, and the checks run in order | `tests/home.rs`: `home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth`; `home::tests` and `links::tests::several` (unit) |
+| HOME-05, the relay's part: one `relay.limits` budget for every linked monitor, a refusal reaching its own monitor only, and each connection advertised its own 128 sessions | `streams::tests::several::home_05_one_budget_is_shared_and_a_refusal_reaches_its_monitor_only`, `links::tests::several::home_05_each_linked_monitor_is_advertised_its_own_128_sessions` (unit) |
+| HOME-06 Relay: a cut, a hold, a forget, a stop and a new pairing reach every linked monitor, and the reservation admits the whole newly paired home | `tests/home.rs`: `home_06_a_cut_a_hold_and_a_forget_reach_every_linked_monitor`, `home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor`; the upgrade restart in `links::tests::several::home_06_a_stop_and_an_upgrade_restart_close_every_linked_monitor` (unit) |
 | LOG-07 Relay: a hostile hub monitor's name is logged and shown inert | `log_07_a_hostile_hub_monitors_name_is_logged_and_shown_inert` |
 | STO-02 Relay: a damaged store refuses the start and is never replaced | `start::tests::a_damaged_store_refuses_the_start` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |

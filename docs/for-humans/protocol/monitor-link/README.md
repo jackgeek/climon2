@@ -16,9 +16,9 @@ first link over it. A running hub monitor links to each relay it remembers,
 and the relay advertises its sessions over that link (#502). The hub
 monitor opens a session stream for each remote session it starts a client
 for, and the relay runs that session's client for it (#503). The relay
-links one remembered hub monitor at a time, its user can cut the link and
-hold, and every deliberate close the relay and the hub monitor make carries
-its reason (#506). Either side can forget the other: the relay closes a
+links one remembered hub home at a time, by up to 8 of its monitors (#708).
+Its user can cut the link and hold, and every deliberate close the relay
+and the hub monitor make carries its reason (#506). Either side can forget the other: the relay closes a
 forgotten hub monitor's live link with "not paired", and the hub monitor
 closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
 relay runs within `relay.limits`, holding at most 8 connections that have
@@ -122,10 +122,18 @@ Records on a session stream:
 4. On a link connection they exchange the two handshake messages. Everything
    after that is units.
 5. The hub monitor sends [Hello](hello.md). The relay answers with its own
-   Hello, or refuses with [Close](close.md) alone.
+   Hello, or refuses with [Close](close.md) alone. A relay links up to 8
+   monitors of one [hub home](../../../../GLOSSARY.md#monitor-links) at
+   once. Each connection is one
+   [linked monitor](../../../../GLOSSARY.md#monitor-links), told from the
+   others by the
+   [monitor instance ID](../../../../GLOSSARY.md#monitor-links) its Hello
+   states. Close gives the
+   [order](close.md#rules) in which the relay decides.
 6. The relay advertises its sessions. The hub monitor opens session streams.
 7. Either end sends Close to end the link deliberately. A connection that
-   ends without Close is a lost link.
+   ends without Close is a lost link. Each connection ends by itself: the
+   relay is linked while at least one connection of the hub home is up.
 
 The relay allows 30 seconds from accepting a connection to the end of a
 pairing run, or to receiving the hub monitor's Hello. A connection that
@@ -290,13 +298,14 @@ Events that wait for room. Stream 0 never waits for a session stream.
 | Ciphertext of one unit | 16,384 bytes | Protocol violation. |
 | Hello record | 4,096 bytes | Protocol violation. |
 | Any other record | The receiver's Hello ceiling | Protocol violation. |
-| Advertised sessions per relay | 128 | Protocol violation. |
+| Advertised sessions per link connection | 128 | Protocol violation. |
 | Queued stream-0 records | 1,048,576 bytes and 1,024 records | Protocol violation. |
 | Credit held by one stream | 4,294,967,295 bytes | That stream ends. |
 | Name | 64 bytes | Protocol violation. |
 | Release version | 64 bytes | Protocol violation. |
 | Capability tokens | 64 tokens of at most 64 bytes | Protocol violation. |
 | Hub monitors a relay remembers | 64 | A new pairing is refused with the answer "full" in the relay's [pairing confirmation](pairing-confirmation.md). |
+| Linked monitors of one hub home | 8 | One more is refused with [Close](close.md) reason 10, "relay full". |
 
 The stream-0 queue holds records an end has received and not yet processed.
 An honest relay stays far below its bound, because it keeps at most one
