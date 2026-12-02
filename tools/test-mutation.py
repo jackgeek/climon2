@@ -52,7 +52,12 @@ which stage killed each mutant and what it cost.
 
 Where `CLIMON2_TEST_JOBS` gives a number, every run of tests here goes through
 `parallel-tests.py`, which runs that many test programs at once and, in a stage, stops at
-the first that fails.
+the first that fails. The measurement then also notes how long each test program took,
+and writes each one's timeout, TIMEOUT_FACTOR times its longest run and at least ten
+seconds, to the file named as STAGE_TIMEOUTS with `.programs` added. Every later run that
+is given the stage timeouts gives the test programs those: a mutant that makes one
+program hang is killed at that program's timeout, not at its stage's, which is ten times
+the run of every program in the stage.
 
 Each stage's tests, measured or not, write to a file rather than to the caller's pipe, and
 get a temporary directory of their own. When they end or time out, every process they
@@ -85,6 +90,8 @@ MINIMUM_TIMEOUT = 2.0
 # The least timeout of one run of a named suite: some take a fraction of a second unloaded,
 # and a loaded machine must not kill a mutant such a run would have let live.
 NAMED_MINIMUM_TIMEOUT = 60.0
+# The least timeout of one test program: most take well under a second unloaded.
+PROGRAM_MINIMUM_TIMEOUT = 10.0
 TARGET = "target/mutation-tests"
 # Where each Windows worker's build is kept from one mutated file to the next.
 KEPT = "target/mutation-kept"
@@ -424,6 +431,9 @@ def contain(command, timeout, build=IN_PLACE):
     pipe."""
     scratch = short_directory(Path(tempfile.gettempdir()))
     environment = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
+    programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
+    if programs is not None and programs.is_file():
+        environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
     if "CLIMON2_TEST_JOBS" in environment:
         # The sweep below ends what a failed run of several test programs leaves running.
         environment["CLIMON2_TESTS_ABANDON"] = "1"
@@ -445,6 +455,12 @@ def contain(command, timeout, build=IN_PLACE):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return code
+
+
+def program_timeouts(stage_timeouts):
+    """The file of each test program's timeout that goes with the stage timeouts file
+    `stage_timeouts`, or None where that is None."""
+    return None if stage_timeouts is None else Path(f"{stage_timeouts}.programs")
 
 
 def short_directory(parent):
@@ -741,6 +757,12 @@ def measure(cargo, timeout_factor, output, early):
     runs = suite(cargo)
     for _, command in runs:
         subprocess.run(command + ["--no-run"], check=True)
+    # The last measurement's are not this one's.
+    programs = program_timeouts(output)
+    programs.unlink(missing_ok=True)
+    times = Path(f"{output}.program-times")
+    times.unlink(missing_ok=True)
+    os.environ["CLIMON2_TEST_PROGRAM_TIMES"] = str(times.resolve())
     timeouts = {}
     if early is not None:
         for stage, command in early:
@@ -758,6 +780,13 @@ def measure(cargo, timeout_factor, output, early):
         timeouts[SUITE] = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
         print(f"The suite took {seconds:.1f}s unloaded.", file=sys.stderr)
     output.write_text(json.dumps(timeouts))
+    if times.is_file():
+        each = {
+            program: max(PROGRAM_MINIMUM_TIMEOUT, timeout_factor * seconds)
+            for program, seconds in json.loads(times.read_text()).items()
+        }
+        programs.write_text(json.dumps(each))
+        times.unlink()
 
 
 def timed(command):
