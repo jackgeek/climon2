@@ -880,10 +880,10 @@ pub(crate) mod tests {
         drain_fails: bool,
         /// Run returns leaving no terminal evidence.
         no_terminal: bool,
-        /// Run returns this long after shutdown: a daemon slow to accept
-        /// the Leave, which the library waits for up to
-        /// `deadlines.leave_ms`.
-        leave_takes: Option<Duration>,
+        /// Run returns after shutdown only once the test lets it go
+        /// ([`Fake::let_go`]): a daemon slow to accept the Leave, which the
+        /// library waits for up to `deadlines.leave_ms`.
+        leave_waits: bool,
     }
 
     enum Item {
@@ -898,6 +898,8 @@ pub(crate) mod tests {
         /// Each delivery's records, kept until the process exits.
         delivered: Vec<Vec<Record>>,
         shutdown: bool,
+        /// The test let a run that waits to leave go.
+        let_go: bool,
     }
 
     pub(crate) struct Fake {
@@ -923,6 +925,12 @@ pub(crate) mod tests {
 
         pub(crate) fn calls(&self) -> Vec<String> {
             self.state().calls.clone()
+        }
+
+        /// Lets a run that waits to leave return.
+        fn let_go(&self) {
+            self.state().let_go = true;
+            self.changed.notify_all();
         }
 
         pub(crate) fn deliver(&self, records: Vec<Record>) {
@@ -1041,10 +1049,8 @@ pub(crate) mod tests {
         while !state.shutdown {
             state = fake.changed.wait(state).unwrap();
         }
-        if let Some(takes) = fake.script.leave_takes {
-            drop(state);
-            thread::sleep(takes);
-            state = fake.state();
+        while fake.script.leave_waits && !state.let_go {
+            state = fake.changed.wait(state).unwrap();
         }
         if !fake.script.no_terminal {
             state.queue.push_back(Item::Terminal);
@@ -2144,25 +2150,25 @@ pub(crate) mod tests {
         let relay = Relay::new(&["2.4.0"]);
         let mut streams = Streams::new(&relay.embedding, 0);
         let mut link = Link::default();
-        let slow = Duration::from_secs(3);
         script(
             17,
             Script {
-                leave_takes: Some(slow),
+                leave_waits: true,
                 ..Script::default()
             },
         );
         streams.hear(vec![open(1, 17), open(2, 18)], advertised, &mut link);
         served(&mut streams, &mut link, |_, link| has(link, 2));
         link.linked_off = true;
-        let ended = Instant::now();
         streams.close();
         let destroyed = |last| the_fake(last).calls().contains(&"destroy".to_owned());
+        // The slow one leaves only when let go, below: the other is destroyed
+        // while it still waits.
         served(&mut streams, &mut link, |_, _| destroyed(18));
-        assert!(ended.elapsed() < slow, "the other client waited");
         assert!(!destroyed(17), "the slow one is still leaving");
         let calls = the_fake(17).calls();
         assert!(calls.contains(&"shutdown".to_owned()), "{calls:?}");
+        the_fake(17).let_go();
         served(&mut streams, &mut link, |streams, _| streams.idle());
         assert!(destroyed(17));
     }
