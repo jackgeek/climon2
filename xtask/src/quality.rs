@@ -722,7 +722,7 @@ fn test_command(python: &Path) -> io::Result<String> {
 
 /// The suite the gate runs, as `cargo test` argument lists: the whole workspace, except on
 /// Windows.
-const SUITE: &[&[&str]] = if cfg!(windows) {
+pub(crate) const SUITE: &[&[&str]] = if cfg!(windows) {
     WINDOWS_SUITE
 } else {
     &[&["--workspace"]]
