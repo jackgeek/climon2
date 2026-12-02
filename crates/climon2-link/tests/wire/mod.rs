@@ -8,7 +8,8 @@
 use crate::support::Seeded;
 use crate::support::pairing::uninvited;
 use climon2_link::{
-    End, Hello, HubEnd, Input, Output, PublicKey, Randomness, RelayEnd, Revisions, StaticKey, Time,
+    End, Hello, HubEnd, Input, MonitorInstance, Output, PublicKey, Randomness, RelayEnd, Revisions,
+    StaticKey, Time,
 };
 use snow::params::{CipherChoice, DHChoice, HashChoice};
 use snow::resolvers::{CryptoResolver, DefaultResolver};
@@ -25,10 +26,16 @@ pub const REQUEST: [u8; 26] = *b"c2link\r\n\x02\x01\x00\x01\0\0\0\0\0\0\0\0\0\0\
 /// The opening reply page's first example: revision 1 chosen.
 pub const REPLY: [u8; 20] = *b"\x01\x00\x01\x01\x00\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 /// The Hello page's example record: release `2.4.0`, name `atlas`, no
-/// capabilities, records up to 1,048,576 bytes.
-pub const HELLO: [u8; 27] = [
+/// capabilities, records up to 1,048,576 bytes, monitor instance
+/// `8f3a…c2d1`.
+pub const HELLO: [u8; 43] = [
     0x01, 0x00, 0x00, 0x00, 0x05, 0x32, 0x2e, 0x34, 0x2e, 0x30, 0x00, 0x00, 0x00, 0x05, 0x61, 0x74,
-    0x6c, 0x61, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+    0x6c, 0x61, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x8f, 0x3a, 0x51, 0x0c, 0xe7,
+    0x44, 0x9b, 0x20, 0xd6, 0x18, 0xa3, 0x7f, 0x05, 0xbe, 0xc2, 0xd1,
+];
+/// The monitor instance ID of the Hello page's example.
+pub const INSTANCE: [u8; 16] = [
+    0x8f, 0x3a, 0x51, 0x0c, 0xe7, 0x44, 0x9b, 0x20, 0xd6, 0x18, 0xa3, 0x7f, 0x05, 0xbe, 0xc2, 0xd1,
 ];
 /// The size on the wire of a handshake initiation and of a handshake reply,
 /// lengths included.
@@ -47,7 +54,9 @@ pub fn revision_1() -> Revisions {
 
 /// The Hello of the Hello page's example.
 pub fn hello() -> Hello {
-    Hello::new("2.4.0", "atlas", 1_048_576).expect("a valid Hello")
+    Hello::new("2.4.0", "atlas", 1_048_576)
+        .expect("a valid Hello")
+        .from_monitor(MonitorInstance::from_bytes(INSTANCE))
 }
 
 /// A static key whose private key is `byte` 32 times.
@@ -73,9 +82,14 @@ pub fn relay_hello() -> Hello {
     Hello::new("2.5.1", "forge", 4_096).expect("a valid Hello")
 }
 
-/// That Hello's record, tag included.
+/// That Hello's record, tag included: a relay's monitor instance is 16
+/// zero bytes.
 pub fn relay_hello_record() -> Vec<u8> {
-    b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0".to_vec()
+    [
+        &b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0"[..],
+        &[0; 16],
+    ]
+    .concat()
 }
 
 /// A relay's end that remembers the hub monitors `remembered`.

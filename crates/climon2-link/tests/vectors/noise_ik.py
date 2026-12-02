@@ -141,9 +141,11 @@ if __name__ == '__main__':
     reply = bytes.fromhex('0100010100010000000000000000000000000000')
     i_s = bytes([0x11]) * 32; r_s = bytes([0x22]) * 32
     i_e = bytes(range(0x40, 0x60)); r_e = bytes(range(0x60, 0x80))
-    hub_hello = bytes.fromhex('0100000005322e342e300000000561746c61730000000000100000')
+    # The Hello page's example, monitor instance included; a relay's is zeros.
+    hub_hello = bytes.fromhex('0100000005322e342e300000000561746c61730000000000100000'
+                              '8f3a510ce7449b20d618a37f05bec2d1')
     relay_hello = (b'\x01' + (5).to_bytes(4, 'big') + b'2.5.1' + (5).to_bytes(4, 'big')
-                   + b'forge' + bytes(4) + (4096).to_bytes(4, 'big'))
+                   + b'forge' + bytes(4) + (4096).to_bytes(4, 'big') + bytes(16))
     # Each Hello is one unit on stream 0: four bytes of stream, no flags.
     msgs, _ = ik(request + reply, i_s, i_e, r_s, r_e,
                  [b'', b'', bytes(5) + hub_hello, bytes(5) + relay_hello])

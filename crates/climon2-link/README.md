@@ -257,6 +257,13 @@ that chose a revision for a link connection, to the
   release is 1 to 64 bytes, the name at most 64 and the largest record at
   least 4,096. A Hello lists no capability token; tokens received are read
   and ignored.
+- A Hello ends with a `MonitorInstance`, the sender's monitor instance ID:
+  16 bytes with no length. `Hello::new` states `MonitorInstance::RELAY`, 16
+  zero bytes, as a relay does. A hub monitor's Hello is
+  `hello.from_monitor(instance)`, and `monitor_instance()` reads back what
+  the other end stated. `MonitorInstance::short()` gives the first 8
+  hexadecimal digits, as a log names a monitor. The link code does not
+  compare instances: its caller decides what a repeated one means.
 - `link()` on either end gives the `Link`:
   - `Pending`: the opening exchange, the handshake or the two Hellos are not
     done. A relay treats nothing as linked until the hub monitor's Hello has
@@ -473,7 +480,9 @@ in-memory byte streams, starting at time zero.
 opening that chooses revision 1 and one with no shared revision, pairing
 with a correct and with a wrong PIN and with a full relay, the handshake with both Hellos, a
 refusal by Close alone for each of "not paired", "on hold", "busy" and
-"replaced", and a short link. Each file lists, in order, the moments of its
+"replaced", and a short link. The six that hold a Hello were recorded again
+when Hello gained its Monitor instance field (#707), which link revision 1
+allowed only because no release had shipped it. Each file lists, in order, the moments of its
 script, each caller's acts, each batch of bytes one end handed the other, in
 hex, and each close. `tests/transcripts.rs` holds the scenario that made
 each: the two ends, their randomness and the script.
@@ -588,4 +597,5 @@ curve arithmetic made them take half a minute.
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |
 | ONE-04: the Link layer and every fixture in every platform's test job, Windows included | the Windows Test job's `cargo test --locked -p climon2-link` step in `.github/workflows/check.yml`, checked by `xtask/tests/workflows.rs`: `the_windows_test_job_runs_the_link_code`, which also runs `tests/content_fixtures.rs` over every content fixture; the step that runs `climon2-relay`'s tests replays every fixture's events through the relay's reader. |
+| HOME-03, the Link-layer part: Hello ends with 16 bytes of monitor instance behind no length, as the documented example; the relay states zeros, which the hub monitor ignores; a Hello without the field is a protocol violation | `tests/records.rs`: the `home_03_` tests; the handshake, refusal and link transcripts, recorded again with the field |
 | AUTH-04, the Link-layer part of a refusal: Close alone, with the caller's reason and no Hello | `tests/attacks.rs`: `auth_04_a_remembered_key_is_refused_with_the_callers_reason`; the refusal transcripts |

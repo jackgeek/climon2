@@ -21,8 +21,9 @@ use climon2_link::{
 use std::time::Duration;
 
 /// The Hello the relay stand-in of these tests sends: `2.5.1`, `forge`,
-/// 1,048,576.
-pub const RELAY_HELLO: &[u8] = b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\x10\0\0";
+/// 1,048,576 and, as every relay, a monitor instance of 16 zero bytes.
+pub const RELAY_HELLO: &[u8] =
+    b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
 /// The time of every step after the link is established.
 pub const LATER: Duration = Duration::from_secs(2);

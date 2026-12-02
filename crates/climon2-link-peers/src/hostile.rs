@@ -297,7 +297,7 @@ impl Server {
 
 /// The Hello record, tag included, of a relay of `release` named `name`
 /// that accepts records up to `largest` bytes and lists no capability, as
-/// the Hello page lays it out.
+/// the Hello page lays it out. Its monitor instance is 16 zero bytes.
 fn hello_record(release: &str, name: &str, largest: u32) -> Vec<u8> {
     let mut record = vec![0x01];
     for text in [release, name] {
@@ -306,6 +306,7 @@ fn hello_record(release: &str, name: &str, largest: u32) -> Vec<u8> {
     }
     record.extend(0u32.to_be_bytes());
     record.extend(largest.to_be_bytes());
+    record.extend(<[u8; 16]>::default());
     record
 }
 
