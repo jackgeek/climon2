@@ -141,7 +141,7 @@ hold the numbers the scenarios quote.
 | PAIR-05 | A stand-in dialler without the PIN runs pairing. A stand-in relay without the PIN accepts a hub monitor's pairing. | The dialler receives the relay's share and never a confirmation, because the hub monitor confirms first. Neither stand-in receives anything that tests more than one guess per run, and the PIN's digits never cross the wire. | P2, T16 | Link, Fault |
 | PAIR-06 | The on-path proxy edits either opening message, swaps the two roles' messages, or splices the shares of two runs. | Pairing fails, counts as an attempt and pins nothing on either side. | P3, T17 | Link, Fault |
 | PAIR-07 | Stop the hub monitor after the relay has verified its confirmation and before its first pinned-key handshake. | The relay consumed the invitation and keeps an entry its user can forget. The hub monitor never reported "paired". | P20 | Link, Pair, Fault |
-| PAIR-08 | Mint while a hub monitor is linked, and while on hold. Let the invitation fail, expire and be cancelled. Then pair a second hub monitor successfully. | Minting and an unsuccessful invitation change nothing: the link stays up, or the hold stays. A successful pairing lifts a hold and closes the current link with "replaced by a newly paired hub monitor". The relay then admits only the new hub monitor until it links or 30 seconds pass. The displaced one stays remembered and afterwards gets the ordinary busy refusal. | U10-12 | Link, Pair |
+| PAIR-08 | Mint while a hub monitor is linked, and while on hold. Let the invitation fail, expire and be cancelled. Then pair a second hub monitor successfully. | Minting and an unsuccessful invitation change nothing: the link stays up, or the hold stays. A successful pairing lifts a hold and closes every link connection that is up with "replaced by a newly paired hub monitor". The relay then admits only the newly paired hub home until one of its monitors links or 30 seconds pass. The displaced one stays remembered and afterwards gets the ordinary busy refusal. | U10-12 | Link, Pair |
 | PAIR-09 | Pair with a relay already remembered. Pair again with a relay that forgot this hub monitor. Pair when the relay's suggested name is taken. Run `pair` with a PIN that is not 8 digits, a `--name` already in use, and a full store of 64 relays. Fill the relay's 64 remembered hub monitors and pair a 65th. | A known relay's record is replaced and keeps the user's name and address. Pair again asks only for the PIN. The dialog refuses a taken name and asks for another; the command takes the first free suffix and says so. The three bad inputs fail with 125 before anything is dialled, so no attempt is spent. A full relay refuses the new pairing with an explicit message. | D9-10, CM11-14, LM4 | Contract, Monitor, Pair |
 | PAIR-10 | Run `c2 monitor pair` with stdin a terminal and with stdin a pipe. Try to supply a PIN by flag, environment variable and setting. | With a terminal it prompts `PIN: ` on stderr and echoes the typing. Otherwise it reads one line from stdin. No flag, variable or setting carries a PIN. The address the user gives is used as typed and remembered, never checked against the invitation's hint. | P13-14, D6, CM10 | Contract, Pair |
 
@@ -341,6 +341,8 @@ and Relay layers, each with a
 | HOME-05 | Exhaust `relay.limits` from one monitor, then open a stream from another. From a stand-in, advertise and queue control traffic past the per-connection bounds on one connection while another is linked. | The second monitor's stream is refused and shows `Awaiting resources` in that monitor only. The 128 advertised sessions, the control queue bounds, the largest record and stream credit apply to each connection separately. | A5, A6 | Link, Pair, Fault |
 | HOME-06 | With several monitors linked: cut, forget, stop, restart for an upgrade, and pair anew. Dial from every monitor while on hold. Dial from a second hub home while one connection is up, and during a new pairing's reservation. | Each act closes every connection of the hub home with its reason. A hold refuses them all. The other hub home is refused as busy while at least one connection is up. The reservation admits every monitor of the newly paired home and nobody else. | A7, A8, R7 | Relay, Pair |
 | HOME-07 | Drive the relay with one, two and eight linked monitors. Open and control sessions from several. End them one by one. Open the stop box. | The status bar, detail row, session marks with their digit, remembered pane, event lines and stop box read as V1 to V8 specify. With one monitor every text is today's. `Link lost, waiting for` shows only when the last one ends. No monitor is told from another. | V1-V8, A9 | Relay |
+| HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` never moves backwards. | M2, M3, M4 | Pair |
+| HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. The new pairing clears it for all. | M5 | Pair, Fault |
 
 Built so far: HOME-04 at its three layers, HOME-05 at the Link layer, and
 HOME-06 and HOME-07 at the Relay layer
@@ -355,23 +357,32 @@ monitors of one climon2 home play HOME-01 at the Monitor and Pair layers,
 HOME-02, HOME-05 and HOME-06 at the Pair layer, and the part of LIM-09 that
 says no other monitor of the home is told of a refused stream. The M
 decisions also rewrite STO-05 and amend STO-03 and STO-06, in
-[Pairing store](#pairing-store).
+[Pairing store](#pairing-store). A pairing belongs to the home
+([#710](https://github.com/jackgeek/climon2/issues/710)), so packaged
+monitors play HOME-08 and HOME-09 at the Pair layer. The dialog pairing of
+HOME-08, with two monitors running, is the one STO-05 makes.
 
-Not built yet: HOME-02 at the Fault layer. CMD-04 keeps the wording the
+Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the wording the
 holding monitor gave it until
 [#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
 monitor writes `links/links-status.json` any more, so until then `c2
 monitor list` gives only what the store knows: `Disconnected` or `Pair
 again`, and no state or release for a relay that is connected.
 
-STO-05 says each monitor follows a change within one second. No test
-measures that second on a clock. Each monitor reads the store again every
-quarter of a second, which unit tests of the monitor library show, and the
-packaged tests wait for each effect without a time bound. A dial that is
-under way is not interrupted: a change stored during one is applied when
-the dial ends, at most 10 seconds later. Abandoning that dial within one
-second of a forget or a disconnect is not built yet
-([#762](https://github.com/jackgeek/climon2/issues/762)).
+STO-05 and HOME-09 say each monitor follows a change within one second.
+Each monitor reads the store again every quarter of a second, in real time:
+while its link is up, while it waits to dial again, and while a dial is under
+way ([#762](https://github.com/jackgeek/climon2/issues/762)). No test
+measures that second, since no test fails for being slow
+([Durations](#durations)). The tests prove instead that the store alone
+moves a monitor. In a test build the monitors' clocks stand still, so a wait
+of 60 seconds never ends and a dial that nobody answers never gives up. A
+monitor that then stops waiting, or abandons its dial, did so because of the
+change in the store. The packaged tests wait for each effect without a time
+bound.
+
+A change of address does not interrupt a dial that is under way: the next
+dial uses the new address.
 
 ## One link implementation
 
