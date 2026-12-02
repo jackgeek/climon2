@@ -48,8 +48,9 @@ home as the other commands do, so it takes `--force` too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
 A relay is linked with one climon2 home at a time, and with up to 8 monitors
-of that home at once. A relay remembers up to 64 hub monitors, and offers up
-to 128 sessions.
+of that home at once. While more than one is linked its screen says how many,
+as in `Linked with laptop · 3 monitors`, and never tells one from another. A
+relay remembers up to 64 hub monitors, and offers up to 128 sessions.
 
 On Windows, a relay that listens on any address other than loopback shows
 `Windows Defender Firewall may block it` beside its address. climon2 changes no

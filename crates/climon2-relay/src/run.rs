@@ -354,7 +354,10 @@ mod tests {
                 since: 0,
                 release: "0.0.97".into(),
             };
-            let states = [State::Listening, State::Linked(linked, Sessions::default())];
+            let states = [
+                State::Listening,
+                State::Linked(linked.into(), Sessions::default()),
+            ];
             authority::Shown {
                 state: states[usize::from(self.linked)].clone(),
                 events: vec!["held".into()],
