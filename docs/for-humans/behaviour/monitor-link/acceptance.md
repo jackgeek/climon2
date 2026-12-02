@@ -343,8 +343,8 @@ Built so far ([#708](https://github.com/jackgeek/climon2/issues/708),
 [#713](https://github.com/jackgeek/climon2/issues/713)):
 HOME-04 at its three layers, HOME-05 at the Link layer, and HOME-06 and
 HOME-07 at the Relay layer. Stand-ins play the linked monitors in all of
-them. They open no session, so HOME-07's session marks are proven in the
-relay's unit tests and not yet on the packaged relay's screen. Not built
+them. HOME-07's session marks are proven on Windows, where two stand-ins
+open and control a real session of a packaged relay. Not built
 yet: HOME-05 and HOME-06 at the Pair layer, and the part of LIM-09 that says
 no other monitor of the home is told of a refused stream. Each needs two
 packaged monitors of one climon2 home linked at once, and until
