@@ -75,17 +75,22 @@ impl Remote {
         if !running {
             self.hold(record)?;
         }
-        let standing = first(record);
-        // A link its running thread reported up stays up: the thread
-        // tells every change of its link, and an established one has none
-        // to tell, so Dialling here would never be replaced.
-        if !(running && standing == Standing::Dialling && self.linked(&key)) {
-            self.states.insert(key, standing);
-        }
+        self.stand(key, first(record), running);
         self.reconnect(&key);
         self.know(record);
         self.links.count(self.relays.len());
         Ok(())
+    }
+
+    /// The link to the relay with key `relay` stands as `standing`, its
+    /// record's. A link its running thread reported up stays up: the
+    /// thread tells every change of its link, and an established one has
+    /// none to tell, so Dialling here would never be replaced.
+    fn stand(&mut self, relay: PublicKey, standing: Standing, running: bool) {
+        let up = running && self.linked(&relay);
+        if !(up && standing == Standing::Dialling) {
+            self.states.insert(relay, standing);
+        }
     }
 
     /// Whether a link thread still runs for the relay with key `relay`.
