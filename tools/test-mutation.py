@@ -304,7 +304,9 @@ def stages(cargo, workspace):
     build = build_of(cargo, workspace, source)
     first = package(source).name if build.warm else None
     runs = earlier(cargo, [source]) + suite(cargo, first, build.target)
-    return build, passed_builds(cargo, first, build.target), runs
+    # Only a kept build outlives the gate's own baseline, which a copy starts from.
+    kept = build.folder is not None
+    return build, passed_builds(cargo, first, build.target) if kept else [], runs
 
 
 def stage_timeouts():
