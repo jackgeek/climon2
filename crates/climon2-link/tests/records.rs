@@ -7,15 +7,16 @@ mod support;
 mod wire;
 
 use climon2_link::{
-    Advertisement, Ended, Hello, HubClose, HubEnd, Input, Link, Output, Refused, RelayClose,
-    RelayEnd, RelayStream, Time,
+    Advertisement, Ended, Hello, HubClose, HubEnd, Input, Link, MonitorInstance, Output, Refused,
+    RelayClose, RelayEnd, RelayStream, Time,
 };
 use std::time::Duration;
 use wire::{SECOND, StandIn, hub_end, hub_key, relay_end, relay_key, step};
 
 /// The Hello the relay stand-in of these tests sends: `2.5.1`, `forge`,
-/// 4,096.
-const RELAY_HELLO: &[u8] = b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0";
+/// 4,096 and, as every relay, a monitor instance of 16 zero bytes.
+const RELAY_HELLO: &[u8] =
+    b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
 /// A relay that remembers the stand-in, dialled by it and linked.
 fn linked_relay() -> (RelayEnd, StandIn) {
@@ -251,7 +252,8 @@ fn a_close_in_place_of_the_relays_hello_ends_the_link_with_its_reason() {
     assert_eq!(hub.link(), &not_paired);
 }
 
-/// A Hello body as the Hello page lays it out.
+/// A Hello record as the Hello page lays it out, from the monitor instance
+/// of the page's example.
 fn hello_body(release: &[u8], name: &[u8], tokens: &[&[u8]], largest: u32) -> Vec<u8> {
     let text = |bytes: &[u8]| [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat();
     let mut body = vec![0x01];
@@ -262,6 +264,7 @@ fn hello_body(release: &[u8], name: &[u8], tokens: &[&[u8]], largest: u32) -> Ve
         body.extend(text(token));
     }
     body.extend(largest.to_be_bytes());
+    body.extend(wire::INSTANCE);
     body
 }
 
@@ -330,6 +333,87 @@ fn a_hello_is_held_to_the_published_limits() {
     let mut lying = whole.clone();
     lying[4] = 2;
     assert!(!relay_accepts_hello(&lying), "a length past its text");
+}
+
+/// HOME-03 (Link; R1, R4): a Hello ends with 16 bytes of monitor instance
+/// behind no length. The hub monitor's is the Hello page's example, byte
+/// for byte, and the relay reads the instance it states; any 16 bytes are
+/// one.
+#[test]
+fn home_03_a_hello_ends_with_its_monitor_instance() {
+    let mut relay = relay_end(relay_key(), &[hub_key().public()]);
+    let mut hub = hub_end(hub_key(), relay_key().public());
+    let stand_in = StandIn::answer(&mut hub, [0x22; 32]);
+    drop(stand_in);
+
+    let example = wire::hex(
+        "01 00 00 00 05 32 2e 34 2e 30 00 00 00 05 61 74
+         6c 61 73 00 00 00 00 00 10 00 00 8f 3a 51 0c e7
+         44 9b 20 d6 18 a3 7f 05 be c2 d1",
+    );
+    assert_eq!(wire::HELLO[..], example, "the page's example");
+    assert_eq!(example[27..], wire::INSTANCE, "its last 16 bytes");
+
+    let mut stand_in = StandIn::dial(&mut relay, [0x11; 32], relay_key().public());
+    let hello = stand_in.record(&example);
+    step(&mut relay, SECOND, Input::Bytes(&hello));
+    let Link::Established(peer) = relay.link() else {
+        panic!("linked");
+    };
+    let stated = MonitorInstance::from_bytes(wire::INSTANCE);
+    assert_eq!(peer.hello.monitor_instance(), stated);
+    assert_eq!(stated.short(), "8f3a510c", "as a log names it");
+
+    for instance in [[0x00; 16], [0xff; 16]] {
+        let body = hello_body(b"2", b"", &[], 4_096);
+        let hello = [&body[..body.len() - 16], &instance].concat();
+        assert!(relay_accepts_hello(&hello), "{instance:02x?}");
+    }
+}
+
+/// HOME-03 (Link; R3): the relay's Hello states 16 zero bytes, which the
+/// hub monitor neither checks nor uses: it links whatever they are.
+#[test]
+fn home_03_the_relay_states_zeros_which_the_hub_monitor_ignores() {
+    let (_, _) = linked_relay();
+    assert_eq!(RELAY_HELLO[RELAY_HELLO.len() - 16..], [0; 16]);
+    assert_eq!(
+        wire::relay_hello().monitor_instance(),
+        MonitorInstance::RELAY
+    );
+
+    for instance in [[0x00; 16], [0x5a; 16]] {
+        let mut hub = hub_end(hub_key(), relay_key().public());
+        let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
+        let hello = [&RELAY_HELLO[..RELAY_HELLO.len() - 16], &instance].concat();
+        let bytes = stand_in.record(&hello);
+        let output = step(&mut hub, SECOND, Input::Bytes(&bytes));
+        assert!(output.bytes.is_empty() && !output.close, "{instance:02x?}");
+        assert!(matches!(hub.link(), Link::Established(_)));
+    }
+}
+
+/// HOME-03 (Link; R9): a Hello without the Monitor instance field, as a
+/// build from before the field sends, is a protocol violation at either
+/// end. So is one whose field is short or long.
+#[test]
+fn home_03_a_hello_without_its_monitor_instance_is_a_protocol_violation() {
+    let whole = hello_body(b"2.4.0", b"atlas", &[], 1_048_576);
+    let older = &whole[..whole.len() - 16];
+    assert!(relay_accepts_hello(&whole));
+    assert!(!relay_accepts_hello(older), "no field");
+    assert!(!relay_accepts_hello(&whole[..whole.len() - 1]), "15 bytes");
+    assert!(!relay_accepts_hello(&[&whole[..], &[0]].concat()), "17");
+
+    let mut hub = hub_end(hub_key(), relay_key().public());
+    let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
+    let bytes = stand_in.record(&RELAY_HELLO[..RELAY_HELLO.len() - 16]);
+    let output = step(&mut hub, SECOND, Input::Bytes(&bytes));
+    assert_eq!(stand_in.open(&output.bytes), [close_unit(8)]);
+    assert_eq!(
+        hub.link(),
+        &Link::Ended(Ended::Left(HubClose::ProtocolViolation))
+    );
 }
 
 /// A Hello record is at most 4,096 bytes, whatever the receiver's ceiling.
@@ -540,8 +624,9 @@ fn rev_04_unknown_capability_tokens_are_ignored() {
     let Link::Established(peer) = hub.link() else {
         panic!("linked");
     };
-    assert_eq!(peer.hello, wire::relay_hello(), "the tokens are not kept");
-    assert_eq!(stand_in.first.bytes.len(), 2 + 5 + 27 + 16, "no token sent");
+    let stated = wire::relay_hello().from_monitor(MonitorInstance::from_bytes(wire::INSTANCE));
+    assert_eq!(peer.hello, stated, "the tokens are not kept");
+    assert_eq!(stand_in.first.bytes.len(), 2 + 5 + 43 + 16, "no token sent");
 }
 
 /// Each reason reads as the Close page names it, for the screens and logs

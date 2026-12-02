@@ -327,11 +327,7 @@ fn a_remembered_key_gets_the_relays_hello() {
     let output = step(&mut relay, SECOND, Input::Bytes(&hello));
 
     assert!(!output.close);
-    let relay_hello = [
-        &[0, 0, 0, 0, 0][..],
-        b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0",
-    ]
-    .concat();
+    let relay_hello = [&[0, 0, 0, 0, 0][..], &wire::relay_hello_record()].concat();
     assert_eq!(stand_in.open(&output.bytes), [relay_hello]);
     assert!(matches!(relay.link(), Link::Established(peer) if peer.key == key(0x55).public()));
 }
