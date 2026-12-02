@@ -277,6 +277,20 @@ mod tests {
         }
     }
 
+    /// A relay's record at an address that takes one dial and closes it
+    /// at once. A dial of an address nothing listens at is refused only
+    /// after two seconds on Windows, and one nobody answers waits as long
+    /// for its first bytes: a test's link would take that long to close.
+    fn listening(name: &str, own: u8) -> Relay {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || drop(listener.accept()));
+        Relay {
+            address,
+            ..record(name, own)
+        }
+    }
+
     /// Writes `records` as the relays `home` remembers.
     fn remember(home: &HomeLayout, records: &[Relay]) {
         let mut relays = climon2_core::pairing::Pairings::default();
@@ -388,7 +402,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
         remote.home = HomeLayout::at(folder.path()).unwrap();
-        let paired = record("denizen", 4);
+        let paired = listening("denizen", 4);
         let key = named(&paired).0;
         remember(&remote.home, std::slice::from_ref(&paired));
         let again = Arc::clone(&remote.rewritten);
@@ -419,7 +433,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
         remote.home = HomeLayout::at(folder.path()).unwrap();
-        let paired = record("denizen", 4);
+        let paired = listening("denizen", 4);
         let key = named(&paired).0;
         remember(&remote.home, std::slice::from_ref(&paired));
 
