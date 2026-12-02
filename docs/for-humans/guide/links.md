@@ -47,8 +47,9 @@ be an IP address and a port, never a host name. The relay checks the climon2
 home as the other commands do, so it takes `--force` too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
-Only one hub monitor is linked to a relay at a time. A relay remembers up to 64
-hub monitors, and offers up to 128 sessions.
+A relay is linked with one climon2 home at a time, and with up to 8 monitors
+of that home at once. A relay remembers up to 64 hub monitors, and offers up
+to 128 sessions.
 
 On Windows, a relay that listens on any address other than loopback shows
 `Windows Defender Firewall may block it` beside its address. climon2 changes no
@@ -177,7 +178,8 @@ and the status strip names the relay, the reason and what happens next:
 | Label | Why | What the monitor does |
 | --- | --- | --- |
 | `Link lost` | The connection dropped, the relay stopped or restarted for an upgrade, or a dial failed. | Redials, waiting longer each time |
-| `On hold` | The relay's user cut the link, or another hub monitor has the relay. | Tries again every minute |
+| `On hold` | The relay's user cut the link, or a monitor of another climon2 home has the relay. | Tries again every minute |
+| `Relay full` | The relay is already linked with 8 monitors of this climon2 home. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
 | `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. | Does not dial it |
 | `Dialling` | You asked for a dial and it is under way. | Dials now |
@@ -190,8 +192,8 @@ that no longer remembers your monitor shows `Pair again`: pair with it again.
 
 ## Limits
 
-- One hub monitor is linked to a relay at a time, and one monitor per climon2
-  home holds the links.
+- A relay is linked with one climon2 home at a time, and with at most 8 of
+  its monitors. One monitor per climon2 home holds the links.
 - A relay remembers up to 64 hub monitors and offers up to 128 sessions.
 - A remote session counts against the monitor's own limits like a local one,
   and a copy over 64 KiB is not offered.
