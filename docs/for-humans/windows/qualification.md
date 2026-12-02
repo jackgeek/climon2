@@ -488,6 +488,20 @@ A scenario whose Windows behaviour differs is run as its Windows form instead:
 `RLY-02-W`, `REV-06-W`, `REV-08-W` and `SEC-07-W`. The Windows-only scenarios
 `WLNK-nn` are in the same document.
 
+To run the Pair scenarios in a test build, build the monitor and the relay
+with their test hooks first, then run the CLI's test file:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+cargo test --locked -p climon2-cli --test loss_windows
+```
+
+`cargo build -p climon2-monitor-tui -p climon2-relay` builds the same two
+programs without test hooks, at the same path. The loss scenarios
+(`loss_windows.rs`) set a clock through a test hook, so against those
+programs they wait three minutes and fail, naming the first command above.
+With `CLIMON2_E2E_ARCHIVE` set to a release zip the scenarios use no hook.
+
 Release qualification reads that document itself (#553) and records for
 `windows-x86_64` every scenario with a Relay or Pair layer, at those layers
 only, the Windows forms in their scenarios' places. Pair is proven only by the
