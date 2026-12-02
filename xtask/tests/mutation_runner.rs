@@ -39,6 +39,7 @@ case " $* " in
         ;;
 esac
 printf '%s %s\n' "$stage" "$*" >> "$MUTATION_RUNNER_JOURNAL"
+printf '%s %s\n' "$stage" "${CLIMON2_TEST_UNIT_BUDGET-none}" >> "$MUTATION_RUNNER_JOURNAL.budget"
 if [ "$stage" = "$MUTATION_RUNNER_HANG" ]; then
     printf '%s' $$ > "$MUTATION_RUNNER_JOURNAL.hung"
     exec sleep 600
@@ -646,6 +647,36 @@ fn measurement_times_each_earlier_stage_once_in_the_warm_build() {
     let suite = timeouts["suite"];
     assert!(suite >= 4.0, "{suite}");
     assert!(ten_times(suite, took("The suite took ")), "{}", run.output);
+}
+
+/// Gate speed-up (2026-12-02): while it times the earlier stages, which hold the unit
+/// tests, the measurement asks for each unit-test program over a second to be reported
+/// as slow; not while it times the suite, and a mutant's run asks for no report.
+#[test]
+fn the_measurement_asks_for_slow_unit_test_programs_in_the_earlier_stages_only() {
+    let fixture = Fixture::new();
+    fixture.add_crate(fixture.root(), "example");
+    let (run, timeouts) = fixture.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    let budgets = fixture.journal().with_extension("budget");
+    assert_eq!(
+        fs::read_to_string(&budgets).unwrap(),
+        "unit 1.0\nintegration 1.0\nfull none\n"
+    );
+    fs::remove_file(&budgets).unwrap();
+    let mutant = Fixture {
+        temp: fixture.temp,
+        environment: vec![(
+            "CLIMON2_MUTATION_STAGE_TIMEOUTS".to_owned(),
+            timeouts.to_str().unwrap().to_owned(),
+        )],
+    };
+    let run = mutant.run(&mutant.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(
+        fs::read_to_string(&budgets).unwrap(),
+        "unit none\nintegration none\nfull none\n"
+    );
 }
 
 /// With no source to mutate, nothing is timed.

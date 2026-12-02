@@ -32,6 +32,7 @@ fn {name}() {{
     assert_eq!(env::var_os("CLIMON2_TESTS_ABANDON"), None);
     assert_eq!(env::var_os("CLIMON2_TEST_PROGRAM_TIMES"), None);
     assert_eq!(env::var_os("CLIMON2_TEST_PROGRAM_TIMEOUTS"), None);
+    assert_eq!(env::var_os("CLIMON2_TEST_UNIT_BUDGET"), None);
     assert_eq!(env::args().nth(1).as_deref(), Some("--test-threads=1"));
     fs::write(Path::new(&notes).join("{name}"), std::process::id().to_string()).unwrap();
     if let Ok(awaited) = env::var("FIXTURE_AWAIT_{name}") {{
@@ -122,6 +123,7 @@ impl Workspace {
             .env_remove("CLIMON2_TESTS_ABANDON")
             .env_remove("CLIMON2_TEST_PROGRAM_TIMES")
             .env_remove("CLIMON2_TEST_PROGRAM_TIMEOUTS")
+            .env_remove("CLIMON2_TEST_UNIT_BUDGET")
             .env_remove("FIXTURE_FAIL");
         // A gate's coverage run builds instrumented, into its own folder.
         for inherited in [
@@ -346,4 +348,47 @@ fn each_program_is_timed_and_one_that_outlives_its_own_timeout_is_killed() {
     for passed in ["first_unit", "first_meet", "second_unit"] {
         assert!(text.contains(&format!("{passed} ... ok")), "{text}");
     }
+}
+
+/// Gate speed-up (2026-12-02): one slow unit test sets what every mutant that makes its
+/// program wait costs, and twice nobody saw one arrive. Given a budget, the script
+/// reports each passing unit-test program that took longer, with its slowest tests; an
+/// integration-test program is not a unit-test program, and without a budget nothing is
+/// reported.
+#[test]
+fn a_unit_test_program_over_the_budget_is_reported_with_its_slowest_tests() {
+    let workspace = Workspace::new();
+    let output = workspace
+        .command("4", &[])
+        .env("CLIMON2_TEST_UNIT_BUDGET", "0")
+        .output()
+        .unwrap();
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    let slow: Vec<_> = said
+        .lines()
+        .filter(|line| line.starts_with("Slow unit tests: "))
+        .collect();
+    assert_eq!(slow.len(), 2, "{said}");
+    for package in ["first", "second"] {
+        let start = format!("Slow unit tests: `{package} unittests src/lib.rs` took ");
+        let line = slow.iter().find(|line| line.starts_with(&start));
+        let line = line.unwrap_or_else(|| panic!("{package}: {said}"));
+        let tests = format!("its slowest: tests::{package}_unit 0.");
+        assert!(
+            line.contains("over the 0.0s a unit-test program may take"),
+            "{line}"
+        );
+        assert!(line.contains(&tests), "{line}");
+    }
+
+    let workspace = Workspace::new();
+    let output = workspace.command("4", &[]).output().unwrap();
+    assert!(!text(&output).contains("Slow unit tests"), "no budget");
+    let within = workspace
+        .command("4", &[])
+        .env("CLIMON2_TEST_UNIT_BUDGET", "600")
+        .output()
+        .unwrap();
+    assert!(!text(&within).contains("Slow unit tests"), "within it");
 }

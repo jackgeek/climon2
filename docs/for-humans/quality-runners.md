@@ -690,6 +690,23 @@ a gate where 15 of 113 mutants hung. The load rounds run their suites under
 the same program timeouts, so a program that load alone would push past its
 timeout fails the measurement before any mutant runs.
 
+### A second for a crate's unit tests
+
+A crate's unit tests, run together as one test program, should take no more
+than a second on an idle machine. A mutant that makes that program wait (a
+test waiting out its give-up limit, say) is killed only at 10 times the
+program's run, and a program that takes a second already has the least
+timeout, ten seconds. Every second more is ten seconds more for each such
+mutant: one 2.4-second unit test cost a gate of 249 mutants about ten
+minutes, twice, before anyone saw it.
+
+So while the gate measures its library stage it reports each unit-test
+program over the second, with its slowest tests, as a line that starts
+`Slow unit tests:`. It is a warning, not a failure. On 2026-12-02 two
+programs are over: the relay's (2.4 s, one test) and the monitor's (1.4 s,
+its supervisor's shutdown tests, 1.1 s each). Pace a slow unit test by an
+event, or move its wait onto a clock the test moves.
+
 ## The Mac's test threads
 
 The Mac's gate runs its tests 4 at a time as well
