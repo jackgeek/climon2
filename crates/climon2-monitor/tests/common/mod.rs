@@ -250,7 +250,7 @@ impl TestRelay {
         let greeted = Arc::new(Mutex::new(None));
         let stated = Arc::clone(&greeted);
         let ended = thread::spawn(move || {
-            let stream = listener.accept(WAIT).unwrap();
+            let stream = next_dial(&listener);
             let introduction = Introduction::new(*identity.public().as_bytes(), "relay").unwrap();
             let hello = Hello::new(&release, "relay", LARGEST_RECORD).unwrap();
             let mut end = RelayEnd::new(revisions, Invitations::new(introduction)).linking(
@@ -305,6 +305,22 @@ impl TestRelay {
     /// Whether a hub monitor connects within `wait`.
     pub fn dialled_within(&self, wait: Duration) -> bool {
         self.listener.accept(wait).is_ok()
+    }
+}
+
+/// The next connection made to `listener`, within [`WAIT`]. Two monitors
+/// of one home are served at once (#709), each by a thread of its own
+/// waiting here: a connection wakes both, one takes it, and the other
+/// goes on waiting for the next.
+fn next_dial(listener: &LinkListener) -> LinkStream {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match listener.accept(left) {
+            Ok(stream) => return stream,
+            Err(error) if left.is_zero() => panic!("no hub monitor dialled: {error}"),
+            Err(_) => {}
+        }
     }
 }
 
