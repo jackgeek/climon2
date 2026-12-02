@@ -1,9 +1,10 @@
 """Reject infrastructure failures before they can count as killed mutants.
 
 Builds and tests the unmutated workspace in a real mutation overlay, where a mutant's
-worker would: on Windows in a kept build of its own, `target/mutation-kept/check`, reached
-through a junction as a worker's is (tools/test-mutation.py), so that only what changed
-since the last gate is built.
+worker would: in a copy of the gate's warm build, `target/mutation-tests`, as a worker
+starts from, so that nothing the gate has built is built again. On Windows it is a kept
+build of its own, `target/mutation-kept/check`, reached through a junction as a worker's
+is (tools/test-mutation.py), so that only what changed since the last gate is built.
 """
 
 import importlib.util
@@ -27,9 +28,11 @@ def runner():
 
 def build(root, worker):
     """The folder Cargo runs in and its target folder, for the overlay `worker`."""
-    if sys.platform != "win32":
-        return worker, "target/mutation-tests"
     mutation = runner()
+    if sys.platform != "win32":
+        # As a mutant's worker starts: from a copy of the gate's warm build.
+        mutation.seeded(root / mutation.TARGET, worker / mutation.TARGET)
+        return worker, mutation.TARGET
     kept = root / mutation.KEPT / "check"
     kept.mkdir(parents=True, exist_ok=True)
     folder = mutation.junction(kept / "w", worker)
