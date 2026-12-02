@@ -1174,9 +1174,7 @@ mod hold {
             let now = self.clock.now();
             let due = now >= next;
             #[cfg(feature = "test-hooks")]
-            if !due {
-                crate::hooks::redial_waits(now);
-            }
+            crate::hooks::redial_evaluated(now, due);
             due
         }
 
