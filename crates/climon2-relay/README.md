@@ -83,7 +83,16 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   said once in the events pane. Names a hub monitor suggests are logged
   without control characters. In a test build the minute and the day run
   on a clock moved on by the milliseconds held in the file
-  `CLIMON2_RELAY_CLOCK` names (`hooks.rs`).
+  `CLIMON2_RELAY_CLOCK` names (`hooks.rs`). When that file holds `=` and a
+  number, the minute, the day and every connection's link run on a clock
+  that stands still instead: it reads that many milliseconds past its
+  origin, which is what it read when the relay first found that form, and
+  moves only when the file names another number, so `=0` written before
+  the relay starts stops the clock from its first reading. A plain number
+  never moves a connection's link. On a clock that stands still the log
+  says `test hook: link kept at N ms`, once for each reading, after a
+  link's step at that reading left the link established. The file's forms
+  are `climon2-platform`'s `hook_clock.rs`.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
   pair box shows the PIN, the listen address as a hint, the time and

@@ -54,6 +54,27 @@ wait in real time only for durations of 15 seconds or less. For longer ones
 they use a clock hook built only into test builds, as the monitor's
 deterministic daemon clock is. No release artifact carries the hook.
 
+A test never fails for being slow, so no scenario asserts that something
+happened within some real elapsed time. Where the specification states an
+upper bound, a test build proves it on the clock hook, which can make a
+process's clock **stand still**: the clock then moves only when the scenario
+sets it, and the bound is checked on that clock. The Windows Pair scenarios
+of LOSS-01, LOSS-02 and LOSS-07 are proven this way:
+
+- **LOSS-01 and LOSS-02.** Both ends' clocks stand still from before their
+  processes start. With an end's clock 14.999 seconds past the last unit it
+  heard, its log shows that it evaluated the link's timers and kept the link.
+  With the clock at 15 seconds, it loses the link.
+- **LOSS-07.** The hub monitor's clock stands still. With the clock 59.999
+  seconds past a busy refusal, the monitor's log shows that it evaluated the
+  redial timer and kept waiting. With the clock at 60 seconds, it dials. A
+  second minute goes the same way.
+
+A run against a release archive has no hook. It proves only what real time
+can prove on a slow machine: that the loss or the redial comes, and that it
+comes no sooner than it may (9 seconds after the proxy stops carrying bytes
+for LOSS-01 and LOSS-02, and 60 seconds after the refusal for LOSS-07).
+
 ### Blanket checks
 
 After every Relay and Pair scenario the harness makes two checks, whatever the
@@ -492,7 +513,8 @@ per-test isolation and the packaged-test route.
 ## Deferred scope
 
 No gate here covers a relay with no terminal, or rendezvous plugins. On
-Windows, the test-build clock hooks of the relay and the monitor are not
-built, so scenarios that move them there wait in real time (LOSS-07) or are
-proven on macOS and Linux. Relay chaining and more
+Windows, the Windows Test job runs the Pair scenarios against the release
+archive, which has no clock hooks, so the upper time bounds of LOSS-01,
+LOSS-02 and LOSS-07 are proven there only by a test build
+([Durations](#durations)). Relay chaining and more
 than one hub monitor per relay at a time are outside the specification.
