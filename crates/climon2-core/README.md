@@ -292,7 +292,10 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     paired": the relay is shown as `Pair again` and never dialled until a new
     pairing replaces the record (#507).
   - `links-status.json` (`LINKS_STATUS_FILE`), the live state the monitor
-    holding a home's links writes for `c2 monitor list` (#513):
+    holding a home's links wrote for `c2 monitor list` (#513). No monitor
+    holds the links since #709, so nothing shipped writes or reads this
+    file; the type and its functions stay until each monitor writes a
+    status file of its own (#712):
     `{"version":1,"relays":[...]}`, each relay
     `{"relay_public_key":<key>,"state":<string>,"release":<string or null>,"why":<string or null>}`
     (`LinkStatus`, `load_links_status`, `save_links_status`).

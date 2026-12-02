@@ -99,9 +99,11 @@ row to control that session, and Del to end it, as for a local one. The
 [session list](monitor.md#the-session-list) has the keys.
 
 A remote session has everything a local one has: its status, its attention
-toasts, its title and its history. Only one hub monitor in each climon2 home
-holds the links. If you open a second monitor in the same home, it shows local
-sessions only until the first one exits, and says so.
+toasts, its title and its history. Every monitor you open in a climon2 home
+links with the home's relays itself, with no new PIN, and shows the same
+remote sessions. Each can control, type into, resize and end a remote
+session. When two take control of the same session, the one that took it
+last has it. Closing or losing one monitor leaves the others as they were.
 
 ### A copy from a remote session
 
@@ -133,10 +135,12 @@ A key bar lists what applies to the highlighted relay:
 
 Disconnect and reconnect act at once. Forgetting asks you to confirm, with
 Cancel selected. It closes the relay's link, removes its sessions from the
-list, and means the next link needs a new PIN. When another monitor holds the
-home's links, the dialog lists the relays read-only and says so, with every
-action off, because only the holding monitor may change them. The escape prefix
-then `?` lists every monitor key, the dialog's too.
+list, and means the next link needs a new PIN. Every monitor of the home has
+the whole dialog. A change you make in one reaches the others within a second,
+and each applies it to its own link. If another monitor forgot a relay while
+you were editing it, your change is refused with `this relay is no longer
+remembered`. The escape prefix then `?` lists every monitor key, the dialog's
+too.
 
 ## The `c2 monitor` commands
 
@@ -155,9 +159,13 @@ one-letter shortcut.
 
 A `<relay>` is a name or an address the monitor remembers. `list` prints a
 table of name, state, release, address, last-linked day and key fingerprint,
-or one line of JSON with `--json`. Edit needs at least one of `--name` and
+or one line of JSON with `--json`. For now the state is only what the home
+remembers, `Disconnected` or `Pair again`: a relay that is connected shows `-`
+for its state and release, whether or not a monitor is linked with it
+([#712](https://github.com/jackgeek/climon2/issues/712) brings the live state
+back). Edit needs at least one of `--name` and
 `--address`. Apart from `pair`, none of them dials: each changes what the
-monitor remembers, and a running monitor notices within a moment. Each prints
+home remembers, and every running monitor notices within a second. Each prints
 nothing and exits 0 on success, and exits 125 with a reason otherwise.
 
 ## `--force` and the home owner
@@ -193,7 +201,7 @@ that no longer remembers your monitor shows `Pair again`: pair with it again.
 ## Limits
 
 - A relay is linked with one climon2 home at a time, and with at most 8 of
-  its monitors. One monitor per climon2 home holds the links.
+  its monitors. Every monitor of the home links by itself.
 - A relay remembers up to 64 hub monitors and offers up to 128 sessions.
 - A remote session counts against the monitor's own limits like a local one,
   and a copy over 64 KiB is not offered.

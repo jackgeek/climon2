@@ -171,11 +171,15 @@ linking with it again needs a new PIN, with `[ Cancel ]` focused before
 cancels. A change the monitor refuses is said under the table, or in its form.
 Every name, address and release is shown as inert text.
 
-When another monitor holds the home's links
-([#513](https://github.com/jackgeek/climon2/issues/513)), the dialog says so
-and lists the relays read-only, without their live state and with every
-action off, and a change asked for anyway is refused with `another monitor
-holds this home's links`. It takes the links over when that monitor exits.
+Every monitor of a climon2 home has this dialog in full, with the state of
+its own links ([#709](https://github.com/jackgeek/climon2/issues/709)). A
+change made in another monitor's dialog, or by command, shows here within a
+second, and each monitor applies it to its own link. Changes made at the
+same moment are applied to the home's remembered relays in the order they
+arrive. The edit form writes only the fields its user changed, so a name
+changed elsewhere while the form was open stands. An edit, a disconnect or a reconnect of a
+relay forgotten meanwhile is refused with `this relay is no longer
+remembered`, and forgetting it again succeeds and says nothing.
 
 ## Selector
 
