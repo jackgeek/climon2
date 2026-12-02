@@ -92,8 +92,9 @@ crate's integration tests) are timed once; each stage timeout is 10 times its
 run, at least 2 s. The full workspace is timed once too, and 10 times that
 bounds each mutant's whole run. When a stage ends, every process its tests
 started is ended, detached daemons included
-([Quality runners](quality-runners.md#timeouts)). After timing one unloaded
-full-workspace run, each round
+([Quality runners](quality-runners.md#timeouts)). The load measurement takes that
+timing as its own (it times an unloaded full-workspace run itself only when
+nothing is mutated, so nothing was timed). Each round
 runs a suite for each mutation worker concurrently (2 on Linux, 8 elsewhere), each in a private warm-build copy and its own
 session. Each suite rehearses a mutant's run on the unchanged workspace: the
 earlier stages in order under their stage timeouts, then the full workspace,

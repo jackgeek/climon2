@@ -163,9 +163,10 @@ limit for the whole run (10 times the unchanged whole-workspace run, at least
 2 s) still applies.
 
 **Load measurement.** Both levels measure how tests behave under load before
-mutating, even when no changed shipped code needs mutating. The gate first
-times one whole-workspace run with nothing else running, in the warm build.
-Then it runs its rounds (one for the ticket gate, five for the full gate). Each
+mutating, even when no changed shipped code needs mutating. The gate has already
+timed one whole-workspace run with nothing else running, in the warm build,
+for its stage limits; with nothing to mutate, the measurement times that run
+itself. Then it runs its rounds (one for the ticket gate, five for the full gate). Each
 round runs a suite for each mutation worker at once (two on Linux, eight
 elsewhere), each in its own copy of the warm build
 (copy-on-write where the file system supports it). Each suite acts out a

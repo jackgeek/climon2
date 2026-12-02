@@ -10,6 +10,11 @@ Each suite here rehearses that run on the unchanged workspace, in a session of i
 the earlier stages in order, each under its stage timeout, then the full workspace, all
 within the mutator's timeout. Any stage that fails or outlives its timeout here could
 have hidden a surviving mutant.
+
+The timeout of a whole run is the suite's among STAGE_TIMEOUTS: the factor times the
+unloaded run of the suite that `test-mutation.py` timed, in the warm build, just before
+this, and the limit a worker puts on a mutant's whole run. Only where that measurement
+timed nothing, because nothing is mutated, does this time an unloaded run of its own.
 """
 
 import argparse
@@ -63,14 +68,17 @@ def test_runner(cargo):
 
 
 def load_stages(path):
-    """The earlier stages, in the order workers run them, as `(arguments, stage timeout)`.
-    The suite's timeout is not one: each suite here runs within the mutation timeout, which
-    bounds it as tightly."""
-    return [
+    """The earlier stages, in the order workers run them, as `(arguments, stage timeout)`,
+    and the suite's timeout, or None where none was measured. The suite's timeout is no
+    stage's: it bounds each suite's whole run here, as it does a mutant's."""
+    timeouts = json.loads(path.read_text())
+    stages = [
         (selection.split(), float(timeout))
-        for selection, timeout in json.loads(path.read_text()).items()
+        for selection, timeout in timeouts.items()
         if selection != SUITE
     ]
+    measured = timeouts.get(SUITE)
+    return stages, None if measured is None else float(measured)
 
 
 class Suite:
@@ -213,7 +221,22 @@ def remove(path):
         shutil.rmtree(path)
 
 
-def measure(root, cargo, workers, rounds, timeout_factor, stages):
+def unloaded_timeout(root, cargo, environment, warm, logs, timeout_factor):
+    """Times one unloaded run of the suite in the warm build, like the mutator's own, and
+    returns the mutation timeout it gives, or None if the run failed."""
+    started = time.monotonic()
+    failed, _ = run_suites(
+        root, cargo, environment, [(warm, logs / "baseline.log")], [([], None)],
+    )
+    if failed:
+        report_failures(failed, {})
+        return None
+    timeout = max(MINIMUM_TIMEOUT, timeout_factor * (time.monotonic() - started))
+    print(f"Unloaded baseline passed; the mutation timeout is {timeout:.1f}s.", file=sys.stderr)
+    return timeout
+
+
+def measure(root, cargo, workers, rounds, timeout_factor, stages, timeout=None):
     target = root / "target"
     scratch = target / "mutation-load"
     # A killed measurement cannot clean up after itself, so never let its builds accumulate.
@@ -232,16 +255,16 @@ def measure(root, cargo, workers, rounds, timeout_factor, stages):
     if failed:
         report_build_failure(failed[0])
         return 1
-    # Like the mutator's baseline: unloaded, in the warm build the workers copy.
-    started = time.monotonic()
-    failed, _ = run_suites(
-        root, cargo, environment, [(warm, logs / "baseline.log")], [([], None)],
-    )
-    timeout = max(MINIMUM_TIMEOUT, timeout_factor * (time.monotonic() - started))
-    if failed:
-        report_failures(failed, {})
-        return 1
-    print(f"Unloaded baseline passed; the mutation timeout is {timeout:.1f}s.", file=sys.stderr)
+    if timeout is None:
+        timeout = unloaded_timeout(root, cargo, environment, warm, logs, timeout_factor)
+        if timeout is None:
+            return 1
+    else:
+        print(
+            f"The mutation timeout is {timeout:.1f}s, from the stage timeouts' "
+            "unloaded run of the suite.",
+            file=sys.stderr,
+        )
     for arguments, stage_timeout in stages:
         print(f"Stage `{' '.join(arguments)}` timeout: {stage_timeout:.1f}s.", file=sys.stderr)
     try:
@@ -287,9 +310,10 @@ def main():
     parser.add_argument("--timeout-factor", type=positive_number, required=True)
     parser.add_argument("--stage-timeouts", type=Path, required=True)
     args = parser.parse_args()
+    stages, timeout = load_stages(args.stage_timeouts)
     return measure(
         args.root.resolve(), args.cargo, args.workers, args.rounds, args.timeout_factor,
-        load_stages(args.stage_timeouts),
+        stages, timeout,
     )
 
 
