@@ -13,8 +13,15 @@ use std::{
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
 /// seconds in a test run (never in a `--no-run` build), fails `MUTATION_RUNNER_FAILURE` (a
 /// stage, or `build-<stage>` for its build) and
-/// hangs `MUTATION_RUNNER_HANG` after recording its process ID.
+/// hangs `MUTATION_RUNNER_HANG` after recording its process ID. As `parallel-tests.py`
+/// does for real test programs, it notes `MUTATION_RUNNER_PROGRAM_TIMES` where it is asked
+/// for the programs' times, and journals, beside the calls, the program timeouts each call
+/// was given.
 const CARGO: &str = r#"#!/bin/sh
+printf '%s\n' "${CLIMON2_TEST_PROGRAM_TIMEOUTS-none}" >> "$MUTATION_RUNNER_JOURNAL.limits"
+if [ -n "$CLIMON2_TEST_PROGRAM_TIMES" ] && [ -n "$MUTATION_RUNNER_PROGRAM_TIMES" ]; then
+    printf '%s' "$MUTATION_RUNNER_PROGRAM_TIMES" > "$CLIMON2_TEST_PROGRAM_TIMES"
+fi
 if [ "$MUTATION_RUNNER_OVERLAY" = yes ]; then
     test -f target/mutation-tests/cache-proof || exit 99
     printf 'private worker' > target/mutation-tests/cache-proof
@@ -316,6 +323,56 @@ fn stages_run_their_test_programs_at_once_where_told_how_many() {
             assert!(!call.contains("--config"), "{call}");
         }
     }
+}
+
+/// Gate speed-up (2026-12-02): the measurement writes each test program's own timeout
+/// beside the stage timeouts, the factor times its longest run and at least ten seconds,
+/// and a mutant's run gives its test runs those, so that a hung program ends at its own
+/// timeout and not at its stage's. A measurement that timed no program leaves none, not
+/// the last one's.
+#[test]
+fn each_test_programs_timeout_is_measured_and_given_to_a_mutants_runs() {
+    let times = r#"{"example tests/terminal.rs": 2.5, "example unittests src/lib.rs": 0.1}"#;
+    let fixture = Fixture::new().with("MUTATION_RUNNER_PROGRAM_TIMES", times);
+    fixture.add_crate(fixture.root(), "example");
+    let (run, timeouts) = fixture.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    let programs = PathBuf::from(format!("{}.programs", timeouts.display()));
+    let measured: BTreeMap<String, f64> =
+        serde_json::from_str(&fs::read_to_string(&programs).unwrap()).unwrap();
+    let expected = [
+        ("example tests/terminal.rs".to_owned(), 25.0),
+        ("example unittests src/lib.rs".to_owned(), 10.0),
+    ];
+    assert_eq!(measured, BTreeMap::from(expected));
+
+    let limits = || {
+        let given = fs::read_to_string(fixture.journal().with_extension("limits")).unwrap();
+        fs::remove_file(fixture.journal().with_extension("limits")).unwrap();
+        given.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    // The measurement itself runs under no program timeout.
+    assert!(limits().iter().all(|limit| limit == "none"));
+    let mutant = Fixture {
+        temp: fixture.temp,
+        environment: vec![(
+            "CLIMON2_MUTATION_STAGE_TIMEOUTS".to_owned(),
+            timeouts.to_str().unwrap().to_owned(),
+        )],
+    };
+    let run = mutant.run(&mutant.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    let given = fs::read_to_string(mutant.journal().with_extension("limits")).unwrap();
+    let tests: Vec<_> = given.lines().filter(|limit| *limit != "none").collect();
+    assert_eq!(tests.len(), 3, "{given}");
+    for limit in tests {
+        assert_eq!(Path::new(limit), programs.canonicalize().unwrap());
+    }
+
+    // A later measurement that times no program leaves no timeouts behind.
+    let (run, _) = mutant.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    assert!(!programs.exists());
 }
 
 /// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
