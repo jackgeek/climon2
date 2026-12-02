@@ -611,6 +611,7 @@ fn a_registration_promoted_before_a_kill_ends_as_an_attachment() {
 #[test]
 fn monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host() {
     let mut session = Session::start("script");
+    session.size_checked();
     let mut ordinary = Attached::open(&session, geometry(600, 250), &[], geometry(500, 200));
     ordinary.until_displayed(b"fixture-ready", 1);
     let (native, screen) = parsed(600, 250, &ordinary.display);
