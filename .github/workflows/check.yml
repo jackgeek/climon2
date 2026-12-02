@@ -208,6 +208,21 @@ jobs:
           New-LocalUser -Name c2second -Password $secure -AccountNeverExpires -PasswordNeverExpires | Out-Null
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
+      # A program that leaves with an access violation writes no log line, and
+      # so looks the same as one ended from outside (PR #716, 2026-12-02).
+      # Windows writes a small dump of each program that crashes; a failed
+      # job uploads the climon2 programs' dumps below.
+      - name: Keep a small dump of every program that crashes
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          $folder = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key -Name DumpFolder -Value $folder -Type ExpandString
+          Set-ItemProperty $key -Name DumpType -Value 1 -Type DWord
+          Set-ItemProperty $key -Name DumpCount -Value 10 -Type DWord
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_JOB_STARTED=$((Get-Date).ToUniversalTime().ToString('o'))`n")
       # Every workspace test that builds on Windows so far: the other crates
       # and climon2-platform's Unix seams stop at compile_error! until their
       # Windows arms exist.
@@ -274,6 +289,30 @@ jobs:
       # the Windows Archive job runs them.
       - name: Test the installer
         run: cargo test --locked -p climon2-install
+      # The dumps of the climon2 programs alone, and the Application log's
+      # crash records (event 1000) since the job started, which name the
+      # faulting module and offset.
+      - name: Collect the climon2 programs' crash evidence
+        if: failure()
+        shell: powershell
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'crash-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $dumps = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          Get-ChildItem $dumps -Include 'c2.exe.*.dmp', 'climon2*.dmp' -Recurse -ErrorAction SilentlyContinue |
+            Copy-Item -Destination $evidence
+          $since = [datetime]::Parse($env:CLIMON2_JOB_STARTED).ToUniversalTime()
+          $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue
+          $crashes | Format-List TimeCreated, Message | Out-File (Join-Path $evidence 'application-crashes.txt') -Width 400
+          Get-ChildItem $evidence | Format-Table Name, Length
+      - name: Upload the crash evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-evidence-windows-2025
+          path: ${{ runner.temp }}/crash-evidence
+          if-no-files-found: ignore
+          retention-days: 3
   windows-quality:
     name: Windows-only CRAP and mutation / windows-2025
     needs: [platforms, windows-scope]

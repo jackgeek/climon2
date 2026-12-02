@@ -51,6 +51,17 @@ def positive_number(value):
     return number
 
 
+def test_runner(cargo):
+    """The start of a command that takes `cargo test`'s arguments, as the workers'
+    `test-mutation.py` chooses it: `parallel-tests.py` where `CLIMON2_TEST_JOBS` says how
+    many test programs to run at once."""
+    jobs = os.environ.get("CLIMON2_TEST_JOBS")
+    if jobs is None:
+        return [cargo, "test"]
+    script = Path(__file__).resolve().with_name("parallel-tests.py")
+    return [sys.executable, str(script), cargo, jobs]
+
+
 def load_stages(path):
     """The earlier stages, in the order workers run them, as `(arguments, stage timeout)`.
     The suite's timeout is not one: each suite here runs within the mutation timeout, which
@@ -68,7 +79,7 @@ class Suite:
 
     def __init__(self, root, cargo, environment, target, log, stages, timeout):
         self.command = [
-            cargo, "test", "--workspace", "--locked", "--no-fail-fast",
+            *test_runner(cargo), "--workspace", "--locked", "--no-fail-fast",
             "--target-dir", str(target),
         ]
         self.root = root

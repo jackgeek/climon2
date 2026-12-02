@@ -1,0 +1,285 @@
+//! `tools/parallel-tests.py` against a real Cargo and a small workspace: it must run what
+//! `cargo test` runs, as Cargo runs it, only several test programs at once.
+#![cfg(unix)]
+
+use std::{
+    fs,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Only a hung fixture reaches this: every wait here ends on its event.
+const GIVE_UP: Duration = Duration::from_secs(300);
+
+/// A test that notes its start in `$FIXTURE_NOTES/<name>`, then waits for the file
+/// `$FIXTURE_NOTES/<awaited>` where `FIXTURE_AWAIT_<name>` names one, and fails where
+/// `FIXTURE_FAIL` names it. It also checks that it runs as Cargo runs a test program.
+fn noting_test(name: &str) -> String {
+    format!(
+        r#"
+#[test]
+fn {name}() {{
+    use std::{{env, fs, path::Path, thread, time::{{Duration, Instant}}}};
+    let notes = env::var("FIXTURE_NOTES").unwrap();
+    assert_eq!(env::current_dir().unwrap(), Path::new(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(env::var("CARGO_MANIFEST_DIR").unwrap(), env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(env::var("CARGO_PKG_NAME").unwrap(), env!("CARGO_PKG_NAME"));
+    assert!(env::var_os("CARGO").is_some());
+    assert_eq!(env::var_os("CLIMON2_TEST_JOBS"), None);
+    assert_eq!(env::var_os("CLIMON2_TESTS_ABANDON"), None);
+    assert_eq!(env::args().nth(1).as_deref(), Some("--test-threads=1"));
+    fs::write(Path::new(&notes).join("{name}"), std::process::id().to_string()).unwrap();
+    if let Ok(awaited) = env::var("FIXTURE_AWAIT_{name}") {{
+        let started = Instant::now();
+        while !Path::new(&notes).join(&awaited).exists() {{
+            assert!(started.elapsed() < Duration::from_secs(300), "{{awaited}} never came");
+            thread::sleep(Duration::from_millis(5));
+        }}
+    }}
+    assert_ne!(env::var("FIXTURE_FAIL").as_deref(), Ok("{name}"), "told to fail");
+}}
+"#
+    )
+}
+
+/// A workspace of two packages, `first` and `second`. Cargo starts their test programs in
+/// this order: `first`'s unit tests (`first_unit`), its integration test (`first_meet`),
+/// `second`'s unit tests (`second_unit`) and its integration test (`second_meet`); then
+/// `first`'s one documentation test.
+struct Workspace {
+    temp: tempfile::TempDir,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"first\", \"second\"]\nresolver = \"3\"\n",
+        )
+        .unwrap();
+        for name in ["first", "second"] {
+            let package = root.join(name);
+            fs::create_dir_all(package.join("src")).unwrap();
+            fs::create_dir_all(package.join("tests")).unwrap();
+            fs::write(
+                package.join("Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"1.2.3\"\nedition = \"2024\"\n"),
+            )
+            .unwrap();
+            let documented = "/// ```\n/// assert_eq!(first::one(), 1);\n/// ```\n";
+            let library = format!(
+                "{}pub fn one() -> u8 {{ 1 }}\n#[cfg(test)]\nmod tests {{ {} }}\n",
+                if name == "first" { documented } else { "" },
+                noting_test(&format!("{name}_unit"))
+            );
+            fs::write(package.join("src/lib.rs"), library).unwrap();
+            fs::write(
+                package.join("tests/meet.rs"),
+                noting_test(&format!("{name}_meet")),
+            )
+            .unwrap();
+        }
+        fs::create_dir(root.join("notes")).unwrap();
+        Self { temp }
+    }
+
+    fn notes(&self) -> PathBuf {
+        self.temp.path().join("notes")
+    }
+
+    fn noted(&self, name: &str) -> bool {
+        self.notes().join(name).exists()
+    }
+
+    /// `parallel-tests.py` on this workspace with `jobs` programs at once and
+    /// `arguments` for Cargo, in a build and environment of its own.
+    fn command(&self, jobs: &str, arguments: &[&str]) -> Command {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("tools/parallel-tests.py");
+        let mut command = Command::new(
+            std::env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into()),
+        );
+        command
+            .arg(script)
+            .arg(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .arg(jobs)
+            .args(["--workspace", "--offline"])
+            .args(arguments)
+            .args(["--", "--test-threads=1"])
+            .current_dir(self.temp.path())
+            .env("FIXTURE_NOTES", self.notes())
+            // What the quality scripts set, which no test program may see.
+            .env("CLIMON2_TEST_JOBS", jobs)
+            .env_remove("CLIMON2_TESTS_ABANDON")
+            .env_remove("FIXTURE_FAIL");
+        // A gate's coverage run builds instrumented, into its own folder.
+        for inherited in [
+            "CARGO_BUILD_BUILD_DIR",
+            "CARGO_BUILD_TARGET_DIR",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_TARGET_DIR",
+            "LLVM_PROFILE_FILE",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "RUSTC_WRAPPER",
+            "RUSTFLAGS",
+        ] {
+            command.env_remove(inherited);
+        }
+        command
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Gate speed-up (2026-12-02): the test programs run at once, not one after another. Each
+/// integration test here ends only when the other has started, so one at a time they
+/// would never end. Everything `cargo test` runs still runs, the documentation test
+/// included, each program as Cargo starts it (the fixture's tests check their folder,
+/// environment and arguments), and its output is printed under Cargo's `Running` line.
+#[test]
+fn test_programs_run_at_once_as_cargo_runs_them_and_documentation_tests_still_run() {
+    let workspace = Workspace::new();
+    let output = workspace
+        .command("4", &[])
+        .env("FIXTURE_AWAIT_first_meet", "second_meet")
+        .env("FIXTURE_AWAIT_second_meet", "first_meet")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    for name in ["first_unit", "first_meet", "second_unit", "second_meet"] {
+        assert!(workspace.noted(name), "{name}: {text}");
+        assert!(text.contains(&format!("{name} ... ok")), "{text}");
+    }
+    assert!(text.contains("Doc-tests first"), "{text}");
+    assert!(
+        text.contains("test first/src/lib.rs - one (line 1) ... ok"),
+        "{text}"
+    );
+    let running = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("Running "))
+        .count();
+    assert_eq!(running, 4, "{text}");
+    assert!(
+        text.contains("Running unittests src/lib.rs (target/debug/deps/first-"),
+        "{text}"
+    );
+    assert!(text.contains("Ran 4 test programs, 4 at a time"), "{text}");
+}
+
+/// A failed program fails the run with Cargo's status and is named as Cargo names it, and
+/// no further program starts: unless `--no-fail-fast` asks for every program.
+#[test]
+fn a_failed_program_fails_the_run_and_stops_it_unless_told_to_go_on() {
+    for (extra, later_ran) in [(&[][..], false), (&["--no-fail-fast"][..], true)] {
+        let workspace = Workspace::new();
+        let output = workspace
+            .command("1", extra)
+            .env("FIXTURE_FAIL", "first_meet")
+            .output()
+            .unwrap();
+        let text = text(&output);
+        assert_eq!(output.status.code(), Some(101), "{text}");
+        assert!(text.contains("first_meet ... FAILED"), "{text}");
+        assert!(
+            text.contains("error: test failed, to rerun pass `-p first --test meet`"),
+            "{text}"
+        );
+        assert!(workspace.noted("first_unit"), "{text}");
+        assert_eq!(workspace.noted("second_unit"), later_ran, "{text}");
+        assert_eq!(workspace.noted("second_meet"), later_ran, "{text}");
+    }
+    let workspace = Workspace::new();
+    let output = workspace
+        .command("1", &[])
+        .env("FIXTURE_FAIL", "second_unit")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert_eq!(output.status.code(), Some(101), "{text}");
+    assert!(
+        text.contains("error: test failed, to rerun pass `-p second --lib`"),
+        "{text}"
+    );
+}
+
+/// A build that fails, or `--no-run`, never starts a test program; the status is Cargo's.
+#[test]
+fn a_failed_build_and_a_build_alone_start_no_program() {
+    let workspace = Workspace::new();
+    let built = workspace.command("2", &["--no-run"]).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built));
+    assert!(!workspace.noted("first_unit"));
+
+    fs::write(
+        workspace.temp.path().join("second/src/lib.rs"),
+        "not rust\n",
+    )
+    .unwrap();
+    let broken = workspace.command("2", &[]).output().unwrap();
+    assert_eq!(broken.status.code(), Some(101), "{}", text(&broken));
+    assert!(!workspace.noted("first_unit"), "{}", text(&broken));
+}
+
+/// A mutant's run sets `CLIMON2_TESTS_ABANDON`: the run then ends at the first failed
+/// program, without waiting for the programs still running, which its caller ends.
+#[test]
+fn an_abandoning_run_ends_at_the_first_failure_while_other_programs_still_run() {
+    let workspace = Workspace::new();
+    let mut child = workspace
+        .command("4", &[])
+        .env("CLIMON2_TESTS_ABANDON", "1")
+        // Waits for a test that never runs: only its caller ends it.
+        .env("FIXTURE_AWAIT_second_meet", "nothing")
+        .env("FIXTURE_AWAIT_first_unit", "second_meet")
+        .env("FIXTURE_FAIL", "first_unit")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = child.id().to_string();
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > GIVE_UP {
+            Command::new("kill")
+                .args(["-KILL", "--", &format!("-{group}")])
+                .status()
+                .unwrap();
+            panic!("the run waited for the program that hangs");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let hung = fs::read_to_string(workspace.notes().join("second_meet")).unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", &hung])
+        .status()
+        .unwrap()
+        .success();
+    Command::new("kill")
+        .args(["-KILL", "--", &format!("-{group}")])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(101));
+    assert!(
+        alive,
+        "the hung program was gone before its caller ended it"
+    );
+}

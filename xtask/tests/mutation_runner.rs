@@ -283,6 +283,41 @@ fn surviving_fast_tests_always_reach_the_full_workspace() {
     }
 }
 
+/// Gate speed-up (2026-12-02): where `CLIMON2_TEST_JOBS` gives a number, each stage's
+/// tests go through `parallel-tests.py`, which has Cargo list the test programs under a
+/// test runner (`--config`) and runs that many at once. The stages, their order and what
+/// kills a mutant stay as they are, and builds still go straight to Cargo.
+#[test]
+fn stages_run_their_test_programs_at_once_where_told_how_many() {
+    for (failure, stages) in [
+        ("", vec!["unit", "integration", "full"]),
+        ("integration", vec!["unit", "integration"]),
+    ] {
+        let fixture = Fixture::new()
+            .with("CLIMON2_TEST_JOBS", "3")
+            .with("MUTATION_RUNNER_FAILURE", failure)
+            .timeouts(&[("--lib", 600.0), ("suite", 600.0)]);
+        let run = fixture.run(&fixture.workspace(OVERLAY));
+        assert_eq!(run.status.success(), failure.is_empty(), "{}", run.output);
+        let (builds, tests): (Vec<_>, Vec<_>) = run
+            .calls
+            .iter()
+            .partition(|call| call.starts_with("build-"));
+        let tested: Vec<_> = tests
+            .iter()
+            .map(|call| call.split_once(' ').unwrap().0)
+            .collect();
+        assert_eq!(tested, stages, "{:?}", run.calls);
+        for call in tests {
+            assert!(call.contains(" --config target."), "{call}");
+            assert!(call.contains("record-test-program.sh"), "{call}");
+        }
+        for call in builds {
+            assert!(!call.contains("--config"), "{call}");
+        }
+    }
+}
+
 /// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
 /// A mutant runs those that name its own package first, so its own tests can kill it before
 /// any other crate's run; the rest keep the suite's order, and so does the unmutated root.
