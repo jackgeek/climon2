@@ -561,9 +561,8 @@ fn connection(
     // link is over, before its socket lingers for the hub monitor's end
     // (#549): a monitor that reads nothing is not linked while it lingers.
     place.authenticated();
-    if let Some(hub) = over(&end, relay, number, address) {
-        logs::link_lost(&hub, noted.cause());
-    }
+    let waited = over(&end, relay, number, address);
+    logs::link_lost(waited.as_deref(), noted.cause());
     forsaken(end.link(), relay, held.key);
     wire.finish();
     held.counted(&end, &wire, relay);
