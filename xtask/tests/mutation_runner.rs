@@ -289,9 +289,8 @@ fn surviving_fast_tests_always_reach_the_full_workspace() {
 #[test]
 fn a_named_suite_runs_the_mutated_packages_tests_first() {
     const SUITE: &str = r#"[["-p","first"],["-p","example","--lib"],["-p","last","-p","example","--test","terminal"],["-p","last"]]"#;
-    let arguments = |selection: &str| {
-        format!("test {selection} --locked --target-dir target/mutation-tests")
-    };
+    let arguments =
+        |selection: &str| format!("test {selection} --locked --target-dir target/mutation-tests");
     let fixture = Fixture::new().with("CLIMON2_MUTATION_SUITE", SUITE);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert!(run.status.success(), "{}", run.output);
@@ -299,7 +298,10 @@ fn a_named_suite_runs_the_mutated_packages_tests_first() {
         run.calls,
         [
             format!("unit {}", arguments("-p example --lib")),
-            format!("integration {}", arguments("-p last -p example --test terminal")),
+            format!(
+                "integration {}",
+                arguments("-p last -p example --test terminal")
+            ),
             format!("full {}", arguments("-p first")),
             format!("full {}", arguments("-p last")),
         ]
@@ -335,7 +337,13 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
         .map(|line| line.split('\t').skip(1).map(str::to_owned).collect())
         .collect();
     let line = |stage: &str, phase: &str, status: &str| {
-        let fields = ["worker-0", "crates/example/src/lib.rs", stage, phase, status];
+        let fields = [
+            "worker-0",
+            "crates/example/src/lib.rs",
+            stage,
+            phase,
+            status,
+        ];
         fields.map(str::to_owned).to_vec()
     };
     let without_seconds: Vec<Vec<String>> = noted
