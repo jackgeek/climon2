@@ -33,6 +33,13 @@ where the file already has one. Where `CLIMON2_TEST_PROGRAM_TIMEOUTS` names a fi
 timeouts by those names, a program that outlives its own is killed and has failed, with
 exit status 124.
 
+Where `CLIMON2_TEST_UNIT_BUDGET` gives a number of seconds, a passing unit-test program
+(one whose `Running` line says `unittests`) that took longer is reported as slow, with
+its slowest tests, found by running it once more with libtest's times. The gate asks for
+this where it measures the library stage: a mutant that makes a unit-test program wait
+is killed only at ten times that program's run, so one slow unit test sets what every
+such mutant costs.
+
 The test programs see none of these variables, nor `CLIMON2_TEST_JOBS`, by which the
 quality scripts are told to use this: a test that runs those scripts decides for
 itself.
@@ -56,8 +63,12 @@ FAILED = 101
 # Set for this script and its callers only, never for a test program.
 PRIVATE = (
     "CLIMON2_TEST_JOBS", "CLIMON2_TESTS_ABANDON", "CLIMON2_TEST_PROGRAM_TIMES",
-    "CLIMON2_TEST_PROGRAM_TIMEOUTS",
+    "CLIMON2_TEST_PROGRAM_TIMEOUTS", "CLIMON2_TEST_UNIT_BUDGET",
 )
+# One passed test with libtest's time for it, as `--report-time` prints it.
+TIMED_TEST = re.compile(r"^test (.+) \.\.\. ok <([0-9.]+)s>$", re.MULTILINE)
+# How many of a slow program's tests are named.
+SLOWEST = 3
 # A test program killed at its timeout exits as `timeout` does.
 TIMED_OUT = 124
 # Cargo's line before it starts a test program: what the program tests, and its path.
@@ -148,10 +159,45 @@ def named(program, heading):
     return f"{program.environment.get('CARGO_PKG_NAME', '?')} {tested}"
 
 
+def unit_budget():
+    """The seconds a unit-test program may take before it is reported, if the caller
+    set any."""
+    budget = os.environ.get("CLIMON2_TEST_UNIT_BUDGET")
+    return None if budget is None else float(budget)
+
+
+def slow_report(program, heading, seconds, budget):
+    """What to say of a passing unit-test program that took `seconds`, over `budget`:
+    its name, and its slowest tests where a second run with libtest's times gives
+    them. Nothing of a program within the budget, or of one that tests no unit."""
+    running = RUNNING.match(heading)
+    if budget is None or seconds <= budget or not (running and running[1]):
+        return None
+    said = (
+        f"Slow unit tests: `{named(program, heading)}` took {seconds:.1f}s, over the "
+        f"{budget:.1f}s a unit-test program may take"
+    )
+    try:
+        timed = subprocess.run(
+            [*program.command, "-Zunstable-options", "--report-time"],
+            cwd=program.folder, env=dict(program.environment, RUSTC_BOOTSTRAP="1"),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=max(60.0, 10 * seconds), text=True, errors="replace",
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        timed = ""
+    tests = sorted(
+        ((float(took), test) for test, took in TIMED_TEST.findall(timed)), reverse=True,
+    )
+    slowest = ", ".join(f"{test} {took:.1f}s" for took, test in tests[:SLOWEST])
+    return f"{said}; its slowest: {slowest}" if slowest else said
+
+
 def run_program(program, heading, timeout=None, times=None):
     """Runs one test program as Cargo would have, prints its output whole under
     `heading`, and returns its exit status: TIMED_OUT once it outlives `timeout`
-    seconds, when it is killed. A passing program's seconds go in `times`, if given."""
+    seconds, when it is killed. A passing program's seconds go in `times`, if given,
+    and a unit-test program over the caller's budget is reported as slow."""
     started = time.monotonic()
     with tempfile.TemporaryFile() as output:
         try:
@@ -162,8 +208,10 @@ def run_program(program, heading, timeout=None, times=None):
             ).returncode
         except subprocess.TimeoutExpired:
             code = TIMED_OUT
+        seconds = time.monotonic() - started
         if code == 0 and times is not None:
-            times[named(program, heading)] = time.monotonic() - started
+            times[named(program, heading)] = seconds
+        slow = slow_report(program, heading, seconds, unit_budget()) if code == 0 else None
         with PRINTING:
             print(heading, flush=True)
             output.seek(0)
@@ -173,6 +221,8 @@ def run_program(program, heading, timeout=None, times=None):
                     f"Killed `{named(program, heading)}`: "
                     f"it outlived its {timeout:.1f}s program timeout"
                 )
+            if slow is not None:
+                print(slow)
             if code:
                 print(f"error: test failed, to rerun pass `{rerun(program, heading)}`")
             if code < 0:
