@@ -117,7 +117,9 @@ fn gapped() -> Value {
 /// The link through `cutting`'s connection `connection` goes silent to the
 /// hub monitor, which loses it and closes it; the relay leaves every
 /// session at once, and `during` runs in the gap before the hub monitor's
-/// redial links again.
+/// redial links again. The proxy refuses the redials until `during` is
+/// over, so the gap lasts as long as `during` takes, however slow the
+/// machine.
 fn gap(
     relay: &mut RelayHome,
     monitor: &mut Terminal,
@@ -125,10 +127,12 @@ fn gap(
     connection: usize,
     during: impl FnOnce(&RelayHome),
 ) {
+    cutting.proxy.refuse(true);
     cutting.cut(connection, Direction::ToHub);
     shows(monitor, RECONNECTING);
     relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
     during(relay);
+    cutting.proxy.refuse(false);
     relay.wait_for(&format!(" Linked with {}", host_name()));
     hides(monitor, RECONNECTING);
 }
