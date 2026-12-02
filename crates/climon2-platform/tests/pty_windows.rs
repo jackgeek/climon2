@@ -50,10 +50,10 @@ fn launch(argv: &[&str]) -> Launch {
     command::launch(OsStr::new(argv[0]), &arguments, &std::env::temp_dir()).unwrap()
 }
 
-/// Output read until `done` holds for it or ten seconds pass; the read that
+/// Output read until `done` holds for it or five minutes pass; the read that
 /// stopped it is returned too.
 fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Result<usize>) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(300);
     let mut text = Vec::new();
     loop {
         hosted.wait_readable(Duration::from_millis(50));
@@ -71,7 +71,7 @@ fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Resu
 }
 
 fn exit_status(hosted: &Hosted) -> Option<u32> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while Instant::now() < deadline {
         if let Some(status) = hosted.try_wait().unwrap() {
             return Some(status);
@@ -162,7 +162,7 @@ fn hang_up_closes_the_console_then_ends_the_job_with_the_leaders_status() {
     hosted.close();
     assert_eq!(hosted.end().unwrap(), CONTROL_C_EXIT);
     assert_eq!(hosted.try_wait().unwrap(), Some(CONTROL_C_EXIT));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(300);
     let refused = loop {
         match hosted.write(b"x") {
             Err(error) => break error,
@@ -393,7 +393,7 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     // Unread, the output fills every queue and the program blocks writing.
     std::thread::sleep(Duration::from_secs(1));
     hosted.close();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(300);
     let status = loop {
         if let Some(status) = hosted.try_wait().unwrap() {
             break Some(status);

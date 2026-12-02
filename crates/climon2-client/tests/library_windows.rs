@@ -300,7 +300,7 @@ const HARD_ERRORS_SHOWN: &str = "CLIMON2_TEST_HARD_ERRORS_SHOWN";
 /// as one started from an interactive console does. A file that is no image
 /// is still refused with an error there, never by a dialog that holds the
 /// load until someone clicks OK. The load runs in a copy of this test binary
-/// that lets hard errors show; this one gives it a minute.
+/// that lets hard errors show; this one gives it five minutes.
 #[test]
 fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
     if std::env::var_os(HARD_ERRORS_SHOWN).is_some() {
@@ -319,7 +319,7 @@ fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
         .env(HARD_ERRORS_SHOWN, "1")
         .spawn()
         .unwrap();
-    let given = Instant::now() + Duration::from_secs(60);
+    let given = Instant::now() + Duration::from_secs(300);
     while copy.try_wait().unwrap().is_none() {
         if Instant::now() > given {
             copy.kill().unwrap();

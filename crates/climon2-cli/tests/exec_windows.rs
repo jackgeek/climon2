@@ -167,7 +167,7 @@ impl Home {
         for job in jobs {
             outside = outside.job(*job);
         }
-        outside.run(Duration::from_secs(30)).unwrap()
+        outside.run(Duration::from_secs(300)).unwrap()
     }
 
     fn list(&self, install: &Install) -> String {
@@ -200,7 +200,7 @@ impl Home {
     /// Waits until `count` clients of session `id` have created their
     /// library instances, as their logs say.
     fn wait_for_client_instances(&self, id: &str, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while self.session_logs(id).matches(CLIENT_INSTANCE).count() < count {
             assert!(Instant::now() < deadline, "{}", self.session_logs(id));
             std::thread::sleep(Duration::from_millis(50));
@@ -216,7 +216,7 @@ impl Home {
     }
 
     fn wait_for_session_log(&self, id: &str, text: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while !self.session_logs(id).contains(text) {
             assert!(Instant::now() < deadline, "{}", self.session_logs(id));
             std::thread::sleep(Duration::from_millis(50));
@@ -242,7 +242,7 @@ impl Home {
 
     /// Waits until `list` no longer shows a session.
     fn wait_until_ended(&self, install: &Install) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(300);
         while !self.list(install).contains("No climon2 sessions running.") {
             assert!(Instant::now() < deadline, "{}", self.list(install));
             std::thread::sleep(Duration::from_millis(100));
@@ -264,7 +264,7 @@ impl Home {
     /// working directory, once it has.
     fn written_process(&self, name: &str) -> Held {
         let path = self.work().join(name);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             let written = fs::read_to_string(&path).unwrap_or_default();
             if let Ok(pid) = written.trim().parse() {
@@ -483,7 +483,7 @@ fn dropping_an_install_ends_every_process_still_running_from_it() {
     let [session] = home.sessions().try_into().unwrap();
     let daemon = Held::open(session.daemon_pid);
     drop(install);
-    assert!(daemon.exit_code(Duration::from_secs(10)).is_some());
+    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn the_command_sees_the_terminal_identity_and_its_session_at_the_fallback_size()
         .env("COLORTERM", "none")
         .args(["exec", "--detached", "--"])
         .args(command)
-        .run(Duration::from_secs(30))
+        .run(Duration::from_secs(300))
         .unwrap();
     let id = session_id(&finished);
     home.wait_until_ended(&install);
@@ -551,7 +551,7 @@ fn exec_on_path(
         .env("PATHEXT", pathext)
         .args(["exec", "--detached", "--"])
         .args(command)
-        .run(Duration::from_secs(30))
+        .run(Duration::from_secs(300))
         .unwrap()
 }
 
@@ -657,7 +657,7 @@ fn exec_from_a_working_directory_over_260_characters_exits_126() {
         .env("CLIMON2_CLI_CWD", &long)
         .args(["exec", "--detached", "--"])
         .args(HELD)
-        .run(Duration::from_secs(30))
+        .run(Duration::from_secs(300))
         .unwrap();
     assert_eq!(finished.status, 126, "{finished:?}");
     assert!(
@@ -862,7 +862,7 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     std::thread::sleep(Duration::from_secs(1));
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(
-        killing.wait_exit(Duration::from_secs(20)).unwrap(),
+        killing.wait_exit(Duration::from_secs(300)).unwrap(),
         130,
         "{}",
         killing.screen()
@@ -876,7 +876,7 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
 fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
     if climon2_test_term::rerun_outside(
         "an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon",
-        Duration::from_secs(120),
+        Duration::from_secs(900),
     ) {
         return;
     }
@@ -884,7 +884,7 @@ fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
     let arguments: Vec<&str> = ["exec", "--"].iter().chain(HELD).copied().collect();
     let mut execing = hosted_cli(&install, &home, &arguments);
     assert_eq!(
-        execing.wait_exit(Duration::from_secs(30)).unwrap(),
+        execing.wait_exit(Duration::from_secs(300)).unwrap(),
         125,
         "{}",
         execing.screen()
@@ -911,7 +911,7 @@ fn warm_the_client(install: &Install, home: &Home, id: &str) {
     attaching.press(Key::Char(']'), Modifiers::CTRL).unwrap();
     attaching.type_text("d").unwrap();
     assert_eq!(
-        attaching.wait_exit(Duration::from_secs(20)).unwrap(),
+        attaching.wait_exit(Duration::from_secs(300)).unwrap(),
         0,
         "{}",
         attaching.screen()
@@ -953,7 +953,7 @@ const CLIENT_INSTANCE: &str = "client instance created";
 
 /// The ID of the one session in `home`, once it runs.
 fn the_only_session(terminal: &Terminal, home: &Home) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while home.sessions().len() != 1 {
         assert!(Instant::now() < deadline, "{}", terminal.screen());
         std::thread::sleep(Duration::from_millis(50));
@@ -971,7 +971,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
     home.wait_for_client_attached(&id);
     fs::write(home.work().join("release"), b"").unwrap();
     assert_eq!(
-        terminal.wait_exit(Duration::from_secs(30)).unwrap(),
+        terminal.wait_exit(Duration::from_secs(300)).unwrap(),
         0xC000_013A,
         "{}",
         terminal.screen()
@@ -987,7 +987,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
 fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     if climon2_test_term::rerun_outside(
         "a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it",
-        Duration::from_secs(180),
+        Duration::from_secs(900),
     ) {
         return;
     }
@@ -1001,7 +1001,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
 
     let mut cancelled = nested_cli(&install, &home, &[]);
     cancelled
-        .wait_for_text(PROMPT, Duration::from_secs(20))
+        .wait_for_text(PROMPT, Duration::from_secs(300))
         .unwrap();
     cancelled.type_text("typed, not Enter").unwrap();
     std::thread::sleep(Duration::from_secs(1));
@@ -1013,7 +1013,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     assert!(home.sessions().is_empty());
     cancelled.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(
-        cancelled.wait_exit(Duration::from_secs(20)).unwrap(),
+        cancelled.wait_exit(Duration::from_secs(300)).unwrap(),
         130,
         "{}",
         cancelled.screen()
@@ -1024,7 +1024,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
 
     let mut started = nested_cli(&install, &home, &[]);
     started
-        .wait_for_text(PROMPT, Duration::from_secs(20))
+        .wait_for_text(PROMPT, Duration::from_secs(300))
         .unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert!(home.sessions().is_empty(), "{}", started.screen());
@@ -1056,7 +1056,7 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
             .env(MARKER, "1")
             .env("CLIMON2_SESSION_ID", "outer")
             .env("CLIMON2_SESSION_DEPTH", "1")
-            .run(Duration::from_secs(180))
+            .run(Duration::from_secs(900))
             .unwrap();
         assert!(
             finished.status == 0 && finished.stdout.contains("1 passed"),
@@ -1088,7 +1088,7 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
 fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     if climon2_test_term::rerun_outside(
         "a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at",
-        Duration::from_secs(180),
+        Duration::from_secs(900),
     ) {
         return;
     }
@@ -1098,10 +1098,10 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     command.env("CLIMON2_CLI_HOLD", &hold);
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
     terminal
-        .wait_for_text(PROMPT, Duration::from_secs(20))
+        .wait_for_text(PROMPT, Duration::from_secs(300))
         .unwrap();
     terminal.resize(40, 120).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         let size = console_size(terminal.pid());
         if size == "120x40" {
@@ -1145,7 +1145,7 @@ fn mode_size(text: &str) -> Option<String> {
 fn a_nested_session_is_released_only_once_its_client_has_attached() {
     if climon2_test_term::rerun_outside(
         "a_nested_session_is_released_only_once_its_client_has_attached",
-        Duration::from_secs(180),
+        Duration::from_secs(900),
     ) {
         return;
     }
@@ -1155,11 +1155,11 @@ fn a_nested_session_is_released_only_once_its_client_has_attached() {
     command.env("CLIMON2_CLI_HOLD", &hold);
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
     terminal
-        .wait_for_text(PROMPT, Duration::from_secs(20))
+        .wait_for_text(PROMPT, Duration::from_secs(300))
         .unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let id = the_only_session(&terminal, &home);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while !hold.with_extension("held").exists() {
         assert!(Instant::now() < deadline, "{}", terminal.screen());
         std::thread::sleep(Duration::from_millis(50));

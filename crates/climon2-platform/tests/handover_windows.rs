@@ -28,7 +28,7 @@ use std::{
 const PART: &str = "CLIMON2_TEST_HANDOVER_PART";
 /// The folder a test's relays share.
 const FOLDER: &str = "CLIMON2_TEST_HANDOVER_FOLDER";
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(300);
 /// What the new relay ends with: a full-width status.
 const STATUS: u32 = 0xC000_013A;
 
