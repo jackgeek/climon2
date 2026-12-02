@@ -15,6 +15,13 @@
 //! standard output and error going to files, waits for it, and writes its
 //! exit status beside them.
 //!
+//! The relay starts the program with a console of its own that is never
+//! shown (`CREATE_NO_WINDOW`), as a script run in a terminal has one. Every
+//! console program a test run there starts shares that console. Without one,
+//! each of them needed a new console: on a desktop where Windows Terminal is
+//! the default terminal each opened a window, hundreds in a test file, and
+//! creating a console sometimes held a program back 13 to 15 seconds.
+//!
 //! This is test code: it must pass its own tests in the Windows Test job and
 //! is outside CRAP and mutation (docs/for-humans/windows/quality.md).
 
@@ -32,7 +39,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
     System::Threading::{
-        CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
         InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
@@ -393,7 +400,7 @@ fn create(
             ptr::null(),
             ptr::null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
             environment.as_ptr().cast(),
             directory.as_ptr(),
             &startup.StartupInfo,
