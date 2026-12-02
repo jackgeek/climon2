@@ -21,6 +21,8 @@ Features are incomplete if they are not tested by automated testing.
   - Assert an upper time bound only on a clock the test moves (a hook clock),
     never on real elapsed time. A bound the spec states stays, on such a clock.
   - Pace a test by events, not by sleeps.
+  - `cargo test -p xtask --test test_timing` checks these rules on the source
+    of every test; `xtask/tests/test_timing.rs` states what it reads.
 
 When executable or dynamic-library artifacts, their consumption relationships,
 or their architecture decisions change, update `docs/for-humans/architecture/runtime-artifacts.md`.
