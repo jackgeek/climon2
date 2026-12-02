@@ -795,6 +795,10 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         served.drop_link();
         until(&mut monitor, |monitor| !running(monitor));
         if away_and_back {
+            // The row says its link is lost as soon as the link ends, which can be
+            // before the session's client has ended. The selection moves during the
+            // gap only once both have happened: the history shows then, not the view.
+            until(&mut monitor, |monitor| !shows_view(monitor));
             monitor.act(select(&local), Instant::now(), &Fake);
             monitor.act(select(&remote), Instant::now(), &Fake);
         }

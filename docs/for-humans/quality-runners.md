@@ -439,8 +439,9 @@ sudo pacman -S --needed base-devel git rustup python clang shellcheck vim less
 ```
 
 `/bin/bash` must be GNU bash 5, which it is on Arch. The workflow runs the
-Linux gate with four mutation workers (`CLIMON2_MUTATION_WORKERS`); see
-[Sharing the PC](#sharing-the-pc).
+Linux gate with two mutation workers (`CLIMON2_MUTATION_WORKERS`); see
+[Sharing the PC](#sharing-the-pc) and
+[Test programs at once](#test-programs-at-once).
 
 ### Windows VM
 
@@ -599,7 +600,10 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 The Linux gate and the Windows gate run on the same PC, the Windows one
 inside the VM, and they run at the same time, except on a Stack W branch,
 where the Windows gate waits for the Linux one. So the workflow limits their
-mutation workers, set in `quality.yml`: four on Linux, eight on Windows.
+mutation workers, set in `quality.yml`: two on Linux, eight on Windows. Linux
+had four until 2026-12-02, when its workers began to run several test
+programs at once (see [Test programs at once](#test-programs-at-once)); what
+follows is how the counts were first found.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.
@@ -667,7 +671,10 @@ The workers share 16 because more fails tests: with 8 workers running 8
 programs each, the PC's load average passed 250 and every suite of a load
 round failed on tests that ran out of time. Fewer workers with more programs
 each make the gate's unloaded runs of the suite faster, since those runs use
-a worker's number.
+a worker's number. So the Linux gate has two workers, in `quality.yml` and
+when `CLIMON2_MUTATION_WORKERS` is unset (owner decision, 2026-12-02): the
+same gate of 10 mutants took 41 minutes with eight workers and under 20 with
+two.
 
 A mutant's run stops at its first failing test program and ends the others,
 so a killed mutant costs no more than that program.
