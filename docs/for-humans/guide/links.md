@@ -89,6 +89,12 @@ relay already has that name, the monitor adds a number, such as `buildbox-2`.
 Pairing the same relay again (for a relay that forgot this monitor, which shows
 `Pair again`) needs only the name or address: `c2 monitor pair buildbox`.
 
+A pairing belongs to your climon2 home, not to the monitor or the command that
+made it. Every monitor of the home links with it, with no PIN: the ones
+running now, and any you start later, even after closing them all. Pairing
+again keeps the relay's name and address, and every running monitor links
+with the new pairing at once.
+
 ## What the monitor shows
 
 Once the hub monitor is running, `c2 monitor` dials every relay it remembers.
@@ -206,6 +212,9 @@ link is down you can read its history, which is read-only, and the monitor
 connects to the session again when the link returns. Anything you typed while
 the link was down is not sent, and neither is a copy the session made. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
+Every monitor of the home shows it within a second of the first one learning
+it, and none dials the relay until you do. One new pairing clears it for all
+of them.
 
 ## Limits
 

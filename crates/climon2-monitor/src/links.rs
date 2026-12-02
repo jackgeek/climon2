@@ -428,7 +428,10 @@ fn record(
     let now = clock::wall().as_secs();
     let relay_key = PublicKey::from_bytes(*met.relay.key());
     let suggested = display_name(met.relay.name());
-    let found = find(relays.records(), &relay_key).map(|known| known.name.clone());
+    let before = find(relays.records(), &relay_key);
+    let found = before.map(|known| known.name.clone());
+    // When the home last linked never moves backwards (spec #705, M4).
+    let linked = before.and_then(|known| known.last_linked_at).max(Some(now));
     let known = found.is_some();
     let name = name
         .map(str::to_owned)
@@ -441,7 +444,7 @@ fn record(
         public_key: StoredKey::new(*met.own.public().as_bytes()),
         private_key: met.private,
         paired_at: now,
-        last_linked_at: Some(now),
+        last_linked_at: linked,
         disconnected: false,
         forgotten_by_relay: false,
     };

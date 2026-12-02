@@ -287,10 +287,13 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   - `relays.json` (`RELAYS_FILE`), a hub monitor's record per relay:
     `{"version":1,"relays":[...]}`, each relay
     `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>}`.
-    `public_key` and `private_key` are the hub monitor's keypair for that
-    pairing. `forgotten_by_relay` is true once the relay answered "not
-    paired": the relay is shown as `Pair again` and never dialled until a new
-    pairing replaces the record (#507).
+    `public_key` and `private_key` are the home's keypair for that
+    pairing, which every monitor of the home dials with (#710).
+    `forgotten_by_relay` is true once the relay answered any monitor of the
+    home "not paired": every monitor shows the relay as `Pair again` and
+    none dials it until a new pairing replaces the record (#507, #710).
+    `last_linked_at` is when any monitor of the home last linked with the
+    relay; every monitor writes it, and it never moves backwards.
   - A status file, one per running hub monitor, named by its caller: the
     monitor library writes `status/<name>.json` for `c2 monitor list`
     (#712). Each holds the live state of that monitor's links:

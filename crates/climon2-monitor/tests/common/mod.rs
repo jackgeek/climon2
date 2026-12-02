@@ -302,16 +302,52 @@ impl TestRelay {
         })
     }
 
+    /// Takes the next connection a hub monitor makes and answers nothing
+    /// on it, as a relay that does not answer: the dial stays under way
+    /// for as long as the hub monitor's clock lets it.
+    pub fn unanswered(&self) -> Unanswered {
+        let mut stream = next_dial(&self.listener);
+        let read = Unanswered::read(&mut stream);
+        assert!(read > 0, "the hub monitor sent nothing");
+        Unanswered(stream)
+    }
+
     /// Whether a hub monitor connects within `wait`.
     pub fn dialled_within(&self, wait: Duration) -> bool {
         self.listener.accept(wait).is_ok()
     }
 }
 
-/// The next connection made to `listener`, given up after [`GENEROUS`].
-/// Two monitors of one home are served at once (#709), each by a thread of
-/// its own waiting here: a connection wakes both, one takes it, and the
-/// other goes on waiting for the next.
+/// A connection a hub monitor made that the relay never answers.
+pub struct Unanswered(LinkStream);
+
+impl Unanswered {
+    /// What the hub monitor sends next: how many bytes, and none once it
+    /// has left the connection.
+    fn read(stream: &mut LinkStream) -> usize {
+        let deadline = Instant::now() + GENEROUS;
+        let mut buffer = [0; 4096];
+        loop {
+            match stream.read(&mut buffer, Duration::from_millis(50)) {
+                Ok(read) => return read,
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    assert!(Instant::now() < deadline, "the hub monitor went quiet");
+                }
+                Err(_) => return 0,
+            }
+        }
+    }
+
+    /// Waits until the hub monitor has left the connection.
+    pub fn left(mut self) {
+        while Self::read(&mut self.0) > 0 {}
+    }
+}
+
+/// The next connection made to `listener`, given up after [`GENEROUS`]. Two monitors
+/// of one home are served at once (#709), each by a thread of its own
+/// waiting here: a connection wakes both, one takes it, and the other
+/// goes on waiting for the next.
 fn next_dial(listener: &LinkListener) -> LinkStream {
     let deadline = Instant::now() + GENEROUS;
     loop {
