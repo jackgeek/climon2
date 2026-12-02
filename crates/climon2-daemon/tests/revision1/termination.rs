@@ -623,6 +623,7 @@ fn a_restoration_in_progress_when_the_drain_ends_completes_before_command_final(
 /// A ready controller whose 600-column host is wider than the session's
 /// 500-column limit, so it is served a derived presentation.
 fn derived_controller(session: &Session) -> Attached {
+    session.size_checked();
     let mut attached = Attached::open(session, geometry(600, 37), &[], geometry(500, 37));
     attached.confirm_ready();
     attached.until_displayed(b"fixture-ready", 1);
