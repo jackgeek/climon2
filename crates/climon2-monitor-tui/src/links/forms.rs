@@ -225,12 +225,16 @@ impl Naming {
 }
 
 /// Editing a relay's name and address in one form, with no PIN (#474,
-/// item 11).
+/// item 11). It writes only the fields its user changed (spec #705, M1):
+/// a form left open does not undo what another monitor of the home
+/// changed meanwhile.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Editing {
     pub(crate) relay: PublicKey,
     pub(crate) name: Field,
     pub(crate) address: Field,
+    /// The name and the address the form opened with.
+    opened: (String, String),
     /// The address field has the focus.
     pub(crate) on_address: bool,
     pub(crate) error: Option<String>,
@@ -242,6 +246,7 @@ impl Editing {
             relay: relay.relay,
             name: Field::holding(&relay.name),
             address: Field::holding(&relay.address),
+            opened: (relay.name.clone(), relay.address.clone()),
             on_address: false,
             error: None,
         }
@@ -275,16 +280,22 @@ impl Editing {
         }
     }
 
+    /// Enter: each field its user changed is asked for, and no other; a
+    /// form with nothing changed closes, asking for nothing.
     fn submit(self) -> Step {
-        let asked = Linking::Relay(
-            self.relay,
-            Change::Edit {
-                name: Some(self.name.text().to_owned()),
-                address: Some(self.address.text().to_owned()),
-            },
-        );
+        let name = changed(&self.name, &self.opened.0);
+        let address = changed(&self.address, &self.opened.1);
+        if name.is_none() && address.is_none() {
+            return (None, None);
+        }
+        let asked = Linking::Relay(self.relay, Change::Edit { name, address });
         (Some(Form::Edit(self)), Some(asked))
     }
+}
+
+/// What `field` holds, if it is not what it `opened` with.
+fn changed(field: &Field, opened: &str) -> Option<String> {
+    (field.text() != opened).then(|| field.text().to_owned())
 }
 
 /// The forget confirmation (#474, item 13): Cancel first with the focus,

@@ -3,7 +3,9 @@
 //! disconnected one is known as its record now says, and a forgotten one
 //! is no longer listed, marked or heard. Its link thread reads the store
 //! itself, so a changed address is dialled at once and a forgotten relay's
-//! link closes.
+//! link closes. The store decides what a change comes to (spec #705, M1):
+//! each is a read-modify-write of the record as it stands there, under
+//! the store's lock.
 use super::{Known, Remote, Standing, first};
 use crate::relays::{self, RelayView};
 use climon2_core::pairing::Relay;
@@ -14,15 +16,14 @@ use std::io;
 pub(crate) const FORGOTTEN: &str = "this relay is no longer remembered";
 
 impl Remote {
-    /// Every remembered relay, as the links dialog lists it now: read-only
-    /// and with no live state while another monitor holds the links (D14).
+    /// Every remembered relay, as the links dialog lists it now, with the
+    /// live state of this monitor's own link to it (M7).
     pub(crate) fn listed(&self) -> Vec<RelayView> {
         let now = self.clock.now();
         let standing = |known: &Known| self.standing(&known.key).unwrap_or(Standing::Dialling);
-        let shown = [relays::live, relays::read_only][usize::from(self.held_elsewhere())];
         let listed = self.relays.iter();
         listed
-            .map(|known| shown(relays::view(known, standing(known), now)))
+            .map(|known| relays::view(known, standing(known), now))
             .collect()
     }
 
@@ -41,23 +42,24 @@ impl Remote {
 
     /// Disconnects the remembered relay with key `relay` in the store, or
     /// reconnects it when `disconnected` is false, and knows it so; or why
-    /// not. A relay already so is left as it is.
+    /// not. The store decides (M1): the change is made to the record as it
+    /// stands there, whatever this monitor last read of it, so a relay
+    /// another monitor forgot meanwhile is refused as no longer
+    /// remembered.
     pub(crate) fn disconnect(
         &mut self,
         relay: &PublicKey,
         disconnected: bool,
     ) -> Result<(), String> {
-        let known = self.known(relay).ok_or(FORGOTTEN)?;
-        if known.disconnected == disconnected {
-            return Ok(());
-        }
+        self.known(relay).ok_or(FORGOTTEN)?;
         let record = store::disconnect(&self.home, relay, disconnected)?;
         self.changed(&record);
         Ok(())
     }
 
     /// Forgets the remembered relay with key `relay` in the store, and
-    /// here; or why not.
+    /// here; or why not. One another monitor forgot already is forgotten
+    /// here too, and that is no error (M1).
     pub(crate) fn forget(&mut self, relay: &PublicKey) -> Result<(), String> {
         store::forget(&self.home, relay)?;
         self.forgotten(relay);

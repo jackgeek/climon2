@@ -20,10 +20,6 @@ fn changed(done: Result<(), String>) -> Option<LinkNews> {
     Some(done.map_or_else(LinkNews::Refused, |()| LinkNews::Changed))
 }
 
-/// Why no link action is taken while another monitor holds the links
-/// (D14).
-const ELSEWHERE: &str = "another monitor holds this home's links";
-
 /// Why a relay that forgot this hub monitor is not reconnected.
 const PAIR_FIRST: &str = "the relay no longer remembers this monitor: pair with it again";
 
@@ -31,9 +27,6 @@ impl Monitor {
     /// Does what `linking` asks, and tells its consumer what that came to,
     /// at once, or for a pairing once it ends.
     pub(super) fn link(&mut self, linking: Linking) {
-        if self.remote.held_elsewhere() {
-            return self.tell(Some(LinkNews::Refused(ELSEWHERE.to_owned())));
-        }
         let news = match linking {
             Linking::Pair { address, pin } => {
                 self.remote.pair(address, pin).err().map(LinkNews::Unpaired)
@@ -117,8 +110,9 @@ impl Monitor {
         }
     }
 
-    /// What other processes changed of the store, and of who holds the
-    /// links, since the last step (#513, ST14): a relay paired is named
+    /// What other processes, another monitor of this home among them,
+    /// changed of the store since the last step (#513, ST14; #709, M6): a
+    /// relay paired is named
     /// and dialled, one renamed is named anew, one reconnected is dialled,
     /// and one forgotten loses its rows.
     pub(super) fn watched(&mut self) {

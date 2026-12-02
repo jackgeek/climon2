@@ -728,6 +728,42 @@ mod tests {
         assert_eq!(dialog.form, None);
     }
 
+    /// STO-05 (spec #705, M1): the edit form asks only for the fields its
+    /// user changed, so one left open does not undo a rename another
+    /// monitor of the home made meanwhile; with nothing changed, or a
+    /// change typed back, it closes and asks for nothing.
+    #[test]
+    fn sto_05_the_edit_form_asks_only_for_the_fields_its_user_changed() {
+        let listed = relays();
+        let edit = |keys: &[Routed]| {
+            let mut dialog = opened();
+            let mut all = vec![DOWN, key(b"e")];
+            all.extend_from_slice(keys);
+            all.push(enter());
+            let asked = inputs(&mut dialog, &all, &listed);
+            (asked, dialog.form.is_some())
+        };
+        let change = |name: Option<&str>, address: Option<&str>| {
+            let (name, address) = (name.map(str::to_owned), address.map(str::to_owned));
+            vec![Linking::Relay(
+                listed[1].relay,
+                Change::Edit { name, address },
+            )]
+        };
+        let (name, address) = (listed[1].name.clone(), listed[1].address.clone());
+        let (named, moved) = (format!("{name}2"), format!("{address}3"));
+
+        let only_address = [key(b"	"), key(b"3")];
+        assert_eq!(edit(&only_address), (change(None, Some(&moved)), true));
+        let only_name = [key(b"2")];
+        assert_eq!(edit(&only_name), (change(Some(&named), None), true));
+        let each = [key(b"2"), key(b"	"), key(b"3")];
+        assert_eq!(edit(&each), (change(Some(&named), Some(&moved)), true));
+        assert_eq!(edit(&[]), (Vec::new(), false));
+        let typed_back = [key(b"2"), key(b""), key(b"	"), key(b"3"), key(b"")];
+        assert_eq!(edit(&typed_back), (Vec::new(), false));
+    }
+
     /// DLG-02 (#474, item 13): Del asks to forget the highlighted relay,
     /// Cancel focused, saying what forgetting does; Tab, Left and Right move
     /// the focus, Enter acts on it and Escape cancels.

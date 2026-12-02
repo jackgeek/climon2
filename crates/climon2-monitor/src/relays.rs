@@ -107,23 +107,6 @@ pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView
     }
 }
 
-/// `view` as a monitor holding the links lists it.
-pub(crate) fn live(view: RelayView) -> RelayView {
-    view
-}
-
-/// `view` as a monitor that does not hold the links lists it (#513, D14):
-/// with no live state, `-` for its state, and no action offered.
-pub(crate) fn read_only(view: RelayView) -> RelayView {
-    RelayView {
-        state: "-",
-        release: None,
-        down: None,
-        offers: Offers::default(),
-        ..view
-    }
-}
-
 /// The state a relay's link standing as `standing` shows.
 pub(crate) fn state(standing: Standing) -> &'static str {
     match standing {

@@ -1,12 +1,12 @@
-//! #513 (CMD-04, STO-07; resolution #478, items 21-23; resolution #407,
-//! item 7): `c2 monitor list` through the monitor library's own interface.
-//! Each remembered relay is listed with its name, state, release, address,
-//! when it last linked, key fingerprint and pairing date, and why its link
-//! is down. Live state comes from `links/links-status.json`, trusted only
-//! while a monitor holds the links lock, `links/monitor.lock`; otherwise
-//! the state is what the store knows. The status files here are written
-//! through the store's own format, as the monitor holding the links writes
-//! them.
+//! #513, #709 (CMD-04, STO-07; resolution #478, items 21-23; resolution
+//! #407, item 7; spec #705, M7): `c2 monitor list` through the monitor
+//! library's own interface. Each remembered relay is listed with its name,
+//! state, release, address, when it last linked, key fingerprint and
+//! pairing date, and why its link is down. No monitor holds a home's links
+//! (M7), so the state is what the store knows, whether or not a monitor
+//! runs, until each monitor writes a status file of its own (#712). A
+//! `links/links-status.json` and a `links/monitor.lock` left by an earlier
+//! build are ignored, and neither is made.
 
 use climon2_core::{
     layout::HomeLayout,
@@ -90,7 +90,8 @@ fn three(home: &HomeLayout) -> [Relay; 3] {
     relays
 }
 
-/// CM23 (CMD-04): with no monitor holding the links, each relay is listed
+/// CM23 (CMD-04), STO-07 (Monitor, the hub monitor's side): each relay is
+/// listed with its name, fingerprint, dates and address, and its state
 /// as the store knows it: `Disconnected` and `Pair again` with why, and `-`
 /// for the state and release of a connected one.
 #[test]
@@ -112,100 +113,50 @@ fn cmd_04_with_no_monitor_the_store_gives_what_it_knows() {
     );
 }
 
-/// CM23 (CMD-04): a status file left behind by a monitor that no longer
-/// holds the links is not trusted.
+/// CMD-04 (spec #705, M7, story 45): a `links/links-status.json` and a
+/// `links/monitor.lock` an earlier build left behind are ignored, whatever
+/// they hold and whoever holds the lock; `list` reads neither, takes no
+/// lock, and makes neither file.
 #[test]
-fn cmd_04_a_stale_status_file_is_not_trusted() {
+fn cmd_04_leftover_status_and_lock_files_are_ignored() {
     let (_directory, home) = home();
-    let [buildbox, ..] = three(&home);
-    let statuses = [status(1, "Linked", Some("1.2.3"), None)];
-    pairing::save_links_status(&store(&home), &statuses).unwrap();
-    let listed_now = listing::list(&home).unwrap();
-    assert_eq!(listed_now[0], listed(&buildbox, None, None, None));
-    // Listing took nothing from a monitor starting later.
-    let home_lock::Taken::Held(_) = home_lock::take(&home.links().join("monitor.lock")).unwrap()
-    else {
-        panic!("list left the links lock held");
-    };
-}
+    let [buildbox, laptop, _] = three(&home);
+    let before = listing::list(&home).unwrap();
+    let made = |name: &str| home.links().join(name).exists();
+    assert!(!made("monitor.lock") && !made("links-status.json"));
 
-/// CM21-22 (CMD-04, STO-07): while a monitor holds the links, each relay's
-/// live state, release and why come from the status file, except what its
-/// user's store says overrides: a disconnected relay is `Disconnected` and
-/// one that forgot this monitor is `Pair again`, however its link stood.
-/// A relay the status does not mention yet has no live state.
-///
-/// STO-07 (Monitor, the hub monitor's side): each pairing's name,
-/// fingerprint, dates, address and state.
-#[test]
-fn cmd_04_a_monitor_holding_the_links_gives_their_live_state() {
-    let (_directory, home) = home();
-    let [buildbox, laptop, yak] = three(&home);
-    let mut fourth = relay("ox", 4);
-    fourth.last_linked_at = None;
-    remember(
-        &home,
-        &[
-            buildbox.clone(),
-            laptop.clone(),
-            yak.clone(),
-            fourth.clone(),
-        ],
-    );
+    let statuses = [
+        status(1, "Linked", Some("1.2.3"), None),
+        status(2, "Linked", Some("1.2.4"), None),
+    ];
+    pairing::save_links_status(&store(&home), &statuses).unwrap();
+    // An earlier build's monitor, still running, holds its lock.
     let home_lock::Taken::Held(_holding) =
         home_lock::take(&home.links().join("monitor.lock")).unwrap()
     else {
-        panic!("nothing else holds the links");
+        panic!("nothing else holds the old lock");
     };
-    let statuses = [
-        status(1, "On hold", Some("1.2.3"), Some("on hold")),
-        status(2, "Linked", Some("1.2.4"), None),
-        status(3, "Link lost", None, Some("link lost")),
-    ];
-    pairing::save_links_status(&store(&home), &statuses).unwrap();
+    let listed_now = listing::list(&home).unwrap();
+    assert_eq!(listed_now, before);
+    assert_eq!(listed_now[0], listed(&buildbox, None, None, None));
     assert_eq!(
-        listing::list(&home).unwrap(),
-        [
-            listed(&buildbox, Some("On hold"), Some("1.2.3"), Some("on hold")),
-            listed(
-                &laptop,
-                Some("Disconnected"),
-                Some("1.2.4"),
-                Some("disconnected")
-            ),
-            listed(
-                &yak,
-                Some("Pair again"),
-                None,
-                Some("the relay no longer remembers this monitor")
-            ),
-            listed(&fourth, None, None, None),
-        ]
+        listed_now[1],
+        listed(&laptop, Some("Disconnected"), None, Some("disconnected"))
     );
+
+    // A damaged leftover is not read, so it is no error.
+    store(&home).store("links-status.json", b"{broken").unwrap();
+    assert_eq!(listing::list(&home).unwrap(), before);
 }
 
 /// CMD-04, CM20: a home that never paired lists nothing and gains no
-/// `links/` folder; a damaged store, or a damaged status file a monitor
-/// holding the links wrote, is an error.
+/// `links/` folder; a damaged store is an error.
 #[test]
 fn cmd_04_nothing_remembered_lists_nothing_and_damage_is_an_error() {
     let (_directory, home) = home();
     assert_eq!(listing::list(&home).unwrap(), []);
     assert!(!home.links().exists());
     three(&home);
-    let home_lock::Taken::Held(_holding) =
-        home_lock::take(&home.links().join("monitor.lock")).unwrap()
-    else {
-        panic!("nothing else holds the links");
-    };
-    store(&home).store("links-status.json", b"{broken").unwrap();
-    let error = listing::list(&home).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("damaged pairing file links-status.json"),
-        "{error}"
-    );
     store(&home).store("relays.json", b"{broken").unwrap();
     let error = listing::list(&home).unwrap_err();
     assert!(

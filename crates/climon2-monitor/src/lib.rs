@@ -21,7 +21,6 @@ mod delete;
 mod discovery;
 mod down;
 mod greeting;
-mod holder;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
