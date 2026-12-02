@@ -28,8 +28,10 @@ earlier stage of the given sources once, then the suite, unloaded in the warm
 under the key `suite`, to the STAGE_TIMEOUTS file: TIMEOUT_FACTOR times that run, at least
 two seconds, as the mutator times the whole command. Each run of a named suite gets a
 timeout of its own as well, at least a minute, so that a mutant that makes one crate's
-tests hang is killed after that run's time, not the whole suite's. Without sources nothing
-is mutated, so nothing is timed.
+tests hang is killed after that run's time, not the whole suite's. A run that names a
+package's unit tests and integration tests is made as two for the same reason: a hang in
+the unit tests, which take a second, need not wait out the integration tests' time.
+Without sources nothing is mutated, so nothing is timed.
 
 When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant is built
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
@@ -241,11 +243,24 @@ def names(selection, package):
     return any(pair == ("-p", package) for pair in zip(selection, selection[1:]))
 
 
+def parts(selection):
+    """`selection` as the runs made of it: one that names both a package's own targets
+    (`--lib`, `--bins`) and integration tests is two, the unit tests first. They are the
+    same tests, but each run then has a timeout of its own, and the unit tests' is short."""
+    own = [argument for argument in selection if argument in ("--lib", "--bins")]
+    if not own or "--test" not in selection:
+        return [selection]
+    first = selection.index("--test")
+    packages = [argument for argument in selection[:first] if argument not in own]
+    return [packages + own, packages + selection[first:]]
+
+
 def suite(cargo, first=None, target=TARGET):
     """The suite's `cargo test` runs into `target`, as `(name, command)` pairs: those that
     name the package `first` come first, and each group keeps the suite's order."""
     text = os.environ.get("CLIMON2_MUTATION_SUITE")
-    selections = [["--workspace"]] if text is None else json.loads(text)
+    named = [["--workspace"]] if text is None else json.loads(text)
+    selections = [part for selection in named for part in parts(selection)]
     selections.sort(key=lambda selection: not names(selection, first))
     return [
         (name(selection), cargo_test(cargo, selection, target)) for selection in selections
