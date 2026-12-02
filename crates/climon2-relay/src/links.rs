@@ -551,13 +551,14 @@ fn connection(
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
     counters::lost_link(held.linked.as_deref(), end.link(), noted.cause());
-    // The connection's place is free once its link is over, before its
-    // socket lingers for the hub monitor's end (#549).
+    // The connection's place is free and its link's end is told once the
+    // link is over, before its socket lingers for the hub monitor's end
+    // (#549): a monitor that reads nothing is not linked while it lingers.
     place.authenticated();
-    wire.finish();
-    held.counted(&end, &wire, relay);
     over(&end, relay, number, address);
     forsaken(end.link(), relay, held.key);
+    wire.finish();
+    held.counted(&end, &wire, relay);
     streams.close();
     while !streams.idle() {
         streams.serve(&mut Over, Instant::now());
@@ -1159,6 +1160,83 @@ mod tests {
             relay.until(|shown| lines(shown, ended) == 1);
             assert_eq!(relay.dials(&old, 1), closed(RelayClose::Busy), "one is up");
             assert_eq!(newly.remove(0).let_go(), left());
+        }
+
+        /// A hub monitor's side of a link that sends and reads nothing more.
+        struct Deaf<'a>(&'a mut Wire);
+
+        impl Carrier for Deaf<'_> {
+            fn now(&mut self) -> Time {
+                self.0.now()
+            }
+
+            fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+                self.0.send(bytes)
+            }
+
+            fn receive(&mut self, _: &mut [u8], _: Option<Duration>) -> io::Result<usize> {
+                thread::sleep(TICK);
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+
+        /// HOME-07 (V1, V5; #713): a link's end is recorded when the link ends,
+        /// not once its socket has lingered for a hub monitor that reads nothing
+        /// (#549). A monitor closes its link while the relay has far more to send
+        /// it than it reads. Another monitor of the hub home that links next is
+        /// the only one linked: its line counts nobody else, and the log has the
+        /// first link's end before the counters its lingering socket leaves.
+        #[test]
+        fn a_links_end_is_recorded_before_its_socket_lingers() {
+            crate::tests::everywhere();
+            let relay = running();
+            let (own, _) = relay.pair(relay.mint(), "lingerer");
+            let hello = Hello::new("9.9.9", "lingerer", LARGEST_RECORD).unwrap();
+            let (hello, identity) = (hello.from_monitor(instance(1)), relay.identity.public());
+            let mut hub = HubEnd::dialling(Revisions::published(), own.clone(), identity, hello);
+            let mut wire = relay.dial();
+            let linked = |hub: &mut HubEnd| {
+                Ok([Next::Wait, Next::Stop]
+                    [usize::from(matches!(hub.link(), Link::Established(_)))])
+            };
+            drive(&mut hub, &mut wire, &mut System, linked).unwrap();
+            relay.until(|_| relay.fed.started() == 1);
+            let long = "x".repeat(60_000);
+            (0..40).for_each(|last| relay.fed.feed(Heard::Found(live(last, &long))));
+            relay.fed.feed(Heard::Passed { complete: false });
+            relay.until(
+                |shown| matches!(&shown.state, State::Linked(_, all) if all.served.len() == 40),
+            );
+            hub.close(HubClose::Disconnected).unwrap();
+            drive(&mut hub, &mut Deaf(&mut wire), &mut System, |_| {
+                Ok(Next::Wait)
+            })
+            .unwrap();
+
+            let ended = "link to lingerer ended: hub monitor disconnected by its user";
+            relay.until(|shown| lines(shown, ended) == 1 && shown.state == State::Listening);
+            let second = relay.monitor(&own, 2);
+            let shown = relay.until(|shown| matches!(shown.state, State::Linked(..)));
+            let joined = |text: &str| {
+                shown
+                    .events
+                    .iter()
+                    .filter(|line| line.contains(text))
+                    .count()
+            };
+            assert_eq!(
+                (joined("linked to laptop"), joined("monitors linked")),
+                (1, 0),
+                "{shown:?}"
+            );
+            let counters = "relay link counters hub=\"lingerer\"";
+            relay.until(|_| crate::tests::everywhere().contains(counters));
+            let log = crate::tests::everywhere();
+            assert!(
+                log.find(ended) < log.find(counters),
+                "the end is recorded first"
+            );
+            assert_eq!(second.let_go(), left());
         }
 
         /// A monitor that holds its link and counts the sessions advertised to it.
