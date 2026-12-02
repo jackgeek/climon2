@@ -533,7 +533,10 @@ timeout now bound a gate.
 
 The first bounds each mutant. A mutant's tests run in **stages**: its library
 tests, then its crate's integration tests, then the whole suite, which is the
-full workspace except on Windows. Before any mutant runs,
+full workspace except on Windows. There the suite is a list of `cargo test`
+runs and a mutant has no earlier stages: it runs the entries that name its own
+crate first, so its own tests can kill it before another crate's run, and then
+the rest in order. Before any mutant runs,
 `tools/test-mutation.py` times each stage once, unloaded. Each earlier stage
 then gets 10 times its run, and the mutant's whole run gets 10 times one run
 of the suite, which keeps it inside the mutator's own timeout. A mutant that
