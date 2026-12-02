@@ -1,12 +1,13 @@
 //! The dashboard's three panes, always visible (RT2): the sessions the
 //! relay serves, marking those the hub monitor has open and those it
 //! controls, with a legend, and never their content; the remembered hub
-//! monitors, each with its name, key fingerprint and state; and the newest
+//! monitors, each with its name, key fingerprint and state, and how many
+//! of its monitors are linked while several are (`counted.rs`); and the newest
 //! timestamped event lines. Sessions and remembered hub monitors share the
 //! upper half, side by side, and the events take the lower.
 use crate::{
-    authority::{Open, Sessions, State},
-    moments,
+    authority::{Sessions, State},
+    counted, moments,
     screen::View,
 };
 use climon2_core::pairing::HubMonitor;
@@ -54,9 +55,10 @@ fn write(lines: &[String], area: Rect, buffer: &mut Buffer) {
 
 /// The sessions pane's lines in `state`: unlinked, that the relay is not
 /// looking at sessions; linked, a count with the legend, then each session
-/// served by its ID and its program, marked when open or controlled.
+/// served by its ID and its program, marked when open or controlled, and
+/// with how many monitors have it open when several are linked (V3).
 fn sessions(state: &State) -> Vec<String> {
-    let State::Linked(_, sessions) = state else {
+    let State::Linked(hub, sessions) = state else {
         return vec![
             "Not looking at sessions".to_owned(),
             "while no hub monitor is linked".to_owned(),
@@ -67,16 +69,15 @@ fn sessions(state: &State) -> Vec<String> {
         open,
         unserved,
     } = sessions;
-    let controls = open.iter().filter(|open| open.controls).count();
+    let (watched, controlled) = counted::watched(open);
     let mut lines = vec![format!(
-        "{} served · ◇ {} open · ◆ {controls} controlled",
+        "{} served · ◇ {watched} open · ◆ {controlled} controlled",
         served.len(),
-        open.len() - controls
     )];
     lines.extend(not_served(*unserved));
     let row = |served: &crate::authority::Served| {
-        let open = open.iter().find(|open| open.id == served.id);
-        format!("{} {} {}", mark(open), served.id, served.command)
+        let mark = counted::mark(open, &served.id, hub.monitors());
+        format!("{mark} {} {}", served.id, served.command)
     };
     lines.extend(served.iter().map(row));
     lines
@@ -90,11 +91,6 @@ fn not_served(unserved: usize) -> Option<String> {
         1 => Some("1 session is not served".to_owned()),
         count => Some(format!("{count} sessions are not served")),
     }
-}
-
-/// How a session the hub monitor has `open`, or not, is marked.
-fn mark(open: Option<&Open>) -> &'static str {
-    open.map_or(" ", |open| ["◇", "◆"][usize::from(open.controls)])
 }
 
 /// The remembered hub monitors pane's lines: each one's name and state,
@@ -120,11 +116,13 @@ pub(crate) fn fingerprint(hub: &HubMonitor) -> String {
 }
 
 /// How the remembered hub monitor `hub`, whose key has `fingerprint`,
-/// stands in `state`: linked, waiting for its lost link, or when it last
-/// linked.
+/// stands in `state`: linked, and by how many monitors when by several
+/// (V4), waiting for its lost link, or when it last linked.
 fn standing(hub: &HubMonitor, fingerprint: &str, state: &State) -> String {
     match state {
-        State::Linked(linked, _) if linked.fingerprint == fingerprint => "linked".to_owned(),
+        State::Linked(linked, _) if linked.fingerprint == fingerprint => {
+            format!("linked{}", linked.count())
+        }
         State::Lost(lost) if lost.fingerprint == fingerprint => "waiting".to_owned(),
         _ => last_linked(hub),
     }
@@ -141,7 +139,8 @@ pub(crate) fn last_linked(hub: &HubMonitor) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authority::{Linked, Lost, Served, Shown};
+    use crate::authority::{Linked, Lost, Open, Served, Shown};
+    use crate::counted::Hub;
     use crate::dashboard::Over;
     use climon2_core::pairing::PublicKey as StoredKey;
     use std::net::Ipv4Addr;
@@ -256,7 +255,7 @@ mod tests {
             ],
             unserved: 0,
         };
-        let lines = super::sessions(&State::Linked(linked(1), sessions));
+        let lines = super::sessions(&State::Linked(linked(1).into(), sessions));
         assert_eq!(
             lines,
             [
@@ -278,7 +277,7 @@ mod tests {
                 unserved,
                 ..Sessions::default()
             };
-            super::sessions(&State::Linked(linked(1), sessions))
+            super::sessions(&State::Linked(linked(1).into(), sessions))
         };
         let count = "0 served · ◇ 0 open · ◆ 0 controlled";
         assert_eq!(lines(2), [count, "2 sessions are not served"]);
@@ -297,7 +296,7 @@ mod tests {
             hub(3, "tablet", None),
         ];
         let linked_view = view(
-            State::Linked(linked(1), Sessions::default()),
+            State::Linked(linked(1).into(), Sessions::default()),
             remembered,
             &[],
         );
@@ -339,7 +338,7 @@ mod tests {
     fn only_the_hub_monitor_whose_key_matches_is_linked_or_waiting() {
         let remembered = vec![hub(1, "laptop", None)];
         let other = view(
-            State::Linked(linked(2), Sessions::default()),
+            State::Linked(linked(2).into(), Sessions::default()),
             remembered,
             &[],
         );
@@ -363,5 +362,57 @@ mod tests {
                 "└──────────────────┘",
             ]
         );
+    }
+
+    /// HOME-07 (V3, V4): with several monitors linked the count line still
+    /// counts sessions, a session's mark is followed by how many monitors
+    /// have it open when more than one does, and the remembered pane says
+    /// how many monitors are linked after the hub's one entry.
+    #[test]
+    fn home_07_several_linked_monitors_are_counted_in_the_panes() {
+        let served = |last, command: &str| Served {
+            id: id(last),
+            command: command.into(),
+        };
+        let open = |last, controls| Open {
+            id: id(last),
+            controls,
+        };
+        let sessions = Sessions {
+            served: vec![
+                served(1, "/bin/bash"),
+                served(2, "vim"),
+                served(3, "make"),
+                served(4, "htop"),
+            ],
+            open: vec![
+                open(1, false),
+                open(1, true),
+                open(3, false),
+                open(3, false),
+                open(4, false),
+            ],
+            unserved: 0,
+        };
+        let two = Hub::of(&[linked(1), linked(1)]);
+        let state = State::Linked(two, sessions);
+        assert_eq!(
+            super::sessions(&state),
+            [
+                "4 served · ◇ 2 open · ◆ 1 controlled",
+                "◆2 0d5c0000-0000-4000-8000-000000000001 /bin/bash",
+                "   0d5c0000-0000-4000-8000-000000000002 vim",
+                "◇2 0d5c0000-0000-4000-8000-000000000003 make",
+                "◇  0d5c0000-0000-4000-8000-000000000004 htop",
+            ]
+        );
+        let remembered = vec![hub(1, "laptop", Some(NOON)), hub(2, "desk", None)];
+        let lines = remembered_lines(&view(state, remembered.clone(), &[]));
+        assert_eq!(lines[0], "laptop · linked · 2 monitors");
+        assert_eq!(lines[2], "desk · never linked");
+        let eight = Hub::of(&vec![linked(1); 8]);
+        let state = State::Linked(eight, Sessions::default());
+        let lines = remembered_lines(&view(state, remembered, &[]));
+        assert_eq!(lines[0], "laptop · linked · 8 monitors");
     }
 }
