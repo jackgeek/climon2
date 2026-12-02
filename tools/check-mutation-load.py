@@ -11,6 +11,9 @@ the earlier stages in order, each under its stage timeout, then the full workspa
 within the mutator's timeout. Any stage that fails or outlives its timeout here could
 have hidden a surviving mutant.
 
+Each test program also runs under its own timeout, where `test-mutation.py` measured
+them (the file named as STAGE_TIMEOUTS with `.programs` added), as in a worker.
+
 The timeout of a whole run is the suite's among STAGE_TIMEOUTS: the factor times the
 unloaded run of the suite that `test-mutation.py` timed, in the warm build, just before
 this, and the limit a worker puts on a mutant's whole run. Only where that measurement
@@ -236,7 +239,9 @@ def unloaded_timeout(root, cargo, environment, warm, logs, timeout_factor):
     return timeout
 
 
-def measure(root, cargo, workers, rounds, timeout_factor, stages, timeout=None):
+def measure(
+    root, cargo, workers, rounds, timeout_factor, stages, timeout=None, programs=None,
+):
     target = root / "target"
     scratch = target / "mutation-load"
     # A killed measurement cannot clean up after itself, so never let its builds accumulate.
@@ -248,6 +253,9 @@ def measure(root, cargo, workers, rounds, timeout_factor, stages, timeout=None):
     environment = os.environ.copy()
     for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
         environment.pop(key, None)
+    if programs is not None and programs.is_file():
+        # As a worker's runs have them: a program too slow under load fails its suite.
+        environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
     warm = target / "mutation-tests"
     failed, _ = run_suites(
         root, cargo, environment, [(warm, logs / "warm.log")], [(["--no-run"], None)],
@@ -313,7 +321,7 @@ def main():
     stages, timeout = load_stages(args.stage_timeouts)
     return measure(
         args.root.resolve(), args.cargo, args.workers, args.rounds, args.timeout_factor,
-        stages, timeout,
+        stages, timeout, Path(f"{args.stage_timeouts}.programs"),
     )
 
 
