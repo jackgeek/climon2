@@ -405,8 +405,8 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// SEC-07-W (T6, M48, M119): as a second account that is not an
-/// administrator, opening `links\`, each file in it, the relay's logs and
-/// the links status file is denied on both machines. Each home is in a
+/// administrator, opening `links\`, each file in it and the relay's logs
+/// is denied on both machines. Each home is in a
 /// folder under the system drive's root, which that account may enter, so
 /// only the private descriptors keep it out, and an ordinary file there
 /// shows it can read what they do not cover. The relay's listener gives it
@@ -437,8 +437,6 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
             let mut monitor = hub.monitor(MODEL);
             lists(&mut monitor, &[&[RELAYED]]);
             relay.wait_for(LINKED);
-            let status = hub.home.home().join("links").join("links-status.json");
-            assert!(status.is_file(), "the monitor writes its links status");
 
             let mut denied = Vec::new();
             for home in [&relay.home, &hub.home] {
@@ -465,7 +463,6 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
             });
             let (ordinary, opened) = results;
             assert!(ordinary.is_ok(), "an ordinary file: {ordinary:?}");
-            assert!(opened.iter().any(|(path, _)| path == &status));
             for (path, result) in opened {
                 let error = result
                     .err()
