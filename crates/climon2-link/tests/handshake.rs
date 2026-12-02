@@ -114,6 +114,7 @@ fn rev_07_the_link_transcripts_hold_the_frozen_handshake() {
         "refusal-on-hold",
         "refusal-busy",
         "refusal-replaced",
+        "refusal-full",
         "link",
     ];
     for name in names {

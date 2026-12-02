@@ -107,6 +107,7 @@ fn close_ends_the_link_with_its_reason_code() {
         (RelayClose::Replaced, 7),
         (RelayClose::ProtocolViolation, 8),
         (RelayClose::Superseded, 9),
+        (RelayClose::Full, 10),
     ];
     for (reason, code) in relay_reasons {
         let (mut relay, mut stand_in) = linked_relay();
@@ -168,14 +169,14 @@ fn close_has_the_published_layout() {
 /// side may send, is handled as "protocol violation".
 #[test]
 fn an_unknown_or_misdirected_close_reason_is_a_protocol_violation() {
-    for code in [0_u16, 10, 31, 32, 33, 34, 35, 0x0104, u16::MAX] {
+    for code in [0_u16, 11, 31, 32, 33, 34, 35, 0x0104, u16::MAX] {
         let (hub, _, closed) =
             hub_given(|stand_in| stand_in.record(&[&[2][..], &code.to_be_bytes()].concat()));
         let violation = Link::Ended(Ended::Closed(RelayClose::ProtocolViolation));
         assert_eq!(hub.link(), &violation, "code {code}");
         assert!(closed);
     }
-    for code in [0_u16, 1, 4, 7, 9, 31, 35, 0x0108, u16::MAX] {
+    for code in [0_u16, 1, 4, 7, 9, 10, 31, 35, 0x0108, u16::MAX] {
         let (relay, _, _) =
             relay_given(|stand_in| stand_in.record(&[&[2][..], &code.to_be_bytes()].concat()));
         let violation = Link::Ended(Ended::Closed(HubClose::ProtocolViolation));
@@ -649,6 +650,7 @@ fn each_close_reason_reads_as_the_close_page_names_it() {
             RelayClose::Superseded,
             "superseded by its own new connection",
         ),
+        (RelayClose::Full, "relay full"),
     ];
     for (reason, text) in relay_reasons {
         assert_eq!(reason.to_string(), text);

@@ -517,7 +517,7 @@ fn connection(
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
-    let mut end = end.admitting(move |hub| admission(&remembered, &authority, number, hub));
+    let mut end = end.admitting(move |hub, _| admission(&remembered, &authority, number, hub));
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());

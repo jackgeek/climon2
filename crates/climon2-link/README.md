@@ -247,11 +247,12 @@ that chose a revision for a link connection, to the
   the public keys of the hub monitors it has paired with. A relay answers the
   handshake of any key, then sends Close with "not paired", and no Hello, to
   one it does not remember.
-- `refusing(hub, reason)` on a relay's end that links refuses the remembered
-  hub monitor `hub`: once the handshake is done, it answers that hub
-  monitor's Hello with Close giving `reason`, and no Hello. The relay's
-  caller decides it, for "on hold", "busy" and "replaced"; a later refusal
-  of the same key replaces an earlier one. A key the relay does not remember
+- `admitting(admission)` on a relay's end that links asks `admission`
+  whether to refuse a remembered hub monitor. It is asked once, when that
+  hub monitor's Hello arrives, of its key and of the monitor instance the
+  Hello states. A reason it gives answers the Hello with Close giving that
+  reason, and no Hello. The relay's caller decides it, for "on hold",
+  "busy", "replaced" and "relay full". A key the relay does not remember
   still gets "not paired", so it learns nothing of the refusal.
 - `Hello::new(release, name, largest_record)` gives nothing unless the
   release is 1 to 64 bytes, the name at most 64 and the largest record at
@@ -479,8 +480,8 @@ in-memory byte streams, starting at time zero.
 [protocol transcripts](../../GLOSSARY.md#testing), one text file each: an
 opening that chooses revision 1 and one with no shared revision, pairing
 with a correct and with a wrong PIN and with a full relay, the handshake with both Hellos, a
-refusal by Close alone for each of "not paired", "on hold", "busy" and
-"replaced", and a short link. The six that hold a Hello were recorded again
+refusal by Close alone for each of "not paired", "on hold", "busy",
+"replaced" and "relay full" (#708), and a short link. The six that hold a Hello were recorded again
 when Hello gained its Monitor instance field (#707), which link revision 1
 allowed only because no release had shipped it. Each file lists, in order, the moments of its
 script, each caller's acts, each batch of bytes one end handed the other, in
@@ -598,4 +599,4 @@ curve arithmetic made them take half a minute.
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |
 | ONE-04: the Link layer and every fixture in every platform's test job, Windows included | the Windows Test job's `cargo test --locked -p climon2-link` step in `.github/workflows/check.yml`, checked by `xtask/tests/workflows.rs`: `the_windows_test_job_runs_the_link_code`, which also runs `tests/content_fixtures.rs` over every content fixture; the step that runs `climon2-relay`'s tests replays every fixture's events through the relay's reader. |
 | HOME-03, the Link-layer part: Hello ends with 16 bytes of monitor instance behind no length, as the documented example; the relay states zeros, which the hub monitor ignores; a Hello without the field is a protocol violation | `tests/records.rs`: the `home_03_` tests; the handshake, refusal and link transcripts, recorded again with the field |
-| AUTH-04, the Link-layer part of a refusal: Close alone, with the caller's reason and no Hello | `tests/attacks.rs`: `auth_04_a_remembered_key_is_refused_with_the_callers_reason`; the refusal transcripts |
+| AUTH-04, the Link-layer part of a refusal: Close alone, with the reason the relay's admission gives, "relay full" (10) among them, and no Hello. HOME-04, the Link-layer part: the admission is asked of the key and the monitor instance the Hello states | `tests/attacks.rs`: `auth_04_a_remembered_key_is_refused_with_the_admissions_reason` and `the_admission_is_asked_once_when_the_hello_arrives`; the refusal transcripts |

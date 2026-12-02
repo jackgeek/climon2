@@ -8,7 +8,9 @@ use crate::keys::{KEY_SIZE, PublicKey, StaticKey};
 use crate::liveness::Liveness;
 use crate::noise::{self, Initiator, Transport};
 use crate::opening::{Opening, Transcript};
-use crate::record::{CLOSE, HELLO, HELLO_MOST, Hello, HubClose, Reason, RelayClose};
+use crate::record::{
+    CLOSE, HELLO, HELLO_MOST, Hello, HubClose, MonitorInstance, Reason, RelayClose,
+};
 use crate::rules::{Rules, Verdict};
 use crate::stream::{HubRecord, RelayRecord, Spoken, Voice};
 use crate::unit::{Allowed, CONTROL, Fault, Received, Units};
@@ -101,8 +103,9 @@ enum Role<Ours> {
     Relay { admit: Box<Decide<Ours>> },
 }
 
-/// Whether the relay refuses the hub monitor with this key, and why.
-type Decide<Ours> = dyn FnMut(&PublicKey) -> Option<Ours> + Send;
+/// Whether the relay refuses the hub monitor with this key, whose Hello
+/// states this monitor instance, and why.
+type Decide<Ours> = dyn FnMut(&PublicKey, MonitorInstance) -> Option<Ours> + Send;
 
 /// The relay's admission: asked once, when a remembered hub monitor's Hello
 /// arrives, whether the relay refuses it and why.
@@ -380,7 +383,7 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
     /// refuses it with Close.
     fn answer(&mut self, hello: Hello) {
         if let Role::Relay { admit } = &mut self.role {
-            if let Some(reason) = admit(&self.key) {
+            if let Some(reason) = admit(&self.key, hello.monitor_instance()) {
                 return self.leave(reason);
             }
             self.say(self.own.encode());
@@ -767,9 +770,11 @@ impl RelayRun {
     /// otherwise its admission, which admits everyone unless it was given.
     fn admit(&mut self, hub: &PublicKey) -> Admission {
         if !self.remembered.contains(hub) {
-            return Box::new(|_| Some(RelayClose::NotPaired));
+            return Box::new(|_, _| Some(RelayClose::NotPaired));
         }
-        self.admission.take().unwrap_or_else(|| Box::new(|_| None))
+        self.admission
+            .take()
+            .unwrap_or_else(|| Box::new(|_, _| None))
     }
 
     pub(crate) fn link(&self) -> &RelayLink {
