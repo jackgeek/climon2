@@ -184,6 +184,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   session's own release's client library, once per release, from the
   installation the relay runs from, and starts one client instance in the
   hub monitor's generation, with its startup limits from `relay.limits`.
+  The client logs to
+  `logs/<session ID>/library-<stamp>-<pid>-<monitor>-<generation>.log`,
+  where `<monitor>` is the first 8 hexadecimal digits of the connection's
+  monitor instance ID: monitors of one hub home count their generations
+  apart, so without it two that open one session in the same second would
+  ask for one log, and the second stream would be refused (#746).
   First admission (`admit.rs`) reserves the release and the client within
   `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
   refused as out of resources. Stream opened passes the

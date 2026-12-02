@@ -244,6 +244,33 @@ impl Startup {
     ) -> std::io::Result<Self> {
         let id = &metadata.session_id;
         let log = climon2_platform::logging::library_log(environment.home.root(), id, generation)?;
+        Self::logging(environment, metadata, generation, &log)
+    }
+
+    /// [`Startup::new`] as a relay makes it for the linked monitor whose
+    /// monitor instance ID starts `monitor`: its library log is named for
+    /// that monitor too, as two monitors of one hub home may open one
+    /// session with the same generation at once (#746).
+    pub fn relayed(
+        environment: &Environment<'_>,
+        metadata: &SessionMetadata,
+        generation: u64,
+        monitor: &str,
+    ) -> std::io::Result<Self> {
+        let (home, id) = (environment.home.root(), &metadata.session_id);
+        let log = climon2_platform::logging::relayed_library_log(home, id, monitor, generation)?;
+        Self::logging(environment, metadata, generation, &log)
+    }
+
+    /// The startup of `metadata`'s session in connection `generation`,
+    /// whose library logs to `log`.
+    fn logging(
+        environment: &Environment<'_>,
+        metadata: &SessionMetadata,
+        generation: u64,
+        log: &Path,
+    ) -> std::io::Result<Self> {
+        let id = &metadata.session_id;
         let guid: Guid = id.as_str().parse().map_err(std::io::Error::other)?;
         let path = |path: &Path| native_path::encode(path);
         let (take_control_enabled, take_control_byte) = environment
@@ -255,7 +282,7 @@ impl Startup {
             metadata: path(&environment.home.metadata(id)),
             home: path(environment.home.root()),
             runtime: path(environment.runtime),
-            log: path(&log),
+            log: path(log),
             filter: environment.filter.as_bytes().to_vec(),
             settings: native::Settings {
                 escape_enabled: 1,

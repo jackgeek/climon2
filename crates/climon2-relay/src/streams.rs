@@ -31,15 +31,15 @@ use climon2_embed::{
     owner::{self, Environment, Owner, Role, Signal, Startup},
 };
 use climon2_link::{
-    Cause, EndReason, HubRecord, HubStream, OpenStream, Refused, RelayRecord, RelayStream,
-    RequestRefused, StreamEnded, StreamOpened, StreamRefused,
+    Cause, EndReason, HubRecord, HubStream, MonitorInstance, OpenStream, Refused, RelayRecord,
+    RelayStream, RequestRefused, StreamEnded, StreamOpened, StreamRefused,
     client::{Arguments, Data, Error, Event},
 };
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, Instant},
@@ -99,6 +99,8 @@ pub(crate) struct Streams<'a> {
     /// The stream whose turn at the link's room comes first; none, the
     /// first stream.
     next: Option<u32>,
+    /// The monitor instance the connection's Hello stated, once it has.
+    monitor: Arc<OnceLock<MonitorInstance>>,
 }
 
 /// One stream's client instance, from its owner thread's start until that
@@ -143,7 +145,14 @@ impl<'a> Streams<'a> {
             told,
             live: BTreeMap::new(),
             next: None,
+            monitor: Arc::default(),
         }
+    }
+
+    /// These streams, of the connection whose Hello states `monitor`.
+    pub(crate) fn of(mut self, monitor: Arc<OnceLock<MonitorInstance>>) -> Self {
+        self.monitor = monitor;
+        self
     }
 
     /// Acts on what the hub monitor sent on session streams. `advertised`
@@ -307,7 +316,13 @@ impl<'a> Streams<'a> {
             filter: &embedding.filter,
         };
         let failed = |error: std::io::Error| refusal_of(Cause::ClientFailed, &error.to_string());
-        let startup = Startup::new(&environment, metadata, generation).map_err(failed)?;
+        let monitor = self
+            .monitor
+            .get()
+            .unwrap_or(&MonitorInstance::RELAY)
+            .short();
+        let startup =
+            Startup::relayed(&environment, metadata, generation, &monitor).map_err(failed)?;
         let tell = self.tell.clone();
         let told = move |signal| {
             let _ = tell.send((stream, signal));
@@ -821,6 +836,51 @@ pub(crate) mod tests {
             served(&mut second.0, &mut second.1, |streams, _| streams.idle());
         }
 
+        /// #746 (A11): two linked monitors of one hub home open the same
+        /// session on connections of the same generation, within one
+        /// second. The library creates its log as a new file, as the fake
+        /// here does, so each client's log has a name of its own, which
+        /// carries its monitor instance, and both streams open.
+        #[test]
+        fn two_monitors_opening_one_session_at_once_each_log_to_their_own_file() {
+            let relay = relay(2);
+            script(
+                0x74,
+                Script {
+                    log_is_new: true,
+                    ..Script::default()
+                },
+            );
+            let instance =
+                |byte: u8| Arc::new(OnceLock::from(MonitorInstance::from_bytes([byte; 16])));
+            let mut first = (
+                Streams::new(&relay.embedding, 0).of(instance(0xaa)),
+                Link::default(),
+            );
+            let mut second = (
+                Streams::new(&relay.embedding, 1).of(instance(0xbb)),
+                Link::default(),
+            );
+            first.0.hear(vec![open(1, 0x74)], advertised, &mut first.1);
+            second
+                .0
+                .hear(vec![open(1, 0x74)], advertised, &mut second.1);
+            served(&mut first.0, &mut first.1, |_, link| has(link, 1));
+            served(&mut second.0, &mut second.1, |_, link| has(link, 1));
+            assert_eq!(first.1.on(1), [opened()]);
+            assert_eq!(second.1.on(1), [opened()], "the second monitor's stream");
+            let logs = logs_of(0x74);
+            let named = |monitor: &str| {
+                let tail = format!("-{monitor}-{GENERATION}.log");
+                logs.iter().filter(|log| log.ends_with(&tail)).count()
+            };
+            assert_eq!((named("aaaaaaaa"), named("bbbbbbbb")), (1, 1), "{logs:?}");
+            for mut streams in [first, second] {
+                streams.0.close();
+                served(&mut streams.0, &mut streams.1, |streams, _| streams.idle());
+            }
+        }
+
         /// HOME-01 and HOME-02 at the relay (A10, A11): two linked monitors that
         /// open the same session each get a client instance of their own, each
         /// counted against `relay.limits`, with nothing shared: what one client
@@ -884,6 +944,9 @@ pub(crate) mod tests {
         /// ([`Fake::let_go`]): a daemon slow to accept the Leave, which the
         /// library waits for up to `deadlines.leave_ms`.
         leave_waits: bool,
+        /// Create fails when another instance was given the same log, as
+        /// the library fails to create a log that exists (#746).
+        log_is_new: bool,
     }
 
     enum Item {
@@ -948,11 +1011,14 @@ pub(crate) mod tests {
     struct World {
         scripts: BTreeMap<[u8; 16], Script>,
         fakes: BTreeMap<[u8; 16], &'static Fake>,
+        /// The log each instance of a session was created with.
+        logs: BTreeMap<[u8; 16], Vec<String>>,
     }
 
     static WORLD: Mutex<World> = Mutex::new(World {
         scripts: BTreeMap::new(),
         fakes: BTreeMap::new(),
+        logs: BTreeMap::new(),
     });
 
     fn world() -> MutexGuard<'static, World> {
@@ -1002,6 +1068,19 @@ pub(crate) mod tests {
         if script.create_fails {
             return call(native::RESOURCE_LIMIT, b"resource_limit", b"no room");
         }
+        let log = startup.diagnostics.log_path.value.bytes;
+        // SAFETY: the owner passes a log path that lives through the call.
+        let log = unsafe { std::slice::from_raw_parts(log.data, log.length as usize) };
+        let log = climon2_platform::native_path::decode(log).unwrap();
+        let log = log.file_name().unwrap().to_string_lossy().into_owned();
+        let mut all = world();
+        let logs = all.logs.entry(id).or_default();
+        if script.log_is_new && logs.contains(&log) {
+            let exists = b"log_path cannot be created as a new file";
+            return call(native::RESOURCE_LIMIT, b"resource_limit", exists);
+        }
+        logs.push(log);
+        drop(all);
         let terminal = native::Terminal {
             generation: startup.generation,
             client_outcome: native::CLIENT_STOPPED,
@@ -1347,6 +1426,13 @@ pub(crate) mod tests {
             assert!(Instant::now() < deadline, "no instance was created");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The name of the log each instance of the session `last` names was
+    /// created with.
+    fn logs_of(last: u8) -> Vec<String> {
+        let id = crate::advertise::tests::id(last).bytes();
+        world().logs.get(&id).cloned().unwrap_or_default()
     }
 
     fn script(last: u8, script: Script) {

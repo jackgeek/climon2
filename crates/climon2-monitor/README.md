@@ -1561,33 +1561,56 @@ per home holds its links (the storage resolution of #407, items 13-15).
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
   (`home_lock::wait`), so none loses another's change.
-- **The links lock** (`holder.rs`, `remote/watch.rs`). The first monitor
-  to take the lock on `links/monitor.lock` holds every remembered relay's
-  link. A monitor that finds it held holds none: its strip says `○ another
-  monitor holds this home's links: local sessions only`, the links dialog
-  lists the relays read-only with no live state, and every link action is
-  refused (D14). A watcher thread reads the store every quarter second and
-  takes the lock once it is free; the monitor then holds every relay's
-  link and dials each. The operating system frees the lock however its
-  holder ends. What other processes write reaches the links dialog's
-  roster (`remote/roster.rs`) on the monitor's thread: a relay paired by
-  command is held and dialled at once, one renamed is named anew, one
+- **No monitor holds the links** (`remote.rs`, `remote/watch.rs`; #709,
+  spec #705, M6 to M8). Every monitor of a home holds every remembered
+  relay's link itself, dialled with the home's pairing, and none knows of
+  another. `links/monitor.lock` is retired: nothing makes, takes or reads
+  it, and one left behind is ignored. Every monitor has the ordinary
+  status strip and the full links dialog, with the live state of its own
+  links.
+- **Following the store** (`remote/watch.rs`, `remote/hold.rs`). The store
+  is all that tells a monitor of a change, whoever made it: another
+  monitor's dialog, or a command. A watcher thread reads the store every
+  quarter second (`REST`), and what it finds reaches the links dialog's
+  roster (`remote/roster.rs`) on the monitor's thread: a relay paired
+  elsewhere is held and dialled at once, one renamed is named anew, one
   reconnected or paired again is dialled at once, and one forgotten loses
-  its rows, as the dialog's own changes do.
-- **Live state** (`remote/watch.rs`, `listing.rs`). While it holds the
-  links, the monitor writes each relay's state, as the links dialog names
-  it, the release its Hello stated and why its link is down to the
-  owner-only `links/links-status.json` whenever they change.
-  `listing::list` trusts the status file only while a monitor holds the
-  links lock; a record that says Disconnected or Pair again overrides it,
-  and with no monitor a connected relay's state and release are unknown.
+  its rows, as the dialog's own changes do. Each relay's link thread reads
+  its record every quarter second too: a disconnect or a forget closes
+  its link, a reconnect dials, and a new address is dialled at once where
+  the link is down. So each monitor follows a change within a rest and a
+  read, well inside the second M8 gives. A dial under way is not
+  interrupted: a change stored during one is applied when it ends, at
+  most 10 seconds later.
+- **The store decides** (`links.rs`, `remote/roster.rs`; M1). Every
+  change is a read-modify-write of the record as it stands in the store,
+  under `links/relays.lock`, in the order the changes arrive. An edit, a
+  disconnect or a reconnect of a relay another monitor forgot meanwhile
+  is refused with `this relay is no longer remembered`; forgetting it
+  again succeeds and says nothing.
+- **`c2 monitor list` has no live state for now** (`listing.rs`). The one
+  status file the holding monitor wrote, `links/links-status.json`, went
+  with the holder: no monitor writes it, and `listing::list` reads
+  neither it nor `links/monitor.lock`. Until each monitor writes a status
+  file of its own (#712; spec #705, S1 to S6), `list` gives what the
+  store knows, with a monitor running as with none: a record that says
+  Disconnected or Pair again gives the state and why, and a connected
+  relay's state and release are unknown.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named
   and why no single one was. `tests/records.rs` reads them back.
 
 `tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs` and the PAIR-09
-tests in `tests/pair.rs` drive these through the library; the terminal
+tests in `tests/pair.rs` drive these through the library. In
+`tests/holding.rs`, the `sto_05_` tests run two monitors of one home
+against one relay made from the link code, and
+`home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link`
+is HOME-01 at the Monitor layer: each monitor's stream, input and Kill
+cross its own link, told apart by its monitor instance. Which monitor's
+takeover wins is the session daemon's to decide, and is proven at the
+Pair layer. The watcher's `sto_05_` unit tests in `remote/watch.rs` show
+that one look applies every kind of change; the terminal
 interface's executable tests run each verb, and the Pair layer is in
 `climon2-e2e/tests/commands.rs`.
 
