@@ -10,7 +10,7 @@
 # failed before.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
 # Exit: 0 green, 1 a real failure, 2 only infra failures and rerun,
-#       3 still running, 4 only infra failures but this head's reruns are used up.
+#       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -51,6 +51,20 @@ while IFS=$'\t' read -r run event status name runcreated; do
   [ -n "${latest[$name]:-}" ] && [ "${latest[$name]%% *}" -gt "$run" ] && continue
   latest[$name]="$run $status"
 done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at]|@tsv')
+
+# The workflows this pull request's files start (the pull_request path filters
+# of check.yml and docs.yml). GitHub can list some of a head's runs before it
+# lists them all, so a run that is not listed yet must not read as green.
+files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[].filename')
+[ -n "$files" ] || { echo "#$pr: cannot read the changed files"; exit 3; }
+missing=""
+if grep -vE '\.md$|^LICENSE$' <<< "$files" | grep -q . || grep -qE '^docs/for-humans/protocol/.*\.md$' <<< "$files"; then
+  [ -n "${latest[Checks]:-}" ] || missing+=" Checks"
+fi
+if grep -qE '\.md$|^docs/for-humans/|^\.github/workflows/docs\.yml$' <<< "$files"; then
+  [ -n "${latest[Docs]:-}" ] || missing+=" Docs"
+fi
+if [ -n "$missing" ]; then echo "#$pr: CI not started, no run of$missing for this head"; exit 3; fi
 
 pending=0 real=0 infra_runs=""
 digest=""
