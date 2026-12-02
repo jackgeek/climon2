@@ -190,13 +190,21 @@ impl Clocks {
         }
     }
 
-    /// What names the hub monitor's links' clock to it.
+    /// What names the hub monitor's links' clock to it: nothing against a
+    /// release archive, which has no hook to read it.
     fn hub_hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
         hook("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
     }
 
-    /// What names the relay's clock to it.
+    /// What names the relay's clock to it: nothing against a release
+    /// archive.
     fn relay_hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
         hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
     }
 }
