@@ -4,9 +4,12 @@
 //! that (the sessions served, the remembered hub monitors and the events),
 //! and a key bar with one letter per action on the last row. Pair, forget
 //! and stop open as boxes over the panes. It never shows session content.
+//! While several monitors of the hub home are linked it says how many, and
+//! never tells one from another (spec #705, `counted.rs`).
 use crate::{
-    authority::{self, Cut, Incompatible, Linked, Lost, State},
+    authority::{self, Cut, Incompatible, Lost, State},
     boxes,
+    counted::Hub,
     dashboard::Over,
     desk::Live,
     keys, moments, panes, upgrade,
@@ -65,7 +68,7 @@ fn status(view: &View) -> (String, Color, String) {
 fn state(view: &View) -> (String, Color, String) {
     match &view.links.state {
         State::Linked(linked, _) => (
-            format!(" Linked with {}", linked.name),
+            format!(" Linked with {}{}", linked.name, linked.count()),
             Color::Cyan,
             detail(linked, view.wall),
         ),
@@ -140,14 +143,15 @@ fn incompatible(refused: &Incompatible, ours: &Revisions) -> String {
     )
 }
 
-/// The linked hub monitor's key fingerprint, where its connection comes
-/// from, which nothing authenticates, how long it has been linked by
-/// `wall`, and its release (RT6).
-fn detail(linked: &Linked, wall: u64) -> String {
+/// The linked hub home's key fingerprint, where its links come from,
+/// which nothing authenticates, how long it has been linked by `wall`, and
+/// its release (RT6); with several monitors linked, of the one linked
+/// longest (V2).
+fn detail(linked: &Hub, wall: u64) -> String {
     format!(
         " {} from {} (unauthenticated) · linked {} · climon2 {}",
         linked.fingerprint,
-        linked.address,
+        linked.whence(),
         moments::span(wall.saturating_sub(linked.since)),
         linked.release
     )
@@ -217,7 +221,8 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authority::{Sessions, Shown};
+    use crate::authority::{Linked, Sessions, Shown};
+    use crate::counted::Hub;
     use climon2_core::pairing::PublicKey as StoredKey;
     use std::{
         net::{Ipv4Addr, Ipv6Addr},
@@ -384,7 +389,7 @@ mod tests {
         };
         let now = View {
             upgrade: upgrade(false),
-            ..view(State::Linked(linked(), Sessions::default()))
+            ..view(State::Linked(linked().into(), Sessions::default()))
         };
         assert_eq!(
             top(&now),
@@ -417,7 +422,7 @@ mod tests {
     /// The key bar offers the cut.
     #[test]
     fn rly_04_a_linked_hub_monitor_is_named_with_its_detail() {
-        let view = view(State::Linked(linked(), Sessions::default()));
+        let view = view(State::Linked(linked().into(), Sessions::default()));
         assert_eq!(
             top(&view),
             [
@@ -560,7 +565,7 @@ mod tests {
     fn a_box_is_drawn_over_the_panes() {
         let view = View {
             over: Over::Stop { stop: false },
-            ..view(State::Linked(linked(), Sessions::default()))
+            ..view(State::Linked(linked().into(), Sessions::default()))
         };
         let rows = rows(&view, 80, 14);
         assert!(
@@ -574,5 +579,44 @@ mod tests {
     fn a_screen_covers_its_whole_terminal() {
         let size = TerminalSize { cols: 80, rows: 24 };
         assert_eq!(area(size), Rect::new(0, 0, 80, 24));
+    }
+
+    /// HOME-07 (V1, V2, V7): with several monitors linked the status bar
+    /// says how many after the hub's name. The detail row shows the host
+    /// they all connect from, or how many hosts, and the span of the
+    /// monitor linked longest. The colour and the key bar are as for one.
+    #[test]
+    fn home_07_several_linked_monitors_are_counted_in_the_status_bar_and_detail() {
+        let monitor = |host: u8, port: u16, ago: u64| Linked {
+            address: SocketAddr::from((Ipv4Addr::new(10, 0, 0, host), port)),
+            since: NOON - ago,
+            ..linked()
+        };
+        let longest = monitor(7, 50_123, 3 * 3600 + 120);
+        let two = Hub::of(&[monitor(7, 50_640, 38 * 60), longest.clone()]);
+        let view = |hub: Hub| view(State::Linked(hub, Sessions::default()));
+        assert_eq!(
+            top(&view(two.clone())),
+            [
+                " Linked with laptop · 2 monitors".to_owned(),
+                " 630d:cd29 from 10.0.0.7 (unauthenticated) · linked 3h 02m · climon2 0.0.97"
+                    .to_owned()
+            ]
+        );
+        assert_eq!(bar(&view(two.clone())), Color::Cyan);
+        assert_eq!(
+            rows(&view(two), 60, 10)[9],
+            " p Pair  c Cut the link  f Forget  s Stop"
+        );
+        let mut eight = vec![longest];
+        eight.extend((0..7).map(|each| monitor(7 + each % 3, 51_000 + u16::from(each), 60)));
+        assert_eq!(
+            top(&view(Hub::of(&eight))),
+            [
+                " Linked with laptop · 8 monitors".to_owned(),
+                " 630d:cd29 from 3 addresses (unauthenticated) · linked 3h 02m · climon2 0.0.97"
+                    .to_owned()
+            ]
+        );
     }
 }

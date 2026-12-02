@@ -10,7 +10,10 @@
 //! is linked has at least one linked monitor, at most [`MOST`], and one
 //! for each monitor instance.
 
-use crate::authority::{Linked, Sessions};
+use crate::{
+    authority::{Linked, Sessions},
+    counted::{self, Hub},
+};
 use climon2_link::{MonitorInstance, PublicKey};
 
 /// The most linked monitors of one hub home (A4): a release constant.
@@ -33,6 +36,13 @@ pub(crate) struct Monitor {
     pub(crate) sessions: Sessions,
 }
 
+impl Monitor {
+    /// How it named itself and its sessions, once it has named itself.
+    fn named(&self) -> Option<(&Linked, &Sessions)> {
+        Some((self.shown.as_ref()?, &self.sessions))
+    }
+}
+
 /// The hub home has as many linked monitors as a relay takes.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Full;
@@ -43,9 +53,9 @@ pub(crate) struct Left {
     pub(crate) key: PublicKey,
     /// The name its Hello gave, or its home's fingerprint before that.
     pub(crate) name: String,
-    /// Whether it was its home's last linked monitor, so that the relay is
-    /// linked no more.
-    pub(crate) last: bool,
+    /// How many of its home's monitors are still linked: none when it was
+    /// the last, so that the relay is linked no more.
+    pub(crate) still: usize,
 }
 
 /// The monitor `instance` of the hub home `hub` links on `connection`, and
@@ -89,10 +99,10 @@ pub(crate) fn leave(linked: &mut Option<Home>, connection: u64) -> Option<Left> 
     let left = Left {
         key: home.key,
         name: home.named(at),
-        last: home.monitors.len() == 1,
+        still: home.monitors.len() - 1,
     };
     home.monitors.remove(at);
-    if left.last {
+    if left.still == 0 {
         *linked = None;
     }
     Some(left)
@@ -115,6 +125,15 @@ impl Home {
         self.monitors.get_mut(at)
     }
 
+    /// The linked monitor on `connection` named itself as `linked`, if it
+    /// is one of this home's: how many of the home's monitors have named
+    /// themselves now, which is how many the screen counts.
+    pub(crate) fn names(&mut self, connection: u64, linked: &Linked) -> Option<usize> {
+        self.monitor(connection)?.shown = Some(linked.clone());
+        let named = self.monitors.iter().filter_map(Monitor::named);
+        Some(named.count())
+    }
+
     /// The name the Hello of the linked monitor on `connection` gave, or
     /// the home's fingerprint before that, if it is one of this home's.
     pub(crate) fn name_of(&self, connection: u64) -> Option<String> {
@@ -131,19 +150,20 @@ impl Home {
         self.monitors.iter().map(|each| each.connection)
     }
 
-    /// What the screen shows of the home: the linked monitor that joined
-    /// first of those that have named themselves, with its sessions. The
-    /// screen reads as for one linked monitor until it counts them (#713).
-    pub(crate) fn shown(&self) -> Option<(&Linked, &Sessions)> {
-        let named = self.monitors.iter().find(|each| each.shown.is_some())?;
-        Some((named.shown.as_ref()?, &named.sessions))
+    /// What the screen shows of the home, which it counts and never tells
+    /// one monitor of from another (`counted.rs`): its linked monitors
+    /// that have named themselves, as one hub, and the sessions of them
+    /// all. Nothing before any of them has named itself.
+    pub(crate) fn shown(&self) -> Option<(Hub, Sessions)> {
+        let named = self.monitors.iter().filter_map(Monitor::named);
+        counted::gather(named)
     }
 
     /// The name the home is called by: the one it is shown by, or its
     /// fingerprint before any of its monitors has named itself.
     pub(crate) fn name(&self) -> String {
         self.shown()
-            .map_or_else(|| self.key.fingerprint(), |(shown, _)| shown.name.clone())
+            .map_or_else(|| self.key.fingerprint(), |(hub, _)| hub.name.clone())
     }
 }
 
@@ -184,6 +204,15 @@ mod tests {
 
     fn state(authority: &Authority) -> State {
         authority.shown_at(NOON, |_| 0).state
+    }
+
+    /// The name the linked hub home is shown by, and how many of its
+    /// monitors the screen counts.
+    fn counted(authority: &Authority) -> (String, usize) {
+        let State::Linked(hub, _) = state(authority) else {
+            panic!("no hub home is linked");
+        };
+        (hub.name.clone(), hub.monitors())
     }
 
     fn events(authority: &Authority) -> Vec<String> {
@@ -290,16 +319,16 @@ mod tests {
         authority.admit(2, hub(0x11), instance(2), at(0));
         assert_eq!(state(&authority), State::Listening, "none named yet");
         authority.linked(2, shown("second"), NOON);
-        let linked_as = |name| State::Linked(shown(name), Sessions::default());
+        let linked_as = |name| State::Linked(shown(name).into(), Sessions::default());
         assert_eq!(state(&authority), linked_as("second"));
         authority.linked(1, shown("first"), NOON);
-        assert_eq!(state(&authority), linked_as("first"), "it joined first");
+        assert_eq!(counted(&authority), ("first".into(), 2), "it joined first");
 
         authority.ended(1, &LOST, NOON + 1);
         assert_eq!(state(&authority), linked_as("second"), "one is left");
         assert_eq!(
             events(&authority).last().unwrap(),
-            "12:00:01 link to first ended: link lost"
+            "12:00:01 a link to first ended: link lost · 1 monitor still linked"
         );
         authority.ended(2, &LOST, NOON + 2);
         let lost = Lost {
@@ -429,10 +458,13 @@ mod tests {
             ..Sessions::default()
         };
         authority.sessions(2, open.clone());
-        let first = State::Linked(shown("first"), Sessions::default());
+        let first = State::Linked(shown("first").into(), Sessions::default());
         assert_eq!(state(&authority), first, "the second one's sessions");
         authority.sessions(1, open.clone());
-        assert_eq!(state(&authority), State::Linked(shown("first"), open));
+        assert_eq!(
+            state(&authority),
+            State::Linked(shown("first").into(), open)
+        );
 
         authority.violated(3, "stream violation", NOON + 1);
         authority.violated(2, "stream violation", NOON + 1);
@@ -448,15 +480,18 @@ mod tests {
         authority.ended(2, &closed(HubClose::ProtocolViolation), NOON + 2);
         assert_eq!(
             events(&authority).last().unwrap(),
-            &format!("12:00:02 link to {print} ended: protocol violation")
+            &format!(
+                "12:00:02 a link to {print} ended: protocol violation · 1 monitor still linked"
+            )
         );
         assert!(matches!(state(&authority), State::Linked(..)));
     }
 
-    /// A9 at the screen: when the monitor that joined first leaves while
-    /// another stays, the relay is still linked, names its hub as a monitor
-    /// that is still linked named it, and shows that monitor's sessions,
-    /// never those of the one that left.
+    /// A9 at the screen: the relay shows the sessions of every linked
+    /// monitor. When the monitor that joined first leaves while another
+    /// stays, the relay is still linked, names its hub as a monitor that is
+    /// still linked named it, and shows that monitor's sessions, never
+    /// those of the one that left.
     #[test]
     fn the_screen_shows_a_monitor_still_linked_once_the_first_one_leaves() {
         let mut authority = Authority::starting(false);
@@ -475,11 +510,16 @@ mod tests {
         };
         authority.sessions(1, open(1, true));
         authority.sessions(2, open(2, false));
-        let first = State::Linked(shown("first"), open(1, true));
-        assert_eq!(state(&authority), first);
+        assert_eq!(counted(&authority), ("first".into(), 2));
+        let State::Linked(_, both) = state(&authority) else {
+            unreachable!()
+        };
+        let mut all = open(1, true);
+        all.open.extend(open(2, false).open);
+        assert_eq!(both, all, "of both");
 
         authority.ended(1, &closed(HubClose::Stopped), NOON + 1);
-        let second = State::Linked(shown("second"), open(2, false));
+        let second = State::Linked(shown("second").into(), open(2, false));
         assert_eq!(state(&authority), second, "the one still linked");
         authority.ended(2, &LOST, NOON + 2);
         assert!(matches!(state(&authority), State::Lost(_)));
@@ -507,12 +547,76 @@ mod tests {
 
         assert!(leave(&mut linked, 3).is_none());
         let left = leave(&mut linked, 2).unwrap();
-        let (key, name, last) = (left.key, left.name.as_str(), left.last);
-        assert_eq!((key, name, last), (hub(0x11), "second", false));
+        let (key, name, still) = (left.key, left.name.as_str(), left.still);
+        assert_eq!((key, name, still), (hub(0x11), "second", 1));
         assert_eq!(join(&mut linked, hub(0x11), 4, instance(1)), Ok(Some(1)));
         let left = leave(&mut linked, 4).unwrap();
-        assert_eq!((left.name, left.last), (hub(0x11).fingerprint(), true));
+        assert_eq!((left.name, left.still), (hub(0x11).fingerprint(), 0));
         assert!(linked.is_none());
         assert!(leave(&mut linked, 4).is_none());
+    }
+
+    /// HOME-07 (V5, V8): the first monitor's link is an event line as a
+    /// link always was. Each further one says how many monitors are linked
+    /// now, and each link that ends how many still are, never which. The
+    /// last one's end reads as a link's end always did, and only then does
+    /// the relay wait for its hub (V1, A9).
+    #[test]
+    fn home_07_event_lines_count_the_linked_monitors_and_name_none() {
+        let mut authority = linked(3);
+        let joined = "laptop linked from 10.0.0.7:50123 (unauthenticated)";
+        assert_eq!(
+            events(&authority),
+            [
+                "12:00:00 linked to laptop laptop-print from 10.0.0.7:50123".to_owned(),
+                format!("12:00:00 {joined} · 2 monitors linked"),
+                format!("12:00:00 {joined} · 3 monitors linked"),
+            ]
+        );
+        assert_eq!(counted(&authority), ("laptop".into(), 3));
+
+        authority.ended(2, &closed(HubClose::Stopped), NOON + 1);
+        authority.ended(1, &LOST, NOON + 2);
+        assert_eq!(counted(&authority), ("laptop".into(), 1), "still linked");
+        authority.ended(3, &LOST, NOON + 3);
+        assert_eq!(
+            events(&authority)[3..],
+            [
+                "12:00:01 a link to laptop ended: hub monitor stopped · 2 monitors still linked",
+                "12:00:02 a link to laptop ended: link lost · 1 monitor still linked",
+                "12:00:03 link to laptop ended: link lost",
+            ]
+        );
+        assert!(matches!(state(&authority), State::Lost(_)));
+    }
+
+    /// HOME-07 (V5): a monitor that supersedes its own connection is one
+    /// monitor still, so its line counts as many as before. A ninth
+    /// monitor's refusal says where it dialled from and that 8 are linked,
+    /// once while it repeats, and its repeats are told when a monitor of
+    /// the hub home next links.
+    #[test]
+    fn home_07_a_redial_counts_one_monitor_and_a_ninth_is_refused_with_its_address() {
+        let mut authority = linked(8);
+        let from = (Ipv4Addr::new(10, 0, 0, 9), 40_388).into();
+        for second in 1..=3 {
+            assert_eq!(
+                authority.admit(9, hub(0x11), instance(9), at(second)),
+                Some(RelayClose::Full)
+            );
+            authority.refused(&hub(0x11), "laptop", from, RelayClose::Full, NOON + second);
+        }
+        assert_eq!(authority.admit(10, hub(0x11), instance(3), at(4)), None);
+        authority.linked(10, shown("laptop"), NOON + 4);
+        assert_eq!(
+            events(&authority)[8..],
+            [
+                "12:00:01 refused laptop from 10.0.0.9:40388 (unauthenticated): \
+                 relay full, 8 monitors linked",
+                "12:00:04 laptop linked from 10.0.0.7:50123 (unauthenticated) · \
+                 8 monitors linked (relay full 2 more times before)",
+            ]
+        );
+        assert_eq!(counted(&authority), ("laptop".into(), 8));
     }
 }
