@@ -661,15 +661,16 @@ tests itself. The whole suite then takes about a minute and a half.
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
 | `CLIMON2_GATE_TEST_JOBS` | 8 | Test programs at once in the gate's own runs: its tests and its coverage run |
-| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 16 shared among the workers: 2 each for 8 workers, 8 each for 2 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 shared among the workers: 12 each for 2 workers, 3 each for 8 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
 
 Setting either to `0` gives that part of the gate back to `cargo test`. On
 Windows and macOS nothing changes unless a variable is set: neither has been
 measured. `cargo xtask test` alone still uses `cargo test`.
 
-The workers share 16 because more fails tests: with 8 workers running 8
-programs each, the PC's load average passed 250 and every suite of a load
-round failed on tests that ran out of time. Fewer workers with more programs
+The workers share 24 because more fails tests. With 32, the hub monitor in an
+end-to-end test could not confirm its clients' shutdown inside its ten-second
+deadline and exited 125. With 64, the PC's load average passed 250 and every
+suite of a load round failed on tests that ran out of time. Fewer workers with more programs
 each make the gate's unloaded runs of the suite faster, since those runs use
 a worker's number. So the Linux gate has two workers, in `quality.yml` and
 when `CLIMON2_MUTATION_WORKERS` is unset (owner decision, 2026-12-02): the
