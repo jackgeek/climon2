@@ -25,6 +25,7 @@
 use crate::{
     counted::{self, Hub},
     home::{self, Home},
+    logs,
     moments::{Offset, stamp},
     repeats::Repeats,
 };
@@ -47,8 +48,9 @@ const EVENTS: usize = 200;
 /// The relay's consent and what it shows of its links.
 pub(crate) struct Authority {
     consent: Consent,
-    /// Connections that must close now, and why.
-    orders: BTreeMap<u64, RelayClose>,
+    /// Connections that must close now, and why, each with the monitor
+    /// instance it stated.
+    orders: BTreeMap<u64, (RelayClose, MonitorInstance)>,
     /// Why every connection closes, once the relay stops or restarts.
     ending: Option<RelayClose>,
     /// The hub monitor whose link was lost, which the relay waits for
@@ -63,9 +65,12 @@ pub(crate) struct Authority {
     /// Each event line, newest last, with when it happened in seconds
     /// since the Unix epoch.
     events: VecDeque<(u64, String)>,
-    /// What was last recorded about each hub monitor, so that a repeat
-    /// is counted rather than recorded (R9).
-    repeats: Repeats,
+    /// What each hub home was last refused for and what its monitors last
+    /// broke, so that a repeat is counted rather than recorded (R9). They
+    /// are counted apart: what a linked monitor breaks starts no count of
+    /// refusals again (G4).
+    refusals: Repeats,
+    violations: Repeats,
 }
 
 /// Whether the relay accepts links, and from whom.
@@ -208,7 +213,8 @@ impl Authority {
             failed: None,
             incompatible: None,
             events: VecDeque::new(),
-            repeats: Repeats::default(),
+            refusals: Repeats::default(),
+            violations: Repeats::default(),
         }
     }
 
@@ -234,7 +240,7 @@ impl Authority {
         let Ok(superseded) = home::join(linked, hub, connection, instance) else {
             return Some(RelayClose::Full);
         };
-        let closing = superseded.map(|older| (older, RelayClose::Superseded));
+        let closing = superseded.map(|older| (older, (RelayClose::Superseded, instance)));
         self.orders.extend(closing);
         self.lost = None;
         None
@@ -244,16 +250,21 @@ impl Authority {
     /// it is shown as `linked`, and an event line at `wall` records it
     /// (U15), counting its home's linked monitors past the first (V5).
     /// Nothing rings and nothing is written into a session. The repeats
-    /// of what was last recorded about its hub home are told (R9).
-    pub(crate) fn linked(&mut self, connection: u64, linked: Linked, wall: u64) {
-        let named = |home: &mut Home| Some((home.key(), home.names(connection, &linked)?));
-        let Some((key, count)) = self.home().and_then(named) else {
-            return;
+    /// of what was last recorded about its hub home are told (R9). How
+    /// many of its home's monitors are linked now: none when it is not one.
+    pub(crate) fn linked(&mut self, connection: u64, linked: Linked, wall: u64) -> usize {
+        let named = |home: &mut Home| {
+            let count = home.names(connection, &linked)?;
+            Some((home.key(), home.instance_of(connection)?, count))
+        };
+        let Some((key, monitor, count)) = self.home().and_then(named) else {
+            return 0;
         };
         self.incompatible = None;
-        let told = self.repeats.linked(&key);
+        let told = [self.refusals.linked(&key), self.violations.linked(&key)].concat();
         let line = counted::joined(&linked, count);
-        self.event(wall, &format!("{line}{told}"));
+        self.told(wall, &format!("{line}{told}"), &monitor);
+        count
     }
 
     /// A monitor of the remembered hub home `hub`, named `name`, dialled
@@ -268,7 +279,7 @@ impl Authority {
         reason: RelayClose,
         wall: u64,
     ) {
-        if let Some(told) = self.repeats.again(hub, &reason.to_string()) {
+        if let Some(told) = self.refusals.again(hub, &reason.to_string()) {
             let line = counted::refused(name, &hub.fingerprint(), from, reason);
             self.event(wall, &format!("{line}{told}"));
         }
@@ -277,11 +288,12 @@ impl Authority {
     /// The linked monitor on `connection` broke a rule of `kind` at `wall`
     /// (R6): an event line says so, recorded once while it repeats (R9).
     pub(crate) fn violated(&mut self, connection: u64, kind: &str, wall: u64) {
-        let Some((key, name)) = self.named(connection) else {
+        let Some((key, monitor, name)) = self.named(connection) else {
             return;
         };
-        if let Some(told) = self.repeats.again(&key, kind) {
-            self.event(wall, &format!("{name} broke the protocol: {kind}{told}"));
+        if let Some(told) = self.violations.again(&key, kind) {
+            let line = format!("{name} broke the protocol: {kind}{told}");
+            self.told(wall, &line, &monitor);
         }
     }
 
@@ -327,17 +339,18 @@ impl Authority {
         Some((home.key(), home.monitor(connection)?))
     }
 
-    /// The hub home's key and the name of its linked monitor on
-    /// `connection`, if that is one.
-    fn named(&mut self, connection: u64) -> Option<(PublicKey, String)> {
+    /// The hub home's key, and the monitor instance and the name of its
+    /// linked monitor on `connection`, if that is one.
+    fn named(&mut self, connection: u64) -> Option<(PublicKey, MonitorInstance, String)> {
         let home = self.home()?;
-        Some((home.key(), home.name_of(connection)?))
+        let monitor = home.instance_of(connection)?;
+        Some((home.key(), monitor, home.name_of(connection)?))
     }
 
     /// Why `connection` must close now, if it must.
     pub(crate) fn order(&self, connection: u64) -> Option<RelayClose> {
-        self.ending
-            .or_else(|| self.orders.get(&connection).copied())
+        let ordered = self.orders.get(&connection).map(|(reason, _)| *reason);
+        self.ending.or(ordered)
     }
 
     /// The link on `connection` ended as `link` says, at `wall`. If it was
@@ -345,19 +358,31 @@ impl Authority {
     /// and how many are still linked (V5); one a newer link superseded
     /// says so. The relay waits for the hub home only once the last of its
     /// links is lost (spec #705, A9). A drop sets no hold, lifts none (U20).
-    pub(crate) fn ended(&mut self, connection: u64, link: &Link<RelayClose, HubClose>, wall: u64) {
+    /// The name of the hub home the relay waits for from now on, if this
+    /// was its last link, lost: its end is a record of its monitor's, and
+    /// a link the relay had told to close left its record then (G2, G3).
+    pub(crate) fn ended(
+        &mut self,
+        connection: u64,
+        link: &Link<RelayClose, HubClose>,
+        wall: u64,
+    ) -> Option<String> {
         let order = self.orders.remove(&connection);
         let Some(left) = self.left(connection, link) else {
-            return self.superseded(order, wall);
+            self.superseded(order, wall);
+            return None;
         };
-        let line = counted::ended(&left.name, &why(link), left.still);
+        let why = why(link);
+        logs::link_ended(&left.name, &left.instance, &why, left.still);
+        let line = counted::ended(&left.name, &why, left.still);
+        self.told(wall, &line, &left.instance);
         let lost = left.still == 0 && *link == Link::Ended(Ended::Lost);
         self.lost = lost.then(|| Lost {
             name: left.name,
             fingerprint: left.key.fingerprint(),
             since: wall,
         });
-        self.event(wall, &line);
+        self.lost.as_ref().map(|lost| lost.name.clone())
     }
 
     /// The linked monitor on `connection`, whose link ended as `link`
@@ -373,13 +398,12 @@ impl Authority {
     }
 
     /// A connection that was no linked monitor's ended at `wall`, having
-    /// been given `order`: one a newer link superseded is an event line.
-    fn superseded(&mut self, order: Option<RelayClose>, wall: u64) {
-        if order == Some(RelayClose::Superseded) {
-            self.event(
-                wall,
-                "hub monitor's link superseded by its own new connection",
-            );
+    /// been given `order`: one a newer link superseded is an event line,
+    /// of the monitor that dialled again.
+    fn superseded(&mut self, order: Option<(RelayClose, MonitorInstance)>, wall: u64) {
+        if let Some((RelayClose::Superseded, monitor)) = order {
+            let line = "hub monitor's link superseded by its own new connection";
+            self.told(wall, line, &monitor);
         }
     }
 
@@ -398,16 +422,20 @@ impl Authority {
         true
     }
 
-    /// Every link of the hub home closes as `reason`, at `wall`, and an
-    /// event line says so (spec #705, A7). The name of the hub home that
-    /// was linked, if one was.
+    /// Every link of the hub home closes as `reason`, at `wall`: one
+    /// event line says so (spec #705, A7), and then the log has one "link
+    /// ended" record for each connection closed (G3). The name of the hub
+    /// home that was linked, if one was.
     fn release(&mut self, reason: RelayClose, wall: u64) -> Option<String> {
-        let home = self.home()?;
+        let Consent::Accepting { linked, .. } = &mut self.consent else {
+            return None;
+        };
+        let home = linked.take()?;
         let name = home.name();
-        let closing: Vec<_> = home.connections().map(|each| (each, reason)).collect();
-        self.orders.extend(closing);
+        self.orders.extend(home.orders(reason));
         self.consent = Consent::OPEN;
         self.event(wall, &format!("link to {name} ended: {reason}"));
+        home.closing(&reason.to_string());
         Some(name)
     }
 
@@ -505,7 +533,10 @@ impl Authority {
     /// record (R12).
     pub(crate) fn described(&self) -> String {
         match self.state() {
-            State::Linked(linked, _) => format!("linked to {}", linked.name),
+            State::Linked(linked, _) => {
+                let monitors = logs::monitors(linked.monitors());
+                format!("linked to {}, {monitors}", linked.name)
+            }
             State::Lost(lost) => format!("waiting for {}", lost.name),
             nobody => unnamed(&nobody).to_owned(),
         }
@@ -534,7 +565,19 @@ impl Authority {
     /// Records `line` at `wall`, keeping the newest [`EVENTS`], and writes
     /// it to the relay's log as well, as an INFO record (story 109, R4).
     pub(crate) fn event(&mut self, wall: u64, line: &str) {
-        tracing::info!(event = line, "relay link event");
+        logs::event(line, None);
+        self.keep(wall, line);
+    }
+
+    /// Records `line` at `wall` as [`Authority::event`] does. It is about
+    /// the connection of `monitor`, which its record in the log names and
+    /// the screen never shows (G2, V8).
+    fn told(&mut self, wall: u64, line: &str, monitor: &MonitorInstance) {
+        logs::event(line, Some(monitor));
+        self.keep(wall, line);
+    }
+
+    fn keep(&mut self, wall: u64, line: &str) {
         if self.events.len() == EVENTS {
             self.events.pop_front();
         }
@@ -1139,7 +1182,7 @@ mod tests {
         assert_eq!(authority.described(), "listening");
         authority.admit(1, hub(0x11), ONE, at(0));
         authority.linked(1, shown("laptop"), NOON);
-        assert_eq!(authority.described(), "linked to laptop");
+        assert_eq!(authority.described(), "linked to laptop, 1 monitor");
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
         assert_eq!(authority.described(), "waiting for laptop");
         let theirs = Revisions::new(&[2]).unwrap();

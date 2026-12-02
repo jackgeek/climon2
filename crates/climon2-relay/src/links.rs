@@ -25,6 +25,7 @@ use crate::{
     counters::{self, Counted, Counters, Unauthenticated},
     discover::{Discovery, Heard},
     door::{Door, Place},
+    logs,
     streams::{
         Embedding, Outbox, Streams,
         turns::{self, Paced},
@@ -518,7 +519,7 @@ fn connection(
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
     // The monitor instance the connection's Hello states names each of
-    // its streams' library logs (#746).
+    // its streams' library logs (#746) and its records in the relay's log.
     let instance = Arc::<OnceLock<MonitorInstance>>::default();
     let stated = Arc::clone(&instance);
     let from = (number, address);
@@ -526,7 +527,7 @@ fn connection(
         let _ = stated.set(monitor);
         admission(&remembered, &authority, from, hub, monitor)
     });
-    let mut held = Held::new(number, address);
+    let mut held = Held::new(number, address, Arc::clone(&instance));
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id()).of(instance);
     limited(&stream);
@@ -556,12 +557,12 @@ fn connection(
     if let Err(error) = drive(&mut end, &mut noted, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
-    counters::lost_link(held.linked.as_deref(), end.link(), noted.cause());
     // The connection's place is free and its link's end is told once the
     // link is over, before its socket lingers for the hub monitor's end
     // (#549): a monitor that reads nothing is not linked while it lingers.
     place.authenticated();
-    over(&end, relay, number, address);
+    let waited = over(&end, relay, number, address);
+    logs::link_lost(waited.as_deref(), noted.cause());
     forsaken(end.link(), relay, held.key);
     wire.finish();
     held.counted(&end, &wire, relay);
@@ -644,10 +645,12 @@ fn admission(
 /// Connection `number` from `from` is over as `end` says: the relay's
 /// consent learns how its link ended, of a pairing attempt that failed,
 /// and of a hub monitor that could not link, sharing no link revision.
-fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
+/// The name of the hub home the relay waits for from now on, if this was
+/// its last link, lost.
+fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) -> Option<String> {
     let wall = clock::wall().as_secs();
     let mut authority = relay.authority.lock();
-    authority.ended(number, end.link(), wall);
+    let waited = authority.ended(number, end.link(), wall);
     if let PairingRun::Failed { counted: true } = end.pairing() {
         let left = match relay.invitations.invitation(now()) {
             Invitation::Live { attempts_left, .. } => attempts_left,
@@ -659,6 +662,7 @@ fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
         let theirs = theirs.clone();
         authority.incompatible(Incompatible { from, theirs }, wall);
     }
+    waited
 }
 
 /// Between two steps of a connection: a link the relay's consent says
@@ -710,18 +714,21 @@ struct Held {
     /// The key of the hub monitor it linked, once it has, and its name.
     key: Option<PublicKey>,
     linked: Option<String>,
+    /// The monitor instance its Hello stated, once it has.
+    monitor: Arc<OnceLock<MonitorInstance>>,
     sessions: Serving,
     /// What its link did (R11).
     counters: Counters,
 }
 
 impl Held {
-    fn new(connection: u64, address: SocketAddr) -> Self {
+    fn new(connection: u64, address: SocketAddr, monitor: Arc<OnceLock<MonitorInstance>>) -> Self {
         Self {
             connection,
             address,
             key: None,
             linked: None,
+            monitor,
             sessions: Serving::default(),
             counters: Counters::default(),
         }
@@ -745,12 +752,18 @@ impl Held {
         self.counters.sent = wire.sent;
         self.counters.received = wire.received;
         if let Some(hub) = &self.linked {
-            self.counters.record(hub, end.link());
+            self.counters.record(hub, &self.monitor(), end.link());
         }
         let linked = self.linked.is_some();
         if counters::unauthenticated(end.opening(), end.pairing(), end.link(), linked) {
             relay.unauthenticated().failed(Some(self.address));
         }
+    }
+
+    /// The monitor instance the connection's Hello stated: a link is
+    /// established only once it has.
+    fn monitor(&self) -> MonitorInstance {
+        *self.monitor.get().unwrap_or(&MonitorInstance::RELAY)
     }
 
     /// The relay's consent learns the sessions served and open now, when
@@ -788,16 +801,10 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
             since: wall,
             release: display_name(peer.hello.release()),
         };
-        tracing::info!(
-            hub = linked.name,
-            fingerprint = linked.fingerprint,
-            from = %linked.address,
-            revision = revision(end.opening()),
-            release = linked.release,
-            "relay link up"
-        );
         held.linked = Some(linked.name.clone());
-        relay.authority.lock().linked(held.connection, linked, wall);
+        let named = linked.clone();
+        let monitors = relay.authority.lock().linked(held.connection, named, wall);
+        logs::link_up(&linked, &held.monitor(), monitors, revision(end.opening()));
         held.key = Some(peer.key);
     }
     Ok(())
@@ -2326,7 +2333,7 @@ mod tests {
         };
         authority.linked(1, linked, 0);
         let consent = Consent(Arc::new(Mutex::new(authority)));
-        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)));
+        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)), Arc::default());
         let events = || consent.lock().shown_at(0, |_| 0).events;
         let linked = events();
         held.violated(&consent, 0);
