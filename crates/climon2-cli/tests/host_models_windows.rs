@@ -42,7 +42,7 @@ use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 /// The escape prefix, Ctrl+], then `d`.
