@@ -578,30 +578,53 @@ fn a_stream_that_never_wrote_closes_at_once() {
 /// byte a write said it took arrives once, in order, and no byte it said it
 /// did not take arrives at all. Windows leaves a blocking socket whose send
 /// timed out in no known state (#548).
+///
+/// The reader makes writes give up by reading nothing, sixteen times over,
+/// until the writer says one has. It paces itself by that word alone and
+/// never sleeps: 2,048 sleeps of 200 microseconds took a second, or half a
+/// minute whenever Windows gave each of them a whole 15.6 ms timer tick.
 #[test]
 fn writes_that_give_up_lose_and_repeat_nothing() {
+    const PAUSES: usize = 16;
     let (mut writer, mut reader) = pair();
     writer.limit_unsent(16_384).expect("limited");
     let pattern: Vec<u8> = (0..8u32 << 20).map(|at| (at % 251) as u8).collect();
-    let received = std::thread::spawn(move || {
-        let mut received = Vec::new();
+    let length = pattern.len();
+    let (gave_up, given_up) = mpsc::channel();
+    let received = thread::spawn(move || {
+        let mut received = Vec::with_capacity(length);
         let mut buffer = vec![0; 4096];
+        let mut pause_at = 0;
         loop {
-            match reader.read(&mut buffer, Duration::from_secs(2)) {
-                Ok(0) | Err(_) => return received,
-                Ok(read) => received.extend_from_slice(&buffer[..read]),
+            if received.len() >= pause_at {
+                // Give-ups from before this pause do not end it. Nor is it
+                // endless: the writer's word ends when the writer is done.
+                while given_up.try_recv().is_ok() {}
+                let _ = given_up.recv();
+                pause_at += length / PAUSES;
             }
-            std::thread::sleep(Duration::from_micros(200));
+            match reader.read(&mut buffer, GENEROUS).expect("bytes arrive") {
+                0 => return received,
+                read => received.extend_from_slice(&buffer[..read]),
+            }
         }
     });
     let mut taken = 0;
-    while taken < pattern.len() {
-        taken += writer
+    let mut given_up = 0;
+    while taken < length {
+        let took = writer
             .write_some(&pattern[taken..], Duration::from_millis(1))
             .expect("a write takes bytes or none");
+        if took == 0 {
+            given_up += 1;
+            let _ = gave_up.send(());
+        }
+        taken += took;
     }
+    drop(gave_up);
     drop(writer);
     let received = received.join().unwrap();
+    assert!(given_up > 0, "no write gave up");
     assert_eq!(received.len(), taken, "bytes repeated or lost");
     assert!(received == pattern[..taken], "bytes out of order");
 }
