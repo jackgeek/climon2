@@ -12,6 +12,7 @@ use climon2_link::{
     Ended, Hello, HubClose, HubEnd, Introduction, Link, MonitorInstance, Next, PairingRun, Pin,
     PublicKey, RelayClose, Revisions, StaticKey,
 };
+use climon2_platform::link_socket::{self, LinkStream};
 use climon2_test_term::{Isolation, Terminal};
 use std::{
     io::{Read, Write},
@@ -112,10 +113,16 @@ fn mint(terminal: &mut Terminal) -> String {
     }
 }
 
-/// One TCP connection on a clock that starts with it, as a stand-in hub
+/// One link connection on a clock that starts with it, as a stand-in hub
 /// monitor drives the link code over it. It waits for bytes no longer
 /// than [`LOOK`], so its test's word is heard soon.
-struct Dialled(TcpStream, Instant);
+///
+/// It is the product's own stream, as a hub monitor's is. A stand-in often
+/// leaves with bytes of the relay's it has not read, such as the end of its
+/// first advertisement. A plain socket closed so is reset, and the relay
+/// then loses the stand-in's Close and records a lost link. This stream
+/// ends its own side first and reads until the relay ends too (#549).
+struct Dialled(LinkStream, Instant);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
@@ -123,16 +130,12 @@ impl climon2_link::Carrier for Dialled {
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        std::io::Write::write_all(&mut self.0, bytes)
+        self.0.write_all(bytes)
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> std::io::Result<usize> {
         let wait = wait.unwrap_or(LOOK).clamp(Duration::from_millis(1), LOOK);
-        self.0.set_read_timeout(Some(wait))?;
-        std::io::Read::read(&mut self.0, buffer).map_err(|error| match error.kind() {
-            std::io::ErrorKind::WouldBlock => std::io::ErrorKind::TimedOut.into(),
-            _ => error,
-        })
+        self.0.read(buffer, wait)
     }
 }
 
@@ -146,7 +149,7 @@ impl climon2_link::Randomness for System {
 }
 
 fn dial(address: SocketAddr) -> Dialled {
-    let stream = TcpStream::connect_timeout(&address, GENEROUS).unwrap();
+    let stream = link_socket::dial(address, GENEROUS).unwrap();
     Dialled(stream, Instant::now())
 }
 
