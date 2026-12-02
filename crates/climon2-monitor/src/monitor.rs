@@ -776,6 +776,7 @@ impl Monitor {
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
+            Heard::Dialling(relay) => self.dialling(&relay),
             Heard::Down {
                 relay,
                 ending,
