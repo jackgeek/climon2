@@ -66,15 +66,22 @@ impl Remote {
 
     /// The relay `record` names is remembered as it says: a relay already
     /// remembered is known by its new record, keeping its release, and
-    /// dialled at once unless it waits; another is held, its link on a
+    /// dialled at once unless it waits or its link is up; another is held, its link on a
     /// thread of its own unless one still runs from before it was
     /// forgotten, which reads the new record itself.
     pub(crate) fn remember(&mut self, record: &Relay) -> io::Result<()> {
         let key = Known::of(record).key;
-        if !self.running(&key) {
+        let running = self.running(&key);
+        if !running {
             self.hold(record)?;
         }
-        self.states.insert(key, first(record));
+        let standing = first(record);
+        // A link its running thread reported up stays up: the thread
+        // tells every change of its link, and an established one has none
+        // to tell, so Dialling here would never be replaced.
+        if !(running && standing == Standing::Dialling && self.linked(&key)) {
+            self.states.insert(key, standing);
+        }
         self.reconnect(&key);
         self.know(record);
         self.links.count(self.relays.len());
@@ -164,5 +171,56 @@ mod store {
 
     pub(super) fn forget(home: &HomeLayout, relay: &PublicKey) -> Result<(), String> {
         links::forget_relay(home, relay).map_err(|unchanged| unchanged.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use climon2_core::pairing::PublicKey as StoredKey;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    /// PAIR-09 (seen on 2026-12-02): a relay just paired with is
+    /// remembered twice, once as the store's watcher sees its record and
+    /// once as the pairing's outcome arrives. When its link was up before
+    /// the second, the row said Dialling for good: the link's thread tells
+    /// only changes, and an established link has none to tell. A link its
+    /// running thread reported up stays Linked.
+    #[test]
+    fn a_relay_remembered_again_while_its_link_is_up_stays_linked() {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&stopping);
+        let link = std::thread::spawn(move || {
+            while !seen.load(Ordering::Relaxed) {
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+            }
+        });
+        let mut remote = super::super::tests::holding(vec![link], Arc::clone(&stopping));
+        let record = Relay {
+            name: "yak".to_owned(),
+            address: "127.0.0.1:9".to_owned(),
+            relay_public_key: StoredKey::new([0; 32]),
+            public_key: StoredKey::new([4; 32]),
+            private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
+            paired_at: 1,
+            last_linked_at: None,
+            disconnected: false,
+            forgotten_by_relay: false,
+        };
+        let key = Known::of(&record).key;
+        remote.know(&record);
+        remote.states.insert(key, Standing::Linked);
+
+        remote.remember(&record).unwrap();
+        assert_eq!(remote.standing(&key), Some(Standing::Linked));
+
+        // A link that is not up is dialling from now, as before.
+        remote.states.remove(&key);
+        remote.remember(&record).unwrap();
+        assert_eq!(remote.standing(&key), Some(Standing::Dialling));
+        stopping.store(true, Ordering::Relaxed);
     }
 }
