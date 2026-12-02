@@ -6,6 +6,7 @@
 //! passive client per live session, and once its first discovery pass's
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
+    Greeting,
     action::{Action, Choice, Drive, Look, Paste as Part},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
@@ -244,8 +245,10 @@ impl Monitor {
         let hints = config.settings().show_key_hints;
         let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
+        let greeting = Greeting::starting(limits.library().wire_frame_bytes);
+        tracing::dispatcher::with_default(&dispatch, || greeting.record());
         let dialling = Dialling {
-            largest_record: limits.library().wire_frame_bytes,
+            greeting,
             retry: limits.retry(),
         };
         let links = Links::new(admission::link(&limits.library()));

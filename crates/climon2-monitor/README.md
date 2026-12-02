@@ -1196,10 +1196,12 @@ here as they implement them; `<…>` marks a value filled in at run time.
 
 ## Pairing with a relay (#501)
 
-`links::pair(home, relay, pin, largest_record)` is the hub monitor's side
+`links::pair(home, relay, name, pin, greeting)` is the hub monitor's side
 of pairing, which `c2 monitor pair` runs ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)
-puts the hub monitor's side of monitor links here, on `climon2-link`). Unix
-only, like the seams it uses. In order:
+puts the hub monitor's side of monitor links here, on `climon2-link`).
+`greeting` is what the pairer's Hello states
+([below](#the-monitor-instance-id-707)). Unix only, like the seams it uses.
+In order:
 
 1. It reads `links/relays.json`; a damaged store fails before any dial.
    When `relay` names a remembered relay (see [Forgetting](#forgetting-and-pairing-again-507)),
@@ -1428,6 +1430,30 @@ silence threshold, both fixed by link revision 1, and redials by itself
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in
 `climon2-e2e/tests/loss.rs`.
+
+## The monitor instance ID (#707)
+
+A `Greeting` (`greeting.rs`) is what one monitor process states of itself in
+every [Hello](../../docs/for-humans/protocol/monitor-link/hello.md): the
+longest record it accepts and its
+[monitor instance ID](../../GLOSSARY.md#monitor-links) (spec #705;
+resolution #687, R2 and R8). `Greeting::starting(largest_record)` draws the
+ID, 16 bytes from the operating system's generator, and nothing draws it
+again.
+
+- `Monitor::start` makes one `Greeting`. Every dial to every relay states
+  it, a redial included, and so does the check connection of a pairing
+  made from the links dialog. A relay can so tell a monitor's redial from
+  another monitor of the same climon2 home.
+- `c2 monitor pair` is a process of its own and makes its own.
+- `Monitor::start` writes one INFO record, `monitor instance`, whose
+  `monitor` field is the ID's first 8 hexadecimal digits (resolution #689,
+  G5). A relay's log is to name the monitor by the same digits. No dial
+  writes it again.
+
+HOME-03 at the Contract layer is `tests/instance.rs`, with relays made from
+the link code that say which instance each Hello stated, and the two
+`home_03_` tests of `tests/pair/instance.rs` for a pairer.
 
 ## Taking control back after a reconnect (#505)
 

@@ -7,13 +7,14 @@
 //! (P20, ST15). A remembered relay is named by its exact name or by the
 //! start of its key fingerprint (CM8).
 
+use crate::Greeting;
 use climon2_core::{
     layout::HomeLayout,
     pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
 };
 use climon2_link::{
-    Carrier, Ended, Hello, HubClose, HubEnd, Introduction, Link, Next, Opening, PairingRun,
-    PublicKey, Randomness, Revisions, StaticKey, Time, display_name, drive,
+    Carrier, Ended, HubClose, HubEnd, Introduction, Link, Next, Opening, PairingRun, PublicKey,
+    Randomness, Revisions, StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
     clock, home_lock, host_name,
@@ -168,7 +169,8 @@ impl fmt::Display for Unnamed {
 /// the record of a relay it already knew (CM14), and remembering it as
 /// `name`, else under the user's name for it, else under the name it
 /// suggested, with the first free suffix if another relay has that (CM12).
-/// `largest_record` is the receive ceiling its Hello states.
+/// `greeting` is what its Hello states: an ordinary Hello, with this
+/// process's own monitor instance ID.
 /// The result is logged, with the relay's name and fingerprint when it
 /// paired (R14); the PIN never is.
 pub fn pair(
@@ -176,9 +178,9 @@ pub fn pair(
     relay: &str,
     name: Option<&str>,
     pin: Pin,
-    largest_record: u32,
+    greeting: Greeting,
 ) -> Result<Paired, Unpaired> {
-    let paired = paired(home, relay, name, pin, largest_record);
+    let paired = paired(home, relay, name, pin, greeting);
     match &paired {
         Ok(paired) => tracing::info!(
             relay = paired.name,
@@ -196,17 +198,11 @@ fn paired(
     relay: &str,
     name: Option<&str>,
     pin: Pin,
-    largest_record: u32,
+    greeting: Greeting,
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let (target, name) = targeted(&store, relay, name)?;
-    paired_at(
-        &store,
-        &target.address,
-        name.as_deref(),
-        pin,
-        largest_record,
-    )
+    paired_at(&store, &target.address, name.as_deref(), pin, greeting)
 }
 
 /// Pairs with the relay at `address`, as the user typed it or a remembered
@@ -216,11 +212,11 @@ pub fn pair_at(
     home: &HomeLayout,
     address: &str,
     pin: Pin,
-    largest_record: u32,
+    greeting: Greeting,
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let (target, _) = targeted(&store, address, None)?;
-    paired_at(&store, &target.address, None, pin, largest_record)
+    paired_at(&store, &target.address, None, pin, greeting)
 }
 
 /// Pairs with the relay at `address`, then records it in `store` as
@@ -230,9 +226,9 @@ fn paired_at(
     address: &str,
     name: Option<&str>,
     pin: Pin,
-    largest_record: u32,
+    greeting: Greeting,
 ) -> Result<Paired, Unpaired> {
-    let met = meet(address, pin, largest_record)?;
+    let met = meet(address, pin, greeting)?;
     remember(store, address, name, met).map_err(Unpaired::Store)
 }
 
@@ -393,7 +389,7 @@ struct Met {
 }
 
 /// Pairs with the relay at `address`, then links with it once.
-fn meet(address: &str, pin: Pin, largest_record: u32) -> Result<Met, Unpaired> {
+fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Unpaired> {
     let (own, private) = fresh_key();
     let name = own_name();
     let introduction =
@@ -403,8 +399,7 @@ fn meet(address: &str, pin: Pin, largest_record: u32) -> Result<Met, Unpaired> {
         HubEnd::pair(Revisions::published(), pin, introduction),
     )?;
     let relay_key = PublicKey::from_bytes(*relay.key());
-    let hello = Hello::new(env!("CARGO_PKG_VERSION"), &name, largest_record)
-        .expect("this release's Hello is valid");
+    let hello = greeting.hello(&name);
     let dialling = HubEnd::dialling(Revisions::published(), own.clone(), relay_key, hello);
     first_link(address, dialling)?;
     Ok(Met {

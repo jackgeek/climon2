@@ -201,7 +201,7 @@ hold the numbers the scenarios quote.
 | LOSS-06 | Drop and restore a link while the hub monitor controls its selected remote session. Repeat with the session not controlled at the drop, with a local client taking control during the gap, and with another row selected. Repeat the first case with a local session whose daemon connection drops. | Only in the first case does the hub monitor take control again by itself. In the other three, and for the local session, recovery is passive and the placeholder shows. | L9 | Monitor, Pair, Fault |
 | LOSS-07 | Lose a link and refuse every redial. Then let a link connect and die at once, and let one stay up 15 seconds. End links with each close reason. Hold a dial's TCP connect open. | The delay doubles from `monitor.limits.retry.initial_ms` to `cap_ms`, with the configured jitter, kept per relay, with no end. It resets only after a link has stayed up 15 seconds. After on hold, cut, busy, replaced, incompatible and protocol violation the hub monitor redials every 60 seconds with jitter. A connect not complete in 10 seconds is a failed dial. After "forgotten" and after its own user's disconnect it never dials. | K5-10, U18, U21-22 | Contract, Pair, Fault |
 | LOSS-08 | While a relay waits to redial, press Reconnect, and edit its address. Start a monitor with several remembered relays, one refusing. Suspend the timer across a pending redial. | Reconnect and an address edit dial at once. A starting monitor dials every relay it was not told to disconnect, at once. The refusing relay returns to the 60-second pace after that one dial. A pending redial keeps the wait it had left; nothing treats sleep specially. | K11-13 | Contract, Monitor, Pair |
-| LOSS-09 | With the on-path proxy holding the old connection open and silent, dial again from the same hub monitor. Drop a link while on hold is not set, then while several hub monitors are remembered. | The relay accepts the new connection in place of the old and closes the old with "superseded by your own new connection". It keeps listening, shows "Link lost, waiting for" the hub monitor, and never dials. A drop sets no hold, lifts none and forgets nobody. | U7, U19-20, W12 | Link, Pair, Fault |
+| LOSS-09 | With the on-path proxy holding the old connection open and silent, dial again from the same hub monitor, stating the same [monitor instance ID](../../../../GLOSSARY.md#monitor-links). Drop a link while on hold is not set, then while several hub monitors are remembered. | The relay accepts the new connection in place of the old and closes the old with "superseded by your own new connection": superseding holds per monitor instance. It keeps listening, shows "Link lost, waiting for" the hub monitor, and never dials. A drop sets no hold, lifts none and forgets nobody. | U7, U19-20, W12 | Link, Pair, Fault |
 
 ## Authority and cut-off
 
@@ -286,6 +286,24 @@ and check the hub monitor's host terminal with the terminal oracle.
 | HOS-03 | Send copy records, repeatedly and at every size. | Nothing reaches the host clipboard until the user presses the consent key, and the copied text is never drawn. | T9, C11 | Monitor, Fault |
 | HOS-04 | Advertise session ids that match another relay's sessions and local sessions, and send records for streams the hub monitor never opened. | No session of another relay, and no local session, changes row, content, status or control. | T9, A | Monitor, Fault |
 | HOS-05 | Feed arbitrary bytes to every decoder in the link code, from a recorded seed and for a bounded number of cases, in the ordinary test run. | No decoder panics, reads past its input or allocates beyond its stated bound. Coverage-guided fuzzing is not a gate. | T9, T5 | Link |
+
+## Monitors sharing a home
+
+Every monitor of a climon2 home links with the home's relays, as
+[Every monitor of a home sees and drives remote sessions](https://github.com/jackgeek/climon2/issues/705)
+specifies. Its scenarios are numbered `HOME-nn`, and each is added here by
+the pull request that proves it.
+
+These scenarios name the decisions of that specification by its own keys,
+which are not the keys of [Sources](#sources):
+
+| Key | Resolution |
+|---|---|
+| R | [Link revision 1 for several monitors of one hub home](https://github.com/jackgeek/climon2/issues/687) |
+
+| ID | Setup and action | Required observable result | Decisions | Layers |
+|---|---|---|---|---|
+| HOME-03 | Exchange Hello in both directions. Send a Hello without the Monitor instance field. | Hello ends with 16 bytes of monitor instance, with no length prefix, matching the documented example. A monitor sends the same random value on every dial; the relay sends zeros, which the hub monitor ignores. A Hello without the field is a protocol violation. | R1-R4, R9 | Link, Contract |
 
 ## One link implementation
 

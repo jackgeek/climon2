@@ -28,16 +28,18 @@ relay sends 50 bytes
     79 0b 46 6c 77 3b 15 21 fe cf 36 57 79 58 37 1e
     a5 2f 01 c3 46 d6 4d 43 de 31 bb fd f4 88 4b 7f
     24 14
-hub sends 50 bytes
-    00 30 4b 99 41 a3 d6 b7 fe a4 e0 b5 74 23 f8 5e
+hub sends 66 bytes
+    00 40 4b 99 41 a3 d6 b7 fe a4 e0 b5 74 23 f8 5e
     c4 c3 68 51 13 37 27 4a 79 03 f4 84 68 19 6c 9b
-    d0 2d 26 a2 e8 65 7f 2e 58 b7 cf 4f ea 26 57 04
-    8b b6
-relay sends 50 bytes
-    00 30 73 2f c7 51 f4 38 81 2b 4e 77 00 92 72 25
+    d0 2d 99 5d 2c 14 4c 77 32 a9 a6 72 49 e5 2c 73
+    0d be c7 46 fc 34 02 75 c5 1b 62 76 c2 fc 1f e2
+    42 5f
+relay sends 66 bytes
+    00 40 73 2f c7 51 f4 38 81 2b 4e 77 00 92 72 25
     80 af a9 45 1c b1 8a 24 0c 83 0d 7d 61 55 66 6e
-    1c 77 89 a7 51 ce 5a f1 63 4e ec e8 34 12 a8 7a
-    75 0d
+    1c 77 74 d1 46 df ae d0 d8 28 8e df b0 77 65 a2
+    6f 73 25 8f ad cf 16 a0 fe 00 b5 bb 9d bd b0 39
+    2e 85
 at 1000 ms
 relay acts: advertise a session
 relay sends 118 bytes

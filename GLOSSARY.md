@@ -334,6 +334,10 @@ _Avoid_: Link version, protocol version
 The remembered trust between one hub monitor and one relay, created by a link invitation and ended when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
 
+**Monitor instance ID**:
+The random value that tells one running monitor apart from the other monitors of its climon2 home on a monitor link.
+_Avoid_: Monitor ID, monitor number, process ID
+
 **Key fingerprint**:
 The short form of a static public key that each side of a pairing shows its user, so the users of both machines can compare their screens.
 _Avoid_: Key hash, thumbprint, key ID

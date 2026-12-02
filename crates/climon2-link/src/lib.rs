@@ -38,7 +38,7 @@ pub use name::display_name;
 pub use noted::Noted;
 pub use opening::{Opened, Opening, Purpose, Revisions, Transcript};
 pub use pairing::{Introduction, Invitation, Invitations, PairingRun, Pin};
-pub use record::{Hello, HubClose, RelayClose};
+pub use record::{Hello, HubClose, MonitorInstance, RelayClose};
 pub use relay::RelayEnd;
 pub use stream::{
     Advertisement, Cause, EndReason, HubRecord, HubStream, OpenStream, RelayRecord, RelayStream,

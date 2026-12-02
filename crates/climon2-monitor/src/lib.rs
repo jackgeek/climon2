@@ -20,6 +20,7 @@ mod consumer;
 mod delete;
 mod discovery;
 mod down;
+mod greeting;
 mod holder;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
@@ -60,6 +61,7 @@ pub use climon2_link::{Pin, PublicKey};
 pub use climon2_vt::view;
 pub use consumer::Consumer;
 pub use delete::fallback;
+pub use greeting::Greeting;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{Clock, Event, Inputs, LinkNews, Monitor, System, TICK, Taking, Target};
 pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
