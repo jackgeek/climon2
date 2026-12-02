@@ -1588,14 +1588,27 @@ per home holds its links (the storage resolution of #407, items 13-15).
   disconnect or a reconnect of a relay another monitor forgot meanwhile
   is refused with `this relay is no longer remembered`; forgetting it
   again succeeds and says nothing.
-- **`c2 monitor list` has no live state for now** (`listing.rs`). The one
-  status file the holding monitor wrote, `links/links-status.json`, went
-  with the holder: no monitor writes it, and `listing::list` reads
-  neither it nor `links/monitor.lock`. Until each monitor writes a status
-  file of its own (#712; spec #705, S1 to S6), `list` gives what the
-  store knows, with a monitor running as with none: a record that says
-  Disconnected or Pair again gives the state and why, and a connected
-  relay's state and release are unknown.
+- **`c2 monitor list` gives the best live state** (`listing.rs`,
+  `status.rs`, `remote/published.rs`; #712, spec #705, S1 to S6). Each
+  running monitor writes the live state, release and reason of each of
+  its relays' links to an owner-only file of its own,
+  `links/status/<name>.json`, whenever they change, and holds the lock on
+  `links/status/<name>.lock` (`home_lock`) for as long as it runs;
+  `<name>` is 16 hexadecimal digits it draws at its start. The folder is
+  owner-only too (`KeyStore`). A file whose lock is free is stale:
+  `listing::list` reads only the files of running monitors and deletes
+  the stale ones it finds, and so does a monitor as it starts. Each relay
+  is listed once: `Linked` if any running monitor is linked, otherwise the
+  first of `Dialling`, `Link lost`, `Relay full`, `On hold` and `Upgrade`
+  that any reports, then any other, with the reason and release of the
+  monitor whose state was chosen. A record that says Disconnected or Pair
+  again gives the state and why whatever the monitors report. With none
+  running, the store alone gives the state. A `links/links-status.json`
+  or `links/monitor.lock` an earlier build left is never read. Known
+  limits: a monitor that hangs keeps its lock, so its last states are
+  trusted until it ends (S5); and on Unix a `list` that looks in the
+  instant between a starting monitor making its lock file and locking it
+  takes that monitor's files for stale ones.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named

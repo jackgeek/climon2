@@ -18,7 +18,9 @@
 //! a home dials its own link to each remembered relay with the home's
 //! pairing, and none knows of another. A watcher (`watch.rs`) brings what
 //! other processes write to the store to the roster, so every monitor
-//! applies a change of the store to its own links (M6).
+//! applies a change of the store to its own links (M6). Each monitor
+//! writes the live state of its own links to a status file of its own for
+//! `c2 monitor list` (#712, `published.rs`).
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
@@ -43,6 +45,7 @@ use std::{
 
 mod counted;
 mod pairing;
+mod published;
 mod roster;
 mod watch;
 
@@ -191,6 +194,8 @@ pub(crate) struct Remote {
     /// Set as this monitor writes the store itself: the watcher then
     /// tells how the store stands at its next look, changed or not.
     rewritten: Arc<AtomicBool>,
+    /// This monitor's status file, for `c2 monitor list`.
+    status: published::Status,
 }
 
 /// How long a dropped [`Remote`] waits for its links to close, so their
@@ -201,7 +206,8 @@ impl Remote {
     /// Starts holding the link of each relay remembered in `home`, dialling
     /// each one not disconnected, on `clock`, each thread logging to
     /// `dispatch`, whatever other monitors of the home do; then watches
-    /// for the store to change. A store that cannot be read is an error.
+    /// for the store to change, and writes the links' live state to its
+    /// status file. A store that cannot be read is an error.
     /// `links` counts every relay held.
     pub(crate) fn start(
         home: &HomeLayout,
@@ -234,7 +240,7 @@ impl Remote {
             .map(|(key, held)| (*key, Arc::clone(&held.relayed)));
         let rewritten = Arc::<AtomicBool>::default();
         let (watched, watcher) = watching(home, &remembered, &shared, &rewritten)?;
-        Ok(Self {
+        let mut remote = Self {
             heard,
             relays,
             states: states.collect(),
@@ -250,7 +256,10 @@ impl Remote {
             watched,
             watcher,
             rewritten,
-        })
+            status: published::Status::starting(&home.links()),
+        };
+        remote.publish();
+        Ok(remote)
     }
 
     /// Every remembered relay, in the order the store keeps them.
@@ -625,6 +634,7 @@ mod tests {
             watched: mpsc::channel().1,
             watcher: None,
             rewritten: Arc::default(),
+            status: published::Status::Waiting,
         }
     }
 

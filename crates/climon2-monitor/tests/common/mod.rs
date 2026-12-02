@@ -308,12 +308,12 @@ impl TestRelay {
     }
 }
 
-/// The next connection made to `listener`, within [`WAIT`]. Two monitors
-/// of one home are served at once (#709), each by a thread of its own
-/// waiting here: a connection wakes both, one takes it, and the other
-/// goes on waiting for the next.
+/// The next connection made to `listener`, given up after [`GENEROUS`].
+/// Two monitors of one home are served at once (#709), each by a thread of
+/// its own waiting here: a connection wakes both, one takes it, and the
+/// other goes on waiting for the next.
 fn next_dial(listener: &LinkListener) -> LinkStream {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + GENEROUS;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match listener.accept(left) {

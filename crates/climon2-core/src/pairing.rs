@@ -25,9 +25,6 @@ pub const RELAY_IDENTITY_FILE: &str = "relay-identity.json";
 pub const HUB_MONITORS_FILE: &str = "hub-monitors.json";
 /// A hub monitor's record of each relay.
 pub const RELAYS_FILE: &str = "relays.json";
-/// The live state of each relay's link, as the monitor that holds a home's
-/// links last saw it (CM22).
-pub const LINKS_STATUS_FILE: &str = "links-status.json";
 /// The most pairings one side keeps.
 pub const MAX_PAIRINGS: usize = 64;
 
@@ -280,9 +277,9 @@ pub fn save_relays(files: &impl KeyFiles, relays: &Pairings<Relay>) -> io::Resul
     write(files, RELAYS_FILE, &file)
 }
 
-/// One remembered relay's link, as the monitor that holds the home's links
-/// last saw it (CM21-22). `c2 monitor list` trusts it only while that
-/// monitor still holds them.
+/// One remembered relay's link, as one running monitor of the home last
+/// saw it (CM21-22; spec #705, S3). `c2 monitor list` trusts it only while
+/// that monitor runs.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkStatus {
@@ -297,20 +294,24 @@ pub struct LinkStatus {
     pub why: Option<String>,
 }
 
-/// The live state of each relay's link, as the monitor that holds the
-/// links last wrote it; `None` when no monitor ever has.
-pub fn load_links_status(files: &impl KeyFiles) -> io::Result<Option<Vec<LinkStatus>>> {
-    let file = read::<LinksStatusFile>(files, LINKS_STATUS_FILE)?;
+/// The live state of each relay's link, as one monitor last wrote it to
+/// its status file `name`; `None` when it has written none.
+pub fn load_links_status(files: &impl KeyFiles, name: &str) -> io::Result<Option<Vec<LinkStatus>>> {
+    let file = read::<LinksStatusFile>(files, name)?;
     Ok(file.map(|file| file.relays))
 }
 
-/// Replaces the live state of each relay's link.
-pub fn save_links_status(files: &impl KeyFiles, relays: &[LinkStatus]) -> io::Result<()> {
+/// Replaces the live state of each relay's link in the status file `name`.
+pub fn save_links_status(
+    files: &impl KeyFiles,
+    name: &str,
+    relays: &[LinkStatus],
+) -> io::Result<()> {
     let file = LinksStatusFile {
         version: VERSION,
         relays: relays.to_vec(),
     };
-    write(files, LINKS_STATUS_FILE, &file)
+    write(files, name, &file)
 }
 
 #[derive(Deserialize, Serialize)]
