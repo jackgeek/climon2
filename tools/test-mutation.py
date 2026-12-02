@@ -11,12 +11,27 @@ package, so that its own tests can kill it before any other crate's run, then th
 order. A worker with no warm build keeps the suite's order, as a later run may need what an
 earlier one builds.
 
+The mutator gives each mutated file new worker overlays and removes them when the file's
+mutants finish. On Windows a worker's build does not go with them: it is kept under
+`target/mutation-kept/<worker>`, and Cargo runs there through a junction that points at the
+worker's current overlay. Cargo sees one path whatever overlay is behind it, so a worker
+copies the warm build once and builds only what a mutant changed, instead of copying and
+rebuilding for every file. Cargo takes a source as unchanged while it is no newer than what
+was built from it, and a file a mutant changed returns to its original with its original
+time. So when a worker's mutated file is another than its last one, it first has Cargo
+forget what it built of the last one's package. A kept build starts again when `Cargo.lock`
+or the toolchain file changes, which is what leaves old files behind.
+
 With `ROOT CARGO TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`, run from ROOT, times each
 earlier stage of the given sources once, then the suite, unloaded in the warm
 `target/mutation-tests` build. It writes each earlier stage's timeout, and the suite's
 under the key `suite`, to the STAGE_TIMEOUTS file: TIMEOUT_FACTOR times that run, at least
-two seconds, as the mutator times the whole command. Without sources nothing is mutated,
-so nothing is timed.
+two seconds, as the mutator times the whole command. Each run of a named suite gets a
+timeout of its own as well, at least a minute, so that a mutant that makes one crate's
+tests hang is killed after that run's time, not the whole suite's. A run that names a
+package's unit tests and integration tests is made as two for the same reason: a hang in
+the unit tests, which take a second, need not wait out the integration tests' time.
+Without sources nothing is mutated, so nothing is timed.
 
 When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant is built
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
@@ -43,6 +58,7 @@ from collections import defaultdict
 from contextlib import suppress
 import ctypes
 import functools
+import hashlib
 import itertools
 import json
 import os
@@ -56,7 +72,12 @@ import time
 from typing import NamedTuple, Optional
 
 MINIMUM_TIMEOUT = 2.0
+# The least timeout of one run of a named suite: some take a fraction of a second unloaded,
+# and a loaded machine must not kill a mutant such a run would have let live.
+NAMED_MINIMUM_TIMEOUT = 60.0
 TARGET = "target/mutation-tests"
+# Where each Windows worker's build is kept from one mutated file to the next.
+KEPT = "target/mutation-kept"
 # The key of the suite's timeout in the stage timeouts file.
 SUITE = "suite"
 # A stage killed at its timeout exits as `timeout` does.
@@ -68,6 +89,18 @@ SWEEP_PAUSE = 0.05
 REAP_PAUSE = 0.02
 PR_SET_CHILD_SUBREAPER = 36
 WINDOWS_STILL_ACTIVE = 259
+
+
+class Build(NamedTuple):
+    """Where a run builds: the folder Cargo runs in, or None for this process's own; Cargo's
+    target folder; and whether that held a warm build when the run began."""
+    folder: Optional[Path]
+    target: Path
+    warm: bool
+
+
+# The build of a run that is no worker's: in place, in the warm build.
+IN_PLACE = Build(None, Path(TARGET), True)
 
 
 def mutated_source(workspace):
@@ -110,11 +143,14 @@ def early_stages(source):
         yield [item for target in targets for item in ("--test", target.stem)]
 
 
-def seed_build(workspace):
-    """Gives a worker the warm build, and returns whether it has one."""
-    baseline = workspace.parents[3] / TARGET
-    destination = workspace / TARGET
-    if destination.exists():
+def long(path):
+    """`path` in the extended-length form, which passes Windows' 260-character limit."""
+    return "\\\\?\\" + str(path.resolve())
+
+
+def seeded(baseline, target):
+    """Gives `target` the warm build in `baseline`, and returns whether it has one."""
+    if target.exists():
         return True
     if not baseline.is_dir():
         print("No baseline artifact cache; building a cold mutation worker.", file=sys.stderr)
@@ -122,19 +158,75 @@ def seed_build(workspace):
     if sys.platform == "win32":
         # No cp. copy2 keeps the modification times Cargo's freshness checks read, and
         # extended-length paths pass the 260-character limit a worker's build reaches.
-        shutil.copytree(
-            "\\\\?\\" + str(baseline.resolve()),
-            "\\\\?\\" + str(destination.resolve()),
-            symlinks=True,
-        )
+        shutil.copytree(long(baseline), long(target), symlinks=True)
         return True
-    destination.mkdir(parents=True)
+    target.mkdir(parents=True)
     options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
     subprocess.run(
-        ["cp", *options, str(baseline) + "/.", str(destination)],
+        ["cp", *options, str(baseline) + "/.", str(target)],
         check=True,
     )
     return True
+
+
+def build_of(cargo, workspace, source):
+    """Where the worker at `workspace` builds its mutant of `source`."""
+    root = workspace.parents[3]
+    if sys.platform == "win32":
+        return kept_build(cargo, root, workspace, source)
+    return Build(None, Path(TARGET), seeded(root / TARGET, workspace / TARGET))
+
+
+def kept_build(cargo, root, workspace, source):
+    """The kept build of the Windows worker at `workspace`, pointed at that overlay and
+    ready for a mutant of `source`."""
+    kept = root / KEPT / workspace.name
+    kept.mkdir(parents=True, exist_ok=True)
+    folder = junction(kept / "w", workspace)
+    target = kept / "t"
+    last = kept / "mutated"
+    discard_outdated(root, target, kept / "sources", last)
+    forget_last(cargo, folder, target, last, source.relative_to(workspace).as_posix())
+    return Build(folder, target, seeded(root / TARGET, target))
+
+
+def junction(link, overlay):
+    """Points the junction `link` at `overlay`, and returns it."""
+    import _winapi
+    if os.path.lexists(link):
+        # Removes the junction alone, never what it pointed at.
+        os.rmdir(link)
+    _winapi.CreateJunction(str(overlay), str(link))
+    return link
+
+
+def discard_outdated(root, target, seal, last):
+    """Removes the kept build `target`, and `last`, the note of what it last held a mutant
+    of, unless the build was made under this lock file and toolchain file, which `seal`
+    records: either changing leaves the old build's files behind for good."""
+    parts = [root / "Cargo.lock", root / "rust-toolchain.toml"]
+    now = hashlib.sha256(
+        b"".join(part.read_bytes() for part in parts if part.is_file())
+    ).hexdigest()
+    if target.exists() and not (seal.is_file() and seal.read_text() == now):
+        shutil.rmtree(long(target))
+        last.unlink(missing_ok=True)
+    seal.write_text(now)
+
+
+def forget_last(cargo, folder, target, last, mutated):
+    """Has Cargo forget what the build `target` holds of the package whose source it last
+    held a mutant of, which `last` records, unless that source is `mutated`: the mutator
+    writes a mutant's file anew, so Cargo rebuilds what holds it, but a file that went
+    back to its original has its original time, and Cargo would take what was built from
+    its mutant as built from it. If Cargo cannot forget, the whole build goes."""
+    before = last.read_text() if last.is_file() else mutated
+    if before != mutated and target.exists():
+        package = before.split("/src/")[0].rsplit("/", 1)[-1]
+        clean = [cargo, "clean", "--locked", "-p", package, "--target-dir", str(target)]
+        if subprocess.run(clean, cwd=folder, stdout=sys.stderr).returncode:
+            shutil.rmtree(long(target))
+    last.write_text(mutated)
 
 
 def name(selection):
@@ -142,8 +234,8 @@ def name(selection):
     return " ".join(selection)
 
 
-def cargo_test(cargo, selection):
-    return [cargo, "test", *selection, "--locked", "--target-dir", TARGET]
+def cargo_test(cargo, selection, target=TARGET):
+    return [cargo, "test", *selection, "--locked", "--target-dir", str(target)]
 
 
 def names(selection, package):
@@ -151,13 +243,43 @@ def names(selection, package):
     return any(pair == ("-p", package) for pair in zip(selection, selection[1:]))
 
 
-def suite(cargo, first=None):
-    """The suite's `cargo test` runs, as `(name, command)` pairs: those that name the
-    package `first` come first, and each group keeps the suite's order."""
+def parts(selection):
+    """`selection` as the runs made of it: one that names both a package's own targets
+    (`--lib`, `--bins`) and integration tests is two, the unit tests first. They are the
+    same tests, but each run then has a timeout of its own, and the unit tests' is short."""
+    own = [argument for argument in selection if argument in ("--lib", "--bins")]
+    if not own or "--test" not in selection:
+        return [selection]
+    first = selection.index("--test")
+    packages = [argument for argument in selection[:first] if argument not in own]
+    return [packages + own, packages + selection[first:]]
+
+
+def selections():
+    """The suite's runs, in its order."""
     text = os.environ.get("CLIMON2_MUTATION_SUITE")
-    selections = [["--workspace"]] if text is None else json.loads(text)
-    selections.sort(key=lambda selection: not names(selection, first))
-    return [(name(selection), cargo_test(cargo, selection)) for selection in selections]
+    named = [["--workspace"]] if text is None else json.loads(text)
+    return [part for selection in named for part in parts(selection)]
+
+
+def suite(cargo, first=None, target=TARGET):
+    """The suite's `cargo test` runs into `target`, as `(name, command)` pairs: those that
+    name the package `first` come first, and each group keeps the suite's order."""
+    order = sorted(selections(), key=lambda selection: not names(selection, first))
+    return [(name(selection), cargo_test(cargo, selection, target)) for selection in order]
+
+
+def passed_builds(cargo, first, target):
+    """The builds of the runs that those naming the package `first` moved past, as
+    `(name, command)` pairs. A test may start a program that an earlier run builds, and a
+    kept build holds that program as an earlier mutant or gate left it, or not at all."""
+    order = selections()
+    moved = [at for at, selection in enumerate(order) if names(selection, first)]
+    return [
+        (name(selection), cargo_test(cargo, selection, target) + ["--no-run"])
+        for selection in order[:max(moved, default=0)]
+        if not names(selection, first)
+    ]
 
 
 def earlier(cargo, sources):
@@ -174,11 +296,17 @@ def earlier(cargo, sources):
 
 
 def stages(cargo, workspace):
+    """Where the run in `workspace` builds, the builds its stages need first, and its
+    stages."""
     source = mutated_source(workspace)
     if source is None:
-        return suite(cargo)
-    warm = seed_build(workspace)
-    return earlier(cargo, [source]) + suite(cargo, package(source).name if warm else None)
+        return IN_PLACE, [], suite(cargo)
+    build = build_of(cargo, workspace, source)
+    first = package(source).name if build.warm else None
+    runs = earlier(cargo, [source]) + suite(cargo, first, build.target)
+    # Only a kept build outlives the gate's own baseline, which a copy starts from.
+    kept = build.folder is not None
+    return build, passed_builds(cargo, first, build.target) if kept else [], runs
 
 
 def stage_timeouts():
@@ -206,8 +334,14 @@ def run():
     timeouts = stage_timeouts()
     budget = timeouts.get(SUITE)
     deadline = None if budget is None else started + budget
-    for stage, command in stages(cargo, Path.cwd()):
-        code = run_stage(stage, command, limit(timeouts.get(stage), deadline))
+    build, builds, runs = stages(cargo, Path.cwd())
+    for stage, command in builds:
+        build_only = lambda: subprocess.run(command, cwd=build.folder).returncode
+        code = timed_status(stage, "build before", build_only)
+        if code:
+            return code
+    for stage, command in runs:
+        code = run_stage(stage, command, limit(timeouts.get(stage), deadline), build)
         if code:
             return code
     return 0
@@ -231,15 +365,14 @@ def timed_status(stage, phase, work):
     return code
 
 
-def run_stage(stage, command, timeout):
+def run_stage(stage, command, timeout, build):
     if timeout is not None:
         # Only running tests can hang; a mutant's rebuild stays within the mutator's timeout.
-        built = timed_status(
-            stage, "build", lambda: subprocess.run(command + ["--no-run"]).returncode
-        )
+        compile = lambda: subprocess.run(command + ["--no-run"], cwd=build.folder).returncode
+        built = timed_status(stage, "build", compile)
         if built:
             return built
-    code = timed_status(stage, "test", lambda: contain(command, timeout))
+    code = timed_status(stage, "test", lambda: contain(command, timeout, build))
     if code == TIMED_OUT:
         print(
             f"Killed this run: `{stage}` outlived its {timeout:.1f}s stage timeout",
@@ -248,21 +381,23 @@ def run_stage(stage, command, timeout):
     return code
 
 
-def contain(command, timeout):
-    """Runs `command` with its output in a file and a temporary directory of its own, and
-    returns its status, or TIMED_OUT once it outlives `timeout` seconds. Either way, every
-    process it started is gone before this returns, so none holds the mutator's pipe."""
+def contain(command, timeout, build=IN_PLACE):
+    """Runs `command` in `build` with its output in a file and a temporary directory of its
+    own, and returns its status, or TIMED_OUT once it outlives `timeout` seconds. Either
+    way, every process it started is gone before this returns, so none holds the mutator's
+    pipe."""
     scratch = short_directory(Path(tempfile.gettempdir()))
     environment = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
     try:
         with tempfile.TemporaryFile() as output:
             process = subprocess.Popen(
-                command, stdout=output, stderr=subprocess.STDOUT, env=environment
+                command, stdout=output, stderr=subprocess.STDOUT, env=environment,
+                cwd=build.folder,
             )
             try:
                 code = wait(process, timeout)
             finally:
-                sweep([Path(TARGET), scratch])
+                sweep([build.target, scratch])
                 process.wait()
             output.seek(0)
             sys.stdout.flush()
@@ -571,7 +706,14 @@ def measure(root, cargo, timeout_factor, output, sources):
             seconds = timed(command)
             timeouts[stage] = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
             print(f"Stage `{stage}` took {seconds:.1f}s unloaded.", file=sys.stderr)
-        seconds = sum(timed(command) for _, command in runs)
+        named = "CLIMON2_MUTATION_SUITE" in os.environ
+        seconds = 0.0
+        for stage, command in runs:
+            took = timed(command)
+            seconds += took
+            if named:
+                timeouts[stage] = max(NAMED_MINIMUM_TIMEOUT, timeout_factor * took)
+                print(f"Suite run `{stage}` took {took:.1f}s unloaded.", file=sys.stderr)
         timeouts[SUITE] = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
         print(f"The suite took {seconds:.1f}s unloaded.", file=sys.stderr)
     output.write_text(json.dumps(timeouts))

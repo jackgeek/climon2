@@ -458,6 +458,15 @@ owner's VM uses both:
 - **PowerShell 7:** the release's `win-x64` zip unpacked into
   `C:\Program Files\PowerShell\7`, once its SHA-256 matches the release's.
 
+Turn Smart App Control off, in Windows Security under App & browser control.
+In its evaluation mode, which a new Windows installation starts in, it checks
+every program the first time it runs. A gate builds new test programs for
+every mutant, and each first run then waited 2.5 seconds on average and up to
+24, which more than doubled the time of a pass of the tests and made tests
+that start a daemon time out. Windows does not let it be turned on again
+without a reset. `(Get-MpComputerStatus).SmartAppControlState` shows its
+state, which must be `Off`.
+
 Give the runner its own Rust as well. Set `RUSTUP_HOME` and `CARGO_HOME` to
 folders of its own, and put their `bin` folder first on the `PATH` in its
 `.env`. Otherwise it would use the toolchain of whoever installed rustup.
@@ -536,11 +545,31 @@ tests, then its crate's integration tests, then the whole suite, which is the
 full workspace except on Windows. There the suite is a list of `cargo test`
 runs and a mutant has no earlier stages: it runs the entries that name its own
 crate first, so its own tests can kill it before another crate's run, and then
-the rest in order. Before any mutant runs,
+the rest in order. Before the entries it moved, it builds the entries they
+moved past without running them: a test may start a program that an earlier
+entry builds, as the CLI's tests start the daemon. Before any mutant runs,
 `tools/test-mutation.py` times each stage once, unloaded. Each earlier stage
 then gets 10 times its run, and the mutant's whole run gets 10 times one run
-of the suite, which keeps it inside the mutator's own timeout. A mutant that
-outlives a timeout counts as killed, as one that fails a test does.
+of the suite, which keeps it inside the mutator's own timeout. On Windows each
+entry of the suite also gets 10 times its own run, and at least a minute, so a
+mutant that makes one crate's tests hang ends after that entry's time, not
+after the whole suite's. A mutant that outlives a timeout counts as killed, as
+one that fails a test does.
+
+The mutator runs several mutants at once, each in a **worker**: a folder that
+stands in for the checkout, with a copy of the one file being mutated. It
+makes new workers for every mutated file and removes them when that file's
+mutants finish. On Windows a worker's build is not removed with it. It is
+kept in `target/mutation-kept`, one folder for each worker, and Cargo reaches
+whichever worker is current through one fixed path there. A worker therefore
+copies the gate's build once and afterwards builds only what a mutant
+changed. Without that, every mutated file began with each worker copying
+several gigabytes and building every crate again, about a minute and a half
+for each file. Before any mutant runs, the gate builds and tests the unchanged
+source in one worker, to tell a broken worker from a killed mutant; that
+check has a kept build of the same kind. A kept build stays for the next
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+Deleting `target/mutation-kept` is always safe.
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left
