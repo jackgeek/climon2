@@ -38,7 +38,7 @@ use windows_sys::Win32::System::Console::{
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 12;
 const COLS: u16 = 80;
 /// The key bar of a relay nobody is linked to.

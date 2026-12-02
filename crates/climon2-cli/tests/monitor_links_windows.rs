@@ -43,7 +43,7 @@ use support::{
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 
 /// PAIR-09 at the Monitor layer on Windows: a Ctrl+C at the PIN prompt
 /// ends `c2 monitor pair` with 130 before anything is dialled, under each

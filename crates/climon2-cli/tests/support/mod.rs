@@ -29,9 +29,10 @@ use std::{
     time::Duration,
 };
 
-/// Every step waits this long at most; a failed hand-off can spend the
-/// five-second start-up and leave budgets.
-pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// Every step waits this long at most. It only ends a hung test: a loaded
+/// machine can give a starting program no CPU for many seconds, and a test
+/// must not fail for that.
+pub const TIMEOUT: Duration = Duration::from_secs(300);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The installed product: `c2.exe`, `current` and the version folder, from
