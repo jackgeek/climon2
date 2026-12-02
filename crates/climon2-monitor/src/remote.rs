@@ -1045,6 +1045,10 @@ mod hold {
             linked: &mut Option<Linked>,
             withdrawn: &OnceLock<HubClose>,
         ) -> Next {
+            #[cfg(feature = "test-hooks")]
+            if matches!(end.link(), Link::Established(_)) {
+                crate::hooks::link_kept();
+            }
             let sent = self.heard(end, relay, linked);
             let Some(reason) = self.closing(withdrawn) else {
                 return [Next::Wait, Next::Step][usize::from(sent)];
@@ -1162,7 +1166,18 @@ mod hold {
         /// moment has come, Reconnect was asked for, or the store's record
         /// changed.
         fn rested(&self, next: Instant, relay: &Relay) -> bool {
-            self.stopping() || self.clock.now() >= next || self.woken() || self.changed(relay)
+            self.stopping() || self.due(next) || self.woken() || self.changed(relay)
+        }
+
+        /// Whether the moment `next` has come on the links' clock.
+        fn due(&self, next: Instant) -> bool {
+            let now = self.clock.now();
+            let due = now >= next;
+            #[cfg(feature = "test-hooks")]
+            if !due {
+                crate::hooks::redial_waits(now);
+            }
+            due
         }
 
         /// Whether Reconnect asked for a dial at once.
@@ -1231,7 +1246,10 @@ mod hold {
 
     impl Carrier for Wire<'_> {
         fn now(&mut self) -> Time {
-            Time::since_start(self.clock.now().saturating_duration_since(self.base))
+            let now = self.clock.now();
+            #[cfg(feature = "test-hooks")]
+            crate::hooks::stepped(now);
+            Time::since_start(now.saturating_duration_since(self.base))
         }
 
         fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
