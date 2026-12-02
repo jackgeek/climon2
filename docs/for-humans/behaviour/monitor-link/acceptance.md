@@ -369,7 +369,9 @@ measures that second on a clock. Each monitor reads the store again every
 quarter of a second, which unit tests of the monitor library show, and the
 packaged tests wait for each effect without a time bound. A dial that is
 under way is not interrupted: a change stored during one is applied when
-the dial ends, at most 10 seconds later.
+the dial ends, at most 10 seconds later. Abandoning that dial within one
+second of a forget or a disconnect is not built yet
+([#762](https://github.com/jackgeek/climon2/issues/762)).
 
 ## One link implementation
 
