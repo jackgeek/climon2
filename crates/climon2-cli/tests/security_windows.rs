@@ -450,11 +450,11 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
                 "the monitor writes its status file: {written:?}"
             );
 
-            let mut denied = Vec::new();
+            // Only the hub runs a monitor, so only its home has a status folder.
+            let mut denied = vec![status.clone()];
             for home in [&relay.home, &hub.home] {
                 let links = home.home().join("links");
                 denied.push(links.clone());
-                denied.push(links.join("status"));
                 denied.extend(files(&links));
                 denied.push(home.home().join("logs"));
             }
