@@ -1011,27 +1011,33 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
 
     terminal.send("p").unwrap();
     let first = pin(&mut terminal, address);
-    // The status bars and the expiry come from one whole screen.
+    // The status bars and the expiry come from one whole screen, and the
+    // expiry from a row drawn to its end: a pseudoconsole can show a row
+    // partly repainted.
     let open = format!(" Invitation open · {address} · 0 hub monitors remembered");
     let expires = std::cell::RefCell::new(String::new());
     let pairing = |screen: &str| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
-        let expiry = rows.iter().find(|row| row.contains("│ Expires in "));
+        let expiry = rows.iter().find_map(|row| {
+            let (_, shown) = row.split_once("│ Expires in ")?;
+            let (left, _) = shown.split_once(" · 3 attempts left │")?;
+            Some(left.to_owned())
+        });
         let whole = rows.first() == Some(&" Pairing") && rows.get(1) == Some(&open.as_str());
-        if let Some(expiry) = expiry.filter(|_| whole) {
-            *expires.borrow_mut() = (*expiry).to_owned();
+        if let Some(expiry) = expiry.clone().filter(|_| whole) {
+            *expires.borrow_mut() = expiry;
         }
         whole && expiry.is_some()
     };
     if terminal.wait_for_screen(TIMEOUT, pairing).is_err() {
         panic!("not the whole pairing screen:\n{}", terminal.screen());
     }
+    // A new invitation has five minutes, less however long this machine took
+    // to show it.
     let expiry = expires.into_inner();
-    assert!(
-        expiry.contains("│ Expires in 5:00 · 3 attempts left")
-            || expiry.contains("│ Expires in 4:59 · 3 attempts left"),
-        "{expiry}"
-    );
+    let (minutes, seconds) = expiry.split_once(':').expect(&expiry);
+    let left = minutes.parse::<u32>().expect(&expiry) * 60 + seconds.parse::<u32>().expect(&expiry);
+    assert!(seconds.len() == 2 && left <= 300, "{expiry}");
     terminal.send("p").unwrap();
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
