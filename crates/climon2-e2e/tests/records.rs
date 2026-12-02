@@ -262,6 +262,9 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
     assert!(dials >= 4, "{linked}");
 
+    // The row is listed before the hub monitor has opened the stream that
+    // shows it, and the counters below count that stream.
+    says(&relay.package, "relay", "session stream opened", 1);
     relay.kill();
     let log = says(&hub, "monitor", "relay link counters", 1);
     assert!(log.contains("relay link ended relay="), "{log}");
