@@ -199,11 +199,28 @@ impl LinkStream {
     /// Reads what has arrived, up to the buffer's length, waiting no longer
     /// than `deadline` for the first byte. `Ok(0)` is the end of the stream;
     /// `TimedOut` leaves the stream usable.
+    ///
+    /// It waits for bytes, then reads without blocking: a blocking receive
+    /// that times out leaves a Windows socket in no known state, and a
+    /// later receive on a healthy link failed there with error 997 (#718).
     pub fn read(&mut self, buffer: &mut [u8], deadline: Duration) -> io::Result<usize> {
         whole(deadline, |left| {
-            self.0.set_read_timeout(Some(left))?;
-            self.0.read(buffer).map_err(expired)
+            let mut watches = [native::watch(&self.0, Interest::Read)];
+            if waiting::wait(&mut watches, left)? == 0 {
+                return Err(expired(io::ErrorKind::TimedOut.into()));
+            }
+            self.read_now(buffer)
         })
+    }
+
+    /// Reads what has arrived now, without waiting, and leaves the stream
+    /// waiting for its deadlines again. Bytes that another reader took
+    /// first are an expired wait.
+    fn read_now(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.set_nonblocking(true)?;
+        let read = self.0.read(buffer);
+        self.0.set_nonblocking(false)?;
+        read.map_err(expired)
     }
 
     /// Sends all of `bytes`, waiting for the other end to take them.
@@ -354,6 +371,101 @@ mod tests {
         let listener = listen(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let peer = TcpStream::connect(listener.local_address().unwrap()).unwrap();
         (listener.accept(Duration::from_secs(10)).unwrap(), peer)
+    }
+
+    /// #718: a read's deadline is a wait for bytes, never a receive timeout
+    /// on the socket. A blocking receive that times out leaves a Windows
+    /// socket in no known state, and a later receive on a healthy link
+    /// failed there with error 997.
+    #[test]
+    fn a_read_that_times_out_arms_no_receive_timeout() {
+        let (mut stream, _peer) = with_peer();
+        let error = stream
+            .read(&mut [0; 8], Duration::from_millis(10))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(stream.0.read_timeout().unwrap(), None);
+    }
+
+    /// Nothing has arrived, so a read that does not wait has expired at
+    /// once: one that waited would never return.
+    #[test]
+    fn reading_now_what_has_not_arrived_is_an_expired_wait() {
+        let (mut stream, _peer) = with_peer();
+        let error = stream.read_now(&mut [0; 8]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// Fills the connection to a peer that reads nothing, and gives how
+    /// many bytes it took: first until none is taken within a wait, as what
+    /// is in flight settles, then until a write takes nothing.
+    fn fill(stream: &mut LinkStream) -> usize {
+        let filler = vec![0; 1 << 16];
+        let mut filled = 0;
+        loop {
+            let took = stream
+                .write_some(&filler, Duration::from_millis(10))
+                .unwrap();
+            let took = took + stream.write_now(&filler).unwrap();
+            if took == 0 {
+                return filled;
+            }
+            filled += took;
+        }
+    }
+
+    /// With the connection full, `write_all` goes through once the peer
+    /// reads; a stream that no longer waits would refuse those bytes.
+    fn writes_whole_once_the_peer_reads(
+        mut stream: LinkStream,
+        mut peer: TcpStream,
+        filled: usize,
+    ) {
+        use std::io::Read;
+        let (go, started) = std::sync::mpsc::channel();
+        let reading = std::thread::spawn(move || {
+            started.recv().unwrap();
+            let mut all = Vec::new();
+            peer.read_to_end(&mut all).unwrap();
+            all.len()
+        });
+        go.send(()).unwrap();
+        stream
+            .write_all(b"tail")
+            .expect("a full connection is waited for");
+        drop(stream);
+        assert_eq!(reading.join().unwrap(), filled + 4);
+    }
+
+    /// After a read the stream waits again for what it writes whole.
+    #[test]
+    fn a_read_leaves_the_stream_waiting_for_what_it_writes_whole() {
+        let (mut stream, mut peer) = with_peer();
+        peer.write_all(b"x").unwrap();
+        let filled = fill(&mut stream);
+        let read = stream.read(&mut [0; 8], Duration::from_secs(300));
+        assert_eq!(read.unwrap(), 1);
+        writes_whole_once_the_peer_reads(stream, peer, filled);
+    }
+
+    /// After a write that does not wait, the stream waits again too.
+    #[test]
+    fn a_write_that_does_not_wait_leaves_the_stream_waiting_for_what_it_writes_whole() {
+        let (mut stream, peer) = with_peer();
+        let filled = fill(&mut stream);
+        writes_whole_once_the_peer_reads(stream, peer, filled);
+    }
+
+    /// A stream that wrote only what the connection took at once has
+    /// written, and waits [`LINGER`] for a silent peer as any other.
+    #[test]
+    fn a_dropped_stream_that_wrote_some_waits_for_a_silent_peer() {
+        let (mut closing, _peer) = with_peer();
+        assert_eq!(closing.write_some(b"goodbye", LINGER).unwrap(), 7);
+        let started = Instant::now();
+        drop(closing);
+        let waited = started.elapsed();
+        assert!(waited >= LINGER, "waited only {waited:?}");
     }
 
     /// A dropped stream that has written waits [`LINGER`] for a peer that
