@@ -106,8 +106,10 @@ fn logs(log: impl Fn() -> String, line: &str) {
     while !log().contains(line) {
         assert!(
             Instant::now() < deadline,
-            "never logged {line:?}; a test build's monitor and relay are built with \
-             their test hooks by `cargo test -p climon2-monitor-tui -p climon2-relay`:\n{}",
+            "never logged {line:?}. The monitor and the relay under test must have \
+             their test hooks: build them with `cargo test --locked -p \
+             climon2-monitor-tui -p climon2-relay --no-run`. `cargo build -p` builds \
+             them without hooks.\n{}",
             support::evidence()
         );
         thread::sleep(Duration::from_millis(50));
