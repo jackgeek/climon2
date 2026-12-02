@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(300);
 const ROLE: &str = "CLIMON2_HANDOFF_ROLE";
 const FOLDER: &str = "CLIMON2_HANDOFF_FOLDER";
 

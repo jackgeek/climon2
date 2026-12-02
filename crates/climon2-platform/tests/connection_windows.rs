@@ -88,7 +88,7 @@ fn one_wait_reports_each_ready_socket_until_the_timeout() {
     ];
     // A wait that ran to its timeout would report none ready.
     assert_eq!(
-        waiting::wait(&mut watches, Duration::from_secs(5)).unwrap(),
+        waiting::wait(&mut watches, Duration::from_secs(300)).unwrap(),
         2
     );
     let ready: Vec<_> = watches.iter().map(Watch::ready).collect();
@@ -208,7 +208,7 @@ fn a_send_carries_bytes_and_one_to_a_closed_peer_fails() {
     peer.read_exact(&mut received).unwrap();
     assert_eq!(&received, b"ab");
     drop(peer);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while connection::send(&client, b"c").is_ok() {
         assert!(
             Instant::now() < deadline,

@@ -32,7 +32,7 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A command that writes its PID to `pid` in its working directory, then

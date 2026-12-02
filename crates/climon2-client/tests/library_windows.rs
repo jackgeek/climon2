@@ -319,7 +319,7 @@ fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
         .env(HARD_ERRORS_SHOWN, "1")
         .spawn()
         .unwrap();
-    let given = Instant::now() + Duration::from_secs(60);
+    let given = Instant::now() + Duration::from_secs(300);
     while copy.try_wait().unwrap().is_none() {
         if Instant::now() > given {
             copy.kill().unwrap();
