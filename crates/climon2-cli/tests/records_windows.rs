@@ -1,6 +1,7 @@
 //! What a packaged relay, a packaged hub monitor and the link commands
 //! record on Windows, at the Pair layer: LOG-01, LOG-03 and LOG-06 (#550;
-//! spec #488). Each runs under the Windows Terminal model, in a test build
+//! spec #488), and HOME-11 with several monitors of one home (#714; spec
+//! #705). Each runs under the Windows Terminal model, in a test build
 //! and against a release archive, whose binaries log at INFO.
 //! Expectations are the Unix suite's (`climon2-e2e`'s `records`).
 //!
@@ -12,13 +13,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::HostModel;
+use climon2_test_term::{HostModel, Terminal};
 use serde_json::json;
-use std::{env, fs, thread, time::Duration};
+use std::{
+    env, fs, thread,
+    time::{Duration, Instant},
+};
 use support::{
-    Home,
+    Home, TIMEOUT,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says},
+    remote::watched,
 };
 
 climon2_test_term::outside_relay!();
@@ -272,6 +277,146 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
             hub.leave(monitor);
             relay.start_again();
             relay.stop();
+        },
+    );
+}
+
+/// What a monitor says of itself in its log when it starts.
+const INSTANCE: &str = "monitor instance monitor=\"";
+
+/// Waits until `home`'s logs whose names start with `role` have `count`
+/// records or more that say `text` about the monitor `monitor`, and gives
+/// them.
+fn of(home: &Home, role: &str, text: &str, monitor: &str, count: usize) -> Vec<String> {
+    let named = format!("monitor=\"{monitor}\"");
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let log = logged(home, role);
+        let said = lines(&log, text).into_iter();
+        let about: Vec<_> = said.filter(|line| line.contains(&named)).collect();
+        if about.len() >= count {
+            return about.into_iter().map(str::to_owned).collect();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{text:?} {named} x{count}:\n{log}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Starts another monitor of `hub`'s home, which lists the session titled
+/// Alpha: the monitor, and the 8 digits it logged of its monitor instance,
+/// which `known` gains.
+fn started(hub: &Hub, known: &mut Vec<String>) -> (Terminal, String) {
+    let mut monitor = hub.monitor(MODEL);
+    lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
+    says(&hub.home, "monitor", INSTANCE, known.len() + 1);
+    let log = logged(&hub.home, "monitor");
+    let stated = lines(&log, INSTANCE).into_iter();
+    let mut digits = stated.map(|line| line.rsplit('"').nth(1).unwrap().to_owned());
+    let new = digits.find(|digits| !known.contains(digits)).unwrap();
+    assert_eq!(new.len(), 8, "{new}");
+    known.push(new.clone());
+    (monitor, new)
+}
+
+/// HOME-11 at the Pair layer (spec #705; G1-G3, G5): each monitor of a
+/// home writes the first 8 digits of its monitor instance once when it
+/// starts, and the relay's records about that monitor's connection carry
+/// the same digits as `monitor`: its link up, with how many monitors are
+/// linked now, its session records, its link ended, with why and how many
+/// are still linked, and its counters. A cut stays one record for the hub
+/// home, followed by one "link ended" for each connection it closed, and
+/// no link was lost, so "relay link lost" is not written.
+#[test]
+fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
+    outside(
+        "home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits",
+        || {
+            let Some(mut relay) = RelayHome::start(MODEL) else {
+                return;
+            };
+            let hub = Hub::new(json!({})).unwrap();
+            pair(&hub, &mut relay);
+            let alpha = watched(&relay, "Alpha");
+            let opened = format!("session stream opened session={alpha}");
+            let gained = "hub monitor gained control of a session";
+            let mut known = Vec::new();
+
+            let (first, a) = started(&hub, &mut known);
+            let up = of(&relay.home, "relay", "relay link up", &a, 1);
+            assert!(up[0].contains(" monitors=1 "), "{up:?}");
+            of(&relay.home, "relay", &opened, &a, 1);
+            of(&relay.home, "relay", gained, &a, 1);
+
+            let (second, b) = started(&hub, &mut known);
+            let up = of(&relay.home, "relay", "relay link up", &b, 1);
+            assert!(up[0].contains(" monitors=2 "), "{up:?}");
+            of(&relay.home, "relay", "· 2 monitors linked\"", &b, 1);
+            of(&relay.home, "relay", &opened, &b, 1);
+            of(&relay.home, "relay", gained, &b, 1);
+            let lost = "hub monitor lost control of a session";
+            of(&relay.home, "relay", lost, &a, 1);
+
+            hub.leave(second);
+            let ended = of(&relay.home, "relay", "relay link ended hub=", &b, 1);
+            let stopped = " why=\"hub monitor stopped\" monitors=1";
+            assert!(ended[0].ends_with(stopped), "{ended:?}");
+            of(&relay.home, "relay", "· 1 monitor still linked\"", &b, 1);
+            of(&relay.home, "relay", "session stream ended", &b, 1);
+            of(&relay.home, "relay", "relay link counters", &b, 1);
+
+            let (third, c) = started(&hub, &mut known);
+            let up = of(&relay.home, "relay", "relay link up", &c, 1);
+            assert!(up[0].contains(" monitors=2 "), "{up:?}");
+            relay.wait_for(LINKED);
+            relay.press("c");
+            relay.wait_for(" On hold");
+            let cut = "why=\"cut by the relay's user\"";
+            for (monitor, still) in [(&a, 1), (&c, 0)] {
+                let closed = of(&relay.home, "relay", cut, monitor, 1);
+                let counted = format!("{cut} monitors={still}");
+                assert!(closed[0].contains("relay link ended hub="), "{closed:?}");
+                assert!(closed[0].ends_with(&counted), "{closed:?}");
+                of(&relay.home, "relay", "relay link counters", monitor, 1);
+            }
+            hub.leave(first);
+            hub.leave(third);
+            relay.press_stop();
+            relay.exited(0);
+
+            let log = logged(&relay.home, "relay");
+            for said in [
+                "event=\"paired with ",
+                "ended: cut by the relay's user\"",
+                "event=\"on hold: refusing every hub monitor, keeping every pairing\"",
+            ] {
+                let found = lines(&log, said);
+                assert_eq!(found.len(), 1, "{said}:\n{log}");
+                assert!(!found[0].contains("monitor="), "the hub home's: {log}");
+            }
+            assert!(!log.contains("relay link lost"), "{log}");
+            // The pairing command's check link, then each monitor's own.
+            for each in [
+                "relay link up",
+                "relay link ended hub=",
+                "relay link counters",
+            ] {
+                let found = lines(&log, each);
+                assert_eq!(found.len(), 4, "{each}:\n{log}");
+                let named = |line: &&str| line.contains(" monitor=\"");
+                assert!(found.iter().all(named), "{each}:\n{log}");
+            }
+            let hub_log = logged(&hub.home, "monitor");
+            let stated = lines(&hub_log, INSTANCE);
+            assert_eq!(stated.len(), 3, "once for each monitor: {hub_log}");
+            assert!(
+                stated.iter().all(|line| line.contains(" INFO ")),
+                "{hub_log}"
+            );
+            assert_eq!(known, [a, b, c]);
+            relay.finish();
         },
     );
 }
