@@ -6,7 +6,9 @@
 //! network tooling. It records every connection's bytes in each direction
 //! as it sent them on, and when it accepted each. A holding proxy keeps
 //! the relay's side of a connection open after the hub monitor closes its
-//! side, as a half-dead path does.
+//! side, as a half-dead path does. A proxy told to refuse closes each new
+//! connection at once and records nothing of it, which keeps a dropped link
+//! down until a test has looked at the gap.
 
 use std::{
     io::{ErrorKind, Read, Write},
@@ -59,6 +61,7 @@ pub struct Proxy {
     carried: Arc<Mutex<Vec<Carried>>>,
     accepted: Arc<Mutex<Vec<Instant>>>,
     stopping: Arc<AtomicBool>,
+    refusing: Arc<AtomicBool>,
     acceptor: Option<JoinHandle<()>>,
 }
 
@@ -69,6 +72,8 @@ struct Shared {
     carried: Arc<Mutex<Vec<Carried>>>,
     accepted: Arc<Mutex<Vec<Instant>>>,
     tamper: Arc<Mutex<Box<Tamper>>>,
+    /// Whether each new connection is closed at once, unrecorded.
+    refusing: Arc<AtomicBool>,
     /// The relay's side of each connection whose hub monitor side closed,
     /// when the proxy holds them open.
     held: Option<Arc<Mutex<Vec<TcpStream>>>>,
@@ -111,6 +116,7 @@ impl Proxy {
             carried: Arc::default(),
             accepted: Arc::default(),
             tamper: Arc::new(Mutex::new(tamper)),
+            refusing: Arc::default(),
             held,
         };
         let stopping = Arc::new(AtomicBool::new(false));
@@ -123,8 +129,16 @@ impl Proxy {
             carried: shared.carried,
             accepted: shared.accepted,
             stopping,
+            refusing: shared.refusing,
             acceptor: Some(acceptor),
         }
+    }
+
+    /// From now on, while `refusing`, the proxy closes each new connection
+    /// at once: it reaches no relay and is not recorded or counted. The
+    /// connections it carries already go on.
+    pub fn refuse(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
     }
 
     /// When the proxy accepted each connection, in order.
@@ -162,6 +176,9 @@ fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
             }
             Err(error) => panic!("the proxy cannot accept: {error}"),
         };
+        if shared.refusing.load(Ordering::SeqCst) {
+            continue;
+        }
         shared.accepted.lock().unwrap().push(Instant::now());
         hub.set_nonblocking(false).unwrap();
         let connection = {
