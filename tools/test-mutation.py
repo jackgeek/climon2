@@ -261,15 +261,30 @@ def parts(selection):
     return [packages + own, packages + selection[first:]]
 
 
+def selections():
+    """The suite's runs, in its order."""
+    text = os.environ.get("CLIMON2_MUTATION_SUITE")
+    named = [["--workspace"]] if text is None else json.loads(text)
+    return [part for selection in named for part in parts(selection)]
+
+
 def suite(cargo, first=None, target=TARGET):
     """The suite's `cargo test` runs into `target`, as `(name, command)` pairs: those that
     name the package `first` come first, and each group keeps the suite's order."""
-    text = os.environ.get("CLIMON2_MUTATION_SUITE")
-    named = [["--workspace"]] if text is None else json.loads(text)
-    selections = [part for selection in named for part in parts(selection)]
-    selections.sort(key=lambda selection: not names(selection, first))
+    order = sorted(selections(), key=lambda selection: not names(selection, first))
+    return [(name(selection), cargo_test(cargo, selection, target)) for selection in order]
+
+
+def passed_builds(cargo, first, target):
+    """The builds of the runs that those naming the package `first` moved past, as
+    `(name, command)` pairs. A test may start a program that an earlier run builds, and a
+    kept build holds that program as an earlier mutant or gate left it, or not at all."""
+    order = selections()
+    moved = [at for at, selection in enumerate(order) if names(selection, first)]
     return [
-        (name(selection), cargo_test(cargo, selection, target)) for selection in selections
+        (name(selection), cargo_test(cargo, selection, target) + ["--no-run"])
+        for selection in order[:max(moved, default=0)]
+        if not names(selection, first)
     ]
 
 
@@ -287,13 +302,14 @@ def earlier(cargo, sources):
 
 
 def stages(cargo, workspace, source):
-    """Where the run in `workspace` builds, and its stages: a mutant's of `source`, or
-    with none the unmutated suite's."""
+    """Where the run in `workspace` builds, the builds its stages need first, and its
+    stages: a mutant's of `source`, or with none the unmutated suite's."""
     if source is None:
-        return IN_PLACE, suite(cargo)
+        return IN_PLACE, [], suite(cargo)
     build = build_of(cargo, workspace, source)
     first = package(source).name if build.warm else None
-    return build, earlier(cargo, [source]) + suite(cargo, first, build.target)
+    runs = earlier(cargo, [source]) + suite(cargo, first, build.target)
+    return build, passed_builds(cargo, first, build.target), runs
 
 
 def stage_timeouts():
@@ -326,7 +342,12 @@ def run():
     timeouts = stage_timeouts()
     budget = timeouts.get(SUITE)
     deadline = None if budget is None else started + budget
-    build, runs = stages(cargo, workspace, source)
+    build, builds, runs = stages(cargo, workspace, source)
+    for stage, command in builds:
+        build_only = lambda: subprocess.run(command, cwd=build.folder).returncode
+        code = timed_status(stage, "build before", build_only)
+        if code:
+            return code
     for stage, command in runs:
         code = run_stage(stage, command, limit(timeouts.get(stage), deadline), build)
         if code:

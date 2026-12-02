@@ -223,20 +223,19 @@ fn a_worker_has_cargo_forget_the_package_of_the_file_it_mutated_last() {
     assert_eq!(second[0].target(), kept.join("t"));
     assert_eq!(second[0].overlay.as_deref(), Some("second"));
 
-    // A file of another package, whose tests then come first.
+    // A file of another package, whose tests then come first, after the build of the
+    // run they moved past.
     let third = fixture.mutant("third", "crates/beta/src/lib.rs");
+    let moved = [("test", "alpha"), ("test", "beta"), ("test", "alpha")];
     assert_eq!(
         names(&third),
-        pairs(&[("clean", "alpha"), ("test", "beta"), ("test", "alpha")])
+        pairs(&[&[("clean", "alpha")][..], &moved[..]].concat())
     );
 
     // The same file again, as for the next mutant of one file: nothing to forget.
     let fourth = fixture.mutant("fourth", "crates/beta/src/lib.rs");
-    assert_eq!(
-        names(&fourth),
-        pairs(&[("test", "beta"), ("test", "alpha")])
-    );
-    assert_eq!(fixture.built().len(), 8);
+    assert_eq!(names(&fourth), pairs(&moved));
+    assert_eq!(fixture.built().len(), 10);
 }
 
 #[test]
@@ -244,7 +243,7 @@ fn a_kept_build_cargo_cannot_clean_starts_again_from_the_warm_build() {
     let mut fixture = Fixture::new();
     fixture.mutant("first", "crates/alpha/src/lib.rs");
     fixture.failure = Some("clean");
-    fixture.mutant("second", "crates/beta/src/lib.rs");
+    fixture.mutant("second", "crates/alpha/src/other.rs");
     assert_eq!(fixture.built(), ["second", "second"]);
     let seed = fixture.kept().join("t/seed");
     assert_eq!(fs::read_to_string(seed).unwrap(), "baseline");
@@ -255,7 +254,7 @@ fn a_changed_lock_file_starts_the_kept_build_again_with_nothing_to_forget() {
     let fixture = Fixture::new();
     fixture.mutant("first", "crates/alpha/src/lib.rs");
     fs::write(fixture.root().join("Cargo.lock"), "two").unwrap();
-    let calls = fixture.mutant("second", "crates/beta/src/lib.rs");
+    let calls = fixture.mutant("second", "crates/alpha/src/other.rs");
     assert!(
         calls.iter().all(|call| call.names().0 == "test"),
         "{calls:?}"
@@ -393,4 +392,24 @@ fn a_measuring_run_of_a_failing_suite_fails() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+}
+
+/// A test may start a program that an earlier run of the suite builds, as the CLI's
+/// tests start the daemon. A kept build holds that program as some earlier mutant or
+/// gate left it, or not at all once Cargo forgot its package.
+#[test]
+fn a_run_moved_first_follows_the_builds_of_the_runs_it_moved_past() {
+    let fixture = Fixture::new();
+    let calls = fixture.mutant("first", "crates/beta/src/lib.rs");
+    let made: Vec<_> = calls
+        .iter()
+        .map(|call| {
+            let only_builds = call.arguments.iter().any(|argument| argument == "--no-run");
+            (call.names().1, only_builds)
+        })
+        .collect();
+    assert_eq!(made, [("alpha", true), ("beta", false), ("alpha", false)]);
+    for call in &calls {
+        assert_eq!(call.target(), fixture.kept().join("t"), "{call:?}");
+    }
 }
