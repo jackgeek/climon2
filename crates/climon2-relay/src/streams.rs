@@ -744,6 +744,9 @@ pub(crate) mod tests {
     };
 
     const WAIT: Duration = Duration::from_secs(20);
+
+    /// The streams of several linked monitors of one hub home (#708).
+    mod several;
     const GENERATION: u64 = 3;
 
     /// How one fake instance behaves.
