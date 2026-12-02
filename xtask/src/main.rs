@@ -230,13 +230,21 @@ fn check(options: CheckOptions) -> io::Result<()> {
         return quality::plan(workspace_root(), options.selection(), options.scope());
     }
     fixtures::check(workspace_root())?;
-    test()?;
+    test_with(quality::cargo_test(workspace_root())?)?;
     quality::probe(workspace_root())?;
     quality::tooling_probe(workspace_root())?;
     quality::check(workspace_root(), options.selection(), options.scope())
 }
 
 fn test() -> io::Result<()> {
+    let mut suite = Command::new(env!("CARGO"));
+    suite.arg("test");
+    test_with(suite)
+}
+
+/// The checks of `cargo xtask test`, its workspace tests run by `suite`, a command that
+/// takes `cargo test`'s arguments.
+fn test_with(mut suite: Command) -> io::Result<()> {
     let root = workspace_root();
     windows_source::check(root)?;
     quality::run(Command::new("shellcheck").arg(root.join("install.sh")))?;
@@ -262,7 +270,6 @@ fn test() -> io::Result<()> {
             "--test",
             "build",
         ],
-        &["test", "--workspace", "--locked"],
     ] {
         eprintln!("> cargo {}", args.join(" "));
         let status = Command::new(env!("CARGO"))
@@ -276,7 +283,8 @@ fn test() -> io::Result<()> {
             )));
         }
     }
-    Ok(())
+    eprintln!("> cargo test --workspace --locked");
+    quality::run(suite.args(["--workspace", "--locked"]).current_dir(root))
 }
 
 #[cfg(test)]
