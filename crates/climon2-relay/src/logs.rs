@@ -61,10 +61,12 @@ pub(crate) fn link_lost(hub: Option<&str>, cause: &str) {
 }
 
 /// The events-pane line `line` as an INFO record (R4), which names the
-/// `monitor` whose connection it is about when it is about one (G2).
+/// `monitor` whose connection it is about when it is about one (G2). The
+/// line stays the record's last field, as it was before a record named a
+/// monitor.
 pub(crate) fn event(line: &str, monitor: Option<&MonitorInstance>) {
     let monitor = monitor.map(MonitorInstance::short);
-    tracing::info!(event = line, monitor, "relay link event");
+    tracing::info!(monitor, event = line, "relay link event");
 }
 
 /// How many monitors link the hub home, for the "still running" record
@@ -161,18 +163,17 @@ mod tests {
         assert_eq!(
             records(&log),
             [
-                "relay link event event=\"linked to laptop laptop-print from 10.0.0.7:50123\" \
-                 monitor=\"a1a1a1a1\"",
-                "relay link event event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
-                 · 2 monitors linked\" monitor=\"b2b2b2b2\"",
+                "relay link event monitor=\"a1a1a1a1\" event=\"linked to laptop laptop-print from 10.0.0.7:50123\"",
+                "relay link event monitor=\"b2b2b2b2\" event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
+                 · 2 monitors linked\"",
                 "relay link up hub=\"laptop\" monitor=\"b2b2b2b2\" monitors=2 \
                  fingerprint=\"laptop-print\" from=10.0.0.7:50123 revision=1 release=\"0.0.97\"",
                 "relay link ended hub=\"laptop\" monitor=\"a1a1a1a1\" why=\"hub monitor stopped\" \
                  monitors=1",
-                "relay link event event=\"a link to laptop ended: hub monitor stopped · 1 monitor \
-                 still linked\" monitor=\"a1a1a1a1\"",
+                "relay link event monitor=\"a1a1a1a1\" event=\"a link to laptop ended: hub monitor stopped · 1 monitor \
+                 still linked\"",
                 "relay link ended hub=\"laptop\" monitor=\"b2b2b2b2\" why=\"link lost\" monitors=0",
-                "relay link event event=\"link to laptop ended: link lost\" monitor=\"b2b2b2b2\"",
+                "relay link event monitor=\"b2b2b2b2\" event=\"link to laptop ended: link lost\"",
                 "relay link lost hub=\"laptop\" cause=\"the other end closed it\"",
             ],
             "{log}"
@@ -280,10 +281,10 @@ mod tests {
             [
                 "relay link ended hub=\"laptop\" monitor=\"02020202\" \
                  why=\"superseded by its own new connection\" monitors=2",
-                "relay link event event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
-                 · 2 monitors linked\" monitor=\"02020202\"",
-                "relay link event event=\"hub monitor's link superseded by its own new \
-                 connection\" monitor=\"02020202\"",
+                "relay link event monitor=\"02020202\" event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
+                 · 2 monitors linked\"",
+                "relay link event monitor=\"02020202\" event=\"hub monitor's link superseded by its own new \
+                 connection\"",
             ],
             "{log}"
         );
@@ -297,8 +298,7 @@ mod tests {
         assert_eq!(
             records(&log),
             [
-                "relay link event event=\"laptop broke the protocol: stream violation\" \
-              monitor=\"02020202\""
+                "relay link event monitor=\"02020202\" event=\"laptop broke the protocol: stream violation\""
             ],
             "{log}"
         );
@@ -346,8 +346,8 @@ mod tests {
                     HOME.fingerprint()
                 ),
                 &format!("relay link event event=\"refused laptop from 10.0.0.9:5 {full}\""),
-                "relay link event event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
-                 · 8 monitors linked (relay full 1 more time before)\" monitor=\"09090909\"",
+                "relay link event monitor=\"09090909\" event=\"laptop linked from 10.0.0.7:50123 (unauthenticated) \
+                 · 8 monitors linked (relay full 1 more time before)\"",
                 &format!("relay link event event=\"refused laptop from 10.0.0.9:7 {full}\""),
             ],
             "{log}"

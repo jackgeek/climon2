@@ -892,8 +892,10 @@ fn home_11_the_relays_log_tells_its_linked_monitors_apart() {
     let why = " why=\"hub monitor stopped\" monitors=7";
     assert!(of_monitor(&ended, 1).ends_with(why), "{ended:#?}");
     linked.push(link(relay, &laptop, "laptop", 9));
-    let told = "· 8 monitors linked (relay full 2 more times before)\" monitor=\"09090909\"";
-    says(&home, told, 1);
+    let told = says(&home, "(relay full 2 more times before)\"", 1);
+    let joined = "monitor=\"09090909\" event=\"laptop linked from 127.0.0.1:";
+    assert!(told[0].contains(joined), "{told:#?}");
+    assert!(told[0].contains("· 8 monitors linked ("), "{told:#?}");
     let refused = says(&home, "event=\"refused laptop from 127.0.0.1:", 1);
     assert!(
         refused[0].ends_with("relay full, 8 monitors linked\""),
