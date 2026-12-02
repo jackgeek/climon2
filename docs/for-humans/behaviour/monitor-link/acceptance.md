@@ -289,10 +289,10 @@ hold the numbers the scenarios quote.
 |---|---|---|---|---|
 | LOG-01 | Run a relay, a hub monitor and each link command, then read the logs. | The relay writes one general log per run under a `relay` role. The hub monitor's link records are in its monitor log and each command's in the CLI's general log. The existing level, size cap and seven-day deletion apply unchanged. | R1-2 | Relay, Pair |
 | LOG-02 | Produce more than 200 events on a relay across midnight, then restart it. | Every events-pane line is also an INFO record. The pane keeps the last 200 lines, starts empty on every start, and shows local `HH:MM:SS`, with the date on lines from an earlier day. The log stays UTC. | R4-5 | Relay |
-| LOG-03 | Do everything a relay records: start, stop, each invitation outcome, a failed attempt, link up and ended, each refusal, cut, accept, forget, a violation, an upgrade restart. Open, control and kill sessions from the hub monitor. | Each has its INFO record with the specified fields. Session activity is recorded by session id only: streams opened and closed, control gained and lost, and Kill requests. | R6-7 | Relay, Pair |
-| LOG-04 | Flood the relay with connections that fail before authentication. Redial repeatedly from a refused hub monitor, and repeat one violation. | Unauthenticated failures are counted, with at most one summary line a minute and individual lines only at DEBUG. A repeated refusal or violation is recorded once, then counted until the reason changes or that hub monitor links. Failed pairing attempts stay individual. | R8-9 | Relay, Fault |
+| LOG-03 | Do everything a relay records: start, stop, each invitation outcome, a failed attempt, link up and ended, each refusal, cut, accept, forget, a violation, an upgrade restart. Open, control and kill sessions from the hub monitor. | Each has its INFO record with the specified fields. Session activity is recorded by session id only: streams opened and closed, control gained and lost, and Kill requests. A record about one connection also carries `monitor` and the counts that [HOME-11](#monitors-sharing-a-home) gives. | R6-7, G1-G3 | Relay, Pair |
+| LOG-04 | Flood the relay with connections that fail before authentication. Redial repeatedly from a refused hub monitor, and repeat one violation. | Unauthenticated failures are counted, with at most one summary line a minute and individual lines only at DEBUG. A repeated refusal or violation is recorded once, then counted until the reason changes or that hub monitor links. Refusals are counted for the hub home and the reason, as [HOME-11](#monitors-sharing-a-home) says, with `Relay full` among the reasons. Failed pairing attempts stay individual. | R8-9, G4 | Relay, Fault |
 | LOG-05 | Start a relay, end a link, run it idle past 24 hours, and fill its log to the cap. | The effective `relay.limits` and release constants are logged once at start. Each ended link leaves one line of counters. A "still running" record is written every 24 hours. Reaching the cap is said once in the events pane. The screen shows neither limits nor counters. | R10-13 | Relay, Fault |
-| LOG-06 | On the hub monitor, pair, link after several failed dials, lose the link, and use each link action. | INFO records cover pairing results, link up with the number of dials, link ended with its reason, the first failed dial after a loss, each action and each violation. Later failed dials appear only at DEBUG. Each ended link leaves one line of counters. | R14-15 | Monitor, Pair |
+| LOG-06 | On the hub monitor, pair, link after several failed dials, lose the link, and use each link action. | INFO records cover pairing results, link up with the number of dials, link ended with its reason, the first failed dial after a loss, each action and each violation. Later failed dials appear only at DEBUG. Each ended link leaves one line of counters. Each monitor also writes the first 8 hexadecimal digits of its monitor instance ID once when it starts, and records a `Relay full` refusal as it records the others ([HOME-11](#monitors-sharing-a-home)). | R14-15, G5 | Monitor, Pair |
 | LOG-07 | Link with stand-ins whose suggested names hold control characters, escape sequences and more than the fixed length. | Each name is logged and shown with control characters removed and cut to the fixed length. Arguments, working directories, environment values, session content and copied text appear in no log at any level. | R16, R18 | Monitor, Relay, Fault |
 
 ## Hostile relay
@@ -325,6 +325,7 @@ which are not the keys of [Sources](#sources):
 | M | [The pairing store and links dialog with several monitors](https://github.com/jackgeek/climon2/issues/685) |
 | R | [Link revision 1 for several monitors of one hub home](https://github.com/jackgeek/climon2/issues/687) |
 | V | [The relay's dashboard with several monitors of one hub home](https://github.com/jackgeek/climon2/issues/688) |
+| G | [What the relay and monitors log with several monitors linked](https://github.com/jackgeek/climon2/issues/689) |
 
 A [linked monitor](../../../../GLOSSARY.md#monitor-links) is one monitor
 of a hub home, as a relay sees it. Up to 8 link with one relay, and the
@@ -343,6 +344,7 @@ and Relay layers, each with a
 | HOME-07 | Drive the relay with one, two and eight linked monitors. Open and control sessions from several. End them one by one. Open the stop box. | The status bar, detail row, session marks with their digit, remembered pane, event lines and stop box read as V1 to V8 specify. With one monitor every text is today's. `Link lost, waiting for` shows only when the last one ends. No monitor is told from another. | V1-V8, A9 | Relay |
 | HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` never moves backwards. | M2, M3, M4 | Pair |
 | HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. The new pairing clears it for all. | M5 | Pair, Fault |
+| HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. The older-pairing records are written. | G1-G7 | Relay, Pair |
 
 Built so far: HOME-04 at its three layers, HOME-05 at the Link layer, and
 HOME-06 and HOME-07 at the Relay layer
@@ -362,7 +364,30 @@ decisions also rewrite STO-05 and amend STO-03 and STO-06, in
 monitors play HOME-08 and HOME-09 at the Pair layer. The dialog pairing of
 HOME-08, with two monitors running, is the one STO-05 makes.
 
-Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the wording the
+HOME-11 is built at the Relay and Pair layers
+([#714](https://github.com/jackgeek/climon2/issues/714)), and with it the G
+decisions amend LOG-03, LOG-04 and LOG-06 in
+[Records and secrets](#records-and-secrets). In the relay's log, every
+record about one connection has a `monitor` field:
+
+- "relay link up" also has `monitors`, the number of monitors linked now.
+- "relay link ended" has `why`, and `monitors`, the number still linked.
+- "relay link counters" and the session records have it too, and so does
+  the record of an events-pane line that is about one connection.
+
+A cut, a forget and a new pairing that replaces the link each write their
+one record for the hub home, then one "relay link ended" for each
+connection they closed. The daily "relay still running" record gives the
+number of linked monitors in `links`, as in `linked to laptop, 2 monitors`.
+The Relay layer plays eight monitors with stand-ins and refuses a ninth.
+The Pair layer runs three packaged monitors of one home, and checks that
+the digits each wrote in its own log are the ones the relay wrote of its
+connection.
+
+Not built yet: HOME-02 and HOME-09 at the Fault layer, and the last
+sentence of HOME-11: the pairer's two records of the older pairing wait for
+the work that forgets it
+([#711](https://github.com/jackgeek/climon2/issues/711)). CMD-04 keeps the wording the
 holding monitor gave it until
 [#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
 monitor writes `links/links-status.json` any more, so until then `c2

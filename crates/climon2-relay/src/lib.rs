@@ -25,6 +25,7 @@ mod hooks;
 mod host;
 mod keys;
 mod links;
+mod logs;
 mod moments;
 #[cfg(unix)]
 #[path = "unix.rs"]
