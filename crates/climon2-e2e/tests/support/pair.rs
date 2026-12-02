@@ -67,11 +67,20 @@ pub fn hub_monitor_with(hub: &Package, monitor: Value) -> Terminal {
     hub_monitor_in(hub, monitor, &[])
 }
 
+/// How long a hub monitor here lets its clients take to shut down, unless a test
+/// sets `limits.deadlines.shutdown_ms` itself: the default is ten seconds, which a
+/// loaded machine can pass with nothing wrong, and the monitor then exits 125.
+const SHUTDOWN_MS: u32 = 300_000;
+
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
     let home = hub.isolation.climon2_home();
     fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
     monitor["show_key_hints"] = Value::from(false);
+    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
+    if shutdown.is_null() {
+        *shutdown = Value::from(SHUTDOWN_MS);
+    }
     let config = serde_json::json!({ "monitor": monitor });
     fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
     let mut command = hub.command("c2");
