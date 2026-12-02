@@ -592,12 +592,23 @@ fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
 /// PAIR-09 (CM14): pairing by address with a relay already remembered
 /// replaces its record and keeps the user's name; the address is the one
 /// that reached it.
+///
+/// HOME-08 (spec #705, M4): when the home last linked never moves
+/// backwards, so a later time the replaced record held is kept.
 #[test]
 fn pair_09_pairing_by_address_with_a_known_relay_keeps_the_users_name() {
     let (_directory, home) = home();
     let mut relay = TestRelay::named("buildbox");
-    paired_with(&home, &mut relay);
+    let first = paired_with(&home, &mut relay);
+    assert_eq!(first.last_linked_at, Some(first.paired_at));
     rename(&home, &["yak"]);
+    let later = first.paired_at + 86_400;
+    let store = KeyStore::open(&home.links()).unwrap();
+    let mut kept = pairing::load_relays(&store).unwrap();
+    let mut linked = kept.records()[0].clone();
+    linked.last_linked_at = Some(later);
+    kept.insert(linked).unwrap();
+    pairing::save_relays(&store, &kept).unwrap();
     let identity = relay.identity.clone();
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);
@@ -610,6 +621,7 @@ fn pair_09_pairing_by_address_with_a_known_relay_keeps_the_users_name() {
         ("yak", typed.as_str())
     );
     assert!(!again.forgotten_by_relay);
+    assert_eq!(again.last_linked_at, Some(later));
 }
 
 /// CM8: an argument that is one relay's name and another's fingerprint
