@@ -37,9 +37,9 @@ use climon2_core::{
 };
 use climon2_link::HubRecord;
 use climon2_link::{
-    Advertisement, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link, Next,
-    Noted, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd, RelayRecord,
-    Revisions, StaticKey, Time, display_name, drive,
+    Advertisement, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
+    MonitorInstance, Next, Noted, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd,
+    RelayRecord, Revisions, StaticKey, Time, display_name, drive,
 };
 use climon2_platform::{
     clock,
@@ -517,7 +517,8 @@ fn connection(
     let end = RelayEnd::new(Revisions::published(), relay.invitations.clone());
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
-    let mut end = end.admitting(move |hub, _| admission(&remembered, &authority, number, hub));
+    let mut end =
+        end.admitting(move |hub, monitor| admission(&remembered, &authority, number, hub, monitor));
     let mut held = Held::new(number, address);
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id());
@@ -601,9 +602,10 @@ fn forsaken(link: &Link<RelayClose, HubClose>, relay: &Relay, key: Option<Public
     }
 }
 
-/// What answers the Hello of the hub monitor `hub` on connection `number`:
-/// "not paired" once it is forgotten, though it was remembered when its
-/// connection began, and otherwise the relay's consent. It is decided under
+/// What answers the Hello of the monitor `monitor` of the hub home `hub` on
+/// connection `number`: "not paired" once that home is forgotten, though it
+/// was remembered when its connection began, and otherwise the relay's
+/// consent. It is decided under
 /// the consent's lock, which a forget holds while it forgets, so a Hello
 /// that arrives during a forget is judged once the forget is done (#507).
 /// A refusal by the consent is recorded.
@@ -612,12 +614,13 @@ fn admission(
     authority: &Consent,
     number: u64,
     hub: &PublicKey,
+    monitor: MonitorInstance,
 ) -> Option<RelayClose> {
     let mut consent = authority.lock();
     if !remembered.knows(hub) {
         return Some(RelayClose::NotPaired);
     }
-    let refusal = consent.admit(number, *hub, now());
+    let refusal = consent.admit(number, *hub, monitor, now());
     if let Some(reason) = refusal {
         // Recorded under the name the relay remembers it by (R6, R9).
         let wall = clock::wall().as_secs();
@@ -945,13 +948,14 @@ mod tests {
     };
     use crate::authority::State;
     use climon2_link::Carrier;
-    use climon2_link::{
-        HubEnd, HubRecord, HubStream, Invitation, MonitorInstance, OpenStream, Pin, RelayStream,
-    };
+    use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
     const WAIT: Duration = Duration::from_secs(20);
+
+    /// Several monitors of one hub home (#708).
+    mod several;
 
     fn key() -> StaticKey {
         let mut private = [0; 32];
@@ -1269,7 +1273,13 @@ mod tests {
         /// A hub monitor with `own` links, suggesting `name`, and holds the
         /// link until it is let go or the relay ends it.
         fn hold(&self, own: StaticKey, name: &str) -> Holding {
+            self.hold_as(own, name, MonitorInstance::RELAY)
+        }
+
+        /// [`Running::hold`], by the monitor `instance` of its home.
+        fn hold_as(&self, own: StaticKey, name: &str, instance: MonitorInstance) -> Holding {
             let hello = Hello::new("9.9.9", name, LARGEST_RECORD).unwrap();
+            let hello = hello.from_monitor(instance);
             let mut hub =
                 HubEnd::dialling(Revisions::published(), own, self.identity.public(), hello);
             let mut wire = self.dial();
@@ -1907,7 +1917,10 @@ mod tests {
     #[test]
     fn a_connections_stream_violations_are_counted_and_recorded() {
         let mut authority = Authority::starting(false);
-        assert_eq!(authority.admit(1, key().public(), now()), None);
+        assert_eq!(
+            authority.admit(1, key().public(), MonitorInstance::RELAY, now()),
+            None
+        );
         let linked = Linked {
             name: "laptop".into(),
             fingerprint: "print".into(),
@@ -1951,55 +1964,24 @@ mod tests {
     /// per monitor instance. While a link is established, a new connection
     /// whose Hello states the same monitor instance takes its place: the
     /// old one is closed as "superseded by your own new connection". The
-    /// screen named the linked hub monitor, and nobody is forgotten. Until
-    /// a relay admits several monitors of one hub home (#708), a connection
-    /// that states another instance replaces the older one the same way.
+    /// screen named the linked hub monitor, and nobody is forgotten. A
+    /// connection that states another instance joins it
+    /// (`links/tests/several.rs`).
     #[test]
     fn loss_09_a_new_link_from_the_same_monitor_instance_supersedes_its_old_one() {
-        let hello = |instance: u8| {
-            let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
-            hello.from_monitor(MonitorInstance::from_bytes([instance; 16]))
-        };
-        for (older, newer) in [(7, 7), (7, 9)] {
-            let relay = running();
-            let (own, _) = relay.pair(relay.mint(), "laptop");
-            let dialling = |instance| {
-                let (own, relay) = (own.clone(), relay.identity.public());
-                HubEnd::dialling(Revisions::published(), own, relay, hello(instance))
-            };
-            let (linked, established) = mpsc::channel();
-            let (mut wire, mut hub) = (relay.dial(), dialling(older));
-            let old = thread::spawn(move || {
-                let between = |hub: &mut HubEnd| {
-                    if matches!(hub.link(), Link::Established(_)) {
-                        let _ = linked.send(());
-                    }
-                    Ok(Next::Wait)
-                };
-                drive(&mut hub, &mut wire, &mut System, between).unwrap();
-                hub.link().clone()
-            });
-            established.recv_timeout(WAIT).unwrap();
-            relay.shows(
-                |state| matches!(state, State::Linked(linked, _) if linked.name == "laptop"),
-            );
+        let relay = running();
+        let (own, _) = relay.pair(relay.mint(), "laptop");
+        let seven = MonitorInstance::from_bytes([7; 16]);
+        let old = relay.hold_as(own.clone(), "laptop", seven);
+        assert!(old.linked());
+        relay.shows(|state| matches!(state, State::Linked(linked, _) if linked.name == "laptop"));
 
-            let mut new = dialling(newer);
-            let leave = |hub: &mut HubEnd| {
-                let linked = matches!(hub.link(), Link::Established(_));
-                Ok(match linked && hub.close(HubClose::Disconnected).is_ok() {
-                    true => Next::Step,
-                    false => Next::Wait,
-                })
-            };
-            drive(&mut new, &mut relay.dial(), &mut System, leave).unwrap();
-            let left = Link::Ended(Ended::Left(HubClose::Disconnected));
-            assert_eq!(new.link(), &left, "{newer}");
-            let old = old.join().unwrap();
-            let superseded = Link::Ended(Ended::Closed(RelayClose::Superseded));
-            assert_eq!(old, superseded, "{older} then {newer}");
-            assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
-        }
+        let new = relay.hold_as(own, "laptop", seven);
+        assert!(new.linked());
+        assert_eq!(old.ended(), closed(RelayClose::Superseded));
+        let left = Link::Ended(Ended::Left(HubClose::Disconnected));
+        assert_eq!(new.let_go(), left);
+        assert_eq!(relay.remembered().len(), 1, "nobody is forgotten");
     }
 
     /// STO-03 (ST8, RT12): forgetting the linked hub monitor deletes its
@@ -2416,10 +2398,16 @@ mod tests {
         let (_folder, remembered, hub) = remembering();
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
         let stranger = PublicKey::from_bytes([2; 32]);
-        let refused = admission(&remembered, &authority, 1, &stranger);
+        let refused = admission(
+            &remembered,
+            &authority,
+            1,
+            &stranger,
+            MonitorInstance::RELAY,
+        );
         assert_eq!(refused, Some(RelayClose::NotPaired));
         remembered.forget(&hub).unwrap();
-        let refused = admission(&remembered, &authority, 2, &hub);
+        let refused = admission(&remembered, &authority, 2, &hub, MonitorInstance::RELAY);
         assert_eq!(refused, Some(RelayClose::NotPaired));
     }
 
@@ -2432,7 +2420,8 @@ mod tests {
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(false))));
         let forgetting = authority.lock();
         let admitted = thread::scope(|scope| {
-            let waiting = scope.spawn(|| admission(&remembered, &authority, 1, &hub));
+            let waiting =
+                scope.spawn(|| admission(&remembered, &authority, 1, &hub, MonitorInstance::RELAY));
             thread::sleep(Duration::from_millis(100));
             remembered.forget(&hub).unwrap();
             drop(forgetting);

@@ -1,14 +1,17 @@
 //! Who may link, and who is linked (#506; resolution #197, U4-15): the
 //! relay's consent, decided in one place for every connection. A
 //! remembered hub monitor links with no prompt while the relay accepts
-//! links. One hub monitor is linked at a time: another is refused as busy,
-//! and the same one's new connection supersedes its old one. Cutting the
-//! link puts the relay on hold, refusing everyone until its user accepts
-//! links again. A new pairing lifts a hold, replaces the current link and
-//! admits only the newly paired hub monitor, refusing the rest as
-//! replaced, until its own monitor has linked or the 30-second handshake
-//! deadline passes. The pairing command's own first link, which it closes
-//! as "hub monitor disconnected", does not end that reservation.
+//! links. One hub home is linked at a time, by up to 8 of its monitors
+//! (spec #705, `home.rs`): another hub home is refused as busy, a monitor's
+//! new connection supersedes its own old one, and a ninth monitor is
+//! refused as relay full. The relay is linked while at least one of them
+//! is. Cutting the link closes every one of them and puts the relay on
+//! hold, refusing everyone until its user accepts links again. A new
+//! pairing lifts a hold, replaces the current link and admits only the
+//! newly paired hub home's monitors, refusing the rest as replaced, until
+//! one of them has linked or the 30-second handshake deadline passes. The
+//! pairing command's own first link, which it closes as "hub monitor
+//! disconnected", does not end that reservation.
 //!
 //! Each connection is known by its number. A connection that must close
 //! is given the reason by [`Authority::order`], which it asks between two
@@ -20,11 +23,14 @@
 //! event line (#510, RT10, RT12).
 
 use crate::{
+    home::{self, Home},
     moments::{Offset, stamp},
     repeats::Repeats,
 };
 use climon2_core::SessionId;
-use climon2_link::{Ended, HubClose, Link, PublicKey, RelayClose, Revisions, Time};
+use climon2_link::{
+    Ended, HubClose, Link, MonitorInstance, PublicKey, RelayClose, Revisions, Time,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     net::SocketAddr,
@@ -64,9 +70,9 @@ pub(crate) struct Authority {
 /// Whether the relay accepts links, and from whom.
 enum Consent {
     Accepting {
-        /// The hub monitor linked now.
-        linked: Option<Box<Holder>>,
-        /// A newly paired hub monitor, the only one admitted until then.
+        /// The hub home linked now, with its linked monitors.
+        linked: Option<Home>,
+        /// A newly paired hub home, the only one admitted until then.
         reserved: Option<(PublicKey, Time)>,
     },
     /// Every remembered hub monitor is refused (U8), since its user cut
@@ -80,15 +86,6 @@ impl Consent {
         linked: None,
         reserved: None,
     };
-}
-
-/// The connection that holds the link.
-struct Holder {
-    connection: u64,
-    key: PublicKey,
-    /// How it is shown, once its Hello has named it.
-    shown: Option<Linked>,
-    sessions: Sessions,
 }
 
 /// The hub monitor linked now, as the screen shows it (U13).
@@ -214,36 +211,35 @@ impl Authority {
         }
     }
 
-    /// The Hello of the remembered hub monitor `hub` arrived at `now` on
-    /// `connection`: the reason it is refused, or none, and it holds the
-    /// link. The same hub monitor's older connection is told to close.
+    /// The Hello of the monitor `instance` of the remembered hub home
+    /// `hub` arrived at `now` on `connection`: the reason it is refused,
+    /// or none, and it is a linked monitor. The checks run in the order
+    /// link revision 1 gives (spec #705, R5): on hold, busy with another
+    /// hub home, then the same monitor instance's older connection, which
+    /// is told to close, and only then relay full.
     pub(crate) fn admit(
         &mut self,
         connection: u64,
         hub: PublicKey,
+        instance: MonitorInstance,
         now: Time,
     ) -> Option<RelayClose> {
         let Consent::Accepting { linked, reserved } = &mut self.consent else {
             return Some(RelayClose::OnHold);
         };
-        if let Some(reason) = refusal(linked.as_deref(), *reserved, &hub, now) {
+        if let Some(reason) = refusal(linked.as_ref(), *reserved, &hub, now) {
             return Some(reason);
         }
-        if let Some(holder) = linked.take() {
-            self.orders
-                .insert(holder.connection, RelayClose::Superseded);
-        }
+        let Ok(superseded) = home::join(linked, hub, connection, instance) else {
+            return Some(RelayClose::Full);
+        };
+        let closing = superseded.map(|older| (older, RelayClose::Superseded));
+        self.orders.extend(closing);
         self.lost = None;
-        *linked = Some(Box::new(Holder {
-            connection,
-            key: hub,
-            shown: None,
-            sessions: Sessions::default(),
-        }));
         None
     }
 
-    /// The hub monitor that holds the link on `connection` named itself:
+    /// The linked monitor on `connection` named itself:
     /// it is shown as `linked`, and an event line at `wall` records it
     /// (U15). Nothing rings and nothing is written into a session.
     /// The repeats of what was last recorded about it are told (R9).
@@ -252,11 +248,10 @@ impl Authority {
             "linked to {} {} from {}",
             linked.name, linked.fingerprint, linked.address
         );
-        let Some(holder) = self.holder(connection) else {
+        let Some((key, monitor)) = self.monitor(connection) else {
             return;
         };
-        let key = holder.key;
-        holder.shown = Some(linked);
+        monitor.shown = Some(linked);
         self.incompatible = None;
         let told = self.repeats.linked(&key);
         self.event(wall, &format!("{line}{told}"));
@@ -272,14 +267,12 @@ impl Authority {
         }
     }
 
-    /// The hub monitor that holds the link on `connection` broke a rule
-    /// of `kind` at `wall` (R6): an event line says so, recorded once
-    /// while it repeats (R9).
+    /// The linked monitor on `connection` broke a rule of `kind` at `wall`
+    /// (R6): an event line says so, recorded once while it repeats (R9).
     pub(crate) fn violated(&mut self, connection: u64, kind: &str, wall: u64) {
-        let Some(holder) = self.holder(connection) else {
+        let Some((key, name)) = self.named(connection) else {
             return;
         };
-        let (name, key) = (name(holder), holder.key);
         if let Some(told) = self.repeats.again(&key, kind) {
             self.event(wall, &format!("{name} broke the protocol: {kind}{told}"));
         }
@@ -305,23 +298,33 @@ impl Authority {
         self.incompatible = Some(refused);
     }
 
-    /// The sessions the relay serves the hub monitor on `connection` now,
-    /// and those it has open.
+    /// The sessions the relay serves the linked monitor on `connection`
+    /// now, and those it has open.
     pub(crate) fn sessions(&mut self, connection: u64, sessions: Sessions) {
-        if let Some(holder) = self.holder(connection) {
-            holder.sessions = sessions;
+        if let Some((_, monitor)) = self.monitor(connection) {
+            monitor.sessions = sessions;
         }
     }
 
-    fn holder(&mut self, connection: u64) -> Option<&mut Holder> {
-        let Consent::Accepting {
-            linked: Some(holder),
-            ..
-        } = &mut self.consent
-        else {
-            return None;
-        };
-        (holder.connection == connection).then_some(holder)
+    /// The hub home linked now, if one is.
+    fn home(&mut self) -> Option<&mut Home> {
+        match &mut self.consent {
+            Consent::Accepting { linked, .. } => linked.as_mut(),
+            Consent::OnHold(_) => None,
+        }
+    }
+
+    /// The linked monitor on `connection`, with its hub home's key.
+    fn monitor(&mut self, connection: u64) -> Option<(PublicKey, &mut home::Monitor)> {
+        let home = self.home()?;
+        Some((home.key(), home.monitor(connection)?))
+    }
+
+    /// The hub home's key and the name of its linked monitor on
+    /// `connection`, if that is one.
+    fn named(&mut self, connection: u64) -> Option<(PublicKey, String)> {
+        let home = self.home()?;
+        Some((home.key(), home.name_of(connection)?))
     }
 
     /// Why `connection` must close now, if it must.
@@ -330,32 +333,47 @@ impl Authority {
             .or_else(|| self.orders.get(&connection).copied())
     }
 
-    /// The link on `connection` ended as `link` says, at `wall`. If it held
-    /// the link, nobody does now and an event line says why; one a newer
-    /// link superseded says so. A drop sets no hold and lifts none (U20).
+    /// The link on `connection` ended as `link` says, at `wall`. If it was
+    /// a linked monitor's, it is one no more and an event line says why;
+    /// one a newer link superseded says so. The relay waits for the hub
+    /// home only once the last of its links is lost (spec #705, A9). A
+    /// drop sets no hold and lifts none (U20).
     pub(crate) fn ended(&mut self, connection: u64, link: &Link<RelayClose, HubClose>, wall: u64) {
         let order = self.orders.remove(&connection);
-        let Some(holder) = self.holder(connection) else {
-            if order == Some(RelayClose::Superseded) {
-                self.event(
-                    wall,
-                    "hub monitor's link superseded by its own new connection",
-                );
-            }
-            return;
+        let Some(left) = self.left(connection, link) else {
+            return self.superseded(order, wall);
         };
-        let (name, key) = (name(holder), holder.key);
-        let line = format!("link to {name} ended: {}", why(link));
-        self.lost = (*link == Link::Ended(Ended::Lost)).then(|| Lost {
-            name,
-            fingerprint: key.fingerprint(),
+        let line = format!("link to {} ended: {}", left.name, why(link));
+        let lost = left.last && *link == Link::Ended(Ended::Lost);
+        self.lost = lost.then(|| Lost {
+            name: left.name,
+            fingerprint: left.key.fingerprint(),
             since: wall,
         });
-        if let Consent::Accepting { linked, reserved } = &mut self.consent {
-            *linked = None;
-            *reserved = reserved.filter(|(newly, _)| still_reserved(newly, &key, link));
-        }
         self.event(wall, &line);
+    }
+
+    /// The linked monitor on `connection`, whose link ended as `link`
+    /// says, leaves its hub home, if it is one; the relay stays reserved
+    /// for a newly paired hub home as [`still_reserved`] says.
+    fn left(&mut self, connection: u64, link: &Link<RelayClose, HubClose>) -> Option<home::Left> {
+        let Consent::Accepting { linked, reserved } = &mut self.consent else {
+            return None;
+        };
+        let left = home::leave(linked, connection)?;
+        *reserved = reserved.filter(|(newly, _)| still_reserved(newly, &left.key, link));
+        Some(left)
+    }
+
+    /// A connection that was no linked monitor's ended at `wall`, having
+    /// been given `order`: one a newer link superseded is an event line.
+    fn superseded(&mut self, order: Option<RelayClose>, wall: u64) {
+        if order == Some(RelayClose::Superseded) {
+            self.event(
+                wall,
+                "hub monitor's link superseded by its own new connection",
+            );
+        }
     }
 
     /// The relay's user cuts the link at `wall` (U8): it closes and the
@@ -373,18 +391,14 @@ impl Authority {
         true
     }
 
-    /// The link closes as `reason`, at `wall`, and an event line says so.
-    /// The name of the hub monitor that held it, if one did.
+    /// Every link of the hub home closes as `reason`, at `wall`, and an
+    /// event line says so (spec #705, A7). The name of the hub home that
+    /// was linked, if one was.
     fn release(&mut self, reason: RelayClose, wall: u64) -> Option<String> {
-        let Consent::Accepting {
-            linked: Some(holder),
-            ..
-        } = &mut self.consent
-        else {
-            return None;
-        };
-        let name = name(holder);
-        self.orders.insert(holder.connection, reason);
+        let home = self.home()?;
+        let name = home.name();
+        let closing: Vec<_> = home.connections().map(|each| (each, reason)).collect();
+        self.orders.extend(closing);
         self.consent = Consent::OPEN;
         self.event(wall, &format!("link to {name} ended: {reason}"));
         Some(name)
@@ -399,7 +413,7 @@ impl Authority {
         self.event(wall, &format!("forgot {name} {fingerprint}"));
         if let Consent::Accepting { linked, reserved } = &mut self.consent {
             *reserved = reserved.filter(|(newly, _)| newly != key);
-            if linked.as_ref().is_some_and(|holder| holder.key == *key) {
+            if linked.as_ref().is_some_and(|home| home.key() == *key) {
                 self.release(RelayClose::NotPaired, wall);
             }
         }
@@ -494,10 +508,9 @@ impl Authority {
         match &self.consent {
             Consent::OnHold(cut) => State::OnHold(cut.clone()),
             Consent::Accepting {
-                linked: Some(holder),
-                ..
-            } if let Some(shown) = &holder.shown => {
-                State::Linked(shown.clone(), holder.sessions.clone())
+                linked: Some(home), ..
+            } if let Some((shown, sessions)) = home.shown() => {
+                State::Linked(shown.clone(), sessions.clone())
             }
             Consent::Accepting { .. } => self.idle(),
         }
@@ -533,16 +546,16 @@ fn unnamed(state: &State) -> &'static str {
     }
 }
 
-/// Why the remembered hub monitor `hub` is refused at `now`, if it is:
-/// busy while another hub monitor holds the link, and replaced while the
+/// Why a monitor of the remembered hub home `hub` is refused at `now`, if
+/// it is: busy while another hub home is linked, and replaced while the
 /// relay is reserved for a newly paired one.
 fn refusal(
-    linked: Option<&Holder>,
+    linked: Option<&Home>,
     reserved: Option<(PublicKey, Time)>,
     hub: &PublicKey,
     now: Time,
 ) -> Option<RelayClose> {
-    if linked.is_some_and(|holder| holder.key != *hub) {
+    if linked.is_some_and(|home| home.key() != *hub) {
         return Some(RelayClose::Busy);
     }
     let (newly, until) = reserved?;
@@ -557,14 +570,6 @@ fn refusal(
 /// monitor linking, then ending its link, does (owner decision on #506).
 fn still_reserved(newly: &PublicKey, key: &PublicKey, link: &Link<RelayClose, HubClose>) -> bool {
     newly != key || *link == Link::Ended(Ended::Closed(HubClose::Disconnected))
-}
-
-/// The name the holder's Hello gave, or its key's fingerprint before that.
-fn name(holder: &Holder) -> String {
-    holder
-        .shown
-        .as_ref()
-        .map_or_else(|| holder.key.fingerprint(), |shown| shown.name.clone())
 }
 
 /// Why a link ended: the reason either end gave, or "link lost".
@@ -584,6 +589,10 @@ mod tests {
     use super::*;
     use climon2_link::HubClose;
     use std::net::Ipv4Addr;
+
+    /// The monitor instance every hub home's one monitor states here;
+    /// several monitors of one home are `home.rs`'s.
+    const ONE: MonitorInstance = MonitorInstance::from_bytes([1; 16]);
 
     fn hub(byte: u8) -> PublicKey {
         PublicKey::from_bytes([byte; 32])
@@ -638,7 +647,7 @@ mod tests {
     /// named "laptop".
     fn linked() -> Authority {
         let mut authority = Authority::starting(false);
-        assert_eq!(authority.admit(1, hub(0x11), at(0)), None);
+        assert_eq!(authority.admit(1, hub(0x11), ONE, at(0)), None);
         authority.linked(1, shown("laptop"), NOON);
         authority
     }
@@ -653,7 +662,7 @@ mod tests {
     fn auth_01_a_started_relay_admits_a_remembered_hub_monitor() {
         let mut authority = Authority::starting(false);
         assert_eq!(authority.shown().state, State::Listening);
-        assert_eq!(authority.admit(1, hub(0x11), at(0)), None);
+        assert_eq!(authority.admit(1, hub(0x11), ONE, at(0)), None);
         assert_eq!(authority.shown().state, State::Listening, "not named yet");
         authority.linked(1, shown("laptop"), NOON);
         assert_eq!(
@@ -669,7 +678,10 @@ mod tests {
     #[test]
     fn auth_02_a_second_hub_monitor_is_refused_as_busy() {
         let mut authority = linked();
-        assert_eq!(authority.admit(2, hub(0x22), at(1)), Some(RelayClose::Busy));
+        assert_eq!(
+            authority.admit(2, hub(0x22), ONE, at(1)),
+            Some(RelayClose::Busy)
+        );
         assert_eq!(authority.order(1), None);
         assert!(matches!(authority.shown().state, State::Linked(..)));
         authority.ended(2, &ended(RelayClose::Busy), NOON);
@@ -677,7 +689,7 @@ mod tests {
 
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
         assert_eq!(authority.shown().state, State::Lost(lost()));
-        assert_eq!(authority.admit(3, hub(0x22), at(2)), None);
+        assert_eq!(authority.admit(3, hub(0x22), ONE, at(2)), None);
     }
 
     /// U7 (LOSS-09): the linked hub monitor's new connection takes the link,
@@ -686,7 +698,7 @@ mod tests {
     #[test]
     fn the_same_hub_monitors_new_connection_supersedes_its_old_one() {
         let mut authority = linked();
-        assert_eq!(authority.admit(2, hub(0x11), at(1)), None);
+        assert_eq!(authority.admit(2, hub(0x11), ONE, at(1)), None);
         assert_eq!(authority.order(1), Some(RelayClose::Superseded));
         assert_eq!(authority.order(2), None);
         authority.linked(2, shown("laptop-2"), NOON);
@@ -701,7 +713,10 @@ mod tests {
             authority.shown().state,
             State::Linked(shown("laptop-2"), Sessions::default())
         );
-        assert_eq!(authority.admit(3, hub(0x22), at(2)), Some(RelayClose::Busy));
+        assert_eq!(
+            authority.admit(3, hub(0x22), ONE, at(2)),
+            Some(RelayClose::Busy)
+        );
     }
 
     /// AUTH-03 (U8-9, RT11): cutting closes the link as cut and puts the
@@ -722,7 +737,7 @@ mod tests {
         assert_eq!(authority.shown().state, State::OnHold(Some(cut())));
         assert_eq!(authority.shown().state, State::OnHold(Some(cut())));
         for (connection, key) in [(2, 0x11), (3, 0x22)] {
-            let refused = authority.admit(connection, hub(key), at(1));
+            let refused = authority.admit(connection, hub(key), ONE, at(1));
             assert_eq!(refused, Some(RelayClose::OnHold));
         }
         authority.ended(1, &ended(RelayClose::Cut), NOON);
@@ -736,7 +751,7 @@ mod tests {
         assert!(authority.accept(NOON));
         assert!(!matches!(authority.shown().state, State::OnHold(_)));
         assert_eq!(authority.shown().state, State::Listening);
-        assert_eq!(authority.admit(4, hub(0x22), at(2)), None);
+        assert_eq!(authority.admit(4, hub(0x22), ONE, at(2)), None);
     }
 
     /// LOSS-09 (U19): once the linked hub monitor's link is lost the relay
@@ -748,7 +763,7 @@ mod tests {
         let mut authority = linked();
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
         assert_eq!(authority.shown().state, State::Lost(lost()));
-        authority.admit(2, hub(0x22), at(1));
+        authority.admit(2, hub(0x22), ONE, at(1));
         assert_eq!(authority.shown().state, State::Listening, "not named yet");
         authority.ended(2, &Link::Ended(Ended::Closed(HubClose::Stopped)), NOON);
         assert_eq!(authority.shown().state, State::Listening);
@@ -765,7 +780,7 @@ mod tests {
         let mut authority = linked();
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
         assert!(!matches!(authority.shown().state, State::OnHold(_)));
-        assert_eq!(authority.admit(2, hub(0x22), at(1)), None);
+        assert_eq!(authority.admit(2, hub(0x22), ONE, at(1)), None);
     }
 
     /// PAIR-08, the Link-layer part (U10-12): a new pairing lifts a hold,
@@ -779,16 +794,16 @@ mod tests {
         assert_eq!(authority.order(1), Some(RelayClose::Replaced));
         assert_eq!(authority.shown().state, State::Listening);
         authority.ended(1, &ended(RelayClose::Replaced), NOON);
-        let refused = authority.admit(2, hub(0x11), at(39));
+        let refused = authority.admit(2, hub(0x11), ONE, at(39));
         assert_eq!(refused, Some(RelayClose::Replaced), "until 30 seconds pass");
-        assert_eq!(authority.admit(3, hub(0x33), at(39)), None);
+        assert_eq!(authority.admit(3, hub(0x33), ONE, at(39)), None);
         assert_eq!(
-            authority.admit(4, hub(0x11), at(41)),
+            authority.admit(4, hub(0x11), ONE, at(41)),
             Some(RelayClose::Busy)
         );
         authority.ended(3, &Link::Ended(Ended::Closed(HubClose::Disconnected)), NOON);
         assert_eq!(
-            authority.admit(5, hub(0x11), at(41)),
+            authority.admit(5, hub(0x11), ONE, at(41)),
             None,
             "its link ended"
         );
@@ -801,17 +816,20 @@ mod tests {
             State::Listening,
             "a new pairing lifts the hold"
         );
-        let refused = held.admit(2, hub(0x11), at(20));
+        let refused = held.admit(2, hub(0x11), ONE, at(20));
         assert_eq!(refused, Some(RelayClose::Replaced));
 
         let mut lapsed = Authority::starting(false);
         lapsed.paired(hub(0x33), "tablet", at(10), NOON);
         assert_eq!(
-            lapsed.admit(1, hub(0x11), at(40)),
+            lapsed.admit(1, hub(0x11), ONE, at(40)),
             None,
             "30 seconds passed"
         );
-        assert_eq!(lapsed.admit(2, hub(0x33), at(41)), Some(RelayClose::Busy));
+        assert_eq!(
+            lapsed.admit(2, hub(0x33), ONE, at(41)),
+            Some(RelayClose::Busy)
+        );
     }
 
     /// PAIR-08 (U11, owner decision on #506): the pairing command's first
@@ -825,24 +843,32 @@ mod tests {
         authority.paired(hub(0x33), "tablet", at(10), NOON);
         authority.ended(1, &ended(RelayClose::Replaced), NOON);
         assert_eq!(
-            authority.admit(2, hub(0x33), at(11)),
+            authority.admit(2, hub(0x33), ONE, at(11)),
             None,
             "the first link"
         );
         let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
         authority.ended(2, &disconnected, NOON);
-        let refused = authority.admit(3, hub(0x11), at(12));
+        let refused = authority.admit(3, hub(0x11), ONE, at(12));
         assert_eq!(refused, Some(RelayClose::Replaced), "still reserved");
 
-        assert_eq!(authority.admit(4, hub(0x33), at(13)), None, "its monitor");
+        assert_eq!(
+            authority.admit(4, hub(0x33), ONE, at(13)),
+            None,
+            "its monitor"
+        );
         authority.ended(4, &Link::Ended(Ended::Lost), NOON);
-        assert_eq!(authority.admit(5, hub(0x11), at(14)), None, "it linked");
+        assert_eq!(
+            authority.admit(5, hub(0x11), ONE, at(14)),
+            None,
+            "it linked"
+        );
 
         let mut other = linked();
         other.paired(hub(0x33), "tablet", at(10), NOON);
-        other.admit(2, hub(0x22), at(11));
+        other.admit(2, hub(0x22), ONE, at(11));
         other.ended(2, &Link::Ended(Ended::Lost), NOON);
-        let refused = other.admit(3, hub(0x11), at(12));
+        let refused = other.admit(3, hub(0x11), ONE, at(12));
         assert_eq!(refused, Some(RelayClose::Replaced), "another's end");
     }
 
@@ -863,13 +889,16 @@ mod tests {
     fn rev_08_a_relay_restarted_on_hold_stays_on_hold() {
         let mut held = Authority::starting(true);
         assert_eq!(held.shown().state, State::OnHold(None));
-        assert_eq!(held.admit(1, hub(0x11), at(0)), Some(RelayClose::OnHold));
+        assert_eq!(
+            held.admit(1, hub(0x11), ONE, at(0)),
+            Some(RelayClose::OnHold)
+        );
         assert!(held.accept(NOON));
-        assert_eq!(held.admit(2, hub(0x11), at(1)), None);
+        assert_eq!(held.admit(2, hub(0x11), ONE, at(1)), None);
 
         let mut open = Authority::starting(false);
         assert_eq!(open.shown().state, State::Listening);
-        assert_eq!(open.admit(1, hub(0x11), at(0)), None);
+        assert_eq!(open.admit(1, hub(0x11), ONE, at(0)), None);
     }
 
     /// REV-08, AUTH-04 (#509): a relay restarting for an upgrade closes
@@ -961,14 +990,17 @@ mod tests {
         reserved.paired(hub(0x33), "tablet", at(10), NOON);
         reserved.forget(&hub(0x33), "tablet", NOON);
         assert_eq!(
-            reserved.admit(1, hub(0x11), at(11)),
+            reserved.admit(1, hub(0x11), ONE, at(11)),
             None,
             "no longer reserved"
         );
         let mut kept = Authority::starting(false);
         kept.paired(hub(0x33), "tablet", at(10), NOON);
         kept.forget(&hub(0x22), "desk", NOON);
-        assert_eq!(kept.admit(1, hub(0x11), at(11)), Some(RelayClose::Replaced));
+        assert_eq!(
+            kept.admit(1, hub(0x11), ONE, at(11)),
+            Some(RelayClose::Replaced)
+        );
     }
 
     /// STO-03 (U19): a hub monitor forgotten while its link is lost is
@@ -1021,13 +1053,13 @@ mod tests {
     #[test]
     fn events_record_each_link_and_how_it_ended() {
         let mut authority = linked();
-        authority.admit(2, hub(0x22), at(1));
+        authority.admit(2, hub(0x22), ONE, at(1));
         authority.ended(2, &ended(RelayClose::Busy), NOON + 1);
         let lost = Link::Ended(Ended::Closed(HubClose::Disconnected));
         authority.ended(1, &lost, NOON + 61);
-        authority.admit(3, hub(0x11), at(2));
+        authority.admit(3, hub(0x11), ONE, at(2));
         authority.ended(3, &Link::Ended(Ended::Lost), NOON + 62);
-        authority.admit(4, hub(0x11), at(3));
+        authority.admit(4, hub(0x11), ONE, at(3));
         authority.linked(4, shown("laptop"), NOON + 3599);
         authority.cut(NOON + 3600);
         authority.accept(NOON + 3601);
@@ -1062,7 +1094,7 @@ mod tests {
         }
         authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 1);
         authority.refused(&hub(0x11), "laptop", RelayClose::OnHold, NOON + 2);
-        authority.admit(1, hub(0x11), at(0));
+        authority.admit(1, hub(0x11), ONE, at(0));
         authority.linked(1, shown("laptop"), NOON + 3);
         assert_eq!(
             authority.shown().events,
@@ -1099,7 +1131,7 @@ mod tests {
     fn the_links_state_is_described_for_the_daily_record() {
         let mut authority = Authority::starting(false);
         assert_eq!(authority.described(), "listening");
-        authority.admit(1, hub(0x11), at(0));
+        authority.admit(1, hub(0x11), ONE, at(0));
         authority.linked(1, shown("laptop"), NOON);
         assert_eq!(authority.described(), "linked to laptop");
         authority.ended(1, &Link::Ended(Ended::Lost), NOON);
@@ -1116,7 +1148,7 @@ mod tests {
     fn only_the_newest_200_event_lines_are_kept() {
         let mut authority = Authority::starting(false);
         for second in 0..210 {
-            authority.admit(second, hub(0x11), at(second));
+            authority.admit(second, hub(0x11), ONE, at(second));
             authority.linked(second, shown("laptop"), NOON + second);
         }
         let events = authority.shown().events;
