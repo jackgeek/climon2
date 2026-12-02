@@ -5,7 +5,8 @@
 //! relay admission resolution (#684, A2-A9) and the link revision 1
 //! resolution (#687, R5-R7). A relay restarting for an upgrade is proven
 //! over real links in the relay's unit tests, and for one monitor by the
-//! upgrade scenarios.
+//! upgrade scenarios. HOME-04's Fault part has an on-path proxy of this
+//! file's own between one stand-in and the relay.
 
 use climon2_link::{
     Ended, Hello, HubClose, HubEnd, Introduction, Link, MonitorInstance, Next, PairingRun, Pin,
@@ -13,8 +14,13 @@ use climon2_link::{
 };
 use climon2_test_term::{Isolation, Terminal};
 use std::{
-    net::{SocketAddr, TcpStream},
-    sync::mpsc::{self, Receiver, Sender},
+    io::{Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -334,6 +340,109 @@ fn home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth() {
     assert_eq!(dials(relay, &laptop, 9), closed(RelayClose::OnHold));
     assert_eq!(dials(relay, &desktop, 1), closed(RelayClose::OnHold));
     assert_eq!(dials(relay, &key(), 1), closed(RelayClose::NotPaired));
+    stop(&mut terminal);
+    home.assert_clean();
+}
+
+/// An on-path proxy between one stand-in hub monitor and the relay. It
+/// carries every byte until it is told to hold. From then on it carries
+/// nothing toward the relay and keeps the relay's side of the connection
+/// open, as a half-dead path does; what the relay sends still arrives.
+struct HalfDead {
+    address: SocketAddr,
+    holding: Arc<AtomicBool>,
+    /// Both sides of the connection, to close when the test is over.
+    sides: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl HalfDead {
+    /// A proxy to the relay at `relay`, for one connection.
+    fn to(relay: SocketAddr) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let holding = Arc::new(AtomicBool::new(false));
+        let sides: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
+        let (held, kept) = (Arc::clone(&holding), Arc::clone(&sides));
+        thread::spawn(move || {
+            let (hub, _) = listener.accept().unwrap();
+            let relay = TcpStream::connect_timeout(&relay, GENEROUS).unwrap();
+            let clone = |side: &TcpStream| side.try_clone().unwrap();
+            kept.lock().unwrap().extend([clone(&hub), clone(&relay)]);
+            let (from_relay, to_hub) = (clone(&relay), clone(&hub));
+            thread::spawn(move || carry(from_relay, to_hub, &AtomicBool::new(false)));
+            carry(hub, relay, &held);
+        });
+        Self {
+            address,
+            holding,
+            sides,
+        }
+    }
+
+    /// From now on nothing reaches the relay on this connection, which
+    /// stays open.
+    fn hold(&self) {
+        self.holding.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for HalfDead {
+    fn drop(&mut self) {
+        for side in self.sides.lock().unwrap().iter() {
+            let _ = side.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// Carries what `from` sends to `to` until `from` closes, dropping it
+/// while `holding` is set. Neither side is closed here.
+fn carry(mut from: TcpStream, mut to: TcpStream, holding: &AtomicBool) {
+    let mut buffer = [0; 16_384];
+    while let Ok(count @ 1..) = from.read(&mut buffer) {
+        if !holding.load(Ordering::SeqCst) && to.write_all(&buffer[..count]).is_err() {
+            return;
+        }
+    }
+}
+
+/// HOME-04's Fault part (A2, R7): the on-path proxy holds a linked
+/// monitor's connection open and silent toward the relay. The same monitor
+/// instance dials again: the relay admits the new connection and closes
+/// the old one as "superseded by your own new connection", which ends it.
+/// The relay stays linked throughout and never says it lost a link.
+#[test]
+fn home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open() {
+    let home = Isolation::new();
+    let mut terminal = start(&home);
+    let address = listening(&mut terminal);
+    let (laptop, relay) = pair(&mut terminal, address, "laptop");
+    let proxy = HalfDead::to(address);
+    let through = Dialling {
+        address: proxy.address,
+        ..relay
+    };
+    let old = link(through, &laptop, "laptop", 1);
+    let other = link(relay, &laptop, "laptop", 2);
+    shows(&mut terminal, " Linked with laptop");
+
+    proxy.hold();
+    let new = link(relay, &laptop, "laptop", 1);
+    assert_eq!(old.ended(), closed(RelayClose::Superseded));
+    let screen = terminal.screen();
+    assert!(screen.contains(" Linked with laptop"), "{screen}");
+    assert!(!screen.contains("link lost"), "{screen}");
+    assert_eq!(dials(relay, &key(), 1), closed(RelayClose::NotPaired));
+
+    let left = Link::Ended(Ended::Left(HubClose::Stopped));
+    assert_eq!(new.leave(Leave::Close(HubClose::Stopped)), left);
+    assert_eq!(other.leave(Leave::Close(HubClose::Stopped)), left);
+    shows_under(
+        &mut terminal,
+        " Listening",
+        " link to laptop ended: hub monitor stopped",
+        2,
+    );
+    drop(proxy);
     stop(&mut terminal);
     home.assert_clean();
 }

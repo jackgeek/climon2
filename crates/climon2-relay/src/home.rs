@@ -453,6 +453,38 @@ mod tests {
         assert!(matches!(state(&authority), State::Linked(..)));
     }
 
+    /// A9 at the screen: when the monitor that joined first leaves while
+    /// another stays, the relay is still linked, names its hub as a monitor
+    /// that is still linked named it, and shows that monitor's sessions,
+    /// never those of the one that left.
+    #[test]
+    fn the_screen_shows_a_monitor_still_linked_once_the_first_one_leaves() {
+        let mut authority = Authority::starting(false);
+        authority.admit(1, hub(0x11), instance(1), at(0));
+        authority.admit(2, hub(0x11), instance(2), at(0));
+        authority.linked(1, shown("first"), NOON);
+        authority.linked(2, shown("second"), NOON);
+        let open = |last: u8, controls| Sessions {
+            open: vec![Open {
+                id: format!("0d5c0000-0000-4000-8000-00000000000{last}")
+                    .parse()
+                    .unwrap(),
+                controls,
+            }],
+            ..Sessions::default()
+        };
+        authority.sessions(1, open(1, true));
+        authority.sessions(2, open(2, false));
+        let first = State::Linked(shown("first"), open(1, true));
+        assert_eq!(state(&authority), first);
+
+        authority.ended(1, &closed(HubClose::Stopped), NOON + 1);
+        let second = State::Linked(shown("second"), open(2, false));
+        assert_eq!(state(&authority), second, "the one still linked");
+        authority.ended(2, &LOST, NOON + 2);
+        assert!(matches!(state(&authority), State::Lost(_)));
+    }
+
     /// A hub home is called by the name its first named monitor gave, and
     /// by its fingerprint before any has; no hub home is linked once its
     /// last monitor left, and a connection that is none of its monitors
