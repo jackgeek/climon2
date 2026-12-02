@@ -36,9 +36,12 @@ const TOOLS: [(&str, &str, &str); 2] = [
     ),
 ];
 const LLVM_COV: &str = "0.9.1";
-/// Full-host mutation workers, and so the suites the mutation-load measurement runs at once;
-/// 8 leaves room for another agent's tests on the shared development host.
-const MUTATION_WORKERS: &str = "8";
+/// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
+/// On Linux, where the workers share [`WORKERS_TEST_PROGRAMS`] test programs at once, 2
+/// (owner decision, 2026-12-02): each then runs 8 programs at once, and so do the gate's
+/// unloaded runs of the suite, which use a worker's number. With 8 workers of 2 programs
+/// the same gate took 41 minutes, not 20. Elsewhere 8, each running one program at a time.
+const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
 /// (docs/for-humans/windows/quality.md, "Running the gate locally"), and 16 workers'
@@ -3136,7 +3139,8 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            assert_eq!(scope.workers_capped(None).unwrap(), MUTATION_WORKERS);
+            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
+            assert_eq!(scope.workers_capped(None).unwrap(), usual);
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
