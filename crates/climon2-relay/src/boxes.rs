@@ -5,9 +5,11 @@
 //! remembered hub monitors with their fingerprints, pairing days and last
 //! links, then asks whether the user is sure, saying what forgetting does.
 //! The stop box asks, defaulting to Cancel, and says that sessions keep
-//! running and the link closes.
+//! running and the link closes, or how many monitors are linked and that
+//! every link closes (`counted.rs`).
 use crate::{
     authority::State,
+    counted,
     dashboard::Over,
     desk::Live,
     moments,
@@ -133,16 +135,14 @@ fn sure(name: &str, forget: bool) -> Vec<String> {
 /// The lines that ask whether to stop while a hub monitor is linked in
 /// `state` (RT13), the Stop button chosen when `stop`.
 fn halt(state: &State, stop: bool) -> Vec<String> {
-    let linked = match state {
-        State::Linked(linked, _) => format!("{} is linked.", linked.name),
-        _ => "No hub monitor is linked now.".into(),
+    let [linked, closing] = match state {
+        State::Linked(hub, _) => counted::stopping(hub),
+        _ => [
+            "No hub monitor is linked now.".into(),
+            counted::STOPPING.into(),
+        ],
     };
-    vec![
-        linked,
-        "Sessions keep running, and the link closes.".into(),
-        String::new(),
-        buttons("Stop", stop),
-    ]
+    vec![linked, closing, String::new(), buttons("Stop", stop)]
 }
 
 /// Cancel and `action` as buttons, the chosen one in brackets: `action`
@@ -157,6 +157,7 @@ fn buttons(action: &str, chosen: bool) -> String {
 mod tests {
     use super::*;
     use crate::authority::{Linked, Sessions, Shown};
+    use crate::counted::Hub;
     use climon2_core::pairing::{HubMonitor, PublicKey as StoredKey};
     use climon2_link::PublicKey;
     use std::{net::Ipv4Addr, time::Duration};
@@ -366,7 +367,7 @@ mod tests {
             since: NOON,
             release: "0.0.97".into(),
         };
-        let state = State::Linked(linked, Sessions::default());
+        let state = State::Linked(linked.clone().into(), Sessions::default());
         assert_eq!(
             halt(&state, false),
             [
@@ -375,6 +376,23 @@ mod tests {
                 "",
                 "[ Cancel ]     Stop  ",
             ]
+        );
+        // HOME-07 (V6): with several monitors linked it says how many, and
+        // that every link closes.
+        let several = Hub::of(&[linked.clone(), linked.clone(), linked]);
+        let several = State::Linked(several, Sessions::default());
+        assert_eq!(
+            halt(&several, true),
+            [
+                "laptop is linked by 3 monitors.",
+                "Sessions keep running, and every link closes.",
+                "",
+                "  Cancel     [ Stop ]",
+            ]
+        );
+        assert_eq!(
+            halt(&State::Listening, false)[1],
+            "Sessions keep running, and the link closes."
         );
         assert_eq!(
             halt(&State::Listening, true)[0],
