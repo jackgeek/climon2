@@ -565,7 +565,7 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 The Linux gate and the Windows gate run on the same PC, the Windows one
 inside the VM, and they run at the same time, except on a Stack W branch,
 where the Windows gate waits for the Linux one. So the workflow limits their
-mutation workers, set in `quality.yml`: four on Linux, two on Windows.
+mutation workers, set in `quality.yml`: four on Linux, eight on Windows.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.
@@ -579,6 +579,12 @@ they did, so only the slower Linux gate stepped up to four. Then, with Linux
 at four, the Windows gate's load still made the Linux gate's coverage-stage
 timing tests fail twice running (an 8 MiB flood with a 15 s deadline took
 29 s), so Windows went down to two.
+
+On 2026-12-02 the VM had 30 GB, and Windows went up to eight. A Windows gate
+of 75 mutants took 21 min 24 s with two workers and 18 min 40 s with eight,
+and eight left 18 GB of memory free. Its load on the Linux gate was not
+measured then. If the Linux gate's timing tests fail while a Windows gate
+runs, take Windows down again.
 
 Each worker builds and tests the workspace on its own.
 `CLIMON2_MUTATION_WORKER_JOBS`, also set in `quality.yml`, gives its Cargo 4
