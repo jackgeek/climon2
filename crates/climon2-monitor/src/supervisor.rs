@@ -5362,7 +5362,10 @@ mod tests {
                     .any(|event| matches!(event, ClientEvent::Unavailable(_))),
                 "{seen:?}"
             );
-            supervisor.stop();
+            // A stop that waited out the deadline would leave it unjoined.
+            let report = supervisor.stop();
+            let joined = report.instances.iter().all(|(_, evidence)| evidence.joined);
+            assert!(joined, "{report:?}");
         }
     }
 
