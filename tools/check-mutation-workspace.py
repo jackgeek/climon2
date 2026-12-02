@@ -62,8 +62,7 @@ def main():
             for selection in suite:
                 result = subprocess.run(
                     [
-                        cargo,
-                        "test",
+                        *runner().test_runner(cargo),
                         *selection,
                         "--locked",
                         "--target-dir",
