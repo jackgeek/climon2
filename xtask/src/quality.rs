@@ -1149,15 +1149,17 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         .args(["--use-existing-coverage", "--threshold", CRAP_THRESHOLD])
         .args(&scored))?;
     let workers = scope.workers()?;
-    // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
     let stage_timeouts = root.join(STAGE_TIMEOUTS);
-    let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
-    run(
-        suite_environment(own_targets(&mut python_script(root, "test-mutation.py")))
-            .arg(MUTATION_TIMEOUT_FACTOR)
-            .arg(&stage_timeouts)
-            .args(paths),
-    )?;
+    if !baseline_measures(scope) {
+        // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
+        let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
+        run(
+            suite_environment(own_targets(&mut python_script(root, "test-mutation.py")))
+                .arg(MUTATION_TIMEOUT_FACTOR)
+                .arg(&stage_timeouts)
+                .args(paths),
+        )?;
+    }
     if let Some(rounds) = scope.load_rounds() {
         // Its stage timeouts cover each stage's build too, so it builds as the workers do.
         run(suite_environment(own_targets(&mut python_script(
@@ -1185,22 +1187,45 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         return Ok(());
     }
     verify_worker_baseline(root, &sources)?;
-    mutate(root, &workers, run, &stage_timeouts)
+    mutate(root, &workers, run, scope, &stage_timeouts)
+}
+
+/// Whether the mutator's own run of the unmutated suite, which it makes unloaded before
+/// its workers start, measures the stage timeouts, so that the gate does not run the
+/// suite once more only to time it. It does where the suite is named, which leaves no
+/// earlier stage to time, and no load round rehearses the timeouts before the mutator
+/// starts.
+fn baseline_measures(scope: Scope) -> bool {
+    SUITE != [["--workspace"]] && scope.load_rounds().is_none()
+}
+
+/// Names the stage timeouts file to the mutator `mutation`, whose workers apply it, and
+/// has its own run of the suite write that file where no earlier run did.
+fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> &'a mut Command {
+    mutation.env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts);
+    if baseline_measures(scope) {
+        mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
+    }
+    mutation
 }
 
 /// One mutator run for every target, so the full-workspace baseline runs once.
 /// Its workers apply `stage_timeouts`, measured for at least every target.
-fn mutate(root: &Path, workers: &str, run_plan: RunPlan, stage_timeouts: &Path) -> io::Result<()> {
+fn mutate(
+    root: &Path,
+    workers: &str,
+    run_plan: RunPlan,
+    scope: Scope,
+    stage_timeouts: &Path,
+) -> io::Result<()> {
     clear_mutation_history(root)?;
     let mut mutation = mutation_command(root)?;
-    suite_environment(&mut mutation)
-        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
-        .args([
-            "--use-existing-coverage",
-            "--mutate-all",
-            "--max-workers",
-            workers,
-        ]);
+    suite_environment(timed(&mut mutation, scope, stage_timeouts)).args([
+        "--use-existing-coverage",
+        "--mutate-all",
+        "--max-workers",
+        workers,
+    ]);
     if let Some(lines) = &run_plan.lines {
         mutation.args(["--lines", &joined(lines)]);
     }
@@ -2918,6 +2943,34 @@ No selected line holds a mutation site; nothing to mutate.
             plan_text(root, Selection::Changed, &[], &nothing).unwrap(),
             "No changed shipped Rust source to mutate.\n"
         );
+    }
+
+    /// Gate speed-up (2026-12-02): the mutator runs the unmutated suite itself, unloaded,
+    /// before its workers start. Where the suite is named, which is on Windows, and no load
+    /// round needs the stage timeouts first, that run is told to write them, and the gate
+    /// makes no run of the suite only to time it.
+    #[test]
+    fn the_mutators_own_run_measures_a_named_suite_no_load_round_rehearses() {
+        for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
+            let measures = cfg!(windows) && matches!(scope, Scope::Host | Scope::Native);
+            assert_eq!(baseline_measures(scope), measures, "{scope:?}");
+            let mut mutation = Command::new("mutator");
+            timed(&mut mutation, scope, Path::new("timeouts.json"));
+            let set = |name: &str| {
+                let found = mutation.get_envs().find(|(key, _)| *key == name);
+                found.and_then(|(_, value)| value.map(OsStr::to_owned))
+            };
+            assert_eq!(
+                set("CLIMON2_MUTATION_STAGE_TIMEOUTS"),
+                Some("timeouts.json".into()),
+                "{scope:?}"
+            );
+            assert_eq!(
+                set("CLIMON2_MUTATION_MEASURE"),
+                measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
+                "{scope:?}"
+            );
+        }
     }
 
     #[test]
