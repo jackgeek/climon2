@@ -247,7 +247,7 @@ impl<'a> Streams<'a> {
         let owner = spawned?;
         let id = metadata.session_id.clone();
         let monitor = self.monitor();
-        tracing::info!(session = %id, stream, monitor, "session stream opened");
+        tracing::info!(session = %id, monitor, stream, "session stream opened");
         Ok(Stream {
             id,
             monitor,
@@ -365,7 +365,7 @@ impl<'a> Streams<'a> {
         };
         if matches!(request.arguments, Arguments::Kill(_)) {
             let monitor = &live.monitor;
-            tracing::info!(session = %live.id, stream, monitor, "hub monitor asked to kill a session");
+            tracing::info!(session = %live.id, monitor, stream, "hub monitor asked to kill a session");
         }
         let submitted = records::submitted(request);
         // SAFETY: the native request points into `request` and `submitted`,
@@ -541,7 +541,7 @@ impl Stream {
             .map(|since| now.saturating_duration_since(since));
         if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
             let monitor = &self.monitor;
-            tracing::warn!(session = %self.id, stream, monitor, "session stream fell behind");
+            tracing::warn!(session = %self.id, monitor, stream, "session stream fell behind");
             self.reason = Some(EndReason::FellBehind);
             self.shut_down();
         }
@@ -673,7 +673,7 @@ impl Stream {
             owner.release();
         }
         let monitor = &self.monitor;
-        tracing::info!(session = %self.id, stream, reason = ?ended.reason, monitor, "session stream ended");
+        tracing::info!(session = %self.id, monitor, stream, reason = ?ended.reason, "session stream ended");
         send(outbox, stream, RelayStream::Ended(ended));
         true
     }
@@ -937,26 +937,14 @@ pub(crate) mod tests {
                 .filter_map(|line| line.split_once("climon2_relay::streams: "))
                 .map(|(_, said)| said)
                 .collect();
+            let named = format!("session={session} monitor=\"aaaaaaaa\"");
             let expected = [
-                format!("session stream opened session={session} stream=1 monitor=\"aaaaaaaa\""),
-                format!(
-                    "hub monitor gained control of a session session={session} \
-                     monitor=\"aaaaaaaa\""
-                ),
-                format!(
-                    "hub monitor lost control of a session session={session} monitor=\"aaaaaaaa\""
-                ),
-                format!(
-                    "hub monitor asked to kill a session session={session} stream=1 \
-                     monitor=\"aaaaaaaa\""
-                ),
-                format!(
-                    "session stream fell behind session={session} stream=1 monitor=\"aaaaaaaa\""
-                ),
-                format!(
-                    "session stream ended session={session} stream=1 reason=FellBehind \
-                     monitor=\"aaaaaaaa\""
-                ),
+                format!("session stream opened {named} stream=1"),
+                format!("hub monitor gained control of a session {named}"),
+                format!("hub monitor lost control of a session {named}"),
+                format!("hub monitor asked to kill a session {named} stream=1"),
+                format!("session stream fell behind {named} stream=1"),
+                format!("session stream ended {named} stream=1 reason=FellBehind"),
             ];
             assert_eq!(said, expected, "{log}");
         }
@@ -1934,7 +1922,7 @@ pub(crate) mod tests {
         });
         // LOG-03 (R7): a Kill request, by session ID only.
         let killed = format!(
-            "hub monitor asked to kill a session session={} stream=1",
+            "hub monitor asked to kill a session session={} monitor=\"00000000\" stream=1",
             crate::advertise::tests::id(6)
         );
         assert!(log.contains(&killed), "{log}");
