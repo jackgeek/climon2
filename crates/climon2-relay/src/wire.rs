@@ -4,9 +4,9 @@
 //! its next record short: the socket keeps at most
 //! [`turns::UNSENT`](crate::streams::turns::UNSENT) bytes unsent, and the
 //! streams give the link events only while nothing waits here.
-use crate::{links::now, unsent::Unsent};
+use crate::unsent::Unsent;
 use climon2_link::{Carrier, Time};
-use climon2_platform::link_socket::LinkStream;
+use climon2_platform::{clock, link_socket::LinkStream};
 use std::{
     io,
     sync::{
@@ -25,7 +25,32 @@ const WRITE_WAIT: Duration = Duration::from_millis(1);
 /// is over.
 const FINISH: Duration = Duration::from_secs(1);
 
-/// One TCP connection and this process's clock, as the link code is
+/// The clock a relay's link connections run on: this process's. A unit test
+/// moves it on, to pass a wait the link code makes without waiting it out.
+#[derive(Clone, Default)]
+pub(crate) struct LinkClock {
+    /// How far a test moved it on, in milliseconds.
+    #[cfg(test)]
+    moved: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl LinkClock {
+    fn now(&self) -> Time {
+        #[cfg(test)]
+        let moved = Duration::from_millis(self.moved.load(Ordering::Relaxed));
+        #[cfg(not(test))]
+        let moved = Duration::ZERO;
+        Time::since_start(clock::monotonic() + moved)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn move_on(&self, by: Duration) {
+        let by = u64::try_from(by.as_millis()).unwrap();
+        self.moved.fetch_add(by, Ordering::Relaxed);
+    }
+}
+
+/// One TCP connection and its relay's clock, as the link code is
 /// driven over them, and the bytes sent and received over it (R11).
 /// What it sends goes to the socket as far as the socket takes it at once,
 /// and the rest waits in [`Unsent`], sent before each wait for bytes, so a
@@ -36,20 +61,27 @@ pub(crate) struct Wire {
     /// Whether nothing waits in `unsent`, as the streams see it: they hand
     /// the link events only then.
     clear: Arc<AtomicBool>,
+    clock: LinkClock,
     pub(crate) sent: u64,
     pub(crate) received: u64,
 }
 
 impl Wire {
-    /// `stream`, holding at most `most` bytes it has not sent, and saying
-    /// in `clear` whether it holds any: none yet.
-    pub(crate) fn new(stream: LinkStream, most: u64, clear: Arc<AtomicBool>) -> Self {
+    /// `stream` on `clock`, holding at most `most` bytes it has not sent,
+    /// and saying in `clear` whether it holds any: none yet.
+    pub(crate) fn new(
+        stream: LinkStream,
+        most: u64,
+        clear: Arc<AtomicBool>,
+        clock: LinkClock,
+    ) -> Self {
         let most = usize::try_from(most).unwrap_or(usize::MAX);
         clear.store(true, Ordering::Relaxed);
         Self {
             stream,
             unsent: Unsent::new(most),
             clear,
+            clock,
             sent: 0,
             received: 0,
         }
@@ -108,7 +140,7 @@ fn arrived(readable: bool) -> io::Result<()> {
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        now()
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -146,7 +178,8 @@ mod tests {
         let stream = listener.accept(WAIT).unwrap();
         stream.limit_unsent(16_384).unwrap();
         let clear = Arc::default();
-        (Wire::new(stream, u64::MAX, Arc::clone(&clear)), peer, clear)
+        let wire = Wire::new(stream, u64::MAX, Arc::clone(&clear), LinkClock::default());
+        (wire, peer, clear)
     }
 
     fn timed_out(received: io::Result<usize>) -> bool {
