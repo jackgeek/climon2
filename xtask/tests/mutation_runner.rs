@@ -283,6 +283,100 @@ fn surviving_fast_tests_always_reach_the_full_workspace() {
     }
 }
 
+/// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
+/// A mutant runs those that name its own package first, so its own tests can kill it before
+/// any other crate's run; the rest keep the suite's order, and so does the unmutated root.
+#[test]
+fn a_named_suite_runs_the_mutated_packages_tests_first() {
+    const SUITE: &str = r#"[["-p","first"],["-p","example","--lib"],["-p","last","-p","example","--test","terminal"],["-p","last"]]"#;
+    let arguments =
+        |selection: &str| format!("test {selection} --locked --target-dir target/mutation-tests");
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_SUITE", SUITE);
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(
+        run.calls,
+        [
+            format!("unit {}", arguments("-p example --lib")),
+            format!(
+                "integration {}",
+                arguments("-p last -p example --test terminal")
+            ),
+            format!("full {}", arguments("-p first")),
+            format!("full {}", arguments("-p last")),
+        ]
+    );
+
+    let fixture = Fixture::new()
+        .with("CLIMON2_MUTATION_SUITE", SUITE)
+        .with("MUTATION_RUNNER_FAILURE", "unit");
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.stages(), ["unit"]);
+
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_SUITE", SUITE);
+    let run = fixture.run(&fixture.workspace("workspace"));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["full", "unit", "integration", "full"]);
+}
+
+/// `CLIMON2_MUTATION_TIMINGS` names a file that gets a line for each stage's build and one for
+/// its tests, with the worker, the mutated source, the stage and its exit status.
+#[test]
+fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
+    let fixture = Fixture::new()
+        .with("MUTATION_RUNNER_FAILURE", "integration")
+        .timeouts(&[("--lib", 30.0), ("--test terminal", 30.0)]);
+    let timings = fixture.root().join("timings.tsv");
+    let fixture = fixture.with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    let noted: Vec<Vec<String>> = fs::read_to_string(timings)
+        .unwrap()
+        .lines()
+        .map(|line| line.split('\t').skip(1).map(str::to_owned).collect())
+        .collect();
+    let line = |stage: &str, phase: &str, status: &str| {
+        let fields = [
+            "worker-0",
+            "crates/example/src/lib.rs",
+            stage,
+            phase,
+            status,
+        ];
+        fields.map(str::to_owned).to_vec()
+    };
+    let without_seconds: Vec<Vec<String>> = noted
+        .iter()
+        .map(|fields| [&fields[..4], &fields[5..]].concat())
+        .collect();
+    assert_eq!(
+        without_seconds,
+        [
+            line("--lib", "build", "0"),
+            line("--lib", "test", "0"),
+            line("--test terminal", "build", "0"),
+            line("--test terminal", "test", "1"),
+        ]
+    );
+    assert!(noted.iter().all(|fields| fields[4].parse::<f64>().is_ok()));
+}
+
+/// A worker with no warm build keeps the suite's order: a later run may need what an earlier
+/// one builds.
+#[test]
+fn a_cold_worker_keeps_the_named_suites_order() {
+    let fixture = Fixture::new().with(
+        "CLIMON2_MUTATION_SUITE",
+        r#"[["-p","first"],["-p","example","--lib"]]"#,
+    );
+    fs::remove_dir_all(fixture.root().join("target/mutation-tests")).unwrap();
+    let workspace = fixture.workspace(OVERLAY);
+    let run = fixture.finish(fixture.command(&[], &workspace));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["full", "unit"]);
+}
+
 /// The mutator's baseline runs in the unmutated root: only the full workspace, so the
 /// mutator's timeout for the whole command stays ten times that run.
 #[test]
