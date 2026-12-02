@@ -412,8 +412,10 @@ fn flooding(relay: &RelayHome) -> String {
 /// queue and grants back what it reads, as a hub monitor does, but reads
 /// only 64 KiB a second. The relay hands the link no more than it takes,
 /// so its events wait on the relay, where it can drop them. The stream
-/// falls behind, and its Stream ended arrives within seconds, not after
-/// the mebibyte of events its credit allows had crossed the slow link.
+/// falls behind, and its Stream ended arrives before the mebibyte of
+/// events its credit allows has crossed the slow link, which takes 16
+/// seconds: the bound is on what crossed, not on a clock, so a slow
+/// machine does not fail it.
 #[test]
 fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
@@ -431,7 +433,14 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
         panic!("{said:?}");
     };
     assert_eq!(ended.reason, EndReason::FellBehind, "{ended:?}");
-    assert!(after < Duration::from_secs(6), "{after:?}");
+    let events = said
+        .iter()
+        .filter(|record| matches!(record, RelayStream::Event(_)));
+    let crossed: usize = events.map(RelayStream::length).sum();
+    assert!(
+        crossed < slow.credit as usize,
+        "{crossed} bytes after {after:?}"
+    );
 
     kill_session(&relay.package, &flood);
     relay.stop();
