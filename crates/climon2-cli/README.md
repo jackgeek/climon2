@@ -156,7 +156,10 @@ reattaches restored, and gives the outer shell 7 on `exit 7` and
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the
-session's command starts in). On Unix `climon2-test-term` enables it; on
+session's command starts in). It also turns on `climon2-platform`'s
+`test-hooks`, whose `CLIMON2_PROMPT_TRACE=<path>` makes the Windows prompt
+append a line to that file for each console input record it takes, so a test
+whose key started nothing can say whether the key reached the prompt. On Unix `climon2-test-term` enables it; on
 Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
