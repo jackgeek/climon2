@@ -189,6 +189,10 @@ mod tests {
     #[test]
     fn a_handle_that_is_no_socket_is_no_listener() {
         use std::os::windows::io::FromRawSocket;
+        // Starts Winsock, as a relay that takes a hand-over has: a Winsock
+        // call made while another thread first starts it can end the process
+        // with an access violation.
+        let _started = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
         let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
         let raw = std::os::windows::io::AsRawHandle::as_raw_handle(&file) as u64;
         // A file handle, not a socket: nothing owns the listener made from
