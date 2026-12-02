@@ -37,6 +37,7 @@ impl Remote {
     ) -> Result<(), String> {
         let record = store::edit(&self.home, relay, name, address)?;
         self.changed(&record);
+        self.rewrote();
         Ok(())
     }
 
@@ -54,6 +55,7 @@ impl Remote {
         self.known(relay).ok_or(FORGOTTEN)?;
         let record = store::disconnect(&self.home, relay, disconnected)?;
         self.changed(&record);
+        self.rewrote();
         Ok(())
     }
 
@@ -63,7 +65,25 @@ impl Remote {
     pub(crate) fn forget(&mut self, relay: &PublicKey) -> Result<(), String> {
         store::forget(&self.home, relay)?;
         self.forgotten(relay);
+        self.rewrote();
         Ok(())
+    }
+
+    /// The relay `record` names was paired with in this monitor's dialog:
+    /// it is remembered as [`Remote::remember`] says.
+    pub(crate) fn hold_paired(&mut self, record: &Relay) -> io::Result<()> {
+        self.rewrote();
+        self.remember(record)
+    }
+
+    /// This monitor wrote the store itself, and knows the record as it
+    /// wrote it. Another process may change it back before the watcher
+    /// looks again, and that look would see the store as last told: so
+    /// the watcher tells how the store stands at its next look, changed
+    /// or not, and the roster follows it (M6).
+    fn rewrote(&self) {
+        let rewritten = &self.rewritten;
+        rewritten.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The relay `record` names is remembered as it says: a relay already

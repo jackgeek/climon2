@@ -140,7 +140,7 @@ impl Monitor {
             return;
         };
         let news = outcome.and_then(|(paired, record)| {
-            let held = self.remote.remember(&record);
+            let held = self.remote.hold_paired(&record);
             held.map_err(|error| format!("paired, but its link cannot be held: {error}"))?;
             self.rename(&paired.relay);
             self.dialling(&paired.relay);
