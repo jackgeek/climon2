@@ -33,6 +33,12 @@ package's unit tests and integration tests is made as two for the same reason: a
 the unit tests, which take a second, need not wait out the integration tests' time.
 Without sources nothing is mutated, so nothing is timed.
 
+The mutator runs the unmutated suite itself, with no arguments and unloaded, before its
+workers start. When `CLIMON2_MUTATION_MEASURE` gives a timeout factor, that run does the
+timing: it writes the suite's timeouts to the file `CLIMON2_MUTATION_STAGE_TIMEOUTS`
+names, so the suite is not run once more only to be timed. It times no earlier stage, so
+it serves where the suite is named.
+
 When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant is built
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
 a whole the suite's, so that a mutant's run ends before the mutator's timeout for the
@@ -295,10 +301,9 @@ def earlier(cargo, sources):
     return list(stages.items())
 
 
-def stages(cargo, workspace):
+def stages(cargo, workspace, source):
     """Where the run in `workspace` builds, the builds its stages need first, and its
-    stages."""
-    source = mutated_source(workspace)
+    stages: a mutant's of `source`, or with none the unmutated suite's."""
     if source is None:
         return IN_PLACE, [], suite(cargo)
     build = build_of(cargo, workspace, source)
@@ -331,10 +336,15 @@ def run():
     started = time.monotonic()
     # The rustup proxy pins rustc for nested builds too; tests may substitute Cargo.
     cargo = os.environ.get("CLIMON2_MUTATION_CARGO", "cargo")
+    workspace = Path.cwd()
+    source = mutated_source(workspace)
+    factor = os.environ.get("CLIMON2_MUTATION_MEASURE")
+    if source is None and factor is not None:
+        return unmutated(cargo, float(factor))
     timeouts = stage_timeouts()
     budget = timeouts.get(SUITE)
     deadline = None if budget is None else started + budget
-    build, builds, runs = stages(cargo, Path.cwd())
+    build, builds, runs = stages(cargo, workspace, source)
     for stage, command in builds:
         build_only = lambda: subprocess.run(command, cwd=build.folder).returncode
         code = timed_status(stage, "build before", build_only)
@@ -344,6 +354,17 @@ def run():
         code = run_stage(stage, command, limit(timeouts.get(stage), deadline), build)
         if code:
             return code
+    return 0
+
+
+def unmutated(cargo, timeout_factor):
+    """The mutator's own run of the suite, which measures: it writes the stage timeouts
+    file the workers then read, and fails as the suite does."""
+    output = Path(os.environ["CLIMON2_MUTATION_STAGE_TIMEOUTS"])
+    try:
+        measure(cargo, timeout_factor, output, [])
+    except subprocess.CalledProcessError as error:
+        return error.returncode
     return 0
 
 
@@ -696,13 +717,15 @@ def reap():
             pass
 
 
-def measure(root, cargo, timeout_factor, output, sources):
+def measure(cargo, timeout_factor, output, early):
+    """Builds the suite, then times `early`, the earlier stages, and the suite's runs, and
+    writes their timeouts to `output`. With `early` None nothing is timed."""
     runs = suite(cargo)
     for _, command in runs:
         subprocess.run(command + ["--no-run"], check=True)
     timeouts = {}
-    if sources:
-        for stage, command in earlier(cargo, [root / source for source in sources]):
+    if early is not None:
+        for stage, command in early:
             seconds = timed(command)
             timeouts[stage] = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
             print(f"Stage `{stage}` took {seconds:.1f}s unloaded.", file=sys.stderr)
@@ -732,7 +755,9 @@ def main(arguments):
     if not arguments:
         return run()
     root, cargo, timeout_factor, output, *sources = arguments
-    measure(Path(root), cargo, float(timeout_factor), Path(output), sources)
+    # Without sources nothing is mutated.
+    early = earlier(cargo, [Path(root) / source for source in sources]) if sources else None
+    measure(cargo, float(timeout_factor), Path(output), early)
     return 0
 
 
