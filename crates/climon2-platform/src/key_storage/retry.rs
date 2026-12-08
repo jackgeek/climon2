@@ -30,21 +30,6 @@ pub(super) trait Waiting {
     fn pause(&mut self, rest: Duration);
 }
 
-/// The process's own clock, resting on the calling thread.
-#[cfg(windows)]
-pub(super) struct Real;
-
-#[cfg(windows)]
-impl Waiting for Real {
-    fn now(&self) -> Duration {
-        crate::clock::monotonic()
-    }
-
-    fn pause(&mut self, rest: Duration) {
-        std::thread::sleep(rest);
-    }
-}
-
 /// Looks at a key file with `look` until it gives contents, absence or
 /// damage, fails for a reason a holder does not explain, or a second has
 /// passed: then the look's own error stands.
@@ -59,7 +44,6 @@ pub(super) fn read<T>(
 
 /// Replaces a key file with `attempt` until it goes through, fails for a
 /// reason a holder does not explain, or a second has passed.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn replace(
     waiting: &mut impl Waiting,
     attempt: impl FnMut() -> io::Result<()>,
