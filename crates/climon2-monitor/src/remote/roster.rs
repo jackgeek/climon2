@@ -1,11 +1,12 @@
 //! The relays the hub monitor remembers, as they change while it runs
 //! (#512, the links dialog): a relay paired with is held, an edited or
 //! disconnected one is known as its record now says, and a forgotten one
-//! is no longer listed, marked or heard. Its link thread reads the store
-//! itself, so a changed address is dialled at once and a forgotten relay's
-//! link closes. The store decides what a change comes to (spec #705, M1):
-//! each is a read-modify-write of the record as it stands there, under
-//! the store's lock.
+//! is no longer listed, marked or heard. The store decides what a change
+//! comes to (spec #705, M1): each is a read-modify-write of the record as
+//! it stands there, under the store's lock. The roster knows a change only
+//! from the watcher's next look, which this monitor's own writes ask for
+//! at once (#775, item 4); and it alone starts and ends link threads, from
+//! those looks (#785).
 use super::{Known, Remote, Standing, first};
 use crate::relays::{self, RelayView};
 use climon2_core::pairing::Relay;
@@ -28,22 +29,21 @@ impl Remote {
     }
 
     /// Changes the name, the address or both of the remembered relay with
-    /// key `relay` in the store, and knows it so; or why not.
+    /// key `relay` in the store, and asks for a look; or why not.
     pub(crate) fn edit(
         &mut self,
         relay: &PublicKey,
         name: Option<&str>,
         address: Option<&str>,
     ) -> Result<(), String> {
-        let record = store::edit(&self.home, relay, name, address)?;
-        self.changed(&record);
-        self.rewrote();
+        store::edit(&self.home, relay, name, address)?;
+        self.look();
         Ok(())
     }
 
     /// Disconnects the remembered relay with key `relay` in the store, or
-    /// reconnects it when `disconnected` is false, and knows it so; or why
-    /// not. The store decides (M1): the change is made to the record as it
+    /// reconnects it when `disconnected` is false, and asks for a look; or
+    /// why not. The store decides (M1): the change is made to the record as it
     /// stands there, whatever this monitor last read of it, so a relay
     /// another monitor forgot meanwhile is refused as no longer
     /// remembered.
@@ -53,72 +53,36 @@ impl Remote {
         disconnected: bool,
     ) -> Result<(), String> {
         self.known(relay).ok_or(FORGOTTEN)?;
-        let record = store::disconnect(&self.home, relay, disconnected)?;
-        self.changed(&record);
-        self.rewrote();
+        store::disconnect(&self.home, relay, disconnected)?;
+        self.look();
         Ok(())
     }
 
     /// Forgets the remembered relay with key `relay` in the store, and
-    /// here; or why not. One another monitor forgot already is forgotten
-    /// here too, and that is no error (M1).
+    /// asks for a look; or why not. One another monitor forgot already is
+    /// no error (M1).
     pub(crate) fn forget(&mut self, relay: &PublicKey) -> Result<(), String> {
         store::forget(&self.home, relay)?;
-        self.forgotten(relay);
-        self.rewrote();
+        self.look();
         Ok(())
     }
 
-    /// The relay `record` names was paired with in this monitor's dialog:
-    /// it is remembered as [`Remote::remember`] says.
-    pub(crate) fn hold_paired(&mut self, record: &Relay) -> io::Result<()> {
-        self.rewrote();
-        self.remember(record)
+    /// This monitor wrote the store, or a pairing it ran did: the watcher
+    /// looks at once, and the roster follows that look (M6; #775, item 4).
+    pub(crate) fn look(&self) {
+        self.snapshots.look_now();
     }
 
-    /// This monitor wrote the store itself, and knows the record as it
-    /// wrote it. Another process may change it back before the watcher
-    /// looks again, and that look would see the store as last told: so
-    /// the watcher tells how the store stands at its next look, changed
-    /// or not, and the roster follows it (M6).
-    fn rewrote(&self) {
-        let rewritten = &self.rewritten;
-        rewritten.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// The relay `record` names is remembered as it says: a relay already
-    /// remembered is known by its new record, keeping its release, and
-    /// dialled at once unless it waits or its link is up; another is held, its link on a
-    /// thread of its own unless one still runs from before it was
-    /// forgotten, which reads the new record itself.
+    /// The relay `record` names is newly remembered: it is held, its link
+    /// on a new thread of its own, even while a thread of an earlier
+    /// presence still closes (#785, item 1), and dialled unless it waits.
     pub(crate) fn remember(&mut self, record: &Relay) -> io::Result<()> {
         let key = Known::of(record).key;
-        let running = self.running(&key);
-        if !running {
-            self.hold(record)?;
-        }
-        self.stand(key, first(record), running);
-        self.reconnect(&key);
+        self.hold(record)?;
+        self.states.insert(key, first(record));
         self.know(record);
         self.links.count(self.relays.len());
         Ok(())
-    }
-
-    /// The link to the relay with key `relay` stands as `standing`, its
-    /// record's. A link its running thread reported up stays up: the
-    /// thread tells every change of its link, and an established one has
-    /// none to tell, so Dialling here would never be replaced.
-    fn stand(&mut self, relay: PublicKey, standing: Standing, running: bool) {
-        let up = running && self.linked(&relay);
-        if !(up && standing == Standing::Dialling) {
-            self.states.insert(relay, standing);
-        }
-    }
-
-    /// Whether a link thread still runs for the relay with key `relay`.
-    fn running(&self, relay: &PublicKey) -> bool {
-        let held = self.threads.get(relay);
-        held.is_some_and(|thread| !thread.is_finished())
     }
 
     /// Knows the relay `record` names as it says, keeping the release it
@@ -148,11 +112,20 @@ impl Remote {
     }
 
     /// The relay with key `relay` is forgotten: it is no longer listed or
-    /// marked, and nothing its link still hears reaches the monitor.
+    /// marked, nothing its link still hears reaches the monitor, and its
+    /// thread is told to end, kept until it has (#785, item 1).
     pub(super) fn forgotten(&mut self, relay: &PublicKey) {
         self.relays.retain(|known| &known.key != relay);
         self.states.remove(relay);
         self.links.count(self.relays.len());
+        self.wakes.remove(relay);
+        self.closing.retain(|thread| !thread.is_finished());
+        if let Some(thread) = self.threads.remove(relay) {
+            thread
+                .ending
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.closing.push(thread.handle);
+        }
     }
 
     /// Whether the relay with key `relay` forgot this hub monitor, so that
@@ -162,12 +135,20 @@ impl Remote {
         matches!(standing, Some(Standing::Down { ending, .. }) if ending == crate::redial::NOT_PAIRED)
     }
 
-    /// Holds `record`'s link on a thread of its own.
+    /// Holds `record`'s link on a new thread of its own.
     fn hold(&mut self, record: &Relay) -> io::Result<()> {
         let key = super::named(record).0;
-        let (held, thread) = super::hold::one(&self.home, record, &self.shared)?;
+        let number = self.numbered;
+        let (held, handle) = super::hold::one(&self.home, record, &self.shared, number)?;
+        self.numbered += 1;
         self.wakes.insert(key, held.wake);
         self.streams.insert(key, held.relayed);
+        let ending = held.ending;
+        let thread = super::Thread {
+            number,
+            handle,
+            ending,
+        };
         self.threads.insert(key, thread);
         Ok(())
     }
@@ -203,51 +184,66 @@ mod store {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Heard;
     use super::*;
-    use climon2_core::pairing::PublicKey as StoredKey;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    use climon2_core::pairing::{PrivateKey, PublicKey as StoredKey};
+    use std::sync::Arc;
 
-    /// PAIR-09 (seen on 2026-12-02): a relay just paired with is
-    /// remembered twice, once as the store's watcher sees its record and
-    /// once as the pairing's outcome arrives. When its link was up before
-    /// the second, the row said Dialling for good: the link's thread tells
-    /// only changes, and an established link has none to tell. A link its
-    /// running thread reported up stays Linked.
-    #[test]
-    fn a_relay_remembered_again_while_its_link_is_up_stays_linked() {
-        let stopping = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&stopping);
-        let link = std::thread::spawn(move || {
-            while !seen.load(Ordering::Relaxed) {
-                std::thread::park_timeout(std::time::Duration::from_millis(5));
-            }
-        });
-        let mut remote = super::super::tests::holding(vec![link], Arc::clone(&stopping));
-        let record = Relay {
+    /// A record of the relay with key byte 3 at an address that takes one
+    /// dial and closes it, paired with the hub monitor key byte `own`.
+    fn paired(own: u8) -> Relay {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || while listener.accept().is_ok() {});
+        Relay {
             name: "yak".to_owned(),
-            address: "127.0.0.1:9".to_owned(),
-            relay_public_key: StoredKey::new([0; 32]),
-            public_key: StoredKey::new([4; 32]),
-            private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
+            address,
+            relay_public_key: StoredKey::new([3; 32]),
+            public_key: StoredKey::new([own; 32]),
+            private_key: PrivateKey::new([own; 32]),
             paired_at: 1,
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+        }
+    }
+
+    /// #785, item 1 (HOME-12): a relay forgotten and remembered again gets
+    /// a new thread at once, while the old one, told to end, may still
+    /// close; what the old one still reports is never heard, and only the
+    /// new one's is.
+    #[test]
+    fn a_relay_remembered_again_gets_a_new_thread_and_the_old_one_is_not_heard() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = climon2_core::layout::HomeLayout::at(folder.path()).unwrap();
+        let (report, heard) = std::sync::mpsc::channel();
+        remote.heard = heard;
+        remote.shared.report = report.clone();
+        let first = paired(4);
+        let key = Known::of(&first).key;
+        remote.remember(&first).unwrap();
+        let old = remote.threads[&key].number;
+        let ending = Arc::clone(&remote.threads[&key].ending);
+        remote.forgotten(&key);
+        assert!(
+            ending.load(std::sync::atomic::Ordering::Relaxed),
+            "told to end"
+        );
+        assert!(remote.known(&key).is_none());
+
+        remote.remember(&paired(5)).unwrap();
+        let new = remote.threads[&key].number;
+        assert_ne!(new, old);
+        assert_eq!(remote.closing.len(), 1, "the old thread is kept");
+        let linked = |at| Heard::Linked {
+            relay: key,
+            release: "0.1.0".to_owned(),
+            at,
         };
-        let key = Known::of(&record).key;
-        remote.know(&record);
-        remote.states.insert(key, Standing::Linked);
-
-        remote.remember(&record).unwrap();
-        assert_eq!(remote.standing(&key), Some(Standing::Linked));
-
-        // A link that is not up is dialling from now, as before.
-        remote.states.remove(&key);
-        remote.remember(&record).unwrap();
-        assert_eq!(remote.standing(&key), Some(Standing::Dialling));
-        stopping.store(true, Ordering::Relaxed);
+        report.send((old, linked(1))).unwrap();
+        report.send((new, linked(2))).unwrap();
+        assert_eq!(remote.heard(), [linked(2)]);
+        remote.stop();
     }
 }
