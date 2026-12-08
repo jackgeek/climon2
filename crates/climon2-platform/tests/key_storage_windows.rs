@@ -4,8 +4,8 @@
 //! link, a folder, someone else's, reachable by others or empty is damage. A
 //! replace goes through while climon2 reads the file, and fails, after a
 //! bounded retry, while another program holds it without delete sharing. A
-//! read while another program holds the file without read sharing is
-//! unreadable after the same retry, and never damage (#778, items 1 and 2).
+//! read while another program has the file locked is unreadable after the
+//! same retry, and never damage (#778, items 1 and 2).
 //!
 //! No test here measures real time (#798). A test that proves the retry's
 //! second, or has a holder let go within it, stands the retry's clock still
@@ -214,6 +214,21 @@ fn hold(path: &Path, share: u32) -> File {
         .expect("the key file opens")
 }
 
+/// The file at `path` with all of it locked by another handle, as a scanner
+/// or a backup tool locks what it works on: every read of it is refused
+/// with a lock violation until the handle lets go.
+///
+/// A holder that only shares nothing does not do for a read. The key store
+/// opens a key file with backup semantics, and Windows lets a process whose
+/// backup privilege is on open a file so past any share mode: a service's
+/// is on, the quality gate's runner among them, so there such a read
+/// succeeds. A lock refuses the read whatever the reader's privileges.
+fn lock(path: &Path) -> File {
+    let file = hold(path, SHARE_READ | SHARE_WRITE | SHARE_DELETE);
+    file.lock().expect("the key file locks");
+    file
+}
+
 /// WLNK-02: a replace while climon2 reads the file goes through; the
 /// reader keeps what it opened.
 #[test]
@@ -321,20 +336,20 @@ fn wlnk02_a_replace_goes_through_once_the_holder_lets_go_within_the_retry() {
 }
 
 /// #778, items 1 and 2 (ADR 0013, decision 3): a read while another program
-/// holds the file and shares nothing fails, after its retry, as unreadable,
-/// with the sharing violation kept and the file named. It is never damage
+/// has the file locked fails, after its retry, as unreadable, with the lock
+/// violation kept and the file named. It is never damage
 /// and never an absent file. Once the holder lets go, the file reads. This
 /// one runs on the system's clock, and says nothing of how long that took.
 #[test]
 fn wlnk02_a_read_while_another_program_holds_the_file_is_unreadable_after_its_retry() {
     let (_home, folder, store) = links();
     store.store(IDENTITY, b"secret key").unwrap();
-    let holder = hold(&folder.join(IDENTITY), 0);
+    let holder = lock(&folder.join(IDENTITY));
 
     let error = store.load(IDENTITY).expect_err("the read is refused");
 
     let seen = unreadable(&error).expect("unreadable, not damaged");
-    assert_eq!(seen.cause().raw_os_error(), Some(32), "{error}");
+    assert_eq!(seen.cause().raw_os_error(), Some(33), "{error}");
     assert_eq!(seen.file(), folder.join(IDENTITY));
     assert_ne!(error.kind(), io::ErrorKind::InvalidData, "{error}");
     assert!(error.to_string().contains(IDENTITY), "{error}");
@@ -350,14 +365,14 @@ fn wlnk02_a_read_while_another_program_holds_the_file_is_unreadable_after_its_re
 fn wlnk02_a_read_a_holder_refuses_is_given_up_after_a_second_on_the_retrys_clock() {
     let (_home, folder, store) = links();
     store.store(IDENTITY, b"secret key").unwrap();
-    let _holder = hold(&folder.join(IDENTITY), 0);
+    let _holder = lock(&folder.join(IDENTITY));
     let rests = retry_clock(UP_TO_A_SECOND, None);
 
     let error = store.load(IDENTITY).expect_err("the read is refused");
 
     assert_eq!(rests.get(), 2, "{error}");
     let seen = unreadable(&error).expect("unreadable, not damaged");
-    assert_eq!(seen.cause().raw_os_error(), Some(32), "{error}");
+    assert_eq!(seen.cause().raw_os_error(), Some(33), "{error}");
 }
 
 /// #778, item 2: a read that a holder refuses succeeds once the holder lets
@@ -368,7 +383,7 @@ fn wlnk02_a_read_a_holder_refuses_is_given_up_after_a_second_on_the_retrys_clock
 fn wlnk02_a_read_succeeds_once_the_holder_lets_go_within_the_retry() {
     let (_home, folder, store) = links();
     store.store(IDENTITY, b"secret key").unwrap();
-    let holder = hold(&folder.join(IDENTITY), 0);
+    let holder = lock(&folder.join(IDENTITY));
     let rests = retry_clock(&[], Some((2, holder)));
 
     let read = store
