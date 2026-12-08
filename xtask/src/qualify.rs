@@ -1097,14 +1097,15 @@ mod tests {
     /// #476), followed by the Windows
     /// scenarios (#330), WIN-01 to WIN-11 in the Contract layer and the
     /// checklist, WINM-01 to WINM-20 in the Host manual layer, each for both
-    /// hosts but WINM-12, VS Code's alone, then the 89 monitor-link
-    /// scenarios Windows runs, at their Relay and Pair layers (#553). Every scenario-to-test row in a
+    /// hosts but WINM-12, VS Code's alone, then the 90 monitor-link
+    /// scenarios Windows runs, at their Relay and Pair layers (#553; STO-09
+    /// since #787). Every scenario-to-test row in a
     /// crate README names tests, and each WIN scenario is claimed; the
     /// committed dispositions and manual records are valid against it.
     #[test]
     fn the_matrix_readmes_and_owner_records_are_consistent() {
         let scenarios = matrix(root()).unwrap();
-        assert_eq!(scenarios.len(), 196);
+        assert_eq!(scenarios.len(), 197);
         let (shared, windows) = scenarios.split_at(76);
         assert!(
             shared

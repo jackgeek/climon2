@@ -44,6 +44,24 @@ below, and the rejected forms are under Considered options.
    the Windows reading of the Unix rule "a link, a folder or other special
    file, a file another user owns or can reach, and an empty file are
    damage".
+
+   Damage is what an opened file was found to be. An open, a check or a
+   read that itself fails with an operating system error is not damage: the
+   file is an
+   [unreadable store](../../GLOSSARY.md#monitor-links), and the error is
+   kept and names the file. One that fails with access denied (5), a
+   sharing violation (32) or a lock violation (33) is tried again for up to
+   one second, as a replace is in decision 4, for every caller. Then it
+   fails with that error. Nothing classes a code as passing or lasting:
+   access denied is both, and only time tells them apart. Unix has no
+   retry, because nothing there holds a file against a reader. The owner
+   agreed this on 2026-12-07
+   ([#778](https://github.com/jackgeek/climon2/issues/778), items 1 and 2),
+   on the findings of
+   [#777](https://github.com/jackgeek/climon2/issues/777): 32 and 33 always
+   mean a holder and never damage, and no climon2 reader or writer can make
+   another fail, so every such failure comes from a handle climon2 did not
+   open.
 4. **Replacing a key file.** The contents go to a new private temporary
    file beside it (`.<name>.<random>.tmp`), created with `DELETE` access
    as well as write, then flushed (`FlushFileBuffers`). It is moved over the
@@ -55,10 +73,14 @@ below, and the rejected forms are under Considered options.
    reader or a crash finds the old contents or the new ones. climon2's own
    readers open key files with read, write and delete sharing, so they never
    block the POSIX rename. A reader that has the file open keeps reading
-   the old contents. A replace that fails with a sharing violation or access
-   denied, as one can while an antivirus scanner, an indexer or a backup
-   tool has the file open without delete sharing, is retried for up to one
-   second. Then it fails with the error naming the file. The temporary file
+   the old contents. A replace that fails with access denied (5), a sharing
+   violation (32) or a lock violation (33), as one can while an antivirus
+   scanner, an indexer or a backup tool has the file open without delete
+   sharing, is retried for up to one second. Then it fails with the error
+   naming the file. A read and a replace wait on the same three codes for
+   the same second: the owner added the lock violation to the replace on
+   2026-12-08, so that one rule says what a holder is
+   ([#787](https://github.com/jackgeek/climon2/issues/787)). The temporary file
    is removed on every failure.
 
    Windows cannot flush a directory, and `FileRenameInfoEx` has no
@@ -198,6 +220,16 @@ below, and the rejected forms are under Considered options.
   `MoveFileExW` fails while any process has the file open, so a replace
   would depend on timing, and a relay rotating its identity key while
   another climon2 process read it would fail.
+- **Reading a failed open or read as damage**, as decision 3 first did:
+  rejected by the owner on 2026-12-07. A scanner or an indexer holding a
+  key file for a moment then read as lasting harm to the store.
+- **A longer read retry:** rejected by the owner on 2026-12-07. A holder is
+  unbounded in time, so any bound still fails some reads; callers that
+  look again (a running monitor) get their further retry from the next
+  look.
+- **Telling a passing access denied from a lasting one by NT status**
+  (`STATUS_DELETE_PENDING`), as Git for Windows does: not taken. The retry
+  and the kept error need no such classing.
 - **`LockFileEx` for the home locks:** rejected by the owner on 2026-11-28,
   after the probes. The lock belongs to the process that took it, so it
   cannot be handed to the restarted relay. The old relay's close releases
@@ -220,12 +252,19 @@ below, and the rejected forms are under Considered options.
   extra ACE or is empty is damaged; a replace while another climon2 process
   reads the file succeeds, and the reader keeps the old contents; a replace
   while an outside handle without delete sharing is open fails after its
-  retry and leaves the old file; a second socket cannot bind the relay's
+  retry and leaves the old file; a read while an outside handle that shares
+  nothing is open is unreadable after its retry, with the sharing violation
+  kept, and never damage; a second socket cannot bind the relay's
   port; the lock and the socket a restart hands on still exclude every
   other process after the old relay has closed its copies or exited.
 - The cross-account test (`cross_account_windows.rs`) gains `links/`, each
   file in it, the relay's log and the links status file: a second,
   non-administrator account is denied every one (SEC-07's Windows form).
+- The retry's one-second bound, for a read and for a replace, is proven on
+  every platform on a clock the tests move
+  (`crates/climon2-platform/src/key_storage/retry.rs`): a read refused for
+  less than a second succeeds, and one refused for longer fails with its
+  own error.
 - After every Relay and Pair scenario on Windows, the blanket permission
   check reads each descriptor instead of a mode.
 - The Windows facts these decisions rest on: [Windows link

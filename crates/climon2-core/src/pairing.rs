@@ -13,11 +13,16 @@
 //!
 //! A file that is missing means nothing was ever stored. Anything else that
 //! is not a whole, valid file is damage and an `InvalidData` error naming
-//! the file. It is never read as empty and never repaired. No error carries
-//! a value from the file, because the files hold private keys.
+//! the file. It is never read as empty and never repaired. A file whose
+//! open or read failed is unreadable instead ([`Unreadable`]): never damage
+//! and never empty. No error carries a value from the file, because the
+//! files hold private keys.
 use crate::json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
-use std::{fmt, io};
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+};
 
 /// The relay's identity keypair.
 pub const RELAY_IDENTITY_FILE: &str = "relay-identity.json";
@@ -35,11 +40,55 @@ const VERSION: u32 = 1;
 const KEY_BYTES: usize = 32;
 
 /// The files of one home's `links/` folder, by name. `load` gives `None`
-/// for a file that does not exist and an error for one it cannot trust or
-/// read; `store` replaces a file's whole contents atomically.
+/// for a file that does not exist, an `InvalidData` error for one it opened
+/// and cannot trust (damage), and [`Unreadable::error`] for one whose open
+/// or read failed; `store` replaces a file's whole contents atomically.
 pub trait KeyFiles {
     fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>>;
     fn store(&self, name: &str, contents: &[u8]) -> io::Result<()>;
+}
+
+/// An unreadable store: a pairing store file whose open or read failed
+/// with an operating system error, which is kept. It says nothing about
+/// what the file holds, so it is never damage and never an empty store.
+#[derive(Debug)]
+pub struct Unreadable {
+    file: PathBuf,
+    cause: io::Error,
+}
+
+impl Unreadable {
+    /// The error a read of `file` that failed with `cause` gives: of the
+    /// same kind as `cause`, naming the file, and known by [`unreadable`].
+    pub fn error(file: &Path, cause: io::Error) -> io::Error {
+        let file = file.to_path_buf();
+        io::Error::new(cause.kind(), Self { file, cause })
+    }
+
+    /// The file that could not be opened or read.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The operating system's error, as the open or the read gave it.
+    pub fn cause(&self) -> &io::Error {
+        &self.cause
+    }
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (file, cause) = (self.file.display(), &self.cause);
+        write!(formatter, "cannot read key file {file}: {cause}")
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// What made the store unreadable, when `error` is a read's failure to
+/// open or read a file; `None` for damage and for every other error.
+pub fn unreadable(error: &io::Error) -> Option<&Unreadable> {
+    error.get_ref()?.downcast_ref()
 }
 
 /// A static public key: the other side's, or the public half of a keypair.

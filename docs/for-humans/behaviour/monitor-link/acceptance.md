@@ -241,12 +241,30 @@ hold the numbers the scenarios quote.
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
 | STO-01 | Pair, then read `links/` on each machine. Kill each program during a write. | The relay holds `relay-identity.json` and `hub-monitors.json`; the hub monitor holds `relays.json`, with the specified fields. Private keys are plain owner-only files. A write goes to a temporary file and is renamed, so an interrupted write leaves the old file or the new one. | ST2-5 | Contract, Pair, Fault |
-| STO-02 | Damage each store file, and remove the relay's identity. Run every link command, the monitor and the relay. | A damaged file is an explicit error and never read as empty. Every link command fails with 125 and says why. A missing identity is created only on a relay's first start; with a new identity, every hub monitor sees a different relay and must pair again. | ST5, CM20 | Contract, Relay, Fault |
+| STO-02 | Damage each store file, make each one unreadable, and remove the relay's identity. Run every link command, the monitor and the relay. | A damaged file is an explicit error and never read as empty. Every link command fails with 125 and says why. A file whose open or read failed is an [unreadable store](../../../../GLOSSARY.md#monitor-links), not a damaged one: every link command fails with 125, naming the file and the operating system's error, and a relay does not start. A missing identity is created only on a relay's first start; with a new identity, every hub monitor sees a different relay and must pair again. | ST5, CM20, [#778](https://github.com/jackgeek/climon2/issues/778) items 1-2 | Contract, Relay, Fault |
 | STO-03 | Forget a hub monitor on the relay while it is linked, and while it is offline. | A live link closes at once with "hub monitor forgotten". An offline hub monitor gets "not paired" on its next dial. Either way every running monitor of its home stops redialling, and the record is kept, shown as `Pair again`. | ST8, W11 | Link, Pair |
 | STO-04 | Forget a relay on the hub monitor while linked, while the relay is unreachable, and by command with no monitor running. | The hub monitor deletes its record and its keypair for that pairing. A live link closes with "forgotten by the hub monitor" and the relay drops its entry. Otherwise the relay keeps a stale entry that links nothing, until its user forgets it. | ST9, P18, CM16 | Monitor, Pair, Fault |
 | STO-05 | Start two monitors in one home and open both links dialogs. Pair, edit, disconnect, reconnect and forget from one dialog and by command. Leave an edit form open in one while renaming in the other, then submit an address change. Act on a relay forgotten meanwhile. | Both monitors have the full dialog and the ordinary status strip. Each follows every change within one second and applies it to its own link. The form writes only the fields its user changed. The act on the forgotten relay is refused as no longer remembered. No `links/monitor.lock` is made. | M1, M6, M7, M8 | Monitor, Pair |
 | STO-06 | With a monitor running, pair, forget and disconnect by command. Pair by command with no monitor running, then start one. | Every running monitor notices each change: it dials the new relay and closes its own link with the forgotten or disconnected relay. A pairing command completes the first handshake, closes that link with "hub monitor disconnected" and leaves the record connected, so the next monitor dials it. | ST14-15 | Pair |
 | STO-07 | List pairings on both sides. | Each side shows the other's name, fingerprint, pairing date and when it last linked. The hub monitor also shows the address and link state. The relay shows the name each hub monitor suggested and offers no rename. | ST7 | Monitor, Relay |
+| STO-09 | Refuse the store's writes. On the hub, let a link thread write the last-linked time and the forgotten-by-relay mark, then pair, forget, disconnect, reconnect and edit an address. On the relay, link a remembered hub monitor, then pair a new one. | A write a link thread makes never costs a link: the refusal is logged and the thread carries on. A write the user asked for fails with the error, naming the file. A relay whose link-up write of the last-linked time and the hub monitor's name is refused logs it and keeps the link; its remembered pane shows the older day and name until the next link-up. A refused write while pairing fails the pairing. | [#778](https://github.com/jackgeek/climon2/issues/778) items 7-8 | Relay, Monitor, Fault |
+
+A store's file has three outcomes when it is there
+([#787](https://github.com/jackgeek/climon2/issues/787)): it is read; it is
+damaged, when it was opened and found wrong; or it is unreadable, when the
+open or the read itself failed. The two failures are told apart by what was
+observed, never by an error code, and neither is read as an empty store. On
+Windows a read that another program's hold on the file refuses is tried
+again for one second first
+([ADR 0013](../../../adr/0013-windows-link-security.md), decision 3). No
+test waits out that second to prove it: the bound is proven on a clock the
+tests move, and each test makes its own unreadable file.
+
+Built so far of STO-09: the relay's half, at the Relay layer. The hub's
+half, and what a running monitor does with a store it cannot read, wait for
+[#788](https://github.com/jackgeek/climon2/issues/788) and the tickets
+after it. Until then a hub monitor's link thread still ends on a failed
+read.
 
 ## Relay interface
 
