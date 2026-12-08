@@ -5,3 +5,6 @@ __pycache__/
 
 # Coverage profiles that instrumented test processes write beside their crate.
 *.profraw
+
+# A checkout's own link from .claude to .agents.
+/.claude
