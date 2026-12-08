@@ -334,6 +334,10 @@ _Avoid_: Link version, protocol version
 The remembered trust between a hub's climon2 home and one relay, saved in that home and used by every monitor of it. A link invitation creates it, and it ends when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
 
+**Unreadable store**:
+A pairing store file whose open or read failed; never damaged and never empty.
+_Avoid_: Busy store, locked store, damaged store
+
 **Hub home**:
 A relay's remembered entry for one pairing: the climon2 home whose monitors may link with that relay, whatever number of them do.
 _Avoid_: Hub, hub machine, remembered hub
