@@ -47,6 +47,19 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// The process's own clock, resting on the calling thread.
+struct Real;
+
+impl retry::Waiting for Real {
+    fn now(&self) -> std::time::Duration {
+        crate::clock::monotonic()
+    }
+
+    fn pause(&mut self, rest: std::time::Duration) {
+        std::thread::sleep(rest);
+    }
+}
+
 /// Nothing at a name is seen to be no key file before it opens: a link or
 /// a folder opens as itself, and is found wrong then.
 pub(super) fn never_opens(_path: &Path) -> Option<&'static str> {
@@ -56,7 +69,7 @@ pub(super) fn never_opens(_path: &Path) -> Option<&'static str> {
 /// Looks at a key file with `look`, again for up to a second while a
 /// holder refuses the open or the read (ADR 0013, decision 3).
 pub(super) fn patiently<T>(look: impl FnMut() -> Result<T, Unsound>) -> Result<T, Unsound> {
-    retry::read(&mut retry::Real, look)
+    retry::read(&mut Real, look)
 }
 
 /// What makes the opened key file damaged before it is read, if anything.
@@ -88,7 +101,7 @@ pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Resul
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(temporary)?;
     drop(written);
-    retry::replace(&mut retry::Real, || {
+    retry::replace(&mut Real, || {
         fallback(posix_rename(&renamer, path), || move_file(temporary, path))
     })
 }
