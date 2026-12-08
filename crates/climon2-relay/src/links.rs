@@ -1289,6 +1289,11 @@ mod tests {
         fn a_links_end_is_recorded_before_its_socket_lingers() {
             crate::tests::everywhere();
             let relay = running();
+            // The hub monitor sends nothing from its link to its Close, and
+            // the relay hears it at once (#802). On a clock that runs, a
+            // machine that takes 15 seconds to feed the relay loses the link
+            // before the Close: this one stands still, so no machine does.
+            relay.links.clock.stand_still();
             let (own, _) = relay.pair(relay.mint(), "lingerer");
             let hello = Hello::new("9.9.9", "lingerer", LARGEST_RECORD).unwrap();
             let (hello, identity) = (hello.from_monitor(instance(1)), relay.identity.public());
