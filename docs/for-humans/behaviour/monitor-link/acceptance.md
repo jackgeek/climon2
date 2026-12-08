@@ -362,7 +362,7 @@ and Relay layers, each with a
 | HOME-07 | Drive the relay with one, two and eight linked monitors. Open and control sessions from several. End them one by one. Open the stop box. | The status bar, detail row, session marks with their digit, remembered pane, event lines and stop box read as V1 to V8 specify. With one monitor every text is today's. `Link lost, waiting for` shows only when the last one ends. No monitor is told from another. | V1-V8, A9 | Relay |
 | HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` never moves backwards. | M2, M3, M4 | Pair |
 | HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. The new pairing clears it for all. | M5 | Pair, Fault |
-| HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. The older-pairing records are written. | G1-G7 | Relay, Pair |
+| HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. | G1-G7 | Relay, Pair |
 
 Built so far: HOME-04 at its three layers, HOME-05 at the Link layer, and
 HOME-06 and HOME-07 at the Relay layer
@@ -402,11 +402,8 @@ The Pair layer runs three packaged monitors of one home, and checks that
 the digits each wrote in its own log are the ones the relay wrote of its
 connection.
 
-Not built yet: HOME-02 and HOME-09 at the Fault layer, and the last
-sentence of HOME-11: the pairer's two records of the older pairing wait for
-the work that forgets it
-([#711](https://github.com/jackgeek/climon2/issues/711)). CMD-04 keeps the wording the
-holding monitor gave it until
+Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the
+wording the holding monitor gave it until
 [#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
 monitor writes `links/links-status.json` any more, so until then `c2
 monitor list` gives only what the store knows: `Disconnected` or `Pair
