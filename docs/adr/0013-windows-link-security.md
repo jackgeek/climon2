@@ -62,6 +62,21 @@ below, and the rejected forms are under Considered options.
    mean a holder and never damage, and no climon2 reader or writer can make
    another fail, so every such failure comes from a handle climon2 did not
    open.
+
+   The open also uses `FILE_FLAG_BACKUP_SEMANTICS`, so that a folder opens
+   as itself and is found to be damage. A process whose backup privilege
+   (`SeBackupPrivilege`) is enabled, as it is in a service or a backup
+   tool's context, therefore opens a key file past another program's share
+   mode and past an access list that denies it. Such a process reads a held
+   key file without a sharing violation. A key file whose access list
+   denies it opens, fails the DACL check and is damaged, not unreadable.
+   Either way the file is never trusted when it should not be. The owner
+   accepted this on 2026-12-08, after it was found on the gate's runner
+   ([#799](https://github.com/jackgeek/climon2/pull/799)): climon2 does not
+   run as a service. For the same reason, a test that makes a key file
+   unreadable holds a whole-file lock (33) or marks the file for deletion
+   (5), never shares nothing or denies access, and no gate test proves a
+   real sharing violation (32) on a read.
 4. **Replacing a key file.** The contents go to a new private temporary
    file beside it (`.<name>.<random>.tmp`), created with `DELETE` access
    as well as write, then flushed (`FlushFileBuffers`). It is moved over the
