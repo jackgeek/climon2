@@ -47,16 +47,86 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The process's own clock, resting on the calling thread.
+/// The process's own clock, resting on the calling thread. In a test build
+/// a thread's test may stand it still and move it ([`hook`]).
 struct Real;
 
 impl retry::Waiting for Real {
     fn now(&self) -> std::time::Duration {
+        #[cfg(feature = "test-hooks")]
+        if let Some(stood) = hook::now() {
+            return stood;
+        }
         crate::clock::monotonic()
     }
 
     fn pause(&mut self, rest: std::time::Duration) {
+        #[cfg(feature = "test-hooks")]
+        if hook::rest() {
+            return;
+        }
         std::thread::sleep(rest);
+    }
+}
+
+/// Test hook, compiled only with `test-hooks`, which release builds never
+/// enable (ADR 0004): the clock a thread's key store retries run on, stood
+/// still and moved by that thread's test. A test of a real holder then
+/// proves the retry's second, or lets the holder go within it, without
+/// measuring real time or racing a sleep.
+#[cfg(feature = "test-hooks")]
+pub mod hook {
+    use std::{cell::RefCell, time::Duration};
+
+    /// A clock that stands still between a retry's rests.
+    struct Still {
+        /// What it reads, counted from when it first stood still.
+        now: Duration,
+        /// How many rests a retry has taken on it.
+        rests: u32,
+        /// Told each rest's number, counted from 1: how far it moves the
+        /// clock.
+        on_rest: Box<dyn FnMut(u32) -> Duration>,
+    }
+
+    thread_local! {
+        /// This thread's clock, once its test stood it still.
+        static CLOCK: RefCell<Option<Still>> = const { RefCell::new(None) };
+    }
+
+    /// From now on every key store retry on this thread runs on a clock
+    /// that stands still, and rests without sleeping. At each rest
+    /// `on_rest` is told the rest's number, counted from 1, and says how
+    /// far the clock moves: by nothing, and the retry never runs out.
+    ///
+    /// `on_rest` runs between two tries, so what it does to the file is
+    /// what the next try finds. It must not use a key store itself.
+    pub fn stand_still(on_rest: impl FnMut(u32) -> Duration + 'static) {
+        let still = Still {
+            now: Duration::ZERO,
+            rests: 0,
+            on_rest: Box::new(on_rest),
+        };
+        CLOCK.set(Some(still));
+    }
+
+    /// What this thread's clock reads, if its test stood it still.
+    pub(super) fn now() -> Option<Duration> {
+        CLOCK.with_borrow(|clock| clock.as_ref().map(|still| still.now))
+    }
+
+    /// Takes one rest on this thread's clock, if its test stood it still:
+    /// whether it did.
+    pub(super) fn rest() -> bool {
+        CLOCK.with_borrow_mut(|clock| {
+            let Some(still) = clock else {
+                return false;
+            };
+            still.rests += 1;
+            let moved = (still.on_rest)(still.rests);
+            still.now = still.now.saturating_add(moved);
+            true
+        })
     }
 }
 
