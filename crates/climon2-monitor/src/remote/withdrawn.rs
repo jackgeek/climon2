@@ -1,29 +1,25 @@
 //! What the store says ends a relay's link, or a dial of it that is under
-//! way (#710, #762; spec #705, M5 and M6). Every monitor of a home reads
-//! the relay's record every quarter second while it dials and while it is
-//! linked. A record that is gone, disconnected, marked as forgotten by
+//! way (#710, #762; spec #705, M5 and M6). A link thread reads the relay's
+//! record in the watcher's latest snapshot (#788) while it dials and while
+//! it is linked. A record that is gone, disconnected, marked as forgotten by
 //! the relay, or paired again with another keypair withdraws the
 //! connection: an established link closes, and a dial is abandoned
 //! without waiting for it to end, so nothing is dialled with a pairing
 //! the store no longer offers. An edited address withdraws nothing: the
 //! next dial uses it.
-use climon2_core::pairing::{self, Relay};
-use climon2_link::{HubClose, PublicKey};
-use climon2_platform::key_storage::KeyStore;
+use climon2_core::pairing::Relay;
+use climon2_link::HubClose;
 use std::{
     io,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError},
-    },
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::Duration,
 };
 
-/// How long passes between two reads of a relay's record while it is
-/// dialled, linked or waiting: every monitor follows the store within one
-/// second (M8), so a rest and a read together stay well inside it.
+/// How long passes between two reads of a relay's record in the snapshot
+/// while a dial is under way or the relay waits: every monitor follows the
+/// store within one second (M8), so this and a look together stay well
+/// inside it.
 pub(super) const REST: Duration = Duration::from_millis(250);
 
 /// Why the store ends a relay's link or the dial of it under way.
@@ -87,40 +83,6 @@ impl Withdrawn {
             Self::NotPaired => crate::redial::NOT_PAIRED.why,
             Self::PairedAgain => "paired again",
         }
-    }
-}
-
-/// The record of the relay with key `relay` that `store` holds now:
-/// none once it is forgotten, and an error while the store cannot be
-/// read.
-pub(super) fn record(store: &KeyStore, relay: &PublicKey) -> io::Result<Option<Relay>> {
-    let relays = pairing::load_relays(store)
-        .inspect_err(|error| tracing::warn!(%error, "relay store unreadable"))?;
-    let key = |record: &&Relay| record.relay_public_key.as_bytes() == relay.as_bytes();
-    Ok(relays.records().iter().find(key).cloned())
-}
-
-/// Why `store` ends, now, the connection dialled with the pairing of
-/// `dialled`, if it does. A store that cannot be read withdraws nothing.
-pub(super) fn now(store: &KeyStore, dialled: &Relay) -> Option<Withdrawn> {
-    let relay = PublicKey::from_bytes(*dialled.relay_public_key.as_bytes());
-    let record = record(store, &relay).ok()?;
-    Withdrawn::of(record.as_ref(), dialled)
-}
-
-/// While a connection dialled with the pairing of `dialled` lasts, until
-/// `over`, reads the relay's record in `store` after each [`REST`] and
-/// keeps in `withdrawn` why it ends the connection, if it does. The
-/// connection's end unparks it, so the redial waits for no REST.
-pub(super) fn watch(
-    store: &KeyStore,
-    dialled: &Relay,
-    over: &AtomicBool,
-    withdrawn: &Mutex<Option<Withdrawn>>,
-) {
-    while !over.load(Ordering::Relaxed) {
-        thread::park_timeout(REST);
-        *withdrawn.lock().expect("no holder panics") = now(store, dialled);
     }
 }
 
@@ -250,61 +212,6 @@ mod tests {
                 "paired again"
             ]
         );
-    }
-
-    /// Writes `records` as what the store in `folder` remembers.
-    fn stored(folder: &std::path::Path, records: &[Relay]) -> KeyStore {
-        let store = KeyStore::open(&folder.join("links")).unwrap();
-        let mut relays = pairing::Pairings::default();
-        for record in records {
-            relays.insert(record.clone()).unwrap();
-        }
-        pairing::save_relays(&store, &relays).unwrap();
-        store
-    }
-
-    /// The store's own record of the relay that was dialled decides, and
-    /// a store that cannot be read withdraws nothing.
-    #[test]
-    fn the_stores_record_of_the_dialled_relay_decides() {
-        let folder = tempfile::tempdir().unwrap();
-        let other = Relay {
-            name: "other".to_owned(),
-            relay_public_key: Stored::new([9; 32]),
-            disconnected: true,
-            ..paired(8)
-        };
-        let store = stored(folder.path(), &[other.clone(), paired(4)]);
-        assert_eq!(now(&store, &paired(4)), None);
-        assert_eq!(now(&store, &paired(5)), Some(Withdrawn::PairedAgain));
-        stored(folder.path(), &[other]);
-        assert_eq!(now(&store, &paired(4)), Some(Withdrawn::Forgotten));
-        std::fs::write(folder.path().join("links/relays.json"), "{").unwrap();
-        assert_eq!(now(&store, &paired(4)), None);
-    }
-
-    /// While a connection lasts the watch keeps what the store says now,
-    /// a withdrawal taken back included, and ends once it is over.
-    #[test]
-    fn the_watch_keeps_what_the_store_says_until_the_connection_is_over() {
-        let folder = tempfile::tempdir().unwrap();
-        let store = stored(folder.path(), &[paired(4)]);
-        let (over, withdrawn) = (AtomicBool::new(false), Mutex::new(None));
-        let dialled = paired(4);
-        let until = |wanted: Option<Withdrawn>| {
-            while *withdrawn.lock().unwrap() != wanted {
-                thread::sleep(Duration::from_millis(5));
-            }
-        };
-        thread::scope(|scope| {
-            let watcher = scope.spawn(|| watch(&store, &dialled, &over, &withdrawn));
-            stored(folder.path(), &[]);
-            until(Some(Withdrawn::Forgotten));
-            stored(folder.path(), &[paired(4)]);
-            until(None);
-            over.store(true, Ordering::Relaxed);
-            watcher.thread().unpark();
-        });
     }
 
     /// #762: a dial under way is abandoned as soon as it is asked for,

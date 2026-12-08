@@ -61,6 +61,7 @@ pub(crate) type Tell = Arc<dyn Fn(Said) + Send + Sync>;
 pub(crate) struct Relays(Arc<RwLock<BTreeMap<PublicKey, Arc<Relayed>>>>);
 
 impl Relays {
+    #[cfg(test)]
     pub(crate) fn new(relays: BTreeMap<PublicKey, Arc<Relayed>>) -> Self {
         Self(Arc::new(RwLock::new(relays)))
     }
