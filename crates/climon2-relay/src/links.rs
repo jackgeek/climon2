@@ -1289,10 +1289,11 @@ mod tests {
         fn a_links_end_is_recorded_before_its_socket_lingers() {
             crate::tests::everywhere();
             let relay = running();
-            // The hub monitor sends nothing from its link to its Close, and
-            // the relay hears it at once (#802). On a clock that runs, a
-            // machine that takes 15 seconds to feed the relay loses the link
-            // before the Close: this one stands still, so no machine does.
+            // The hub monitor sends nothing from its link to its Close (#802).
+            // On a clock that runs, a machine that takes 15 seconds to feed
+            // the relay loses the link to silence before the Close: this one
+            // stands still, so no machine does, and a relay that never read
+            // the Close would show the link still up when the wait gives up.
             relay.links.clock.stand_still();
             let (own, _) = relay.pair(relay.mint(), "lingerer");
             let hello = Hello::new("9.9.9", "lingerer", LARGEST_RECORD).unwrap();
@@ -1316,6 +1317,9 @@ mod tests {
                 Ok(Next::Wait)
             })
             .unwrap();
+            // Its Close may wait on the wire for a socket that takes no more at
+            // once, and nothing else sends it: it goes out now (#802).
+            wire.send_waiting();
 
             let ended = "link to lingerer ended: hub monitor disconnected by its user";
             relay.until(|shown| lines(shown, ended) == 1 && shown.state == State::Listening);

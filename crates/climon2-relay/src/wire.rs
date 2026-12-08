@@ -115,6 +115,16 @@ impl Wire {
         }
     }
 
+    /// Hands the socket everything that waits, however long it takes: a
+    /// test's stand-in hub monitor, which reads nothing, still sends all it
+    /// said before it lingers.
+    #[cfg(test)]
+    pub(crate) fn send_waiting(&mut self) {
+        while !self.unsent.waiting().is_empty() {
+            self.flush().unwrap();
+        }
+    }
+
     /// Hands the socket what waits, as far as it takes it at once.
     fn flush(&mut self) -> io::Result<()> {
         let stream = &mut self.stream;
