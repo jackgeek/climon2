@@ -588,6 +588,37 @@ mod tests {
         }
     }
 
+    /// STO-02 (#778, item 1): an unreadable store refuses the start with
+    /// the operating system's error, naming the file. It is not called
+    /// damaged, no new identity replaces it, and the relay starts with the
+    /// identity it had once the file reads again. An unreadable file is a
+    /// Unix mode here.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_store_refuses_the_start_and_is_not_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+        for file in ["relay-identity.json", "hub-monitors.json"] {
+            let home = home();
+            let remembered = RelayPairings::default();
+            let store = KeyStore::open(&home.path().join("links")).unwrap();
+            pairing::save_hub_monitors(&store, &remembered).unwrap();
+            drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+            let first = identity(home.path());
+            let path = home.path().join("links").join(file);
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+            let Err(refused) = fs::read(&path) else {
+                // Root reads any file, so no permission makes it unreadable.
+                return;
+            };
+            let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
+            let expected = format!("cannot read key file {}: {refused}", path.display());
+            assert!(text.starts_with(&expected), "{text}");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            Startup::in_home(any_port(), home.path(), &[]).expect("the refused start left no lock");
+            assert_eq!(identity(home.path()).public_key, first.public_key);
+        }
+    }
+
     /// What a restarting relay hands over, named as its environment names
     /// it to the relay that takes its place.
     #[cfg(unix)]

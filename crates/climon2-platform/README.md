@@ -113,8 +113,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   through `private::private_directory`. `store(name, contents)` writes a new
   owner-only temporary file beside the target, flushes it and renames it into
   place, and refuses empty contents. `load(name)` is `Ok(None)` only for a
-  missing file; a link, a special file, a file another user owns or can reach,
-  an unreadable file and an empty file are each `InvalidData`. A name is one
+  missing file. A file that is there has three outcomes, told apart by what
+  was observed and never by an error code. It is read. It is damaged
+  (`InvalidData`) when it was opened and found wrong: a link, a special
+  file, a file another user owns or can reach, or an empty file. It is
+  unreadable when the open, a check or the read itself failed: the error is
+  `climon2_core::pairing::Unreadable`, which names the file and keeps the
+  operating system's error, and `pairing::unreadable` finds it in an
+  `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
   On Unix (`src/key_storage/unix.rs`) a key file is opened with
@@ -127,7 +133,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   climon2's readers hold the file with delete sharing. Where the file system
   has no such rename it falls back to `MoveFileExW` with write-through. A
   replace a holder refuses is retried for up to a second, then fails naming
-  the file, and the temporary file is removed.
+  the file, and the temporary file is removed. A read a holder refuses is
+  retried for the same second, for every caller. A holder's refusal is the
+  same three codes for both: 5, 32 and 33.
+  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  apart from the Windows calls, so its tests prove the one-second bound on
+  every platform on a clock they move.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every

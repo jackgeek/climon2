@@ -4,9 +4,11 @@
 //! private descriptor. A replace is a POSIX-semantics rename, which goes
 //! through while climon2's readers hold the file with delete sharing, and
 //! falls back to `MoveFileExW` where the file system has no such rename. A
-//! replace refused by a holder is retried for up to a second. Windows cannot
-//! flush a folder, so nothing more makes the rename durable.
+//! read or a replace refused by a holder is retried for up to a second
+//! (`retry.rs`). Windows cannot flush a folder, so nothing more makes the
+//! rename durable.
 
+use super::{Unsound, retry};
 use std::{
     fs::{File, OpenOptions},
     io,
@@ -16,13 +18,10 @@ use std::{
         io::AsRawHandle,
     },
     path::Path,
-    thread,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
-        ERROR_SHARING_VIOLATION, FALSE, GENERIC_READ,
+        ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, FALSE, GENERIC_READ,
     },
     Storage::FileSystem::{
         DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
@@ -32,9 +31,6 @@ use windows_sys::Win32::{
     },
 };
 
-/// How long a replace that a holder refuses is retried, and how often.
-const RETRY_FOR: Duration = Duration::from_secs(1);
-const RETRY_EVERY: Duration = Duration::from_millis(10);
 /// `FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS`.
 const REPLACE_POSIX: u32 = 0x1 | 0x2;
 /// Every holder may go on reading, writing or deleting.
@@ -49,6 +45,31 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .share_mode(SHARE_ALL)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
+}
+
+/// The process's own clock, resting on the calling thread.
+struct Real;
+
+impl retry::Waiting for Real {
+    fn now(&self) -> std::time::Duration {
+        crate::clock::monotonic()
+    }
+
+    fn pause(&mut self, rest: std::time::Duration) {
+        std::thread::sleep(rest);
+    }
+}
+
+/// Nothing at a name is seen to be no key file before it opens: a link or
+/// a folder opens as itself, and is found wrong then.
+pub(super) fn never_opens(_path: &Path) -> Option<&'static str> {
+    None
+}
+
+/// Looks at a key file with `look`, again for up to a second while a
+/// holder refuses the open or the read (ADR 0013, decision 3).
+pub(super) fn patiently<T>(look: impl FnMut() -> Result<T, Unsound>) -> Result<T, Unsound> {
+    retry::read(&mut Real, look)
 }
 
 /// What makes the opened key file damaged before it is read, if anything.
@@ -80,7 +101,7 @@ pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Resul
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(temporary)?;
     drop(written);
-    retry(Instant::now() + RETRY_FOR, || {
+    retry::replace(&mut Real, || {
         fallback(posix_rename(&renamer, path), || move_file(temporary, path))
     })
 }
@@ -88,31 +109,6 @@ pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Resul
 /// Windows cannot flush a folder: the rename is as durable as it gets.
 pub(super) fn sync_folder(_directory: &Path) -> io::Result<()> {
     Ok(())
-}
-
-/// Runs `attempt` until it succeeds, fails for a reason a holder does not
-/// explain, or `deadline` passes.
-fn retry(deadline: Instant, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
-    loop {
-        match attempt() {
-            Err(error) if held(&error) && before(deadline) => thread::sleep(RETRY_EVERY),
-            outcome => return outcome,
-        }
-    }
-}
-
-/// Whether deadline has not passed yet.
-fn before(deadline: Instant) -> bool {
-    deadline.checked_duration_since(Instant::now()).is_some()
-}
-
-/// A sharing violation or access denied: what a scanner, an indexer or a
-/// backup tool holding the file causes.
-fn held(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error().map(|code| code as u32),
-        Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
-    )
 }
 
 /// `first`, or `second` when the file system refused `first` as unsupported.
@@ -202,14 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_sharing_violation_or_access_denied_is_a_holder() {
-        assert!(held(&os(ERROR_SHARING_VIOLATION)));
-        assert!(held(&os(ERROR_ACCESS_DENIED)));
-        assert!(!held(&os(ERROR_NOT_SUPPORTED)));
-        assert!(!held(&io::Error::other("no code")));
-    }
-
-    #[test]
     fn only_a_refusal_as_unsupported_falls_back() {
         for code in [
             ERROR_INVALID_PARAMETER,
@@ -223,51 +211,11 @@ mod tests {
             });
             assert!(outcome.is_ok() && fell_back.get(), "{code}");
         }
-        for first in [Ok(()), Err(os(ERROR_ACCESS_DENIED))] {
+        for first in [Ok(()), Err(os(5))] {
             let expected = first.as_ref().map_err(io::Error::raw_os_error).copied();
             let outcome = fallback(first, || panic!("no fallback"));
             assert_eq!(outcome.map_err(|error| error.raw_os_error()), expected);
         }
-    }
-
-    #[test]
-    fn a_held_file_is_retried_until_it_is_let_go() {
-        let attempts = Cell::new(0);
-        let outcome = retry(Instant::now() + Duration::from_secs(5), || {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() < 3 {
-                Err(os(ERROR_SHARING_VIOLATION))
-            } else {
-                Ok(())
-            }
-        });
-        assert!(outcome.is_ok());
-        assert_eq!(attempts.get(), 3);
-    }
-
-    #[test]
-    fn a_held_file_is_retried_only_until_the_deadline() {
-        let started = Instant::now();
-        let attempts = Cell::new(0);
-        let outcome = retry(started + Duration::from_millis(100), || {
-            attempts.set(attempts.get() + 1);
-            Err(os(ERROR_ACCESS_DENIED))
-        });
-        assert_eq!(outcome.unwrap_err().raw_os_error(), Some(5));
-        // Every attempt fails, so a retry that ignored its deadline would never end.
-        assert!(started.elapsed() >= Duration::from_millis(100));
-        assert!(attempts.get() > 1);
-    }
-
-    #[test]
-    fn any_other_failure_is_not_retried() {
-        let attempts = Cell::new(0);
-        let outcome = retry(Instant::now() + Duration::from_secs(5), || {
-            attempts.set(attempts.get() + 1);
-            Err(os(ERROR_NOT_SUPPORTED))
-        });
-        assert_eq!(outcome.unwrap_err().raw_os_error(), Some(50));
-        assert_eq!(attempts.get(), 1);
     }
 
     /// The fallback the POSIX rename never needs on NTFS, run on its own.

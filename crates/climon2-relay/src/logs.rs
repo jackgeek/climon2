@@ -60,6 +60,15 @@ pub(crate) fn link_lost(hub: Option<&str>, cause: &str) {
     }
 }
 
+/// The store refused, with `error`, to record that the hub home called
+/// `hub` linked: its last-linked time and its name. The link is kept
+/// (#778, item 8), so this is a warning, and the events-pane line that
+/// says so is returned.
+pub(crate) fn link_unrecorded(hub: &str, error: &std::io::Error) -> String {
+    tracing::warn!(hub, %error, "relay cannot record a link; the link is kept");
+    format!("cannot record the link with {hub}: {error}")
+}
+
 /// The events-pane line `line` as an INFO record (R4), which names the
 /// `monitor` whose connection it is about when it is about one (G2). The
 /// line stays the record's last field, as it was before a record named a
