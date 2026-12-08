@@ -3,12 +3,15 @@
 //! that is a junction, is refused and left as it was. A key file that is a
 //! link, a folder, someone else's, reachable by others or empty is damage. A
 //! replace goes through while climon2 reads the file, and fails, after a
-//! bounded retry, while another program holds it without delete sharing.
+//! bounded retry, while another program holds it without delete sharing. A
+//! read while another program holds the file without read sharing is
+//! unreadable after the same retry, and never damage (#778, items 1 and 2).
 #![cfg(windows)]
 
 #[path = "support/key_files.rs"]
 mod key_files;
 
+use climon2_core::pairing::unreadable;
 use climon2_platform::key_storage::KeyStore;
 use key_files::{
     LOOSE, access, exposures, file_link, hand_made_file, owner_only_file, owner_only_folder,
@@ -272,4 +275,33 @@ fn wlnk02_a_replace_goes_through_once_the_holder_lets_go_within_the_retry() {
 
     assert_eq!(store.load(IDENTITY).unwrap(), Some(b"new key".to_vec()));
     assert_eq!(names(&folder), [IDENTITY]);
+}
+
+/// #778, items 1 and 2 (ADR 0013, decision 3): a read while another program
+/// holds the file and shares nothing is tried for a second and then fails
+/// as unreadable, with the sharing violation kept and the file named. It is
+/// never damage and never an absent file. Once the holder lets go, the file
+/// reads. That a holder letting go within the second costs nothing is
+/// proven on a moved clock, in `key_storage/retry.rs`.
+#[test]
+fn wlnk02_a_read_while_another_program_holds_the_file_is_unreadable_after_its_retry() {
+    let (_home, folder, store) = links();
+    store.store(IDENTITY, b"secret key").unwrap();
+    let holder = hold(&folder.join(IDENTITY), 0);
+    let started = Instant::now();
+
+    let error = store.load(IDENTITY).expect_err("the read is refused");
+
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(900),
+        "gave up after {waited:?}"
+    );
+    let seen = unreadable(&error).expect("unreadable, not damaged");
+    assert_eq!(seen.cause().raw_os_error(), Some(32), "{error}");
+    assert_eq!(seen.file(), folder.join(IDENTITY));
+    assert_ne!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+    assert!(error.to_string().contains(IDENTITY), "{error}");
+    drop(holder);
+    assert_eq!(store.load(IDENTITY).unwrap(), Some(b"secret key".to_vec()));
 }

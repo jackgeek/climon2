@@ -6,9 +6,9 @@
 use climon2_core::pairing::{
     self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, LINKS_STATUS_FILE, LinkStatus,
     MAX_PAIRINGS, Pairings, PrivateKey, PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay,
-    RelayPairings, StoreFull,
+    RelayPairings, StoreFull, Unreadable,
 };
-use std::{cell::RefCell, collections::BTreeMap, io};
+use std::{cell::RefCell, collections::BTreeMap, io, path::Path};
 
 /// Key files in memory. `broken` makes every read and write fail, as an
 /// unreadable folder would.
@@ -16,6 +16,7 @@ use std::{cell::RefCell, collections::BTreeMap, io};
 struct Files {
     held: RefCell<BTreeMap<String, Vec<u8>>>,
     broken: bool,
+    unreadable: bool,
 }
 
 impl Files {
@@ -28,6 +29,14 @@ impl Files {
     fn broken() -> Self {
         Self {
             broken: true,
+            ..Self::default()
+        }
+    }
+
+    /// Files whose every read fails as the operating system refused it.
+    fn unreadable() -> Self {
+        Self {
+            unreadable: true,
             ..Self::default()
         }
     }
@@ -60,6 +69,11 @@ impl Files {
 impl KeyFiles for Files {
     fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         self.failure()?;
+        if self.unreadable {
+            let refused = io::Error::from_raw_os_error(13);
+            let file = Path::new("links").join(name);
+            return Err(Unreadable::error(&file, refused));
+        }
         Ok(self.held.borrow().get(name).cloned())
     }
 
@@ -703,4 +717,46 @@ fn cmd04_the_links_status_file_holds_each_relays_live_state() {
         damage(pairing::load_links_status(&damaged))
             .starts_with("damaged pairing file links-status.json: malformed"),
     );
+}
+
+/// STO-02 (Contract, #787): an unreadable store is neither damaged nor
+/// empty. Every read fails with an error that names the file and keeps the
+/// operating system's own error, and that a caller can tell from damage.
+#[test]
+fn sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage() {
+    let files = Files::unreadable();
+    let refused = io::Error::from_raw_os_error(13);
+    let reads: [(&str, io::Error); 4] = [
+        (RELAYS_FILE, pairing::load_relays(&files).unwrap_err()),
+        (
+            HUB_MONITORS_FILE,
+            pairing::load_hub_monitors(&files).unwrap_err(),
+        ),
+        (
+            RELAY_IDENTITY_FILE,
+            pairing::relay_identity_at_start(&files, no_new_identity).unwrap_err(),
+        ),
+        (
+            LINKS_STATUS_FILE,
+            pairing::load_links_status(&files).unwrap_err(),
+        ),
+    ];
+    for (name, error) in reads {
+        let file = Path::new("links").join(name);
+        let unreadable = pairing::unreadable(&error).expect(name);
+        assert_eq!(unreadable.file(), file);
+        assert_eq!(unreadable.cause().raw_os_error(), Some(13));
+        assert_eq!(error.kind(), refused.kind());
+        assert_eq!(
+            error.to_string(),
+            format!("cannot read key file {}: {refused}", file.display())
+        );
+    }
+    assert!(files.names().is_empty(), "nothing is written");
+    let damaged = Files::holding(RELAYS_FILE, "{broken");
+    let error = pairing::load_relays(&damaged).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(pairing::unreadable(&error).is_none(), "{error}");
+    let other = io::Error::other("the folder cannot be used");
+    assert!(pairing::unreadable(&other).is_none());
 }
