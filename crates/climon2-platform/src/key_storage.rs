@@ -210,6 +210,10 @@ fn not_replaced(path: &Path, error: &io::Error) -> io::Error {
     )
 }
 
+#[cfg(feature = "test-hooks")]
+#[path = "key_storage/hook.rs"]
+pub mod hook;
+
 #[cfg(any(windows, test))]
 #[path = "key_storage/retry.rs"]
 mod retry;
@@ -221,6 +225,3 @@ mod native;
 #[cfg(windows)]
 #[path = "key_storage/windows.rs"]
 mod native;
-
-#[cfg(all(windows, feature = "test-hooks"))]
-pub use native::hook;
