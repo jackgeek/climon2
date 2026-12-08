@@ -14,7 +14,9 @@ use climon2_core::pairing::{
     RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings,
 };
 use climon2_platform::key_storage::KeyStore;
-use key_files::{assert_owner_only_file, assert_owner_only_folder, exposures, file_link};
+use key_files::{
+    assert_owner_only_file, assert_owner_only_folder, exposures, file_link, make_unreadable,
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -261,6 +263,40 @@ fn sto02_each_damaged_store_file_is_an_error() {
             // The other files are still read.
             assert_eq!(reads.iter().filter(|read| read.is_ok()).count(), 3);
         }
+    }
+}
+
+/// STO-02 (Contract, #787): each store file, when its open is refused, is
+/// unreadable: an error naming it that keeps the operating system's error.
+/// It is not damage, not an empty store, and no new identity is made.
+#[test]
+fn sto02_each_unreadable_store_file_is_an_error_that_is_not_damage() {
+    for (index, name) in FILES.into_iter().enumerate() {
+        let (_home, folder, store) = links();
+        paired(&store);
+        if !make_unreadable(&folder.join(name)) {
+            // Root reads any file, so no permission makes one unreadable.
+            return;
+        }
+        let refused = fs::read(folder.join(name)).unwrap_err();
+        let mut reads = every_read(&store);
+        let error = std::mem::replace(&mut reads[index], Ok(String::new())).unwrap_err();
+        let unreadable = pairing::unreadable(&error).expect(name);
+        assert_eq!(unreadable.file(), folder.join(name));
+        assert_eq!(unreadable.cause().raw_os_error(), refused.raw_os_error());
+        assert_ne!(error.kind(), io::ErrorKind::InvalidData, "{name}: {error}");
+        assert!(error.to_string().contains(name), "{name}: {error}");
+        assert!(
+            error.to_string().ends_with(&refused.to_string()),
+            "{name}: {error}"
+        );
+        // The other files are still read, and nothing was written.
+        assert_eq!(reads.iter().filter(|read| read.is_ok()).count(), 3);
+        assert_eq!(names(&folder), {
+            let mut all = FILES.map(str::to_owned);
+            all.sort();
+            all
+        });
     }
 }
 
