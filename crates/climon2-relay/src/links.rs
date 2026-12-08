@@ -780,7 +780,9 @@ impl Held {
 /// is remembered before the relay's confirmation is sent, and replaces any
 /// current link (U11); the first moment a link is established is recorded
 /// and shown (U13, U15). The step that pairs also closes the connection,
-/// so no later step sees it paired.
+/// so no later step sees it paired. A store that refuses to remember a
+/// pairing fails it; one that refuses to record a link costs only the
+/// record, and the link is kept (#778, item 8).
 fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
     refused_if_full(end, relay, wall);
@@ -791,9 +793,11 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
         relay.authority.lock().paired(key, &name, now(), wall);
     }
     if let (Link::Established(peer), None) = (end.link(), held.key) {
-        relay
-            .remembered
-            .linked(&peer.key, peer.hello.name(), wall)?;
+        let recorded = relay.remembered.linked(&peer.key, peer.hello.name(), wall);
+        if let Err(error) = recorded {
+            let line = logs::link_unrecorded(&display_name(peer.hello.name()), &error);
+            relay.authority.lock().event(wall, &line);
+        }
         let linked = Linked {
             name: display_name(peer.hello.name()),
             fingerprint: peer.key.fingerprint(),
@@ -971,6 +975,8 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
     const WAIT: Duration = Duration::from_secs(20);
+
+    mod refused;
 
     mod several {
         //! Several monitors of one hub home over real links (#708; spec #705): the
@@ -2433,26 +2439,6 @@ mod tests {
         assert!(events.last().unwrap().contains(&line), "{events:?}");
         assert_eq!(relay.links.remembered().len(), 1);
         assert_eq!(relay.remembered().len(), 1);
-    }
-
-    /// A link the store cannot record is not kept: its connection ends
-    /// before the relay's answer goes out, so the hub monitor's dial
-    /// fails, and the relay neither shows it linked nor records it. A
-    /// read-only folder is a Unix mode.
-    #[cfg(unix)]
-    #[test]
-    fn a_link_the_store_cannot_record_is_not_kept() {
-        use std::os::unix::fs::PermissionsExt;
-        let relay = running();
-        let (own, _) = relay.pair(relay.mint(), "laptop");
-        let folder = relay._folder.path().join("links");
-        let private = std::fs::metadata(&folder).unwrap().permissions();
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let link = relay.link(own, "laptop");
-        std::fs::set_permissions(&folder, private).unwrap();
-        assert_eq!(link, Link::Ended(Ended::Failed));
-        assert!(!matches!(relay.links.shown().state, State::Linked(..)));
-        assert_eq!(relay.remembered()[0].last_linked_at, None);
     }
 
     /// PAIR-03 (RT10): a pairing attempt that fails after the relay's share
