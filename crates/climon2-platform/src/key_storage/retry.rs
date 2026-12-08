@@ -1,8 +1,9 @@
 //! The retry a Windows key store gives a holder (ADR 0013, decisions 3 and
 //! 4): an antivirus scanner, an indexer or a backup tool that has a key
 //! file open refuses a read or a replace for as long as it holds the file,
-//! so each is tried again for up to a second. Nothing here classes a
-//! refusal as passing or lasting: time tells (#778, item 2).
+//! so each is tried again for up to a second, on the same three codes.
+//! Nothing here classes a refusal as passing or lasting: time tells (#778,
+//! item 2).
 //!
 //! Only Windows retries. The rules are here, apart from the Windows calls,
 //! so that every platform's tests prove them on a clock they move.
@@ -37,9 +38,8 @@ pub(super) fn read<T>(
     waiting: &mut impl Waiting,
     look: impl FnMut() -> Result<T, Unsound>,
 ) -> Result<T, Unsound> {
-    let held =
-        |unsound: &Unsound| matches!(unsound, Unsound::Unreadable(error) if holds_a_read(error));
-    retry(waiting, held, look)
+    let refused = |unsound: &Unsound| matches!(unsound, Unsound::Unreadable(error) if held(error));
+    retry(waiting, refused, look)
 }
 
 /// Replaces a key file with `attempt` until it goes through, fails for a
@@ -48,37 +48,32 @@ pub(super) fn replace(
     waiting: &mut impl Waiting,
     attempt: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
-    retry(waiting, holds_a_replace, attempt)
+    retry(waiting, held, attempt)
 }
 
-/// Runs `attempt` until it succeeds, fails in a way `held` does not put
+/// Runs `attempt` until it succeeds, fails in a way `refused` does not put
 /// down to a holder, or [`RETRY_FOR`] has passed since the first try.
 fn retry<T, E>(
     waiting: &mut impl Waiting,
-    held: impl Fn(&E) -> bool,
+    refused: impl Fn(&E) -> bool,
     mut attempt: impl FnMut() -> Result<T, E>,
 ) -> Result<T, E> {
     let deadline = waiting.now().saturating_add(RETRY_FOR);
     loop {
         match attempt() {
-            Err(error) if held(&error) && waiting.now() < deadline => waiting.pause(RETRY_EVERY),
+            Err(error) if refused(&error) && waiting.now() < deadline => waiting.pause(RETRY_EVERY),
             outcome => return outcome,
         }
     }
 }
 
 /// Access denied, a sharing violation or a lock violation: what a holder
-/// of the file makes an open or a read fail with.
-fn holds_a_read(error: &io::Error) -> bool {
-    let code = error.raw_os_error();
-    holds_a_replace(error) || code == Some(LOCK_VIOLATION)
-}
-
-/// A sharing violation or access denied: what a holder of the file makes a
-/// replace fail with.
-fn holds_a_replace(error: &io::Error) -> bool {
-    let code = error.raw_os_error();
-    code == Some(SHARING_VIOLATION) || code == Some(ACCESS_DENIED)
+/// of the file makes an open, a read or a replace fail with.
+fn held(error: &io::Error) -> bool {
+    let holders = [ACCESS_DENIED, SHARING_VIOLATION, LOCK_VIOLATION];
+    error
+        .raw_os_error()
+        .is_some_and(|code| holders.contains(&code))
 }
 
 #[cfg(test)]
@@ -190,8 +185,10 @@ mod tests {
         assert!(matches!(absent, Ok(None)));
         let damaged = read(&mut clock, || Err::<(), _>(Unsound::Damaged("empty")));
         assert!(matches!(damaged, Err(Unsound::Damaged("empty"))));
-        let not_supported = read(&mut clock, || Err::<&str, _>(os(50)));
-        assert_eq!(code(not_supported), Some(50));
+        for other in [31, 34, 50] {
+            let failed = read(&mut clock, || Err::<&str, _>(os(other)));
+            assert_eq!(code(failed), Some(other));
+        }
         let uncoded = Unsound::Unreadable(io::Error::other("no code"));
         let mut uncoded = Some(uncoded);
         let failed = read(&mut clock, || {
@@ -201,11 +198,12 @@ mod tests {
         assert_eq!(clock.rests, 0);
     }
 
-    /// ADR 0013, decision 4: a replace waits out a sharing violation or
-    /// access denied for a second, and nothing else.
+    /// ADR 0013, decision 4: a replace waits out access denied, a sharing
+    /// violation or a lock violation for a second, as a read does, and
+    /// nothing else.
     #[test]
     fn a_replace_waits_a_second_for_a_holder_and_for_nothing_else() {
-        for refusal in [ACCESS_DENIED, SHARING_VIOLATION] {
+        for refusal in [ACCESS_DENIED, SHARING_VIOLATION, LOCK_VIOLATION] {
             let mut clock = Moved::new();
             let mut tries = 0;
             let replaced = replace(&mut clock, || {
@@ -223,7 +221,7 @@ mod tests {
             assert_eq!(refused.unwrap_err().raw_os_error(), Some(refusal));
             assert_eq!(clock.passed(), RETRY_FOR, "{refusal}");
         }
-        for other in [LOCK_VIOLATION, 50] {
+        for other in [31, 34, 50] {
             let mut clock = Moved::new();
             let refused = replace(&mut clock, || Err(io::Error::from_raw_os_error(other)));
             assert_eq!(refused.unwrap_err().raw_os_error(), Some(other));

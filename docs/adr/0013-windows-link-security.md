@@ -73,10 +73,14 @@ below, and the rejected forms are under Considered options.
    reader or a crash finds the old contents or the new ones. climon2's own
    readers open key files with read, write and delete sharing, so they never
    block the POSIX rename. A reader that has the file open keeps reading
-   the old contents. A replace that fails with a sharing violation or access
-   denied, as one can while an antivirus scanner, an indexer or a backup
-   tool has the file open without delete sharing, is retried for up to one
-   second. Then it fails with the error naming the file. The temporary file
+   the old contents. A replace that fails with access denied (5), a sharing
+   violation (32) or a lock violation (33), as one can while an antivirus
+   scanner, an indexer or a backup tool has the file open without delete
+   sharing, is retried for up to one second. Then it fails with the error
+   naming the file. A read and a replace wait on the same three codes for
+   the same second: the owner added the lock violation to the replace on
+   2026-12-08, so that one rule says what a holder is
+   ([#787](https://github.com/jackgeek/climon2/issues/787)). The temporary file
    is removed on every failure.
 
    Windows cannot flush a directory, and `FileRenameInfoEx` has no

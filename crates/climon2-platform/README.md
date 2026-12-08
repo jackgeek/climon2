@@ -133,8 +133,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   climon2's readers hold the file with delete sharing. Where the file system
   has no such rename it falls back to `MoveFileExW` with write-through. A
   replace a holder refuses is retried for up to a second, then fails naming
-  the file, and the temporary file is removed. A read a holder refuses
-  (codes 5, 32 and 33) is retried for the same second, for every caller.
+  the file, and the temporary file is removed. A read a holder refuses is
+  retried for the same second, for every caller. A holder's refusal is the
+  same three codes for both: 5, 32 and 33.
   Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
   every platform on a clock they move.
