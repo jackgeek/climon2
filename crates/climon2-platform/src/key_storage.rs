@@ -221,3 +221,6 @@ mod native;
 #[cfg(windows)]
 #[path = "key_storage/windows.rs"]
 mod native;
+
+#[cfg(all(windows, feature = "test-hooks"))]
+pub use native::hook;

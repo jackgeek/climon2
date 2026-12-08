@@ -138,7 +138,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   same three codes for both: 5, 32 and 33.
   Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
-  every platform on a clock they move.
+  every platform on a clock they move. In a test build on Windows,
+  `key_storage::hook` stands a thread's retry clock still, so the tests of a
+  real holder prove the same bound, and a holder that lets go within it,
+  without measuring real time.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
