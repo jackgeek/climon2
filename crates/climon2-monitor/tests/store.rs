@@ -304,3 +304,43 @@ fn a_stopping_monitor_waits_for_its_links_and_never_for_a_dial() {
     assert_eq!(served.ended(), climon2_link::Link::Ended(stopped));
     under_way.left();
 }
+
+/// #762 (M5), as the snapshot tells it (#788): a link established when
+/// the store marks the relay as having forgotten the home is left with no
+/// Close. Its end is logged with why the store withdrew it, not as a lost
+/// link, with a line of counters that counts no violation of its own; and
+/// the relay is then not dialled.
+#[test]
+fn a_link_the_store_withdraws_is_left_and_logged_for_why() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, std::slice::from_ref(&stored));
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
+    let served = relay.serve(own.public());
+    let key = relay.identity.public();
+    until_state(&mut monitor, &key, LinkState::Linked);
+
+    let mut marked = records(&root);
+    marked[0].forgotten_by_relay = true;
+    remember(&root, &marked);
+    assert_eq!(
+        served.ended(),
+        climon2_link::Link::Ended(climon2_link::Ended::Lost)
+    );
+    let why = "why=\"the relay no longer remembers this monitor\"";
+    until_logged(&mut monitor, &root, "relay link counters", 1);
+    let log = monitor_log(&root);
+    let ended: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("relay link ended"))
+        .collect();
+    assert!(matches!(ended[..], [line] if line.contains(why)), "{log}");
+    let counters = log
+        .lines()
+        .find(|line| line.contains("relay link counters"));
+    assert!(counters.unwrap().ends_with("violations=0"), "{log}");
+    assert!(!log.contains("why=\"link lost\""), "{log}");
+    leave(&mut monitor);
+}

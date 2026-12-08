@@ -20,7 +20,6 @@ use climon2_core::pairing::{self, KeyFiles, Relay};
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
 use std::{
-    cell::Cell,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -114,27 +113,29 @@ pub(super) fn read(links: &Path) -> Read {
     if !links.exists() {
         return Read::Missing;
     }
-    let loaded = KeyStore::open(links).and_then(|store| {
-        let found = Found(store, Cell::new(false));
-        let relays = pairing::load_relays(&found)?;
-        Ok(found.1.get().then(|| relays.records().to_vec()))
-    });
-    match loaded {
+    match loaded(links) {
         Ok(Some(relays)) => Read::Relays(relays),
         Ok(None) => Read::Missing,
         Err(error) => Read::Failed(error),
     }
 }
 
-/// A store's files, which notes whether a file it was asked for was
-/// there.
-struct Found(KeyStore, Cell<bool>);
+/// The relays the relays file in the `links` folder holds; none when the
+/// file is not there.
+fn loaded(links: &Path) -> io::Result<Option<Vec<Relay>>> {
+    let Some(contents) = KeyStore::open(links)?.load(pairing::RELAYS_FILE)? else {
+        return Ok(None);
+    };
+    let relays = pairing::load_relays(&Loaded(contents))?;
+    Ok(Some(relays.records().to_vec()))
+}
 
-impl KeyFiles for Found {
-    fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let loaded = self.0.load(name)?;
-        self.1.set(loaded.is_some());
-        Ok(loaded)
+/// The relays file, as one read of it found it.
+struct Loaded(Vec<u8>);
+
+impl KeyFiles for Loaded {
+    fn load(&self, _: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(self.0.clone()))
     }
 
     fn store(&self, _: &str, _: &[u8]) -> io::Result<()> {

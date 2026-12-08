@@ -9,15 +9,19 @@ use std::time::Duration;
 
 use super::super::withdrawn::Withdrawn;
 
+/// The log's target for these records: the link thread's, as before
+/// they moved here.
+const HOLD: &str = "climon2_monitor::remote::hold";
+
 impl Linking {
     /// A dial of `relay` failed with `error`: the first since it last
     /// linked is logged at INFO, the rest at DEBUG only (R14).
     pub(super) fn dial_failed(&self, relay: &Relay, error: &str) {
         let dials = self.dials.get();
         if self.failed.replace(true) {
-            tracing::debug!(relay = relay.name, error, dials, "relay dial failed");
+            tracing::debug!(target: HOLD, relay = relay.name, error, dials, "relay dial failed");
         } else {
-            tracing::info!(relay = relay.name, error, "relay dial failed");
+            tracing::info!(target: HOLD, relay = relay.name, error, "relay dial failed");
         }
     }
 
@@ -37,7 +41,7 @@ impl Linking {
         self.refused.set(None);
         self.relayed.lost(linked.connection);
         let why = withdrawn.why();
-        tracing::info!(relay = relay.name, why, "relay link ended");
+        tracing::info!(target: HOLD, relay = relay.name, why, "relay link ended");
         self.counted(relay, linked, wire, 0);
     }
 
@@ -61,7 +65,7 @@ impl Linking {
         };
         self.refused.set(None);
         self.relayed.lost(linked.connection);
-        tracing::info!(relay = relay.name, why = ending.why, "relay link ended");
+        tracing::info!(target: HOLD, relay = relay.name, why = ending.why, "relay link ended");
         super::super::counted::lost(&relay.name, end.link(), cause);
         let broke = u64::from(*end.link() == Link::Ended(Ended::Left(HubClose::ProtocolViolation)));
         (ending, self.counted(relay, linked, wire, broke))
@@ -79,7 +83,7 @@ impl Linking {
     ) -> Duration {
         let up = self.clock.now().saturating_duration_since(linked.at);
         let counters = linked.counters;
-        tracing::info!(
+        tracing::info!(target: HOLD,
             relay = relay.name,
             up_seconds = up.as_secs(),
             streams_opened = counters.opened,
@@ -115,9 +119,9 @@ impl Linking {
         match opening {
             Opening::Incompatible { theirs } => {
                 let detail = crate::links::incompatible(&Revisions::published(), theirs);
-                tracing::warn!(relay = relay.name, why, "relay link refused: {detail}");
+                tracing::warn!(target: HOLD, relay = relay.name, why, "relay link refused: {detail}");
             }
-            _ => tracing::info!(relay = relay.name, why, "relay link refused"),
+            _ => tracing::info!(target: HOLD, relay = relay.name, why, "relay link refused"),
         }
     }
 }

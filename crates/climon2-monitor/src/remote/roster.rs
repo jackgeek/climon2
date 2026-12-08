@@ -246,4 +246,27 @@ mod tests {
         assert_eq!(remote.heard(), [linked(2)]);
         remote.stop();
     }
+
+    /// A thread that ended for a forget is let go at the next forget;
+    /// one still closing is kept.
+    #[test]
+    fn only_threads_still_closing_are_kept() {
+        let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&stopping);
+        let closing = std::thread::spawn(move || {
+            while !seen.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+            }
+        });
+        let mut remote = super::super::tests::holding(vec![closing], Arc::clone(&stopping));
+        let ended = std::thread::spawn(|| {});
+        while !ended.is_finished() {
+            std::thread::yield_now();
+        }
+        remote.closing.push(ended);
+        remote.forgotten(&PublicKey::from_bytes([0; 32]));
+        assert_eq!(remote.closing.len(), 1, "the ended thread was let go");
+        assert!(!remote.closing[0].is_finished());
+        stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }

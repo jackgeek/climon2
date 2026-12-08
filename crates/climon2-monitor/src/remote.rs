@@ -259,7 +259,7 @@ impl Remote {
             stopping,
             threads: BTreeMap::new(),
             closing: Vec::new(),
-            numbered: 0,
+            numbered: u64::default(),
             shared,
             home: home.clone(),
             links,
