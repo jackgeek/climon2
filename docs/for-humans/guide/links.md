@@ -95,6 +95,16 @@ running now, and any you start later, even after closing them all. Pairing
 again keeps the relay's name and address, and every running monitor links
 with the new pairing at once.
 
+Pairing again tells the relay nothing about the pairing it replaces. A relay
+that shows `Pair again` has already forgotten your home, so nothing is left
+behind. A relay that still remembers your home keeps the older entry beside
+the new one, and it takes one of the 64 places in the relay's `f` box. To
+avoid that, forget the relay before you pair again, while a monitor of your
+home is linked with it: use Del in the [links dialog](#the-links-dialog) or
+[`c2 monitor forget`](#the-c2-monitor-commands). A forget made while linked
+tells the relay to forget your home too. Otherwise the relay's user can remove
+the older entry afterwards: press `f` on the relay and forget it there.
+
 ## What the monitor shows
 
 Once the hub monitor is running, `c2 monitor` dials every relay it remembers.
