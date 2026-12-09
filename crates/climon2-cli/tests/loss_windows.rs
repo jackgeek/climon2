@@ -123,24 +123,52 @@ fn kept(what: &str, at: u64) -> String {
     format!("test hook: {what} kept at {at} ms on a clock standing still")
 }
 
-/// One end notices silence when the silence threshold says, and not
-/// before; `lost` waits until it shows the loss, and `holds` says whether
-/// it still shows the link.
+/// When the link last heard a unit, as the last line in `log` that says a
+/// link's thread kept the link at `at` milliseconds past its clock's
+/// origin says (`hook_clock::link_kept`).
+fn last_heard(log: &str, at: u64) -> Option<u64> {
+    let said = format!("test hook: link kept at {at} ms, last heard at ");
+    let (_, rest) = log.rsplit_once(&said)?;
+    rest.split(' ').next()?.parse().ok()
+}
+
+/// Waits, for minutes at most, until `find` finds something, and gives
+/// it; on giving up, shows what `evidence` gives and the logs.
+fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
+    let deadline = Instant::now() + GIVE_UP;
+    loop {
+        if let Some(found) = find() {
+            return found;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "never came:\n{}\nLOGS:\n{}",
+            evidence(),
+            support::evidence()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One end notices silence 15 seconds after it last heard a unit, and not
+/// before: what `screen` gives shows `loss` then and not sooner. Gives
+/// where the end's clock stands once it shows the loss.
 ///
-/// In a test build the end's clock `clock` stands at 0, where it heard the
-/// link's last unit. Set 1 millisecond short of the threshold, the end
-/// must keep the link. `log` shows that it did: the link code's step ends
-/// a link that has been silent too long before it does anything else, and
-/// the end writes its `link kept` line only after a step it made at that
-/// very reading left the link established. So the line is written because
-/// the silence check ran at 14.999 seconds and passed; a keepalive or a
-/// screen that merely coincided could not show that. An end that lost the
-/// link at that reading writes no such line while the link stays down,
-/// and the scenario then holds that the end still shows the link. Set to
-/// the threshold,
-/// the end must lose the link; the wait for that gives up after minutes.
-/// 15 seconds exactly is the tightest bound the spec states: a link is
-/// lost once no unit has been heard for 15 seconds.
+/// In a test build the end's clock `clock` stands at 0 at the cut. The end
+/// can still hear units sent before the cut once its clock has moved on
+/// (#807): the proxy took them before it cut, and the end steps what
+/// arrives at the reading its clock gives when it steps it. So the
+/// scenario counts from the end's own word: the link code's step ends a
+/// link that has been silent too long, and the end writes its `link kept`
+/// line, which says the reading and when the link last heard a unit, only
+/// after a step it made at that very reading left the link established.
+/// Set 1 millisecond short of 15 seconds after that, the end must keep the
+/// link, and the scenario holds that it still shows the link; set to 15
+/// seconds after it, the end must lose the link, unless its line at that
+/// reading says it heard a later unit, from which the scenario counts
+/// again. A line that keeps the link 15 seconds after the last unit it
+/// heard fails the scenario: 15 seconds exactly is the tightest bound the
+/// spec states. Each wait gives up after minutes.
 ///
 /// A release archive has no hook, so there the loss is waited for in real
 /// time and only a lower bound holds: the loss shows no sooner than 15
@@ -153,24 +181,48 @@ fn notices_silence(
     clock: Option<&StillClock>,
     heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
-    holds: impl FnOnce() -> bool,
-    lost: impl FnOnce(),
-) {
+    screen: impl Fn() -> String,
+    loss: &str,
+) -> u64 {
     let Some(clock) = clock else {
-        lost();
+        shows_at_last(screen, loss);
         let noticed = heard().elapsed();
         assert!(
             noticed >= Duration::from_millis(SILENCE),
             "after {noticed:?}\nLOGS:\n{}",
             support::evidence()
         );
-        return;
+        return 0;
     };
-    clock.set(SILENCE - 1);
-    logs(log, &kept("link", SILENCE - 1));
-    assert!(holds(), "lost before the silence threshold");
-    clock.set(SILENCE);
-    lost();
+    let mut last = 0;
+    loop {
+        let short = last + SILENCE - 1;
+        clock.set(short);
+        let heard = found(|| last_heard(&log(), short), &log);
+        if heard > last {
+            last = heard;
+            continue;
+        }
+        assert!(
+            !screen().contains(loss),
+            "lost before the silence threshold"
+        );
+        let silent = last + SILENCE;
+        clock.set(silent);
+        let shown = || screen().contains(loss);
+        let kept = || last_heard(&log(), silent);
+        let Some(heard) = found(
+            || shown().then_some(None).or_else(|| kept().map(Some)),
+            &screen,
+        ) else {
+            return silent;
+        };
+        assert!(
+            heard > last,
+            "kept {SILENCE} ms after the last unit, at {last} ms"
+        );
+        last = heard;
+    }
 }
 
 /// The hub monitor, whose link ended with its links' clock standing at
@@ -379,19 +431,19 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             // that lasts a second can be gone before a slow machine looks.
             cutting.proxy.refuse(true);
             cutting.cut(0, Some(Direction::ToHub));
-            notices_silence(
+            let at = notices_silence(
                 clocks.hub.as_ref(),
                 || cutting.last_heard(0, &[Direction::ToHub]),
                 || hub.general_logs(),
-                || !monitor.screen().contains(RECONNECTING),
-                || shows_at_last(|| monitor.screen(), RECONNECTING),
+                || monitor.screen(),
+                RECONNECTING,
             );
             assert!(monitor.screen().contains("SIZE 29 120"), "history kept");
             monitor.send("in the gap").unwrap();
             let lost = format!(" Link lost, waiting for {}", host_name());
             relay.wait_for(&lost);
             cutting.proxy.refuse(false);
-            let at = redials(clocks.hub.as_ref(), &hub, SILENCE);
+            let at = redials(clocks.hub.as_ref(), &hub, at);
             relay.wait_for(&linked);
             chosen(&mut monitor, "Alpha");
             hides(&mut monitor, RECONNECTING);
@@ -402,8 +454,8 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
                 clocks.relay.as_ref(),
                 || cutting.last_heard(1, &[Direction::ToRelay]),
                 || logged(&relay.home, "relay-"),
-                || !relay.screen().contains(&lost),
-                || shows_at_last(|| relay.screen(), &lost),
+                || relay.screen(),
+                &lost,
             );
             shows(&mut monitor, RECONNECTING);
             cutting.proxy.refuse(false);
@@ -522,8 +574,8 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
                 // it closes the connection, and the relay shows the loss.
                 || cutting.last_heard(0, &[Direction::ToRelay, Direction::ToHub]),
                 || logged(&relay.home, "relay-"),
-                || !relay.screen().contains(&lost),
-                || shows_at_last(|| relay.screen(), &lost),
+                || relay.screen(),
+                &lost,
             );
             controlled.left(&relay);
             let log = logged(&relay.home, "relay-");

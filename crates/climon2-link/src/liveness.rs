@@ -12,11 +12,12 @@ const KEEPALIVE_AFTER: Duration = Duration::from_secs(5);
 /// link lost.
 const SILENCE_MOST: Duration = Duration::from_secs(15);
 
-/// When one end of a link last sent a unit and last received one that
-/// decrypted.
+/// When one end of a link last sent a unit, last received one that
+/// decrypted, and last checked its silence.
 pub(crate) struct Liveness {
     sent: Time,
     heard: Time,
+    checked: Time,
 }
 
 impl Liveness {
@@ -25,6 +26,7 @@ impl Liveness {
         Self {
             sent: start,
             heard: start,
+            checked: start,
         }
     }
 
@@ -44,8 +46,15 @@ impl Liveness {
     }
 
     /// Whether, at `now`, this end has heard nothing for 15 seconds.
-    pub(crate) fn silent(&self, now: Time) -> bool {
+    pub(crate) fn silent(&mut self, now: Time) -> bool {
+        self.checked = now;
         now >= self.heard.after(SILENCE_MOST)
+    }
+
+    /// How long this end had heard nothing when it last checked its
+    /// silence.
+    pub(crate) fn quiet(&self) -> Duration {
+        self.checked.elapsed().saturating_sub(self.heard.elapsed())
     }
 
     /// The next moment either timing runs out.
