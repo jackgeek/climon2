@@ -52,6 +52,7 @@ use std::{
 mod counted;
 mod notice;
 mod pairing;
+mod published;
 mod roster;
 mod shown;
 mod watch;
@@ -214,6 +215,8 @@ pub(crate) struct Remote {
     /// Why looks at the store fail, and since when on the links' clock,
     /// while they do.
     failing: Option<(notice::Failure, Instant)>,
+    /// This monitor's status file (#792).
+    published: published::Published,
 }
 
 /// One relay's link thread, as the roster keeps it.
@@ -277,6 +280,7 @@ impl Remote {
             looked: 0,
             watcher: None,
             failing: None,
+            published: published::Published::default(),
         };
         remote.stored();
         remote.watcher = Some(watcher.spawn(dispatch.clone())?);
@@ -614,6 +618,7 @@ mod tests {
             looked: 0,
             watcher: None,
             failing: None,
+            published: published::Published::default(),
         }
     }
 
@@ -625,7 +630,7 @@ mod tests {
             Arc::new(Self(std::sync::Mutex::new(Instant::now())))
         }
 
-        fn advance(&self, by: Duration) {
+        pub(super) fn advance(&self, by: Duration) {
             *self.0.lock().unwrap() += by;
         }
     }
