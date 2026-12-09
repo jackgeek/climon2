@@ -376,6 +376,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+            reconnects: 0,
         }
     }
 

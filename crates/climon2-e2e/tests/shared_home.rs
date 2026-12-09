@@ -1,4 +1,4 @@
-//! #709, #710, #762 (spec #705): the Pair layer of HOME-01, HOME-02,
+//! #709, #710, #762, #790 (spec #705): the Pair layer of HOME-01, HOME-02,
 //! HOME-05, HOME-06, HOME-08 and HOME-09, and of STO-03 and STO-05 as
 //! amended. Two or more packaged hub monitors of one climon2 home link to
 //! one packaged relay over loopback, with real session daemons behind it:
@@ -19,6 +19,10 @@ mod support;
 /// HOME-02 at the Pair and Fault layers.
 #[path = "shared_home/faults.rs"]
 mod faults;
+
+/// STO-05's reconnect and address edit, as amended on 2026-12-08.
+#[path = "shared_home/reconnects.rs"]
+mod reconnects;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, hook_clock::StillClock};

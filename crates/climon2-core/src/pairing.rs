@@ -171,6 +171,12 @@ pub struct Relay {
     /// which shows it as `Pair again` and never dials it until a new
     /// pairing replaces this record.
     pub forgotten_by_relay: bool,
+    /// How many reconnects the home's users asked for, by command or in a
+    /// links dialog: each raises it by one, so that every monitor waiting
+    /// to dial the relay again dials at once (#776). A record written
+    /// before it was added reads as zero.
+    #[serde(default)]
+    pub reconnects: u64,
 }
 
 /// A record of one pairing, known by the other side's public key.

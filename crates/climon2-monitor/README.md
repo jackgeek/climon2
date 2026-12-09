@@ -1435,9 +1435,16 @@ silence threshold, both fixed by link revision 1, and redials by itself
   violation, 60 seconds with the same jitter, with no growth. After "not paired" (the
   relay forgot this monitor) and the monitor's own disconnect, never.
 - **Dialling sooner.** A starting monitor dials every relay that is not
-  disconnected at once. `Linking::Relay(relay, Change::Reconnect)` dials a relay
-  that waits at once, and so does an edit of its address in the store,
-  read every quarter second while it waits; neither resets the backoff.
+  disconnected at once. A reconnect, by `c2 monitor reconnect` or
+  `Linking::Relay(relay, Change::Reconnect)`, raises the record's
+  `reconnects` counter in the store, and nothing else (#790; resolution
+  #776). A link thread takes the counter at its first read; one waiting to
+  dial again that reads another value dials at once, and one dialling or
+  linked takes the value as it stands once that dial or link ends, which
+  uses the reconnect up. An edit of the address dials at once too, and
+  abandons a dial under way to the old address, but leaves an established
+  link alone. The snapshot is read every quarter second while the thread
+  waits or dials; neither a reconnect nor an edit resets the backoff.
   Nothing treats sleep specially: a pending redial keeps the wait it had
   left on the links' clock.
 - **What is shown.** `Monitor::link_state` gives each dialled relay's
@@ -1614,7 +1621,7 @@ per home holds its links (the storage resolution of #407, items 13-15).
   roster keeps the last thing each relay's link thread reported, and never
   sets a state itself. A thread reports not dialling (for a record that is
   disconnected or marked as forgotten by the relay), Dialling (leaving such
-  a wait, or woken by a Reconnect), Linked, or Down with why and when
+  a wait, or woken by a reconnect), Linked, or Down with why and when
   next; a link the store withdrew reports no ending. The status strip, the
   links dialog, the rows and whether a relay pairs again are one pure
   function of the record as last read and that report: Disconnected for a
@@ -1689,13 +1696,18 @@ that one look applies every kind of change, and its `sto_08_` unit tests
 what a failed or missing look does. `tests/store.rs` is STO-08 (Monitor,
 Fault: `sto_08_a_store_that_cannot_be_read_costs_no_link`,
 `sto_08_a_monitor_started_on_an_unreadable_store_picks_up_its_relays_later`,
-`sto_08_a_store_missing_for_two_looks_ends_its_links`) and HOME-12's
+`sto_08_a_store_missing_for_two_looks_ends_its_links`), `tests/reconnects.rs`
+is STO-05's reconnect and address edit (Monitor:
+`sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once`,
+`sto_05_a_monitor_started_after_a_reconnect_does_not_dial_because_of_it`,
+`sto_05_an_address_edit_abandons_a_dial_under_way_and_keeps_a_link`), and HOME-12's
 second half (Monitor:
 `home_12_a_relay_forgotten_and_paired_again_within_one_look_is_dialled_at_once`,
 `home_12_a_relay_paired_again_after_a_forget_is_dialled_by_a_new_thread`),
 each store failure made by the test on a links' clock it moves. The terminal
 interface's executable tests run each verb, and the Pair layer is in
-`climon2-e2e/tests/commands.rs`.
+`climon2-e2e/tests/commands.rs` and, for STO-05's reconnect and address
+edit, `climon2-e2e/tests/shared_home/reconnects.rs`.
 
 ## The links dialog (#512)
 
