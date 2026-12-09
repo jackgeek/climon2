@@ -395,11 +395,6 @@ fn listen(address: SocketAddr) -> io::Result<(LinkListener, SocketAddr)> {
     Ok((listener, bound))
 }
 
-/// The key file test support the platform's suites use (#789).
-#[cfg(test)]
-#[path = "../../climon2-platform/tests/support/key_files.rs"]
-mod key_files;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +404,12 @@ mod tests {
         fs,
         net::{Ipv4Addr, TcpListener, TcpStream},
     };
+
+    /// How the platform's key storage suites make a key file unreadable,
+    /// on each platform (#789).
+    mod unreadable {
+        include!("../../climon2-platform/tests/support/unreadable.rs");
+    }
 
     fn home() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
@@ -608,7 +609,7 @@ mod tests {
             drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
             let first = identity(home.path());
             let path = home.path().join("links").join(file);
-            let Some(unreadable) = super::key_files::make_unreadable(&path) else {
+            let Some(unreadable) = unreadable::make_unreadable(&path) else {
                 // Root reads any file, so nothing makes it unreadable.
                 return;
             };
