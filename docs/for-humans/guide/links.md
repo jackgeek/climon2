@@ -178,16 +178,43 @@ one-letter shortcut.
 | `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again, and have every monitor waiting to dial it dial now |
 | `c2 monitor forget <relay>` | `c2 m f` | Forget a relay, asking nothing |
 
-A `<relay>` is a name or an address the monitor remembers. `list` prints a
-table of name, state, release, address, last-linked day and key fingerprint,
-or one line of JSON with `--json`. For now the state is only what the home
-remembers, `Disconnected` or `Pair again`: a relay that is connected shows `-`
-for its state and release, whether or not a monitor is linked with it
-([#712](https://github.com/jackgeek/climon2/issues/712) brings the live state
-back). Edit needs at least one of `--name` and
+A `<relay>` is a name or an address the monitor remembers. Edit needs at
+least one of `--name` and
 `--address`. Apart from `pair`, none of them dials: each changes what the
 home remembers, and every running monitor notices within a second. Each prints
 nothing and exits 0 on success, and exits 125 with a reason otherwise.
+
+### What `list` shows
+
+`c2 monitor list` prints a table with the columns NAME, MONITOR, STATE,
+VERSION, ADDRESS, LAST LINKED and FINGERPRINT. Every monitor of the home links
+on its own, so `list` gives one row for each running monitor and each relay,
+and never merges them: when two monitors disagree, you see both. MONITOR is
+the monitor's process ID, which you can take to `ps` or Task Manager. STATE
+is what that monitor's links dialog shows, VERSION the release the relay
+named while linked. Every row repeats the relay's name, address, last-linked
+day and fingerprint. Relays come oldest pairing first, and a relay's rows go
+by process ID.
+
+Some rows have `-` under MONITOR:
+
+- A relay you disconnected, or that forgot this home, has one row, with
+  STATE `Disconnected` or `Pair again`.
+- With no monitor running, each relay has one row, with `-` for its state
+  and release.
+- A running monitor whose status file is damaged or unreadable shows `-`
+  for its state too, and the CLI log says which file.
+
+A running monitor that has not written its status file for more than 15
+seconds, because it hangs or is suspended, shows `Not responding`. A monitor
+of another climon2 build shows `-` for its state. `list` only reads: it
+changes and deletes nothing, so it is always safe to run.
+
+With `--json` it prints one line of JSON: a list of relays, each with its
+name, address, last-linked and pairing times in seconds since the Unix epoch,
+fingerprint, the `state` and `why` the home remembers (or `null`), and a
+`monitors` list of `{pid, instance, state, version, why}`. `instance` is the
+monitor's instance ID, which the relay's log names.
 
 ## `--force` and the home owner
 
@@ -208,7 +235,7 @@ and the status strip names the relay, the reason and what happens next:
 | --- | --- | --- |
 | `Link lost` | The connection dropped, the relay stopped or restarted for an upgrade, or a dial failed. | Redials, waiting longer each time |
 | `On hold` | The relay's user cut the link, or a monitor of another climon2 home has the relay. | Tries again every minute |
-| `Relay full` | The relay is already linked with 8 monitors of this climon2 home. | Tries again every minute |
+| `Relay full` | The relay is already linked with 8 monitors of this climon2 home. The reason says to see `c2 monitor list`, which lists them. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
 | `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. | Does not dial it |
 | `Dialling` | You asked for a dial and it is under way. | Dials now |
@@ -231,7 +258,10 @@ of them.
   and a copy over 64 KiB is not offered.
 - Each machine governs its own resources: neither end tells the other its
   limits. The relay's are in `relay.limits` (see
-  [configuration](configuration.md#the-relay)).
+  [configuration](configuration.md#the-relay)), one budget that every
+  linked monitor of the home shares. A session the relay has no room for
+  shows `Awaiting resources` in the monitor that asked, and its reason says
+  to see `c2 monitor list`, which lists the monitors sharing the budget.
 
 ## Security
 
