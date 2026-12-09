@@ -345,7 +345,9 @@ mod tests {
         clock.advance(Duration::from_millis(1));
         remote.publish();
         assert_eq!(read(&remote).relays, []);
+        clock.advance(BEAT);
         remote.publish();
+        assert!(!remote.published.failing);
 
         let logged = fs::read_to_string(log.path()).unwrap();
         let lines: Vec<_> = logged
