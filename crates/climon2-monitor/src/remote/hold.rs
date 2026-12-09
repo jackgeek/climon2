@@ -683,7 +683,7 @@ mod tests {
         jitter_percent: 0,
     };
 
-    fn waiting(disconnected: bool, forgotten_by_relay: bool) -> Relay {
+    pub(super) fn waiting(disconnected: bool, forgotten_by_relay: bool) -> Relay {
         Relay {
             name: "buildbox".to_owned(),
             address: "127.0.0.1:9".to_owned(),
@@ -719,7 +719,7 @@ mod tests {
 
     /// A relay's link, number 7, its reports going to the receiver
     /// given.
-    fn linking() -> (Linking, mpsc::Receiver<(u64, Heard)>, tempfile::TempDir) {
+    pub(super) fn linking() -> (Linking, mpsc::Receiver<(u64, Heard)>, tempfile::TempDir) {
         let directory = tempfile::tempdir().unwrap();
         let (report, heard) = mpsc::channel();
         let clock: super::super::LinkClock = super::super::tests::Still::new();
