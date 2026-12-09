@@ -89,15 +89,19 @@ mod native {
         ]
     }
 
-    /// Makes a key file its user cannot read, or returns false where this
+    /// A key file its user cannot read, for as long as this is kept. A mode
+    /// needs nothing undone: the file goes with its test's folder.
+    pub struct Unreadable;
+
+    /// Makes a key file its user cannot read, or returns `None` where this
     /// process reads every file anyway.
-    pub fn make_unreadable(path: &Path) -> bool {
+    pub fn make_unreadable(path: &Path) -> Option<Unreadable> {
         // SAFETY: geteuid only reads the process's identity.
         if unsafe { libc::geteuid() } == 0 {
-            return false;
+            return None;
         }
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("no access");
-        true
+        Some(Unreadable)
     }
 
     /// A symbolic link at `link` to the file `target`, which may not exist.
@@ -115,7 +119,20 @@ mod native {
 
 #[cfg(windows)]
 mod native {
-    use std::{ffi::OsStr, os::windows::fs::symlink_file, path::Path, process::Command};
+    use std::{
+        ffi::OsStr,
+        fs::{File, OpenOptions},
+        os::windows::{
+            fs::{OpenOptionsExt, symlink_file},
+            io::AsRawHandle,
+        },
+        path::Path,
+        process::Command,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileDispositionInfo, SetFileInformationByHandle,
+    };
 
     /// What makes a key file reachable by others damaged, as its error says.
     pub const LOOSE: &str = "not exactly the private owner and DACL";
@@ -172,15 +189,51 @@ mod native {
         ]
     }
 
-    /// Makes a key file its user cannot read. Always possible: a deny entry
-    /// binds an administrator too.
-    pub fn make_unreadable(path: &Path) -> bool {
-        let user = powershell(
-            "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-            &[],
-        );
-        icacls(path, &["/deny", &format!("*{user}:(R)")]);
-        true
+    /// A key file no open reaches, for as long as this is kept: the handle
+    /// that marked it for deletion. Dropped, it takes the mark off, so the
+    /// file stays and its test's folder can go.
+    pub struct Unreadable(File);
+
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            mark_for_deletion(&self.0, false);
+        }
+    }
+
+    /// Makes a key file nothing can open: marked for deletion on a handle
+    /// that stays open, it refuses every new open with access denied,
+    /// whatever the opener's privileges. Always possible.
+    ///
+    /// A deny entry in the file's access list does not do. The key store
+    /// opens a key file with backup semantics, and Windows lets a process
+    /// whose backup privilege is on open a file so past its access list: a
+    /// service's is on, the quality gate's runner among them. There the
+    /// store opens the file, finds the entry and calls the file damaged.
+    pub fn make_unreadable(path: &Path) -> Option<Unreadable> {
+        let file = OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(path)
+            .expect("the key file opens for deletion");
+        mark_for_deletion(&file, true);
+        Some(Unreadable(file))
+    }
+
+    /// Marks the file `file` holds for deletion when its last handle
+    /// closes, or takes that mark off.
+    fn mark_for_deletion(file: &File, delete: bool) {
+        let info = FILE_DISPOSITION_INFO { DeleteFile: delete };
+        // SAFETY: the handle is open with DELETE access, and `info` is the
+        // structure this information class takes and outlives the call.
+        let marked = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        assert!(marked != 0, "{}", std::io::Error::last_os_error());
     }
 
     /// A symbolic link at `link` to the file `target`, which may not exist.
