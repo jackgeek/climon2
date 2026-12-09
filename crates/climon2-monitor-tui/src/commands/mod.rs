@@ -1,31 +1,35 @@
 //! `c2 monitor list`, `edit`, `disconnect` and `reconnect` (spec #488,
-//! CM7, CM16-23; #513). `list` prints the remembered relays as a table or
-//! as JSON. The other three each change a remembered relay through the
+//! CM7, CM16-23; #513; spec #705, as amended on 2026-12-08). `list` prints
+//! the remembered relays, one row for each running monitor of the home, as
+//! a table or as JSON. The other three each change a remembered relay through the
 //! monitor library, ask nothing, dial nothing, print nothing on success and
 //! exit 0 once the store is written. Every failure is the climon2 error
 //! code, with its reason.
 use climon2_core::{calendar, exit::CLIMON2_ERROR, monitor::Edit};
 use climon2_monitor::{
     Error, Startup,
-    listing::{self, Listed},
+    listing::{self, Listed, Monitored},
     remembered::{self, Refused},
 };
 use std::io::Write;
 use unicode_width::UnicodeWidthStr;
 
-/// Prints the relays this home remembers: a table, or one line of JSON.
+/// Prints the relays this home remembers, with each running monitor's
+/// view of them: a table, or one line of JSON. A running monitor's status
+/// file it cannot use is logged to the CLI's general log.
 pub(crate) fn list(json: bool) -> Result<u32, Error> {
-    let startup = Startup::read()?;
-    let listed = listing::list(&startup.home).map_err(|error| Error::new(CLIMON2_ERROR, error))?;
+    let listed = logged(listing::list)?;
+    let listed = listed.map_err(|error| Error::new(CLIMON2_ERROR, error))?;
     let text = [table, as_json][usize::from(json)](&listed);
     let written = std::io::stdout().lock().write_all(text.as_bytes());
     written.map_err(|error| Error::new(CLIMON2_ERROR, error))?;
     Ok(0)
 }
 
-/// The columns of the table (CM21).
-const HEADERS: [&str; 6] = [
+/// The columns of the table (#793; resolution #779, item 4).
+const HEADERS: [&str; 7] = [
     "NAME",
+    "MONITOR",
     "STATE",
     "VERSION",
     "ADDRESS",
@@ -39,7 +43,7 @@ fn table(listed: &[Listed]) -> String {
     if listed.is_empty() {
         return "No relays are remembered.\n".to_owned();
     }
-    let rows: Vec<[String; 6]> = listed.iter().map(cells).collect();
+    let rows: Vec<[String; 7]> = listed.iter().flat_map(rows).collect();
     let mut widths = HEADERS.map(str::width);
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
@@ -50,13 +54,34 @@ fn table(listed: &[Listed]) -> String {
     lines.map(|row| line(&row, &widths)).collect()
 }
 
-/// One row's cells.
-fn cells(listed: &Listed) -> [String; 6] {
+/// A relay's rows: one for each running monitor, by process ID, or one
+/// with `-` under MONITOR when the store marks it or no monitor runs. Each
+/// repeats the relay's name, address, last link and fingerprint.
+fn rows(listed: &Listed) -> Vec<[String; 7]> {
+    if listed.monitors.is_empty() {
+        return vec![cells(listed, None, &listed.state, &None)];
+    }
+    let row = |monitored: &Monitored| {
+        let process = monitored.process.map(|process| process.to_string());
+        cells(listed, process, &monitored.state, &monitored.version)
+    };
+    listed.monitors.iter().map(row).collect()
+}
+
+/// One row's cells: `listed`, as the monitor whose process ID is `process`
+/// shows it in `state` with `version`.
+fn cells(
+    listed: &Listed,
+    process: Option<String>,
+    state: &Option<String>,
+    version: &Option<String>,
+) -> [String; 7] {
     let known = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
     [
         listed.name.clone(),
-        known(&listed.state),
-        known(&listed.version),
+        known(&process),
+        known(state),
+        known(version),
         listed.address.clone(),
         listed
             .last_linked_at
@@ -66,7 +91,7 @@ fn cells(listed: &Listed) -> [String; 6] {
 }
 
 /// One line of the table: each cell padded to its column but the last.
-fn line(cells: &[String; 6], widths: &[usize; 6]) -> String {
+fn line(cells: &[String; 7], widths: &[usize; 7]) -> String {
     let mut line = String::new();
     for (cell, width) in cells.iter().zip(widths) {
         line.push_str(cell);
@@ -77,26 +102,39 @@ fn line(cells: &[String; 6], widths: &[usize; 6]) -> String {
     line
 }
 
-/// The relays as one line of JSON: the table's fields, with times in
-/// seconds since the Unix epoch, plus the pairing date and why a link is
-/// down (CM21).
+/// The relays as one line of JSON, times in seconds since the Unix epoch:
+/// each relay's store fields, its state, release and why as the store says
+/// them, and a `monitors` array of what each running monitor shows.
 fn as_json(listed: &[Listed]) -> String {
     let relays: Vec<_> = listed
         .iter()
         .map(|listed| {
+            let monitors: Vec<_> = listed.monitors.iter().map(monitor_json).collect();
             serde_json::json!({
                 "name": listed.name,
                 "state": listed.state,
-                "version": listed.version,
+                "version": null,
                 "address": listed.address,
                 "last_linked_at": listed.last_linked_at,
                 "fingerprint": listed.fingerprint,
                 "paired_at": listed.paired_at,
                 "why": listed.why,
+                "monitors": monitors,
             })
         })
         .collect();
     format!("{}\n", serde_json::Value::Array(relays))
+}
+
+/// One running monitor's view of a relay, as JSON.
+fn monitor_json(monitored: &Monitored) -> serde_json::Value {
+    serde_json::json!({
+        "pid": monitored.process,
+        "instance": monitored.instance,
+        "state": monitored.state,
+        "version": monitored.version,
+        "why": monitored.why,
+    })
 }
 
 /// Edits the remembered relay `relay` names, as `edit` says.
@@ -120,12 +158,19 @@ pub(crate) fn reconnect(relay: &str) -> Result<u32, Error> {
 fn changed(
     change: impl FnOnce(&climon2_core::layout::HomeLayout) -> Result<(), Refused>,
 ) -> Result<u32, Error> {
+    logged(change)?.map_err(|refused| Error::new(CLIMON2_ERROR, refused))?;
+    Ok(0)
+}
+
+/// Runs `command` in this home, logging to the CLI's general log at the
+/// level `CLIMON2_LOG` sets (R1, R14).
+fn logged<T>(command: impl FnOnce(&climon2_core::layout::HomeLayout) -> T) -> Result<T, Error> {
     let startup = Startup::read_command()?;
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = startup.log.dispatch(filter.as_deref())?;
-    crate::logging::everywhere(&dispatch, || change(&startup.home))
-        .map_err(|refused| Error::new(CLIMON2_ERROR, refused))?;
-    Ok(0)
+    Ok(crate::logging::everywhere(&dispatch, || {
+        command(&startup.home)
+    }))
 }
 
 #[cfg(test)]
@@ -134,38 +179,65 @@ mod tests {
 
     /// 2026-11-28 12:00:00 UTC.
     const NOON: u64 = 20_785 * 86_400 + 12 * 3600;
+    const PRINT: &str = "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f";
 
-    fn listed(name: &str, state: Option<&str>, version: Option<&str>) -> Listed {
+    fn listed(name: &str, state: Option<&str>, monitors: Vec<Monitored>) -> Listed {
         Listed {
             name: name.to_owned(),
             state: state.map(str::to_owned),
-            version: version.map(str::to_owned),
             address: "buildbox.lan:7222".to_owned(),
-            last_linked_at: version.map(|_| NOON),
-            fingerprint: "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f".to_owned(),
+            last_linked_at: Some(NOON).filter(|_| name != "yak"),
+            fingerprint: PRINT.to_owned(),
             paired_at: NOON - 86_400,
+            why: state.map(str::to_lowercase),
+            monitors,
+        }
+    }
+
+    fn monitored(process: Option<u32>, state: Option<&str>, version: Option<&str>) -> Monitored {
+        let text = |text: Option<&str>| text.map(str::to_owned);
+        Monitored {
+            process,
+            instance: process.map(|process| format!("{process:032x}")),
+            state: text(state),
+            version: text(version),
             why: state
                 .filter(|state| *state != "Linked")
                 .map(str::to_lowercase),
         }
     }
 
-    /// CM21 (CMD-04): the table's columns, each as wide as its widest
-    /// cell and two spaces apart, with `-` for what is not known and
-    /// `never` for a relay that never linked.
+    /// CMD-04 (#779, items 1 to 4): one row for each running monitor of a
+    /// relay, by process ID, each repeating the relay's name, address, last
+    /// link and fingerprint; one row with `-` under MONITOR for a relay the
+    /// store marks or no monitor shows; each column as wide as its widest
+    /// cell and two spaces apart, `-` for what is not known and `never`
+    /// for a relay that never linked.
     #[test]
-    fn cmd_04_the_table_has_the_six_columns() {
+    fn cmd_04_the_table_has_a_row_per_running_monitor() {
         let table = table(&[
-            listed("buildbox", Some("Linked"), Some("1.2.3")),
-            listed("yak", None, None),
-            listed("örnsköldsvik", Some("Pair again"), Some("10.20.30")),
+            listed(
+                "buildbox",
+                None,
+                vec![
+                    monitored(Some(812), Some("Linked"), Some("1.2.3")),
+                    monitored(Some(4031), Some("Relay full"), None),
+                    monitored(None, None, None),
+                ],
+            ),
+            listed("yak", None, Vec::new()),
+            listed("örnsköldsvik", Some("Pair again"), Vec::new()),
         ]);
         assert_eq!(
             table,
-            "NAME          STATE       VERSION   ADDRESS            LAST LINKED  FINGERPRINT\n\
-             buildbox      Linked      1.2.3     buildbox.lan:7222  2026-11-28   630d:cd29:66c4:3366:9112:5448:bbb2:5b4f\n\
-             yak           -           -         buildbox.lan:7222  never        630d:cd29:66c4:3366:9112:5448:bbb2:5b4f\n\
-             örnsköldsvik  Pair again  10.20.30  buildbox.lan:7222  2026-11-28   630d:cd29:66c4:3366:9112:5448:bbb2:5b4f\n"
+            format!(
+                "NAME          MONITOR  STATE       VERSION  ADDRESS            LAST LINKED  FINGERPRINT\n\
+                 buildbox      812      Linked      1.2.3    buildbox.lan:7222  2026-11-28   {PRINT}\n\
+                 buildbox      4031     Relay full  -        buildbox.lan:7222  2026-11-28   {PRINT}\n\
+                 buildbox      -        -           -        buildbox.lan:7222  2026-11-28   {PRINT}\n\
+                 yak           -        -           -        buildbox.lan:7222  never        {PRINT}\n\
+                 örnsköldsvik  -        Pair again  -        buildbox.lan:7222  2026-11-28   {PRINT}\n"
+            )
         );
     }
 
@@ -175,14 +247,18 @@ mod tests {
         assert_eq!(as_json(&[]), "[]\n");
     }
 
-    /// CM21 (CMD-04): JSON gives the same fields, times in seconds, with
-    /// the pairing date and why a link is down; `null` for what is not
-    /// known.
+    /// CMD-04 (#779, item 4): JSON keeps each relay's store fields, its
+    /// state, release and why carrying only what the store says, and adds
+    /// a `monitors` array; `null` for what is not known.
     #[test]
-    fn cmd_04_json_adds_the_pairing_date_and_why() {
+    fn cmd_04_json_adds_the_monitors_to_the_store_fields() {
         let text = as_json(&[
-            listed("buildbox", Some("Link lost"), Some("1.2.3")),
-            listed("yak", None, None),
+            listed(
+                "buildbox",
+                None,
+                vec![monitored(Some(812), Some("Link lost"), None)],
+            ),
+            listed("laptop", Some("Disconnected"), Vec::new()),
         ]);
         assert!(
             text.ends_with("]\n") && text.matches('\n').count() == 1,
@@ -194,23 +270,31 @@ mod tests {
             serde_json::json!([
                 {
                     "name": "buildbox",
-                    "state": "Link lost",
-                    "version": "1.2.3",
-                    "address": "buildbox.lan:7222",
-                    "last_linked_at": NOON,
-                    "fingerprint": "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f",
-                    "paired_at": NOON - 86_400,
-                    "why": "link lost",
-                },
-                {
-                    "name": "yak",
                     "state": null,
                     "version": null,
                     "address": "buildbox.lan:7222",
-                    "last_linked_at": null,
-                    "fingerprint": "630d:cd29:66c4:3366:9112:5448:bbb2:5b4f",
+                    "last_linked_at": NOON,
+                    "fingerprint": PRINT,
                     "paired_at": NOON - 86_400,
                     "why": null,
+                    "monitors": [{
+                        "pid": 812,
+                        "instance": format!("{:032x}", 812),
+                        "state": "Link lost",
+                        "version": null,
+                        "why": "link lost",
+                    }],
+                },
+                {
+                    "name": "laptop",
+                    "state": "Disconnected",
+                    "version": null,
+                    "address": "buildbox.lan:7222",
+                    "last_linked_at": NOON,
+                    "fingerprint": PRINT,
+                    "paired_at": NOON - 86_400,
+                    "why": "disconnected",
+                    "monitors": [],
                 },
             ])
         );

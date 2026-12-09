@@ -181,7 +181,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   open lets no one delete it, and a file deleted between the steps is
   `NotFound` at `take`); and `Held::remove(&Path)` deletes the lock file,
   on Unix while the lock is held and on Windows just after it goes, since
-  Windows deletes no file its holder has open.
+  Windows deletes no file its holder has open. `home_lock::shared(&Path)`
+  (#793) tries the lock shared, without making the file: `None` while a
+  holder has it, `Some(Shared)` otherwise, and `NotFound` when there is no
+  file. Any number share it at once, and while one does `take` finds it
+  busy, so `c2 monitor list` can ask whether a monitor runs without ever
+  looking like one. On Unix it is `flock(LOCK_SH)` on a read-only open; on
+  Windows an open that reads and lets others read and delete but not
+  write, which the holder's writing open bars.
 - `handover::Handover` is a relay's listener and its home's lock on their
   way to the relay that replaces it for an upgrade (#509).
   `Handover::pass(&mut Command)` gives both up, open across exec, and names
