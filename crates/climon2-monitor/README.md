@@ -1246,7 +1246,7 @@ and 9).
   with a fresh keypair, is dialled at once.
 - **Every monitor of the home follows** (#710, #762; spec #705, M3 to M6).
   A pairing belongs to the home, so each relay's link thread reads its
-  record every quarter second while it dials, is linked or waits
+  record in the watcher's snapshot while it dials, is linked or waits
   (`remote/withdrawn.rs`). Once the record carries the mark, every other
   monitor leaves its link, abandons a dial under way or ends its wait, and
   dials no more. A record with another keypair is a new pairing: a monitor
@@ -1261,10 +1261,10 @@ and 9).
   or a dial.
 - **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
   forget` runs, deletes the record and the keypair for that pairing, and
-  dials nothing. A running monitor notices within a quarter second: a live
-  link closes with "forgotten by the hub monitor", and a relay waiting to
-  be dialled again is not. Either way its link state is over, as
-  "forgotten". A store that cannot be read forgets nothing.
+  dials nothing. A running monitor notices at its next look: a live link
+  closes with "forgotten by the hub monitor", the relay's rows go, and
+  its link thread is told to end. A store that cannot be read forgets
+  nothing.
 - **One writer.** Every change this process makes to `relays.json` goes
   through one lock, so two of its threads never lose each other's change.
 
@@ -1583,20 +1583,45 @@ per home holds its links (the storage resolution of #407, items 13-15).
   it, and one left behind is ignored. Every monitor has the ordinary
   status strip and the full links dialog, with the live state of its own
   links.
-- **Following the store** (`remote/watch.rs`, `remote/hold.rs`). The store
-  is all that tells a monitor of a change, whoever made it: another
-  monitor's dialog, or a command. A watcher thread reads the store every
-  quarter second (`REST`), and what it finds reaches the links dialog's
-  roster (`remote/roster.rs`) on the monitor's thread: a relay paired
-  elsewhere is held and dialled at once, one renamed is named anew, one
-  reconnected or paired again is dialled at once, and one forgotten loses
-  its rows, as the dialog's own changes do. Each relay's link thread reads
-  its record every quarter second too: a disconnect or a forget closes
-  its link, a reconnect dials, and a new address is dialled at once where
-  the link is down. So each monitor follows a change within a rest and a
-  read, well inside the second M8 gives. A dial under way is not
-  interrupted: a change stored during one is applied when it ends, at
-  most 10 seconds later.
+- **One store reader** (`remote/watch.rs`; #788, resolutions #775 items
+  3 to 5 and #778 items 3 to 5). The store is all that tells a monitor of
+  a change, whoever made it: another monitor's dialog, this one's, or a
+  command. The watcher is the monitor's only reader of it. It looks every
+  quarter second (`LOOK`), and at once when this monitor writes the store
+  (`Remote::look`), and publishes each good look as a whole snapshot in a
+  latest-value cell (`Snapshots`). The roster (`remote/roster.rs`) follows
+  each new snapshot on the monitor's thread: a relay paired elsewhere is
+  held and dialled at once, one renamed is named anew, one reconnected or
+  paired again is dialled at once, and one forgotten loses its rows. The
+  dialog's own changes reach the rows the same way, by the look they ask
+  for. Each relay's link thread reads its record in the snapshot, never
+  in the store: a disconnect or a forget closes its link, a reconnect
+  dials, and a new address is dialled at once where the link is down. So
+  each monitor follows a change within a rest and a look, well inside the
+  second M8 gives.
+- **A store that can't be read costs no link** (STO-08). A failed look,
+  damaged or unreadable alike, publishes nothing, so the last good
+  snapshot stays: linked relays stay linked and waiting ones keep
+  dialling on their last-known record. A monitor started on such a store
+  holds no relay and picks them up at the first good look. A store or
+  `links/` folder that vanishes once the watcher has seen relays counts
+  only when the next look confirms it; a whole, valid file that lacks a
+  relay counts at once. The log has one `relay store unreadable` warning
+  when looks start failing and one `relay store read again` line when
+  they recover.
+- **Link threads** (`remote/roster.rs`, `remote/hold.rs`; #785). The
+  roster alone starts and ends them: a relay gets a thread from the
+  snapshot it appears in, and the thread is told to end, for good, by the
+  snapshot it is absent from. A thread that sees its record gone closes
+  its link and waits for that word; what a thread told to end still
+  reports is dropped, by the number each report carries. A relay that
+  reappears gets a new thread at once, while the old one may still send
+  its Close. One forgotten and paired again within one look keeps its
+  thread, which takes the new keypair as pairing again: it dials at once
+  and starts its backoff afresh. A stopping monitor waits up to two
+  seconds on the links' clock for the watcher and every thread, those
+  ending for a forget included, and never for a dial, which is left to
+  end by itself within 10 seconds.
 - **The store decides** (`links.rs`, `remote/roster.rs`; M1). Every
   change is a read-modify-write of the record as it stands in the store,
   under `links/relays.lock`, in the order the changes arrive. An edit, a
@@ -1625,7 +1650,15 @@ is HOME-01 at the Monitor layer: each monitor's stream, input and Kill
 cross its own link, told apart by its monitor instance. Which monitor's
 takeover wins is the session daemon's to decide, and is proven at the
 Pair layer. The watcher's `sto_05_` unit tests in `remote/watch.rs` show
-that one look applies every kind of change; the terminal
+that one look applies every kind of change, and its `sto_08_` unit tests
+what a failed or missing look does. `tests/store.rs` is STO-08 (Monitor,
+Fault: `sto_08_a_store_that_cannot_be_read_costs_no_link`,
+`sto_08_a_monitor_started_on_an_unreadable_store_picks_up_its_relays_later`,
+`sto_08_a_store_missing_for_two_looks_ends_its_links`) and HOME-12's
+second half (Monitor:
+`home_12_a_relay_forgotten_and_paired_again_within_one_look_is_dialled_at_once`,
+`home_12_a_relay_paired_again_after_a_forget_is_dialled_by_a_new_thread`),
+each store failure made by the test on a links' clock it moves. The terminal
 interface's executable tests run each verb, and the Pair layer is in
 `climon2-e2e/tests/commands.rs`.
 

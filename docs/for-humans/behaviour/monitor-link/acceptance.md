@@ -247,6 +247,7 @@ hold the numbers the scenarios quote.
 | STO-05 | Start two monitors in one home and open both links dialogs. Pair, edit, disconnect, reconnect and forget from one dialog and by command. Leave an edit form open in one while renaming in the other, then submit an address change. Act on a relay forgotten meanwhile. | Both monitors have the full dialog and the ordinary status strip. Each follows every change within one second and applies it to its own link. The form writes only the fields its user changed. The act on the forgotten relay is refused as no longer remembered. No `links/monitor.lock` is made. | M1, M6, M7, M8 | Monitor, Pair |
 | STO-06 | With a monitor running, pair, forget and disconnect by command. Pair by command with no monitor running, then start one. | Every running monitor notices each change: it dials the new relay and closes its own link with the forgotten or disconnected relay. A pairing command completes the first handshake, closes that link with "hub monitor disconnected" and leaves the record connected, so the next monitor dials it. | ST14-15 | Pair |
 | STO-07 | List pairings on both sides. | Each side shows the other's name, fingerprint, pairing date and when it last linked. The hub monitor also shows the address and link state. The relay shows the name each hub monitor suggested and offers no rename. | ST7 | Monitor, Relay |
+| STO-08 | Under running monitors, one relay linked and one waiting to redial, damage the store, then make it unreadable, storing a change while each lasts. Start a monitor on a store it can't read. Remove the store for one look, and for two. | Every linked relay stays linked and every waiting one keeps dialling on its last-known record. At the first good look the change stored meanwhile is followed. The log has one warning when looks start failing and one line when they recover, however many looks fail. A monitor started on the store has no relays, keeps looking and picks them up at its first good look. A store missing for one look ends no link; one missing for two ends them. | [#778](https://github.com/jackgeek/climon2/issues/778) items 3-5 | Monitor, Fault |
 | STO-09 | Refuse the store's writes. On the hub, let a link thread write the last-linked time and the forgotten-by-relay mark, then pair, forget, disconnect, reconnect and edit an address. On the relay, link a remembered hub monitor, then pair a new one. | A write a link thread makes never costs a link: the refusal is logged and the thread carries on. A write the user asked for fails with the error, naming the file. A relay whose link-up write of the last-linked time and the hub monitor's name is refused logs it and keeps the link; its remembered pane shows the older day and name until the next link-up. A refused write while pairing fails the pairing. | [#778](https://github.com/jackgeek/climon2/issues/778) items 7-8 | Relay, Monitor, Fault |
 
 A store's file has three outcomes when it is there
@@ -260,11 +261,17 @@ again for one second first
 test waits out that second to prove it: the bound is proven on a clock the
 tests move, and each test makes its own unreadable file.
 
-Built so far of STO-09: the relay's half, at the Relay layer. The hub's
-half, and what a running monitor does with a store it cannot read, wait for
-[#788](https://github.com/jackgeek/climon2/issues/788) and the tickets
-after it. Until then a hub monitor's link thread still ends on a failed
-read.
+Each monitor reads the store in one place
+([#788](https://github.com/jackgeek/climon2/issues/788)): a watcher looks
+every quarter second, and at once after the monitor's own writes, and
+publishes each good look as a whole snapshot that its link threads read. A
+failed look publishes nothing, so no link thread ends because of the store.
+STO-08 is built at the Monitor and Fault layers, each failure made by the
+test on a links' clock it moves; that a store missing for exactly one look
+ends nothing is proven on the watcher itself, since no test can make a file
+missing for exactly one look. Built so far of STO-09: the relay's half, at
+the Relay layer. The hub's half waits for
+[#789](https://github.com/jackgeek/climon2/issues/789).
 
 ## Relay interface
 
@@ -363,6 +370,7 @@ and Relay layers, each with a
 | HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` never moves backwards. | M2, M3, M4 | Pair |
 | HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. The new pairing clears it for all. | M5 | Pair, Fault |
 | HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. | G1-G7 | Relay, Pair |
+| HOME-12 | With a relay linked, disconnect and reconnect it between two looks. Forget a relay and pair it again within one look; then forget one in one look and pair it again in a later one. | The relay stays linked and shown as Linked. A relay forgotten and paired again within one look is dialled at once with the new keypair, its backoff started afresh. One forgotten in one look and paired in a later one is dialled by a new link thread while the old one may still be closing. | [#775](https://github.com/jackgeek/climon2/issues/775) item 7, [#785](https://github.com/jackgeek/climon2/issues/785) items 1-2 | Monitor |
 
 Built so far: HOME-04 at its three layers, HOME-05 at the Link layer, and
 HOME-06 and HOME-07 at the Relay layer
@@ -402,6 +410,10 @@ The Pair layer runs three packaged monitors of one home, and checks that
 the digits each wrote in its own log are the ones the relay wrote of its
 connection.
 
+HOME-12's second half, a relay forgotten and paired again, is built at the
+Monitor layer ([#788](https://github.com/jackgeek/climon2/issues/788)); its
+first half waits for [#789](https://github.com/jackgeek/climon2/issues/789).
+
 Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the
 wording the holding monitor gave it until
 [#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
@@ -410,9 +422,11 @@ monitor list` gives only what the store knows: `Disconnected` or `Pair
 again`, and no state or release for a relay that is connected.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
-Each monitor reads the store again every quarter of a second, in real time:
-while its link is up, while it waits to dial again, and while a dial is under
-way ([#762](https://github.com/jackgeek/climon2/issues/762)). No test
+Each monitor's watcher reads the store again every quarter of a second, in
+real time, and its link threads read the latest look: while a link is up,
+while it waits to dial again, and while a dial is under way
+([#762](https://github.com/jackgeek/climon2/issues/762),
+[#788](https://github.com/jackgeek/climon2/issues/788)). No test
 measures that second, since no test fails for being slow
 ([Durations](#durations)). The tests prove instead that the store alone
 moves a monitor. In a test build the monitors' clocks stand still, so a wait

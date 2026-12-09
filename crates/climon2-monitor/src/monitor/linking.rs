@@ -46,17 +46,15 @@ impl Monitor {
         }
     }
 
-    /// Changes a relay's name and address, and names it so in the machine
-    /// column.
+    /// Changes a relay's name and address: the machine column names it
+    /// anew from the look that follows.
     fn edit(
         &mut self,
         relay: &PublicKey,
         name: Option<&str>,
         address: Option<&str>,
     ) -> Result<(), String> {
-        self.remote.edit(relay, name, address)?;
-        self.rename(relay);
-        Ok(())
+        self.remote.edit(relay, name, address)
     }
 
     /// Reconnects a disconnected relay, and dials it at once; a relay that
@@ -84,12 +82,10 @@ impl Monitor {
         self.registry.down(*relay, &recovery, Label::Dialling, now);
     }
 
-    /// Forgets a relay: its sessions' rows go, and nothing retries them.
-    /// A selected one gives its selection up as a removed row does.
+    /// Forgets a relay: its sessions' rows go with the look that follows,
+    /// and nothing retries them.
     fn forget(&mut self, relay: PublicKey) -> Result<(), String> {
-        self.remote.forget(&relay)?;
-        self.dropped(relay);
-        Ok(())
+        self.remote.forget(&relay)
     }
 
     /// A forgotten relay's sessions' rows go, and nothing retries them. A
@@ -134,18 +130,15 @@ impl Monitor {
     }
 
     /// The pairing under way, once it ends: a relay paired with is linked
-    /// and named.
+    /// and named from the look its record asks for.
     pub(super) fn pairing(&mut self) {
         let Some(outcome) = self.remote.paired() else {
             return;
         };
-        let news = outcome.and_then(|(paired, record)| {
-            let held = self.remote.hold_paired(&record);
-            held.map_err(|error| format!("paired, but its link cannot be held: {error}"))?;
-            self.rename(&paired.relay);
-            self.dialling(&paired.relay);
-            Ok(paired)
-        });
+        if outcome.is_ok() {
+            self.remote.look();
+        }
+        let news = outcome;
         self.tell(Some(news.map_or_else(LinkNews::Unpaired, LinkNews::Paired)));
     }
 

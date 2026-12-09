@@ -89,7 +89,9 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
         &mut monitor,
         Linking::Relay(relay.identity.public(), Change::Disconnect),
     );
-    let disconnected = monitor.relays().remove(0);
+    // The dialog lists the store as the watcher's next look finds it,
+    // which this monitor's own write asks for at once (#788).
+    let disconnected = listed(&mut monitor, "Disconnected");
     assert_eq!(disconnected.state, "Disconnected");
     assert_eq!(
         disconnected.down.as_deref(),
@@ -181,7 +183,7 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
 
     let renamed = ask(&mut monitor, rename("  pi  "));
     assert_eq!(renamed, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].name, "pi");
+    until(&mut monitor, |monitor| monitor.relays()[0].name == "pi");
     assert_eq!(records(&root)[0].name, "pi");
     let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
     assert_eq!(rows, ["Running|pi|remote-title"]);
@@ -201,7 +203,9 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
         ),
     );
     assert_eq!(edited, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].address, address);
+    until(&mut monitor, |monitor| {
+        monitor.relays()[0].address == address
+    });
     assert_eq!(records(&root)[0].address, address);
     assert!(
         moved.dialled_within(Duration::from_secs(5)),
@@ -260,13 +264,21 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
     let gone = monitor.rows()[0].id.clone();
 
-    let events = ask(
+    let mut events = ask(
         &mut monitor,
         Linking::Relay(relay.identity.public(), Change::Forget),
     );
+    // The rows go with the watcher's next look, which this monitor's own
+    // write asks for at once (#788).
+    let deadline = Instant::now() + GENEROUS;
+    while events.len() < 2 {
+        assert!(Instant::now() < deadline, "{events:?}");
+        events.extend(monitor.step(&Clock, &Fake));
+        thread::sleep(Duration::from_millis(5));
+    }
     let [
-        Event::Removed { id, before, after },
         Event::Link(LinkNews::Changed),
+        Event::Removed { id, before, after },
     ] = events.as_slice()
     else {
         panic!("{events:?}");
