@@ -57,8 +57,17 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let mut monitor = started(&root);
     let served = relay.serve_release("1.2.3-\u{1b}[31mred", own.public());
 
-    let linked = listed(&mut monitor, "Linked");
     let today = climon2_core::calendar::date(climon2_platform::clock::wall().as_secs());
+    // The link thread writes the last-linked time before it reports
+    // Linked, and the dialog shows the store's value from the watcher's
+    // next look after that write (#791), which may come a step later.
+    until(&mut monitor, |monitor| {
+        monitor
+            .relays()
+            .first()
+            .is_some_and(|relay| relay.state == "Linked" && relay.last_linked == today)
+    });
+    let linked = monitor.relays().remove(0);
     assert_eq!(
         linked,
         RelayView {

@@ -102,6 +102,13 @@ impl RelayEnd {
         self.link.as_ref().map_or(&NO_LINK, LinkRun::link)
     }
 
+    /// How long the established link had heard no unit when this end last
+    /// stepped it; nothing while it is not established. A test build's hook
+    /// reads it to say when the link last heard a unit (#807).
+    pub fn quiet(&self) -> Option<Duration> {
+        self.link.as_ref().and_then(LinkRun::quiet)
+    }
+
     /// Queues one record for the hub monitor. It is sent from the next step
     /// on.
     pub fn send(&mut self, record: &RelayRecord) -> Result<(), Refused> {

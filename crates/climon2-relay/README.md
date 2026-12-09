@@ -102,8 +102,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   moves only when the file names another number, so `=0` written before
   the relay starts stops the clock from its first reading. A plain number
   never moves a connection's link. On a clock that stands still the log
-  says `test hook: link kept at N ms`, once for each reading, after a
-  link's step at that reading left the link established. The file's forms
+  says `test hook: link kept at N ms, last heard at H ms`, once for each
+  reading and H, after a link's step at that reading left the link
+  established, H being when the link last heard a unit (#807). The file's forms
   are `climon2-platform`'s `hook_clock.rs`.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The

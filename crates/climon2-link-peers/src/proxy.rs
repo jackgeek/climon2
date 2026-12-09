@@ -59,6 +59,7 @@ impl Carried {
 pub struct Proxy {
     address: SocketAddr,
     carried: Arc<Mutex<Vec<Carried>>>,
+    sides: Arc<Mutex<Vec<Sides>>>,
     accepted: Arc<Mutex<Vec<Instant>>>,
     stopping: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
@@ -77,6 +78,34 @@ struct Shared {
     /// The relay's side of each connection whose hub monitor side closed,
     /// when the proxy holds them open.
     held: Option<Arc<Mutex<Vec<TcpStream>>>>,
+    /// Where each connection sends on, for bytes a test injects.
+    sides: Arc<Mutex<Vec<Sides>>>,
+}
+
+/// Where one connection sends on, each way, until that way's pump ends.
+struct Sides {
+    connection: usize,
+    to_relay: Option<TcpStream>,
+    to_hub: Option<TcpStream>,
+}
+
+impl Sides {
+    fn side(&mut self, direction: Direction) -> &mut Option<TcpStream> {
+        match direction {
+            Direction::ToRelay => &mut self.to_relay,
+            Direction::ToHub => &mut self.to_hub,
+        }
+    }
+}
+
+/// `direction` of `connection` in `sides`.
+fn side(sides: &mut [Sides], connection: usize, direction: Direction) -> &mut Option<TcpStream> {
+    let sides = sides
+        .iter_mut()
+        .find(|sides| sides.connection == connection);
+    sides
+        .expect("the proxy carried the connection")
+        .side(direction)
 }
 
 impl Proxy {
@@ -118,6 +147,7 @@ impl Proxy {
             tamper: Arc::new(Mutex::new(tamper)),
             refusing: Arc::default(),
             held,
+            sides: Arc::default(),
         };
         let stopping = Arc::new(AtomicBool::new(false));
         let acceptor = {
@@ -127,6 +157,7 @@ impl Proxy {
         Self {
             address,
             carried: shared.carried,
+            sides: shared.sides,
             accepted: shared.accepted,
             stopping,
             refusing: shared.refusing,
@@ -154,6 +185,20 @@ impl Proxy {
     /// Every connection so far, in the order they were made.
     pub fn carried(&self) -> Vec<Carried> {
         self.carried.lock().unwrap().clone()
+    }
+
+    /// Sends `bytes` on `direction` of `connection` now, as if the proxy
+    /// had read them there, and records them as carried: a test that kept
+    /// back what a tamper dropped sends it late (#807).
+    pub fn inject(&self, connection: usize, direction: Direction, bytes: &[u8]) {
+        let mut sides = self.sides.lock().unwrap();
+        let to = side(&mut sides, connection, direction).as_mut();
+        to.expect("the proxy still carries that way")
+            .write_all(bytes)
+            .unwrap();
+        self.carried.lock().unwrap()[connection]
+            .side(direction)
+            .extend(bytes);
     }
 }
 
@@ -189,6 +234,11 @@ fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
         let Ok(to_relay) = TcpStream::connect(shared.relay) else {
             continue;
         };
+        shared.sides.lock().unwrap().push(Sides {
+            connection,
+            to_relay: Some(to_relay.try_clone().unwrap()),
+            to_hub: Some(hub.try_clone().unwrap()),
+        });
         for (from, to, direction) in [
             (
                 hub.try_clone().unwrap(),
@@ -230,6 +280,7 @@ fn pump(
             break;
         }
     }
+    side(&mut shared.sides.lock().unwrap(), connection, direction).take();
     match (&shared.held, direction) {
         (Some(held), Direction::ToRelay) => held.lock().unwrap().push(to),
         _ => {
