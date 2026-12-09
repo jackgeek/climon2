@@ -447,6 +447,7 @@ fn record(
         last_linked_at: linked,
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     };
     let paired = Paired {
         name: record.name.clone(),
@@ -611,8 +612,10 @@ fn typed<'a>(
 /// Disconnects the remembered relay with key `relay`, or reconnects it
 /// when `disconnected` is false (D12, ST10): a running monitor closes its
 /// link as "hub monitor disconnected" and stops dialling it, across
-/// restarts, until it is reconnected, which dials it at once. Returns the
-/// record as it now stands.
+/// restarts, until it is reconnected. A reconnect raises the record's
+/// reconnects counter by one, whatever the record said before, so that
+/// every running monitor waiting to dial the relay again dials at once
+/// (#776, item 1). Returns the record as it now stands.
 pub fn disconnect(
     home: &HomeLayout,
     relay: &PublicKey,
@@ -620,6 +623,9 @@ pub fn disconnect(
 ) -> Result<Relay, Unchanged> {
     let changed = change(home, relay, |_, record| {
         record.disconnected = disconnected;
+        if !disconnected {
+            record.reconnects += 1;
+        }
         Ok(())
     });
     let done = ["reconnected", "disconnected"][usize::from(disconnected)];
@@ -823,6 +829,7 @@ mod tests {
             paired_at: 1,
             last_linked_at: None,
             disconnected: false,
+            reconnects: 0,
             forgotten_by_relay: false,
         }
     }

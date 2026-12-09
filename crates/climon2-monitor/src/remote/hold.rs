@@ -65,7 +65,6 @@ pub(super) fn one(
 ) -> io::Result<(Held, thread::JoinHandle<()>)> {
     let kept = Held {
         relayed: Arc::new(Relayed::new()?),
-        wake: Arc::default(),
         ending: Arc::default(),
     };
     let thread = start(home, relay, shared, &kept, number)?;
@@ -96,9 +95,9 @@ fn start(
         stopping: Arc::clone(&shared.stopping),
         ending: Arc::clone(&kept.ending),
         relayed: Arc::clone(&kept.relayed),
-        wake: Arc::clone(&kept.wake),
         connect: Arc::new(link_socket::dial_named),
         refused: Cell::new(None),
+        reconnects: Cell::new(relay.reconnects),
         dials: Cell::new(0),
         failed: Cell::new(false),
         told: Cell::new(None),
@@ -134,13 +133,16 @@ struct Linking {
     ending: Arc<AtomicBool>,
     /// Its session streams.
     relayed: Arc<Relayed>,
-    /// Raised to dial at once.
-    wake: Arc<AtomicBool>,
     /// What dials its address.
     connect: Connect,
     /// Why the relay last refused a link, as last logged: a refusal is
     /// logged only when its reason changes.
     refused: Cell<Option<&'static str>>,
+    /// The record's reconnects counter as this thread last took it: at
+    /// its first read, at the end of each dial and link, which use up a
+    /// reconnect stored meanwhile, and when a new value ends a wait
+    /// (#776, items 3 and 4).
+    reconnects: Cell<u64>,
     /// How many dials there have been since the relay last linked, or
     /// since the monitor started, and whether one of them failed: only
     /// the first that fails is logged at INFO (R14).
@@ -149,7 +151,7 @@ struct Linking {
     /// How the monitor last heard that the relay is not dialled, while
     /// it is not: each wait for a record to change is told once.
     told: Cell<Option<Told>>,
-    /// Whether Reconnect ended its last wait: the monitor hears that it
+    /// Whether a reconnect ended its last wait: the monitor hears that it
     /// dials.
     woke: Cell<bool>,
     /// Whether the link under way was told the record contradicts it:
@@ -232,9 +234,7 @@ impl Linking {
         let Some((ending, up)) = self.dial(relay) else {
             return;
         };
-        // A Reconnect while a dial or a link was under way asks for
-        // nothing: only one while it waits dials at once.
-        self.wake.store(false, Ordering::Relaxed);
+        self.used_up();
         let next = self.after(relay, ending, up);
         self.tell(Heard::Down {
             relay: self.relay,
@@ -283,6 +283,15 @@ impl Linking {
     fn leaves_wait(&self) {
         if self.told.take().is_some() | self.woke.take() {
             self.tell(Heard::Reported(self.relay, Report::Dialling));
+        }
+    }
+
+    /// A reconnect stored while a dial or a link was under way asks for
+    /// nothing: only one stored while the relay waits dials at once
+    /// (#776, item 3). The counter is taken as the snapshot has it.
+    fn used_up(&self) {
+        if let Some(current) = self.current() {
+            self.reconnects.set(current.reconnects);
         }
     }
 
@@ -585,7 +594,7 @@ impl Linking {
     }
 
     /// Waits until `next` on the links' clock, if ever, or until the
-    /// relay is to be dialled at once: Reconnect, an edit of its address,
+    /// relay is to be dialled at once: a reconnect, an edit of its address,
     /// or its record gone from the snapshot. A stopping monitor, or the
     /// roster telling the thread to end, ends the wait.
     fn rest(&self, next: Option<Instant>, relay: &Relay) {
@@ -595,8 +604,8 @@ impl Linking {
     }
 
     /// Whether the wait for `next` is over: the monitor stops, the
-    /// thread is told to end, the moment has come, Reconnect was asked
-    /// for, or the snapshot's record changed.
+    /// thread is told to end, the moment has come, a reconnect was
+    /// stored, or the snapshot's record changed.
     fn rested(&self, next: Option<Instant>, relay: &Relay) -> bool {
         let due = next.is_some_and(|next| self.due(next));
         self.over() || due || self.woken() || self.changed(relay)
@@ -611,10 +620,16 @@ impl Linking {
         due
     }
 
-    /// Whether Reconnect asked for a dial at once: the monitor then
-    /// hears that it dials.
+    /// Whether a reconnect asked for a dial at once: the snapshot's
+    /// reconnects counter is not the one last taken, which it takes; a
+    /// record gone from the snapshot asks nothing. A
+    /// reconnect raised it, or a new pairing started it afresh, which
+    /// dials at once anyway (#776, items 3 and 4). The monitor then hears
+    /// that it dials.
     fn woken(&self) -> bool {
-        let woken = self.wake.swap(false, Ordering::Relaxed);
+        let taken = self.reconnects.get();
+        let seen = self.current().map_or(taken, |current| current.reconnects);
+        let woken = self.reconnects.replace(seen) != seen;
         self.woke.set(self.woke.get() | woken);
         woken
     }
@@ -624,9 +639,7 @@ impl Linking {
     /// relay forgot the home (M5), or the home paired with it again
     /// (M3). Each ends the wait at once.
     fn changed(&self, relay: &Relay) -> bool {
-        self.current().is_none_or(|current| {
-            Withdrawn::of(Some(&current), relay).is_some() || current.address != relay.address
-        })
+        self.withdrawn(relay).is_some()
     }
 }
 
@@ -673,6 +686,16 @@ mod tests {
             last_linked_at: None,
             disconnected,
             forgotten_by_relay,
+            reconnects: 0,
+        }
+    }
+
+    /// The record of `waiting(false, false)` after `reconnects`
+    /// reconnects.
+    fn reconnected(reconnects: u64) -> Relay {
+        Relay {
+            reconnects,
+            ..waiting(false, false)
         }
     }
 
@@ -705,9 +728,9 @@ mod tests {
             stopping: Arc::default(),
             ending: Arc::default(),
             relayed: Arc::new(Relayed::new().unwrap()),
-            wake: Arc::default(),
             connect: Arc::new(link_socket::dial_named),
             refused: Cell::new(None),
+            reconnects: Cell::new(0),
             told: Cell::new(None),
             woke: Cell::default(),
             contradicted: Cell::default(),
@@ -749,8 +772,9 @@ mod tests {
         assert_eq!(waits(), [Heard::Reported(relay, Report::NotDialling)]);
     }
 
-    /// LOSS-08 (#477, item 11; #789): a Reconnect that ends a wait to
-    /// dial again is told to the monitor as dialling, once; a wait that
+    /// LOSS-08 (#477, item 11; #789; #776, item 3): a reconnect that
+    /// ends a wait to dial again, read as a raised counter in the
+    /// snapshot, is told to the monitor as dialling, once; a wait that
     /// ends for any other reason tells nothing.
     #[test]
     fn a_reconnect_that_ends_a_wait_is_told_as_dialling() {
@@ -761,7 +785,7 @@ mod tests {
         assert!(linking.rested(Some(past), &dialled));
         linking.leaves_wait();
         assert_eq!(told(&heard), []);
-        linking.wake.store(true, Ordering::Relaxed);
+        linking.snapshots.publish(vec![reconnected(1)]);
         assert!(linking.rested(None, &dialled));
         linking.leaves_wait();
         assert_eq!(
@@ -789,8 +813,10 @@ mod tests {
     }
 
     /// A relay never to be dialled again rests until its record changes,
-    /// a Reconnect asks for a dial, or the thread is told to end; a wait
-    /// with a moment ends when it comes.
+    /// a reconnect raises its counter, or the thread is told to end; a
+    /// wait with a moment ends when it comes. Each new value of the
+    /// counter ends one wait (#776, item 3): a raised one, and one a new
+    /// pairing started afresh.
     #[test]
     fn a_relay_never_dialled_again_rests_until_something_asks_for_a_dial() {
         let (linking, _heard, _directory) = linking();
@@ -800,9 +826,12 @@ mod tests {
         let past = linking.clock.now();
         assert!(linking.rested(Some(past), &dialled));
         assert!(!linking.rested(Some(past + Duration::from_secs(1)), &dialled));
-        linking.wake.store(true, Ordering::Relaxed);
+        linking.snapshots.publish(vec![reconnected(2)]);
         assert!(linking.rested(None, &dialled));
-        assert!(!linking.rested(None, &dialled), "the Reconnect was used up");
+        assert!(!linking.rested(None, &dialled), "the reconnect was used up");
+        linking.snapshots.publish(vec![reconnected(1)]);
+        assert!(linking.rested(None, &dialled));
+        assert!(!linking.rested(None, &dialled));
         let moved = Relay {
             address: "127.0.0.1:10".to_owned(),
             ..dialled.clone()
@@ -836,13 +865,13 @@ mod tests {
         assert_eq!(next(&mut linking), 2);
     }
 
-    /// A dial that tells `under_way` and then reaches nothing until the
-    /// test lets it go: no clock ends it.
-    fn held_dial(under_way: mpsc::Sender<()>) -> (Connect, mpsc::Sender<()>) {
+    /// A dial that tells `under_way` the address it dials and then
+    /// reaches nothing until the test lets it go: no clock ends it.
+    fn held_dial(under_way: mpsc::Sender<String>) -> (Connect, mpsc::Sender<()>) {
         let (let_go, held) = mpsc::channel::<()>();
         let held = Mutex::new(held);
-        let connect = move |_: &str, _: Duration| {
-            under_way.send(()).unwrap();
+        let connect = move |address: &str, _: Duration| {
+            under_way.send(address.to_owned()).unwrap();
             let _ = held.lock().unwrap().recv();
             Err(io::Error::other("let go"))
         };
@@ -939,6 +968,63 @@ mod tests {
         link.join().unwrap();
         assert!(heard.try_recv().is_err(), "nothing ended");
         drop(let_go);
+    }
+
+    /// #790 (#776, item 7): a dial under way to a relay's old address is
+    /// abandoned once the snapshot gives it another, which is dialled at
+    /// once; the monitor is told nothing, as the dial goes on under way,
+    /// and the log says why. The links' clock stands still and the dial
+    /// ends only when the test lets it, so nothing but the snapshot ends
+    /// it.
+    #[test]
+    fn a_dial_under_way_gives_way_to_an_address_edit() {
+        let (mut linking, heard, _directory) = linking();
+        linking.snapshots.publish(vec![waiting(false, false)]);
+        let (under_way, dials) = mpsc::channel();
+        let (connect, let_go) = held_dial(under_way);
+        linking.connect = connect;
+        let (snapshots, stopping) = (
+            Arc::clone(&linking.snapshots),
+            Arc::clone(&linking.stopping),
+        );
+        let (dispatch, log) = crate::tests::shared_log();
+        let link = thread::spawn(move || {
+            tracing::dispatcher::with_default(&dispatch, || linking.hold());
+        });
+        let first = dials.recv_timeout(GENEROUS).expect("a dial under way");
+        assert_eq!(first, "127.0.0.1:9");
+
+        let moved = Relay {
+            address: "127.0.0.1:10".to_owned(),
+            ..waiting(false, false)
+        };
+        snapshots.publish(vec![moved]);
+        let second = dials.recv_timeout(GENEROUS).expect("a dial at once");
+        assert_eq!(second, "127.0.0.1:10");
+        assert!(log().contains("relay dial abandoned"), "{}", log());
+        assert!(log().contains("why=\"address edited\""), "{}", log());
+        stopping.store(true, Ordering::Relaxed);
+        link.join().unwrap();
+        assert!(heard.try_recv().is_err(), "told something");
+        drop(let_go);
+    }
+
+    /// #776, item 3: a reconnect stored while the relay was dialled, or
+    /// linked, is used up by that dial or link: the wait after it is not
+    /// cut short by it.
+    #[test]
+    fn a_reconnect_stored_while_dialling_or_linked_is_used_up() {
+        let (mut linking, heard, _directory) = linking();
+        let dialled = Relay {
+            address: "no port".to_owned(),
+            ..reconnected(1)
+        };
+        linking.snapshots.publish(vec![dialled.clone()]);
+        linking.stopping.store(true, Ordering::Relaxed);
+        linking.turn(&dialled);
+        assert!(matches!(told(&heard)[..], [Heard::Down { .. }]));
+        linking.stopping.store(false, Ordering::Relaxed);
+        assert!(!linking.rested(None, &dialled), "the reconnect was used up");
     }
 
     /// What one turn of `linking` told its monitor, for a record that

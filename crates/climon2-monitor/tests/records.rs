@@ -24,6 +24,7 @@ fn relay(forgotten: bool) -> Relay {
         last_linked_at: None,
         disconnected: false,
         forgotten_by_relay: forgotten,
+        reconnects: 0,
     }
 }
 

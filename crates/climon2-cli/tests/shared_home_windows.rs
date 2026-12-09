@@ -1,6 +1,6 @@
 //! The Pair layer of HOME-01, HOME-02, HOME-05, HOME-06, HOME-08 and
 //! HOME-09, and of STO-03 and STO-05 as amended, on Windows (#709, #710,
-//! #762; spec #705). Two or more packaged hub monitors of one climon2 home
+//! #762, #790; spec #705). Two or more packaged hub monitors of one climon2 home
 //! link to one packaged relay over loopback, with real session daemons
 //! behind it, under the Windows Terminal model: no monitor holds the
 //! home's links, so each dials its own with the home's pairing, and the
@@ -25,6 +25,10 @@ mod support;
 /// HOME-02 at the Pair and Fault layers.
 #[path = "shared_home_windows/faults.rs"]
 mod faults;
+
+/// STO-05's reconnect and address edit, as amended on 2026-12-08.
+#[path = "shared_home_windows/reconnects.rs"]
+mod reconnects;
 
 use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock};
 use serde_json::{Value, json};

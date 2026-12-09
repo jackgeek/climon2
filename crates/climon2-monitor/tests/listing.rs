@@ -33,6 +33,7 @@ fn relay(name: &str, key: u8) -> Relay {
         last_linked_at: Some(2_000 + u64::from(key)),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     }
 }
 
