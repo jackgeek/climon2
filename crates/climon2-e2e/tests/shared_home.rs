@@ -16,16 +16,17 @@
 #[allow(dead_code)]
 mod support;
 
+/// HOME-02 at the Pair and Fault layers.
+#[path = "shared_home/faults.rs"]
+mod faults;
+
 /// STO-05's reconnect and address edit, as amended on 2026-12-08.
 #[path = "shared_home/reconnects.rs"]
 mod reconnects;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, hook_clock::StillClock};
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
+use nix::unistd::Pid;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -58,10 +59,6 @@ const TAKE_CONTROL: &str = "\x14";
 /// A bare Escape, which a modal takes once the next byte arrives: here a
 /// focus report, which is never a key.
 const ESCAPE: &str = "\x1b\x1b[I";
-/// How long a scenario waits for a relay to notice a link that went
-/// silent: its loss timer, with room for a loaded machine. It only ends a
-/// hung test.
-const SILENCE: Duration = Duration::from_secs(300);
 
 /// A hub paired with `relay`, by command with no monitor running, that
 /// knows it as `yak`.
@@ -307,78 +304,6 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
     assert!(log.matches(&gained).count() >= 4, "{log}");
     let lost = format!("hub monitor lost control of a session session={alpha}");
     assert!(log.matches(&lost).count() >= 3, "{log}");
-    hub.assert_clean();
-}
-
-/// HOME-02 at the Pair layer (spec #705, A3, A9, A10): while one monitor
-/// controls a remote session, a second exits, a third is killed outright
-/// and a fourth is suspended. The controlling monitor keeps control and
-/// goes on typing, and the relay stays linked: each ended connection's
-/// client instances leave, and no other's. A monitor started afterwards
-/// links with the home's pairing and no PIN.
-#[test]
-fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
-    let mut relay = RelayHome::start();
-    let hub = linked_with(&mut relay);
-    let alpha = watched(&relay.package, "Alpha");
-    let listed: [&[&str]; 2] = [&["yak", "Alpha"], &["yak", RELAYED]];
-    let paired = record(&hub)["public_key"].clone();
-    let (mut controlling, _) = settled(&hub, &listed);
-    let (exiting, _) = settled(&hub, &listed);
-    let (mut killed, killed_pid) = settled(&hub, &listed);
-    let (suspended, suspended_pid) = settled(&hub, &listed);
-    // The pairing command's check link, then each monitor's own.
-    says(&relay.package, "relay", "relay link up", 5);
-    relay.wait_for(LINKED);
-    // Control is taken last, after every monitor's initial selection.
-    controlling.send(ESCAPE).unwrap();
-    take(&relay, &mut controlling, "Alpha", "LIVE-1");
-    let mut typed = Vec::new();
-
-    let mut untouched = |controlling: &mut Terminal, relay: &RelayHome, text: &str| {
-        types(relay, controlling, "Alpha", text, &mut typed);
-        let screen = controlling.screen();
-        let top = screen.lines().next().unwrap_or_default();
-        assert!(top.contains("| Controlling"), "{screen}");
-        assert!(controlled(relay, &alpha));
-        let bar = relay.row(0);
-        assert!(bar.starts_with(" Linked with "), "{bar}");
-    };
-    let ended = |relay: &RelayHome| times(&relay.package, "relay", " ended: ");
-
-    leave(exiting);
-    says(&relay.package, "relay", "ended: hub monitor stopped", 1);
-    untouched(&mut controlling, &relay, "after the exit");
-
-    let before = ended(&relay);
-    kill(killed_pid, Signal::SIGKILL).unwrap();
-    killed.wait_exit(TIMEOUT).unwrap();
-    says(&relay.package, "relay", " ended: ", before + 1);
-    untouched(&mut controlling, &relay, "after the kill");
-
-    // A suspended monitor's link goes silent: the relay ends it once its
-    // loss timer runs out, and no other.
-    let before = ended(&relay);
-    kill(suspended_pid, Signal::SIGSTOP).unwrap();
-    let deadline = Instant::now() + SILENCE;
-    while ended(&relay) == before {
-        assert!(Instant::now() < deadline, "the silent link was kept");
-        thread::sleep(Duration::from_millis(100));
-    }
-    untouched(&mut controlling, &relay, "after the suspension");
-
-    // A monitor started later links with no PIN.
-    let links = times(&relay.package, "relay", "relay link up");
-    let (later, _) = start(&hub, &listed);
-    assert!(times(&relay.package, "relay", "relay link up") > links);
-    assert_eq!(record(&hub)["public_key"], paired);
-
-    kill(suspended_pid, Signal::SIGCONT).unwrap();
-    for monitor in [controlling, suspended, later] {
-        leave(monitor);
-    }
-    finish(&relay.package);
-    relay.stop();
     hub.assert_clean();
 }
 

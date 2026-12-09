@@ -432,6 +432,18 @@ not leave the relay shown as Linked. The roster's own look is driven by
 hand, so no clock bounds it. HOME-09's linked monitor that keeps its link
 on the mark is built at the Monitor layer.
 
+HOME-02 is built at the Fault layer too
+([#763](https://github.com/jackgeek/climon2/issues/763)). The monitor
+killed outright and the one suspended are the faults: a kill signal, or
+`TerminateProcess` on Windows, and a stop signal, or every thread
+suspended on Windows. The relay's clock and every monitor's links' clock
+stand still from before each process starts, so the suspended monitor's
+last unit is heard at 0. With the relay's clock at 14.999 seconds its log
+shows both remaining links kept, and the controlling monitor types; at 15
+seconds the relay ends the silent link alone, with one monitor still
+linked. A release archive has no hook, and there the loss is only waited
+for.
+
 Each running monitor writes its own status file in `links/status/`
 ([#792](https://github.com/jackgeek/climon2/issues/792)): its process ID,
 its monitor instance ID and what each relay's link thread last reported,
@@ -450,7 +462,7 @@ seconds have passed. The reasons with `Relay full` and with `Awaiting
 resources` from the relay's budget name `c2 monitor list`, checked at the
 Monitor layer for HOME-04 and HOME-05.
 
-Not built yet: HOME-02 and HOME-09 at the Fault layer.
+Not built yet: HOME-09 at the Fault layer.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor's watcher reads the store again every quarter of a second, in
