@@ -235,7 +235,13 @@ what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
 while a dial its user asked for is under way, where next is
 redialling or retrying every minute with the next attempt in whole seconds,
 the machine to upgrade, or that the relay is not dialled until it is
-reconnected or paired again. Otherwise it shows one state mark per relay, `●`
+reconnected or paired again. With `Relay full` the reason is followed by
+`(see c2 monitor list)`, the one place that lists the home's monitors holding
+the relay's slots ([#781](https://github.com/jackgeek/climon2/issues/781),
+item 3): `○ buildbox: relay full (see c2 monitor list); retrying every minute,
+next attempt in 60s`. A session stream the relay refuses as out of resources
+says it the same way in its `Awaiting resources` row's reason: `relay out of
+resources (see c2 monitor list)`. Otherwise it shows one state mark per relay, `●`
 while linked and `○` while not. Enter on such a row opens its retained
 history read-only as for any disconnected row
 ([below](#confirmed-selection-and-history)): the status slot says the label,
