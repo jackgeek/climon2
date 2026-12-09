@@ -76,6 +76,7 @@ fn relay() -> Relay {
         last_linked_at: None,
         disconnected: true,
         forgotten_by_relay: false,
+        reconnects: 0,
     }
 }
 

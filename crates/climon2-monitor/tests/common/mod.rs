@@ -689,6 +689,7 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
         last_linked_at: Some(1),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     };
     (relay, own)
 }

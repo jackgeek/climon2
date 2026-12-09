@@ -95,6 +95,24 @@ impl Dialling {
         assert!(self.relay.dialled_within(WAIT), "a dial at {wait:?}");
     }
 
+    /// Renames the relay `name` from the monitor's links dialog, and
+    /// steps the monitor until it shows the name: its latest look holds
+    /// every change stored before the rename (#776).
+    fn renamed(&mut self, name: &str) {
+        let rename = Change::Edit {
+            name: Some(name.to_owned()),
+            address: None,
+        };
+        let rename = Action::Link(Linking::Relay(self.key(), rename));
+        self.monitor.act(rename, Instant::now(), &Fake);
+        let deadline = Instant::now() + WAIT;
+        while self.monitor.relays()[0].name != name {
+            assert!(Instant::now() < deadline, "never renamed {name}");
+            self.monitor.step(&climon2_monitor::System, &Fake);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn leave(mut self) {
         leave(&mut self.monitor);
     }
@@ -233,7 +251,8 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
 /// LOSS-08 (K11): while the relay waits to be dialled again, Reconnect
 /// dials it at once, and so does an edit of its address, which is dialled.
 /// Neither resets the backoff, and Reconnect while linked dials nothing
-/// more.
+/// more: the link uses it up once its monitor has read it in the store
+/// (#776, item 3).
 #[test]
 fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
     let mut dialling = Dialling::new(STEADY);
@@ -248,6 +267,7 @@ fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
     let served = dialling.relay.serve(own);
     dialling.until(LinkState::Linked);
     dialling.monitor.act(reconnect, Instant::now(), &Fake);
+    dialling.renamed("yak");
     served.drop_link();
     dialling.redials_in(SECOND, "link lost");
     assert!(
