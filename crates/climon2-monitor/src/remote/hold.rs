@@ -621,15 +621,15 @@ impl Linking {
     }
 
     /// Whether a reconnect asked for a dial at once: the snapshot's
-    /// reconnects counter is not the one last taken, which it takes. A
+    /// reconnects counter is not the one last taken, which it takes; a
+    /// record gone from the snapshot asks nothing. A
     /// reconnect raised it, or a new pairing started it afresh, which
     /// dials at once anyway (#776, items 3 and 4). The monitor then hears
     /// that it dials.
     fn woken(&self) -> bool {
-        let Some(current) = self.current() else {
-            return false;
-        };
-        let woken = self.reconnects.replace(current.reconnects) != current.reconnects;
+        let taken = self.reconnects.get();
+        let seen = self.current().map_or(taken, |current| current.reconnects);
+        let woken = self.reconnects.replace(seen) != seen;
         self.woke.set(self.woke.get() | woken);
         woken
     }
