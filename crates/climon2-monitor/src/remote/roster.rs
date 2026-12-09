@@ -104,7 +104,6 @@ impl Remote {
         self.reports.remove(relay);
         self.rows.remove(relay);
         self.links.count(self.relays.len());
-        self.wakes.remove(relay);
         self.closing.retain(|thread| !thread.is_finished());
         if let Some(thread) = self.threads.remove(relay) {
             thread
@@ -127,7 +126,6 @@ impl Remote {
         let number = self.numbered;
         let (held, handle) = super::hold::one(&self.home, record, &self.shared, number)?;
         self.numbered += 1;
-        self.wakes.insert(key, held.wake);
         self.streams.insert(key, held.relayed);
         let ending = held.ending;
         let thread = super::Thread {
@@ -191,6 +189,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+            reconnects: 0,
         }
     }
 

@@ -190,6 +190,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+            reconnects: 0,
         };
         remote.know(&record);
         let linked = Heard::Linked {
@@ -210,7 +211,6 @@ mod tests {
         assert!(remote.moved().is_empty(), "rows stay live over the link");
         remote.snapshots.publish(vec![record]);
         remote.stored();
-        remote.reconnect(&key);
         assert_eq!(remote.state(&key), Some(LinkState::Linked));
         assert_eq!(remote.listed()[0].state, "Linked");
         assert!(remote.moved().is_empty(), "the rows never moved");
