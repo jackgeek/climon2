@@ -50,6 +50,7 @@ use std::{
 };
 
 mod counted;
+mod derived;
 mod notice;
 mod pairing;
 mod published;
@@ -58,6 +59,7 @@ mod shown;
 mod watch;
 mod withdrawn;
 
+pub(crate) use derived::{Derived, derived};
 pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;

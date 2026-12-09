@@ -54,6 +54,18 @@ pub(super) fn tried(path: PathBuf) -> io::Result<Lock> {
     }
 }
 
+/// The lock file at `path`, opened to read while letting no one write it:
+/// none when its holder's open, which writes, bars that. Any number of such
+/// opens share it, and while one lasts a taker's open, which writes, is
+/// refused as busy. Deleting it stays allowed, so that a monitor ending
+/// cleanly can remove its lock file meanwhile.
+pub(super) fn shared(path: &Path) -> io::Result<Option<File>> {
+    match open(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE) {
+        Err(error) if busy(&error) => Ok(None),
+        opened => plain(opened?, path).map(Some),
+    }
+}
+
 /// Always: the holder's open shares no delete, so while it lasts nothing
 /// deletes the file at `path` or gives another file its name, and the open
 /// was made by that name.

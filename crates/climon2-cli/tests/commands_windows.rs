@@ -486,90 +486,188 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     );
 }
 
-/// CMD-04 (CM21, CM23; spec #705, M7) and STO-07 (ST7): `list` shows each
-/// relay's name, state, release, address, last link and fingerprint, and
-/// `--json` adds the pairing date and why a link is down. No monitor
-/// holds the links, so none writes the home's one status file: with a
-/// monitor linked as with none, `list` gives what the store knows, a
-/// disconnect included, and STATE and VERSION of a connected relay are
-/// `-`. A `links\links-status.json` and a `links\monitor.lock` left by an
-/// earlier build are ignored. #712 gives `list` each monitor's live state.
+/// Waits until `c2 m l --json` lists the first relay with running
+/// monitors that satisfy `done`, and gives that relay as listed.
+fn monitors_until(hub: &Hub, done: impl Fn(&[Value]) -> bool) -> Value {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let first = listed(hub).remove(0);
+        if done(first["monitors"].as_array().unwrap()) {
+            return first;
+        }
+        assert!(Instant::now() < deadline, "listed as {first}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The names of the files in `links`' status folder, sorted, but for a
+/// write's temporary file.
+fn status_files(links: &std::path::Path) -> Vec<String> {
+    let entries = fs::read_dir(links.join("status")).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// CMD-04 (#793; spec #705 as amended on 2026-12-08; resolutions #779 and
+/// #780) and STO-07 (ST7): with no monitor running, `list` gives the
+/// store's one row for the relay, with `-` under MONITOR. Two monitors in
+/// different states give two rows, by process ID, each with its own
+/// state, release and why: after the relay restarts, one dials again at
+/// once and links, the other waits out a 30-second backoff. A monitor
+/// killed outright gives no row, and its files stay, `list` deleting
+/// nothing. A relay its user disconnects is the store's one row, whatever
+/// runs. A suspended monitor shows `Not responding` once its file is more
+/// than 15 seconds old, and its state again once it runs. With every
+/// monitor gone the store's row is left. A `links\links-status.json` and a
+/// `links\monitor.lock` left by an earlier build are ignored.
 #[test]
-fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
-    outside(
-        "cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            let record = records(&hub).remove(0);
-            let unknown = json!({
-                "name": host_name(),
-                "state": null,
-                "version": null,
-                "address": relay.listen().to_string(),
-                "last_linked_at": record["last_linked_at"],
-                "fingerprint": fingerprint(record["relay_public_key"].as_str().unwrap()),
-                "paired_at": record["paired_at"],
-                "why": null,
-            });
-            assert_eq!(listed(&hub).remove(0), unknown);
+fn cmd_04_list_gives_a_row_for_each_running_monitor() {
+    outside("cmd_04_list_gives_a_row_for_each_running_monitor", || {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        let record = records(&hub).remove(0);
+        let stored = json!({
+            "name": host_name(),
+            "state": null,
+            "version": null,
+            "address": relay.listen().to_string(),
+            "last_linked_at": record["last_linked_at"],
+            "fingerprint": fingerprint(record["relay_public_key"].as_str().unwrap()),
+            "paired_at": record["paired_at"],
+            "why": null,
+            "monitors": [],
+        });
+        assert_eq!(listed(&hub).remove(0), stored);
 
-            // What an earlier build's monitor, killed outright, left.
-            let links = hub.home.home().join("links");
-            let stale = json!({"version": 1, "relays": [{
-                "relay_public_key": record["relay_public_key"],
-                "state": "Linked",
-                "release": "0.0.1",
-            }]});
-            fs::write(links.join("links-status.json"), stale.to_string()).unwrap();
-            fs::write(links.join("monitor.lock"), "pid 1").unwrap();
-            assert_eq!(listed(&hub).remove(0), unknown);
+        // What an earlier build's monitor, killed outright, left.
+        let links = hub.home.home().join("links");
+        let stale = json!({"version": 1, "relays": [{
+            "relay_public_key": record["relay_public_key"],
+            "state": "Linked",
+            "release": "0.0.1",
+        }]});
+        fs::write(links.join("links-status.json"), stale.to_string()).unwrap();
+        fs::write(links.join("monitor.lock"), "pid 1").unwrap();
+        assert_eq!(listed(&hub).remove(0), stored);
 
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 2);
-            let linked = listed(&hub).remove(0);
+        let mut quick = hub.monitor(MODEL);
+        lists(&mut quick, &[&[RELAYED]]);
+        let quick_pid = processes::one(&hub.package.folder, "climon2-monitor.exe");
+        let slow = json!({"monitor": {
+            "show_key_hints": false,
+            "limits": {"retry": {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}},
+        }});
+        fs::write(hub.home.home().join("config.jsonc"), slow.to_string()).unwrap();
+        let mut patient = hub.monitor(MODEL);
+        lists(&mut patient, &[&[RELAYED]]);
+        let linked =
+            |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
+        let both = monitors_until(&hub, |monitors| {
+            monitors.len() == 2 && monitors.iter().all(linked)
+        });
+        let pids: Vec<_> = both["monitors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|monitor| monitor["pid"].as_u64().unwrap())
+            .collect();
+        assert!(pids[0] < pids[1], "by process ID: {both}");
+        assert!(pids.contains(&u64::from(quick_pid)), "{both}");
+        let other = pids.iter().find(|pid| **pid != u64::from(quick_pid));
+        let patient_pid = u32::try_from(*other.unwrap()).unwrap();
+        assert_eq!((&both["state"], &both["why"]), (&Value::Null, &Value::Null));
+        for monitor in both["monitors"].as_array().unwrap() {
             assert_eq!(
-                (&linked["state"], &linked["version"], &linked["why"]),
-                (&Value::Null, &Value::Null, &Value::Null)
+                monitor["instance"].as_str().map(str::len),
+                Some(32),
+                "{both}"
             );
-            assert!(linked["last_linked_at"].as_u64() >= record["last_linked_at"].as_u64());
-            let table = hub.ran(&["m", "l"]);
-            let lines: Vec<_> = table.lines().collect();
-            assert!(
-                lines[0].starts_with("NAME") && lines[0].ends_with("LAST LINKED  FINGERPRINT"),
-                "{table}"
-            );
-            assert!(lines[1].starts_with(&host_name()), "{table}");
-            assert!(!lines[1].contains("Linked"), "{table}");
+            assert_eq!(monitor["why"], Value::Null, "{both}");
+        }
 
-            silent(&hub.c2(&["m", "d", &host_name()], ""));
-            let down = listed_as(&hub, json!("Disconnected"));
-            assert_eq!(down["why"], "disconnected");
-            silent(&hub.c2(&["m", "r", &host_name()], ""));
-            relay.wait_for(LINKED);
-            assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
+        relay.restart(|| ());
+        let mine = |monitors: &[Value], pid: u32| {
+            monitors
+                .iter()
+                .find(|monitor| monitor["pid"] == u64::from(pid))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let apart = monitors_until(&hub, |monitors| {
+            let waiting = mine(monitors, patient_pid);
+            monitors.len() == 2
+                && linked(&mine(monitors, quick_pid))
+                && waiting["state"] == "Link lost"
+                && waiting["version"] == Value::Null
+                && waiting["why"] == "relay stopping"
+        });
+        let table = hub.ran(&["m", "l"]);
+        let lines: Vec<_> = table.lines().collect();
+        assert_eq!(lines.len(), 3, "{table}");
+        assert!(
+            lines[0].starts_with("NAME") && lines[0].contains("  MONITOR  STATE  "),
+            "{table}"
+        );
+        for (line, monitor) in lines[1..].iter().zip(apart["monitors"].as_array().unwrap()) {
+            let cells: Vec<_> = line
+                .split("  ")
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            let state = monitor["state"].as_str().unwrap();
+            let pid = monitor["pid"].to_string();
+            assert_eq!(cells[..3], [host_name().as_str(), &pid, state], "{table}");
+            assert!(line.contains(&relay.listen().to_string()), "{table}");
+        }
 
-            let pid = processes::one(&hub.package.folder, "climon2-monitor.exe");
-            climon2_test_term::end_process(pid);
-            drop(monitor);
-            assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
-            let lock = fs::read_to_string(links.join("monitor.lock")).unwrap();
-            assert_eq!(lock, "pid 1", "the leftover lock was written");
-            let status = fs::read_to_string(links.join("links-status.json")).unwrap();
-            assert_eq!(status, stale.to_string(), "the leftover status was written");
-            // The test's own files have no private descriptor, which the
-            // home's check at its end asks of every file.
-            for leftover in ["monitor.lock", "links-status.json"] {
-                fs::remove_file(links.join(leftover)).unwrap();
-            }
-            relay.stop();
-        },
-    );
+        climon2_test_term::end_process(quick_pid);
+        drop(quick);
+        let kept = status_files(&links);
+        let one = monitors_until(&hub, |monitors| monitors.len() == 1);
+        assert_eq!(one["monitors"][0]["pid"], u64::from(patient_pid), "{one}");
+        assert_eq!(status_files(&links), kept, "list deleted a file");
+
+        silent(&hub.c2(&["m", "d", &host_name()], ""));
+        let marked = listed_as(&hub, json!("Disconnected"));
+        assert_eq!(marked["why"], "disconnected", "{marked}");
+        assert_eq!(marked["monitors"], json!([]), "{marked}");
+        silent(&hub.c2(&["m", "r", &host_name()], ""));
+        monitors_until(&hub, |monitors| monitors.len() == 1);
+
+        processes::suspend(patient_pid);
+        let silent_one = monitors_until(&hub, |monitors| {
+            monitors.len() == 1 && monitors[0]["state"] == "Not responding"
+        });
+        assert_eq!(
+            silent_one["monitors"][0]["version"],
+            Value::Null,
+            "{silent_one}"
+        );
+        processes::resume(patient_pid);
+        monitors_until(&hub, |monitors| {
+            monitors.len() == 1 && monitors[0]["state"] != "Not responding"
+        });
+
+        hub.leave(patient);
+        monitors_until(&hub, <[Value]>::is_empty);
+        let lock = fs::read_to_string(links.join("monitor.lock")).unwrap();
+        assert_eq!(lock, "pid 1", "the leftover lock was written");
+        let status = fs::read_to_string(links.join("links-status.json")).unwrap();
+        assert_eq!(status, stale.to_string(), "the leftover status was written");
+        // The test's own files have no private descriptor, which the
+        // home's check at its end asks of every file.
+        for leftover in ["monitor.lock", "links-status.json"] {
+            fs::remove_file(links.join(leftover)).unwrap();
+        }
+        relay.stop();
+    });
 }
 
 /// PAIR-09 (CM11-12): with no `--name`, a relay whose suggested name
