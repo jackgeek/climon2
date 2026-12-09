@@ -23,9 +23,17 @@ const GIVE_UP: Duration = Duration::from_secs(300);
 
 /// What a test build's relay logs once a connection's thread, with its
 /// clock standing still `at` milliseconds past its origin, has evaluated
-/// the link's timers and kept the link (`hook_clock::kept`).
-fn kept(at: u64) -> String {
-    format!("test hook: link kept at {at} ms on a clock standing still")
+/// the link's silence and kept the link, having last heard a unit at
+/// `heard` (`hook_clock::link_kept_line`). It is said once for each
+/// reading and last unit heard.
+fn kept(at: u64, heard: u64) -> String {
+    format!("test hook: link kept at {at} ms, last heard at {heard} ms, on a clock standing still")
+}
+
+/// The start of every line [`kept`] gives for a reading of `at`
+/// milliseconds, whenever the link last heard a unit.
+fn kept_at(at: u64) -> String {
+    format!("test hook: link kept at {at} ms, last heard at ")
 }
 
 /// How the relay logs a connection it lost, with `still` monitors of the
@@ -120,17 +128,19 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
             match relays.clock.as_ref() {
                 Some(clock) => {
                     clock.set(SILENCE_MS - 1);
-                    // Both connections' threads evaluated their timers
-                    // then.
-                    says(&relay.home, "relay", &kept(SILENCE_MS - 1), 2);
+                    // Both connections' threads kept their links then, each
+                    // last heard at 0.
+                    says(&relay.home, "relay", &kept(SILENCE_MS - 1, 0), 2);
                     assert_eq!(ended(&relay), before, "lost before the silence limit");
                     untouched(&mut controlling, &relay, "on the limit's eve");
                     clock.set(SILENCE_MS);
                     says(&relay.home, "relay", " ended: ", before + 1);
-                    says(&relay.home, "relay", &kept(SILENCE_MS), 1);
+                    says(&relay.home, "relay", &kept_at(SILENCE_MS), 1);
                     let log = logged(&relay.home, "relay");
-                    assert_eq!(log.matches(&kept(SILENCE_MS - 1)).count(), 2, "{log}");
-                    assert_eq!(log.matches(&kept(SILENCE_MS)).count(), 1, "{log}");
+                    assert_eq!(log.matches(&kept(SILENCE_MS - 1, 0)).count(), 2, "{log}");
+                    // Only the controlling link was kept: the silent one, last
+                    // heard at 0, was not.
+                    assert_eq!(log.matches(&kept(SILENCE_MS, 0)).count(), 0, "{log}");
                 }
                 None => {
                     let deadline = Instant::now() + GIVE_UP;
