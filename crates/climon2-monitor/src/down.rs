@@ -112,6 +112,11 @@ pub(crate) fn dialling(relay: &str) -> String {
 /// overlay say.
 pub(crate) const DIALLING: &str = "dialling";
 
+/// Where a hub user finds the monitors of the home that hold a relay's
+/// slots or its budget (#781, item 3): said after why with `Relay full`
+/// and with a stream awaiting the relay's resources.
+pub(crate) const SEE_LIST: &str = " (see c2 monitor list)";
+
 /// Why the link to the relay called `relay` is down after `ending`, and
 /// what happens next, dialled again at `next`, if ever, on the links'
 /// clock, which reads `now`: as the strip and the links dialog's detail
@@ -121,7 +126,8 @@ pub(crate) fn reason(relay: &str, ending: Ending, next: Option<Instant>, now: In
         Some(next) => redialled(relay, ending, next.saturating_duration_since(now)),
         None => stopped(ending).to_owned(),
     };
-    format!("{}; {then}", ending.why)
+    let listed = ["", SEE_LIST][usize::from(ending.label == Label::RelayFull)];
+    format!("{}{listed}; {then}", ending.why)
 }
 
 /// What happens next to a relay called `relay` dialled again in `wait`
@@ -273,7 +279,7 @@ mod tests {
             (
                 closed(RelayClose::Full),
                 at(60 * SECOND),
-                "relay full; retrying every minute, next attempt in 60s",
+                "relay full (see c2 monitor list); retrying every minute, next attempt in 60s",
             ),
             (
                 closed(RelayClose::Cut),

@@ -482,7 +482,10 @@ const CAUSES: [(Cause, &str); 6] = [
         Cause::UnsupportedRevision,
         "the relay does not support its client interface",
     ),
-    (Cause::OutOfResources, "relay out of resources"),
+    (
+        Cause::OutOfResources,
+        "relay out of resources (see c2 monitor list)",
+    ),
     (
         Cause::ClientFailed,
         "the relay cannot start the session's client",
@@ -1116,7 +1119,7 @@ mod tests {
             (
                 Cause::OutOfResources,
                 "",
-                "relay out of resources",
+                "relay out of resources (see c2 monitor list)",
                 Retry::Admission,
             ),
             (

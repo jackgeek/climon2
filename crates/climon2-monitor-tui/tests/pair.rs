@@ -282,9 +282,9 @@ fn cmd_03_the_link_commands_fail_with_their_reasons() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), forgotten);
 }
 
-/// CMD-04 (CM21, CM23): `list` prints the table and `list --json` one line
-/// of JSON; with no monitor running, a connected relay's state and release
-/// are `-`. A damaged store fails every link command with 125 (CM20).
+/// CMD-04 (CM21, CM23; #793): `list` prints the table and `list --json`
+/// one line of JSON; with no monitor running, a connected relay has one
+/// row, its monitor, state and release `-`. A damaged store fails every link command with 125 (CM20).
 #[test]
 fn cmd_04_list_prints_the_remembered_relays() {
     let root = tempfile::tempdir().unwrap();
@@ -297,15 +297,17 @@ fn cmd_04_list_prints_the_remembered_relays() {
     assert_eq!(
         table,
         format!(
-            "NAME      STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
-             buildbox  -      -        127.0.0.1:9  never        {print}\n"
+            "NAME      MONITOR  STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
+             buildbox  -        -      -        127.0.0.1:9  never        {print}\n"
         )
     );
     let output = run_in(&root_path, &["list", "--json"], "");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let json = String::from_utf8(output.stdout).unwrap();
     assert!(
-        json.contains(r#""paired_at":1"#) && json.contains(r#""why":null"#),
+        json.contains(r#""paired_at":1"#)
+            && json.contains(r#""why":null"#)
+            && json.contains(r#""monitors":[]"#),
         "{json}"
     );
 

@@ -15,10 +15,12 @@ prints `paired with <name> (key fingerprint <fingerprint>)`, adding
 taken and a suffix given. `pair --name <name>` names the relay. A PIN that
 is not 8 digits, and every pairing failure, exit 125. `forget`, `edit`,
 `disconnect` and `reconnect` (#507, #513) change a remembered relay,
-print nothing and exit 0; `list` prints NAME, STATE, VERSION, ADDRESS,
-LAST LINKED and FINGERPRINT, `-` for what is not known and the last link
-as a day in UTC, and `list --json` one line of JSON with the pairing date
-and why a link is down (`src/commands/mod.rs`). The same link commands
+print nothing and exit 0; `list` prints NAME, MONITOR, STATE, VERSION,
+ADDRESS, LAST LINKED and FINGERPRINT, one row per running monitor and
+relay (#793), `-` for what is not known and the last link as a day in UTC,
+and `list --json` one line of JSON with the pairing date, what the store
+says, and a `monitors` array of `{pid, instance, state, version, why}`
+(`src/commands/mod.rs`). `list` logs to the CLI's general log. The same link commands
 run on Windows (#549).
 
 It holds what belongs to a terminal and to no other device: checking that
