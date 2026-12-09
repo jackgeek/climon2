@@ -455,9 +455,7 @@ impl Linking {
         linked: &mut Option<Linked>,
     ) -> (Next, Option<Withdrawn>) {
         #[cfg(feature = "test-hooks")]
-        if matches!(end.link(), Link::Established(_)) {
-            crate::hooks::link_kept();
-        }
+        crate::hooks::link_kept(end.quiet());
         let sent = self.heard(end, relay, linked);
         let withdrawn = self.withdrawn(relay);
         self.contradicts(relay, withdrawn, linked.is_some());

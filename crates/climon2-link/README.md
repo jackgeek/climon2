@@ -287,6 +287,9 @@ that chose a revision for a link connection, to the
   the order they ended.
 - `violations()` takes the session streams the other end has broken a rule
   of since the last call, described [below](#violations).
+- `quiet()` gives how long an established link had heard no unit at its
+  last step, and nothing while it is not established. Only a test build's
+  hook reads it, to say when the link last heard a unit (#807).
 
 Every framing, Hello or Close rule broken is a protocol violation: the end
 sends Close with "protocol violation" and closes. A unit that does not
