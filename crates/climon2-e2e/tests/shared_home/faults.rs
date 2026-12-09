@@ -52,6 +52,9 @@ impl RelayClock {
     /// What names the clock to the relay: nothing against a release
     /// archive, which has no hook to read it.
     fn hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
         let file = self
             .clock
             .as_ref()
