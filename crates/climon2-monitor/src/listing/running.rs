@@ -95,11 +95,11 @@ mod tests {
     use super::*;
 
     /// Makes the lock file at `path` one whose lock can't be tried: a link
-    /// on Unix, which is never followed, and a folder on Windows.
+    /// on Unix, which is never followed, and a folder elsewhere.
     fn untestable(path: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink("elsewhere", path).unwrap();
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         fs::create_dir(path).unwrap();
     }
 
