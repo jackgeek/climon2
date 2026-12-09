@@ -189,8 +189,6 @@ pub(crate) struct Remote {
     rows: BTreeMap<PublicKey, Standing>,
     /// The links' clock.
     clock: LinkClock,
-    /// Raised to dial a relay at once.
-    wakes: BTreeMap<PublicKey, Arc<AtomicBool>>,
     stopping: Arc<AtomicBool>,
     /// Each relay's link thread.
     threads: BTreeMap<PublicKey, Thread>,
@@ -266,7 +264,6 @@ impl Remote {
             reports: BTreeMap::new(),
             rows: BTreeMap::new(),
             clock,
-            wakes: BTreeMap::new(),
             streams: Relays::default(),
             stopping,
             threads: BTreeMap::new(),
@@ -404,15 +401,6 @@ impl Remote {
         self.standing(relay) == Some(Standing::Linked)
     }
 
-    /// Asks `relay`'s link thread to dial at once, if it waits to be
-    /// dialled again: it says so itself when it does. Nothing is shown
-    /// before it says (#789).
-    pub(crate) fn reconnect(&self, relay: &PublicKey) {
-        if let Some(wake) = self.wakes.get(relay) {
-            wake.store(true, Ordering::Relaxed);
-        }
-    }
-
     /// Every link closes as "hub monitor stopped", and none is dialled
     /// again.
     pub(crate) fn stop(&self) {
@@ -529,8 +517,6 @@ struct Shared {
 struct Held {
     /// Its session streams.
     relayed: Arc<crate::relayed::Relayed>,
-    /// Raised to dial at once.
-    wake: Arc<AtomicBool>,
     /// Raised to tell it to end.
     ending: Arc<AtomicBool>,
 }
@@ -595,7 +581,6 @@ mod tests {
             reports: BTreeMap::new(),
             rows: BTreeMap::new(),
             clock: Arc::clone(&clock),
-            wakes: BTreeMap::new(),
             stopping: Arc::clone(&stopping),
             threads: threads.collect(),
             closing: Vec::new(),
@@ -740,6 +725,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+            reconnects: 0,
         }
     }
 

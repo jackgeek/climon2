@@ -134,6 +134,7 @@ fn relay(number: usize) -> Relay {
         last_linked_at: Some(1_795_000_600),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     }
 }
 
@@ -159,7 +160,8 @@ fn relay_record(relay_key: &str) -> String {
     format!(
         "{{\"name\":\"build box\",\"address\":\"10.0.0.7:7222\",\"relay_public_key\":\"{relay_key}\",\
          \"public_key\":\"{KEY_B}\",\"private_key\":\"{KEY_C}\",\"paired_at\":1795000000,\
-         \"last_linked_at\":1795000600,\"disconnected\":true,\"forgotten_by_relay\":true}}"
+         \"last_linked_at\":1795000600,\"disconnected\":true,\"forgotten_by_relay\":true,\
+         \"reconnects\":3}}"
     )
 }
 
@@ -199,6 +201,7 @@ fn sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json() {
             last_linked_at: Some(1_795_000_600),
             disconnected: true,
             forgotten_by_relay: true,
+            reconnects: 3,
         })
         .unwrap();
     pairing::save_relays(&files, &relays).unwrap();
@@ -221,6 +224,7 @@ fn sto01_saved_relays_are_read_back() {
             relay_record(KEY_B)
                 .replace("1795000600", "null")
                 .replace("true", "false")
+                .replace(":3}", ":0}")
         )),
     );
     let relays = pairing::load_relays(&files).unwrap();
@@ -235,13 +239,34 @@ fn sto01_saved_relays_are_read_back() {
     assert_eq!(first.paired_at, 1_795_000_000);
     assert_eq!(first.last_linked_at, Some(1_795_000_600));
     assert!(first.disconnected);
+    assert_eq!(first.reconnects, 3);
     assert_eq!(second.relay_public_key.as_bytes(), &bytes_b());
     assert_eq!(second.last_linked_at, None);
     assert!(!second.disconnected);
+    assert_eq!(second.reconnects, 0);
 
     let rewritten = Files::default();
     pairing::save_relays(&rewritten, &relays).unwrap();
     assert_eq!(rewritten.text(RELAYS_FILE), files.text(RELAYS_FILE));
+}
+
+/// #790 (#776, item 8): a record written before the reconnects counter
+/// was added reads with the counter at zero, not as a damaged store; the
+/// next write adds it.
+#[test]
+fn sto01_a_record_without_the_reconnects_counter_reads_as_zero() {
+    let files = Files::holding(
+        RELAYS_FILE,
+        &relays_file(&relay_record(KEY_A).replace(",\"reconnects\":3", "")),
+    );
+    let relays = pairing::load_relays(&files).unwrap();
+    assert_eq!(relays.records()[0].reconnects, 0);
+    let rewritten = Files::default();
+    pairing::save_relays(&rewritten, &relays).unwrap();
+    assert_eq!(
+        rewritten.text(RELAYS_FILE).unwrap(),
+        relays_file(&relay_record(KEY_A).replace(":3}", ":0}"))
+    );
 }
 
 /// STO-01 (Contract): the relay's `hub-monitors.json` holds each remembered
@@ -386,6 +411,8 @@ fn sto02_a_damaged_file_is_an_error_and_never_an_empty_store() {
         relays_file(&relay_record(KEY_A)).replace("\"disconnected\":true", "\"extra\":true"),
         relays_file(&relay_record(KEY_A)).replace(",\"disconnected\":true", ""),
         relays_file(&relay_record(KEY_A)).replace("1795000000", "-1"),
+        relays_file(&relay_record(KEY_A)).replace(":3}", ":-1}"),
+        relays_file(&relay_record(KEY_A)).replace(":3}", ":null}"),
         relays_file(&relay_record(KEY_A)).replace("1795000000", "\"today\""),
         relays_file(&relay_record(&KEY_A[..62])),
         relays_file(&relay_record(&format!("{KEY_A}00"))),

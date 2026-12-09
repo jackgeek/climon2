@@ -36,6 +36,7 @@ fn relay(name: &str, key: u8) -> Relay {
         last_linked_at: Some(9),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     }
 }
 
@@ -69,6 +70,7 @@ type Fields = (
     Option<u64>,
     bool,
     bool,
+    u64,
 );
 
 fn fields(record: &Relay) -> Fields {
@@ -82,6 +84,7 @@ fn fields(record: &Relay) -> Fields {
         record.last_linked_at,
         record.disconnected,
         record.forgotten_by_relay,
+        record.reconnects,
     )
 }
 
@@ -105,8 +108,11 @@ fn edit_name(name: &str) -> Edit {
 
 /// CM16, CM19, DLG-03 (D12): `disconnect` marks the relay it names
 /// disconnected and `reconnect` clears the mark, by name or by fingerprint
-/// prefix; doing either again changes nothing and succeeds. Every other
-/// field, and every other relay, is kept.
+/// prefix; a disconnect again changes nothing and succeeds. Each reconnect
+/// raises the relay's reconnects counter by one, whatever the record said
+/// before, so that a reconnect of a relay that is only waiting to redial
+/// changes it too (#790; #776, item 1). Every other field, and every other
+/// relay, is kept.
 #[test]
 fn cmd_03_disconnect_and_reconnect_mark_only_the_relay_named() {
     let (_directory, home) = home();
@@ -120,15 +126,15 @@ fn cmd_03_disconnect_and_reconnect_mark_only_the_relay_named() {
 
     let typed = print(1)[..9].to_uppercase();
     remembered::reconnect(&home, &typed).unwrap();
+    let mut reconnected = relay("buildbox", 1);
+    reconnected.reconnects = 1;
     assert_eq!(
         kept(&home),
-        whole(&[relay("buildbox", 1), relay("laptop", 2)])
+        whole(&[reconnected.clone(), relay("laptop", 2)])
     );
     remembered::reconnect(&home, "buildbox").unwrap();
-    assert_eq!(
-        kept(&home),
-        whole(&[relay("buildbox", 1), relay("laptop", 2)])
-    );
+    reconnected.reconnects = 2;
+    assert_eq!(kept(&home), whole(&[reconnected, relay("laptop", 2)]));
 }
 
 /// CM19 (CMD-03): `reconnect` on a relay that forgot this hub monitor, shown
