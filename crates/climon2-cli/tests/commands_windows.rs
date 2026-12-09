@@ -293,7 +293,9 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
 /// in the other, a reconnect and a forget each reach both dialogs, and
 /// each monitor applies it to its own link: both dial, both close their
 /// link, both dial again, both let the relay go. No `links\monitor.lock`
-/// is made, and one left behind is ignored.
+/// is made, and one left behind is ignored. Each running monitor keeps a
+/// status file and a lock of its own in `links\status\`, and leaves
+/// neither once it leaves (#792).
 ///
 /// Each wait is for the effect, with no bound on real time: what holds
 /// the change inside a second is the monitor library's quarter-second
@@ -356,6 +358,14 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
                 row(monitor, &linked, full);
             }
             says(&relay.home, "relay", "relay link up", 5);
+            let status = links.join("status");
+            let kept = |extension: &str| {
+                let entries = fs::read_dir(&status).unwrap();
+                let named =
+                    |entry: &fs::DirEntry| entry.file_name().to_string_lossy().ends_with(extension);
+                entries.map(Result::unwrap).filter(named).count()
+            };
+            assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
             for monitor in [&mut first, &mut second] {
                 close(monitor, " Links ");
                 lists(monitor, &[&["local"], &[&host, RELAYED]]);
@@ -384,6 +394,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
             fs::remove_file(links.join("monitor.lock")).unwrap();
             hub.leave(first);
             hub.leave(second);
+            assert_eq!(fs::read_dir(&status).unwrap().count(), 0, "both left");
             hub.finish();
             relay.stop();
         },

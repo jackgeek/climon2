@@ -10,7 +10,7 @@
 
 use climon2_core::{
     layout::HomeLayout,
-    pairing::{self, LinkStatus, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
+    pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
 };
 use climon2_link::PublicKey;
 use climon2_monitor::listing::{self, Listed};
@@ -47,15 +47,6 @@ fn remember(home: &HomeLayout, records: &[Relay]) {
         relays.insert(record.clone()).unwrap();
     }
     pairing::save_relays(&store(home), &relays).unwrap();
-}
-
-fn status(key: u8, state: &str, release: Option<&str>, why: Option<&str>) -> LinkStatus {
-    LinkStatus {
-        relay_public_key: StoredKey::new([key; 32]),
-        state: state.to_owned(),
-        release: release.map(str::to_owned),
-        why: why.map(str::to_owned),
-    }
 }
 
 fn print(key: u8) -> String {
@@ -126,11 +117,21 @@ fn cmd_04_leftover_status_and_lock_files_are_ignored() {
     let made = |name: &str| home.links().join(name).exists();
     assert!(!made("monitor.lock") && !made("links-status.json"));
 
-    let statuses = [
-        status(1, "Linked", Some("1.2.3"), None),
-        status(2, "Linked", Some("1.2.4"), None),
-    ];
-    pairing::save_links_status(&store(&home), &statuses).unwrap();
+    // An earlier build's file, as it wrote it.
+    let entry = |key: u8, release: &str| {
+        format!(
+            r#"{{"relay_public_key":"{}","state":"Linked","release":"{release}","why":null}}"#,
+            format!("{key:02x}").repeat(32)
+        )
+    };
+    let leftover = format!(
+        r#"{{"version":1,"relays":[{},{}]}}"#,
+        entry(1, "1.2.3"),
+        entry(2, "1.2.4")
+    );
+    store(&home)
+        .store("links-status.json", leftover.as_bytes())
+        .unwrap();
     // An earlier build's monitor, still running, holds its lock.
     let home_lock::Taken::Held(_holding) =
         home_lock::take(&home.links().join("monitor.lock")).unwrap()
