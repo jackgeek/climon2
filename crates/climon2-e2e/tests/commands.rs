@@ -552,6 +552,34 @@ fn monitors_until(hub: &Package, done: impl Fn(&[Value]) -> bool) -> Value {
     }
 }
 
+/// The cells of each row of `table`, `c2 m l`'s table, its header first.
+fn cells(table: &str) -> Vec<Vec<String>> {
+    let row = |line: &str| {
+        let cells = line.split("  ").map(str::trim);
+        cells
+            .filter(|cell| !cell.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    table.lines().map(row).collect()
+}
+
+/// Waits until `c2 m l` prints a table whose rows, each as its cells,
+/// satisfy `done`, and gives that table.
+fn table_until(hub: &Package, done: impl Fn(&[Vec<String>]) -> bool) -> String {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let output = c2(hub, &["m", "l"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let table = String::from_utf8(output.stdout).unwrap();
+        if done(&cells(&table)[1..]) {
+            return table;
+        }
+        assert!(Instant::now() < deadline, "listed as {table}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Sends `signal` to the process `pid`.
 fn signal(pid: i32, signal: nix::sys::signal::Signal) {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal).unwrap();
@@ -574,7 +602,8 @@ fn status_files(hub: &Package) -> Vec<String> {
 /// store's one row for the relay, with `-` under MONITOR. Two monitors in
 /// different states give two rows, by process ID, each with its own
 /// state, release and why: after the relay restarts, one dials again at
-/// once and links, the other waits out a 30-second backoff. A monitor
+/// once and links, the other waits out an hour's backoff. Each list is
+/// checked against itself, never against an earlier one. A monitor
 /// killed outright gives no row, and its files stay, `list` deleting
 /// nothing. A relay its user disconnects is the store's one row, whatever
 /// runs. A suspended monitor shows `Not responding` once its file is
@@ -614,8 +643,10 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     let mut quick = hub_monitor(&hub);
     lists(&mut quick, &[&[RELAYED]]);
     let quick_pid = hub.pid_of("climon2-monitor");
+    // It waits an hour to dial again, so no slow machine sees it link
+    // before the test is done with it.
     let slow = json!({"limits": {"retry":
-        {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}});
+        {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut patient = hub_monitor_with(&hub, slow);
     lists(&mut patient, &[&[RELAYED]]);
     let linked = |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
@@ -642,7 +673,10 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
         assert_eq!(monitor["why"], Value::Null, "{both}");
     }
 
+    let before = times(&relay.package, "relay", "relay link up");
     relay.restart(|_| ());
+    // The quick monitor links again; the patient one waits.
+    says(&relay.package, "relay", "relay link up", before + 1);
     let mine = |monitors: &[Value], pid: i32| {
         monitors
             .iter()
@@ -658,27 +692,45 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
             && waiting["version"] == Value::Null
             && waiting["why"] == "relay stopping"
     });
-    let output = c2(&hub, &["m", "l"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let table = String::from_utf8(output.stdout).unwrap();
+    let order: Vec<_> = apart["monitors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|monitor| monitor["pid"].clone())
+        .collect();
+    assert_eq!(order, pids, "by process ID: {apart}");
+    let host = host_name();
+    let row = |pid: i32, state: &str, version: &str| {
+        [
+            host.clone(),
+            pid.to_string(),
+            state.to_owned(),
+            version.to_owned(),
+        ]
+    };
+    let rows = [
+        row(quick_pid, "Linked", RELEASE),
+        row(patient_pid, "Link lost", "-"),
+    ];
+    let table = table_until(&hub, |cells| {
+        let mut shown: Vec<_> = cells.iter().map(|cells| cells[..4].to_vec()).collect();
+        shown.sort();
+        let mut wanted: Vec<_> = rows.iter().map(|row| row.to_vec()).collect();
+        wanted.sort();
+        shown == wanted
+    });
     let lines: Vec<_> = table.lines().collect();
-    assert_eq!(lines.len(), 3, "{table}");
     assert!(
         lines[0].starts_with("NAME") && lines[0].contains("  MONITOR  STATE  "),
         "{table}"
     );
-    for (line, monitor) in lines[1..].iter().zip(apart["monitors"].as_array().unwrap()) {
-        let cells: Vec<_> = line
-            .split("  ")
-            .map(str::trim)
-            .filter(|cell| !cell.is_empty())
-            .collect();
-        let state = monitor["state"].as_str().unwrap();
-        assert_eq!(
-            cells[..3],
-            [host_name().as_str(), &monitor["pid"].to_string(), state],
-            "{table}"
-        );
+    let listed_pids: Vec<_> = cells(&table)[1..]
+        .iter()
+        .map(|cells| cells[1].clone())
+        .collect();
+    let pids_text: Vec<_> = pids.iter().map(i64::to_string).collect();
+    assert_eq!(listed_pids, pids_text, "by process ID: {table}");
+    for line in &lines[1..] {
         assert!(line.contains(&relay.listen().to_string()), "{table}");
     }
 
@@ -742,8 +794,10 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
+    // It waits an hour to dial again, so no slow machine sees it link
+    // before the test is done with it.
     let slow = json!({"limits": {"retry":
-        {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}});
+        {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut monitor = hub_monitor_with(&hub, slow);
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
