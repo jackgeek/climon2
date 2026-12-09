@@ -7,7 +7,7 @@
 //! from the watcher's next look, which this monitor's own writes ask for
 //! at once (#775, item 4); and it alone starts and ends link threads, from
 //! those looks (#785).
-use super::{Known, Remote, Standing, first};
+use super::{Known, Remote, Standing};
 use crate::relays::{self, RelayView};
 use climon2_core::pairing::Relay;
 use climon2_link::PublicKey;
@@ -77,9 +77,7 @@ impl Remote {
     /// on a new thread of its own, even while a thread of an earlier
     /// presence still closes (#785, item 1), and dialled unless it waits.
     pub(crate) fn remember(&mut self, record: &Relay) -> io::Result<()> {
-        let key = Known::of(record).key;
         self.hold(record)?;
-        self.states.insert(key, first(record));
         self.know(record);
         self.links.count(self.relays.len());
         Ok(())
@@ -98,25 +96,13 @@ impl Remote {
         }
     }
 
-    /// The remembered relay `record` names is known as it now says, after
-    /// an edit or a disconnect: a disconnected relay is not dialled.
-    pub(crate) fn changed(&mut self, record: &Relay) {
-        let key = Known::of(record).key;
-        if self.known(&key).is_none() {
-            return;
-        }
-        self.know(record);
-        if record.disconnected {
-            self.states.insert(key, first(record));
-        }
-    }
-
     /// The relay with key `relay` is forgotten: it is no longer listed or
     /// marked, nothing its link still hears reaches the monitor, and its
     /// thread is told to end, kept until it has (#785, item 1).
     pub(super) fn forgotten(&mut self, relay: &PublicKey) {
         self.relays.retain(|known| &known.key != relay);
-        self.states.remove(relay);
+        self.reports.remove(relay);
+        self.rows.remove(relay);
         self.links.count(self.relays.len());
         self.wakes.remove(relay);
         self.closing.retain(|thread| !thread.is_finished());
@@ -128,8 +114,8 @@ impl Remote {
         }
     }
 
-    /// Whether the relay with key `relay` forgot this hub monitor, so that
-    /// only pairing again links it.
+    /// Whether the relay with key `relay` is shown as `Pair again`, so
+    /// that only pairing again links it.
     pub(crate) fn pairs_again(&self, relay: &PublicKey) -> bool {
         let standing = self.standing(relay);
         matches!(standing, Some(Standing::Down { ending, .. }) if ending == crate::redial::NOT_PAIRED)

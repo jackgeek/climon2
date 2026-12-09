@@ -25,5 +25,8 @@ libc = "0.2.191"
 serde_json.workspace = true
 tempfile = "3.27.0"
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [lints]
 workspace = true

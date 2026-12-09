@@ -9,6 +9,9 @@
 
 mod common;
 
+#[path = "../../climon2-platform/tests/support/key_files.rs"]
+mod key_files;
+
 use climon2_link::{PublicKey, RelayClose};
 use climon2_monitor::{LinkState, Monitor};
 use common::*;
@@ -56,54 +59,6 @@ fn until_logged(monitor: &mut Monitor, root: &Path, line: &str, times: usize) {
     steps_until(monitor, &what, |_| {
         monitor_log(root).matches(line).count() >= times
     });
-}
-
-/// Makes the file at `path` unreadable until the guard is dropped: its
-/// open fails with the operating system's error. None where nothing
-/// can, as for root on Unix, which reads any file.
-fn unreadable(path: &Path) -> Option<Unreadable> {
-    Unreadable::new(path)
-}
-
-#[cfg(unix)]
-struct Unreadable(PathBuf);
-
-#[cfg(unix)]
-impl Unreadable {
-    fn new(path: &Path) -> Option<Self> {
-        use std::os::unix::fs::PermissionsExt;
-        let refused = std::fs::Permissions::from_mode(0o000);
-        std::fs::set_permissions(path, refused).unwrap();
-        let guard = Self(path.to_owned());
-        std::fs::read(path).is_err().then_some(guard)
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        let owner = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(&self.0, owner).unwrap();
-    }
-}
-
-/// On Windows the file is held open with no sharing: every other open
-/// fails with a sharing violation.
-#[cfg(windows)]
-struct Unreadable(#[allow(dead_code)] std::fs::File);
-
-#[cfg(windows)]
-impl Unreadable {
-    fn new(path: &Path) -> Option<Self> {
-        use std::os::windows::fs::OpenOptionsExt;
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(path)
-            .unwrap();
-        Some(Self(held))
-    }
 }
 
 /// STO-08 (#778, items 3 and 5): with the store damaged, then
@@ -155,7 +110,7 @@ fn sto_08_a_store_that_cannot_be_read_costs_no_link() {
     until_logged(&mut monitor, &root, RECOVERED, 1);
     assert_eq!(monitor.link_state(&up), Some(LinkState::Linked));
 
-    if let Some(guard) = unreadable(&file) {
+    if let Some(guard) = key_files::make_unreadable(&file) {
         until_logged(&mut monitor, &root, FAILING, 2);
         assert_eq!(monitor.link_state(&up), Some(LinkState::Linked));
         drop(guard);
@@ -305,13 +260,14 @@ fn a_stopping_monitor_waits_for_its_links_and_never_for_a_dial() {
     under_way.left();
 }
 
-/// #762 (M5), as the snapshot tells it (#788): a link established when
-/// the store marks the relay as having forgotten the home is left with no
-/// Close. Its end is logged with why the store withdrew it, not as a lost
-/// link, with a line of counters that counts no violation of its own; and
-/// the relay is then not dialled.
+/// HOME-09 as amended (#782; #789): a link established when the store
+/// marks the relay as having forgotten the home is kept, since only the
+/// relay ends a link for a forget. The monitor shows `Pair again`
+/// meanwhile and logs one warning. The relay's Close as not paired then
+/// ends the link, and the relay is not dialled again, whatever time
+/// passes on the links' clock.
 #[test]
-fn a_link_the_store_withdraws_is_left_and_logged_for_why() {
+fn home_09_a_link_the_store_marks_is_kept_until_the_relay_closes_it() {
     let (_directory, root) = home();
     let relay = TestRelay::new();
     let (stored, own) = record(&relay, "buildbox");
@@ -325,10 +281,12 @@ fn a_link_the_store_withdraws_is_left_and_logged_for_why() {
     let mut marked = records(&root);
     marked[0].forgotten_by_relay = true;
     remember(&root, &marked);
-    assert_eq!(
-        served.ended(),
-        climon2_link::Link::Ended(climon2_link::Ended::Lost)
-    );
+    let not_paired = LinkState::Over("the relay no longer remembers this monitor");
+    until_state(&mut monitor, &key, not_paired);
+    let kept = "relay link kept, though the record says the relay forgot this home";
+    until_logged(&mut monitor, &root, kept, 1);
+    // The link is still up: the relay's Close reaches the monitor.
+    served.close(RelayClose::NotPaired);
     let why = "why=\"the relay no longer remembers this monitor\"";
     until_logged(&mut monitor, &root, "relay link counters", 1);
     let log = monitor_log(&root);
@@ -337,10 +295,17 @@ fn a_link_the_store_withdraws_is_left_and_logged_for_why() {
         .filter(|line| line.contains("relay link ended"))
         .collect();
     assert!(matches!(ended[..], [line] if line.contains(why)), "{log}");
-    let counters = log
-        .lines()
-        .find(|line| line.contains("relay link counters"));
-    assert!(counters.unwrap().ends_with("violations=0"), "{log}");
-    assert!(!log.contains("why=\"link lost\""), "{log}");
+    assert_eq!(log.matches(kept).count(), 1, "{log}");
+    assert!(
+        log.lines()
+            .any(|line| line.contains(kept) && line.contains("WARN"))
+    );
+
+    clock.advance(Duration::from_secs(3600));
+    assert!(
+        !relay.dialled_within(Duration::from_millis(600)),
+        "redialled"
+    );
+    assert_eq!(monitor.link_state(&key), Some(not_paired));
     leave(&mut monitor);
 }

@@ -89,9 +89,16 @@ mod native {
         ]
     }
 
-    /// A key file its user cannot read, for as long as this is kept. A mode
-    /// needs nothing undone: the file goes with its test's folder.
-    pub struct Unreadable;
+    /// A key file its user cannot read, for as long as this is kept.
+    /// Dropped, it gives the file back its owner-only mode, so a test can
+    /// read it again (#789).
+    pub struct Unreadable(std::path::PathBuf);
+
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
+        }
+    }
 
     /// Makes a key file its user cannot read, or returns `None` where this
     /// process reads every file anyway.
@@ -101,7 +108,7 @@ mod native {
             return None;
         }
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("no access");
-        Some(Unreadable)
+        Some(Unreadable(path.to_owned()))
     }
 
     /// A symbolic link at `link` to the file `target`, which may not exist.

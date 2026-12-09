@@ -31,6 +31,9 @@ pub(crate) struct LinksDialog {
     /// Why the last change asked for from the table was refused, or what
     /// the last pairing again came to.
     said: Option<String>,
+    /// While the monitor cannot read its pairing store, what it says of
+    /// it (#789).
+    notice: Option<String>,
 }
 
 /// What a key means in the dialog.
@@ -114,7 +117,14 @@ impl LinksDialog {
             highlighted: None,
             form: None,
             said: None,
+            notice: None,
         }
+    }
+
+    /// The monitor says `notice` of its pairing store while it cannot read
+    /// it, or nothing (#789).
+    pub(crate) fn notice(&mut self, notice: Option<String>) {
+        self.notice = notice;
     }
 
     /// Prefix+l opens it on its table; while it is open it changes nothing.
@@ -900,6 +910,30 @@ mod tests {
         assert!(
             lines.iter().all(String::is_empty),
             "a closed dialog draws nothing"
+        );
+    }
+
+    /// #789 (#778, item 6): while the monitor cannot read its pairing
+    /// store, the dialog says so under its table, with or without relays,
+    /// and says nothing of it once the store reads again.
+    #[test]
+    fn the_dialog_says_why_its_store_cannot_be_read() {
+        let mut dialog = opened();
+        let notice = "relay changes not followed: damaged pairing file relays.json: malformed";
+        dialog.notice(Some(notice.to_owned()));
+        for listed in [relays(), Vec::new()] {
+            let (lines, _) = rendered(&dialog, &listed, 110, 20);
+            let shown = inside(&lines);
+            let at = shown.iter().position(|line| line == notice);
+            let blank = at.map(|at| shown[at - 1].as_str());
+            assert_eq!(blank, Some(""), "under the table: {shown:#?}");
+        }
+        dialog.notice(None);
+        let (lines, _) = rendered(&dialog, &relays(), 110, 20);
+        assert!(
+            !inside(&lines)
+                .iter()
+                .any(|line| line.contains("not followed"))
         );
     }
 
