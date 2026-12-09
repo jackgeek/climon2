@@ -1239,7 +1239,10 @@ and 9).
 - **The relay forgot this monitor.** A relay that answers "not paired", on
   a dial or on a live link, has forgotten it. Its link thread marks the
   record `forgotten_by_relay`, unless a new pairing has replaced the record
-  since, and never dials it again. The link state is over, as "the relay
+  since, and never dials it again. A mark the store refuses is logged
+  (`relay's forgetting not recorded`) and costs nothing else: the thread
+  dials again a minute later, is refused again and tries the mark again
+  (#789; resolution #778, item 7). The link state is over, as "the relay
   no longer remembers this monitor", and a monitor started later starts it
   there and does not dial it. The thread waits on the record, so `pair
   <relay>` with a new PIN, which replaces the record without the mark and
@@ -1248,8 +1251,12 @@ and 9).
   A pairing belongs to the home, so each relay's link thread reads its
   record in the watcher's snapshot while it dials, is linked or waits
   (`remote/withdrawn.rs`). Once the record carries the mark, every other
-  monitor leaves its link, abandons a dial under way or ends its wait, and
-  dials no more. A record with another keypair is a new pairing: a monitor
+  monitor abandons a dial under way or ends its wait, and dials no more.
+  A linked monitor keeps its link, since only the relay ends a link for a
+  forget, by its reason-4 Close: it shows `Pair again` meanwhile, logs one
+  warning (`relay link kept, though the record says the relay forgot this
+  home`), and once the link ends for any reason it does not dial again
+  (#789; resolution #782). A record with another keypair is a new pairing: a monitor
   waiting out the relay's "replaced" dials at once with the new key, and a
   dial under way with the old key is abandoned. A forget and a disconnect
   abandon a dial under way too; an edited address waits for that dial to
@@ -1591,14 +1598,39 @@ per home holds its links (the storage resolution of #407, items 13-15).
   (`Remote::look`), and publishes each good look as a whole snapshot in a
   latest-value cell (`Snapshots`). The roster (`remote/roster.rs`) follows
   each new snapshot on the monitor's thread: a relay paired elsewhere is
-  held and dialled at once, one renamed is named anew, one reconnected or
-  paired again is dialled at once, and one forgotten loses its rows. The
+  held and dialled at once, one renamed is named anew, and one forgotten
+  loses its rows. The
   dialog's own changes reach the rows the same way, by the look they ask
   for. Each relay's link thread reads its record in the snapshot, never
   in the store: a disconnect or a forget closes its link, a reconnect
   dials, and a new address is dialled at once where the link is down. So
   each monitor follows a change within a rest and a look, well inside the
   second M8 gives.
+- **The link thread is the only writer of live link state**
+  (`remote/shown.rs`; #789, resolution #775, items 1, 2 and 6). The
+  roster keeps the last thing each relay's link thread reported, and never
+  sets a state itself. A thread reports not dialling (for a record that is
+  disconnected or marked as forgotten by the relay), Dialling (leaving such
+  a wait, or woken by a Reconnect), Linked, or Down with why and when
+  next; a link the store withdrew reports no ending. The status strip, the
+  links dialog, the rows and whether a relay pairs again are one pure
+  function of the record as last read and that report: Disconnected for a
+  disconnected record, `Pair again` for a marked one or after a "not
+  paired" refusal, Dialling before the thread reports or while it does not
+  dial, and otherwise as reported. So a disconnect and a reconnect stored
+  between two looks are seen by nobody: the link stays up and the relay
+  stays Linked (HOME-12's first half). `tests/shown.rs` drives the strip
+  and the dialog through the table on a hand-moved clock.
+- **A store that can't be read is told** (#789; resolution #778, item 6).
+  While looks fail, the status strip and the links dialog say `relay
+  changes not followed:` and the error, which names the file: at once for
+  a damaged store, and once looks have failed for five seconds on the
+  links' clock for an unreadable one. The first good look clears it. It is
+  no link state, and changes no relay's row.
+- **A write a link thread makes costs no link** (STO-09, the hub's half;
+  #789, resolution #778, item 7). A refused write of the last-linked time
+  is logged (`relay's link not recorded`) and the link is kept; a refused
+  mark is logged and the thread carries on, as above.
 - **A store that can't be read costs no link** (STO-08). A failed look,
   damaged or unreadable alike, publishes nothing, so the last good
   snapshot stays: linked relays stay linked and waiting ones keep

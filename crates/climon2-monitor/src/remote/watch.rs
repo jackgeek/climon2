@@ -15,7 +15,7 @@
 //! watcher has seen relays is acted on only when the next look confirms
 //! it; a whole, valid file that lacks a relay is acted on at once.
 
-use super::{Known, Remote, named, waits};
+use super::{Known, Remote, named, notice::Failure};
 use climon2_core::pairing::{self, KeyFiles, Relay};
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
@@ -56,6 +56,8 @@ impl Snapshot {
 #[derive(Default)]
 pub(crate) struct Snapshots {
     latest: Mutex<Arc<Snapshot>>,
+    /// Why the last look failed, while looks fail.
+    failure: Mutex<Option<Failure>>,
     asked: Mutex<bool>,
     asking: Condvar,
 }
@@ -84,6 +86,16 @@ impl Snapshots {
         let mut latest = self.latest.lock().expect("no holder panics");
         let look = latest.look + 1;
         *latest = Arc::new(Snapshot { look, relays });
+    }
+
+    /// Why the last look failed, while looks fail (#789).
+    pub(super) fn failure(&self) -> Option<Failure> {
+        self.failure.lock().expect("no holder panics").clone()
+    }
+
+    /// The last look failed as `failure` says, or succeeded.
+    fn failed(&self, failure: Option<Failure>) {
+        *self.failure.lock().expect("no holder panics") = failure;
     }
 
     /// Waits `rest`, or until a look is asked for.
@@ -248,7 +260,13 @@ impl Watcher {
     /// One look: a good one is published, and the log says when looks
     /// start failing and when they recover.
     pub(super) fn turn(&mut self) {
-        let look = self.looks.look(read(&self.links));
+        let read = read(&self.links);
+        let failure = match &read {
+            Read::Failed(error) => Some(Failure::of(error)),
+            _ => None,
+        };
+        self.snapshots.failed(failure);
+        let look = self.looks.look(read);
         match look.said {
             Some(Said::Failing(error)) => tracing::warn!(%error, "relay store unreadable"),
             Some(Said::Recovered) => tracing::info!("relay store read again"),
@@ -267,8 +285,6 @@ pub(crate) enum Stored {
     Added(PublicKey),
     /// A remembered relay's name changed.
     Renamed(PublicKey),
-    /// A relay is dialled at once: reconnected or paired again.
-    Dialled(PublicKey),
     /// A relay is no longer remembered: its rows go.
     Forgotten(PublicKey),
 }
@@ -278,6 +294,7 @@ impl Remote {
     /// knows it from the latest snapshot, and what that means for the
     /// rows.
     pub(crate) fn stored(&mut self) -> Vec<Stored> {
+        self.noticed();
         let latest = self.snapshots.latest();
         if latest.look == self.looked {
             return Vec::new();
@@ -309,19 +326,17 @@ impl Remote {
     }
 
     /// The roster comes to know `record` as it is: a relay newly
-    /// remembered is held; one no longer waiting for a reconnect or a new
-    /// pairing is dialled at once, and one renamed as well is named anew
-    /// too (CMD-03).
-    fn restore(&mut self, record: &Relay) -> Vec<Stored> {
+    /// remembered is held, and one renamed is named anew. Its link thread
+    /// reads the record itself, and dials when it no longer waits
+    /// (#789).
+    fn restore(&mut self, record: &Relay) -> Option<Stored> {
         let key = named(record).0;
         let Some(before) = self.known(&key).cloned() else {
-            return vec![self.added(record)];
+            return Some(self.added(record));
         };
-        self.changed(record);
+        self.know(record);
         let now = Known::of(record);
-        let renamed = (before.name != now.name).then_some(Stored::Renamed(key));
-        let dialled = (waits_known(&before) && !waits(record)).then(|| self.redialled(&key));
-        renamed.into_iter().chain(dialled).collect()
+        (before.name != now.name).then_some(Stored::Renamed(key))
     }
 
     /// `record` is newly remembered: held and dialled, or only known
@@ -334,18 +349,6 @@ impl Remote {
         self.know(record);
         Stored::Renamed(key)
     }
-
-    /// The relay with key `relay` is dialled at once, as a Reconnect
-    /// dials it: Dialling while its link still waits.
-    fn redialled(&mut self, relay: &PublicKey) -> Stored {
-        self.reconnect(relay);
-        Stored::Dialled(*relay)
-    }
-}
-
-/// Whether `known` waits, never dialled, for its record to change.
-fn waits_known(known: &Known) -> bool {
-    known.forgotten_by_relay || known.disconnected
 }
 
 #[cfg(test)]
@@ -573,8 +576,8 @@ mod tests {
     }
 
     /// CMD-03: a relay reconnected and renamed in the store between two
-    /// looks is both dialled and named anew: one change does not hide the
-    /// other.
+    /// looks is named anew and shown as dialled, its link thread not
+    /// having said otherwise yet: one change does not hide the other.
     #[test]
     fn a_relay_reconnected_and_renamed_at_one_look_is_dialled_and_renamed() {
         let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
@@ -584,9 +587,8 @@ mod tests {
         };
         let key = named(&disconnected).0;
         remote.know(&disconnected);
-        remote
-            .states
-            .insert(key, super::super::first(&disconnected));
+        let over = super::super::LinkState::Over("disconnected");
+        assert_eq!(remote.state(&key), Some(over));
         let reconnected = Relay {
             name: "yak".to_owned(),
             disconnected: false,
@@ -594,8 +596,9 @@ mod tests {
         };
         assert_eq!(
             published(&mut remote, &[reconnected]),
-            [Stored::Renamed(key), Stored::Dialled(key)]
+            [Stored::Renamed(key)]
         );
+        assert_eq!(remote.standing(&key), Some(Standing::Dialling));
         assert_eq!(remote.name(&key), "yak");
         assert!(remote.stored().is_empty(), "the same snapshot twice");
     }

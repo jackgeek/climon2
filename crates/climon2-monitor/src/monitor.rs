@@ -22,7 +22,7 @@ use crate::{
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
     relays::{Paired, RelayView},
-    remote::{Dialling, Heard, LinkState, Links, Remote},
+    remote::{Dialling, Heard, LinkState, Links, Remote, Standing},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
     subject::Subject,
@@ -346,6 +346,12 @@ impl Monitor {
     /// Every remembered relay, as the links dialog lists it (#512).
     pub fn relays(&self) -> Vec<RelayView> {
         self.remote.listed()
+    }
+
+    /// While this monitor cannot read its pairing store, what the links
+    /// dialog says of it: the file and the error (#789).
+    pub fn store_notice(&self) -> Option<String> {
+        self.remote.notice()
     }
 
     /// Where the link to the relay with `relay`'s key stands, while the
@@ -725,6 +731,7 @@ impl Monitor {
         self.hear(now);
         self.pairing();
         self.watched();
+        self.follow_shown(now);
         while let Ok((id, event)) = self.supervisor.reports.try_recv() {
             self.work.push(id, event);
         }
@@ -769,12 +776,20 @@ impl Monitor {
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
-            Heard::Dialling(relay) => self.dialling(&relay),
-            Heard::Down {
-                relay,
-                ending,
-                next,
-            } => self.down(relay, ending, next.is_some(), now),
+            Heard::Dialling(_) | Heard::NotDialling(_) | Heard::Down { .. } => {}
+        }
+    }
+
+    /// Each relay's rows follow how it is shown, once that moves (#789):
+    /// a relay being dialled says so, and one whose link is down says
+    /// why; a linked one's rows come back with what it advertises.
+    fn follow_shown(&mut self, now: SystemTime) {
+        for (relay, standing) in self.remote.moved() {
+            match standing {
+                Standing::Dialling => self.dialling(&relay),
+                Standing::Linked => {}
+                Standing::Down { ending, next } => self.down(relay, ending, next.is_some(), now),
+            }
         }
     }
 

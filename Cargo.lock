@@ -441,6 +441,7 @@ dependencies = [
  "time",
  "tracing",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -453,12 +454,14 @@ dependencies = [
  "climon2-monitor-tui",
  "climon2-platform",
  "climon2-vt",
+ "libc",
  "ratatui",
  "ratatui-core",
  "serde_json",
  "tempfile",
  "tracing",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -493,11 +496,13 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-term",
+ "libc",
  "nix 0.31.3",
  "ratatui",
  "serde_json",
  "tempfile",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
