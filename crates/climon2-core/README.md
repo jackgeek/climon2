@@ -293,7 +293,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
     home "not paired": every monitor shows the relay as `Pair again` and
     none dials it until a new pairing replaces the record (#507, #710).
     `last_linked_at` is when any monitor of the home last linked with the
-    relay; every monitor writes it, and it never moves backwards.
+    relay, to within a minute: a monitor writes it on link-up only when the
+    stored value is more than a minute old, or absent, and it never moves
+    backwards (#786).
   - `links-status.json` (`LINKS_STATUS_FILE`), the live state the monitor
     holding a home's links wrote for `c2 monitor list` (#513). No monitor
     holds the links since #709, so nothing shipped writes or reads this
