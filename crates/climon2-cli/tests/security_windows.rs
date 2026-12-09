@@ -162,6 +162,7 @@ fn sto_01_each_side_keeps_its_pairing_in_its_own_files() {
                     "last_linked_at",
                     "disconnected",
                     "forgotten_by_relay",
+                    "reconnects",
                 ])
             );
             assert!(hex(&kept["private_key"]));
