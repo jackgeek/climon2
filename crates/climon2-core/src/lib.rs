@@ -14,6 +14,7 @@ pub mod layout;
 pub mod lifetime;
 pub mod metadata;
 pub mod monitor;
+pub mod monitor_status;
 mod names;
 pub mod native;
 pub mod owner;

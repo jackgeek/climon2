@@ -12,14 +12,36 @@ use std::{
     path::Path,
 };
 
-/// Opens the lock file at `path`, creating it owner-only when missing, and
-/// tries the lock on it.
-pub(super) fn lock(path: &Path) -> io::Result<Lock> {
-    let file = open(path)?;
+/// The lock file, open.
+pub(super) type Opened = File;
+
+/// Opens the lock file at `path`, creating it owner-only when missing.
+pub(super) fn opened(path: &Path) -> io::Result<File> {
+    open(path)
+}
+
+/// Tries the lock on `file`.
+pub(super) fn tried(file: File) -> io::Result<Lock> {
     match locked(&file)? {
         true => Ok(Lock::Held(file)),
         false => Ok(Lock::Busy(file)),
     }
+}
+
+/// Whether `file` is open on the file at `path`: not when there is none.
+pub(super) fn names(file: &File, path: &Path) -> io::Result<bool> {
+    match same_file(file, path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        named => named,
+    }
+}
+
+/// Deletes the file at `path` while `file` holds its lock, then lets the
+/// lock go.
+pub(super) fn remove(file: File, path: &Path) -> io::Result<()> {
+    let removed = fs::remove_file(path);
+    drop(file);
+    removed
 }
 
 /// The lock file at `path`, opened as [`lock`] opens it, once this process

@@ -472,9 +472,23 @@ climon2 home dials every relay `links/relays.json` remembers, with the home's
 pairing, and reads that file again every quarter of a second for changes
 that the commands and the other monitors make. `links/monitor.lock` is
 retired: nothing makes, locks or reads it, and one left by an earlier build
-is ignored. No monitor writes `links/links-status.json` either, and `list`
-does not read one left behind: it gives what `links/relays.json` knows, until
-each monitor writes a status file of its own (#712).
+is ignored. Nothing writes or reads `links/links-status.json` either, and
+one left behind is ignored.
+
+**Current (#792):** each running monitor writes what each relay's link
+thread last reported to an owner-only file of its own,
+`links/status/<name>.json`, and holds the lock on `links/status/<name>.lock`
+for as long as it runs. `<name>` is all 32 hexadecimal digits of the monitor
+instance ID, so a status file matches the relay's log line for that monitor.
+The `links/status/` folder is owner-only too. The monitor rewrites its file
+on every change and otherwise every 5 seconds, so the file's modification
+time says the monitor still answers. The operating system lets a lock go
+when its holder ends, however it ends, so a file whose lock is free is
+stale: a starting monitor deletes the stale files it finds, and a monitor
+that exits cleanly removes its own file, then its lock. A monitor that
+can't write its file runs on and tries again at every beat. Until `c2
+monitor list` reads these files (#793), it gives what `links/relays.json`
+knows.
 
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session
