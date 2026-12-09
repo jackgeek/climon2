@@ -174,6 +174,18 @@ pub(crate) fn ended(opening: &Opening, link: &HubLink) -> Ending {
     }
 }
 
+/// The ending a status file gives by its `cause`, and by `behind` for an
+/// incompatible one (#793): none for a cause this release does not know,
+/// or an incompatible one that names no machine to upgrade.
+pub(crate) fn caused(cause: Cause, behind: Option<Behind>) -> Option<Ending> {
+    if cause == Cause::Incompatible {
+        return behind.map(incompatible);
+    }
+    let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
+    let mut every = relays.chain(HUB_CLOSES.iter().map(|(_, ending)| *ending));
+    every.find(|ending| ending.cause == cause)
+}
+
 fn find<R: PartialEq>(table: &[(R, Ending)], reason: &R) -> Ending {
     let (_, ending) = table
         .iter()
@@ -446,6 +458,28 @@ mod tests {
             label,
         };
         assert_eq!(ending, expected);
+    }
+
+    /// #793: every ending a link can end with is found again by the cause
+    /// a status file gives, and by the machine behind for an incompatible
+    /// one; an unknown cause, or an incompatible one naming no machine, is
+    /// none.
+    #[test]
+    fn every_ending_is_found_by_its_cause() {
+        let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
+        let mut every: Vec<_> = relays
+            .chain(HUB_CLOSES.iter().map(|(_, ending)| *ending))
+            .collect();
+        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN]);
+        for ending in every {
+            assert_eq!(caused(ending.cause, None), Some(ending), "{ending:?}");
+        }
+        for behind in [Behind::Relay, Behind::Monitor] {
+            let ending = incompatible(behind);
+            assert_eq!(caused(Cause::Incompatible, Some(behind)), Some(ending));
+        }
+        assert_eq!(caused(Cause::Incompatible, None), None);
+        assert_eq!(caused(Cause::Unknown, Some(Behind::Relay)), None);
     }
 
     /// REV-02 and K8 (#508): a relay that shares no link revision with

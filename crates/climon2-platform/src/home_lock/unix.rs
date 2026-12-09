@@ -28,6 +28,16 @@ pub(super) fn tried(file: File) -> io::Result<Lock> {
     }
 }
 
+/// The lock file at `path`, never opened through a link, with its lock
+/// shared: none when another holds it alone.
+pub(super) fn shared(path: &Path) -> io::Result<Option<File>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    Ok(tried_as(&file, libc::LOCK_SH)?.then_some(file))
+}
+
 /// Whether `file` is open on the file at `path`: not when there is none.
 pub(super) fn names(file: &File, path: &Path) -> io::Result<bool> {
     match same_file(file, path) {
@@ -111,18 +121,24 @@ fn same_file(file: &File, path: &Path) -> io::Result<bool> {
 /// Whether `file` is now locked by this open of it; false when another
 /// holder has the lock.
 fn locked(file: &File) -> io::Result<bool> {
+    tried_as(file, libc::LOCK_EX)
+}
+
+/// Whether this open of `file` now holds its lock in `mode`, exclusive or
+/// shared; false when another holder's lock bars it.
+fn tried_as(file: &File, mode: libc::c_int) -> io::Result<bool> {
     loop {
-        if let Some(locked) = try_lock(file)? {
+        if let Some(locked) = try_lock(file, mode)? {
             return Ok(locked);
         }
     }
 }
 
-/// One attempt at the lock: whether this open of `file` now holds it, or
-/// `None` when a signal interrupted the attempt.
-fn try_lock(file: &File) -> io::Result<Option<bool>> {
+/// One attempt at the lock in `mode`: whether this open of `file` now
+/// holds it, or `None` when a signal interrupted the attempt.
+fn try_lock(file: &File, mode: libc::c_int) -> io::Result<Option<bool>> {
     // flock only reads the descriptor `file` owns.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } == 0 {
         return Ok(Some(true));
     }
     refused(io::Error::last_os_error())

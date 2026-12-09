@@ -123,7 +123,8 @@ impl Hub {
 /// relay's rows say `On hold` after a cut, `Link lost` after a lost link,
 /// `On hold` while it refuses as busy, `Relay full` while it refuses this
 /// monitor as one too many of its home (HOME-04 and DLG-01; spec #705, A4
-/// and R6), redialled a minute later, `Upgrade` while it shares no link
+/// and R6), its reason naming `c2 monitor list` (#781, item 3), redialled
+/// a minute later, `Upgrade` while it shares no link
 /// revision and `Disconnected` once it no longer remembers this monitor,
 /// sorting where Disconnected rows sort. Over its row the strip names the
 /// relay, the reason and what happens next, counting down on the links'
@@ -157,12 +158,16 @@ fn sel_05_and_sel_06_each_reason_is_labelled_and_explained() {
 
     hub.clock.advance(60 * SECOND);
     hub.relay.refuse(hub.own, RelayClose::Full);
-    hub.strip("○ buildbox: relay full; retrying every minute, next attempt in 60s");
+    hub.strip(
+        "○ buildbox: relay full (see c2 monitor list); retrying every minute, next attempt in 60s",
+    );
     hub.rows(&["Relay full|buildbox|remote-title"]);
     let listed = hub.monitor.relays().remove(0);
     assert_eq!(listed.state, "Relay full", "the links dialog's state");
     hub.clock.advance(59 * SECOND);
-    hub.strip("○ buildbox: relay full; retrying every minute, next attempt in 1s");
+    hub.strip(
+        "○ buildbox: relay full (see c2 monitor list); retrying every minute, next attempt in 1s",
+    );
 
     hub.clock.advance(SECOND);
     hub.relay.incompatible(hub.own);

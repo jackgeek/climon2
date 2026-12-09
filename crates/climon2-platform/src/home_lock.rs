@@ -10,6 +10,10 @@
 //!   lock go: so that whoever deletes a lock file deletes it only while it
 //!   holds the lock, and a taker whose file was deleted before it locked
 //!   it can tell (#712).
+//! - [`shared`] tries the lock in a mode many can hold at once, which no
+//!   one can take while another holds it alone (#793): so that a reader
+//!   that only asks whether a lock is held never looks held itself to
+//!   another such reader.
 //! - On Unix a held lock can be handed to the program this process becomes
 //!   by exec (`handover.rs`, `home_lock/unix.rs`): the lock stays with the
 //!   open file across it. Windows hands it over in #551.
@@ -82,6 +86,22 @@ impl Opened {
 /// a store at a time, across processes).
 pub fn wait(path: &Path) -> io::Result<Held> {
     native::wait(path).map(Held)
+}
+
+/// The lock, shared with any other process that shares it, for as long as
+/// this value lives: no one takes it meanwhile.
+#[derive(Debug)]
+pub struct Shared {
+    _file: File,
+}
+
+/// Tries the lock on the file at `path` shared, without making the file:
+/// none when another holds it, and an error of kind `NotFound` when there
+/// is no file. Many may share it at once; while any does, [`take`] finds it
+/// busy. The file is never opened through a link, and its note is left as
+/// it is.
+pub fn shared(path: &Path) -> io::Result<Option<Shared>> {
+    Ok(native::shared(path)?.map(|file| Shared { _file: file }))
 }
 
 /// The note in `file`. A note that cannot be read as text is no note: a
@@ -175,6 +195,34 @@ mod tests {
         held(take(&path).unwrap()).remove(&path).unwrap();
         assert!(!path.exists());
         held(take(&path).unwrap());
+    }
+
+    /// #793: a lock is shared by any number at once and only while no one
+    /// holds it; while it is shared no one takes it, and its note stays.
+    #[test]
+    fn a_lock_is_shared_by_many_only_while_no_one_holds_it() {
+        let (_folder, path) = lock_file();
+        let mut holder = held(take(&path).unwrap());
+        holder.note("pid 7").unwrap();
+        assert!(shared(&path).unwrap().is_none());
+        drop(holder);
+        let one = shared(&path).unwrap().expect("shared once it was let go");
+        let other = shared(&path).unwrap().expect("shared by two at once");
+        let Taken::Busy(note) = take(&path).unwrap() else {
+            panic!("taken while it was shared");
+        };
+        assert_eq!(note, "pid 7");
+        drop((one, other));
+        held(take(&path).unwrap());
+    }
+
+    /// #793: a lock file that is not there is not made by a shared try.
+    #[test]
+    fn a_missing_lock_file_is_not_found_and_not_made() {
+        let (_folder, path) = lock_file();
+        let error = shared(&path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!path.exists());
     }
 
     /// #712: on Unix a lock file deleted, or replaced, between the two steps
