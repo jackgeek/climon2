@@ -532,29 +532,15 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
 /// is none, and time is real.
 struct Still {
     clock: Option<StillClock>,
-    /// The hook variable that names the clock's file.
-    variable: &'static str,
     _folder: tempfile::TempDir,
 }
 
 impl Still {
     fn new() -> Self {
-        Self::read_by("CLIMON2_MONITOR_LINK_CLOCK")
-    }
-
-    /// The clock of a relay's links in a test build, which stands still
-    /// from before it starts.
-    fn relay() -> Self {
-        Self::read_by("CLIMON2_RELAY_CLOCK")
-    }
-
-    /// A clock the hook variable `variable` names.
-    fn read_by(variable: &'static str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("clock")));
+        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("hub-clock")));
         Self {
             clock,
-            variable,
             _folder: folder,
         }
     }
@@ -569,7 +555,9 @@ impl Still {
             .clock
             .as_ref()
             .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| (self.variable, file)).into_iter().collect()
+        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
+            .into_iter()
+            .collect()
     }
 }
 

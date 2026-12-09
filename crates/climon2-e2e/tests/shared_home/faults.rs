@@ -32,6 +32,36 @@ fn lost(still: usize) -> String {
     format!("why=\"link lost\" monitors={still}")
 }
 
+/// The relay's clock in a test build, which stands still from before it
+/// starts. Against a release archive there is none, and time is real.
+struct RelayClock {
+    clock: Option<StillClock>,
+    _folder: tempfile::TempDir,
+}
+
+impl RelayClock {
+    fn stopped() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("relay-clock")));
+        Self {
+            clock,
+            _folder: folder,
+        }
+    }
+
+    /// What names the clock to the relay: nothing against a release
+    /// archive, which has no hook to read it.
+    fn hook(&self) -> Vec<(&str, &str)> {
+        let file = self
+            .clock
+            .as_ref()
+            .map(|clock| clock.file().to_str().unwrap());
+        file.map(|file| ("CLIMON2_RELAY_CLOCK", file))
+            .into_iter()
+            .collect()
+    }
+}
+
 /// [`settled`], the monitor's process given the environment `env` adds.
 fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal, Pid) {
     let (mut monitor, pid) = start_in(hub, listed, env);
@@ -56,7 +86,7 @@ fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Termi
 /// relay hears it then. At 15 seconds only the silent link is lost.
 #[test]
 fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
-    let (monitors, relays) = (Still::new(), Still::relay());
+    let (monitors, relays) = (Still::new(), RelayClock::stopped());
     let mut relay = RelayHome::start_with(&relays.hook());
     let hub = linked_with(&mut relay);
     let alpha = watched(&relay.package, "Alpha");
