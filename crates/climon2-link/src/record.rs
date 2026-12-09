@@ -33,6 +33,12 @@ impl MonitorInstance {
         Self(bytes)
     }
 
+    /// All 32 hexadecimal digits: the name of the monitor's status file
+    /// (#712).
+    pub fn hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     /// Its first 8 hexadecimal digits, as a log names a monitor.
     pub fn short(&self) -> String {
         self.0[..4]
