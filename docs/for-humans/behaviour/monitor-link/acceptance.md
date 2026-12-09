@@ -156,7 +156,7 @@ hold the numbers the scenarios quote.
 | SEC-05 | While a hub monitor is linked, open unauthenticated connections up to and past the limit of 8, hold each open, and forge an opening refusal on a new dial. | The established link is never cut or delayed. The ninth connection is refused at once, and each held one is closed at 30 seconds. A forged refusal costs the dialler one dial and nothing else. | T5, V19, LM8 | Link, Relay, Fault |
 | SEC-06 | Move the relay to another address and port and edit the address on the hub monitor. Put a different relay at the remembered address. Link successfully through a second address. | The moved relay links with no PIN. The different relay fails the handshake and the record is unchanged. A link that succeeds on a different address replaces the stored one. An address is never evidence of identity. | T13-14, ST12 | Link, Pair, Fault |
 | SEC-07 | As a second local user on either machine, read `links/`, the logs and the runtime directory, and connect to the relay's listener. | Every file and folder climon2 creates there is owner-only, so none can be read. T6's owner-only config files are these: a configuration file the user wrote is theirs to protect (owner decision on [#515](https://github.com/jackgeek/climon2/issues/515), 2026-11-29). The listener gives that user no more than SEC-04 and SEC-05 give any network attacker. | T6 | Pair, Fault |
-| SEC-07-W | On Windows, as a second account that is not an administrator, open `links/`, each file in it, the relay's log and the links status file, and connect to the relay's listener. | Every open is denied. The listener gives that account no more than SEC-04 and SEC-05 give any network attacker. | T6, M48, M119 | Contract, Pair |
+| SEC-07-W | On Windows, as a second account that is not an administrator, open `links/`, each file in it, the relay's log and each hub monitor's status folder, status file and lock in `links/status/`, and connect to the relay's listener. | Every open is denied. The listener gives that account no more than SEC-04 and SEC-05 give any network attacker. | T6, M48, M119 | Contract, Pair |
 | SEC-08 | Run the link code against published and frozen known answers: the published CPace vectors for ristretto255 with SHA-512, a published Noise `IK_25519_ChaChaPoly_SHA256` vector, and climon2's own frozen vectors for the pairing key schedule and for binding the opening exchange into both key exchanges. | The link code produces the expected bytes exactly. Replacing or upgrading a cryptographic crate cannot change them unnoticed. | T12, W1 | Link |
 | SEC-09 | Pair with a stolen invitation before its owner does, then let the owner try. Forget a hub monitor on the relay, then dial with its key. | The first pairing consumes the invitation and the relay shows who paired, by name and fingerprint. The owner's attempt fails. A forgotten key gets only "not paired". | T8, T10-11 | Link, Pair |
 | SEC-10 | Run every Relay and Pair scenario. | The [blanket checks](#blanket-checks) pass. | T18, P26, R16-17, ST1, ST4 | Relay, Pair |
@@ -432,12 +432,19 @@ not leave the relay shown as Linked. The roster's own look is driven by
 hand, so no clock bounds it. HOME-09's linked monitor that keeps its link
 on the mark is built at the Monitor layer.
 
+Each running monitor writes its own status file in `links/status/`
+([#792](https://github.com/jackgeek/climon2/issues/792)): its process ID,
+its monitor instance ID and what each relay's link thread last reported,
+typed, rewritten on every change and otherwise every 5 seconds, proven on a
+clock the test moves at the Monitor layer. A starting monitor deletes a
+killed monitor's files, and a monitor that leaves cleanly leaves none.
+
 Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the
 wording the holding monitor gave it until
-[#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
-monitor writes `links/links-status.json` any more, so until then `c2
-monitor list` gives only what the store knows: `Disconnected` or `Pair
-again`, and no state or release for a relay that is connected.
+[#793](https://github.com/jackgeek/climon2/issues/793) rewrites it. Until
+`c2 monitor list` reads the status files, it gives only what the store
+knows: `Disconnected` or `Pair again`, and no state or release for a relay
+that is connected.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor's watcher reads the store again every quarter of a second, in
