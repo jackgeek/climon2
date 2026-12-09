@@ -327,6 +327,17 @@ mod tests {
         assert!(sweep.is_empty(), "the lock was held at the first try");
     }
 
+    /// A lock file gone before its lock was tried, as Windows tells it, is
+    /// an attempt lost, and any other failure fails the start.
+    #[test]
+    fn a_lock_file_not_found_is_an_attempt_lost_and_any_other_failure_an_error() {
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert!(taken(Err(gone)).unwrap().is_none());
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let error = taken(Err(denied)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
     /// A starting monitor that holds no lock after every attempt fails to
     /// start, rather than trying for ever.
     #[test]
