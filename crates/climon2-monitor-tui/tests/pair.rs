@@ -138,7 +138,8 @@ const REMEMBERED: &str = concat!(
     r#""relay_public_key":"0101010101010101010101010101010101010101010101010101010101010101","#,
     r#""public_key":"0202020202020202020202020202020202020202020202020202020202020202","#,
     r#""private_key":"0303030303030303030303030303030303030303030303030303030303030303","#,
-    r#""paired_at":1,"last_linked_at":null,"disconnected":false,"forgotten_by_relay":false}]}"#,
+    r#""paired_at":1,"last_linked_at":null,"disconnected":false,"forgotten_by_relay":false,"#,
+    r#""reconnects":0}]}"#,
     "\n"
 );
 
@@ -186,7 +187,9 @@ fn forgetting_a_relay_nobody_names_fails_with_125() {
 
 /// CMD-01, CMD-03 (CM6, CM16-19): `edit`, `disconnect` and `reconnect`, by
 /// full name or shortcut, each change the record, ask nothing, print
-/// nothing and exit 0, also when nothing changes.
+/// nothing and exit 0, also when nothing changes. Each reconnect raises
+/// the record's reconnects counter, even of a relay that was not
+/// disconnected (#790).
 #[test]
 fn cmd_03_edit_disconnect_and_reconnect_change_the_record_silently() {
     let root = tempfile::tempdir().unwrap();
@@ -202,10 +205,14 @@ fn cmd_03_edit_disconnect_and_reconnect_change_the_record_silently() {
         (&["disconnect", "buildbox"], "", ""),
         (
             &["r", "buildbox"],
-            r#""disconnected":true"#,
-            r#""disconnected":false"#,
+            r#""disconnected":true,"forgotten_by_relay":false,"reconnects":0"#,
+            r#""disconnected":false,"forgotten_by_relay":false,"reconnects":1"#,
         ),
-        (&["reconnect", "buildbox"], "", ""),
+        (
+            &["reconnect", "buildbox"],
+            r#""reconnects":1"#,
+            r#""reconnects":2"#,
+        ),
         (
             &["e", "buildbox", "--name", "yak"],
             r#""name":"buildbox""#,

@@ -159,6 +159,7 @@ fn sto01_links_holds_the_three_files_as_plain_owner_only_files() {
                 "private_key": "04".repeat(32),
                 "paired_at": 1_795_000_000_u64, "last_linked_at": null,
                 "disconnected": true, "forgotten_by_relay": false,
+                "reconnects": 0,
             }],
         })
     );
