@@ -49,7 +49,7 @@ monitor on a home of their own with no terminal.
 
 | Crate | Modules |
 | --- | --- |
-| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows, #513), `holder` (the links lock and the live status file, #513), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
+| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows, #513), `status` (this monitor's status file and its lock, #792), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
 | [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
@@ -1417,11 +1417,13 @@ silence threshold, both fixed by link revision 1, and redials by itself
   never runs again, and a file that is missing or holds neither form
   changes nothing. A scenario uses this form to hold a time bound that a
   slow machine must not break. On such a clock the log says `test hook:
-  link kept at N ms` after a link's step at that reading left the link
-  established, and `test hook: redial wait kept at N ms` when the redial
-  timer was compared with that reading and had not run out, each once for
-  each reading; a scenario reads them to see that a timer was evaluated
-  before its bound. The file's forms are `climon2-platform`'s
+  link kept at N ms, last heard at H ms` after a link's step at that
+  reading left the link established, H being when the link last heard a
+  unit (#807), once for each reading and H, and `test hook: redial wait
+  kept at N ms` when the redial timer was compared with that reading and
+  had not run out, once for each reading; a scenario reads them to see
+  that a timer was evaluated before its bound, and counts the silence from
+  H. The file's forms are `climon2-platform`'s
   `hook_clock.rs`. A contract test gives a clock it moves by hand.
   A dial's opening waits on the same clock, for at most 10 seconds, so a
   scenario moves it only while no dial is under way: moved a minute
@@ -1670,20 +1672,36 @@ per home holds its links (the storage resolution of #407, items 13-15).
   disconnect or a reconnect of a relay another monitor forgot meanwhile
   is refused with `this relay is no longer remembered`; forgetting it
   again succeeds and says nothing.
-- **`c2 monitor list` has no live state for now** (`listing.rs`). The one
-  status file the holding monitor wrote, `links/links-status.json`, went
-  with the holder: no monitor writes it, and `listing::list` reads
-  neither it nor `links/monitor.lock`. Until each monitor writes a status
-  file of its own (#712; spec #705, S1 to S6), `list` gives what the
-  store knows, with a monitor running as with none: a record that says
-  Disconnected or Pair again gives the state and why, and a connected
-  relay's state and release are unknown.
+- **Each running monitor writes a status file** (`status.rs`,
+  `remote/published.rs`; #792, spec #705 as amended on 2026-12-08,
+  resolution #780). It writes its process ID, its monitor instance ID and
+  each relay's link thread's last report, typed (`climon2_core::monitor_status`;
+  the cause is the `Ending`'s), to an owner-only file of its own,
+  `links/status/<name>.json`, and holds the lock on
+  `links/status/<name>.lock` (`home_lock`) for as long as it runs; `<name>`
+  is its monitor instance ID (`Greeting`), all 32 hexadecimal digits. The
+  folder is owner-only too (`KeyStore`). It rewrites the file on every
+  change and otherwise every 5 seconds on the links' clock (`BEAT`),
+  through the same write. A file whose lock is free is stale: a starting
+  monitor deletes the stale files it finds, and only while it holds their
+  lock itself (`home_lock::Held::remove`). A starting monitor that a sweep
+  came between making its lock file and locking it finds, on Unix, that
+  its path no longer names the file it locked (`Held::names`) and, on
+  Windows, that the file is gone, and makes and locks it again. A monitor
+  that ends cleanly removes its file, then its lock. One that can't start
+  or write its file runs and links as usual, logs one warning (`status
+  file not written`), tries again at every beat and logs `status file
+  written again` once it does. A home with no `links/` folder gets none.
+  `c2 monitor list` does not read these files yet (#793): it gives what
+  the store knows, a record that says Disconnected or Pair again giving
+  the state and why, and reads neither a `links/links-status.json` nor a
+  `links/monitor.lock` an earlier build left.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named
   and why no single one was. `tests/records.rs` reads them back.
 
-`tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs` and the PAIR-09
+`tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs`, `tests/status.rs` and the PAIR-09
 tests in `tests/pair.rs` drive these through the library. In
 `tests/holding.rs`, the `sto_05_` tests run two monitors of one home
 against one relay made from the link code, and
@@ -1704,7 +1722,13 @@ is STO-05's reconnect and address edit (Monitor:
 second half (Monitor:
 `home_12_a_relay_forgotten_and_paired_again_within_one_look_is_dialled_at_once`,
 `home_12_a_relay_paired_again_after_a_forget_is_dialled_by_a_new_thread`),
-each store failure made by the test on a links' clock it moves. The terminal
+each store failure made by the test on a links' clock it moves.
+`tests/status.rs` is the status file at the Monitor layer (#792:
+`a_running_monitors_file_holds_what_each_link_thread_last_reported`,
+`a_starting_monitor_deletes_a_killed_monitors_files_and_no_running_ones`,
+`a_monitor_whose_status_folder_cannot_be_written_runs_on_and_writes_it_later`),
+its beat proven on a links' clock the test moves; the unit tests of
+`status.rs` show the sweep sparing a monitor that is starting. The terminal
 interface's executable tests run each verb, and the Pair layer is in
 `climon2-e2e/tests/commands.rs` and, for STO-05's reconnect and address
 edit, `climon2-e2e/tests/shared_home/reconnects.rs`.

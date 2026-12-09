@@ -732,6 +732,7 @@ impl Monitor {
         self.pairing();
         self.watched();
         self.follow_shown(now);
+        self.remote.publish();
         while let Ok((id, event)) = self.supervisor.reports.try_recv() {
             self.work.push(id, event);
         }
