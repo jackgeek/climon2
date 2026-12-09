@@ -145,7 +145,7 @@ A key bar lists what applies to the highlighted relay:
 | --- | --- |
 | `p` | Pair with a new relay, asking its address and PIN, or pair again |
 | `d` | Disconnect it: close its link and stop dialling it |
-| `r` | Reconnect a disconnected relay, and dial it now |
+| `r` | Reconnect a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
 | `e` | Edit: change its name and address (this renames it) |
 | Del | Forget it, after asking |
 | Esc | Close the dialog |
@@ -154,7 +154,11 @@ Disconnect and reconnect act at once. Forgetting asks you to confirm, with
 Cancel selected. It closes the relay's link, removes its sessions from the
 list, and means the next link needs a new PIN. Every monitor of the home has
 the whole dialog. A change you make in one reaches the others within a second,
-and each applies it to its own link. If another monitor forgot a relay while
+and each applies it to its own link. A reconnect, from the dialog or the
+command, makes every monitor whose link to the relay is down dial it at once;
+a monitor that is linked carries on. A new address is dialled at once by every
+monitor whose link is down, which gives up a dial to the old address that is
+under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
 remembered`. The escape prefix then `?` lists every monitor key, the dialog's
 too.
@@ -171,7 +175,7 @@ one-letter shortcut.
 | `c2 monitor list [--json]` | `c2 m l` | List remembered relays |
 | `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e` | Rename or move a relay |
 | `c2 monitor disconnect <relay>` | `c2 m d` | Stop linking with a relay |
-| `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again |
+| `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again, and have every monitor waiting to dial it dial now |
 | `c2 monitor forget <relay>` | `c2 m f` | Forget a relay, asking nothing |
 
 A `<relay>` is a name or an address the monitor remembers. `list` prints a
