@@ -1,32 +1,264 @@
-//! What other processes change of a home's links (#513, #709; spec #488,
-//! ST14-15; spec #705, M6-M8): no monitor holds the links, so every
-//! monitor of a home holds every remembered relay's link itself, and each
-//! follows the store. A thread reads the store every quarter second, so
-//! that what another monitor's links dialog and `c2 monitor pair`, `edit`,
-//! `disconnect`, `reconnect` and `forget` write reaches the roster
-//! (`roster.rs`) on the monitor's thread, as this monitor's own dialog's
-//! changes do: a relay paired is held and dialled, one edited is known
-//! anew, one reconnected is dialled at once, and one forgotten is let go.
-//! Nothing tells a monitor of a change but this read (M8).
+//! The monitor's one reader of its home's pairing store (#788; spec #705,
+//! as amended on 2026-12-08; resolutions #775, items 3 to 5, #778, items 3
+//! to 5, and #785). No monitor holds the links, so every monitor of a home
+//! holds every remembered relay's link itself and follows the store. The
+//! watcher looks at the store every [`LOOK`], and at once after this
+//! monitor writes it, and publishes each good look as a whole
+//! [`Snapshot`] in a latest-value cell, [`Snapshots`]: the latest replaces
+//! the one before. The roster (`roster.rs`) and every link thread read the
+//! snapshot, and nothing else in a running monitor reads the store.
+//!
+//! A look that fails, the store unreadable or damaged alike, publishes
+//! nothing, so the last good snapshot stays: no link ends because of the
+//! store. The log has one warning when looks start failing and one line
+//! when they recover. A store or `links/` folder that vanishes once the
+//! watcher has seen relays is acted on only when the next look confirms
+//! it; a whole, valid file that lacks a relay is acted on at once.
 
 use super::{Known, Remote, named, waits};
-use climon2_core::pairing::{PublicKey as StoredKey, Relay};
+use climon2_core::pairing::{self, KeyFiles, Relay};
 use climon2_link::PublicKey;
+use climon2_platform::key_storage::KeyStore;
 use std::{
     io,
-    sync::mpsc::{self, Receiver, Sender},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
 
-/// How long the watcher rests between two reads of the store: every
-/// monitor follows a change within one second (M8), so a rest and a read
+/// How long the watcher rests between two looks at the store: every
+/// monitor follows a change within one second (M8), so a rest and a look
 /// together must stay well inside it.
-const REST: Duration = Duration::from_millis(250);
+pub(super) const LOOK: Duration = Duration::from_millis(250);
 
-/// The relays the store remembers now, after a change, as the watcher
-/// tells the monitor's [`Remote`].
-pub(crate) type Watched = Vec<Relay>;
+/// One good look at the store: its number among the looks published, and
+/// the relays the store remembered then, in the order it keeps them.
+#[derive(Debug, Default)]
+pub(super) struct Snapshot {
+    pub(super) look: u64,
+    pub(super) relays: Vec<Relay>,
+}
+
+impl Snapshot {
+    /// The record of the relay with key `relay`, if the look found one.
+    pub(super) fn record(&self, relay: &PublicKey) -> Option<&Relay> {
+        let held = |record: &&Relay| record.relay_public_key.as_bytes() == relay.as_bytes();
+        self.relays.iter().find(held)
+    }
+}
+
+/// The latest good look at the store, which the roster and every link
+/// thread read; and the way to ask the watcher for a look at once.
+#[derive(Default)]
+pub(crate) struct Snapshots {
+    latest: Mutex<Arc<Snapshot>>,
+    asked: Mutex<bool>,
+    asking: Condvar,
+}
+
+impl Snapshots {
+    /// The latest good look.
+    pub(super) fn latest(&self) -> Arc<Snapshot> {
+        Arc::clone(&self.latest.lock().expect("no holder panics"))
+    }
+
+    /// The record of the relay with key `relay` at the latest good look.
+    pub(super) fn record(&self, relay: &PublicKey) -> Option<Relay> {
+        self.latest().record(relay).cloned()
+    }
+
+    /// Asks the watcher to look at once: this monitor wrote the store, or
+    /// it stops.
+    pub(super) fn look_now(&self) {
+        *self.asked.lock().expect("no holder panics") = true;
+        self.asking.notify_all();
+    }
+
+    /// `relays` is what the store remembers now: it replaces the latest
+    /// look.
+    pub(super) fn publish(&self, relays: Vec<Relay>) {
+        let mut latest = self.latest.lock().expect("no holder panics");
+        let look = latest.look + 1;
+        *latest = Arc::new(Snapshot { look, relays });
+    }
+
+    /// Waits `rest`, or until a look is asked for.
+    fn rest(&self, rest: Duration) {
+        let asked = self.asked.lock().expect("no holder panics");
+        let (mut asked, _) = self
+            .asking
+            .wait_timeout_while(asked, rest, |asked| !*asked)
+            .expect("no holder panics");
+        *asked = false;
+    }
+}
+
+/// What one read of the store found.
+#[derive(Debug)]
+pub(super) enum Read {
+    /// Its relays: the file is whole and valid.
+    Relays(Vec<Relay>),
+    /// No `links/` folder, or no relays file in it.
+    Missing,
+    /// The read failed: the store is unreadable or damaged.
+    Failed(io::Error),
+}
+
+/// Reads the relays file in the `links` folder.
+pub(super) fn read(links: &Path) -> Read {
+    if !links.exists() {
+        return Read::Missing;
+    }
+    match loaded(links) {
+        Ok(Some(relays)) => Read::Relays(relays),
+        Ok(None) => Read::Missing,
+        Err(error) => Read::Failed(error),
+    }
+}
+
+/// The relays the relays file in the `links` folder holds; none when the
+/// file is not there.
+fn loaded(links: &Path) -> io::Result<Option<Vec<Relay>>> {
+    let Some(contents) = KeyStore::open(links)?.load(pairing::RELAYS_FILE)? else {
+        return Ok(None);
+    };
+    let relays = pairing::load_relays(&Loaded(contents))?;
+    Ok(Some(relays.records().to_vec()))
+}
+
+/// The relays file, as one read of it found it.
+struct Loaded(Vec<u8>);
+
+impl KeyFiles for Loaded {
+    fn load(&self, _: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok(Some(self.0.clone()))
+    }
+
+    fn store(&self, _: &str, _: &[u8]) -> io::Result<()> {
+        unreachable!("the watcher only reads")
+    }
+}
+
+/// What the log says of the looks.
+#[derive(Debug)]
+pub(super) enum Said {
+    /// Looks started failing, the first with this error.
+    Failing(io::Error),
+    /// A look succeeded after some failed.
+    Recovered,
+}
+
+/// What one look comes to: the relays to publish, if any, and what the
+/// log says.
+#[derive(Debug)]
+pub(super) struct Look {
+    pub(super) relays: Option<Vec<Relay>>,
+    pub(super) said: Option<Said>,
+}
+
+/// What the watcher remembers between its looks.
+#[derive(Debug, Default)]
+pub(super) struct Looks {
+    /// The last snapshot published holds relays.
+    holds: bool,
+    /// The last look found the store missing, and published nothing.
+    missing: bool,
+    /// The last look failed.
+    failing: bool,
+}
+
+impl Looks {
+    /// What a look that found `read` comes to.
+    pub(super) fn look(&mut self, read: Read) -> Look {
+        let relays = match read {
+            Read::Failed(error) => return self.failed(error),
+            Read::Missing => self.vanished(),
+            Read::Relays(relays) => Some(relays),
+        };
+        self.missing = relays.is_none();
+        if let Some(relays) = &relays {
+            self.holds = !relays.is_empty();
+        }
+        let said = std::mem::take(&mut self.failing).then_some(Said::Recovered);
+        Look { relays, said }
+    }
+
+    /// A look failed with `error`: nothing is published, and only the
+    /// first of a run of failures is said.
+    fn failed(&mut self, error: io::Error) -> Look {
+        let first = !std::mem::replace(&mut self.failing, true);
+        let said = first.then_some(Said::Failing(error));
+        Look { relays: None, said }
+    }
+
+    /// The store is missing: no relays, unless it held some at the last
+    /// look published and this look is the first to find it missing.
+    fn vanished(&self) -> Option<Vec<Relay>> {
+        (!self.holds || self.missing).then(Vec::new)
+    }
+}
+
+/// The watcher: the folder it reads, what it remembers of its looks, and
+/// where it publishes them.
+pub(super) struct Watcher {
+    links: PathBuf,
+    looks: Looks,
+    snapshots: Arc<Snapshots>,
+    stopping: Arc<AtomicBool>,
+}
+
+impl Watcher {
+    /// A watcher of `links` that publishes to `snapshots` until
+    /// `stopping`.
+    pub(super) fn new(
+        links: PathBuf,
+        snapshots: Arc<Snapshots>,
+        stopping: Arc<AtomicBool>,
+    ) -> Self {
+        let looks = Looks::default();
+        Self {
+            links,
+            looks,
+            snapshots,
+            stopping,
+        }
+    }
+
+    /// Looks after every [`LOOK`], or at once when asked, on a thread of
+    /// its own until the monitor stops, logging to `dispatch`.
+    pub(super) fn spawn(
+        mut self,
+        dispatch: tracing::Dispatch,
+    ) -> io::Result<thread::JoinHandle<()>> {
+        let run = move || {
+            while !self.stopping.load(Ordering::Relaxed) {
+                self.snapshots.rest(LOOK);
+                self.turn();
+            }
+        };
+        thread::Builder::new()
+            .name("links watcher".into())
+            .spawn(move || tracing::dispatcher::with_default(&dispatch, run))
+    }
+
+    /// One look: a good one is published, and the log says when looks
+    /// start failing and when they recover.
+    pub(super) fn turn(&mut self) {
+        let look = self.looks.look(read(&self.links));
+        match look.said {
+            Some(Said::Failing(error)) => tracing::warn!(%error, "relay store unreadable"),
+            Some(Said::Recovered) => tracing::info!("relay store read again"),
+            None => {}
+        }
+        if let Some(relays) = look.relays {
+            self.snapshots.publish(relays);
+        }
+    }
+}
 
 /// What a change of the store means for the monitor's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,125 +273,22 @@ pub(crate) enum Stored {
     Forgotten(PublicKey),
 }
 
-/// What of a relay's record the monitor follows.
-type Seen = (StoredKey, StoredKey, String, String, bool, bool);
-
-fn seen(relays: &[Relay]) -> Vec<Seen> {
-    let seen = |relay: &Relay| {
-        (
-            relay.relay_public_key,
-            relay.public_key,
-            relay.name.clone(),
-            relay.address.clone(),
-            relay.disconnected,
-            relay.forgotten_by_relay,
-        )
-    };
-    relays.iter().map(seen).collect()
-}
-
-/// The watcher's thread: the folder it reads, and what it last told.
-pub(super) struct Watcher {
-    links: std::path::PathBuf,
-    sent: Vec<Seen>,
-    report: Sender<Watched>,
-    stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The monitor wrote the store itself since the last look.
-    again: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Watcher {
-    /// A watcher of `links`, which has seen `relays`; and where it tells
-    /// what it sees.
-    pub(super) fn new(
-        links: std::path::PathBuf,
-        relays: &[Relay],
-        stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> (Self, Receiver<Watched>) {
-        let (report, watched) = mpsc::channel();
-        let watcher = Self {
-            links,
-            sent: seen(relays),
-            report,
-            stopping,
-            again: std::sync::Arc::default(),
-        };
-        (watcher, watched)
-    }
-
-    /// This watcher, which tells how the store stands at its next look,
-    /// changed or not, whenever `again` is set. Its monitor sets it as it
-    /// writes the store itself: the roster then knows the record as
-    /// written, and another process may change it back before the next
-    /// look, which would see the store as last told.
-    pub(super) fn told_again_when(
-        mut self,
-        again: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> Self {
-        self.again = again;
-        self
-    }
-
-    /// Watches every [`REST`] on a thread of its own until the monitor
-    /// stops, logging to `dispatch`; a read that fails is tried again.
-    pub(super) fn spawn(
-        mut self,
-        dispatch: tracing::Dispatch,
-    ) -> io::Result<thread::JoinHandle<()>> {
-        use std::sync::atomic::Ordering;
-        let run = move || {
-            while !self.stopping.load(Ordering::Relaxed) {
-                thread::sleep(REST);
-                if let Err(error) = self.turn() {
-                    tracing::warn!(%error, "relay store unreadable");
-                }
-            }
-        };
-        thread::Builder::new()
-            .name("links watcher".into())
-            .spawn(move || tracing::dispatcher::with_default(&dispatch, run))
-    }
-
-    /// One look: once the home has a `links/` folder, tells of the
-    /// store's relays when they changed. Every change stored before a
-    /// look is told by it, so a monitor follows the store within one
-    /// [`REST`] and one read.
-    fn turn(&mut self) -> io::Result<()> {
-        if !self.links.exists() {
-            return Ok(());
-        }
-        let store = climon2_platform::key_storage::KeyStore::open(&self.links)?;
-        let relays = climon2_core::pairing::load_relays(&store)?;
-        self.tell(relays.records().to_vec());
-        Ok(())
-    }
-
-    /// Tells of the store's `relays` when they changed since last told,
-    /// or when the monitor wrote the store itself since the last look.
-    fn tell(&mut self, relays: Vec<Relay>) {
-        let now = seen(&relays);
-        let again = self.again.swap(false, std::sync::atomic::Ordering::Relaxed);
-        if again || now != self.sent {
-            self.sent = now;
-            let _ = self.report.send(relays);
-        }
-    }
-}
-
 impl Remote {
     /// What the store changed since the last call, as the roster now
-    /// knows it, and what that means for the rows.
+    /// knows it from the latest snapshot, and what that means for the
+    /// rows.
     pub(crate) fn stored(&mut self) -> Vec<Stored> {
-        let watched: Vec<_> = self.watched.try_iter().collect();
-        let mut stored = Vec::new();
-        for relays in watched {
-            stored.extend(self.reconcile(&relays));
+        let latest = self.snapshots.latest();
+        if latest.look == self.looked {
+            return Vec::new();
         }
-        stored
+        self.looked = latest.look;
+        self.reconcile(&latest.relays)
     }
 
-    /// The roster comes to know the store's `relays` as they are, and
-    /// forgets those it no longer holds.
+    /// The roster comes to know the store's `relays` as they are: a relay
+    /// newly in them gets a link thread, and one no longer in them is
+    /// forgotten, its thread told to end.
     fn reconcile(&mut self, relays: &[Relay]) -> Vec<Stored> {
         let mut stored: Vec<_> = relays
             .iter()
@@ -180,8 +309,9 @@ impl Remote {
     }
 
     /// The roster comes to know `record` as it is: a relay newly
-    /// remembered is held; one no longer waiting for a reconnect or a new pairing is dialled at once,
-    /// and one renamed as well is named anew too (CMD-03).
+    /// remembered is held; one no longer waiting for a reconnect or a new
+    /// pairing is dialled at once, and one renamed as well is named anew
+    /// too (CMD-03).
     fn restore(&mut self, record: &Relay) -> Vec<Stored> {
         let key = named(record).0;
         let Some(before) = self.known(&key).cloned() else {
@@ -206,8 +336,7 @@ impl Remote {
     }
 
     /// The relay with key `relay` is dialled at once, as a Reconnect
-    /// dials it: Dialling while its link still waits, not once its link
-    /// thread, reading the store itself, has dialled it already.
+    /// dials it: Dialling while its link still waits.
     fn redialled(&mut self, relay: &PublicKey) -> Stored {
         self.reconnect(relay);
         Stored::Dialled(*relay)
@@ -223,43 +352,7 @@ fn waits_known(known: &Known) -> bool {
 mod tests {
     use super::super::Standing;
     use super::*;
-    use climon2_core::layout::HomeLayout;
-    use climon2_platform::key_storage::KeyStore;
-    use std::sync::Arc;
-
-    /// CMD-03: a relay reconnected and renamed in the store between two
-    /// looks is both dialled and named anew: one change does not hide the
-    /// other.
-    #[test]
-    fn a_relay_reconnected_and_renamed_at_one_look_is_dialled_and_renamed() {
-        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
-        let disconnected = Relay {
-            name: "denizen".to_owned(),
-            address: "127.0.0.1:9".to_owned(),
-            relay_public_key: StoredKey::new([3; 32]),
-            public_key: StoredKey::new([4; 32]),
-            private_key: climon2_core::pairing::PrivateKey::new([4; 32]),
-            paired_at: 1,
-            last_linked_at: None,
-            disconnected: true,
-            forgotten_by_relay: false,
-        };
-        let key = named(&disconnected).0;
-        remote.know(&disconnected);
-        remote
-            .states
-            .insert(key, super::super::first(&disconnected));
-        let reconnected = Relay {
-            name: "yak".to_owned(),
-            disconnected: false,
-            ..disconnected
-        };
-        assert_eq!(
-            remote.reconcile(&[reconnected]),
-            [Stored::Renamed(key), Stored::Dialled(key)]
-        );
-        assert_eq!(remote.name(&key), "yak");
-    }
+    use climon2_core::{layout::HomeLayout, pairing::PublicKey as StoredKey};
 
     /// A record of the relay with key byte 3, paired with a hub monitor
     /// key of byte `own`.
@@ -301,71 +394,216 @@ mod tests {
         climon2_core::pairing::save_relays(&store, &relays).unwrap();
     }
 
-    /// STO-05 (M6, M8): one look of the watcher tells of every change
-    /// stored before it, whoever stored it: a relay paired, renamed, moved,
-    /// disconnected, reconnected, forgotten by its relay, paired again and
-    /// forgotten; and of nothing while the store stands as last told. A
-    /// rest and a look are well inside the second every monitor follows
-    /// the store within.
+    /// Each record's name and keypair byte, as a snapshot holds it.
+    fn names(relays: &[Relay]) -> Vec<(String, u8)> {
+        let named = |relay: &Relay| (relay.name.clone(), relay.public_key.as_bytes()[0]);
+        relays.iter().map(named).collect()
+    }
+
+    /// A watcher of `home` and the snapshots it publishes.
+    fn watching(home: &HomeLayout) -> (Watcher, Arc<Snapshots>) {
+        let snapshots = Arc::new(Snapshots::default());
+        let watcher = Watcher::new(home.links(), Arc::clone(&snapshots), Arc::default());
+        (watcher, snapshots)
+    }
+
+    /// STO-05 (M6, M8): one look publishes the store as it stands, every
+    /// change stored before it included, whoever stored it, as a whole
+    /// snapshot that replaces the one before. A rest and a look are well
+    /// inside the second every monitor follows the store within.
     #[test]
-    fn sto_05_one_look_tells_every_change_stored_before_it() {
-        assert!(REST * 2 <= Duration::from_secs(1), "{REST:?}");
+    fn sto_05_one_look_publishes_the_whole_store_as_it_stands() {
+        assert!(LOOK * 2 <= Duration::from_secs(1), "{LOOK:?}");
         let folder = tempfile::tempdir().unwrap();
         let home = HomeLayout::at(folder.path()).unwrap();
-        let (mut watcher, watched) = Watcher::new(home.links(), &[], Arc::default());
-        let look = |watcher: &mut Watcher| {
-            watcher.turn().unwrap();
-            let told = watched.try_iter().map(|relays| seen(&relays));
-            told.collect::<Vec<_>>()
-        };
-        assert!(look(&mut watcher).is_empty(), "a home that never paired");
+        let (mut watcher, snapshots) = watching(&home);
+        watcher.turn();
+        assert_eq!(snapshots.latest().look, 1, "a home that never paired");
+        assert!(snapshots.latest().relays.is_empty());
         assert!(!home.links().exists(), "the watcher made the folder");
 
-        let paired = record("denizen", 4);
-        let changes = [
-            Relay {
-                name: "yak".to_owned(),
-                ..paired.clone()
-            },
-            Relay {
-                address: "127.0.0.1:10".to_owned(),
-                ..paired.clone()
-            },
-            Relay {
-                disconnected: true,
-                ..paired.clone()
-            },
-            paired.clone(),
-            Relay {
-                forgotten_by_relay: true,
-                ..paired.clone()
-            },
-            record("denizen", 5),
-        ];
-        for stored in std::iter::once(&paired).chain(&changes) {
-            remember(&home, std::slice::from_ref(stored));
-            assert_eq!(look(&mut watcher), [seen(std::slice::from_ref(stored))]);
-            assert!(look(&mut watcher).is_empty(), "told twice: {stored:?}");
-        }
-        // When it last linked is every monitor's to write, and moves no
-        // link.
-        let linked = Relay {
-            last_linked_at: Some(7),
-            ..record("denizen", 5)
+        let mut other = record("other", 6);
+        other.relay_public_key = StoredKey::new([9; 32]);
+        remember(&home, &[record("denizen", 4), other]);
+        watcher.turn();
+        let latest = snapshots.latest();
+        assert_eq!(latest.look, 2);
+        let both = [("denizen".to_owned(), 4), ("other".to_owned(), 6)];
+        assert_eq!(names(&latest.relays), both);
+        let key = PublicKey::from_bytes([3; 32]);
+        assert_eq!(snapshots.record(&key).unwrap().name, "denizen");
+
+        remember(&home, &[record("yak", 5)]);
+        watcher.turn();
+        assert_eq!(names(&snapshots.latest().relays), [("yak".to_owned(), 5)]);
+        assert_eq!(snapshots.latest().look, 3);
+        assert!(snapshots.record(&PublicKey::from_bytes([9; 32])).is_none());
+    }
+
+    /// STO-08 (#778, items 3 and 5): a failed look, damaged or unreadable,
+    /// publishes nothing, so the last good snapshot stays; the log says
+    /// so once however many looks fail, and once more when one succeeds.
+    #[test]
+    fn sto_08_a_failed_look_keeps_the_last_snapshot_and_is_said_once() {
+        let mut looks = Looks::default();
+        let good = looks.look(Read::Relays(vec![record("denizen", 4)]));
+        assert_eq!(names(&good.relays.unwrap()), [("denizen".to_owned(), 4)]);
+        assert!(good.said.is_none());
+        let failed = || Read::Failed(io::Error::other("refused"));
+        let first = looks.look(failed());
+        assert!(first.relays.is_none());
+        let Some(Said::Failing(error)) = first.said else {
+            panic!("{first:?}");
         };
-        remember(&home, &[linked]);
-        assert!(look(&mut watcher).is_empty());
+        assert_eq!(error.to_string(), "refused");
+        for _ in 0..3 {
+            let again = looks.look(failed());
+            assert!(again.relays.is_none() && again.said.is_none(), "{again:?}");
+        }
+        let back = looks.look(Read::Relays(vec![record("yak", 4)]));
+        assert_eq!(names(&back.relays.unwrap()), [("yak".to_owned(), 4)]);
+        assert!(matches!(back.said, Some(Said::Recovered)));
+        let after = looks.look(Read::Relays(Vec::new()));
+        assert!(after.said.is_none());
+        assert_eq!(after.relays.unwrap().len(), 0, "a valid file is acted on");
+        assert!(looks.look(failed()).said.is_some(), "a new run of failures");
+        let missing = looks.look(Read::Missing).said;
+        assert!(matches!(missing, Some(Said::Recovered)), "{missing:?}");
+    }
+
+    /// STO-08 (#778, item 4): a store that vanishes once the watcher has
+    /// seen relays is acted on only when the next look confirms it; back
+    /// at the next look, it ends nothing. One that never held relays is
+    /// no store at once.
+    #[test]
+    fn sto_08_a_vanished_store_is_acted_on_only_at_the_second_look() {
+        let mut looks = Looks::default();
+        assert_eq!(looks.look(Read::Missing).relays.unwrap().len(), 0);
+        assert_eq!(looks.look(Read::Missing).relays.unwrap().len(), 0);
+        let held = || Read::Relays(vec![record("denizen", 4)]);
+        assert!(looks.look(held()).relays.is_some());
+        assert!(looks.look(Read::Missing).relays.is_none(), "one look");
+        assert!(looks.look(held()).relays.is_some());
+        assert!(looks.look(Read::Missing).relays.is_none(), "one look");
+        let confirmed = looks.look(Read::Missing).relays;
+        assert_eq!(confirmed.unwrap().len(), 0, "two looks");
+        assert_eq!(looks.look(Read::Missing).relays.unwrap().len(), 0);
+    }
+
+    /// A read tells a missing folder and a missing file from a valid
+    /// file, empty or not, and from a damaged one.
+    #[test]
+    fn a_read_tells_a_missing_store_from_a_whole_one_and_a_damaged_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        assert!(matches!(read(&home.links()), Read::Missing));
+        KeyStore::open(&home.links()).unwrap();
+        assert!(matches!(read(&home.links()), Read::Missing));
         remember(&home, &[]);
-        assert_eq!(look(&mut watcher), [seen(&[])]);
+        let empty = read(&home.links());
+        assert!(
+            matches!(&empty, Read::Relays(relays) if relays.is_empty()),
+            "{empty:?}"
+        );
+        remember(&home, &[record("denizen", 4)]);
+        let one = read(&home.links());
+        assert!(
+            matches!(&one, Read::Relays(relays) if relays.len() == 1),
+            "{one:?}"
+        );
+        std::fs::write(home.links().join(pairing::RELAYS_FILE), "{").unwrap();
+        let Read::Failed(error) = read(&home.links()) else {
+            panic!("a damaged file was read");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// The watcher publishes a good look, keeps the last one through a
+    /// failed look, and rests until a look is asked for.
+    #[test]
+    fn a_look_asked_for_ends_the_watchers_rest() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        let (mut watcher, snapshots) = watching(&home);
+        remember(&home, &[record("denizen", 4)]);
+        watcher.turn();
+        std::fs::write(home.links().join(pairing::RELAYS_FILE), "{").unwrap();
+        watcher.turn();
+        assert_eq!(snapshots.latest().look, 1);
+        let denizen = [("denizen".to_owned(), 4)];
+        assert_eq!(names(&snapshots.latest().relays), denizen);
+
+        snapshots.look_now();
+        // A rest asked to end already ends at once, however long it is.
+        snapshots.rest(Duration::from_secs(3600));
+        assert!(!*snapshots.asked.lock().unwrap(), "the ask was used up");
+        let waiting = Arc::clone(&snapshots);
+        let rest = thread::spawn(move || waiting.rest(Duration::from_secs(3600)));
+        while !rest.is_finished() {
+            snapshots.look_now();
+            thread::yield_now();
+        }
+        rest.join().unwrap();
+    }
+
+    /// The watcher's thread looks until the monitor stops, and a look
+    /// asked for comes at once.
+    #[test]
+    fn the_watchers_thread_looks_when_asked_until_the_monitor_stops() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        let snapshots = Arc::new(Snapshots::default());
+        let stopping = Arc::new(AtomicBool::new(false));
+        let watcher = Watcher::new(home.links(), Arc::clone(&snapshots), Arc::clone(&stopping));
+        let thread = watcher.spawn(tracing::Dispatch::none()).unwrap();
+        remember(&home, &[record("denizen", 4)]);
+        while snapshots.latest().relays.is_empty() {
+            snapshots.look_now();
+            thread::yield_now();
+        }
+        stopping.store(true, Ordering::Relaxed);
+        snapshots.look_now();
+        thread.join().unwrap();
+    }
+
+    /// The roster follows only a new snapshot.
+    fn published(remote: &mut Remote, relays: &[Relay]) -> Vec<Stored> {
+        remote.snapshots.publish(relays.to_vec());
+        remote.stored()
+    }
+
+    /// CMD-03: a relay reconnected and renamed in the store between two
+    /// looks is both dialled and named anew: one change does not hide the
+    /// other.
+    #[test]
+    fn a_relay_reconnected_and_renamed_at_one_look_is_dialled_and_renamed() {
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        let disconnected = Relay {
+            disconnected: true,
+            ..record("denizen", 4)
+        };
+        let key = named(&disconnected).0;
+        remote.know(&disconnected);
+        remote
+            .states
+            .insert(key, super::super::first(&disconnected));
+        let reconnected = Relay {
+            name: "yak".to_owned(),
+            disconnected: false,
+            ..disconnected
+        };
+        assert_eq!(
+            published(&mut remote, &[reconnected]),
+            [Stored::Renamed(key), Stored::Dialled(key)]
+        );
+        assert_eq!(remote.name(&key), "yak");
+        assert!(remote.stored().is_empty(), "the same snapshot twice");
     }
 
     /// STO-05 (M6; seen on 2026-12-02): this monitor's dialog disconnects
     /// a relay and another monitor's reconnects it before the watcher
-    /// looks again. The store then stands as the watcher last told it,
-    /// while the roster knows the relay as disconnected: its dialog
-    /// offered Reconnect for a link that was up, for good. A monitor that
-    /// wrote the store itself is told how the store stands at the next
-    /// look, changed or not.
+    /// looks again. The roster knows only what a look found, so it never
+    /// knows the relay as disconnected, and offers Disconnect throughout.
     #[test]
     fn sto_05_a_change_made_here_and_undone_elsewhere_between_looks_is_followed() {
         let folder = tempfile::tempdir().unwrap();
@@ -375,59 +613,61 @@ mod tests {
         let key = named(&paired).0;
         remember(&remote.home, std::slice::from_ref(&paired));
         remote.know(&paired);
-        let again = Arc::clone(&remote.rewritten);
-        let (watcher, watched) = Watcher::new(remote.home.links(), &[paired], Arc::default());
-        let mut watcher = watcher.told_again_when(again);
-        remote.watched = watched;
+        let mut watcher = Watcher::new(
+            remote.home.links(),
+            Arc::clone(&remote.snapshots),
+            Arc::default(),
+        );
         let offers = |remote: &Remote| remote.listed()[0].offers;
 
         remote.disconnect(&key, true).unwrap();
-        assert!(offers(&remote).reconnect);
+        assert!(offers(&remote).disconnect, "known only from a look");
+        assert!(*remote.snapshots.asked.lock().unwrap(), "a look asked for");
         crate::links::disconnect(&remote.home, &key, false).unwrap();
-        watcher.turn().unwrap();
-        assert_eq!(remote.stored(), [Stored::Dialled(key)]);
+        watcher.turn();
+        assert!(remote.stored().is_empty());
         assert!(offers(&remote).disconnect && !offers(&remote).reconnect);
-
-        // Told once: the store as it stands is not told at every look.
-        watcher.turn().unwrap();
-        assert!(remote.watched.try_iter().next().is_none());
     }
 
-    /// Each change this monitor's dialog writes has the watcher tell the
-    /// store again; what the watcher itself brought does not, or it would
-    /// tell at every look for good.
+    /// Each change this monitor writes asks for a look at once; the
+    /// roster changes nothing until that look arrives (#775, item 4).
     #[test]
-    fn only_what_this_monitor_wrote_itself_is_told_again() {
-        use std::sync::atomic::Ordering;
+    fn what_this_monitor_writes_asks_for_a_look_and_waits_for_it() {
         let folder = tempfile::tempdir().unwrap();
         let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
         remote.home = HomeLayout::at(folder.path()).unwrap();
         let paired = listening("denizen", 4);
         let key = named(&paired).0;
         remember(&remote.home, std::slice::from_ref(&paired));
-        let again = Arc::clone(&remote.rewritten);
-        let asked = || again.swap(false, Ordering::Relaxed);
+        let snapshots = Arc::clone(&remote.snapshots);
+        let asked = || std::mem::take(&mut *snapshots.asked.lock().unwrap());
 
-        assert_eq!(
-            remote.reconcile(std::slice::from_ref(&paired)),
-            [Stored::Added(key)]
-        );
-        assert!(remote.reconcile(std::slice::from_ref(&paired)).is_empty());
+        let links = remote.home.links();
+        let mut watcher = Watcher::new(links, Arc::clone(&snapshots), Arc::default());
+        watcher.turn();
+        assert_eq!(remote.stored(), [Stored::Added(key)]);
         assert!(!asked(), "what the watcher brought");
         remote.edit(&key, Some("yak"), None).unwrap();
         assert!(asked(), "an edit");
+        assert_eq!(remote.name(&key), "denizen", "before the look");
+        watcher.turn();
+        assert_eq!(remote.stored(), [Stored::Renamed(key)]);
         remote.disconnect(&key, true).unwrap();
         assert!(asked(), "a disconnect");
-        remote.hold_paired(&paired).unwrap();
+        remote.look();
         assert!(asked(), "a pairing's outcome");
         remote.forget(&key).unwrap();
         assert!(asked(), "a forget");
-        remote.stopping.store(true, Ordering::Relaxed);
+        assert!(remote.known(&key).is_some(), "before the look");
+        watcher.turn();
+        assert_eq!(remote.stored(), [Stored::Forgotten(key)]);
+        remote.stop();
     }
 
-    /// STO-05, STO-06 (M6, M7): a relay another process paired is held
-    /// and dialled by this monitor too, whichever monitor of the home it
-    /// is; one another process forgot is let go.
+    /// STO-05, STO-06 (M6, M7; #785, item 1): a relay another process
+    /// paired gets a link thread from the snapshot it appears in; one
+    /// another process forgot is let go, its thread told to end and kept
+    /// until it has.
     #[test]
     fn sto_05_a_relay_paired_elsewhere_is_held_and_one_forgotten_is_let_go() {
         let folder = tempfile::tempdir().unwrap();
@@ -437,15 +677,16 @@ mod tests {
         let key = named(&paired).0;
         remember(&remote.home, std::slice::from_ref(&paired));
 
-        assert_eq!(remote.reconcile(&[paired]), [Stored::Added(key)]);
+        assert_eq!(published(&mut remote, &[paired]), [Stored::Added(key)]);
         assert_eq!(remote.name(&key), "denizen");
         assert_eq!(remote.standing(&key), Some(Standing::Dialling));
         assert!(remote.threads.contains_key(&key), "no link thread");
 
-        remember(&remote.home, &[]);
-        assert_eq!(remote.reconcile(&[]), [Stored::Forgotten(key)]);
+        assert_eq!(published(&mut remote, &[]), [Stored::Forgotten(key)]);
         assert!(remote.relays.is_empty());
         assert_eq!(remote.standing(&key), None);
+        assert!(!remote.threads.contains_key(&key));
+        assert_eq!(remote.closing.len(), 1, "the ending thread is kept");
         remote.stop();
     }
 
@@ -461,7 +702,7 @@ mod tests {
         let paired = record("denizen", 4);
         let key = named(&paired).0;
 
-        assert_eq!(remote.reconcile(&[paired]), [Stored::Renamed(key)]);
+        assert_eq!(published(&mut remote, &[paired]), [Stored::Renamed(key)]);
         assert_eq!(remote.name(&key), "denizen");
         assert!(!remote.threads.contains_key(&key));
     }

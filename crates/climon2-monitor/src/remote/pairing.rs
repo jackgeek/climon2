@@ -4,12 +4,12 @@
 //! its record, or why it did not pair, as the user reads it.
 use super::Remote;
 use crate::Greeting;
-use climon2_core::{layout::HomeLayout, pairing::Relay};
+use climon2_core::layout::HomeLayout;
 use climon2_link::Pin;
 use std::{sync::mpsc, thread};
 
 /// What a pairing came to.
-pub(crate) type Outcome = Result<(crate::Paired, Relay), String>;
+pub(crate) type Outcome = Result<crate::Paired, String>;
 
 /// Why a pairing was not started.
 const UNDER_WAY: &str = "a pairing is already under way";
@@ -53,8 +53,7 @@ impl Remote {
 fn run(home: &HomeLayout, address: &str, pin: Pin, greeting: Greeting) -> Outcome {
     let paired = crate::links::pair_at(home, address, pin, greeting);
     recorded(address, &paired);
-    let paired = paired.map_err(|unpaired| unpaired.to_string())?;
-    held(home, paired)
+    paired.map_err(|unpaired| unpaired.to_string())
 }
 
 /// Records what a pairing with the relay at `address` came to (R14): the
@@ -69,14 +68,6 @@ fn recorded(address: &str, paired: &Result<crate::Paired, crate::links::Unpaired
         ),
         Err(unpaired) => tracing::info!(named = address, %unpaired, "relay not paired"),
     }
-}
-
-/// The relay `paired` with, and its record as it now stands.
-fn held(home: &HomeLayout, paired: crate::Paired) -> Outcome {
-    let record = crate::links::remembered(home, &paired.relay);
-    let record = record.map_err(|error| error.to_string())?;
-    let record = record.ok_or_else(|| super::roster::FORGOTTEN.to_owned())?;
-    Ok((paired, record))
 }
 
 #[cfg(test)]

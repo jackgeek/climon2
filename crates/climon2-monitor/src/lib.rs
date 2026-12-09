@@ -108,6 +108,20 @@ mod tests {
         tracing::callsite::rebuild_interest_cache();
     }
 
+    /// A log another thread may write to while the test reads it: the
+    /// dispatch to log to, and what it holds so far.
+    pub(crate) fn shared_log() -> (tracing::Dispatch, impl Fn() -> String) {
+        let held = Held::default();
+        let filter = Filter::parse("trace").expect("a valid filter");
+        let dispatch = dispatch(CappedWriter::new(held.clone()), filter);
+        apart();
+        let read = move || {
+            let bytes = held.0.lock().unwrap_or_else(PoisonError::into_inner);
+            String::from_utf8(bytes.clone()).expect("the log is text")
+        };
+        (dispatch, read)
+    }
+
     /// Runs `work`, and gives what it logged.
     pub(crate) fn logged(work: impl FnOnce()) -> String {
         let held = Held::default();
