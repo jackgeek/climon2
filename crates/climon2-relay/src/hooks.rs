@@ -44,13 +44,14 @@ fn link(clock: &HookClock, system: Duration) -> Duration {
     reading.still.map_or(system, |_| reading.time)
 }
 
-/// The step this thread just made left its link established. On a clock
-/// that stands still the log says so, once for each reading: the step ends
-/// a link that has heard nothing for too long at its reading before it
-/// does anything else, so the line shows that the link's timers were
-/// evaluated at that reading and kept the link.
-pub(crate) fn link_kept() {
-    hook_clock::kept("link", hook_clock::stepped());
+/// The step this thread just made left its link established, having heard
+/// nothing for `quiet`, or not established when `quiet` is nothing. On a
+/// clock that stands still the log says so, and when the link last heard a
+/// unit, once for each reading and last unit heard: the step ends a link
+/// that has heard nothing for too long at its reading, so the line shows
+/// that the link's timers were evaluated at that reading and kept the link.
+pub(crate) fn link_kept(quiet: Option<Duration>) {
+    hook_clock::link_kept(hook_clock::stepped(), quiet);
 }
 
 #[cfg(test)]
@@ -98,8 +99,8 @@ mod tests {
         assert_eq!(long(&clock, SECOND * 40), stood);
         assert_eq!(link(&clock, SECOND * 50), stood);
         assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(14_999)));
-        link_kept();
-        let again = hook_clock::kept_line("link", hook_clock::stepped());
+        link_kept(Some(SECOND));
+        let again = hook_clock::link_kept_line(hook_clock::stepped(), Some(SECOND));
         assert_eq!(again, None, "said by link_kept");
     }
 }

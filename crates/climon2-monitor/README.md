@@ -1417,11 +1417,13 @@ silence threshold, both fixed by link revision 1, and redials by itself
   never runs again, and a file that is missing or holds neither form
   changes nothing. A scenario uses this form to hold a time bound that a
   slow machine must not break. On such a clock the log says `test hook:
-  link kept at N ms` after a link's step at that reading left the link
-  established, and `test hook: redial wait kept at N ms` when the redial
-  timer was compared with that reading and had not run out, each once for
-  each reading; a scenario reads them to see that a timer was evaluated
-  before its bound. The file's forms are `climon2-platform`'s
+  link kept at N ms, last heard at H ms` after a link's step at that
+  reading left the link established, H being when the link last heard a
+  unit (#807), once for each reading and H, and `test hook: redial wait
+  kept at N ms` when the redial timer was compared with that reading and
+  had not run out, once for each reading; a scenario reads them to see
+  that a timer was evaluated before its bound, and counts the silence from
+  H. The file's forms are `climon2-platform`'s
   `hook_clock.rs`. A contract test gives a clock it moves by hand.
   A dial's opening waits on the same clock, for at most 10 seconds, so a
   scenario moves it only while no dial is under way: moved a minute

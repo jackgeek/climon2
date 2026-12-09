@@ -153,3 +153,32 @@ fn loss_01_neither_timing_runs_before_the_link_is_established() {
     assert_eq!(waiting.deadline, at(30 * SECOND));
     assert_eq!(*hub.link(), Link::Pending);
 }
+
+/// An established end says how long it had heard no unit at its last
+/// step (#807), which lets a test build's hook say when it last heard one.
+/// The relay heard the stand-in's Hello at 1 second; a keepalive at 12
+/// seconds starts the quiet again.
+#[test]
+fn loss_01_an_end_says_how_long_it_had_heard_nothing_at_its_last_step() {
+    let (mut relay, mut stand_in) = linked_relay();
+    step(&mut relay, 10 * SECOND, Input::Tick);
+    assert_eq!(relay.quiet(), Some(9 * SECOND));
+    let keepalive = stand_in.unit(0, 0, &[]);
+    step(&mut relay, 12 * SECOND, Input::Bytes(&keepalive));
+    assert_eq!(relay.quiet(), Some(Duration::ZERO));
+    step(&mut relay, 14 * SECOND, Input::Tick);
+    assert_eq!(relay.quiet(), Some(2 * SECOND));
+}
+
+/// A hub monitor says the same: it heard the stand-in's Hello at 1 second.
+/// Before the link is established an end says nothing.
+#[test]
+fn loss_01_a_hub_monitor_says_how_long_it_had_heard_nothing() {
+    let mut pending = wire::hub_end(wire::hub_key(), wire::relay_key().public());
+    let _stand_in = wire::StandIn::answer(&mut pending, [0x22; 32]);
+    step(&mut pending, 2 * SECOND, Input::Tick);
+    assert_eq!(pending.quiet(), None);
+    let (mut hub, _stand_in) = linked_hub();
+    step(&mut hub, 7 * SECOND, Input::Tick);
+    assert_eq!(hub.quiet(), Some(6 * SECOND));
+}

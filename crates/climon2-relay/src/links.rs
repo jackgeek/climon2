@@ -534,9 +534,7 @@ fn connection(
     let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
         #[cfg(feature = "test-hooks")]
-        if matches!(end.link(), Link::Established(_)) {
-            crate::hooks::link_kept();
-        }
+        crate::hooks::link_kept(end.quiet());
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
