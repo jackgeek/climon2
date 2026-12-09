@@ -536,6 +536,18 @@ fn log_06_the_first_failed_dial_after_the_start_is_info() {
         assert!(Instant::now() < deadline, "{}", monitor_log(&root));
         thread::sleep(Duration::from_millis(10));
     }
+    // The line is logged before the redial's time is taken from the
+    // clock: the clock moves only once the monitor has that time (#815).
+    let key = relay.identity.public();
+    let redial = LinkState::Redialling {
+        why: "link lost",
+        next: climon2_monitor::Clock::now(&clock) + SECOND,
+    };
+    while monitor.link_state(&key) != Some(redial) {
+        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(&key));
+        monitor.step(&climon2_monitor::System, &Fake);
+        thread::sleep(Duration::from_millis(5));
+    }
     clock.advance(SECOND);
     while failed("DEBUG") == 0 {
         assert!(Instant::now() < deadline, "{}", monitor_log(&root));
