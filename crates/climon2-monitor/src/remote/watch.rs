@@ -120,6 +120,16 @@ pub(super) enum Read {
     Failed(io::Error),
 }
 
+impl Read {
+    /// Why the read failed, if it did (#789).
+    fn failure(&self) -> Option<Failure> {
+        let Self::Failed(error) = self else {
+            return None;
+        };
+        Some(Failure::of(error))
+    }
+}
+
 /// Reads the relays file in the `links` folder.
 pub(super) fn read(links: &Path) -> Read {
     if !links.exists() {
@@ -261,11 +271,7 @@ impl Watcher {
     /// start failing and when they recover.
     pub(super) fn turn(&mut self) {
         let read = read(&self.links);
-        let failure = match &read {
-            Read::Failed(error) => Some(Failure::of(error)),
-            _ => None,
-        };
-        self.snapshots.failed(failure);
+        self.snapshots.failed(read.failure());
         let look = self.looks.look(read);
         match look.said {
             Some(Said::Failing(error)) => tracing::warn!(%error, "relay store unreadable"),

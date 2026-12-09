@@ -57,7 +57,7 @@ mod shown;
 mod watch;
 mod withdrawn;
 
-use shown::Report;
+pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;
 
@@ -78,12 +78,11 @@ pub(crate) enum Heard {
     },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
-    /// The relay's link left its wait for a reconnect or a new pairing,
-    /// or its user asked for a dial at once, and dials (#733).
-    Dialling(PublicKey),
-    /// The relay's record is disconnected or marked as forgotten by the
-    /// relay: its link does not dial (#789).
-    NotDialling(PublicKey),
+    /// The relay's link reports that it dials, having left its wait for
+    /// a reconnect or a new pairing or been asked for a dial at once
+    /// (#733); or that it does not dial, its record disconnected or
+    /// marked as forgotten by the relay (#789).
+    Reported(PublicKey, Report),
     /// A link connection to the relay ended, or a dial failed, as
     /// `ending` says: it is dialled again at `next` on the links' clock, or
     /// never.
@@ -454,8 +453,7 @@ impl Heard {
         match self {
             Self::Linked { relay, .. }
             | Self::Advertised(relay, _)
-            | Self::Dialling(relay)
-            | Self::NotDialling(relay)
+            | Self::Reported(relay, _)
             | Self::Down { relay, .. } => relay,
         }
     }
@@ -466,8 +464,7 @@ fn report(heard: &Heard) -> Option<Report> {
     match heard {
         Heard::Linked { .. } => Some(Report::Linked),
         Heard::Advertised(..) => None,
-        Heard::Dialling(_) => Some(Report::Dialling),
-        Heard::NotDialling(_) => Some(Report::NotDialling),
+        Heard::Reported(_, report) => Some(*report),
         Heard::Down { ending, next, .. } => Some(Report::Down {
             ending: *ending,
             next: *next,

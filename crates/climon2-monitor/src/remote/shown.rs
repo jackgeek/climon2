@@ -20,7 +20,12 @@ impl Remote {
         let rows: Vec<_> = self
             .relays
             .iter()
-            .map(|known| (known.key, rows(known, self.reports.get(&known.key).copied())))
+            .map(|known| {
+                (
+                    known.key,
+                    rows(known, self.reports.get(&known.key).copied()),
+                )
+            })
             .collect();
         let shown = &mut self.rows;
         let moved = |(relay, standing): &(PublicKey, Standing)| {
@@ -71,22 +76,27 @@ pub(crate) enum Report {
 /// | Neither | Nothing yet, or not dialling | Dialling |
 /// | Neither | Dialling, Linked or Down | As reported |
 pub(crate) fn shown(known: &Known, report: Option<Report>) -> Standing {
-    if known.disconnected {
-        return never(redial::DISCONNECTED);
-    }
-    if known.forgotten_by_relay {
-        return never(redial::NOT_PAIRED);
+    if let Some(ending) = waited(known) {
+        return Standing::Down { ending, next: None };
     }
     match report {
-        None | Some(Report::NotDialling | Report::Dialling) => Standing::Dialling,
         Some(Report::Linked) => Standing::Linked,
         Some(Report::Down { ending, next }) => Standing::Down { ending, next },
+        _ => Standing::Dialling,
     }
 }
 
-/// Down as `ending` says, and never dialled again.
-const fn never(ending: Ending) -> Standing {
-    Standing::Down { ending, next: None }
+/// Why a relay whose record is `known` is never dialled, if it is not:
+/// its user disconnected it, or else its relay forgot the home.
+fn waited(known: &Known) -> Option<Ending> {
+    let waits = [
+        (known.disconnected, redial::DISCONNECTED),
+        (known.forgotten_by_relay, redial::NOT_PAIRED),
+    ];
+    waits
+        .into_iter()
+        .find(|(waits, _)| *waits)
+        .map(|(_, ending)| ending)
 }
 
 #[cfg(test)]

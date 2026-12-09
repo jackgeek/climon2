@@ -326,6 +326,10 @@ fn a_dial_under_way_is_abandoned_on_a_forget_a_disconnect_and_a_mark() {
         }
         remembering.clock.advance(HOUR);
         assert!(!remembering.relay.dialled_within(QUIET), "{shown:?}");
+        // The dial is logged as abandoned, never as failed.
+        let log = monitor_log(&remembering.root);
+        assert!(log.contains("relay dial abandoned"), "{log}");
+        assert!(!log.contains("relay dial failed"), "{log}");
         remembering.leave();
     }
 }

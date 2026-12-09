@@ -277,13 +277,14 @@ fn home_09_a_link_the_store_marks_is_kept_until_the_relay_closes_it() {
     let served = relay.serve(own.public());
     let key = relay.identity.public();
     until_state(&mut monitor, &key, LinkState::Linked);
+    let kept = "relay link kept, though the record says the relay forgot this home";
+    assert!(!monitor_log(&root).contains(kept), "warned before the mark");
 
     let mut marked = records(&root);
     marked[0].forgotten_by_relay = true;
     remember(&root, &marked);
     let not_paired = LinkState::Over("the relay no longer remembers this monitor");
     until_state(&mut monitor, &key, not_paired);
-    let kept = "relay link kept, though the record says the relay forgot this home";
     until_logged(&mut monitor, &root, kept, 1);
     // The link is still up: the relay's Close reaches the monitor.
     served.close(RelayClose::NotPaired);
