@@ -647,12 +647,56 @@ fn last_linked(hub: &Package) -> u64 {
     record(hub)["last_linked_at"].as_u64().unwrap()
 }
 
+/// The days, as `2026-11-28`, that `text` names.
+fn days(text: &str) -> Vec<&str> {
+    let day = |at: usize| {
+        let candidate = text.get(at..at + 10)?;
+        let shaped = candidate
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| match index {
+                4 | 7 => byte == b'-',
+                _ => byte.is_ascii_digit(),
+            });
+        shaped.then_some(candidate)
+    };
+    (0..text.len()).filter_map(day).collect()
+}
+
+/// The day `monitor`'s links dialog says the relay `name` last linked,
+/// once it shows it linked.
+fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
+    monitor.send("\x1dl").unwrap();
+    let row = format!("{name:20}  Linked");
+    let linked = |screen: &str| -> Option<String> {
+        let line = screen
+            .lines()
+            .map(|line| line.split('│').nth(1).unwrap_or_default().trim())
+            .find(|line| line.starts_with(&row))?;
+        days(line).first().map(|day| (*day).to_owned())
+    };
+    if monitor
+        .wait_for_screen(TIMEOUT, |screen| linked(screen).is_some())
+        .is_err()
+    {
+        panic!("{row:?} with a day never shown:\n{}", monitor.screen());
+    }
+    let day = linked(&monitor.screen()).unwrap();
+    monitor.send(ESCAPE).unwrap();
+    let closed = |screen: &str| !screen.contains("┌ Links ");
+    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+        panic!("the dialog stayed:\n{}", monitor.screen());
+    }
+    day
+}
+
 /// HOME-08 at the Pair layer (spec #705, M2 to M4): a pairing made by
 /// command with no monitor running belongs to the home. The pairer's own
 /// first link is its check, and the record is then there for every
 /// monitor: one started later links with no PIN, and so do two started
 /// after every monitor was closed. When the home last linked never moves
-/// backwards as they link in turn.
+/// backwards as they link in turn, and every monitor and `list` show the
+/// store's day (#786, item 3).
 #[test]
 fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
     let mut relay = RelayHome::start();
@@ -679,6 +723,16 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
         dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
     }
     assert!(last_linked(&hub) >= once);
+    let shown = [
+        dialog_day(&mut second, "yak"),
+        dialog_day(&mut third, "yak"),
+    ];
+    let output = piped(&hub, &["monitor", "list"], "", &[]);
+    let list = String::from_utf8(output.stdout).unwrap();
+    let list = days(&list);
+    assert!(!list.is_empty(), "no day listed");
+    assert!(list.iter().all(|day| *day == shown[0]), "{list:?}");
+    assert_eq!(shown[1], shown[0]);
     // Nothing paired again: every link used the one pairing.
     assert_eq!(record(&hub)["public_key"], paired["public_key"]);
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();

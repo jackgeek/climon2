@@ -21,7 +21,7 @@ use climon2_link::{
     display_name, drive,
 };
 use climon2_platform::{
-    clock, host_name,
+    host_name,
     key_storage::KeyStore,
     link_socket::{self, LinkStream},
 };
@@ -34,7 +34,7 @@ use std::{
         mpsc::Sender,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 mod ended;
@@ -44,6 +44,9 @@ use wire::{System, Wire};
 
 /// How long a dial may take to connect (spec #488, Link lifecycle).
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+/// How old the last-linked time in the snapshot must be before a link-up
+/// writes its own: the time is the home's to within this (#786, item 1).
+const LINKED_WITHIN: Duration = Duration::from_secs(60);
 /// The longest one wait lasts, so that a stopping monitor is noticed
 /// and what the client supervisor queued goes out within it.
 const TICK: Duration = Duration::from_millis(10);
@@ -312,9 +315,14 @@ impl Linking {
     }
 
     /// Records that the pairing `dialled` was dialled with linked at
-    /// `at`, unless a monitor of the home linked with it later still:
-    /// when the home last linked never moves backwards (M4).
+    /// `at`, unless the snapshot says a monitor of the home linked with it
+    /// within [`LINKED_WITHIN`] of then, or the store says one linked later
+    /// still: when the home last linked never moves backwards (#786).
     fn linked_at(&self, dialled: &Relay, at: u64) {
+        let stored = self.current().and_then(|relay| relay.last_linked_at);
+        if stored.is_some_and(|stored| at.saturating_sub(stored) <= LINKED_WITHIN.as_secs()) {
+            return;
+        }
         let marked = crate::links::change_relays(&self.store, |relays| {
             super::mark(relays, dialled, |record| {
                 record.last_linked_at = record.last_linked_at.max(Some(at));
@@ -536,12 +544,12 @@ impl Linking {
         let dials = self.dials.replace(0);
         self.failed.set(false);
         tracing::info!(relay = relay.name, release, revision, dials, "relay linked");
-        let at = clock::wall().as_secs();
+        let at = self.clock.wall().duration_since(UNIX_EPOCH);
+        let at = at.unwrap_or_default().as_secs();
         self.linked_at(relay, at);
         self.tell(Heard::Linked {
             relay: self.relay,
             release,
-            at,
         });
     }
 

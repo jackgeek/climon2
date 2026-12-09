@@ -67,15 +67,11 @@ pub(crate) type LinkClock = Arc<dyn Clock + Send + Sync>;
 /// What a relay's link tells the monitor. Only macOS and Linux hold links.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
-    /// A link connection to the relay is established at `at`, in seconds
-    /// since the Unix epoch, with the relay naming `release` in its Hello:
-    /// it starts with nothing held, so whatever the previous one advertised
-    /// is gone.
-    Linked {
-        relay: PublicKey,
-        release: String,
-        at: u64,
-    },
+    /// A link connection to the relay is established, with the relay
+    /// naming `release` in its Hello: it starts with nothing held, so
+    /// whatever the previous one advertised is gone. When the home last
+    /// linked is shown only as the store holds it (#786, item 3).
+    Linked { relay: PublicKey, release: String },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
     /// The relay's link reports that it dials, having left its wait for
@@ -323,14 +319,13 @@ impl Remote {
         if let Some(report) = report(heard) {
             self.reports.insert(*heard.relay(), report);
         }
-        let Heard::Linked { relay, release, at } = heard else {
+        let Heard::Linked { relay, release } = heard else {
             return;
         };
         let known = self
             .known_mut(relay)
             .expect("only a remembered relay is heard");
         known.release = Some(crate::registry::literal(release));
-        known.last_linked_at = known.last_linked_at.max(Some(*at));
     }
 
     /// The remembered relay with key `relay`.
