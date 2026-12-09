@@ -7,7 +7,7 @@
 use super::{Known, Report, Standing, shown::shown};
 use crate::{down, redial, relays};
 use climon2_core::{
-    monitor_status::{Behind, Report as Typed},
+    monitor_status::{Behind, Cause, Report as Typed},
     pairing::Relay,
 };
 
@@ -28,39 +28,60 @@ pub(crate) struct Derived {
 /// report this release cannot read, a cause it does not know, shows
 /// nothing.
 pub(crate) fn derived(relay: &Relay, report: Option<&Typed>) -> Derived {
-    let untyped = match report.map(untyped) {
-        Some(None) => return Derived::default(),
-        untyped => untyped.flatten(),
+    let Some(untyped) = readable(report) else {
+        return Derived::default();
     };
     let standing = shown(&Known::of(relay), untyped);
-    let release = match (standing, report) {
-        (Standing::Linked, Some(Typed::Linked { release })) => Some(release.clone()),
-        _ => None,
-    };
-    let why = match standing {
-        Standing::Down { ending, .. } => Some(ending.why),
-        _ => None,
-    };
     Derived {
         state: Some(relays::state(standing)),
-        release,
-        why,
+        release: release(standing, report),
+        why: why(standing),
+    }
+}
+
+/// What the link thread last reported, as `report` types it if there is
+/// one: none when this release cannot read it.
+fn readable(report: Option<&Typed>) -> Option<Option<Report>> {
+    match report {
+        None => Some(None),
+        Some(report) => untyped(report).map(Some),
+    }
+}
+
+/// The release the relay named, while `standing` is linked as `report`
+/// says.
+fn release(standing: Standing, report: Option<&Typed>) -> Option<String> {
+    match (standing, report) {
+        (Standing::Linked, Some(Typed::Linked { release })) => Some(release.clone()),
+        _ => None,
+    }
+}
+
+/// Why the link is down, while `standing` says it is.
+fn why(standing: Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Down { ending, .. } => Some(ending.why),
+        _ => None,
     }
 }
 
 /// What the link thread last reported, as its status file types it in
 /// `report`: none for a down link whose cause this release does not know.
-/// When a down link is dialled again is not shown, so none is given.
 fn untyped(report: &Typed) -> Option<Report> {
-    Some(match report {
-        Typed::Idle => Report::NotDialling,
-        Typed::Dialling => Report::Dialling,
-        Typed::Linked { .. } => Report::Linked,
-        Typed::Down { cause, behind, .. } => Report::Down {
-            ending: redial::caused(*cause, behind.map(machine))?,
-            next: None,
-        },
-    })
+    match report {
+        Typed::Idle => Some(Report::NotDialling),
+        Typed::Dialling => Some(Report::Dialling),
+        Typed::Linked { .. } => Some(Report::Linked),
+        Typed::Down { cause, behind, .. } => down(*cause, *behind),
+    }
+}
+
+/// A link down for `cause`, `behind` naming the machine to upgrade for an
+/// incompatible one: none for a cause this release does not know. When it
+/// is dialled again is not shown, so none is given.
+fn down(cause: Cause, behind: Option<Behind>) -> Option<Report> {
+    let ending = redial::caused(cause, behind.map(machine))?;
+    Some(Report::Down { ending, next: None })
 }
 
 /// The machine to upgrade, as the status file names it.
@@ -75,7 +96,7 @@ fn machine(behind: Behind) -> down::Behind {
 mod tests {
     use super::*;
     use climon2_core::{
-        monitor_status::{Cause, Retry},
+        monitor_status::Retry,
         pairing::{PrivateKey, PublicKey},
     };
 
