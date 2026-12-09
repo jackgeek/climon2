@@ -63,12 +63,13 @@ fn run_in(monitor: &Path, root: &Path, args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    running
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    // A monitor that fails at once exits without reading its stdin, so
+    // the write may find the pipe closed: its exit and output are what
+    // count (#815). Windows reports its closed pipe as a broken one too.
+    let written = running.stdin.take().unwrap().write_all(stdin.as_bytes());
+    if let Err(error) = written {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     running.wait_with_output().unwrap()
 }
 
