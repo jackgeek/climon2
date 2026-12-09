@@ -4,7 +4,7 @@
 //! on its own reading of them: a record that is gone closes its link, and
 //! the thread waits to be told to end.
 use super::{
-    Heard, Held, Shared,
+    Heard, Held, Report, Shared,
     counted::Counters,
     watch::Snapshots,
     withdrawn::{self, Leave, REST, Withdrawn},
@@ -99,8 +99,8 @@ fn start(
         dials: Cell::new(0),
         failed: Cell::new(false),
         told: Cell::new(None),
-        woke: Cell::new(false),
-        contradicted: Cell::new(false),
+        woke: Cell::default(),
+        contradicted: Cell::default(),
         base: clock.now(),
         clock,
     };
@@ -269,7 +269,7 @@ impl Linking {
         if self.told.replace(Some(Told::NotDialling)) == Some(Told::NotDialling) {
             return;
         }
-        self.tell(Heard::NotDialling(self.relay));
+        self.tell(Heard::Reported(self.relay, Report::NotDialling));
     }
 
     /// The relay is dialled: when its link waited for a reconnect or a
@@ -279,7 +279,7 @@ impl Linking {
     /// reconnect that are both stored between two of its looks (#733).
     fn leaves_wait(&self) {
         if self.told.take().is_some() | self.woke.take() {
-            self.tell(Heard::Dialling(self.relay));
+            self.tell(Heard::Reported(self.relay, Report::Dialling));
         }
     }
 
@@ -701,8 +701,8 @@ mod tests {
             connect: Arc::new(link_socket::dial_named),
             refused: Cell::new(None),
             told: Cell::new(None),
-            woke: Cell::new(false),
-            contradicted: Cell::new(false),
+            woke: Cell::default(),
+            contradicted: Cell::default(),
             base: clock.now(),
             clock,
             dials: Cell::new(0),
@@ -732,13 +732,13 @@ mod tests {
             linking.waiting_for();
             told(&heard)
         };
-        assert_eq!(waits(), [Heard::NotDialling(relay)]);
+        assert_eq!(waits(), [Heard::Reported(relay, Report::NotDialling)]);
         assert_eq!(waits(), []);
         linking.leaves_wait();
-        assert_eq!(told(&heard), [Heard::Dialling(relay)]);
+        assert_eq!(told(&heard), [Heard::Reported(relay, Report::Dialling)]);
         linking.leaves_wait();
         assert_eq!(told(&heard), [], "told once");
-        assert_eq!(waits(), [Heard::NotDialling(relay)]);
+        assert_eq!(waits(), [Heard::Reported(relay, Report::NotDialling)]);
     }
 
     /// LOSS-08 (#477, item 11; #789): a Reconnect that ends a wait to
@@ -756,7 +756,10 @@ mod tests {
         linking.wake.store(true, Ordering::Relaxed);
         assert!(linking.rested(None, &dialled));
         linking.leaves_wait();
-        assert_eq!(told(&heard), [Heard::Dialling(linking.relay)]);
+        assert_eq!(
+            told(&heard),
+            [Heard::Reported(linking.relay, Report::Dialling)]
+        );
         linking.leaves_wait();
         assert_eq!(told(&heard), []);
     }
@@ -860,7 +863,7 @@ mod tests {
 
             snapshots.publish(vec![record]);
             let (_, told) = heard.recv_timeout(GENEROUS).expect("the dial was left");
-            assert_eq!(told, Heard::NotDialling(relay));
+            assert_eq!(told, Heard::Reported(relay, Report::NotDialling));
             stopping.store(true, Ordering::Relaxed);
             link.join().unwrap();
             assert!(dials.try_recv().is_err(), "dialled again");
@@ -952,9 +955,15 @@ mod tests {
     fn a_link_that_leaves_its_wait_tells_that_it_dials() {
         let (mut linking, heard, _directory) = linking();
         linking.waiting_for();
-        assert_eq!(told(&heard), [Heard::NotDialling(linking.relay)]);
+        assert_eq!(
+            told(&heard),
+            [Heard::Reported(linking.relay, Report::NotDialling)]
+        );
         let said = turned(&mut linking, &heard);
-        assert_eq!(said.first(), Some(&Heard::Dialling(linking.relay)));
+        assert_eq!(
+            said.first(),
+            Some(&Heard::Reported(linking.relay, Report::Dialling))
+        );
         assert!(
             matches!(
                 said[1..],
@@ -970,5 +979,28 @@ mod tests {
         let (mut plain, heard, _directory) = self::linking();
         let said = turned(&mut plain, &heard);
         assert!(matches!(said[..], [Heard::Down { .. }]), "{said:?}");
+    }
+
+    /// #778, item 7: a relay that refused this monitor as not paired is
+    /// never dialled again once the mark is recorded; when the store
+    /// refuses the mark, it is dialled again a minute later, so that the
+    /// mark is tried again.
+    #[test]
+    fn a_refused_mark_is_tried_again_a_minute_later() {
+        let (mut linking, _heard, directory) = linking();
+        let dialled = waiting(false, false);
+        let mut relays = climon2_core::pairing::Pairings::default();
+        relays.insert(dialled.clone()).unwrap();
+        climon2_core::pairing::save_relays(&linking.store, &relays).unwrap();
+        assert_eq!(
+            linking.after(&dialled, redial::NOT_PAIRED, Duration::ZERO),
+            None
+        );
+        let lock = directory.path().join("links/relays.lock");
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        let later = linking.clock.now() + Duration::from_secs(60);
+        let next = linking.after(&dialled, redial::NOT_PAIRED, Duration::ZERO);
+        assert_eq!(next, Some(later));
     }
 }

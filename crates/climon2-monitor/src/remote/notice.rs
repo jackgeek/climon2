@@ -51,3 +51,23 @@ impl Remote {
         (failure.damaged || long).then(|| format!("relay changes not followed: {}", failure.error))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #778, item 1: a file opened and found wrong is damaged; one whose
+    /// open or read failed, or any other failed look, is not, and waits
+    /// five seconds to be told.
+    #[test]
+    fn only_a_file_found_wrong_is_damaged() {
+        let damaged = io::Error::new(io::ErrorKind::InvalidData, "damaged pairing file");
+        assert!(Failure::of(&damaged).damaged);
+        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+        let file = std::path::Path::new("relays.json");
+        assert!(!Failure::of(&pairing::Unreadable::error(file, refused)).damaged);
+        assert!(!Failure::of(&io::Error::other("no folder")).damaged);
+        let held = io::Error::new(io::ErrorKind::InvalidData, "held");
+        assert!(!Failure::of(&pairing::Unreadable::error(file, held)).damaged);
+    }
+}
