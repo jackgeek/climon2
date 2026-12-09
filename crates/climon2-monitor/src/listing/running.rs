@@ -49,10 +49,11 @@ fn names(folder: &Path) -> io::Result<Vec<String>> {
 
 /// The monitor whose status file in `store` is named `name`, if it runs.
 fn monitor(store: &KeyStore, name: &str) -> Option<Running> {
+    let file = format!("{name}.json");
     match runs(&store.directory().join(format!("{name}.lock"))) {
-        Ok(true) => read(store, &format!("{name}.json")),
+        Ok(true) => read(store, &file),
         Ok(false) => None,
-        Err(error) => unusable(&store.directory().join(format!("{name}.json")), &error),
+        Err(error) => Some(unusable(&store.directory().join(file), &error)),
     }
 }
 
@@ -71,23 +72,19 @@ fn runs(lock: &Path) -> io::Result<bool> {
 fn read(store: &KeyStore, file: &str) -> Option<Running> {
     let path = store.directory().join(file);
     let written = fs::symlink_metadata(&path).and_then(|metadata| metadata.modified());
-    let bytes = match store.load(file) {
-        Ok(None) => return None,
-        Ok(Some(bytes)) => bytes,
-        Err(error) => return unusable(&path, &error),
-    };
-    let decoded = monitor_status::decode(&bytes);
-    match decoded.and_then(|read| Ok(Running::Read(read, written?))) {
-        Ok(running) => Some(running),
-        Err(error) => unusable(&path, &error),
-    }
+    let read = store
+        .load(file)
+        .transpose()?
+        .and_then(|bytes| monitor_status::decode(&bytes))
+        .and_then(|read| Ok(Running::Read(read, written?)));
+    Some(read.unwrap_or_else(|error| unusable(&path, &error)))
 }
 
 /// A running monitor whose status file at `path` could not be used for
 /// `error`, which the log is told once.
-fn unusable(path: &Path, error: &io::Error) -> Option<Running> {
+fn unusable(path: &Path, error: &io::Error) -> Running {
     tracing::warn!(file = %path.display(), %error, "a running monitor's status file is not used");
-    Some(Running::Unusable)
+    Running::Unusable
 }
 
 #[cfg(test)]
