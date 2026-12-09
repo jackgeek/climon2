@@ -9,7 +9,6 @@ use crate::{
     delete,
     down::{self, Label},
     registry::Recovery,
-    remote::Standing,
     remote::Stored,
 };
 use climon2_link::PublicKey;
@@ -65,17 +64,13 @@ impl Monitor {
         }
         self.remote.disconnect(relay, false)?;
         self.remote.reconnect(relay);
-        self.dialling(relay);
         Ok(())
     }
 
-    /// While a dial of `relay` its user asked for is under way, its rows
-    /// say `Dialling` and recover as it is retried (owner decision on #512,
+    /// While a dial of `relay` is under way, as shown, its rows say
+    /// `Dialling` and recover as it is retried (owner decision on #512,
     /// 2026-11-29).
     pub(super) fn dialling(&mut self, relay: &PublicKey) {
-        if self.remote.standing(relay) != Some(Standing::Dialling) {
-            return;
-        }
         let reason = format!("{}: {}", self.remote.name(relay), down::DIALLING);
         let recovery = Recovery::Retrying(reason);
         let now = SystemTime::now();
@@ -119,12 +114,7 @@ impl Monitor {
 
     fn restored(&mut self, stored: Stored) {
         match stored {
-            Stored::Added(relay) => {
-                self.rename(&relay);
-                self.dialling(&relay);
-            }
-            Stored::Renamed(relay) => self.rename(&relay),
-            Stored::Dialled(relay) => self.dialling(&relay),
+            Stored::Added(relay) | Stored::Renamed(relay) => self.rename(&relay),
             Stored::Forgotten(relay) => self.dropped(relay),
         }
     }

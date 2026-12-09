@@ -269,9 +269,20 @@ failed look publishes nothing, so no link thread ends because of the store.
 STO-08 is built at the Monitor and Fault layers, each failure made by the
 test on a links' clock it moves; that a store missing for exactly one look
 ends nothing is proven on the watcher itself, since no test can make a file
-missing for exactly one look. Built so far of STO-09: the relay's half, at
-the Relay layer. The hub's half waits for
-[#789](https://github.com/jackgeek/climon2/issues/789).
+missing for exactly one look. STO-09 is built at the Relay layer for the
+relay's half, and at the Monitor and Fault layers for the hub's
+([#789](https://github.com/jackgeek/climon2/issues/789)): a refused
+last-linked write is logged and keeps the link, and a refused
+forgotten-by-relay mark is logged and tried again a minute later on a
+links' clock the test moves. The hub's writes are refused by a folder
+standing where the store's lock belongs, so reads still succeed.
+
+While looks fail, the links dialog and the status strip say so, naming the
+file and the error: at once for a damaged store, and once looks have failed
+for five seconds on the links' clock for an unreadable one. The first good
+look clears it. It is no link state
+([#789](https://github.com/jackgeek/climon2/issues/789); resolution
+[#778](https://github.com/jackgeek/climon2/issues/778), item 6).
 
 ## Relay interface
 
@@ -368,7 +379,7 @@ and Relay layers, each with a
 | HOME-06 | With several monitors linked: cut, forget, stop, restart for an upgrade, and pair anew. Dial from every monitor while on hold. Dial from a second hub home while one connection is up, and during a new pairing's reservation. | Each act closes every connection of the hub home with its reason. A hold refuses them all. The other hub home is refused as busy while at least one connection is up. The reservation admits every monitor of the newly paired home and nobody else. | A7, A8, R7 | Relay, Pair |
 | HOME-07 | Drive the relay with one, two and eight linked monitors. Open and control sessions from several. End them one by one. Open the stop box. | The status bar, detail row, session marks with their digit, remembered pane, event lines and stop box read as V1 to V8 specify. With one monitor every text is today's. `Link lost, waiting for` shows only when the last one ends. No monitor is told from another. | V1-V8, A9 | Relay |
 | HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` is when a monitor of the home last linked, to within a minute, and never moves backwards; every monitor and `c2 monitor list` show the same last-linked day. | M2, M3, M4, [#786](https://github.com/jackgeek/climon2/issues/786) | Pair |
-| HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. The new pairing clears it for all. | M5 | Pair, Fault |
+| HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Mark the record while a monitor is linked. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. A linked monitor keeps its link when another marks the record, shows `Pair again`, logs one warning, and stops for good when the relay's Close arrives. The new pairing clears it for all. | M5, [#782](https://github.com/jackgeek/climon2/issues/782) | Monitor, Pair, Fault |
 | HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. | G1-G7 | Relay, Pair |
 | HOME-12 | With a relay linked, disconnect and reconnect it between two looks. Forget a relay and pair it again within one look; then forget one in one look and pair it again in a later one. | The relay stays linked and shown as Linked. A relay forgotten and paired again within one look is dialled at once with the new keypair, its backoff started afresh. One forgotten in one look and paired in a later one is dialled by a new link thread while the old one may still be closing. | [#775](https://github.com/jackgeek/climon2/issues/775) item 7, [#785](https://github.com/jackgeek/climon2/issues/785) items 1-2 | Monitor |
 
@@ -411,8 +422,15 @@ the digits each wrote in its own log are the ones the relay wrote of its
 connection.
 
 HOME-12's second half, a relay forgotten and paired again, is built at the
-Monitor layer ([#788](https://github.com/jackgeek/climon2/issues/788)); its
-first half waits for [#789](https://github.com/jackgeek/climon2/issues/789).
+Monitor layer ([#788](https://github.com/jackgeek/climon2/issues/788)). Its
+first half is built there too
+([#789](https://github.com/jackgeek/climon2/issues/789)): a relay's link
+thread is the only writer of its live state, and every display is one pure
+function of the record as last read and the thread's last report, so a
+disconnect and a reconnect that the roster sees and the link thread does
+not leave the relay shown as Linked. The roster's own look is driven by
+hand, so no clock bounds it. HOME-09's linked monitor that keeps its link
+on the mark is built at the Monitor layer.
 
 Not built yet: HOME-02 and HOME-09 at the Fault layer. CMD-04 keeps the
 wording the holding monitor gave it until

@@ -584,6 +584,7 @@ impl Interface {
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
         let device = &mut self.device;
+        device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
         let strip = self

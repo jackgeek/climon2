@@ -27,11 +27,14 @@ climon2-test-term = { path = "../climon2-test-term" }
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.31", features = ["signal"] }
+# For the key file test support the relay's tests share (#789).
+libc = "0.2.191"
 
 # On Unix climon2-test-term builds the relay with its test hooks; on Windows
 # the relay's tests ask for them themselves, as the CLI's do.
 [target.'cfg(windows)'.dev-dependencies]
 climon2-relay = { path = ".", features = ["test-hooks"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [lints]
 workspace = true

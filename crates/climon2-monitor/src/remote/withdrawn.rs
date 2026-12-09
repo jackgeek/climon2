@@ -65,13 +65,14 @@ impl Withdrawn {
 
     /// How a connection that is `established`, or not yet, is left for
     /// this, if it is. An established link outlives a new pairing in the
-    /// store: the relay closes it as replaced, and says so.
+    /// store: the relay closes it as replaced, and says so. It outlives
+    /// the forgotten-by-relay mark too: a relay that forgot the home
+    /// closes it itself (#782).
     pub(super) fn leave(self, established: bool) -> Option<Leave> {
         match self {
             Self::Forgotten => Some(Leave::Close(HubClose::Forgotten)),
             Self::Disconnected => Some(Leave::Close(HubClose::Disconnected)),
-            Self::NotPaired => Some(Leave::Drop),
-            Self::PairedAgain => (!established).then_some(Leave::Drop),
+            Self::NotPaired | Self::PairedAgain => (!established).then_some(Leave::Drop),
         }
     }
 
@@ -184,9 +185,10 @@ mod tests {
         assert_eq!(of(&again), Some(Withdrawn::PairedAgain));
     }
 
-    /// A forget and a disconnect close with their own Close; a relay that
-    /// forgot the home is told nothing; and a new pairing ends a dial but
-    /// not an established link, which the relay closes as replaced.
+    /// A forget and a disconnect close with their own Close; a mark that
+    /// the relay forgot the home and a new pairing end a dial, with
+    /// nothing said, but not an established link, which the relay closes
+    /// itself (#782).
     #[test]
     fn each_withdrawal_leaves_a_dial_and_a_link_its_own_way() {
         let leaves = |withdrawn: Withdrawn| [withdrawn.leave(false), withdrawn.leave(true)];
@@ -194,7 +196,7 @@ mod tests {
         assert_eq!(leaves(Withdrawn::Forgotten), [forgotten, forgotten]);
         let disconnected = Some(Leave::Close(HubClose::Disconnected));
         assert_eq!(leaves(Withdrawn::Disconnected), [disconnected; 2]);
-        assert_eq!(leaves(Withdrawn::NotPaired), [Some(Leave::Drop); 2]);
+        assert_eq!(leaves(Withdrawn::NotPaired), [Some(Leave::Drop), None]);
         assert_eq!(leaves(Withdrawn::PairedAgain), [Some(Leave::Drop), None]);
         let whys = [
             Withdrawn::Forgotten,
