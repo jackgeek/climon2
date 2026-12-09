@@ -40,6 +40,7 @@ pub mod search;
 mod session;
 mod shutdown;
 mod startup;
+mod status;
 mod subject;
 mod supervisor;
 mod terminal;

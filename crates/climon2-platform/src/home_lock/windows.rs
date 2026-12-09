@@ -11,13 +11,13 @@
 use super::Lock;
 use crate::private::create_new_file;
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io,
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::Duration,
 };
@@ -33,11 +33,40 @@ use windows_sys::Win32::{
 /// Creates the lock file at `path` when missing, then takes the lock or
 /// opens the file for the holder's note.
 pub(super) fn lock(path: &Path) -> io::Result<Lock> {
+    tried(opened(path)?)
+}
+
+/// The lock file, made: Windows holds the lock by the open itself.
+pub(super) type Opened = PathBuf;
+
+/// Creates the lock file at `path` when missing.
+pub(super) fn opened(path: &Path) -> io::Result<PathBuf> {
     create(path)?;
-    match open(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ) {
-        Err(error) if busy(&error) => reader(path).map(Lock::Busy),
-        opened => plain(opened?, path).map(Lock::Held),
+    Ok(path.to_owned())
+}
+
+/// Takes the lock on the file at `path`, or opens it for the holder's
+/// note; an error of kind `NotFound` when it is gone.
+pub(super) fn tried(path: PathBuf) -> io::Result<Lock> {
+    match open(&path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ) {
+        Err(error) if busy(&error) => reader(&path).map(Lock::Busy),
+        opened => plain(opened?, &path).map(Lock::Held),
     }
+}
+
+/// Always: the holder's open shares no delete, so while it lasts nothing
+/// deletes the file at `path` or gives another file its name, and the open
+/// was made by that name.
+pub(super) fn names(_file: &File, _path: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// Lets the lock go, then deletes the file at `path`: Windows deletes no
+/// file its holder has open. A taker that opened it meanwhile holds it, and
+/// the file stays, with an error.
+pub(super) fn remove(file: File, path: &Path) -> io::Result<()> {
+    drop(file);
+    fs::remove_file(path)
 }
 
 /// How long a waiting taker pauses before it tries the lock again: Windows
@@ -220,5 +249,16 @@ mod tests {
         assert!(busy(&io::Error::from_raw_os_error(32)));
         assert!(!busy(&io::Error::from_raw_os_error(5)));
         assert!(!busy(&io::Error::other("no code")));
+    }
+
+    /// #712: a lock file deleted between the two steps is not found when
+    /// its lock is tried.
+    #[test]
+    fn a_lock_file_deleted_before_it_is_locked_is_not_found() {
+        let (_folder, path) = lock_file("one.lock");
+        let opened = super::super::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let error = opened.take().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 }

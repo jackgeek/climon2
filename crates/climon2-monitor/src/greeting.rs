@@ -34,6 +34,12 @@ impl Greeting {
             .from_monitor(self.instance)
     }
 
+    /// The monitor instance ID in full, as the name of this monitor's
+    /// status file (#712).
+    pub(crate) fn instance(&self) -> String {
+        self.instance.hex()
+    }
+
     /// Records the monitor instance ID as a relay's log names it, by its
     /// first 8 hexadecimal digits: a monitor does this once, at its start.
     pub(crate) fn record(&self) {
