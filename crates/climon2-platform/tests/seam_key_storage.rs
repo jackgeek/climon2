@@ -316,10 +316,10 @@ fn a_file_that_cannot_be_opened_is_unreadable_never_damaged_or_absent() {
     let (home, store) = links();
     let path = folder(&home).join(IDENTITY);
     owner_only_file(&path, b"secret key");
-    if !make_unreadable(&path) {
+    let Some(_unreadable) = make_unreadable(&path) else {
         // Root reads any file, so no permission makes this one unreadable.
         return;
-    }
+    };
     let refused = fs::read(&path).expect_err("the system refuses the read");
 
     let error = store.load(IDENTITY).expect_err("an unreadable file");

@@ -8,6 +8,8 @@
 //! (`retry.rs`). Windows cannot flush a folder, so nothing more makes the
 //! rename durable.
 
+#[cfg(feature = "test-hooks")]
+use super::hook;
 use super::{Unsound, retry};
 use std::{
     fs::{File, OpenOptions},
@@ -47,15 +49,24 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The process's own clock, resting on the calling thread.
+/// The process's own clock, resting on the calling thread. In a test build
+/// a thread's test may stand it still and move it (`key_storage/hook.rs`).
 struct Real;
 
 impl retry::Waiting for Real {
     fn now(&self) -> std::time::Duration {
+        #[cfg(feature = "test-hooks")]
+        if let Some(stood) = hook::now() {
+            return stood;
+        }
         crate::clock::monotonic()
     }
 
     fn pause(&mut self, rest: std::time::Duration) {
+        #[cfg(feature = "test-hooks")]
+        if hook::rest() {
+            return;
+        }
         std::thread::sleep(rest);
     }
 }
