@@ -56,15 +56,16 @@ impl Monitor {
         self.remote.edit(relay, name, address)
     }
 
-    /// Reconnects a disconnected relay, and dials it at once; a relay that
-    /// forgot this hub monitor needs pairing again first (CM19).
+    /// Reconnects a relay as `c2 monitor reconnect` does: the store's
+    /// record says so, and every monitor that waits to dial it, this one
+    /// among them, dials at once when its next look reads it (#776, item
+    /// 5). A relay that forgot this hub monitor needs pairing again first
+    /// (CM19).
     fn reconnect(&mut self, relay: &PublicKey) -> Result<(), String> {
         if self.remote.pairs_again(relay) {
             return Err(PAIR_FIRST.to_owned());
         }
-        self.remote.disconnect(relay, false)?;
-        self.remote.reconnect(relay);
-        Ok(())
+        self.remote.disconnect(relay, false)
     }
 
     /// While a dial of `relay` is under way, as shown, its rows say
