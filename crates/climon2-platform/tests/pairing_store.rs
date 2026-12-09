@@ -274,10 +274,10 @@ fn sto02_each_unreadable_store_file_is_an_error_that_is_not_damage() {
     for (index, name) in FILES.into_iter().enumerate() {
         let (_home, folder, store) = links();
         paired(&store);
-        if !make_unreadable(&folder.join(name)) {
+        let Some(_unreadable) = make_unreadable(&folder.join(name)) else {
             // Root reads any file, so no permission makes one unreadable.
             return;
-        }
+        };
         let refused = fs::read(folder.join(name)).unwrap_err();
         let mut reads = every_read(&store);
         let error = std::mem::replace(&mut reads[index], Ok(String::new())).unwrap_err();
