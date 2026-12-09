@@ -236,14 +236,13 @@ mod tests {
         let new = remote.threads[&key].number;
         assert_ne!(new, old);
         assert_eq!(remote.closing.len(), 1, "the old thread is kept");
-        let linked = |at| Heard::Linked {
+        let linked = |release: &str| Heard::Linked {
             relay: key,
-            release: "0.1.0".to_owned(),
-            at,
+            release: release.to_owned(),
         };
-        report.send((old, linked(1))).unwrap();
-        report.send((new, linked(2))).unwrap();
-        assert_eq!(remote.heard(), [linked(2)]);
+        report.send((old, linked("0.1.0"))).unwrap();
+        report.send((new, linked("0.2.0"))).unwrap();
+        assert_eq!(remote.heard(), [linked("0.2.0")]);
         remote.stop();
     }
 

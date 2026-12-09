@@ -1255,10 +1255,13 @@ and 9).
   abandon a dial under way too; an edited address waits for that dial to
   end. The connect runs on a thread of its own, which an abandoned dial
   leaves to end by itself: nothing is sent on what it reaches. When the
-  home last linked (`last_linked_at`) is written by every monitor that
-  links, and by a pairing, and never moves backwards. `tests/forget.rs`
-  proves each on a clock that stands still, so only the store ends a wait
-  or a dial.
+  home last linked (`last_linked_at`) is written by a pairing, and by a
+  link-up only when the value in the watcher's snapshot is more than a
+  minute old (`LINKED_WITHIN`), or absent, so it is the home's to within
+  a minute; it never moves backwards (#786). `tests/forget.rs` proves each
+  on a clock that stands still, so only the store ends a wait or a dial;
+  `tests/last_linked.rs` proves the minute on a clock whose date the test
+  moves.
 - **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
   forget` runs, deletes the record and the keypair for that pairing, and
   dials nothing. A running monitor notices at its next look: a live link
@@ -1680,8 +1683,8 @@ change is refused.
   `relay paired`, and `relay not …` with the reason; never a key or a
   PIN. A relay its user disconnected, or that forgot this monitor,
   says so at once, however its record came to; one being dialled says
-  `Dialling` until the dial says how it went. Each link established is
-  recorded in the store as when the relay last linked.
+  `Dialling` until the dial says how it went. The day it last linked is
+  the store's, never a later time of the monitor's own (#786).
 - **Changes** (`Action::Link(Linking::Relay(relay, change))`). `Change::Edit`
   changes a relay's name,
   address or both with no PIN, a name another relay has refused (D9), and

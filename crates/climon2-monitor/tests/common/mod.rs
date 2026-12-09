@@ -783,28 +783,34 @@ pub fn started(root: &Path) -> Monitor {
     started_with(root, CONFIG)
 }
 
-/// A clock the test moves by hand: it stands still until advanced.
+/// A clock the test moves by hand: it stands still until advanced, its
+/// date with it.
 #[derive(Clone)]
-pub struct Manual(Arc<(Instant, Mutex<Duration>)>);
+pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
 
 impl Manual {
     pub fn new() -> Self {
-        Self(Arc::new((Instant::now(), Mutex::new(Duration::ZERO))))
+        Self::dated(std::time::SystemTime::now())
+    }
+
+    /// A clock whose date reads `wall` until advanced.
+    pub fn dated(wall: std::time::SystemTime) -> Self {
+        Self(Arc::new((Instant::now(), wall, Mutex::new(Duration::ZERO))))
     }
 
     /// Moves the clock on by `by`.
     pub fn advance(&self, by: Duration) {
-        *self.0.1.lock().unwrap() += by;
+        *self.0.2.lock().unwrap() += by;
     }
 }
 
 impl climon2_monitor::Clock for Manual {
     fn now(&self) -> Instant {
-        self.0.0 + *self.0.1.lock().unwrap()
+        self.0.0 + *self.0.2.lock().unwrap()
     }
 
     fn wall(&self) -> std::time::SystemTime {
-        std::time::SystemTime::now()
+        self.0.1 + *self.0.2.lock().unwrap()
     }
 }
 
