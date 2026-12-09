@@ -22,6 +22,10 @@
 #[allow(dead_code)]
 mod support;
 
+/// HOME-02 at the Pair and Fault layers.
+#[path = "shared_home_windows/faults.rs"]
+mod faults;
+
 use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock};
 use serde_json::{Value, json};
 use std::{
@@ -47,10 +51,6 @@ climon2_test_term::outside_relay!();
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
-/// How long a scenario waits for a relay to notice a link that went
-/// silent: its loss timer, with room for a loaded machine. It only ends a
-/// hung test.
-const SILENCE: Duration = Duration::from_secs(300);
 
 /// A relay, and a hub paired with it, by command with no monitor running,
 /// that knows it as `yak` and whose monitors have `monitor` as their
@@ -272,85 +272,6 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
                 assert_eq!(log.matches(&killed).count(), 1, "{killed}:\n{log}");
             }
             relay.finish();
-        },
-    );
-}
-
-/// HOME-02 at the Pair layer (spec #705, A3, A9, A10): while one monitor
-/// controls a remote session, a second exits, a third is killed outright
-/// and a fourth is suspended. The controlling monitor keeps control and
-/// goes on typing, and the relay stays linked: each ended connection's
-/// client instances leave, and no other's. A monitor started afterwards
-/// links with the home's pairing and no PIN.
-#[test]
-fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
-    outside(
-        "home_02_other_monitors_ending_leave_the_controlling_one_untouched",
-        || {
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let alpha = watched(&relay, "Alpha");
-            let listed: [&[&str]; 2] = [&["yak", "Alpha"], &["yak", RELAYED]];
-            let paired = hub.relays()["relays"][0]["public_key"].clone();
-            let (mut controlling, _) = settled(&hub, &listed);
-            let (exiting, _) = settled(&hub, &listed);
-            let (killed, killed_pid) = settled(&hub, &listed);
-            let (suspended, suspended_pid) = settled(&hub, &listed);
-            // The pairing command's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 5);
-            relay.wait_for(LINKED);
-            // Control is taken last, after every monitor's initial
-            // selection.
-            escape(&mut controlling);
-            take(&relay, &mut controlling, "Alpha", "LIVE-1");
-            controlled_until(&relay, &alpha, true);
-
-            let untouched = |controlling: &mut Terminal, relay: &RelayHome, typed: &str| {
-                forget_received(relay, "Alpha");
-                controlling.send(typed).unwrap();
-                received_by(relay, "Alpha", typed);
-                let screen = controlling.screen();
-                let top = screen.lines().next().unwrap_or_default();
-                assert!(top.contains("| Controlling"), "{screen}");
-                assert!(controlled(relay, &alpha));
-                let bar = relay.row(0);
-                assert!(bar.starts_with(" Linked with "), "{bar}");
-            };
-            let ended = |relay: &RelayHome| times(&relay.home, "relay", " ended: ");
-
-            hub.leave(exiting);
-            says(&relay.home, "relay", "ended: hub monitor stopped", 1);
-            untouched(&mut controlling, &relay, "after the exit");
-
-            let before = ended(&relay);
-            climon2_test_term::end_process(killed_pid);
-            drop(killed);
-            says(&relay.home, "relay", " ended: ", before + 1);
-            untouched(&mut controlling, &relay, "after the kill");
-
-            // A suspended monitor's link goes silent: the relay ends it
-            // once its loss timer runs out, and no other.
-            let before = ended(&relay);
-            processes::suspend(suspended_pid);
-            let deadline = Instant::now() + SILENCE;
-            while ended(&relay) == before {
-                assert!(Instant::now() < deadline, "the silent link was kept");
-                thread::sleep(Duration::from_millis(100));
-            }
-            untouched(&mut controlling, &relay, "after the suspension");
-
-            // A monitor started later links with no PIN.
-            let links = times(&relay.home, "relay", "relay link up");
-            let (later, _) = start(&hub, &listed);
-            assert!(times(&relay.home, "relay", "relay link up") > links);
-            assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
-
-            processes::resume(suspended_pid);
-            for monitor in [controlling, suspended, later] {
-                hub.leave(monitor);
-            }
-            relay.stop();
         },
     );
 }
@@ -623,15 +544,29 @@ fn archive() -> bool {
 /// is none, and time is real.
 struct Still {
     clock: Option<StillClock>,
+    /// The hook variable that names the clock's file.
+    variable: &'static str,
     _folder: tempfile::TempDir,
 }
 
 impl Still {
     fn new() -> Self {
+        Self::read_by("CLIMON2_MONITOR_LINK_CLOCK")
+    }
+
+    /// The clock of a relay's links in a test build, which stands still
+    /// from before it starts.
+    fn relay() -> Self {
+        Self::read_by("CLIMON2_RELAY_CLOCK")
+    }
+
+    /// A clock the hook variable `variable` names.
+    fn read_by(variable: &'static str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("hub-clock")));
+        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("clock")));
         Self {
             clock,
+            variable,
             _folder: folder,
         }
     }
@@ -643,9 +578,7 @@ impl Still {
             .clock
             .as_ref()
             .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
-            .into_iter()
-            .collect()
+        file.map(|file| (self.variable, file)).into_iter().collect()
     }
 }
 
