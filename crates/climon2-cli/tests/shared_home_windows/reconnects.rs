@@ -50,7 +50,7 @@ fn press_reconnect(monitor: &mut Terminal) {
 #[test]
 fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
     outside(
-        "sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once",
+        "reconnects::sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once",
         || {
             let still = Still::new();
             let Some((hub, mut relay)) = linked() else {
@@ -102,7 +102,7 @@ fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
 #[test]
 fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
     outside(
-        "sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link",
+        "reconnects::sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link",
         || {
             let still = Still::new();
             let Some((hub, mut relay)) = linked() else {
