@@ -64,6 +64,7 @@ impl LinksDialog {
             table(relays, highlighted, room)
         };
         lines.push(Line::default());
+        lines.extend(self.notice.as_deref().map(|notice| clipped(notice, room)));
         lines.extend(highlighted.map_or_else(Vec::new, |relay| detail(relay, room)));
         lines.extend(self.said.as_deref().map(|said| clipped(said, room)));
         lines.push(Line::default());

@@ -326,16 +326,21 @@ fn a_dial_under_way_is_abandoned_on_a_forget_a_disconnect_and_a_mark() {
         }
         remembering.clock.advance(HOUR);
         assert!(!remembering.relay.dialled_within(QUIET), "{shown:?}");
+        // The dial is logged as abandoned, never as failed.
+        let log = monitor_log(&remembering.root);
+        assert!(log.contains("relay dial abandoned"), "{log}");
+        assert!(!log.contains("relay dial failed"), "{log}");
         remembering.leave();
     }
 }
 
-/// HOME-09 (spec #705, M5): the first monitor of a home answered "not
-/// paired" marks the record, and every other monitor follows it without
-/// its clock moving: one waiting out a refusal stops redialling, one
-/// linked leaves its link, and one started later never dials. Each shows
-/// that the relay no longer remembers the home. One new pairing then has
-/// every monitor dial at once.
+/// HOME-09 (spec #705, M5, as amended by #782): the first monitor of a
+/// home answered "not paired" marks the record, and every other monitor
+/// follows it without its clock moving: one waiting out a refusal stops
+/// redialling, one linked keeps its link until the relay's own Close,
+/// and one started later never dials. Each shows that the relay no
+/// longer remembers the home. One new pairing then has every monitor dial
+/// at once.
 #[test]
 fn home_09_every_monitor_follows_the_mark_of_the_first_told_not_paired() {
     let mut remembering = Remembering::new();
@@ -362,8 +367,8 @@ fn home_09_every_monitor_follows_the_mark_of_the_first_told_not_paired() {
     unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
     steps_until(&mut waiting, &key, NOT_PAIRED);
     remembering.until(NOT_PAIRED);
-    // The linked monitor left its link itself: the relay closed nothing.
-    assert_eq!(served.ended(), Link::Ended(Ended::Lost));
+    // The linked monitor keeps its link: the relay's Close reaches it.
+    served.close(RelayClose::NotPaired);
 
     let mut later = started_on(&remembering.root, config, Arc::new(clock.clone()));
     steps_until(&mut later, &key, NOT_PAIRED);

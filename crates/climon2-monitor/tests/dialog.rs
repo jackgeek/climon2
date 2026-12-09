@@ -117,6 +117,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
 
     let mut forgot = records(&root);
     forgot[0].forgotten_by_relay = true;
+    forgot[0].disconnected = false;
     remember(&root, &forgot);
     let mut monitor = started(&root);
     let again = monitor.relays().remove(0);
@@ -231,7 +232,8 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     let key = relay.identity.public();
     let news = ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
     assert_eq!(news, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].state, "Dialling");
+    // Shown once the look and the link thread's report arrive (#789).
+    listed(&mut monitor, "Dialling");
     assert!(!records(&root)[0].disconnected);
     assert!(
         relay.dialled_within(Duration::from_secs(5)),
@@ -394,8 +396,8 @@ fn a_reconnected_relays_rows_and_strip_say_dialling_until_it_links() {
     );
 
     ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
-    let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
-    assert_eq!(rows, ["Dialling|buildbox|remote-title"]);
+    // Shown once the look and the link thread's report arrive (#789).
+    until_rows(&mut monitor, &["Dialling|buildbox|remote-title"]);
     assert_eq!(
         monitor.strip(Some(&row)).as_deref(),
         Some("○ buildbox: dialling")
