@@ -221,7 +221,8 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
 }
 
 /// LOSS-07 (K10): a relay that no longer remembers this monitor is never
-/// dialled again, and neither is one its user disconnects while it waits.
+/// dialled again, and neither is one its user disconnects while it waits,
+/// once the monitor's look has read the disconnect.
 #[test]
 fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
     let mut forgotten = Dialling::new(STEADY);
@@ -243,6 +244,9 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
         &disconnected.root,
         std::slice::from_ref(&disconnected.stored),
     );
+    // The store is acted on at the monitor's next look (#788): the clock
+    // moves only once that look has the relay disconnected.
+    disconnected.until(LinkState::Over("disconnected"));
     disconnected.clock.advance(3600 * SECOND);
     assert!(!disconnected.relay.dialled_within(Duration::from_secs(1)));
     disconnected.leave();
