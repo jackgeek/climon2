@@ -96,6 +96,12 @@ impl Withdrawn {
         }
     }
 
+    /// Whether the record withdraws the connection to wait for a
+    /// reconnect or a new pairing: the relay is not dialled until then.
+    pub(super) fn waits(self) -> bool {
+        matches!(self, Self::Disconnected | Self::NotPaired)
+    }
+
     /// Why, as the log says it.
     pub(super) fn why(self) -> &'static str {
         WHYS[self as usize]
