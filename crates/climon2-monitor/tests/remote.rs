@@ -220,6 +220,21 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     leave(&mut monitor);
 }
 
+/// A dial meant for another relay is not a dial of this one: a test's
+/// monitor redialling a port the system has since given another test's
+/// relay reaches that relay, whose "not dialled" would fail (#821).
+#[test]
+fn a_dial_meant_for_another_relay_is_not_counted() {
+    let (_directory, root) = home();
+    let (relay, elsewhere) = (TestRelay::new(), TestRelay::new());
+    let (mut stored, _) = record(&elsewhere, "elsewhere");
+    stored.address = relay.address.to_string();
+    remember(&root, &[stored]);
+    let mut monitor = started(&root);
+    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    leave(&mut monitor);
+}
+
 /// AUTH-05 through the library (U17, ST10): disconnecting a relay in the
 /// store closes its live link at once as "hub monitor disconnected", and
 /// nothing dials it, across a restart of the monitor, until it is
