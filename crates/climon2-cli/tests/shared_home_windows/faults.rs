@@ -70,101 +70,98 @@ fn settled_in(hub: &Hub, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal,
 /// relay hears it then. At 15 seconds only the silent link is lost.
 #[test]
 fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
-    outside(
-        "faults::home_02_other_monitors_ending_leave_the_controlling_one_untouched",
-        || {
-            let (monitors, relays) = (Still::new(), Still::relay());
-            let Some(mut relay) = RelayHome::start_configured(MODEL, "{}", &relays.hook()) else {
-                return;
-            };
-            let hub = linked_with(&mut relay, json!({}));
-            let alpha = watched(&relay, "Alpha");
-            let listed: [&[&str]; 2] = [&["yak", "Alpha"], &["yak", RELAYED]];
-            let paired = hub.relays()["relays"][0]["public_key"].clone();
-            let env = monitors.hook();
-            let (mut controlling, _) = settled_in(&hub, &listed, &env);
-            let (exiting, _) = settled_in(&hub, &listed, &env);
-            let (killed, killed_pid) = settled_in(&hub, &listed, &env);
-            let (suspended, suspended_pid) = settled_in(&hub, &listed, &env);
-            // The pairing command's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 5);
-            relay.wait_for(LINKED);
-            // Control is taken last, after every monitor's initial
-            // selection.
-            escape(&mut controlling);
-            take(&relay, &mut controlling, "Alpha", "LIVE-1");
-            controlled_until(&relay, &alpha, true);
+    outside(|| {
+        let (monitors, relays) = (Still::new(), Still::relay());
+        let Some(mut relay) = RelayHome::start_configured(MODEL, "{}", &relays.hook()) else {
+            return;
+        };
+        let hub = linked_with(&mut relay, json!({}));
+        let alpha = watched(&relay, "Alpha");
+        let listed: [&[&str]; 2] = [&["yak", "Alpha"], &["yak", RELAYED]];
+        let paired = hub.relays()["relays"][0]["public_key"].clone();
+        let env = monitors.hook();
+        let (mut controlling, _) = settled_in(&hub, &listed, &env);
+        let (exiting, _) = settled_in(&hub, &listed, &env);
+        let (killed, killed_pid) = settled_in(&hub, &listed, &env);
+        let (suspended, suspended_pid) = settled_in(&hub, &listed, &env);
+        // The pairing command's check link, then each monitor's own.
+        says(&relay.home, "relay", "relay link up", 5);
+        relay.wait_for(LINKED);
+        // Control is taken last, after every monitor's initial
+        // selection.
+        escape(&mut controlling);
+        take(&relay, &mut controlling, "Alpha", "LIVE-1");
+        controlled_until(&relay, &alpha, true);
 
-            let untouched = |controlling: &mut Terminal, relay: &RelayHome, typed: &str| {
-                forget_received(relay, "Alpha");
-                controlling.send(typed).unwrap();
-                received_by(relay, "Alpha", typed);
-                let screen = controlling.screen();
-                let top = screen.lines().next().unwrap_or_default();
-                assert!(top.contains("| Controlling"), "{screen}");
-                assert!(controlled(relay, &alpha));
-                let bar = relay.row(0);
-                assert!(bar.starts_with(" Linked with "), "{bar}");
-            };
-            let ended = |relay: &RelayHome| times(&relay.home, "relay", " ended: ");
+        let untouched = |controlling: &mut Terminal, relay: &RelayHome, typed: &str| {
+            forget_received(relay, "Alpha");
+            controlling.send(typed).unwrap();
+            received_by(relay, "Alpha", typed);
+            let screen = controlling.screen();
+            let top = screen.lines().next().unwrap_or_default();
+            assert!(top.contains("| Controlling"), "{screen}");
+            assert!(controlled(relay, &alpha));
+            let bar = relay.row(0);
+            assert!(bar.starts_with(" Linked with "), "{bar}");
+        };
+        let ended = |relay: &RelayHome| times(&relay.home, "relay", " ended: ");
 
-            hub.leave(exiting);
-            says(&relay.home, "relay", "ended: hub monitor stopped", 1);
-            untouched(&mut controlling, &relay, "after the exit");
+        hub.leave(exiting);
+        says(&relay.home, "relay", "ended: hub monitor stopped", 1);
+        untouched(&mut controlling, &relay, "after the exit");
 
-            // A killed monitor's connection closes at once: no clock
-            // moves.
-            let before = ended(&relay);
-            climon2_test_term::end_process(killed_pid);
-            drop(killed);
-            says(&relay.home, "relay", " ended: ", before + 1);
-            says(&relay.home, "relay", &lost(2), 1);
-            untouched(&mut controlling, &relay, "after the kill");
+        // A killed monitor's connection closes at once: no clock
+        // moves.
+        let before = ended(&relay);
+        climon2_test_term::end_process(killed_pid);
+        drop(killed);
+        says(&relay.home, "relay", " ended: ", before + 1);
+        says(&relay.home, "relay", &lost(2), 1);
+        untouched(&mut controlling, &relay, "after the kill");
 
-            // A suspended monitor's link goes silent: the relay ends it
-            // once its silence limit runs out, and no other.
-            let before = ended(&relay);
-            processes::suspend(suspended_pid);
-            match relays.clock.as_ref() {
-                Some(clock) => {
-                    clock.set(SILENCE_MS - 1);
-                    // Both connections' threads kept their links then, each
-                    // last heard at 0.
-                    says(&relay.home, "relay", &kept(SILENCE_MS - 1, 0), 2);
-                    assert_eq!(ended(&relay), before, "lost before the silence limit");
-                    untouched(&mut controlling, &relay, "on the limit's eve");
-                    clock.set(SILENCE_MS);
-                    says(&relay.home, "relay", " ended: ", before + 1);
-                    says(&relay.home, "relay", &kept_at(SILENCE_MS), 1);
-                    let log = logged(&relay.home, "relay");
-                    assert_eq!(log.matches(&kept(SILENCE_MS - 1, 0)).count(), 2, "{log}");
-                    // Only the controlling link was kept: the silent one, last
-                    // heard at 0, was not.
-                    assert_eq!(log.matches(&kept(SILENCE_MS, 0)).count(), 0, "{log}");
-                }
-                None => {
-                    let deadline = Instant::now() + GIVE_UP;
-                    while ended(&relay) == before {
-                        assert!(Instant::now() < deadline, "the silent link was kept");
-                        thread::sleep(Duration::from_millis(100));
-                    }
+        // A suspended monitor's link goes silent: the relay ends it
+        // once its silence limit runs out, and no other.
+        let before = ended(&relay);
+        processes::suspend(suspended_pid);
+        match relays.clock.as_ref() {
+            Some(clock) => {
+                clock.set(SILENCE_MS - 1);
+                // Both connections' threads kept their links then, each
+                // last heard at 0.
+                says(&relay.home, "relay", &kept(SILENCE_MS - 1, 0), 2);
+                assert_eq!(ended(&relay), before, "lost before the silence limit");
+                untouched(&mut controlling, &relay, "on the limit's eve");
+                clock.set(SILENCE_MS);
+                says(&relay.home, "relay", " ended: ", before + 1);
+                says(&relay.home, "relay", &kept_at(SILENCE_MS), 1);
+                let log = logged(&relay.home, "relay");
+                assert_eq!(log.matches(&kept(SILENCE_MS - 1, 0)).count(), 2, "{log}");
+                // Only the controlling link was kept: the silent one, last
+                // heard at 0, was not.
+                assert_eq!(log.matches(&kept(SILENCE_MS, 0)).count(), 0, "{log}");
+            }
+            None => {
+                let deadline = Instant::now() + GIVE_UP;
+                while ended(&relay) == before {
+                    assert!(Instant::now() < deadline, "the silent link was kept");
+                    thread::sleep(Duration::from_millis(100));
                 }
             }
-            says(&relay.home, "relay", &lost(1), 1);
-            assert_eq!(ended(&relay), before + 1, "only the silent link ended");
-            untouched(&mut controlling, &relay, "after the suspension");
+        }
+        says(&relay.home, "relay", &lost(1), 1);
+        assert_eq!(ended(&relay), before + 1, "only the silent link ended");
+        untouched(&mut controlling, &relay, "after the suspension");
 
-            // A monitor started later links with no PIN.
-            let links = times(&relay.home, "relay", "relay link up");
-            let (later, _) = start_in(&hub, &listed, &env);
-            assert!(times(&relay.home, "relay", "relay link up") > links);
-            assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
+        // A monitor started later links with no PIN.
+        let links = times(&relay.home, "relay", "relay link up");
+        let (later, _) = start_in(&hub, &listed, &env);
+        assert!(times(&relay.home, "relay", "relay link up") > links);
+        assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
 
-            processes::resume(suspended_pid);
-            for monitor in [controlling, suspended, later] {
-                hub.leave(monitor);
-            }
-            relay.stop();
-        },
-    );
+        processes::resume(suspended_pid);
+        for monitor in [controlling, suspended, later] {
+            hub.leave(monitor);
+        }
+        relay.stop();
+    });
 }

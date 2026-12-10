@@ -67,18 +67,21 @@ macro_rules! outside_relay {
 /// Set in a test run again by [`rerun_outside`].
 const RERUN: &str = "CLIMON2_TEST_OUTSIDE";
 
-/// Runs the test `name` of this test binary again outside every job, through
-/// the relay, which the binary must declare with
-/// [`outside_relay!`](crate::outside_relay), and fails unless it passes.
-/// True when it ran there, so the caller returns; false in that second run,
-/// where the caller runs the test's body. A daemon `c2 exec` starts from
-/// the body can then leave every job, as it does under a real host.
-pub fn rerun_outside(name: &str, timeout: Duration) -> bool {
+/// Runs the calling test again outside every job, through the relay, which
+/// the binary must declare with [`outside_relay!`](crate::outside_relay),
+/// and fails unless it passes. True when it ran there, so the caller
+/// returns; false in that second run, where the caller runs the test's
+/// body. A daemon `c2 exec` starts from the body can then leave every job,
+/// as it does under a real host. The test's name comes from its thread
+/// ([`current_test_name`](crate::current_test_name)), so the rerun picks out
+/// this test even in a module (#811).
+pub fn rerun_outside(timeout: Duration) -> bool {
     if std::env::var_os(RERUN).is_some() {
         return false;
     }
+    let name = crate::current_test_name();
     let finished = Outside::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
         .env(RERUN, "1")
         .run(timeout)
         .expect("run the test outside every job");
