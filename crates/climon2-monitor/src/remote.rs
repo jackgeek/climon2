@@ -59,7 +59,7 @@ mod shown;
 mod watch;
 mod withdrawn;
 
-pub(crate) use derived::{Derived, derived};
+pub(crate) use derived::{Derived, derived, marked};
 pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;

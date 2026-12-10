@@ -428,3 +428,21 @@ fn cmd_04_list_deletes_nothing_and_never_takes_another_list_for_a_monitor() {
     drop(testing);
     assert_eq!(names(&home), before);
 }
+
+/// CMD-04 (spec #705, "`list` reads the store itself and applies the
+/// display function above"): a relay its user disconnected and whose
+/// relay forgot the home shows as the links dialog shows it,
+/// `Disconnected`, since the display function reads a disconnect first.
+#[test]
+fn cmd_04_a_relay_disconnected_and_forgotten_shows_as_the_dialog_shows_it() {
+    let (_directory, home) = home();
+    let mut both = relay("buildbox", 1);
+    both.disconnected = true;
+    both.forgotten_by_relay = true;
+    remember(&home, std::slice::from_ref(&both));
+    let _running = Played::start(&home, 812);
+    assert_eq!(
+        listing::list(&home).unwrap(),
+        [listed(&both, Some("Disconnected"), Some("disconnected"))]
+    );
+}
