@@ -49,50 +49,47 @@ fn press_reconnect(monitor: &mut Terminal) {
 /// store alone. Each reconnect raises the record's counter.
 #[test]
 fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
-    outside(
-        "reconnects::sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once",
-        || {
-            let still = Still::new();
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (mut first, _) = start_in(&hub, &listed, &still.hook());
-            let (mut second, _) = start_in(&hub, &listed, &still.hook());
-            relay.wait_for(LINKED);
-            // The pairing's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 3);
+    outside(|| {
+        let still = Still::new();
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (mut first, _) = start_in(&hub, &listed, &still.hook());
+        let (mut second, _) = start_in(&hub, &listed, &still.hook());
+        relay.wait_for(LINKED);
+        // The pairing's check link, then each monitor's own.
+        says(&relay.home, "relay", "relay link up", 3);
 
-            relay.restart(|| ());
-            says(&hub.home, "monitor", &why("relay stopping"), 2);
-            if !archive() {
-                for monitor in [&mut first, &mut second] {
-                    dialog_says(monitor, "yak", "Link lost", DOWN);
-                }
-            }
-            hub.ran(&["monitor", "reconnect", "yak"]);
-            says(&relay.home, "relay", "relay link up", 5);
-            relay.wait_for(LINKED);
-            assert_eq!(reconnects(&hub), 1);
-
-            relay.restart(|| ());
-            says(&hub.home, "monitor", &why("relay stopping"), 4);
-            if !archive() {
-                // Against an archive the monitors may have linked again
-                // already, and the dialog offers no Reconnect.
-                press_reconnect(&mut first);
-                assert_eq!(reconnects(&hub), 2);
-            }
-            says(&relay.home, "relay", "relay link up", 7);
-            relay.wait_for(LINKED);
+        relay.restart(|| ());
+        says(&hub.home, "monitor", &why("relay stopping"), 2);
+        if !archive() {
             for monitor in [&mut first, &mut second] {
-                dialog_says(monitor, "yak", "Linked", UP);
+                dialog_says(monitor, "yak", "Link lost", DOWN);
             }
-            hub.leave(first);
-            hub.leave(second);
-            relay.stop();
-        },
-    );
+        }
+        hub.ran(&["monitor", "reconnect", "yak"]);
+        says(&relay.home, "relay", "relay link up", 5);
+        relay.wait_for(LINKED);
+        assert_eq!(reconnects(&hub), 1);
+
+        relay.restart(|| ());
+        says(&hub.home, "monitor", &why("relay stopping"), 4);
+        if !archive() {
+            // Against an archive the monitors may have linked again
+            // already, and the dialog offers no Reconnect.
+            press_reconnect(&mut first);
+            assert_eq!(reconnects(&hub), 2);
+        }
+        says(&relay.home, "relay", "relay link up", 7);
+        relay.wait_for(LINKED);
+        for monitor in [&mut first, &mut second] {
+            dialog_says(monitor, "yak", "Linked", UP);
+        }
+        hub.leave(first);
+        hub.leave(second);
+        relay.stop();
+    });
 }
 
 /// STO-05 as amended (#776, item 7): a monitor dialling an address that
@@ -101,44 +98,40 @@ fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
 /// link up, and the new address is not dialled.
 #[test]
 fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
-    outside(
-        "reconnects::sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link",
-        || {
-            let still = Still::new();
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let silent = Silent::listening();
-            let silent_address = silent.address();
-            hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
-            let mut monitor = hub.monitor_with(MODEL, &still.hook());
+    outside(|| {
+        let still = Still::new();
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let silent = Silent::listening();
+        let silent_address = silent.address();
+        hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
+        let mut monitor = hub.monitor_with(MODEL, &still.hook());
 
-            let dial = silent.dialled();
-            let address = relay.listen().to_string();
-            hub.ran(&["monitor", "edit", "yak", "--address", &address]);
-            left(dial);
-            relay.wait_for(LINKED);
-            // The pairing's check link, then the monitor's.
-            says(&relay.home, "relay", "relay link up", 2);
-            dialog_says(&mut monitor, "yak", "Linked", UP);
+        let dial = silent.dialled();
+        let address = relay.listen().to_string();
+        hub.ran(&["monitor", "edit", "yak", "--address", &address]);
+        left(dial);
+        relay.wait_for(LINKED);
+        // The pairing's check link, then the monitor's.
+        says(&relay.home, "relay", "relay link up", 2);
+        dialog_says(&mut monitor, "yak", "Linked", UP);
 
-            hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
-            monitor.send("\x1dl").unwrap();
-            let followed =
-                |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
-            if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
-                panic!("the edit was never followed:\n{}", monitor.screen());
-            }
-            escape(&mut monitor);
-            assert!(!silent.dialled_again(), "a linked monitor dialled");
-            assert!(
-                relay.row(0).starts_with(" Linked with "),
-                "{}",
-                relay.row(0)
-            );
-            says(&relay.home, "relay", "relay link up", 2);
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
+        monitor.send("\x1dl").unwrap();
+        let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
+        if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
+            panic!("the edit was never followed:\n{}", monitor.screen());
+        }
+        escape(&mut monitor);
+        assert!(!silent.dialled_again(), "a linked monitor dialled");
+        assert!(
+            relay.row(0).starts_with(" Linked with "),
+            "{}",
+            relay.row(0)
+        );
+        says(&relay.home, "relay", "relay link up", 2);
+        hub.leave(monitor);
+        relay.stop();
+    });
 }

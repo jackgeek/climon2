@@ -129,7 +129,7 @@ fn wrong(pin: &str) -> String {
 /// fresh keypair; the relay kept its one identity and evicted no one.
 #[test]
 fn pair_01_c2_monitor_pair_pairs_and_then_links() {
-    outside("pair_01_c2_monitor_pair_pairs_and_then_links", || {
+    outside(|| {
         let Some((mut relay, hub)) = setup() else {
             return;
         };
@@ -205,7 +205,7 @@ fn pair_01_c2_monitor_pair_pairs_and_then_links() {
 /// nothing is remembered.
 #[test]
 fn pair_04_each_failure_is_named_with_125() {
-    outside("pair_04_each_failure_is_named_with_125", || {
+    outside(|| {
         let Some((mut relay, hub)) = setup() else {
             return;
         };
@@ -250,7 +250,7 @@ fn pair_04_each_failure_is_named_with_125() {
 /// monitor's share, and the pairing fails as "wrong PIN or interference".
 #[test]
 fn pair_04_an_edited_share_fails_the_pairing() {
-    outside("pair_04_an_edited_share_fails_the_pairing", || {
+    outside(|| {
         let Some((mut relay, hub)) = setup() else {
             return;
         };
@@ -287,56 +287,53 @@ fn pair_04_an_edited_share_fails_the_pairing() {
 /// hub monitor, which its user can forget.
 #[test]
 fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
-    outside(
-        "pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay",
-        || {
-            let Some((mut relay, hub)) = setup() else {
-                return;
-            };
-            let proxy = Proxy::tampering(relay.listen(), |chunk, bytes| {
-                if chunk.connection == 0 {
-                    bytes.to_vec()
-                } else {
-                    Vec::new()
-                }
-            });
-            let pin = relay.mint();
-            let mut terminal = pair_in_terminal(&hub, MODEL, &proxy.address().to_string());
-            terminal.send(format!("{pin}\r")).unwrap();
-            relay.wait_for(&format!(" paired with {} ", host_name()));
-            let deadline = std::time::Instant::now() + TIMEOUT;
-            while proxy.carried().len() < 2 {
-                assert!(std::time::Instant::now() < deadline, "no link was dialled");
-                std::thread::sleep(Duration::from_millis(20));
+    outside(|| {
+        let Some((mut relay, hub)) = setup() else {
+            return;
+        };
+        let proxy = Proxy::tampering(relay.listen(), |chunk, bytes| {
+            if chunk.connection == 0 {
+                bytes.to_vec()
+            } else {
+                Vec::new()
             }
-            terminal.send("\x03").unwrap();
-            // The outer `pwsh` hears the Ctrl+C too and drops the rest of
-            // its line, so it is asked for the status at its next prompt.
-            let prompted = |screen: &str| screen.matches("OUTER> ").count() == 2;
-            if terminal.wait_for_screen(TIMEOUT, prompted).is_err() {
-                panic!("no prompt again:\n{}", terminal.screen());
-            }
-            support::enter(&mut terminal, "\"AFTER=$LASTEXITCODE\"");
-            wait(&mut terminal, &hub.home, "AFTER=130");
-            assert!(
-                !terminal.screen().contains("paired with"),
-                "{}",
-                terminal.screen()
-            );
-            assert!(relays(&hub).is_none_or(|relays| relays["relays"] == Value::Array(Vec::new())));
-            assert!(!relay.screen().contains(&pin), "the invitation is consumed");
-            assert_eq!(hub_monitors(&relay).len(), 1);
-            relay.press("f");
-            relay.wait_for("┌ Forget a hub monitor ");
-            relay.press("\x1b");
-            // The next key waits until the box has closed: an Escape with a
-            // letter right behind it reads as one key, Alt and that letter,
-            // which closes nothing and stops nothing.
-            relay.wait_for_screen(|screen| !screen.contains("┌ Forget a hub monitor "));
-            drop(proxy);
-            relay.stop();
-        },
-    );
+        });
+        let pin = relay.mint();
+        let mut terminal = pair_in_terminal(&hub, MODEL, &proxy.address().to_string());
+        terminal.send(format!("{pin}\r")).unwrap();
+        relay.wait_for(&format!(" paired with {} ", host_name()));
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while proxy.carried().len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no link was dialled");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        terminal.send("\x03").unwrap();
+        // The outer `pwsh` hears the Ctrl+C too and drops the rest of
+        // its line, so it is asked for the status at its next prompt.
+        let prompted = |screen: &str| screen.matches("OUTER> ").count() == 2;
+        if terminal.wait_for_screen(TIMEOUT, prompted).is_err() {
+            panic!("no prompt again:\n{}", terminal.screen());
+        }
+        support::enter(&mut terminal, "\"AFTER=$LASTEXITCODE\"");
+        wait(&mut terminal, &hub.home, "AFTER=130");
+        assert!(
+            !terminal.screen().contains("paired with"),
+            "{}",
+            terminal.screen()
+        );
+        assert!(relays(&hub).is_none_or(|relays| relays["relays"] == Value::Array(Vec::new())));
+        assert!(!relay.screen().contains(&pin), "the invitation is consumed");
+        assert_eq!(hub_monitors(&relay).len(), 1);
+        relay.press("f");
+        relay.wait_for("┌ Forget a hub monitor ");
+        relay.press("\x1b");
+        // The next key waits until the box has closed: an Escape with a
+        // letter right behind it reads as one key, Alt and that letter,
+        // which closes nothing and stops nothing.
+        relay.wait_for_screen(|screen| !screen.contains("┌ Forget a hub monitor "));
+        drop(proxy);
+        relay.stop();
+    });
 }
 
 /// PAIR-10 (P13-14, CM10): with stdin a pipe there is no prompt and one
@@ -345,46 +342,43 @@ fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
 /// checked against the relay's hint.
 #[test]
 fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
-    outside(
-        "pair_10_the_pin_comes_only_from_the_prompt_or_stdin",
-        || {
-            let Some((mut relay, hub)) = setup() else {
-                return;
-            };
-            let pin = relay.mint();
-            let typed = format!("localhost:{}", relay.listen().port());
+    outside(|| {
+        let Some((mut relay, hub)) = setup() else {
+            return;
+        };
+        let pin = relay.mint();
+        let typed = format!("localhost:{}", relay.listen().port());
 
-            let flagged = hub.c2(&["monitor", "pair", &typed, "--pin", &pin], "");
-            assert_eq!(flagged.status.code(), Some(2), "{flagged:?}");
-            let from_env = hub.c2_with(
-                &["monitor", "pair", &typed],
-                "",
-                &[("CLIMON2_PIN", &pin), ("PIN", &pin)],
-            );
-            assert_unpaired(
-                &from_env,
-                "a PIN is 8 digits; hyphens and spaces are ignored",
-            );
-            let config = hub.home.home().join("config.jsonc");
-            let kept = std::fs::read_to_string(&config).unwrap();
-            std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
-            let configured = pair_piped(&hub, &typed, "");
-            assert_eq!(configured.status.code(), Some(125), "{configured:?}");
-            assert!(configured.stdout.is_empty());
-            std::fs::write(&config, kept).unwrap();
-            assert!(
-                relay.screen().contains(&pin),
-                "the invitation is still open"
-            );
+        let flagged = hub.c2(&["monitor", "pair", &typed, "--pin", &pin], "");
+        assert_eq!(flagged.status.code(), Some(2), "{flagged:?}");
+        let from_env = hub.c2_with(
+            &["monitor", "pair", &typed],
+            "",
+            &[("CLIMON2_PIN", &pin), ("PIN", &pin)],
+        );
+        assert_unpaired(
+            &from_env,
+            "a PIN is 8 digits; hyphens and spaces are ignored",
+        );
+        let config = hub.home.home().join("config.jsonc");
+        let kept = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
+        let configured = pair_piped(&hub, &typed, "");
+        assert_eq!(configured.status.code(), Some(125), "{configured:?}");
+        assert!(configured.stdout.is_empty());
+        std::fs::write(&config, kept).unwrap();
+        assert!(
+            relay.screen().contains(&pin),
+            "the invitation is still open"
+        );
 
-            let output = pair_piped(&hub, &typed, &format!("{pin}\nignored\n"));
-            assert_eq!(output.status.code(), Some(0), "{output:?}");
-            assert!(output.stderr.is_empty(), "no prompt on a pipe: {output:?}");
-            assert_eq!(relay_record(&hub)["address"], typed.as_str());
-            relay.wait_for(" paired with ");
-            relay.stop();
-        },
-    );
+        let output = pair_piped(&hub, &typed, &format!("{pin}\nignored\n"));
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "no prompt on a pipe: {output:?}");
+        assert_eq!(relay_record(&hub)["address"], typed.as_str());
+        relay.wait_for(" paired with ");
+        relay.stop();
+    });
 }
 
 /// PAIR-01 (P20): "paired" only once the first pinned-key link succeeds. A
@@ -393,43 +387,38 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
 /// The exact stand-in pairs, which shows the defect is the only difference.
 #[test]
 fn pair_01_a_relay_whose_first_link_fails_is_not_reported_as_paired() {
-    outside(
-        "pair_01_a_relay_whose_first_link_fails_is_not_reported_as_paired",
-        || {
-            let Some(hub) = Hub::new(serde_json::json!({})) else {
-                return;
-            };
-            let liar = StandInRelay::start(Defect::LinksWithAnotherKey);
-            let address = liar.address().to_string();
-            let output = pair_piped(&hub, &address, &format!("{}\n", liar.pin()));
-            assert_unpaired(
-                &output,
-                &format!(
-                    "pairing with the relay at {address} failed: its first link did not succeed"
-                ),
-            );
-            assert!(relays(&hub).is_none());
-            liar.finish();
+    outside(|| {
+        let Some(hub) = Hub::new(serde_json::json!({})) else {
+            return;
+        };
+        let liar = StandInRelay::start(Defect::LinksWithAnotherKey);
+        let address = liar.address().to_string();
+        let output = pair_piped(&hub, &address, &format!("{}\n", liar.pin()));
+        assert_unpaired(
+            &output,
+            &format!("pairing with the relay at {address} failed: its first link did not succeed"),
+        );
+        assert!(relays(&hub).is_none());
+        liar.finish();
 
-            let exact = StandInRelay::start(Defect::Exact);
-            let output = pair_piped(&hub, &exact.address().to_string(), exact.pin());
-            assert_eq!(output.status.code(), Some(0), "{output:?}");
-            let key: String = exact
-                .identity()
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            assert_eq!(
-                text(&output.stdout),
-                format!(
-                    "paired with stand-in (key fingerprint {})\n",
-                    fingerprint(&key)
-                )
-            );
-            exact.finish();
-        },
-    );
+        let exact = StandInRelay::start(Defect::Exact);
+        let output = pair_piped(&hub, &exact.address().to_string(), exact.pin());
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let key: String = exact
+            .identity()
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            text(&output.stdout),
+            format!(
+                "paired with stand-in (key fingerprint {})\n",
+                fingerprint(&key)
+            )
+        );
+        exact.finish();
+    });
 }
 
 /// PAIR-08 at the Pair layer (U10-12): minting while a hub monitor is
@@ -440,46 +429,43 @@ fn pair_01_a_relay_whose_first_link_fails_is_not_reported_as_paired() {
 /// one, still remembered, is refused as busy.
 #[test]
 fn pair_08_only_a_successful_pairing_replaces_the_link() {
-    outside(
-        "pair_08_only_a_successful_pairing_replaces_the_link",
-        || {
-            let Some((mut relay, first)) = setup() else {
-                return;
-            };
-            let second = Hub::new(serde_json::json!({})).unwrap();
-            pair(&first, &mut relay);
-            let mut one = first.monitor(MODEL);
-            lists(&mut one, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
+    outside(|| {
+        let Some((mut relay, first)) = setup() else {
+            return;
+        };
+        let second = Hub::new(serde_json::json!({})).unwrap();
+        pair(&first, &mut relay);
+        let mut one = first.monitor(MODEL);
+        lists(&mut one, &[&[RELAYED]]);
+        relay.wait_for(LINKED);
 
-            let pin = relay.mint();
-            let failed = pair_piped(&second, &relay.listen().to_string(), &wrong(&pin));
-            assert_eq!(failed.status.code(), Some(125), "{failed:?}");
-            relay.wait_for(LINKED);
-            assert_eq!(times(&first.home, "monitor", "relay link ended"), 0);
+        let pin = relay.mint();
+        let failed = pair_piped(&second, &relay.listen().to_string(), &wrong(&pin));
+        assert_eq!(failed.status.code(), Some(125), "{failed:?}");
+        relay.wait_for(LINKED);
+        assert_eq!(times(&first.home, "monitor", "relay link ended"), 0);
 
-            pair(&second, &mut relay);
-            says(&first.home, "monitor", &why("replaced"), 1);
-            // Its pairing command's own first link has come and gone, but the
-            // new hub monitor's monitor has not linked yet, so the relay is
-            // still reserved for it (owner decision on #506).
-            first.leave(one);
-            let one = first.monitor(MODEL);
-            says(&first.home, "monitor", "relay link refused", 1);
-            says(&first.home, "monitor", &why("replaced"), 2);
-            let mut two = second.monitor(MODEL);
-            lists(&mut two, &[&[RELAYED]]);
-            relay.wait_for(&format!(" {} from ", hub_fingerprint(&second)));
-            first.leave(one);
-            let one = first.monitor(MODEL);
-            says(&first.home, "monitor", &why("busy"), 1);
-            assert_eq!(hub_monitors(&relay).len(), 2);
+        pair(&second, &mut relay);
+        says(&first.home, "monitor", &why("replaced"), 1);
+        // Its pairing command's own first link has come and gone, but the
+        // new hub monitor's monitor has not linked yet, so the relay is
+        // still reserved for it (owner decision on #506).
+        first.leave(one);
+        let one = first.monitor(MODEL);
+        says(&first.home, "monitor", "relay link refused", 1);
+        says(&first.home, "monitor", &why("replaced"), 2);
+        let mut two = second.monitor(MODEL);
+        lists(&mut two, &[&[RELAYED]]);
+        relay.wait_for(&format!(" {} from ", hub_fingerprint(&second)));
+        first.leave(one);
+        let one = first.monitor(MODEL);
+        says(&first.home, "monitor", &why("busy"), 1);
+        assert_eq!(hub_monitors(&relay).len(), 2);
 
-            second.leave(two);
-            first.leave(one);
-            relay.stop();
-        },
-    );
+        second.leave(two);
+        first.leave(one);
+        relay.stop();
+    });
 }
 
 /// RLY-02-W at the Pair layer (X8, CM5, M118): while a packaged hub monitor
@@ -489,51 +475,48 @@ fn pair_08_only_a_successful_pairing_replaces_the_link() {
 /// stopping, and the monitor redials the relay started again.
 #[test]
 fn rly_02_w_each_stop_closes_a_hub_monitors_link_as_stopping() {
-    outside(
-        "rly_02_w_each_stop_closes_a_hub_monitors_link_as_stopping",
-        || {
-            let Some((mut relay, hub)) = setup() else {
-                return;
-            };
-            pair(&hub, &mut relay);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
+    outside(|| {
+        let Some((mut relay, hub)) = setup() else {
+            return;
+        };
+        pair(&hub, &mut relay);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&[RELAYED]]);
+        relay.wait_for(LINKED);
 
-            relay.press_stop();
-            relay.exited(0);
-            says(&relay.home, "relay", "relay stopped status=0 ", 1);
-            says(&hub.home, "monitor", &why("relay stopping"), 1);
+        relay.press_stop();
+        relay.exited(0);
+        says(&relay.home, "relay", "relay stopped status=0 ", 1);
+        says(&hub.home, "monitor", &why("relay stopping"), 1);
 
-            // The outer `pwsh` hears each event too, so the relay's log
-            // gives its status.
-            for (count, event) in [(2, CTRL_C_EVENT), (3, CTRL_BREAK_EVENT)] {
-                relay.start_again();
-                relay.wait_for(LINKED);
-                relay.interrupt(event);
-                says(&relay.home, "relay", "relay stopped status=130 ", count - 1);
-                says(&hub.home, "monitor", &why("relay stopping"), count);
-            }
-
+        // The outer `pwsh` hears each event too, so the relay's log
+        // gives its status.
+        for (count, event) in [(2, CTRL_C_EVENT), (3, CTRL_BREAK_EVENT)] {
             relay.start_again();
             relay.wait_for(LINKED);
-            relay.close();
-            says(
-                &relay.home,
-                "relay",
-                "relay stopped status=129 cause=\"signal 1\"",
-                1,
-            );
-            says(&hub.home, "monitor", &why("relay stopping"), 4);
-            assert!(
-                !relay.home.logs().contains("status=143"),
-                "Windows has no 143"
-            );
+            relay.interrupt(event);
+            says(&relay.home, "relay", "relay stopped status=130 ", count - 1);
+            says(&hub.home, "monitor", &why("relay stopping"), count);
+        }
 
-            relay.start_again();
-            relay.wait_for(LINKED);
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        relay.start_again();
+        relay.wait_for(LINKED);
+        relay.close();
+        says(
+            &relay.home,
+            "relay",
+            "relay stopped status=129 cause=\"signal 1\"",
+            1,
+        );
+        says(&hub.home, "monitor", &why("relay stopping"), 4);
+        assert!(
+            !relay.home.logs().contains("status=143"),
+            "Windows has no 143"
+        );
+
+        relay.start_again();
+        relay.wait_for(LINKED);
+        hub.leave(monitor);
+        relay.stop();
+    });
 }

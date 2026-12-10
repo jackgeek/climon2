@@ -83,66 +83,63 @@ fn links(relay: &RelayHome) -> usize {
 /// new key.
 #[test]
 fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() {
-    outside(
-        "sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
-            let before = record(&hub);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&["yak", RELAYED]]);
-            relay.wait_for(LINKED);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
+        let before = record(&hub);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        relay.wait_for(LINKED);
 
-            relay.forget(&hub_fingerprint(&hub)[..9]);
-            says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
-            relay.wait_for(" Listening");
-            let forgot = format!("forgot {} {}", host_name(), hub_fingerprint(&hub));
-            says(&relay.home, "relay", &forgot, 1);
-            assert!(hub_monitors(&relay).is_empty());
-            let kept = record(&hub);
-            assert_eq!(kept["forgotten_by_relay"], true);
-            for field in ["name", "address", "public_key", "private_key", "paired_at"] {
-                assert_eq!(kept[field], before[field], "{field}");
-            }
-            let linked = links(&relay);
-            thread::sleep(QUIET);
-            hub.leave(monitor);
-            let mut monitor = hub.monitor(MODEL);
-            thread::sleep(QUIET);
-            assert_eq!(
-                times(&hub.home, "monitor", NOT_PAIRED),
-                ONE_DIAL,
-                "redialled"
-            );
-            assert_eq!(links(&relay), linked);
+        relay.forget(&hub_fingerprint(&hub)[..9]);
+        says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
+        relay.wait_for(" Listening");
+        let forgot = format!("forgot {} {}", host_name(), hub_fingerprint(&hub));
+        says(&relay.home, "relay", &forgot, 1);
+        assert!(hub_monitors(&relay).is_empty());
+        let kept = record(&hub);
+        assert_eq!(kept["forgotten_by_relay"], true);
+        for field in ["name", "address", "public_key", "private_key", "paired_at"] {
+            assert_eq!(kept[field], before[field], "{field}");
+        }
+        let linked = links(&relay);
+        thread::sleep(QUIET);
+        hub.leave(monitor);
+        let mut monitor = hub.monitor(MODEL);
+        thread::sleep(QUIET);
+        assert_eq!(
+            times(&hub.home, "monitor", NOT_PAIRED),
+            ONE_DIAL,
+            "redialled"
+        );
+        assert_eq!(links(&relay), linked);
 
-            let pin = relay.mint();
-            let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
-            assert_eq!(again.status.code(), Some(0), "{again:?}");
-            let reported = String::from_utf8(again.stdout).unwrap();
-            assert!(
-                reported.starts_with("paired with yak (key fingerprint "),
-                "{reported}"
-            );
-            let paired = record(&hub);
-            assert_eq!(paired["name"], "yak");
-            assert_eq!(paired["address"], before["address"]);
-            assert_eq!(paired["forgotten_by_relay"], false);
-            assert_ne!(
-                paired["public_key"], before["public_key"],
-                "a fresh keypair"
-            );
-            relay.wait_for(LINKED);
-            lists(&mut monitor, &[&["yak", RELAYED]]);
-            assert_eq!(hub_monitors(&relay).len(), 1);
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        let pin = relay.mint();
+        let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        let reported = String::from_utf8(again.stdout).unwrap();
+        assert!(
+            reported.starts_with("paired with yak (key fingerprint "),
+            "{reported}"
+        );
+        let paired = record(&hub);
+        assert_eq!(paired["name"], "yak");
+        assert_eq!(paired["address"], before["address"]);
+        assert_eq!(paired["forgotten_by_relay"], false);
+        assert_ne!(
+            paired["public_key"], before["public_key"],
+            "a fresh keypair"
+        );
+        relay.wait_for(LINKED);
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        assert_eq!(hub_monitors(&relay).len(), 1);
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// STO-03 (ST8, W11): a hub monitor forgotten while it was offline gets
@@ -150,32 +147,29 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
 /// marked as needing a new pairing. Nothing links.
 #[test]
 fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
-    outside(
-        "sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            relay.forget(&hub_fingerprint(&hub)[..9]);
-            assert!(hub_monitors(&relay).is_empty());
-            let linked = links(&relay);
-            let monitor = hub.monitor(MODEL);
-            says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
-            assert_eq!(record(&hub)["forgotten_by_relay"], true);
-            thread::sleep(QUIET);
-            assert_eq!(
-                times(&hub.home, "monitor", NOT_PAIRED),
-                ONE_DIAL,
-                "redialled"
-            );
-            assert_eq!(links(&relay), linked);
-            assert!(relay.screen().contains(" Listening"));
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        relay.forget(&hub_fingerprint(&hub)[..9]);
+        assert!(hub_monitors(&relay).is_empty());
+        let linked = links(&relay);
+        let monitor = hub.monitor(MODEL);
+        says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
+        assert_eq!(record(&hub)["forgotten_by_relay"], true);
+        thread::sleep(QUIET);
+        assert_eq!(
+            times(&hub.home, "monitor", NOT_PAIRED),
+            ONE_DIAL,
+            "redialled"
+        );
+        assert_eq!(links(&relay), linked);
+        assert!(relay.screen().contains(" Listening"));
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// STO-04 (ST9, CM16-18): `c2 monitor forget` deletes the record of a
@@ -184,43 +178,40 @@ fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
 /// the relay drops its entry.
 #[test]
 fn sto_04_forgetting_a_linked_relay_closes_its_link_and_the_relay_drops_it() {
-    outside(
-        "sto_04_forgetting_a_linked_relay_closes_its_link_and_the_relay_drops_it",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
-            let print = hub_fingerprint(&hub);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&["yak", RELAYED]]);
-            relay.wait_for(LINKED);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
+        let print = hub_fingerprint(&hub);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        relay.wait_for(LINKED);
 
-            let forgot = hub.c2(&["monitor", "forget", "yak"], "");
-            assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-            assert!(
-                forgot.stdout.is_empty() && forgot.stderr.is_empty(),
-                "{forgot:?}"
-            );
-            let relays = links_file(&hub.home, "relays.json").unwrap();
-            assert_eq!(relays["relays"], Value::Array(Vec::new()));
-            says(
-                &relay.home,
-                "relay",
-                "ended: forgotten by the hub monitor",
-                1,
-            );
-            let deleted = format!("{print} forgot this relay; its pairing is deleted");
-            says(&relay.home, "relay", &deleted, 1);
-            assert!(hub_monitors(&relay).is_empty());
-            says(&hub.home, "monitor", "why=\"forgotten\"", 1);
-            relay.wait_for(" Listening");
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        let forgot = hub.c2(&["monitor", "forget", "yak"], "");
+        assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
+        assert!(
+            forgot.stdout.is_empty() && forgot.stderr.is_empty(),
+            "{forgot:?}"
+        );
+        let relays = links_file(&hub.home, "relays.json").unwrap();
+        assert_eq!(relays["relays"], Value::Array(Vec::new()));
+        says(
+            &relay.home,
+            "relay",
+            "ended: forgotten by the hub monitor",
+            1,
+        );
+        let deleted = format!("{print} forgot this relay; its pairing is deleted");
+        says(&relay.home, "relay", &deleted, 1);
+        assert!(hub_monitors(&relay).is_empty());
+        says(&hub.home, "monitor", "why=\"forgotten\"", 1);
+        relay.wait_for(" Listening");
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// The start of the key fingerprint of the relay `hub` remembers, as the
@@ -235,38 +226,35 @@ fn relay_print_prefix(hub: &Hub) -> String {
 /// entry that links nothing; nothing dials them again.
 #[test]
 fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
-    outside(
-        "sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            let monitor = hub.monitor(MODEL);
-            relay.wait_for(LINKED);
-            relay.restart(|| {
-                let forgot = hub.c2(&["monitor", "forget", &relay_print_prefix(&hub)], "");
-                assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-            });
-            let linked = links(&relay);
-            thread::sleep(QUIET);
-            assert_eq!(links(&relay), linked, "a forgotten relay was dialled");
-            assert_eq!(hub_monitors(&relay).len(), 1, "a stale entry stays");
-            hub.leave(monitor);
-
-            let other = self::hub().unwrap();
-            pair(&other, &mut relay);
-            let forgot = other.c2(&["monitor", "forget", &host_name()], "");
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        let monitor = hub.monitor(MODEL);
+        relay.wait_for(LINKED);
+        relay.restart(|| {
+            let forgot = hub.c2(&["monitor", "forget", &relay_print_prefix(&hub)], "");
             assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-            let monitor = other.monitor(MODEL);
-            thread::sleep(QUIET);
-            assert_eq!(links(&relay), linked + 1, "only its pairing's first link");
-            assert_eq!(hub_monitors(&relay).len(), 2, "both stale entries stay");
-            other.leave(monitor);
-            relay.stop();
-        },
-    );
+        });
+        let linked = links(&relay);
+        thread::sleep(QUIET);
+        assert_eq!(links(&relay), linked, "a forgotten relay was dialled");
+        assert_eq!(hub_monitors(&relay).len(), 1, "a stale entry stays");
+        hub.leave(monitor);
+
+        let other = self::hub().unwrap();
+        pair(&other, &mut relay);
+        let forgot = other.c2(&["monitor", "forget", &host_name()], "");
+        assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
+        let monitor = other.monitor(MODEL);
+        thread::sleep(QUIET);
+        assert_eq!(links(&relay), linked + 1, "only its pairing's first link");
+        assert_eq!(hub_monitors(&relay).len(), 2, "both stale entries stay");
+        other.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// SEC-09 (T8, T10-11): a thief pairs with a stolen invitation before its
@@ -276,36 +264,33 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
 /// paired" and links nothing.
 #[test]
 fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
-    outside(
-        "sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let (thief, owner) = (hub().unwrap(), hub().unwrap());
-            let pin = relay.mint();
-            let address = relay.listen().to_string();
-            let stolen = thief.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
-            assert_eq!(stolen.status.code(), Some(0), "{stolen:?}");
-            let print = hub_fingerprint(&thief);
-            let shown = format!("paired with {} {print}", host_name());
-            says(&relay.home, "relay", &shown, 1);
-            relay.wait_for(&shown);
-            let refused = owner.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
-            assert_eq!(refused.status.code(), Some(125), "{refused:?}");
-            let reason = String::from_utf8(refused.stderr).unwrap();
-            assert!(reason.contains("has no link invitation open"), "{reason}");
-            assert!(links_file(&owner.home, "relays.json").is_none());
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let (thief, owner) = (hub().unwrap(), hub().unwrap());
+        let pin = relay.mint();
+        let address = relay.listen().to_string();
+        let stolen = thief.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
+        assert_eq!(stolen.status.code(), Some(0), "{stolen:?}");
+        let print = hub_fingerprint(&thief);
+        let shown = format!("paired with {} {print}", host_name());
+        says(&relay.home, "relay", &shown, 1);
+        relay.wait_for(&shown);
+        let refused = owner.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
+        assert_eq!(refused.status.code(), Some(125), "{refused:?}");
+        let reason = String::from_utf8(refused.stderr).unwrap();
+        assert!(reason.contains("has no link invitation open"), "{reason}");
+        assert!(links_file(&owner.home, "relays.json").is_none());
 
-            relay.forget(&print[..9]);
-            let linked = links(&relay);
-            let monitor = thief.monitor(MODEL);
-            says(&thief.home, "monitor", NOT_PAIRED, ONE_DIAL);
-            thread::sleep(QUIET);
-            assert_eq!(links(&relay), linked, "the forgotten key linked");
-            assert!(hub_monitors(&relay).is_empty());
-            thief.leave(monitor);
-            relay.stop();
-        },
-    );
+        relay.forget(&print[..9]);
+        let linked = links(&relay);
+        let monitor = thief.monitor(MODEL);
+        says(&thief.home, "monitor", NOT_PAIRED, ONE_DIAL);
+        thread::sleep(QUIET);
+        assert_eq!(links(&relay), linked, "the forgotten key linked");
+        assert!(hub_monitors(&relay).is_empty());
+        thief.leave(monitor);
+        relay.stop();
+    });
 }
