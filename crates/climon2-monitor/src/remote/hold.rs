@@ -7,7 +7,7 @@ use super::{
     Heard, Held, Report, Shared,
     counted::Counters,
     watch::Snapshots,
-    withdrawn::{self, Leave, REST, Withdrawn},
+    withdrawn::{self, Leave, Withdrawn},
 };
 use crate::{
     Greeting,
@@ -85,6 +85,7 @@ fn start(
     let held = Linking {
         store: KeyStore::open(&home.links())?,
         snapshots: Arc::clone(&shared.snapshots),
+        seen: Cell::new(0),
         relay: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()),
         keypair: *relay.public_key.as_bytes(),
         greeting: shared.dialling.greeting,
@@ -118,6 +119,9 @@ struct Linking {
     store: KeyStore,
     /// The watcher's latest good look, where it reads its record.
     snapshots: Arc<Snapshots>,
+    /// The number of the latest look it read: it waits only for a later
+    /// one, so no look's news is missed.
+    seen: Cell<u64>,
     relay: PublicKey,
     /// The hub monitor key of the pairing it last dialled with: a new one
     /// starts its backoff afresh (M3).
@@ -191,7 +195,7 @@ impl Linking {
         while !self.over() {
             match self.current() {
                 Some(relay) => self.turn(&relay),
-                None => thread::sleep(REST),
+                None => self.pause(),
             }
         }
     }
@@ -219,7 +223,7 @@ impl Linking {
             self.waiting_for();
             // A reconnect or a new pairing is read from the snapshot next
             // turn.
-            thread::sleep(REST);
+            self.pause();
             return;
         }
         self.leaves_wait();
@@ -271,9 +275,17 @@ impl Linking {
     }
 
     /// The relay's record at the watcher's latest good look, while it is
-    /// remembered.
+    /// remembered. The look is the latest this thread has read.
     fn current(&self) -> Option<Relay> {
-        self.snapshots.record(&self.relay)
+        let latest = self.snapshots.latest();
+        self.seen.set(latest.look);
+        latest.record(&self.relay).cloned()
+    }
+
+    /// Waits for a look later than the latest this thread read, or until
+    /// it is over: what the thread does next turns on the store alone.
+    fn pause(&self) {
+        self.snapshots.after(self.seen.get(), || self.over());
     }
 
     /// Whether to turn again at once when an ending means no dial again:
@@ -394,6 +406,7 @@ mod tests {
         let linking = Linking {
             store: KeyStore::open(&directory.path().join("links")).unwrap(),
             snapshots: Arc::default(),
+            seen: Cell::new(0),
             relay: PublicKey::from_bytes([3; 32]),
             keypair: [4; 32],
             greeting: Greeting::starting(1024),

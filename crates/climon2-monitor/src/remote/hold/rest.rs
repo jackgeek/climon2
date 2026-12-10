@@ -43,7 +43,9 @@ impl Linking {
     /// roster telling the thread to end, ends the wait.
     pub(super) fn rest(&self, next: Option<Instant>, relay: &Relay) {
         while !self.rested(next, relay) {
-            thread::sleep(REST);
+            let due = || next.is_some_and(|next| self.due(next));
+            self.snapshots
+                .after(self.seen.get(), || self.over() || due());
         }
     }
 

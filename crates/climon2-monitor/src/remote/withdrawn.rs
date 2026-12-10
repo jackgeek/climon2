@@ -14,14 +14,9 @@ use std::{
     io,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
-    time::Duration,
 };
 
-/// How long passes between two reads of a relay's record in the snapshot
-/// while a dial is under way or the relay waits: every monitor follows the
-/// store within one second (M8), so this and a look together stay well
-/// inside it.
-pub(super) const REST: Duration = Duration::from_millis(250);
+use super::watch::TICK;
 
 /// Why the store ends a relay's link or the dial of it under way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +104,7 @@ impl Withdrawn {
 }
 
 /// Runs `dial` on a thread of its own and waits for what it gives, asking
-/// after each [`REST`] whether it is `abandoned`: then nothing is given,
+/// after each [`TICK`] whether it is `abandoned`: then nothing is given,
 /// and the dial is left to end by itself, with what it gives dropped. A
 /// dial that ends without giving anything is an error.
 pub(super) fn abandonable<T: Send + 'static>(
@@ -137,10 +132,10 @@ fn started<T: Send + 'static>(
     Ok(dialled)
 }
 
-/// What the dial gives on `dialled` within one [`REST`], if it gives
+/// What the dial gives on `dialled` within one [`TICK`], if it gives
 /// anything by then; an error once it has ended without giving anything.
 fn waited<T>(dialled: &mpsc::Receiver<T>) -> io::Result<Option<T>> {
-    match dialled.recv_timeout(REST) {
+    match dialled.recv_timeout(TICK) {
         Ok(dialled) => Ok(Some(dialled)),
         Err(RecvTimeoutError::Timeout) => Ok(None),
         Err(RecvTimeoutError::Disconnected) => {

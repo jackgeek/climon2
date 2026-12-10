@@ -90,6 +90,11 @@ pub struct Inputs {
     /// and the waits before each redial (#504). A consumer gives the
     /// system's clock; a test can give one it moves itself.
     pub link_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the monitor's looks at its home's pairing store run on:
+    /// one every quarter second, so that it follows a change within one
+    /// second (#788). A consumer gives the system's clock; a test can give
+    /// one it moves itself, to hold that second on it.
+    pub look_clock: Arc<dyn Clock + Send + Sync>,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -244,6 +249,7 @@ impl Monitor {
             filter,
             dispatch,
             link_clock,
+            look_clock,
         } = inputs;
         let prefix = config.escape_prefix();
         let hints = config.settings().show_key_hints;
@@ -256,7 +262,13 @@ impl Monitor {
             retry: limits.retry(),
         };
         let links = Links::new(admission::link(&limits.library()));
-        let remote = Remote::start(&home, dialling, link_clock, &dispatch, links.clone())?;
+        let remote = Remote::start(
+            &home,
+            dialling,
+            (link_clock, look_clock),
+            &dispatch,
+            links.clone(),
+        )?;
         let context = context(&home, load, &config, filter, (remote.streams(), links))?;
         let supervisor = Supervisor::start(context, dispatch)?;
         let registry = registry(own, &remote);
