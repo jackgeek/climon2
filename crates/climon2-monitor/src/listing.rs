@@ -124,24 +124,15 @@ fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
     }
 }
 
-/// `relay` as the monitor `running` shows it, at `now`.
+/// `relay` as the monitor `running` shows it, at `now`. A file of another
+/// version shows no state, however old it is.
 fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
     let Running::Read(read, written) = running else {
         return Monitored::default();
     };
     let (header, shown) = match read {
-        Read::Current(status) => (
-            &status.header,
-            remote::derived(relay, reported(status, relay)),
-        ),
+        Read::Current(status) => (&status.header, current(relay, status, *written, now)),
         Read::Other(header) => (header, remote::Derived::default()),
-    };
-    let shown = match answers(*written, now) {
-        true => shown,
-        false => remote::Derived {
-            state: Some(NOT_RESPONDING),
-            ..remote::Derived::default()
-        },
     };
     Monitored {
         process: Some(header.process),
@@ -150,6 +141,24 @@ fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
         version: shown.release,
         why: shown.why.map(str::to_owned),
     }
+}
+
+/// `relay` as a monitor whose current-version file `status` was last
+/// written at `written` shows it at `now`: [`NOT_RESPONDING`] once the
+/// file is too old.
+fn current(
+    relay: &Relay,
+    status: &Status,
+    written: SystemTime,
+    now: SystemTime,
+) -> remote::Derived {
+    if !answers(written, now) {
+        return remote::Derived {
+            state: Some(NOT_RESPONDING),
+            ..remote::Derived::default()
+        };
+    }
+    remote::derived(relay, reported(status, relay))
 }
 
 /// What `status` gives for `relay`, if anything.

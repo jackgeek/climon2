@@ -446,3 +446,27 @@ fn cmd_04_a_relay_disconnected_and_forgotten_shows_as_the_dialog_shows_it() {
         [listed(&both, Some("Disconnected"), Some("disconnected"))]
     );
 }
+
+/// CMD-04 (spec #705: "One whose file has another version shows `-` for
+/// STATE"): a running monitor's file of another version shows no state
+/// however old it is: `list` can't tell what it says, so it can't say it
+/// is not responding either.
+#[test]
+fn cmd_04_a_file_of_another_version_shows_no_state_however_old() {
+    let (_directory, home) = home();
+    let [buildbox, ..] = three(&home);
+    let other = Played::start(&home, 4031);
+    let header = format!(
+        r#"{{"version":2,"process":4031,"instance":"{}","relays":"new"}}"#,
+        instance(4031)
+    );
+    other.write(&home, header.as_bytes());
+    let stale = other.written(&home) + ANSWERS_WITHIN + Duration::from_secs(1);
+    let mut expected = listed(&buildbox, None, None);
+    expected.monitors = vec![Monitored {
+        process: Some(4031),
+        instance: Some(instance(4031)),
+        ..Monitored::default()
+    }];
+    assert_eq!(listing::list_at(&home, stale).unwrap()[0], expected);
+}
