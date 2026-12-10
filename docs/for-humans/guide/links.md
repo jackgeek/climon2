@@ -135,7 +135,8 @@ link is down is lost.
 Press the escape prefix then `l` in the monitor to open the links dialog, a box
 titled `Links`, over a session or the session list. It lists every relay the
 monitor remembers, with its name, its state, the release it runs, the address
-the monitor dials, and the day it last linked. Up and Down move the
+the monitor dials, and the day it last linked: the home's last link from any monitor, not this one's.
+It is checked to within a minute and never moves backwards. Up and Down move the
 highlight. A strip under the table shows the highlighted relay's key
 fingerprint and when it was paired and, while its link is down, why.
 
@@ -162,6 +163,25 @@ under way; a monitor that is linked keeps its link. If another monitor forgot a 
 you were editing it, your change is refused with `this relay is no longer
 remembered`. The escape prefix then `?` lists every monitor key, the dialog's
 too.
+
+### When the monitor cannot read its pairings
+
+Every monitor looks at the home's pairings four times a second, and again at
+once after a change of its own. If a look fails, the monitor keeps what it last
+read: no link ends because of it, and a pairing file that vanishes is acted on
+only when the next look confirms it. A file that is damaged, with contents
+climon2 cannot read, shows a notice at once in the links dialog and the status
+strip. A file that cannot be opened or read, for example because another
+program holds it, shows the notice after five seconds. The notice names the
+file and the error, and goes at the first good look. On Windows climon2
+retries a refused open, read or replace for one second before it gives up.
+While the file cannot be read, every `c2 monitor` command that needs it exits
+125 and names the file, and the relay refuses to start. The notice is not a
+link state: it never appears in `c2 monitor list`.
+
+A link's own record-keeping never costs it the link: if the monitor or the
+relay cannot save the time of a link, it logs that and carries on. A change
+you ask for fails with the error instead.
 
 ## The `c2 monitor` commands
 
@@ -242,16 +262,19 @@ and the status strip names the relay, the reason and what happens next:
 | `Relay full` | The relay is already linked with 8 monitors of this climon2 home. The reason says to see `c2 monitor list`, which lists them. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
 | `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. | Does not dial it |
-| `Dialling` | You asked for a dial and it is under way. | Dials now |
+| `Dialling` | A dial is under way, or the monitor has not yet tried: it has just started, or you reconnected the relay. | Dials now, and says how it went |
 
 A session keeps running on its own machine when its link is lost. While the
 link is down you can read its history, which is read-only, and the monitor
 connects to the session again when the link returns. Anything you typed while
 the link was down is not sent, and neither is a copy the session made. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
-Every monitor of the home shows it within a second of the first one learning
-it, and none dials the relay until you do. One new pairing clears it for all
-of them.
+The first monitor the relay answers with "not paired" marks the relay in the
+home's store. Within a second every monitor of the home shows `Pair again`,
+and none dials the relay, nor does a monitor you start later. A monitor whose
+link is still up keeps that link until the relay closes it, and meanwhile the
+relay's sessions stay listed and usable over it. One new pairing clears the
+mark for all of them.
 
 ## Limits
 

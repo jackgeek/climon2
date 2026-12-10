@@ -313,9 +313,9 @@ mod tests {
     #[test]
     fn lim_09_descriptors_fit_the_limit_less_headroom_listener_and_connections() {
         let settings = RelayLimits::default().admission();
-        // 64 of headroom, the listener, one connection and a release's 4
-        // leave 7 of 77 for a client that needs 8.
-        let admitting = Arc::new(Admitting::counting(settings, 1_048_576, || 77));
+        // 64 of headroom, the listener, one connection and a release's 12
+        // leave 11 of 89 for a client that needs 12.
+        let admitting = Arc::new(Admitting::counting(settings, 1_048_576, || 89));
         let _connection = admitting.connection();
         let release = admitting.release(&version("2.4.0"), || loaded(requirements()));
         assert!(release.is_ok());
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(
             admitting.client((0, 1), &requirements(), &limits),
             Err(Unadmitted::Short(
-                "not enough file descriptors: 8 needed, 7 available".to_owned()
+                "not enough file descriptors: 12 needed, 11 available".to_owned()
             ))
         );
     }

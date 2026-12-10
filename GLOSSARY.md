@@ -307,7 +307,7 @@ _Avoid_: Reset, cleanup
 ## Monitor links
 
 **Monitor link**:
-A planned secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
+A secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
 _Avoid_: Tunnel, remote connection, bridge
 
 **Hub monitor**:

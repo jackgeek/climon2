@@ -221,10 +221,12 @@ until process exit, and the same pointer on every call:
   #98, #326 and #476, `src/library/families.rs`): every revision-1 family.
   An optional `clipboard-v1` is requested only when `drain_payload_bytes`
   holds a 65,536-byte copy.
-- `requirements`: provisional bounded values until the measurement job (#121)
-  records qualified ones. Each equals its default `monitor.limits` reservation
-  where one exists, plus 1 MiB of instance-local allocation, so a
-  default-configured monitor admits the release without raising a reservation:
+- `requirements`: bounded values. Each equals its default `monitor.limits`
+  reservation where one exists, plus 1 MiB of instance-local allocation, so a
+  default-configured monitor admits the release without raising a reservation.
+  The descriptor counts are the most the measurement job (#121) found on any
+  platform, 9 each on Windows (#388), with its 25% headroom; one set of values
+  serves every platform (#679):
 
   | Field | Value | Bound |
   |---|---:|---|
@@ -232,8 +234,8 @@ until process exit, and the same pointer on every call:
   | `instance_bytes` | 1,048,576 | nonzero, within `memory.client_bytes` |
   | `owner_stack_bytes` / `worker_stack_bytes` | 2,097,152 each | nonzero, within `resources.stack_bytes` |
   | `workers` | 2 | `resources.max_workers_per_client` |
-  | `instance_descriptors` | 8 | nonzero, within `resources.descriptors_per_client` |
-  | `load_descriptors` | 4 | `resources.descriptors_per_load` |
+  | `instance_descriptors` | 12 | nonzero, within `resources.descriptors_per_client` |
+  | `load_descriptors` | 12 | `resources.descriptors_per_load` |
 
 - `functions`: all eleven entries; the instance lifecycle below (#85),
   passive monitor connections (#93), control and display (#94), and status,
