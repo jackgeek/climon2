@@ -20,12 +20,15 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
+    time::{Duration, Instant},
 };
 use support::{
     Package, TIMEOUT, kill_session,
+    library::archive,
     pair::{
-        RelayHome, disconnect, host_name, hub_monitor, kept, leave, links_file, lists, pair,
-        pair_piped, rename, strip,
+        RelayHome, disconnect, host_name, hub_monitor, hub_monitor_in, kept, leave, links_file,
+        lists, pair, pair_piped, rename, strip,
     },
     proxy::Proxy,
     remote::{RELAYED, logged, shows},
@@ -58,10 +61,14 @@ fn paired(hub: &Package, relay: &StandInRelay) {
 }
 
 /// A stand-in that advertises `advertised` on each link and closes the
-/// link as its user's cut does once `cut` is raised.
+/// link as its user's cut does once `cut` is raised. As a real relay is
+/// once cut, it is on hold from then on: it refuses every link after its
+/// pairing's first and one hub monitor's (#824). Were a later link
+/// established, its fresh snapshot, with nothing advertised, would leave
+/// the relay no rows.
 fn cutting(advertised: Advertisement, cut: &Arc<AtomicBool>) -> StandInRelay {
     let cut = Arc::clone(cut);
-    StandInRelay::serving(move || {
+    StandInRelay::refusing_after(2, RelayClose::OnHold, move || {
         let cut = Arc::clone(&cut);
         let mut unsaid = Some(advertised.clone());
         let mut closed = false;
@@ -85,16 +92,27 @@ fn cutting(advertised: Advertisement, cut: &Arc<AtomicBool>) -> StandInRelay {
 }
 
 /// Searches the open selector for `text`, until it lists the one row
-/// with `row`'s texts, and waits until the strip starts with `said`; then
-/// clears the search.
-fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &str) {
+/// with `row`'s texts, and waits until the strip starts with one of
+/// `said`; then clears the search.
+fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
     monitor.send(text).unwrap();
     lists(monitor, &[row]);
-    let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
+    let starts = |strip: String| said.iter().any(|said| strip.starts_with(said));
+    let explained = |screen: &str| strip(screen).is_some_and(starts);
     if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
         panic!("{said:?} never in the strip:\n{}", monitor.screen());
     }
     monitor.send("\x7f".repeat(text.chars().count())).unwrap();
+}
+
+/// Waits until `relay` has taken a link connection past its first
+/// `dials`.
+fn redialled(relay: &StandInRelay, dials: usize) {
+    let deadline = Instant::now() + TIMEOUT;
+    while relay.dials() <= dials {
+        assert!(Instant::now() < deadline, "never dialled again");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Selects the one row `text` finds from a fresh selector, and waits until
@@ -139,7 +157,11 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     paired(&hub, &gone);
     rename(&hub, &["yak", "held", "newer", "gone"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let clocks = tempfile::tempdir().unwrap();
+    let clock = clocks.path().join("hub-clock");
+    let hook = [("CLIMON2_MONITOR_LINK_CLOCK", clock.to_str().unwrap())];
+    let hook = if archive() { &[][..] } else { &hook[..] };
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), hook);
     lists(
         &mut monitor,
         &[
@@ -151,46 +173,66 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         ],
     );
     let marks = "● yak  ● held  ● newer  ● gone";
-    explains(&mut monitor, "sleep 121", &["yak", "/bin/sleep 121"], marks);
+    explains(
+        &mut monitor,
+        "sleep 121",
+        &["yak", "/bin/sleep 121"],
+        &[marks],
+    );
 
     yak.kill();
     cut.store(true, Ordering::Relaxed);
     newer.refuse();
     disconnect(&hub, 3, true);
-    lists(
-        &mut monitor,
-        &[
-            &["Link lost", "yak", RELAYED],
-            &["Link lost", "yak", "/bin/sleep 121"],
-            &["On hold", "held", "held-cmd"],
-            &["Upgrade", "newer", "newer-cmd"],
-            &["Disconnected", "gone", "gone-cmd"],
-        ],
-    );
-    let cases: [(&str, &[&str], &str); 4] = [
+    let down = [
+        &["Link lost", "yak", RELAYED][..],
+        &["Link lost", "yak", "/bin/sleep 121"],
+        &["On hold", "held", "held-cmd"],
+        &["Upgrade", "newer", "newer-cmd"],
+        &["Disconnected", "gone", "gone-cmd"],
+    ];
+    lists(&mut monitor, &down);
+    // A minute after the cut the relay is dialled again and refuses the
+    // link as on hold, which a slow runner may reach first.
+    let on_hold = "○ held: on hold; retrying every minute, next attempt in ";
+    let cases: [(&str, &[&str], &[&str]); 4] = [
         (
             "sleep 121",
             &["Link lost", "yak", "/bin/sleep 121"],
-            "○ yak: link lost; redialling, next attempt ",
+            &["○ yak: link lost; redialling, next attempt "],
         ),
         (
             "held-cmd",
             &["On hold", "held", "held-cmd"],
-            "○ held: cut; retrying every minute, next attempt in ",
+            &[
+                "○ held: cut; retrying every minute, next attempt in ",
+                on_hold,
+            ],
         ),
         (
             "newer-cmd",
             &["Upgrade", "newer", "newer-cmd"],
-            "○ newer: incompatible; upgrade climon2 on this machine, next attempt in ",
+            &["○ newer: incompatible; upgrade climon2 on this machine, next attempt in "],
         ),
         (
             "gone-cmd",
             &["Disconnected", "gone", "gone-cmd"],
-            "○ gone: disconnected; not dialling until you reconnect it",
+            &["○ gone: disconnected; not dialling until you reconnect it"],
         ),
     ];
     for (text, row, said) in cases {
         explains(&mut monitor, text, row, said);
+    }
+
+    // A minute on, the cut relay is dialled again, and stays on hold:
+    // its rows stay, saying so (#824). Only a test build can move the
+    // hub monitor's links' clock on.
+    if !archive() {
+        let dials = held.dials();
+        fs::write(&clock, "75000").unwrap();
+        redialled(&held, dials);
+        explains(&mut monitor, "held-cmd", down[2], &[on_hold]);
+        lists(&mut monitor, &down);
     }
 
     opened(
