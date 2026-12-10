@@ -199,15 +199,19 @@ by process ID.
 Some rows have `-` under MONITOR:
 
 - A relay you disconnected, or that forgot this home, has one row, with
-  STATE `Disconnected` or `Pair again`.
+  STATE `Disconnected` or `Pair again`, as the links dialog shows it. A
+  relay that is both shows `Disconnected`.
 - With no monitor running, each relay has one row, with `-` for its state
   and release.
 - A running monitor whose status file is damaged or unreadable shows `-`
-  for its state too, and the CLI log says which file.
+  for its state too, and the CLI log says which file. If the folder of
+  status files can't be read at all, the CLI log names the folder and each
+  relay has one such row.
 
 A running monitor that has not written its status file for more than 15
 seconds, because it hangs or is suspended, shows `Not responding`. A monitor
-of another climon2 build shows `-` for its state. `list` only reads: it
+of another climon2 build shows `-` for its state, however long ago it wrote
+its file. `list` only reads: it
 changes and deletes nothing, so it is always safe to run.
 
 With `--json` it prints one line of JSON: a list of relays, each with its

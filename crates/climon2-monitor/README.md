@@ -1606,7 +1606,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   3 to 5 and #778 items 3 to 5). The store is all that tells a monitor of
   a change, whoever made it: another monitor's dialog, this one's, or a
   command. The watcher is the monitor's only reader of it. It looks every
-  quarter second (`LOOK`), and at once when this monitor writes the store
+  quarter second (`LOOK`) on a clock of its own (`Inputs::look_clock`,
+  the system's in the terminal interface, so a test can move it), and at
+  once when this monitor writes the store
   (`Remote::look`), and publishes each good look as a whole snapshot in a
   latest-value cell (`Snapshots`). The roster (`remote/roster.rs`) follows
   each new snapshot on the monitor's thread: a relay paired elsewhere is
@@ -1615,9 +1617,12 @@ per home holds its links (the storage resolution of #407, items 13-15).
   dialog's own changes reach the rows the same way, by the look they ask
   for. Each relay's link thread reads its record in the snapshot, never
   in the store: a disconnect or a forget closes its link, a reconnect
-  dials, and a new address is dialled at once where the link is down. So
-  each monitor follows a change within a rest and a look, well inside the
-  second M8 gives.
+  dials, and a new address is dialled at once where the link is down. A
+  waiting thread has no pace of its own: it wakes for each new look. So
+  each monitor follows a change within a rest of the watcher, well inside
+  the second M8 gives, which
+  `sto_05_a_reconnect_starts_a_waiting_monitors_dial_within_one_second`
+  (`tests/reconnects.rs`) holds on clocks the test moves.
 - **The link thread is the only writer of live link state**
   (`remote/shown.rs`; #789, resolution #775, items 1, 2 and 6). The
   roster keeps the last thing each relay's link thread reported, and never
@@ -1700,12 +1705,14 @@ per home holds its links (the storage resolution of #407, items 13-15).
   gone, is ignored. Each relay gets one `Monitored` per running monitor, by
   process ID: the link thread's last report put through the display
   function of `remote/shown.rs` (`remote::derived`), `Dialling` with no
-  report yet. A relay the store marks Disconnected or Pair again, and
-  every relay while no monitor runs, gets none. A file last written more
+  report yet. A relay the store marks Disconnected or Pair again, as the
+  same function shows it (`remote::marked`), and every relay while no
+  monitor runs, gets none. A file of this version last written more
   than `ANSWERS_WITHIN` (15 seconds) before `list_at`'s time shows
-  `NOT_RESPONDING`; a file of another version shows no state, with its
-  header's process ID; a damaged or unreadable one, or a lock that can't
-  be tried, shows neither, with one warning (`a running monitor's status
+  `NOT_RESPONDING`; a file of another version shows no state, however
+  old, with its header's process ID; a damaged or unreadable one, a lock
+  that can't be tried, or a status folder that can't be read, shows
+  neither, with one warning (`a running monitor's status
   file is not used`, naming the file) in the CLI's general log. `list`
   deletes nothing, and reads neither a `links/links-status.json` nor a
   `links/monitor.lock` an earlier build left.
