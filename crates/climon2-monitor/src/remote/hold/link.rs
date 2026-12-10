@@ -22,23 +22,23 @@ impl Linking {
             sent: 0,
             received: 0,
         };
-        let left = Cell::new(None);
+        let withdrawal = Cell::new(None);
         self.contradicted.set(false);
         let between = |end: &mut HubEnd| {
-            let (next, leaving) = self.between(end, relay, &mut linked);
-            left.set(left.get().or(leaving));
+            let (next, withdrawn) = self.between(end, relay, &mut linked);
+            withdrawal.set(withdrawal.get().or(withdrawn));
             Ok(next)
         };
         let mut noted = Noted::new(&mut wire);
         let _ = drive(&mut end, &mut noted, &mut System, between);
         let cause = noted.cause().to_owned();
         let ending = redial::ended(end.opening(), end.link());
-        let Some(withdrawn) = left.get() else {
+        let Some(withdrawn) = withdrawal.get() else {
             return Some(self.ended(relay, &end, linked, &wire, &cause));
         };
         // A withdrawn connection that ended with no Close was left.
         if ending == redial::LOST {
-            self.left(relay, linked, &wire, withdrawn);
+            self.dropped(relay, linked, &wire, withdrawn);
         } else {
             self.ended(relay, &end, linked, &wire, &cause);
         }
@@ -61,10 +61,11 @@ impl Linking {
         let sent = self.heard(end, relay, linked);
         let withdrawn = self.withdrawn(relay);
         self.contradicts(relay, withdrawn, linked.is_some());
-        let Some((leave, withdrawn)) = self.leaving(withdrawn, linked.is_some()) else {
-            return ([Next::Wait, Next::Step][usize::from(sent)], None);
+        let Some((leave, withdrawn)) = self.depart(withdrawn, linked.is_some()) else {
+            let next = if sent { Next::Step } else { Next::Wait };
+            return (next, None);
         };
-        (left(end, leave), withdrawn)
+        (closed_or_dropped(end, leave), withdrawn)
     }
 
     /// The record says the relay forgot the home, as `withdrawn` says,
@@ -86,16 +87,30 @@ impl Linking {
         }
     }
 
+    /// The connection's departure, as [`Linking::departure`] gives it,
+    /// with the monitor told at once when it begins a wait for a
+    /// reconnect or a new pairing: a reconnect stored before the next
+    /// turn reads the record would otherwise leave the wait untold, and
+    /// the monitor would show the link as it last was while the relay is
+    /// dialled again (#817).
+    pub(super) fn depart(
+        &self,
+        withdrawn: Option<Withdrawn>,
+        established: bool,
+    ) -> Option<(Leave, Option<Withdrawn>)> {
+        let departure = self.departure(withdrawn, established);
+        if departure.is_some_and(|(_, why)| why.is_some_and(Withdrawn::waits)) {
+            self.waiting_for();
+        }
+        departure
+    }
+
     /// How the connection, `established` or not yet, must be left now,
     /// if it must: the monitor is stopping, the roster told the thread to
     /// end, which it does only for a relay it no longer remembers, or the
     /// store withdrew the relay as `withdrawn` says, which is then given
-    /// too. A record that withdraws it to wait for a reconnect or a new
-    /// pairing tells the monitor at once that it does not dial: a
-    /// reconnect stored before the next turn reads the record would
-    /// otherwise leave the wait untold, and the monitor would show the
-    /// link as it last was while the relay is dialled again (#817).
-    pub(super) fn leaving(
+    /// too.
+    pub(super) fn departure(
         &self,
         withdrawn: Option<Withdrawn>,
         established: bool,
@@ -106,9 +121,6 @@ impl Linking {
         let ending = self.ending.load(Ordering::Relaxed);
         let withdrawn = withdrawn.or(ending.then_some(Withdrawn::Forgotten));
         let leave = withdrawn?.leave(established)?;
-        if withdrawn.is_some_and(Withdrawn::waits) {
-            self.waiting_for();
-        }
         Some((leave, withdrawn))
     }
 
@@ -202,9 +214,10 @@ impl Linking {
     }
 }
 
-/// Leaves the connection `end` holds as `leave` says: what it does
-/// next. A Close that cannot be sent yet drops the connection.
-fn left(end: &mut HubEnd, leave: Leave) -> Next {
+/// Leaves the connection `end` holds as `leave` says, with a Close or
+/// by dropping it: what it does next. A Close that cannot be sent yet
+/// drops the connection.
+fn closed_or_dropped(end: &mut HubEnd, leave: Leave) -> Next {
     match leave {
         Leave::Close(reason) if end.close(reason).is_ok() => Next::Step,
         _ => Next::Stop,
