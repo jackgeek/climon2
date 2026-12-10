@@ -473,13 +473,18 @@ fn cmd_04_a_file_of_another_version_shows_no_state_however_old() {
 
 /// CMD-04 (#793: "Damaged or unreadable: `-` for STATE and MONITOR …
 /// `list` still exits 0"): a status folder `list` can't read is one
-/// monitor whose file can't be used, and the store's own rows still list.
+/// monitor whose file can't be used, the CLI log is warned once, naming
+/// the folder, and the store's own rows still list. The warning goes to a
+/// log of the test's own: one logged with none would leave the callsite
+/// disabled for the other tests of this file.
 #[test]
 fn cmd_04_a_status_folder_that_cannot_be_read_still_lists() {
-    let (_directory, home) = home();
+    let (directory, home) = home();
     let [buildbox, laptop, _] = three(&home);
     fs::write(folder(&home), b"not a folder").unwrap();
-    let listed_now = listing::list(&home).unwrap();
+    let log = climon2_platform::logging::LogFile::general(directory.path()).unwrap();
+    let dispatch = log.dispatch(Some("info")).unwrap();
+    let listed_now = tracing::dispatcher::with_default(&dispatch, || listing::list(&home)).unwrap();
     let mut expected = listed(&buildbox, None, None);
     expected.monitors = vec![Monitored::default()];
     assert_eq!(listed_now[0], expected);
@@ -487,4 +492,13 @@ fn cmd_04_a_status_folder_that_cannot_be_read_still_lists() {
         listed_now[1],
         listed(&laptop, Some("Disconnected"), Some("disconnected"))
     );
+    let logged = fs::read_to_string(log.path()).unwrap();
+    let warned: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("WARN"))
+        .collect();
+    let [warning] = warned[..] else {
+        panic!("{logged}");
+    };
+    assert!(warning.contains(FOLDER), "{warning}");
 }
