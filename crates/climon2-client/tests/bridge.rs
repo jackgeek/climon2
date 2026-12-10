@@ -655,6 +655,19 @@ impl Peer {
         self.stream.write_all(bytes).unwrap();
     }
 
+    /// Writes `bytes` to a client that may refuse them part-way: one that
+    /// reads a frame's header, rejects it and exits closes the socket while
+    /// the rest of the frame is still being written.
+    fn write_until_refused(&mut self, bytes: &[u8]) {
+        if let Err(error) = self.stream.write_all(bytes) {
+            let refused = [
+                std::io::ErrorKind::BrokenPipe,
+                std::io::ErrorKind::ConnectionReset,
+            ];
+            assert!(refused.contains(&error.kind()), "{error}");
+        }
+    }
+
     fn send(&mut self, code: u8, body: &Value) {
         self.write(&frame(code, body.to_string().as_bytes()));
     }
@@ -1339,7 +1352,7 @@ fn protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis() 
                 &json!({ "session_id": ID, "climon2_version": VERSION, "protocol": 1 }),
             ),
             "unknown" => peer.write(&[0, 0, 0, 1, 0xff]),
-            "oversized" => peer.write(&frame(0x41, &[b' '; 65_536])),
+            "oversized" => peer.write_until_refused(&frame(0x41, &[b' '; 65_536])),
             _ => (),
         }
         let (bytes, error) = pty.finish(125);
