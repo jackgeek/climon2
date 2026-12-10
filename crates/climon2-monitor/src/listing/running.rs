@@ -5,7 +5,7 @@
 //! two `list` runs at once never take each other for a monitor. A file
 //! whose lock is free, or that is gone, is ignored. Nothing here makes,
 //! changes or deletes a file.
-use climon2_core::monitor_status::{self, FOLDER, Read};
+use climon2_core::monitor_status::{self, FOLDER, Read, lock_file, owner, status_file};
 use climon2_platform::{home_lock, key_storage::KeyStore};
 use std::{fs, io, path::Path, time::SystemTime};
 
@@ -37,24 +37,22 @@ pub(super) fn running(links: &Path) -> Vec<Running> {
     }
 }
 
-/// The name each status file in `folder` has, its `.json` left off: a
-/// temporary file, whose name starts with a dot, is none.
+/// The name of the monitor each status file in `folder` belongs to: a
+/// lock or a temporary file is none.
 fn names(folder: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder)? {
         let file = entry?.file_name().to_string_lossy().into_owned();
-        let name = file
-            .strip_suffix(".json")
-            .filter(|_| !file.starts_with('.'));
-        names.extend(name.map(str::to_owned));
+        let name = owner(&file);
+        names.extend((status_file(name) == file).then(|| name.to_owned()));
     }
     Ok(names)
 }
 
 /// The monitor whose status file in `store` is named `name`, if it runs.
 fn monitor(store: &KeyStore, name: &str) -> Option<Running> {
-    let file = format!("{name}.json");
-    match runs(&store.directory().join(format!("{name}.lock"))) {
+    let file = status_file(name);
+    match runs(&store.directory().join(lock_file(name))) {
         Ok(true) => read(store, &file),
         Ok(false) => None,
         Err(error) => Some(unusable(&store.directory().join(file), &error)),
@@ -113,9 +111,9 @@ mod tests {
         KeyStore::open(&links).unwrap();
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
         let name = "0123456789abcdef0123456789abcdef";
-        store.store(&format!("{name}.json"), b"{}").unwrap();
+        store.store(&status_file(name), b"{}").unwrap();
         store.store(&format!(".{name}.json"), b"{}").unwrap();
-        untestable(&store.directory().join(format!("{name}.lock")));
+        untestable(&store.directory().join(lock_file(name)));
         let running = running(&links);
         assert!(matches!(running[..], [Running::Unusable]), "{running:?}");
     }

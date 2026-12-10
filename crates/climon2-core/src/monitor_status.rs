@@ -122,6 +122,25 @@ pub enum Read {
     Other(Header),
 }
 
+/// The status file of the monitor whose instance ID is `name`.
+pub fn status_file(name: &str) -> String {
+    format!("{name}.json")
+}
+
+/// The lock beside the status file of the monitor whose instance ID is
+/// `name`, held while it runs.
+pub fn lock_file(name: &str) -> String {
+    format!("{name}.lock")
+}
+
+/// The instance ID of the monitor whose file in the status folder is named
+/// `file`: its status file, its lock, or a write cut short,
+/// `.<name>.json.<random>.tmp`.
+pub fn owner(file: &str) -> &str {
+    let name = file.trim_start_matches('.');
+    name.split_once('.').map_or(name, |(name, _)| name)
+}
+
 /// `status` as its file holds it: one line of JSON and a newline.
 pub fn encode(status: &Status) -> Vec<u8> {
     let file = File {
