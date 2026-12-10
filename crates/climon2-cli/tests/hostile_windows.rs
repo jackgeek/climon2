@@ -143,40 +143,37 @@ fn broken(relay: &HostileRelay) -> Vec<Vec<u8>> {
 /// controlled and typed into.
 #[test]
 fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
-    outside(
-        "hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link",
-        || {
-            let Some(hub) = hub() else {
-                return;
-            };
-            local_session(&hub);
-            let mut yak = RelayHome::start(MODEL).unwrap();
-            let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
-            paired(&hub, &mut yak, &relay);
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        local_session(&hub);
+        let mut yak = RelayHome::start(MODEL).unwrap();
+        let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
+        paired(&hub, &mut yak, &relay);
 
-            let mut monitor = hub.monitor(MODEL);
-            let units = broken(&relay);
-            assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-            lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
-            let later = yak.kept(
-                "param($Dir)\n\
+        let mut monitor = hub.monitor(MODEL);
+        let units = broken(&relay);
+        assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
+        lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
+        let later = yak.kept(
+            "param($Dir)\n\
                  [Console]::Write(\"$([char]27)]2;Later$([char]7)\")\n\
                  while (-not (Test-Path \"$Dir\\finish\")) { Start-Sleep -Milliseconds 100 }\n",
-            );
-            lists(
-                &mut monitor,
-                &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
-            );
-            escape(&mut monitor);
-            drives_local(&mut monitor, "typed-after-the-break");
+        );
+        lists(
+            &mut monitor,
+            &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
+        );
+        escape(&mut monitor);
+        drives_local(&mut monitor, "typed-after-the-break");
 
-            hub.leave(monitor);
-            relay.finish();
-            kill_session(&yak, &later);
-            yak.stop();
-            hub.finish();
-        },
-    );
+        hub.leave(monitor);
+        relay.finish();
+        kill_session(&yak, &later);
+        yak.stop();
+        hub.finish();
+    });
 }
 
 /// HOS-04 (T9, A): a hostile relay advertises the session ids of the hub
@@ -190,79 +187,76 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
 /// hub monitor controls it and types into it.
 #[test]
 fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
-    outside(
-        "hos_04_a_hostile_relay_reaches_no_session_but_its_own",
-        || {
-            let Some(hub) = hub() else {
-                return;
-            };
-            let local = local_session(&hub);
-            let mut yak = RelayHome::start(MODEL).unwrap();
-            let ids = [local.as_str(), yak.session()].map(|id| {
-                let id: climon2_core::SessionId = id.parse().unwrap();
-                id.bytes()
-            });
-            let played = BTreeMap::from([
-                (ids[0], Played::Hijacking(b"HIJACKED-LOCAL")),
-                (ids[1], Played::Hijacking(b"HIJACKED-YAK")),
-            ]);
-            let opened = vec![0x21, 0, 0, 0, 0];
-            let relay = HostileRelay::start(
-                "evil",
-                vec![
-                    Plan::Held {
-                        advertised: vec![
-                            advertised(ids[0], b"hijack-local", &[], b"C:\\"),
-                            advertised(ids[1], b"hijack-yak", &[], b"C:\\"),
-                        ],
-                        answer: answering(played),
-                    },
-                    Plan::Broken(vec![(1, opened.clone()), (2, opened)]),
-                ],
-            );
-            paired(&hub, &mut yak, &relay);
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        let local = local_session(&hub);
+        let mut yak = RelayHome::start(MODEL).unwrap();
+        let ids = [local.as_str(), yak.session()].map(|id| {
+            let id: climon2_core::SessionId = id.parse().unwrap();
+            id.bytes()
+        });
+        let played = BTreeMap::from([
+            (ids[0], Played::Hijacking(b"HIJACKED-LOCAL")),
+            (ids[1], Played::Hijacking(b"HIJACKED-YAK")),
+        ]);
+        let opened = vec![0x21, 0, 0, 0, 0];
+        let relay = HostileRelay::start(
+            "evil",
+            vec![
+                Plan::Held {
+                    advertised: vec![
+                        advertised(ids[0], b"hijack-local", &[], b"C:\\"),
+                        advertised(ids[1], b"hijack-yak", &[], b"C:\\"),
+                    ],
+                    answer: answering(played),
+                },
+                Plan::Broken(vec![(1, opened.clone()), (2, opened)]),
+            ],
+        );
+        paired(&hub, &mut yak, &relay);
 
-            let mut monitor = hub.monitor(MODEL);
-            let all: [&[&str]; 4] = [
-                &["Idle", "local", ECHO],
+        let mut monitor = hub.monitor(MODEL);
+        let all: [&[&str]; 4] = [
+            &["Idle", "local", ECHO],
+            &["yak", RELAYED],
+            &["Needs attention", "evil", "HIJACKED-LOCAL"],
+            &["Needs attention", "evil", "HIJACKED-YAK"],
+        ];
+        lists(&mut monitor, &all);
+        escape(&mut monitor);
+        drives_local(&mut monitor, "typed-before-the-break");
+
+        relay.move_on();
+        assert!(matches!(relay.heard(), Heard::Held(_)));
+        let units = broken(&relay);
+        assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
+        monitor.send("\x1ds").unwrap();
+        lists(
+            &mut monitor,
+            &[
+                &["local", ECHO],
                 &["yak", RELAYED],
-                &["Needs attention", "evil", "HIJACKED-LOCAL"],
-                &["Needs attention", "evil", "HIJACKED-YAK"],
-            ];
-            lists(&mut monitor, &all);
-            escape(&mut monitor);
-            drives_local(&mut monitor, "typed-before-the-break");
+                &["evil", "HIJACKED-LOCAL"],
+                &["evil", "HIJACKED-YAK"],
+            ],
+        );
+        let local_row = rows(&monitor.screen())
+            .unwrap()
+            .into_iter()
+            .find(|row| row.contains(ECHO))
+            .unwrap();
+        assert!(!local_row.contains("Needs attention"), "{local_row}");
+        escape(&mut monitor);
+        shows(&mut monitor, "Controlling");
+        types(&mut monitor, "typed-after-the-break");
 
-            relay.move_on();
-            assert!(matches!(relay.heard(), Heard::Held(_)));
-            let units = broken(&relay);
-            assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-            monitor.send("\x1ds").unwrap();
-            lists(
-                &mut monitor,
-                &[
-                    &["local", ECHO],
-                    &["yak", RELAYED],
-                    &["evil", "HIJACKED-LOCAL"],
-                    &["evil", "HIJACKED-YAK"],
-                ],
-            );
-            let local_row = rows(&monitor.screen())
-                .unwrap()
-                .into_iter()
-                .find(|row| row.contains(ECHO))
-                .unwrap();
-            assert!(!local_row.contains("Needs attention"), "{local_row}");
-            escape(&mut monitor);
-            shows(&mut monitor, "Controlling");
-            types(&mut monitor, "typed-after-the-break");
-
-            hub.leave(monitor);
-            relay.finish();
-            yak.stop();
-            hub.finish();
-        },
-    );
+        hub.leave(monitor);
+        relay.finish();
+        yak.stop();
+        hub.finish();
+    });
 }
 
 /// #814: a request HOS-01 does not expect fails its check naming the

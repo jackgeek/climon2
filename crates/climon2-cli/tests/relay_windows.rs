@@ -182,16 +182,14 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_windows_terminal() {
-    let name = "the_relay_listens_and_stops_from_its_menu_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         the_relay_listens_and_stops_from_its_menu(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
-    let name = "the_relay_listens_and_stops_from_its_menu_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         the_relay_listens_and_stops_from_its_menu(HostModel::VsCode);
     }
 }
@@ -337,16 +335,14 @@ fn console_events_stop_the_relay_with_130(model: HostModel) {
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_windows_terminal() {
-    let name = "console_events_stop_the_relay_with_130_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         console_events_stop_the_relay_with_130(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_vs_code() {
-    let name = "console_events_stop_the_relay_with_130_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         console_events_stop_the_relay_with_130(HostModel::VsCode);
     }
 }
@@ -377,16 +373,14 @@ fn closing_the_console_stops_the_relay_with_129(model: HostModel) {
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_windows_terminal() {
-    let name = "closing_the_console_stops_the_relay_with_129_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         closing_the_console_stops_the_relay_with_129(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_vs_code() {
-    let name = "closing_the_console_stops_the_relay_with_129_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         closing_the_console_stops_the_relay_with_129(HostModel::VsCode);
     }
 }

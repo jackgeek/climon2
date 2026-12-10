@@ -168,72 +168,69 @@ fn detach(relay: &RelayHome, terminal: &mut Terminal, title: &str, id: &str) {
 /// placeholder, and the local client keeps control.
 #[test]
 fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
-    support::pair::outside(
-        "loss_06_only_the_selected_session_nobody_took_is_taken_back",
-        || {
-            let Some((hub, mut relay)) = linked(gapped()) else {
-                return;
-            };
-            let alpha = watched(&relay, "Alpha");
-            let beta = watched(&relay, "Beta");
-            let cutting = Cutting::new(&relay);
-            hub.ran(&[
-                "monitor",
-                "edit",
-                "yak",
-                "--address",
-                &cutting.proxy.address().to_string(),
-            ]);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &rows());
-            for title in ["Beta", "Alpha"] {
-                chosen(&mut monitor, title);
-                shows(&mut monitor, "SIZE 29 120");
-            }
-            controlled_until(&relay, &alpha, true);
-            controlled_until(&relay, &beta, true);
+    support::pair::outside(|| {
+        let Some((hub, mut relay)) = linked(gapped()) else {
+            return;
+        };
+        let alpha = watched(&relay, "Alpha");
+        let beta = watched(&relay, "Beta");
+        let cutting = Cutting::new(&relay);
+        hub.ran(&[
+            "monitor",
+            "edit",
+            "yak",
+            "--address",
+            &cutting.proxy.address().to_string(),
+        ]);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &rows());
+        for title in ["Beta", "Alpha"] {
+            chosen(&mut monitor, title);
+            shows(&mut monitor, "SIZE 29 120");
+        }
+        controlled_until(&relay, &alpha, true);
+        controlled_until(&relay, &beta, true);
 
-            gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
-                controlled_until(relay, &alpha, false);
-                assert!(!controlled(relay, &beta));
-            });
-            controlled_until(&relay, &alpha, true);
-            settle();
-            assert!(!controlled(&relay, &beta), "Beta was not selected");
-            assert!(
-                !monitor.screen().contains(PLACEHOLDER),
-                "{}",
-                monitor.screen()
-            );
+        gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
+            controlled_until(relay, &alpha, false);
+            assert!(!controlled(relay, &beta));
+        });
+        controlled_until(&relay, &alpha, true);
+        settle();
+        assert!(!controlled(&relay, &beta), "Beta was not selected");
+        assert!(
+            !monitor.screen().contains(PLACEHOLDER),
+            "{}",
+            monitor.screen()
+        );
 
-            let mut local = None;
-            gap(&mut relay, &mut monitor, &cutting, 1, |relay| {
-                controlled_until(relay, &alpha, false);
-                let mut attached = attach(relay, &alpha);
-                shows(&mut attached, "SIZE 24 80");
-                local = Some(attached);
-            });
-            let local = local.unwrap();
-            shows(&mut monitor, PLACEHOLDER);
-            settle();
-            assert!(
-                monitor.screen().contains(PLACEHOLDER),
-                "{}",
-                monitor.screen()
-            );
-            assert!(
-                !local.screen().contains(VIEWED_ELSEWHERE),
-                "{}",
-                local.screen()
-            );
-            assert!(controlled(&relay, &alpha), "the local client's");
+        let mut local = None;
+        gap(&mut relay, &mut monitor, &cutting, 1, |relay| {
+            controlled_until(relay, &alpha, false);
+            let mut attached = attach(relay, &alpha);
+            shows(&mut attached, "SIZE 24 80");
+            local = Some(attached);
+        });
+        let local = local.unwrap();
+        shows(&mut monitor, PLACEHOLDER);
+        settle();
+        assert!(
+            monitor.screen().contains(PLACEHOLDER),
+            "{}",
+            monitor.screen()
+        );
+        assert!(
+            !local.screen().contains(VIEWED_ELSEWHERE),
+            "{}",
+            local.screen()
+        );
+        assert!(controlled(&relay, &alpha), "the local client's");
 
-            hub.leave(monitor);
-            drop(local);
-            drop(cutting);
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        drop(local);
+        drop(cutting);
+        relay.stop();
+    });
 }
 
 /// LOSS-06 at the Pair and Fault layers: a local client takes control of
@@ -243,49 +240,46 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
-    support::pair::outside(
-        "loss_06_a_session_not_controlled_at_the_drop_recovers_passively",
-        || {
-            let Some((hub, mut relay)) = linked(gapped()) else {
-                return;
-            };
-            let alpha = watched(&relay, "Alpha");
-            watched(&relay, "Beta");
-            let cutting = Cutting::new(&relay);
-            hub.ran(&[
-                "monitor",
-                "edit",
-                "yak",
-                "--address",
-                &cutting.proxy.address().to_string(),
-            ]);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &rows());
-            chosen(&mut monitor, "Alpha");
-            shows(&mut monitor, "SIZE 29 120");
-            let mut local = attach(&relay, &alpha);
-            shows(&mut local, "SIZE 24 80");
-            shows(&mut monitor, PLACEHOLDER);
+    support::pair::outside(|| {
+        let Some((hub, mut relay)) = linked(gapped()) else {
+            return;
+        };
+        let alpha = watched(&relay, "Alpha");
+        watched(&relay, "Beta");
+        let cutting = Cutting::new(&relay);
+        hub.ran(&[
+            "monitor",
+            "edit",
+            "yak",
+            "--address",
+            &cutting.proxy.address().to_string(),
+        ]);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &rows());
+        chosen(&mut monitor, "Alpha");
+        shows(&mut monitor, "SIZE 29 120");
+        let mut local = attach(&relay, &alpha);
+        shows(&mut local, "SIZE 24 80");
+        shows(&mut monitor, PLACEHOLDER);
 
-            gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
-                detach(relay, &mut local, "Alpha", &alpha);
-                controlled_until(relay, &alpha, false);
-            });
-            shows(&mut monitor, PLACEHOLDER);
-            settle();
-            assert!(
-                monitor.screen().contains(PLACEHOLDER),
-                "{}",
-                monitor.screen()
-            );
-            assert!(!controlled(&relay, &alpha));
+        gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
+            detach(relay, &mut local, "Alpha", &alpha);
+            controlled_until(relay, &alpha, false);
+        });
+        shows(&mut monitor, PLACEHOLDER);
+        settle();
+        assert!(
+            monitor.screen().contains(PLACEHOLDER),
+            "{}",
+            monitor.screen()
+        );
+        assert!(!controlled(&relay, &alpha));
 
-            hub.leave(monitor);
-            drop(local);
-            drop(cutting);
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        drop(local);
+        drop(cutting);
+        relay.stop();
+    });
 }
 
 /// LOSS-08 (K11) and CMD-02 (CM9) by command: while a relay waits to be
@@ -293,7 +287,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
 /// resolved at that dial.
 #[test]
 fn loss_08_an_address_edit_by_command_dials_at_once() {
-    support::pair::outside("loss_08_an_address_edit_by_command_dials_at_once", || {
+    support::pair::outside(|| {
         let slow = json!({"limits": {"retry":
                 {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}});
         let Some((hub, mut relay)) = linked(slow) else {
@@ -348,7 +342,7 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 /// minute after.
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
-    support::pair::outside("loss_08_an_address_edit_and_reconnect_dial_at_once", || {
+    support::pair::outside(|| {
         let slow = json!({"limits": {"retry":
                 {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
         let Some(mut relay) = RelayHome::start(MODEL) else {
