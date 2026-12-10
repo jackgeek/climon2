@@ -265,7 +265,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 /// bytes and the home's logs are kept where the message says.
 #[test]
 fn an_unexpected_host_request_fails_naming_its_sender() {
-    outside("an_unexpected_host_request_fails_naming_its_sender", || {
+    outside(|| {
         let Some(hub) = hub() else {
             return;
         };
