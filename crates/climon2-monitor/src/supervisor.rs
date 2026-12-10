@@ -3174,8 +3174,8 @@ mod tests {
             owner_stack_bytes: 2 << 20,
             worker_stack_bytes: 2 << 20,
             workers: 2,
-            instance_descriptors: 8,
-            load_descriptors: 4,
+            instance_descriptors: 12,
+            load_descriptors: 12,
             reserved: 0,
         },
         capabilities: &[],
@@ -5808,7 +5808,7 @@ mod tests {
         });
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
-        let why = "not enough file descriptors: 4 needed, 0 available";
+        let why = "not enough file descriptors: 12 needed, 0 available";
         let blocked = ClientEvent::AwaitingResources(why.into());
         assert_eq!(next(supervisor), (id, blocked));
         supervisor.stop();
