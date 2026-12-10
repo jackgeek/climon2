@@ -27,13 +27,18 @@
 //! An action is `{"send": {"type": n, "json": value}}` (a JSON body in which
 //! the string `"$open"`, `"$leave"` or another request kind's name is that
 //! request's latest ID) or
-//! `{"send": {"type": n, "hex": body}}`, `{"raw": hex}` (bytes as they are),
+//! `{"send": {"type": n, "hex": body}}` (with `"fill": [byte, count]`, the
+//! body is followed by `count` copies of that byte, for bodies too long to
+//! spell in an argument), `{"raw": hex}` (bytes as they are),
 //! `{"together": [action, ...]}` (several actions' bytes in one write),
 //! `{"bytewise": action}` (an action's bytes one at a time),
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
 //! recorded as `wait_expired`), `{"pause_ms": n}` (let `n` milliseconds
 //! pass, for the library's deadlines to measure, #99),
-//! `"close"` (recorded as `closed` once the connection is dropped), or
+//! `"close"` (recorded as `closed` once the connection is dropped),
+//! `"reset"` (a close once bytes the library sent wait unread, so the
+//! library's read meets a reset, as a daemon closing on a request it never
+//! read gives it, #292; recorded as `reset_expired` if none arrive), or
 //! `"hold"` (stop answering; keep the connection until the library closes
 //! it).
 
@@ -383,6 +388,12 @@ impl Serving {
     fn act(&mut self, stream: &mut UnixStream, action: &Value) -> Next {
         match action {
             Value::String(word) if word == "close" => Next::Close,
+            Value::String(word) if word == "reset" => {
+                if !unread(stream) {
+                    self.record(json!({ "reset_expired": true }));
+                }
+                Next::Close
+            }
             Value::String(word) if word == "hold" => Next::Hold,
             action => {
                 if let Some(path) = action["wait"].as_str() {
@@ -413,10 +424,15 @@ impl Serving {
         }
         let send = &action["send"];
         let code = send["type"].as_u64().expect("a frame type") as u8;
-        let body = match send["hex"].as_str() {
+        let mut body = match send["hex"].as_str() {
             Some(hex) => from_hex(hex),
             None => self.substitute(&send["json"]).to_string().into_bytes(),
         };
+        if let Some([byte, count]) = send["fill"].as_array().map(Vec::as_slice) {
+            let byte = byte.as_u64().expect("a fill byte") as u8;
+            let count = count.as_u64().expect("a fill count") as usize;
+            body.resize(body.len() + count, byte);
+        }
         frame(code, &body)
     }
 
@@ -511,6 +527,17 @@ fn hold(stream: &mut UnixStream, received: &Mutex<Vec<Value>>) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Waits, bounded, until bytes the library sent wait unread: whether they
+/// do.
+fn unread(stream: &UnixStream) -> bool {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
+    let mut ready = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
+    let timeout = PollTimeout::try_from(probe::deadline() - Instant::now())
+        .expect("the probe deadline fits a poll");
+    poll(&mut ready, timeout).is_ok_and(|count| count == 1)
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.

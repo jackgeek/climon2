@@ -6,9 +6,10 @@ need you, and what it does when things go wrong.
 ## Opening it
 
 `c2 monitor`, or `c2 m`, opens the monitor. It finds every live session on its
-own, and keeps finding new ones while it runs. It takes no arguments (any
-argument is a usage error, status 2), and needs a terminal on stdin and
-stdout. It always runs the monitor from the newest installed version.
+own, and keeps finding new ones while it runs. Bare, it takes no
+arguments to start (an unknown word or flag is a usage error, status 2), and
+needs a terminal on stdin and stdout. Its [verbs](links.md#the-c2-monitor-commands)
+manage the relays it links with. It always runs the monitor from the newest installed version.
 
 The monitor watches each session through a **passive** connection: it gets
 the session's output and status without attaching to it. It uses its own
@@ -36,6 +37,8 @@ lowercase:
 | --- | --- |
 | `s` | Open the session list (the **selector**) |
 | `j` | Jump to the session that most recently started needing attention |
+| `l` | Open the links dialog (see [Sessions on other machines](links.md#the-links-dialog)) |
+| `c` | Send the session's last copy to your clipboard (see [Copies](#copies)) |
 | `?` | Show the keys |
 | `x` | Exit the monitor |
 
@@ -96,11 +99,13 @@ session again in the selector also takes control.
 
 The selector lists every session with its status on the left and its title
 (or its command, if it has no title) on the right. Sessions that need
-attention come first.
+attention come first. While the monitor remembers a relay, a machine column
+sits between them: `local`, or the relay's name (see
+[Sessions on other machines](links.md#what-the-monitor-shows)).
 
 | Key | Action |
 | --- | --- |
-| Type or paste | Search by status and title |
+| Type or paste | Search by status, machine and title |
 | Left, Right, Home, End, Backspace | Edit the search |
 | Up, Down, PageUp, PageDown | Move the highlight |
 | Enter | Switch to the highlighted session |
@@ -151,43 +156,88 @@ Attention is cleared when you go to the session on purpose: by picking it,
 jumping to it, or closing the session list back to it. Highlighting it,
 clicking a toast away, or just having the window in focus does not clear it.
 
-Up to three toasts wait in line. If more arrive, one toast says
-`More events occurred. Check sessions list` in their place. Click a toast to
+The line holds three toasts, counting the one on screen. If more arrive, one
+toast says `More events occurred. Check sessions list` after them. Click a toast to
 dismiss it.
 
 `monitor.bell` false turns off the bell, but not the toasts or the reports to
 your terminal. `monitor.show_key_hints` false removes the key hints from
 toasts and the rest of the screen.
 
+## Copies
+
+When a program in a session copies text, it asks the terminal to put the
+text on the clipboard. Agent CLIs such as Claude Code and Copilot CLI copy
+this way, with an escape sequence called OSC 52. climon2 never lets a
+session set your clipboard by itself. Instead the monitor holds each
+session's last copy and shows a toast naming the session and the copy's
+size, never its text:
+
+- `Copilot: copied 1.2 KiB`, then `Ctrl+] then c sends it to your
+  clipboard`, for the session you are viewing (or the one highlighted in the
+  session list);
+- `select it and press Ctrl+] then c` in place of that line, for any other
+  session.
+
+The escape prefix then `c` writes the copy to your terminal's clipboard. It
+works from anywhere, the session list and the key introduction included, and
+then says `Sent to your terminal's clipboard`. Press it again to copy again.
+With no copy held it does nothing. A newer copy from the same session
+replaces the one it holds; the copy goes when you delete the session or exit
+the monitor. A copy over 64 KiB is not offered: its toast says
+`copy too large to offer (over 64 KiB)`, and the session keeps its previous
+copy.
+
+The monitor cannot tell whether your terminal accepted the copy. Some
+terminals need clipboard writes switched on first; the
+[terminals guide](terminals.md#clipboard-copies) lists them. Plain `c2 exec`
+and `c2 attach` never pass a copy on, and no setting lets a copy reach
+your terminal without the prefix then `c`.
+
+A copy made inside a session on another machine, reached through a link,
+is offered the same way, and its toast names the machine
+(`Alpha on yak: copied 5 B`). The monitor applies its own 64 KiB limit, and
+a copy made while the link is down is lost.
+
 ## The key introduction
 
 Until you turn it off, the monitor starts by showing its keys, using your
-escape prefix:
+escape prefix and your take-control key (the line is left out when that key is
+`null`):
 
 ```text
-┌ Keys ───────────────────────────────────────────────────┐
-│ Ctrl+] then x  Exit the monitor                         │
-│ Ctrl+] then s  Open the session list                    │
-│ Ctrl+] then j  Jump to the session that needs attention │
-│ Ctrl+] then ?  Show this dialog                         │
-│                                                         │
-│ In the session list:                                    │
-│ Type or paste  Search by status and title               │
-│ Left, Right, Home, End, Backspace  Edit the search      │
-│ Up, Down, PageUp, PageDown  Move the highlight          │
-│ Enter  Select the highlighted session                   │
-│ Esc  Cancel                                             │
-│ Del  Delete the highlighted session                     │
-│ Click a row  Highlight it                               │
-│ Click outside  Cancel                                   │
-│ Wheel  Scroll the list                                  │
-│                                                         │
-│ [ ] Don't show again (Space)                            │
-│                                                         │
-│ Continue (Enter)                                        │
-└─────────────────────────────────────────────────────────┘
+┌ Keys ─────────────────────────────────────────────────────────┐
+│ Ctrl+] then x  Exit the monitor                               │
+│ Ctrl+] then s  Open the session list                          │
+│ Ctrl+] then j  Jump to the session that needs attention       │
+│ Ctrl+] then l  Open the links dialog                          │
+│ Ctrl+] then c  Send the session's last copy to your clipboard │
+│ Ctrl+] then ?  Show this dialog                               │
+│ Ctrl+T  Take control of the session                           │
+│                                                               │
+│ In the session list:                                          │
+│ Type or paste  Search by status, machine and title            │
+│ Left, Right, Home, End, Backspace  Edit the search            │
+│ Up, Down, PageUp, PageDown  Move the highlight                │
+│ Enter  Select the highlighted session                         │
+│ Esc  Cancel                                                   │
+│ Del  Delete the highlighted session                           │
+│ Click a row  Highlight it                                     │
+│ Click outside  Cancel                                         │
+│ Wheel  Scroll the list                                        │
+│                                                               │
+│ In the links dialog:                                          │
+│ p Pair  d Disconnect  r Reconnect                             │
+│ e Edit  Del Forget  Esc Close                                 │
+│                                                               │
+│ [ ] Don't show again (Space)                                  │
+│                                                               │
+│ Continue (Enter)                                              │
+└───────────────────────────────────────────────────────────────┘
 ```
 
+- On a terminal too short to show it whole, the blank lines between its groups
+  are left out.
 - Enter closes it.
 - Space ticks **Don't show again**, or unticks it, and saves your choice at
   once. While it is ticked, the monitor starts without the dialog. It also

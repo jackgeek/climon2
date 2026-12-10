@@ -3,6 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
+use climon2_test_term::TempHome;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -62,7 +63,7 @@ fn malformed_daemon_invocation_is_own_failure_with_no_stdout() {
 }
 
 struct Session {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     socket: PathBuf,
     metadata: PathBuf,
     startup_socket: PathBuf,
@@ -70,6 +71,13 @@ struct Session {
 }
 
 impl Session {
+    /// Waits until the fixture has checked that it started at the session's 91x37.
+    /// Its start is not bounded: a client that changes the terminal's size before
+    /// this fails that check, and the fixture exits 101.
+    fn size_checked(&self) {
+        wait_file(&self.directory.path().join("size-checked"));
+    }
+
     fn start(mode: &str) -> Self {
         Self::configured(mode, |_, _| {})
     }
@@ -328,7 +336,7 @@ fn readable_by(file: &fs::File, deadline: Instant) -> bool {
 }
 
 struct Prepared {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     home: PathBuf,
     socket: PathBuf,
     metadata: PathBuf,
@@ -351,6 +359,7 @@ impl Prepared {
             .tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
             .unwrap();
         let home = fs::canonicalize(directory.path()).unwrap();
+        let directory = TempHome::new(directory, &home);
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         let runtime = RuntimeDirectory::prepare(&home).unwrap();
         let standard_socket = runtime.socket_path(&ID.parse().unwrap()).unwrap();
@@ -592,12 +601,25 @@ fn an_unattached_session_ends_after_the_initial_deadline() {
     assert!(started.elapsed() < Duration::from_secs(7));
 }
 
-/// A session started like `c2 exec --headless` would start it. Its fixture
+/// #133 / ADR 0005: a real daemon records where it was created, its machine
+/// and on Linux its PID namespace, as this process reads its own.
+#[test]
+fn issue133_a_daemon_records_its_origin() {
+    let mut session = Session::start("early");
+    let bytes = fs::read(&session.metadata).unwrap();
+    let metadata =
+        climon2_core::metadata::SessionMetadata::from_json(&session.metadata, &bytes).unwrap();
+    let here = climon2_platform::origin::current().unwrap();
+    assert_eq!(metadata.daemon_origin, Some(here));
+    session.finish();
+}
+
+/// A session started like `c2 exec --detached` would start it. Its fixture
 /// ends itself after two minutes, so a test killed before it ends its session
 /// cannot leave that session running forever.
-fn headless(mode: &str) -> Session {
+fn kept(mode: &str) -> Session {
     Session::configured(mode, |command, _| {
-        *command = replace_option(command, "--lifetime", "headless");
+        *command = replace_option(command, "--lifetime", "kept");
         command.env("DAEMON_FIXTURE_LIFE", "120");
     })
 }
@@ -899,6 +921,44 @@ fn an_existing_session_file_fails_publication_and_is_left_in_place() {
     }
 }
 
+/// #133 / ADR 0014: a daemon started in a home another machine or container owns refuses
+/// before anything else: it reports the refusal, exits 125, and creates no session files and
+/// starts no command. The record is left as it was.
+#[test]
+fn issue133_a_daemon_refuses_a_home_another_host_owns() {
+    const FOREIGN: &str = r#"{"machine_id":"another-machine","pid_namespace":1}"#;
+    let (prepared, readiness, status) = unsupervised(
+        "exit",
+        |_, home| fs::write(home.join("owner"), FOREIGN).unwrap(),
+        false,
+    );
+    let message = "this climon2 home belongs to another machine or container, or cannot be checked";
+    assert_eq!(readiness, failed_readiness(125, message));
+    assert_eq!(status.code(), Some(125));
+    assert!(!prepared.home.join("sessions").exists());
+    assert_startup_files_removed(&prepared);
+    assert_startup_command_gone(&prepared.home);
+    assert_eq!(
+        fs::read_to_string(prepared.home.join("owner")).unwrap(),
+        FOREIGN
+    );
+}
+
+/// #133 / ADR 0014: started by `exec --force` (`--home-owner forced`), a daemon uses a home
+/// another host owns: it starts, runs and ends as usual, and leaves the record as it was.
+#[test]
+fn issue133_a_forced_daemon_uses_a_home_another_host_owns() {
+    const FOREIGN: &str = r#"{"machine_id":"another-machine","pid_namespace":1}"#;
+    let mut session = Session::configured("early", |command, home| {
+        fs::write(home.join("owner"), FOREIGN).unwrap();
+        command.args(["--home-owner", "forced"]);
+    });
+    assert!(session.metadata.exists());
+    let owner = session.directory.path().join("owner");
+    session.finish();
+    assert_eq!(fs::read_to_string(owner).unwrap(), FOREIGN);
+}
+
 /// The same daemon command with one option's value replaced (Command args are append-only).
 fn replace_option(command: &Command, key: &str, value: &str) -> Command {
     let mut arguments: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
@@ -940,7 +1000,7 @@ fn rebuilt(command: &Command, arguments: Vec<std::ffi::OsString>) -> Command {
 #[test]
 fn repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations() {
     type Configure = fn(&mut Command, &Path);
-    let cases: [Configure; 6] = [
+    let cases: [Configure; 8] = [
         |command, _| {
             command.args(["--version", VERSION]);
         },
@@ -951,6 +1011,12 @@ fn repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations() {
         |command, _| *command = replace_option(command, "--cwd", "."),
         |command, _| *command = replace_option(command, "--lifetime", "persistent"),
         |command, _| *command = remove_option(command, "--lifetime"),
+        |command, _| {
+            command.args(["--home-owner", "checked"]);
+        },
+        |command, _| {
+            command.args(["--home-owner", "forced", "--home-owner", "forced"]);
+        },
     ];
     for configure in cases {
         let (prepared, readiness, status) = unsupervised("early", configure, false);
@@ -1421,6 +1487,9 @@ fn fixture_child() {
         fs::rename("initial-size.tmp", "initial-size").unwrap();
     } else {
         assert_eq!(size, "91x37");
+        // A client that attaches from a host of another size changes the terminal's:
+        // it waits for this first ([`Session::size_checked`]).
+        fs::write("size-checked", b"").unwrap();
     }
     if mode == "raw" {
         let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();

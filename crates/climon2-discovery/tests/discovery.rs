@@ -19,7 +19,7 @@ use climon2_platform::{
     daemon::{self, Readiness},
     process, runtime,
 };
-use climon2_test_term::{Isolation, bin_path, exit_within, hello_peer};
+use climon2_test_term::{Isolation, TempHome, bin_path, exit_within, hello_peer};
 use std::{
     fs,
     io::{self, Read},
@@ -47,10 +47,10 @@ const NESTED: &str = "0d5c0000-0000-4000-8000-000000000002";
 const CHILD: &str = "CLIMON2_DISCOVERY_SILENT_PASSES";
 
 /// A canonical climon2 home of its own.
-fn home() -> (tempfile::TempDir, HomeLayout) {
+fn home() -> (TempHome, HomeLayout) {
     let directory = tempfile::tempdir().unwrap();
     let root = runtime::canonical_home(&directory.path().join("climon2")).unwrap();
-    (directory, layout(&root))
+    (TempHome::new(directory, &root), layout(&root))
 }
 
 /// The layout of a canonical climon2 home, which is what a pass reads.
@@ -731,6 +731,39 @@ fn linux_daemon_identity_alone_proves_a_session_stale() {
     assert_eq!(files.map(|file| file.exists()), [true, true, false]);
 }
 
+/// #133 / ADR 0014, DSC-04 Contract case (uncertain disappearance): after a forced release, a
+/// home can hold sessions its earlier owner created. With its socket missing and its PID gone
+/// here, a session whose origin is another host's is uncertain, created elsewhere, and kept
+/// even when cleanup is requested. One whose origin is this host's, and one from an older
+/// writer that recorded no origin, are stale and removed.
+#[test]
+fn a_session_another_host_created_is_never_proven_gone() {
+    use climon2_core::metadata::SessionOrigin;
+    let (_directory, home) = home();
+    let here = climon2_platform::origin::current().unwrap();
+    let mut elsewhere = record(&home, 0x71, CREATED);
+    elsewhere.daemon_origin = Some(SessionOrigin {
+        machine_id: Some("another-machine".parse().unwrap()),
+        pid_namespace: None,
+    });
+    let mut own = record(&home, 0x72, CREATED);
+    own.daemon_origin = Some(here);
+    let unrecorded = record(&home, 0x73, CREATED);
+    let records = [&elsewhere, &own, &unrecorded];
+    let files = records.map(|metadata| save(&home, metadata));
+
+    let pass = discover(&home, REMOVE).unwrap();
+    let [
+        Outcome::Uncertain(found_elsewhere, Uncertainty::CreatedElsewhere),
+        Outcome::Stale(found_own, Cleanup::Removed),
+        Outcome::Stale(found_unrecorded, Cleanup::Removed),
+    ] = pass.sessions.as_slice()
+    else {
+        panic!("{pass:?}");
+    };
+    assert_eq!([found_elsewhere, found_own, found_unrecorded], records);
+    assert_eq!(files.map(|file| file.exists()), [true, false, false]);
+}
 /// DSC-04 Contract case (uncertain disappearance): a path that is not a socket is never
 /// unlinked as one. Linux refuses a connection to a regular file just as it refuses one to a
 /// dead daemon's socket, so with a dead identity the session is stale, but its cleanup fails

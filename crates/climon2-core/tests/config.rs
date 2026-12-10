@@ -354,3 +354,34 @@ fn exec_passes_on_the_daemon_notification_assembly_limits() {
         invalid(exec(text));
     }
 }
+
+/// #476 (owner decision, 2026-11-30: pass-through is removed):
+/// `client.clipboard` is no longer a setting. Like any field climon2 does
+/// not know, every value it once took or refused is ignored wherever the
+/// client section is read, and the settings beside it still apply.
+#[test]
+fn client_clipboard_is_no_longer_read() {
+    let monitor = |text: &str| MonitorConfig::parse(text.as_bytes());
+    for value in ["\"offer\"", "\"passthrough\"", "null", "\"off\"", "1"] {
+        let text = format!(r#"{{"client":{{"clipboard":{value},"escape_prefix":"Ctrl+B"}}}}"#);
+        assert_eq!(
+            bindings(exec(&text).unwrap().client).0,
+            key(0x02),
+            "{value}"
+        );
+        assert_eq!(
+            bindings(attach(&text).unwrap().client).0,
+            key(0x02),
+            "{value}"
+        );
+        assert_eq!(
+            monitor(&text).unwrap().escape_prefix(),
+            key(0x02).unwrap(),
+            "{value}"
+        );
+        assert!(
+            !monitor(&text).unwrap().to_string().contains("clipboard"),
+            "{value}"
+        );
+    }
+}

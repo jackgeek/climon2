@@ -1,0 +1,40 @@
+[package]
+name = "climon2-relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+test-hooks = ["climon2-platform/test-hooks"]
+
+[dependencies]
+climon2-core = { path = "../climon2-core" }
+climon2-discovery = { path = "../climon2-discovery" }
+climon2-embed = { path = "../climon2-embed" }
+climon2-link = { path = "../climon2-link" }
+climon2-platform = { path = "../climon2-platform" }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+# Only to read the content fixtures' events (#518).
+serde_json.workspace = true
+tempfile = "3.27.0"
+
+# The terminal that drives the packaged relay, on every platform (#548).
+climon2-test-term = { path = "../climon2-test-term" }
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["signal"] }
+# For the key file test support the relay's tests share (#789).
+libc = "0.2.191"
+
+# On Unix climon2-test-term builds the relay with its test hooks; on Windows
+# the relay's tests ask for them themselves, as the CLI's do.
+[target.'cfg(windows)'.dev-dependencies]
+climon2-relay = { path = ".", features = ["test-hooks"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true

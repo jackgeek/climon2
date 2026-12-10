@@ -118,14 +118,14 @@ WMI's `Win32_Process.Create`, the one documented way out of the caller's job,
 with `CREATE_BREAKAWAY_FROM_JOB` to leave WMI's own: it starts the test
 executable again as a relay, which starts the program with captured output,
 optionally inside jobs of the shapes above, outer job first
-([#317](https://github.com/jackgeek/climon2/issues/317)). Headless `exec`'s
+([#317](https://github.com/jackgeek/climon2/issues/317)). Detached `exec`'s
 tests use it for every job shape.
 
 Built so far ([#324](https://github.com/jackgeek/climon2/issues/324)): the
 three job-shape scenarios, `WIN-03`, in
 `crates/climon2-cli/tests/packaged_windows.rs`. Each runs again outside every
 job through the relay, then hosts a shell under the Windows Terminal model and
-types `c2 exec --headless` into it:
+types `c2 exec --detached` into it:
 
 - In a job that allows breakaway, `exec` exits 0. The scenario then drops the
   host, which ends every process in its job, and checks that the session's
@@ -263,7 +263,7 @@ the zip the Dist job built
 ([Windows quality and CI qualification](quality.md#pull-request-jobs)).
 The test unpacks the zip and writes the `current` file itself; the Archive
 job tests installing with `install.ps1`
-([#329](https://github.com/jackgeek/climon2/issues/329)). Like headless `exec`'s tests, it
+([#329](https://github.com/jackgeek/climon2/issues/329)). Like detached `exec`'s tests, it
 runs again outside every job, through the harness's relay.
 
 The same file holds the Windows forms of two more scenarios
@@ -338,7 +338,7 @@ the platform's own part is covered where the table says.
 | Detach and reattach on an occupied host | Shared restoration code; detach and reattach run in the smoke test and `WIN-01` |
 | An alternate-screen program is reattached and quitting it shows the normal screen | Shared restoration code; the full-screen apps' scenarios detach and reattach on Windows |
 | Two clients share a session with exactly one controller | Shared control code; two attached clients run in `WIN-02` |
-| `kill` ends detached and attached sessions | Already covered: `WIN-02` and `exec_windows.rs`'s `kill` of a headless session |
+| `kill` ends detached and attached sessions | Already covered: `WIN-02` and `exec_windows.rs`'s `kill` of a kept session |
 | An invalid config is refused before a session exists | Shared configuration code |
 | The config rebinds the client's keys | Shared configuration and key code |
 | `scrollback.max_rows` bounds restored history | Shared daemon code |
@@ -369,7 +369,7 @@ the platform's own part is covered where the table says.
 
 `WIN-07`, `WIN-10` and `WIN-11` are built
 ([#322](https://github.com/jackgeek/climon2/issues/322)). `WIN-07` and
-`WIN-11` run headless `exec` through the relay; `WIN-10` runs ordinary `exec`
+`WIN-11` run detached `exec` through the relay; `WIN-10` runs ordinary `exec`
 through the launcher in the Windows Terminal model. `WIN-11` gives the CLI its
 working directory through a test hook, because Windows cannot start a
 program in a directory that long either.
@@ -378,7 +378,7 @@ Built so far ([#323](https://github.com/jackgeek/climon2/issues/323)):
 `WIN-01` under the Windows Terminal model and `WIN-02` for the three shells,
 in `crates/climon2-cli/tests/packaged_windows.rs` beside the smoke test.
 `WIN-01` closes the host of an attached ordinary session (the client exits 129
-and the session ends), of a client attached to a headless session (the session
+and the session ends), of a client attached to a kept session (the session
 keeps running and reattaches) and of a shell that a session was detached from
 (the session survives and reattaches). `WIN-02` attaches two clients to a
 session of each shell and runs `c2 kill`: both exit with `0xC000013A`. The
@@ -435,7 +435,7 @@ processed, and records every byte it reads.
 - `WIN-05` pipes into `exec` and `attach`, and sends their output to a file:
   each exits 125 with the error a missing terminal gives.
 - The VS Code subset closes the host of an ordinary session's client, which
-  ends the session; closes the host of a headless session's client, after
+  ends the session; closes the host of a kept session's client, after
   which the session runs on and a new host's `attach` restores its screen;
   and detaches, reattaches and runs `c2 kill`, which ends the client.
 
@@ -447,7 +447,7 @@ win32-input-mode specification and xterm.
 ### Monitor and client-library scenarios
 
 Every scenario in the [monitor acceptance matrix](../behaviour/monitor/acceptance.md),
-which covers the client library, the monitor and headless `exec` (about 210
+which covers the client library, the monitor and detached `exec` (about 210
 scenarios in fifteen test files), runs in the Windows Test job. The programs
 inside its sessions run under `pwsh`; the shell subset above does not apply.
 
@@ -473,8 +473,55 @@ any process attached to it until its host reads again: ConPTY's console
 host waits for its output pipe. So on Windows, unlike Unix, keys typed and
 sessions started while the host reads nothing reach the monitor only once
 it reads again; the monitor itself never waits in a write. The
-Unix monitor, client-library and headless `exec` suites themselves do not
+Unix monitor, client-library and detached `exec` suites themselves do not
 build on Windows yet.
+
+## Monitor link scenarios
+
+Monitor links ([#488](https://github.com/jackgeek/climon2/issues/488)) run on
+Windows as the [monitor-link acceptance document](../behaviour/monitor-link/acceptance.md)
+lays out: its Relay and Pair scenarios, under the Windows Terminal model, in the
+Windows Test job and, against the release zip, in its archive run. The relay's
+own interface also runs under the VS Code model (`relay_windows.rs`), and the hub
+monitor's terminal-facing scenarios run under both (`monitor_links_windows.rs`).
+A scenario whose Windows behaviour differs is run as its Windows form instead:
+`RLY-02-W`, `REV-06-W`, `REV-08-W` and `SEC-07-W`. The Windows-only scenarios
+`WLNK-nn` are in the same document.
+
+To run the Pair scenarios in a test build, build the monitor and the relay
+with their test hooks first, then run the CLI's test file:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+cargo test --locked -p climon2-cli --test loss_windows
+```
+
+`cargo build -p climon2-monitor-tui -p climon2-relay` builds the same two
+programs without test hooks, at the same path. The loss scenarios
+(`loss_windows.rs`) set a clock through a test hook, so against those
+programs they wait three minutes and fail, naming the first command above.
+With `CLIMON2_E2E_ARCHIVE` set to a release zip the scenarios use no hook.
+
+Release qualification reads that document itself (#553) and records for
+`windows-x86_64` every scenario with a Relay or Pair layer, at those layers
+only, the Windows forms in their scenarios' places. Pair is proven only by the
+archive run, as Monitor is; Relay by either run. The scenarios' other layers
+(Link, Contract, Monitor, Fault) are proven by the crates' own tests on every
+platform. An ID defined in this document and in either acceptance document is
+an error, so the documents' IDs stay distinct. `LIM-13` is not run on
+Windows, as [`PERF-01`](../behaviour/monitor/acceptance.md) is not.
+
+`WLNK-04`, the sign-out and shutdown console events, cannot be delivered to a
+process by a test, so its Relay case is never passed by a run. Checklist item
+`WINM-20` is its evidence: once `WINM-20` passes on a release candidate, the
+owner records a disposition for `WLNK-04` Relay that cites it (owner,
+2026-11-30). A closed console, which the relay handles the same way, is run
+automatically.
+
+No scenario pairs Windows with macOS or Linux: the content fixtures recorded on
+each platform and replayed on every other (`WLNK-06`) and the checklist items
+`WINM-17` to `WINM-20` below are the only evidence that they work together
+(owner, 2026-11-28).
 
 ## Manual checklist
 
@@ -499,28 +546,43 @@ passed record for every host its row names:
 | `WINM-01` | Record the Windows build, the host's version and the `pwsh` build. Run the job probe, a PowerShell snippet that calls `IsProcessInJob` | Its result is recorded | Host manual | Windows Terminal, VS Code |
 | `WINM-02` | `c2 exec pwsh`, run a command, detach, `c2 list`, reattach | The screen is restored | Host manual | Windows Terminal, VS Code |
 | `WINM-03` | `exit 7` inside the session | The outer shell sees 7 | Host manual | Windows Terminal, VS Code |
-| `WINM-04` | Start a headless session (`c2 exec --headless pwsh`) and attach to it. Close the tab or panel while attached | From a new one, the session is listed and reattaches | Host manual | Windows Terminal, VS Code |
-| `WINM-05` | Attach to a headless session. Close the whole application while attached | From a new one, the session is listed and reattaches | Host manual | Windows Terminal, VS Code |
+| `WINM-04` | Start a kept session (`c2 exec --detached pwsh`) and attach to it. Close the tab or panel while attached | From a new one, the session is listed and reattaches | Host manual | Windows Terminal, VS Code |
+| `WINM-05` | Attach to a kept session. Close the whole application while attached | From a new one, the session is listed and reattaches | Host manual | Windows Terminal, VS Code |
 | `WINM-06` | Keys: arrows, Home and End, a function key and an Alt combination; Ctrl+C during a running command | Each key arrives; Ctrl+C interrupts the command | Host manual | Windows Terminal, VS Code |
 | `WINM-07` | Paste several lines | They arrive once, in order | Host manual | Windows Terminal, VS Code |
 | `WINM-08` | Resize the window with vim open | vim redraws to the new size | Host manual | Windows Terminal, VS Code |
 | `WINM-09` | vim, then Edit: open, edit, detach, reattach, quit | The main screen returns | Host manual | Windows Terminal, VS Code |
 | `WINM-10` | Show CJK text, emoji and box-drawing characters | They line up | Host manual | Windows Terminal, VS Code |
 | `WINM-11` | A short pass in `cmd.exe` and in `powershell` 5.1: start, run a command | The exit status is the command's | Host manual | Windows Terminal, VS Code |
-| `WINM-12` | From a task terminal, attach to a headless session (`c2 exec --headless`, then `c2 attach`), and run "Reload Window" | The session survives | Host manual | VS Code |
+| `WINM-12` | From a task terminal, attach to a kept session (`c2 exec --detached`, then `c2 attach`), and run "Reload Window" | The session survives | Host manual | VS Code |
 | `WINM-13` | With two sessions running, `c2 monitor` | It opens and lists both | Host manual | Windows Terminal, VS Code |
 | `WINM-14` | Switch between them with the selector, and type | Typed input reaches only the selected session | Host manual | Windows Terminal, VS Code |
 | `WINM-15` | Make a session need attention, then press the prefix followed by `j` | A toast is raised, and the prefix and `j` jump to the session | Host manual | Windows Terminal, VS Code |
 | `WINM-16` | Resize the window, then exit the monitor | The monitor re-renders, and both sessions keep running | Host manual | Windows Terminal, VS Code |
+| `WINM-17` | Start `c2 relay --listen` on the machine's LAN or Tailscale address, pair it from a hub monitor on macOS or Linux, and drive one of its sessions from there | The hub monitor lists the session, takes control and types into it | Host manual | Windows Terminal, VS Code |
+| `WINM-18` | Pair this machine's hub monitor with a relay on macOS or Linux, and drive one of its sessions | The hub monitor lists the session, takes control and types into it | Host manual | Windows Terminal, VS Code |
+| `WINM-19` | Close the Windows relay's tab or panel while a hub monitor is linked | The hub monitor shows why the link ended, and the relay's sessions keep running | Host manual | Windows Terminal, VS Code |
+| `WINM-20` | Once per release candidate, with a hub monitor on macOS or Linux linked to a relay on this machine, sign out of Windows; if it is cheap to repeat, shut down instead (`WLNK-04`) | The hub monitor shows the link ended because the relay stopped, not as a lost connection | Host manual | Windows Terminal, VS Code |
 
-`WINM-04`, `WINM-05` and `WINM-12` use a headless session because closing the
+`WINM-04`, `WINM-05` and `WINM-12` use a kept session because closing the
 host, or reloading a VS Code task terminal, ends the attached client as an
 accident would, and an ordinary session then ends under the
-[leave policy](../guide/commands.md#sessions); only a headless session keeps
+[leave policy](../guide/commands.md#sessions); only a kept session keeps
 running.
 
-Signing out and shutting down are not checklist items: sessions end with
-them and no status is promised.
+Signing out and shutting down are not checklist items for sessions: sessions
+end with them and no status is promised. `WINM-20` checks only that a linked
+relay leaves its hub monitor cleanly.
+
+`WINM-17` to `WINM-20` need a second machine, macOS or Linux, on the same
+network or tailnet; they and the content fixtures are the only evidence that
+Windows and the other platforms link to each other.
+
+**Observation, not an item.** When the relay first listens on a network
+address, and again after an upgrade restart, record what Windows Defender
+Firewall did: whether it prompted, and for which program. climon2 changes no
+rule; an administrator may add the port-based allow rule the user guide
+gives ([#545](https://github.com/jackgeek/climon2/issues/545)).
 
 **Observation, not an item.** In Windows Terminal with the Store build of
 `pwsh` as the session's shell, start a hidden program

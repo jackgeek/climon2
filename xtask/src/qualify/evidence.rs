@@ -74,8 +74,8 @@ impl Source {
     /// contracts, faults and documentation checks hold from either.
     fn proves(self, layer: Layer) -> bool {
         match layer {
-            Layer::Library | Layer::Monitor => self == Self::Archive,
-            Layer::Contract | Layer::Fault | Layer::Docs => true,
+            Layer::Library | Layer::Monitor | Layer::Pair => self == Self::Archive,
+            Layer::Contract | Layer::Fault | Layer::Docs | Layer::Relay => true,
             Layer::Measure | Layer::HostManual => false,
         }
     }
@@ -109,7 +109,7 @@ pub(crate) struct Candidate {
 }
 
 /// A manual record: a Host manual check (FOC-02), a Windows manual checklist
-/// item (WINM-01 to WINM-16) or a documentation review.
+/// item (WINM-01 to WINM-20) or a documentation review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Manual {
     pub(crate) scenario: String,

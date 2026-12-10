@@ -1,0 +1,75 @@
+//! Temporary climon2 homes that leave nothing behind. The product names each
+//! home's runtime directory in `/tmp`, outside the home, so removing a test's
+//! temporary directory alone would leave that runtime directory for good.
+use climon2_core::layout::RuntimeLayout;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    thread,
+};
+use tempfile::TempDir;
+
+/// The runtime directory the product names for `climon2_home` on this
+/// machine: `/tmp/climon2-<uid>-<hash8>` of its canonical path. The home
+/// must exist.
+pub fn runtime_directory(climon2_home: &Path) -> PathBuf {
+    let canonical = climon2_home.canonicalize().expect("canonical home");
+    RuntimeLayout::new(
+        Path::new("/tmp"),
+        Some(nix::unistd::getuid().as_raw()),
+        &canonical,
+    )
+    .expect("runtime layout")
+    .directory()
+    .to_owned()
+}
+
+/// A test's temporary directory holding a climon2 home (the directory itself
+/// or a path within it). Dropping it removes the runtime directory the
+/// product made for that home, then the temporary directory.
+pub struct TempHome {
+    climon2_home: PathBuf,
+    directory: TempDir,
+}
+
+impl TempHome {
+    pub fn new(directory: TempDir, climon2_home: impl Into<PathBuf>) -> Self {
+        Self {
+            climon2_home: climon2_home.into(),
+            directory,
+        }
+    }
+
+    /// The temporary directory.
+    pub fn path(&self) -> &Path {
+        self.directory.path()
+    }
+}
+
+/// A temporary directory that is itself the climon2 home.
+impl From<TempDir> for TempHome {
+    fn from(directory: TempDir) -> Self {
+        let climon2_home = directory.path().to_owned();
+        Self::new(directory, climon2_home)
+    }
+}
+
+impl Drop for TempHome {
+    /// A home that does not exist has no runtime directory: the product
+    /// creates the home before it names one. A failure to remove it fails the
+    /// test, unless the test is already failing.
+    fn drop(&mut self) {
+        if !self.climon2_home.exists() {
+            return;
+        }
+        let runtime = runtime_directory(&self.climon2_home);
+        match fs::remove_dir_all(&runtime) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if !thread::panicking() => {
+                panic!("remove runtime directory {}: {error}", runtime.display())
+            }
+            Err(_) => {}
+        }
+    }
+}

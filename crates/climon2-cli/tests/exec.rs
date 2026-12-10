@@ -1,7 +1,7 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use climon2_core::session::PROMPT;
-use climon2_test_term::{Terminal, bin_path, copy_executable};
+use climon2_test_term::{TempHome, Terminal, bin_path, copy_executable, runtime_directory};
 use portable_pty::CommandBuilder;
 use std::{
     ffi::{OsStr, OsString},
@@ -14,7 +14,7 @@ use std::{
 };
 
 struct Layout {
-    directory: tempfile::TempDir,
+    directory: TempHome,
     installation: Arc<Installation>,
 }
 
@@ -68,8 +68,9 @@ impl Layout {
             .prefix("exec-")
             .tempdir_in(std::env::current_dir().unwrap())
             .unwrap();
+        let home = directory.path().join("data");
         Self {
-            directory,
+            directory: TempHome::new(directory, home),
             installation,
         }
     }
@@ -158,15 +159,8 @@ impl Layout {
             return false;
         }
         if home.exists() {
-            let runtime = climon2_core::layout::RuntimeLayout::new(
-                std::path::Path::new("/tmp"),
-                Some(unsafe { libc::geteuid() }),
-                &home.canonicalize().unwrap(),
-            )
-            .unwrap();
-            if runtime.directory().exists()
-                && fs::read_dir(runtime.directory()).unwrap().count() != 0
-            {
+            let runtime = runtime_directory(&home);
+            if runtime.exists() && fs::read_dir(&runtime).unwrap().count() != 0 {
                 return false;
             }
         }
@@ -1074,6 +1068,54 @@ fn kill_terminates_a_detached_session_silently_after_cleanup() {
     layout.clean();
 }
 
+/// Puts a shell script with `body` where the private installation's client
+/// was. The real client kills through its own version folder's library
+/// (#100), so it stays `climon2-client` in a folder of its release beside that
+/// library, and the script finds it at `$REAL`.
+fn start_client_through(layout: &Layout, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let version = layout.installation.version();
+    let client = version.join("climon2-client");
+    let real_folder = layout
+        .directory
+        .path()
+        .join("real")
+        .join(version.file_name().unwrap());
+    fs::create_dir_all(&real_folder).unwrap();
+    let real_client = real_folder.join("climon2-client");
+    fs::rename(&client, &real_client).unwrap();
+    let library = climon2_core::layout::client_library_name();
+    copy_executable(&version.join(&library), &real_folder.join(&library));
+    let real = real_client.display();
+    fs::write(&client, format!("#!/bin/sh\nREAL='{real}'\n{body}\n")).unwrap();
+    fs::set_permissions(&client, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// #470: a client that takes longer to start than the whole old ten-second
+/// deadline, as a cold first launch under a virus scan can, still confirms the
+/// kill: start-up has its own bound before the client's `kill_ms` runs.
+#[test]
+fn kill_through_a_slow_starting_client_is_still_confirmed() {
+    const COLD_START: Duration = Duration::from_secs(12);
+    let layout = Layout::private();
+    let (mut terminal, metadata) = held_session(&layout, "hold");
+    type_until(&mut terminal, "probe\n", "probe");
+    terminal.send(b"\x1dd").unwrap();
+    assert_eq!(terminal.wait_exit(Duration::from_secs(8)).unwrap(), 0);
+    let sleep = format!("/bin/sleep {}", COLD_START.as_secs());
+    start_client_through(&layout, &format!("{sleep}\nexec \"$REAL\" \"$@\""));
+
+    let started = std::time::Instant::now();
+    assert_eq!(
+        kill_session(&layout, metadata.session_id.as_str()),
+        (0, String::new(), String::new())
+    );
+    assert!(started.elapsed() >= COLD_START);
+    assert!(layout.files_clean(), "kill confirmed before cleanup");
+    layout.clean();
+}
+
 /// DSC-06 (CLI part): kill of an attached live session succeeds silently, and the attached
 /// client exits with the command's signal status.
 #[test]
@@ -1173,14 +1215,34 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
     metadata
 }
 
-/// DSC-06 (CLI part): kill of a live session that never confirms fails with 125 at the
-/// ten-second deadline, reaps only its own helper and keeps the metadata.
+/// DSC-06 (CLI part): kill of a live session that never confirms fails with 125 when the
+/// client's ten-second `kill_ms` runs out, leaves no helper running and keeps the metadata.
 #[test]
 fn an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper() {
     let layout = Layout::new();
     let metadata = unconfirming_session(&layout);
+    assert_unconfirmed_within(&layout, &metadata, Duration::from_secs(10));
+}
+
+/// #470: a client that never gets as far as submitting its Kill is stopped and reaped
+/// by the CLI's backstop: its 20-second start-up bound plus the client's 10-second `kill_ms`.
+#[test]
+fn a_client_that_never_starts_is_stopped_at_the_backstop() {
+    let layout = Layout::private();
+    let metadata = unconfirming_session(&layout);
+    start_client_through(&layout, "exec /bin/sleep 600");
+    assert_unconfirmed_within(&layout, &metadata, Duration::from_secs(30));
+}
+
+/// `c2 kill` of the unconfirming session fails with 125 after `deadline` (and less
+/// than ten seconds more), with no helper left running and the metadata kept.
+fn assert_unconfirmed_within(
+    layout: &Layout,
+    metadata: &climon2_core::metadata::SessionMetadata,
+    deadline: Duration,
+) {
     let started = std::time::Instant::now();
-    let (status, stdout, stderr) = kill_session(&layout, "12345678");
+    let (status, stdout, stderr) = kill_session(layout, "12345678");
     let elapsed = started.elapsed();
     assert_eq!((status, stdout.as_str()), (125, ""));
     assert!(
@@ -1192,7 +1254,7 @@ fn an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper() {
     );
     assert!(
         // Process start-up and reaping under load fall outside the deadline.
-        elapsed >= Duration::from_secs(10) && elapsed < Duration::from_secs(20),
+        elapsed >= deadline && elapsed < deadline + Duration::from_secs(10),
         "{elapsed:?}"
     );
     assert!(layout.live_pids().is_empty(), "helper was not reaped");
@@ -1403,15 +1465,16 @@ fn neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits() {
     layout.clean();
 }
 
-/// #139: a nested headless start, which needs no terminal and clears no
+/// #139: a nested detached start, which needs no terminal and clears no
 /// screen, warns on stderr without waiting; `--nested` silences it.
 #[test]
-fn a_nested_headless_start_warns_without_waiting_unless_deliberate() {
+fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
     let layout = Layout::new();
     for (options, expected) in [
-        (&["--headless"][..], format!("{NESTED_WARNING}\n")),
-        (&["--headless", "--nested"], String::new()),
-        (&["-n", "-h"], String::new()),
+        (&["--detached"][..], format!("{NESTED_WARNING}\n")),
+        (&["--detached", "--nested"], String::new()),
+        (&["-n", "--detached"], String::new()),
+        (&["--keep", "--detached"], format!("{NESTED_WARNING}\n")),
     ] {
         let output = layout
             .process()

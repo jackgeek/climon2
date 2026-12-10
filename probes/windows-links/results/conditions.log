@@ -1,0 +1,3 @@
+close probe started 2026-11-28T18:43:11.4319887+00:00; runner job active (mutation slice 5, cargo test), CPU load 3%
+close probe started 2026-11-28T18:44:31.3312164+00:00; runner job active (mutation slice 5), CPU load 15%
+defender probe started 2026-11-28T19:08:35.2510356+00:00; runner idle (no Runner.Worker), CPU load 6%

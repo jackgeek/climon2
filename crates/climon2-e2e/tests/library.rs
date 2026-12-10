@@ -65,9 +65,10 @@ fn installed_library_describes_revision_one_with_its_version_identity() {
         description["capabilities"],
         json!({
             "null": false,
-            "count": 8,
+            "count": 9,
             "tokens": ["daemon-wire-v1", "monitor-v1", "title-v1", "status-v1",
-                       "notification-v1", "progress-v1", "focus-v1", "break-v1"],
+                       "notification-v1", "progress-v1", "focus-v1", "break-v1",
+                       "clipboard-v1"],
         })
     );
     assert_within_default_reservations(&description["requirements"]);
@@ -97,11 +98,10 @@ fn assert_within_default_reservations(requirements: &Value) {
         (worker_stack..=2 * MIB).contains(&field("worker_stack_bytes")),
         "{requirements}"
     );
-    assert!(
-        (1..=8).contains(&field("instance_descriptors")),
-        "{requirements}"
-    );
-    assert!(field("load_descriptors") <= 4, "{requirements}");
+    // Windows' measured 9 each (#388) with 25% headroom, which the default
+    // reservations hold, on every platform (#679).
+    assert_eq!(field("instance_descriptors"), 12, "{requirements}");
+    assert_eq!(field("load_descriptors"), 12, "{requirements}");
     assert_eq!(field("reserved"), 0, "{requirements}");
 }
 

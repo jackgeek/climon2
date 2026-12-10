@@ -29,8 +29,8 @@ extern "C" {
 #define CM1_SET_ANNOTATIONS UINT32_C(12)
 /* Result tag, after CM1_BREAK_SENT; its active member is `changed`. */
 #define CM1_ANNOTATIONS_RESULT UINT32_C(13)
-/* Record tag, after CM1_DIAGNOSTIC. */
-#define CM1_ANNOTATIONS UINT32_C(15)
+/* Record tag, after CM1_CLIPBOARD. */
+#define CM1_ANNOTATIONS UINT32_C(16)
 
 /* cm1_set_annotations.fields bits. */
 #define CM1_ANNOTATION_NAME UINT32_C(1)

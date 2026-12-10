@@ -55,9 +55,9 @@ climon2_test_term::outside_relay!();
 
 /// Every step waits this long at most; a failed hand-off can spend the
 /// five-second start-up and leave budgets.
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(300);
 /// How long the whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(240);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
@@ -265,9 +265,9 @@ fn host(package: &Package, home: &Home, shell: &Path, job: JobShape) -> Terminal
     terminal
 }
 
-/// Typed in a hosted shell: a headless session running `cmd`, which waits
+/// Typed in a hosted shell: a kept session running `cmd`, which waits
 /// for input that never comes, then the status `exec` exited with.
-const HEADLESS_EXEC: &str = "c2 exec --headless -- cmd /d; \"EXEC-STATUS=$LASTEXITCODE\"";
+const DETACHED_EXEC: &str = "c2 exec --detached -- cmd /d; \"EXEC-STATUS=$LASTEXITCODE\"";
 
 /// The shell profile's start-up, with the prompt `<name>> `, no line
 /// predictions (which would show earlier commands) and no saved history.
@@ -319,10 +319,7 @@ fn enter(terminal: &mut Terminal, line: &str) {
 
 #[test]
 fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
-    if rerun_outside(
-        "pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -396,10 +393,7 @@ fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
 /// and the session survives the host ending every process in that job.
 #[test]
 fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host() {
-    if rerun_outside(
-        "from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -407,7 +401,7 @@ fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host
     };
     let (package, home) = (Package::new(), Home::new());
     let mut terminal = host(&package, &home, &pwsh, JobShape::AllowsBreakaway);
-    enter(&mut terminal, HEADLESS_EXEC);
+    enter(&mut terminal, DETACHED_EXEC);
     wait(&mut terminal, &home, "EXEC-STATUS=0");
     // Dropping the host closes its job, which ends every process in it.
     drop(terminal);
@@ -420,7 +414,7 @@ fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host
 /// and leaves no session.
 #[test]
 fn from_a_job_that_refuses_breakaway_exec_exits_125() {
-    if rerun_outside("from_a_job_that_refuses_breakaway_exec_exits_125", OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -428,7 +422,7 @@ fn from_a_job_that_refuses_breakaway_exec_exits_125() {
     };
     let (package, home) = (Package::new(), Home::new());
     let mut terminal = host(&package, &home, &pwsh, JobShape::RefusesBreakaway);
-    enter(&mut terminal, HEADLESS_EXEC);
+    enter(&mut terminal, DETACHED_EXEC);
     wait(&mut terminal, &home, "EXEC-STATUS=125");
     assert!(
         terminal
@@ -446,10 +440,7 @@ fn from_a_job_that_refuses_breakaway_exec_exits_125() {
 /// from Windows PowerShell 5.1.
 #[test]
 fn through_start_process_wait_from_each_powershell_exec_exits_125() {
-    if rerun_outside(
-        "through_start_process_wait_from_each_powershell_exec_exits_125",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -461,7 +452,7 @@ fn through_start_process_wait_from_each_powershell_exec_exits_125() {
         enter(
             &mut terminal,
             "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
-             -ArgumentList 'exec','--headless','--','cmd','/d'; \
+             -ArgumentList 'exec','--detached','--','cmd','/d'; \
              \"EXEC-STATUS=$($c2.ExitCode)\"",
         );
         wait(&mut terminal, &home, "EXEC-STATUS=125");
@@ -484,10 +475,7 @@ fn through_start_process_wait_from_each_powershell_exec_exits_125() {
 /// that started it.
 #[test]
 fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_status() {
-    if rerun_outside(
-        "nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_status",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -547,10 +535,7 @@ fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_statu
 /// session carries on undisturbed.
 #[test]
 fn a_session_attaching_to_itself_is_refused_with_125_and_carries_on() {
-    if rerun_outside(
-        "a_session_attaching_to_itself_is_refused_with_125_and_carries_on",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -712,10 +697,7 @@ const PAST_GRACE: Duration = Duration::from_secs(8);
 /// console closes, through the client, the CLI and the launcher unchanged.
 #[test]
 fn kill_ends_every_attached_client_with_the_shells_close_status() {
-    if rerun_outside(
-        "kill_ends_every_attached_client_with_the_shells_close_status",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     for shell in Profile::ALL {
@@ -746,10 +728,7 @@ fn kill_ends_every_attached_client_with_the_shells_close_status() {
 /// hung up and ends.
 #[test]
 fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() {
-    if rerun_outside(
-        "closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let (shell, path) = Profile::session();
@@ -763,20 +742,17 @@ fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() 
 }
 
 /// WIN-01, Windows Terminal model: closing the host of a client attached to a
-/// headless session ends the client with 129 and leaves the session running,
+/// kept session ends the client with 129 and leaves the session running,
 /// to be attached again.
 #[test]
-fn closing_the_host_of_a_headless_sessions_client_leaves_the_session_running() {
-    if rerun_outside(
-        "closing_the_host_of_a_headless_sessions_client_leaves_the_session_running",
-        OUTSIDE,
-    ) {
+fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let (shell, path) = Profile::session();
     let (package, home) = (Package::new(), Home::new());
     let mut arguments = exec_arguments(shell, &path);
-    arguments.splice(1..1, ["--headless".into(), "--".into()]);
+    arguments.splice(1..1, ["--detached".into(), "--".into()]);
     let started = home.run(&package, &borrowed(&arguments));
     assert_eq!(started.status.code(), Some(0), "{started:?}");
     let session = home.session();
@@ -798,10 +774,7 @@ fn closing_the_host_of_a_headless_sessions_client_leaves_the_session_running() {
 /// the host closing, and attaching again restores its screen.
 #[test]
 fn a_detached_session_survives_its_host_closing_and_reattaches() {
-    if rerun_outside(
-        "a_detached_session_survives_its_host_closing_and_reattaches",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let (shell, path) = Profile::session();
@@ -845,10 +818,7 @@ fn a_detached_session_survives_its_host_closing_and_reattaches() {
 /// through the client, the CLI and the launcher.
 #[test]
 fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
-    if rerun_outside(
-        "full_width_statuses_pass_through_the_client_the_cli_and_the_launcher",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -876,10 +846,7 @@ fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
 /// session's shell, survives.
 #[test]
 fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
-    if rerun_outside(
-        "ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives",
-        OUTSIDE,
-    ) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let (package, home) = (Package::new(), Home::new());

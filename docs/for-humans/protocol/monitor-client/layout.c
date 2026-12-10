@@ -32,5 +32,5 @@ _Static_assert(sizeof(cm1_request) == 64 && sizeof(cm1_record) == 152,
                "request and record sizes unchanged");
 _Static_assert(CM1_SET_ANNOTATIONS == CM1_BREAK + 1, "next request tag");
 _Static_assert(CM1_ANNOTATIONS_RESULT == CM1_BREAK_SENT + 1, "next result tag");
-_Static_assert(CM1_ANNOTATIONS == CM1_DIAGNOSTIC + 1, "next record tag");
+_Static_assert(CM1_ANNOTATIONS == CM1_CLIPBOARD + 1, "next record tag");
 _Static_assert(CM1_COLOR_NONE == 0 && CM1_COLOR_WHITE == 7 && CM1_COLOR_BRIGHT_WHITE == 14, "colours");

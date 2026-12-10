@@ -2,6 +2,7 @@
 //! On Windows the PTY is a pseudoconsole of the bundled ConPTY (#317).
 
 mod args;
+mod clipboard;
 mod connection;
 pub mod control;
 #[cfg(unix)]
@@ -17,11 +18,7 @@ use climon2_platform::{
     daemon::{Readiness, ReadinessWriter},
     logging::{LogFile, Role},
 };
-use std::{
-    ffi::OsString,
-    io,
-    time::{Duration, Instant},
-};
+use std::{ffi::OsString, io, time::Instant};
 
 /// Run the private daemon invocation documented in this crate's README.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
@@ -91,7 +88,17 @@ fn prepared(
     readiness: &mut ReadinessWriter,
     log: &LogFile,
 ) -> Result<(), startup::Failure> {
+    startup::owned(options)?;
     startup::fault(log)?;
+    resourced(options, readiness, log)
+}
+
+/// Startup's resources, then the session.
+fn resourced(
+    options: &args::Options,
+    readiness: &mut ReadinessWriter,
+    log: &LogFile,
+) -> Result<(), startup::Failure> {
     let resources = startup::Resources::prepare(options)?;
     let exec_listener = pty::ExecListener::bind(options)?;
     let _stderr = startup::capture_diagnostics(log)?;
@@ -160,15 +167,6 @@ fn io_error(message: &'static str) -> io::Error {
 /// Whether `deadline` has passed by `now`; a deadline reached exactly has passed.
 fn passed(deadline: Instant, now: Instant) -> bool {
     deadline.saturating_duration_since(now).is_zero()
-}
-
-/// Whether an action done at `last` and paced to once per `period` is due again.
-#[cfg_attr(
-    not(unix),
-    expect(dead_code, reason = "only the Unix PTY paces its job-group looks")
-)]
-fn due(last: Instant, period: Duration) -> bool {
-    last.elapsed().checked_sub(period).is_some()
 }
 
 /// Nonblocking I/O: `WouldBlock` is no progress yet (`None`), never a failure.

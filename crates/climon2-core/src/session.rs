@@ -2,7 +2,7 @@
 use crate::{
     SessionId,
     exit::{INTERRUPTED, TERMINAL_GONE},
-    lifetime::Lifetime,
+    lifetime::Start,
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -71,15 +71,16 @@ impl SessionEnvironment {
 impl SessionEnvironment {
     /// What `exec` shows before it starts this session: nothing at top level
     /// or for a deliberate nested start; otherwise the nesting warning, and
-    /// for an ordinary session, whose client clears the screen, the prompt.
-    pub fn notice(&self, lifetime: Lifetime, start: NestedStart) -> Notice<'_> {
+    /// for a session `exec` attaches to, whose client clears the screen, the
+    /// prompt.
+    pub fn notice(&self, start: Start, nested: NestedStart) -> Notice<'_> {
         let Some(warning) = self.nested_warning.as_deref() else {
             return Notice::Quiet;
         };
-        match (start, lifetime) {
+        match (nested, start.attaches()) {
             (NestedStart::Deliberate, _) => Notice::Quiet,
-            (NestedStart::Warned, Lifetime::Headless) => Notice::Warn(warning),
-            (NestedStart::Warned, Lifetime::Ordinary) => Notice::Ask(warning),
+            (NestedStart::Warned, false) => Notice::Warn(warning),
+            (NestedStart::Warned, true) => Notice::Ask(warning),
         }
     }
 }
@@ -211,7 +212,10 @@ fn lookup<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a 
         .map(|(_, value)| value.as_os_str())
 }
 
-fn enclosing_depth(environment: &[(OsString, OsString)]) -> Option<u32> {
+/// The depth of the session that `environment` runs in, or none outside a
+/// session: a nonempty `CLIMON2_SESSION_ID` is a session, at the depth
+/// `CLIMON2_SESSION_DEPTH` gives, otherwise depth 1.
+pub fn enclosing_depth(environment: &[(OsString, OsString)]) -> Option<u32> {
     let id = lookup(environment, "CLIMON2_SESSION_ID")?;
     if id.is_empty() {
         return None;

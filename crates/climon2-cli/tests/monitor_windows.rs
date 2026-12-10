@@ -55,7 +55,7 @@ use windows_sys::Win32::{
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 
@@ -117,12 +117,12 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// Starts a headless session running [`WATCHED`] as `name`, and returns
+/// Starts a kept session running [`WATCHED`] as `name`, and returns
 /// its id.
-fn headless(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
+fn kept(package: &Package, home: &Home, pwsh: &Path, name: &str) -> String {
     let output =
         climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
-            .args(["exec", "--headless"])
+            .args(["exec", "--detached"])
             .arg(pwsh)
             .args([
                 "-NoLogo",
@@ -300,6 +300,8 @@ fn finish(home: &Home) {
 /// stdin and stdout the monitor refuses to start with the climon2 error
 /// code, and a missing monitor executable fails naming its version, with
 /// the logs, before anything starts.
+///
+/// CMD-01 (Contract) on Windows: bare `c2 monitor` and `c2 m` reach the monitor.
 #[test]
 fn the_monitor_needs_a_console_and_a_missing_one_names_its_version() {
     let (package, home) = (Package::new(), Home::new());
@@ -343,8 +345,8 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let alpha = headless(&package, &home, &pwsh, "Alpha");
-    let beta = headless(&package, &home, &pwsh, "Beta");
+    let alpha = kept(&package, &home, &pwsh, "Alpha");
+    let beta = kept(&package, &home, &pwsh, "Beta");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Alpha");
     keys_flow(&mut terminal, &home, "Alpha");
@@ -368,17 +370,14 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
 
 #[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_windows_terminal() {
-    let name =
-        "opens_lists_switches_and_types_only_into_the_selected_session_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
-    let name = "opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
     }
 }
@@ -395,7 +394,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Flood");
+    kept(&package, &home, &pwsh, "Flood");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Flood");
     keys_flow(&mut terminal, &home, "Flood");
@@ -427,8 +426,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
 
 #[test]
 fn a_host_that_stops_reading_recovers_once_it_reads_again_under_windows_terminal() {
-    let name = "a_host_that_stops_reading_recovers_once_it_reads_again_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         a_host_that_stops_reading_recovers_once_it_reads_again(HostModel::WindowsTerminal);
     }
 }
@@ -440,7 +438,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
     wait(&mut terminal, &home, &format!("SIZE {} {COLS}", ROWS - 1));
@@ -466,17 +464,14 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
 
 #[test]
 fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_windows_terminal() {
-    let name =
-        "resizing_redraws_the_monitor_and_resizes_the_selected_session_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         resizing_redraws_the_monitor_and_resizes_the_selected_session(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code() {
-    let name = "resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         resizing_redraws_the_monitor_and_resizes_the_selected_session(HostModel::VsCode);
     }
 }
@@ -489,10 +484,10 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
-    headless(&package, &home, &pwsh, "Beta");
+    kept(&package, &home, &pwsh, "Beta");
     glance(&mut terminal, &home, "Beta");
     report_state(&home, "Beta", "idle");
     let toast = terminal.wait_for_screen(TIMEOUT, |screen| {
@@ -539,17 +534,14 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
 
 #[test]
 fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal() {
-    let name =
-        "attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code() {
-    let name = "attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::VsCode);
     }
 }
@@ -562,7 +554,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let alpha = headless(&package, &home, &pwsh, "Alpha");
+    let alpha = kept(&package, &home, &pwsh, "Alpha");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
     terminal.close();
@@ -597,9 +589,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
 
 #[test]
 fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_windows_terminal() {
-    let name =
-        "closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         closing_the_console_ends_the_monitor_and_leaves_sessions_running(
             HostModel::WindowsTerminal,
         );
@@ -608,8 +598,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_window
 
 #[test]
 fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_vs_code() {
-    let name = "closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         closing_the_console_ends_the_monitor_and_leaves_sessions_running(HostModel::VsCode);
     }
 }
@@ -737,8 +726,7 @@ fn top_row_contains(terminal: &mut Terminal, home: &Home, text: &str) {
 /// did not show for this row, which is still open (see the pull request).
 #[test]
 fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
-    let name = "a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -756,7 +744,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     );
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
-    headless(&package, &home, &pwsh, "Alpha");
+    kept(&package, &home, &pwsh, "Alpha");
     terminal.send("\x1ds").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
         screen.lines().any(|line| line.starts_with(" ║Starting"))

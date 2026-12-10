@@ -21,12 +21,20 @@ pub fn outside_any_session(command: &mut CommandBuilder) {
     }
 }
 
-/// [`outside_any_session`] for a process run without a terminal.
+/// [`outside_any_session`] for a process run without a terminal, which
+/// gets a console of its own that no one sees, as a script run in a
+/// terminal has one. A test run with no console would otherwise give each
+/// console program it starts a new one, and creating it sometimes held the
+/// program back 13 to 15 seconds before it ran (LOSS-08's address edit by
+/// command; #388 saw the same in `climon2-measure`). A test run again
+/// outside every job ([`rerun_outside`](super::rerun_outside)) has a hidden
+/// console of its own since the relay starts it with one.
 pub fn process_outside_any_session(command: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
     for name in SESSION_VARIABLES.into_iter().chain([LOG_VARIABLE]) {
         command.env_remove(name);
     }
-    command
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
 }
 
 #[cfg(test)]

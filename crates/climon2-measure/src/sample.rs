@@ -1,6 +1,7 @@
 //! Process sampling: processor time, resident memory, threads and
 //! descriptors of each measured process, read from the operating system
-//! (Linux procfs, macOS `proc_pidinfo`), and the window's usage summary.
+//! (Linux procfs, macOS `proc_pidinfo`, Windows' process queries, where
+//! handles are the descriptors), and the window's usage summary.
 //! The parsers and the summary are pure.
 
 use std::{collections::BTreeMap, time::Duration};
@@ -194,6 +195,10 @@ pub fn descendants(roots: &[i32]) -> Vec<i32> {
     }
     found
 }
+
+#[cfg(windows)]
+#[path = "sample/windows.rs"]
+mod platform;
 
 #[cfg(target_os = "linux")]
 mod platform {

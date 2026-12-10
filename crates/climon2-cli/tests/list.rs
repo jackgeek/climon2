@@ -1,8 +1,13 @@
 #![cfg(unix)]
 
 use climon2_cli::list::{LiveSession, discover, json, table};
-use climon2_core::{SessionId, hello::HelloExtensions, metadata::SessionMetadata};
+use climon2_core::{
+    SessionId,
+    hello::HelloExtensions,
+    metadata::{SessionMetadata, SessionOrigin},
+};
 use climon2_platform::{logging, process, runtime};
+use climon2_test_term::TempHome;
 use std::{fs, io::Write};
 
 fn metadata(home: &std::path::Path, suffix: u8, created: &str) -> SessionMetadata {
@@ -51,7 +56,7 @@ fn save(home: &std::path::Path, metadata: &SessionMetadata) -> std::path::PathBu
 #[test]
 fn list_presentation_quotes_controls_and_fits_terminal_width() {
     assert_eq!(table(&[], 80).unwrap(), "No climon2 sessions running.\n");
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let first = metadata(home.path(), 1, "2026-10-28T07:21:02.930Z");
     let first_live = legacy(&first);
     let rendered = table(std::slice::from_ref(&first_live), 120).unwrap();
@@ -81,7 +86,7 @@ fn list_presentation_quotes_controls_and_fits_terminal_width() {
 /// #37, DSC-06 (CLI part): malformed metadata is hidden, warned about, and retained.
 #[test]
 fn malformed_metadata_is_hidden_warned_and_never_deleted() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let metadata = metadata(home.path(), 2, "2026-10-28T07:21:02.930Z");
     let path = save(home.path(), &metadata);
     fs::write(&path, b"not-json").unwrap();
@@ -106,7 +111,7 @@ fn malformed_metadata_is_hidden_warned_and_never_deleted() {
 /// protects files.
 #[test]
 fn stale_cleanup_requires_connection_refusal_and_proven_dead_identity() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let live = metadata(home.path(), 3, "2026-10-28T07:21:02.930Z");
     let mut reused = metadata(home.path(), 4, "2026-10-28T07:21:02.930Z");
     reused.daemon_start_time = 0;
@@ -130,7 +135,7 @@ fn stale_cleanup_requires_connection_refusal_and_proven_dead_identity() {
 #[cfg(target_os = "linux")]
 #[test]
 fn uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut metadata = metadata(home.path(), 29, "2026-10-28T07:21:02.930Z");
     metadata.daemon_linux_identity = None;
     let path = save(home.path(), &metadata);
@@ -150,7 +155,7 @@ fn uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained() {
 /// socket is not reported as a failed cleanup.
 #[test]
 fn already_missing_stale_socket_does_not_report_cleanup_failure() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut metadata = metadata(home.path(), 30, "2026-10-28T07:21:02.930Z");
     metadata.daemon_start_time = 0;
     if let Some(identity) = &mut metadata.daemon_linux_identity {
@@ -194,7 +199,7 @@ fn refusing_socket(path: &str) {
 #[test]
 fn gone_pid_is_stale_but_wrong_or_malformed_hello_never_is() {
     use climon2_core::protocol::read_frame;
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
     let pid = child.id();
     child.wait().unwrap();
@@ -279,7 +284,7 @@ fn list_args_fit_the_real_stdout_terminal_width() {
 #[test]
 fn list_created_column_uses_the_local_timezone() {
     if std::env::var_os("CLIMON2_TEST_LOCAL_LIST").is_some() {
-        let home = tempfile::tempdir().unwrap();
+        let home = TempHome::from(tempfile::tempdir().unwrap());
         let metadata = metadata(home.path(), 9, "2026-10-28T07:21:02.930Z");
         assert!(
             table(&[legacy(&metadata)], 200)
@@ -470,7 +475,7 @@ fn assert_failed_hello_retains_artifacts(
     serve: impl FnOnce(&mut runtime::SocketStream) + Send + 'static,
 ) {
     use std::time::{Duration, Instant};
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let metadata = metadata(home.path(), 7, "2026-10-28T07:21:02.930Z");
     let path = save(home.path(), &metadata);
     let listener = runtime::bind(std::path::Path::new(metadata.socket_path.as_str())).unwrap();
@@ -493,7 +498,7 @@ fn assert_failed_hello_retains_artifacts(
 /// target.
 #[test]
 fn stale_metadata_cannot_unlink_a_regular_file_as_a_socket() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut metadata = metadata(home.path(), 8, "2026-10-28T07:21:02.930Z");
     metadata.daemon_start_time = 0;
     if let Some(identity) = &mut metadata.daemon_linux_identity {
@@ -514,7 +519,7 @@ fn stale_metadata_cannot_unlink_a_regular_file_as_a_socket() {
 /// future fields.
 #[test]
 fn frozen_probes_are_concurrent_and_sort_newest_first() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let entries = [
         metadata(home.path(), 5, "2026-10-28T07:21:02.930Z"),
         metadata(home.path(), 6, "2026-10-28T07:22:02.930Z"),
@@ -553,7 +558,7 @@ fn frozen_probes_are_concurrent_and_sort_newest_first() {
 /// valid snapshot, otherwise `unknown` and `-`.
 #[test]
 fn list_shows_version_state_and_clients_only_when_advertised() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let state = serde_json::json!({"lifecycle":"terminating","attachments":2,"controlled":true});
     let mut current = metadata(home.path(), 20, "2026-10-28T07:21:02.930Z");
     current.climon2_version = "1.20.300".parse().unwrap();
@@ -599,7 +604,7 @@ fn list_shows_version_state_and_clients_only_when_advertised() {
 /// Section 1.11: each JSON object is the unchanged metadata plus `state`.
 #[test]
 fn list_json_adds_the_state_object_or_null() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let first = metadata(home.path(), 24, "2026-10-28T07:21:02.930Z");
     let second = metadata(home.path(), 25, "2026-10-28T07:21:02.930Z");
     let rendered = json(&[
@@ -626,7 +631,7 @@ fn list_json_adds_the_state_object_or_null() {
 #[test]
 fn malformed_hello_extensions_are_logged_and_the_session_stays_live() {
     use climon2_core::protocol::{Frame, read_frame, write_frame};
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let metadata = metadata(home.path(), 26, "2026-10-28T07:21:02.930Z");
     save(home.path(), &metadata);
     let listener = runtime::bind(std::path::Path::new(metadata.socket_path.as_str())).unwrap();
@@ -659,7 +664,7 @@ fn malformed_hello_extensions_are_logged_and_the_session_stays_live() {
 /// #37: shell-safe arguments are shown bare, and an empty argument as `''`.
 #[test]
 fn list_quotes_only_the_arguments_that_need_it() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut metadata = metadata(home.path(), 27, "2026-10-28T07:21:02.930Z");
     metadata.args = ["plain", "--flag=a/b.c", "", "two words"]
         .map(str::to_owned)
@@ -676,7 +681,7 @@ fn list_quotes_only_the_arguments_that_need_it() {
 /// up to the terminal's last cell, with the ellipsis there.
 #[test]
 fn list_args_that_exactly_fit_are_whole_and_one_cell_less_is_truncated() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::from(tempfile::tempdir().unwrap());
     let mut metadata = metadata(home.path(), 28, "2026-10-28T07:21:02.930Z");
     metadata.args = vec!["abcdefgh".to_owned()];
     let sessions = [legacy(&metadata)];
@@ -701,8 +706,9 @@ fn list_args_that_exactly_fit_are_whole_and_one_cell_less_is_truncated() {
 /// #77, DSC-06 (CLI part): discovery moved into `climon2-discovery`, and `list` still logs
 /// each probe's diagnostic in the general log once per session, at its old level, under the
 /// CLI's own target and with its errno: a hello from another session or a failed exchange,
-/// an unreachable socket, a session whose daemon still runs or whose identity is unknown,
-/// and a failed stale cleanup. Uncertain sessions keep their metadata.
+/// an unreachable socket, a session whose daemon still runs, was created elsewhere (#133) or
+/// has an unknown identity, and a failed stale cleanup. Uncertain sessions keep their
+/// metadata.
 #[test]
 fn every_probe_diagnostic_is_logged_once_with_its_errno() {
     use climon2_test_term::{Isolation, bin_path, exit_within, hello_peer, process_command};
@@ -731,7 +737,16 @@ fn every_probe_diagnostic_is_logged_once_with_its_errno() {
     if let Some(identity) = &mut stale.daemon_linux_identity {
         identity.start_ticks = 0;
     }
-    let files: Vec<_> = [&unreachable, &alive, &unknown, &stale]
+    let mut elsewhere = SessionMetadata {
+        session_id: metadata(&home, 37, created).session_id,
+        socket_path: metadata(&home, 37, created).socket_path,
+        ..stale.clone()
+    };
+    elsewhere.daemon_origin = Some(SessionOrigin {
+        machine_id: Some("another-machine".parse().unwrap()),
+        pid_namespace: None,
+    });
+    let files: Vec<_> = [&unreachable, &alive, &unknown, &stale, &elsewhere]
         .into_iter()
         .map(|metadata| save(&home, metadata))
         .collect();
@@ -776,6 +791,7 @@ fn every_probe_diagnostic_is_logged_once_with_its_errno() {
             libc::EPROTOTYPE
         ),
         "DEBUG climon2_cli::list: refused connection belongs to a live daemon\n".to_owned(),
+        "DEBUG climon2_cli::list: session created on another host is kept\n".to_owned(),
         " WARN climon2_cli::list: daemon identity is uncertain\n".to_owned(),
         format!(
             " WARN climon2_cli::list: stale session cleanup failed errno={}\n",

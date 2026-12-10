@@ -1,3 +1,6 @@
+//! The Unix runtime directory and its sockets: their modes, owners and
+//! refresh against tmp cleanup. Windows has no runtime directory of sockets.
+#![cfg(unix)]
 use climon2_core::SessionId;
 use climon2_platform::{peer, runtime};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -81,4 +84,8 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
         second_runtime.path().exists(),
         "runtime directories are never removed"
     );
+    // The product leaves them, so the test removes its own from /tmp.
+    for runtime in [first_runtime, second_runtime] {
+        fs::remove_dir(runtime.path()).unwrap();
+    }
 }

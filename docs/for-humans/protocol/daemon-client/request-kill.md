@@ -53,7 +53,7 @@ response keeps the row. Never automatically replay Kill; passive recovery may
 establish later definitive completion. Dismissal is run-local and blocks same-run
 rediscovery; fallback selection never acquires another session.
 Existing `c2 kill <session>` also terminates
-[headless sessions](../../../../GLOSSARY.md#sessions), whose zero-client lifetime
+[kept sessions](../../../../GLOSSARY.md#sessions), whose zero-client lifetime
 survives later attachment loss until completion or Kill; that is implemented,
 and `c2 kill` sends this standalone Kill through the client library. The
 [monitor](../../../../GLOSSARY.md#sessions)'s selector Delete implements the

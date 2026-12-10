@@ -654,13 +654,13 @@ the newest accepted passive registration, before final-participant
 [leave policy](../../../GLOSSARY.md#attachment-and-control). Registration alone does
 not take over a detached session. Committed termination overrides succession.
 No new native-crash survival guarantee is implied.
-[Headless sessions](../../../GLOSSARY.md#sessions) explicitly survive zero clients for
+[Kept sessions](../../../GLOSSARY.md#sessions) explicitly survive zero clients for
 their entire lifetime, including later attachment loss, until command completion
 or Kill; ordinary sessions retain leave policy.
-`c2 exec --headless <command> [args...]` returns only after daemon-confirmed
+`c2 exec --detached <command> [args...]` returns only after daemon-confirmed
 creation. This CLI spelling and lifetime, specified in
-[lifecycle](monitor/lifecycle.md#headless-creation-and-existing-cli-kill), are
-implemented, and existing CLI kill ends headless sessions. A headless session
+[lifecycle](monitor/lifecycle.md#kept-session-creation-and-existing-cli-kill), are
+implemented, and existing CLI kill ends kept sessions. A kept session
 without attachments reports the `detached` lifecycle.
 
 Keep selection identity through loss/completion/revocation/failed acquisition;
@@ -730,7 +730,7 @@ the session daemon (#86 to #92, #98) and the client library (#93 to #96, #98).
 The [lifecycle specification](monitor/lifecycle.md) agrees recovery,
 concurrent shutdown, truthful Leave/closure/outcome/cleanup/join evidence and
 bounded whole-process fail-stop, implemented by the monitor (#116, #118), and
-headless lifetime, which is implemented (#78).
+kept lifetime, which is implemented (#78).
 The [operational specification](monitor/operational-limits.md) agrees
 numerical budgets/rate limits/retry intervals/retention (#69); its status
 says which the monitor enforces (#116, #119, #120) and which it does not yet.

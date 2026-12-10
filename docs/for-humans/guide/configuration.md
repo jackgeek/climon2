@@ -20,7 +20,7 @@ bell = true             # false: no host bell when a toast's title first shows
 
 [monitor.limits.memory]
 total_bytes = 603979776
-client_bytes = 67108864
+client_bytes = 67174400
 history_bytes_per_session = 16777216
 history_bytes_total = 268435456
 queue_bytes_total = 67108864
@@ -31,8 +31,8 @@ max_rows = 10000
 [monitor.limits.resources]
 stack_bytes = 2097152
 max_workers_per_client = 2
-descriptors_per_client = 8
-descriptors_per_load = 4
+descriptors_per_client = 12
+descriptors_per_load = 12
 descriptor_headroom = 64
 release_bytes = 67108864
 
@@ -113,6 +113,15 @@ default. Fields climon2 does not know are ignored.
 one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
 Escape), and the two bindings cannot be the same key.
 
+**Clipboard.** When a program in a session copies text with OSC 52, the
+[monitor](monitor.md#copies) offers the copy and sends it to your clipboard
+only when you press the escape prefix then `c`; `c2 exec` and `c2 attach`
+drop copies. No setting changes this, and an old `client.clipboard` field
+is ignored like any other unknown field. Copies need
+`monitor.limits.transfer.drain_payload_bytes` of at least 65536 (the
+default) to reach the monitor. See
+[Clipboard copies](terminals.md#clipboard-copies).
+
 **Scrollback.** `scrollback.max_rows` (0 to 100000, default 10000) is how many
 rows of normal-screen history a session keeps for redrawing. It is set when the
 session starts; attaching never changes it. 0 keeps no history, but the screen
@@ -173,33 +182,58 @@ The limits must also fit together:
 - `ui.client_quantum_ms` must not be more than `ui.background_quantum_ms`, and
   `retry.initial_ms` not more than `retry.cap_ms`.
 
-`memory.client_bytes` is shared, per session, between the client library and
-the monitor's copy of the session's terminal (its **terminal model**). The
-library's share is its request and event queues, one wire frame, and its
-1048576-byte instance memory. That is 3407872 bytes by default, and it must fit
-inside `client_bytes`. The terminal model gets the rest.
+`memory.client_bytes` is shared, per session, between the client library,
+the session's last clipboard copy and the monitor's copy of the session's
+terminal (its **terminal model**). The library's share is its request and
+event queues, one wire frame, and its 1048576-byte instance memory: 3407872
+bytes by default. The copy takes 65536 bytes. Both must fit inside
+`client_bytes`, and the terminal model gets the rest.
 
 The monitor also refuses limits too small for one session's terminal model at
 the largest session size, 500x200. (`exec` does not check this.) Such a model
 needs 16966087 bytes for its current screen plus the history that holds its
 latest page. So:
 
-- `memory.client_bytes` must hold that plus the library's share (20373959
-  bytes by default).
+- `memory.client_bytes` must hold that plus the library's share and the
+  copy (20439495 bytes by default).
 - `memory.total_bytes` must hold all that plus the monitor's one shared parser
-  (22471111 bytes by default).
+  (22536647 bytes by default).
 - `memory.history_bytes_total` and `history_bytes_per_session` must hold that
   history: 12115200 bytes.
 
 The error names the first limit to raise. Limits that only just pass will let
 such a session in. But to redraw it next to its current model, the model's
 share of a client's memory needs at least 33932174 bytes (36029326 in the total
-with the parser, plus the library's share). The monitor redraws whenever the
+with the parser, plus the library's share and the copy). The monitor redraws whenever the
 session changes size.
 
-**Who reads what.** `exec` checks the whole file before it starts the session.
+## The relay
+
+The [relay](links.md#run-a-relay) reads its own two settings, `relay.listen`
+and `relay.limits`, from the same file:
+
+```toml
+[relay]
+listen = "127.0.0.1:7222"   # an IP address and a port; the default
+```
+
+`relay.listen` is where `c2 relay` listens. It must be an IP literal and a
+port, such as `127.0.0.1:7222` or `[::1]:7222`, never a host name. Port 0
+picks a free port, and the relay's screen shows the one it got. The
+`--listen` flag overrides it. The default is loopback, so nothing on the
+network can reach a relay until you choose an address.
+
+`relay.limits` takes the names, defaults and checks of `monitor.limits` where a
+field applies to a relay, except that `memory.total_bytes` defaults to 268435456.
+The [relay's limits](../behaviour/monitor/operational-limits.md#the-relays-limits)
+list which fields apply. The relay reads both settings once, when it starts.
+The monitor and the other commands ignore them.
+
+## Who reads what
+
+`exec` checks the whole file before it starts the session.
 `attach` checks only `client`. The monitor checks `client` and `monitor`.
-`list` and `kill` do not read the file.
+The relay reads `relay`. `list` and `kill` do not read the file.
 
 Any error exits 125 before anything starts. Errors include: bad TOML,
 repeated keys, wrong types, bad key names, two bindings on one key, values out of range, limits that do

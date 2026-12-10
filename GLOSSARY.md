@@ -37,7 +37,7 @@ A program that lets the user interact with one session at a time and switch betw
 _Avoid_: Dashboard, multiplexer, switcher
 
 **Monitor library**:
-The planned reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface and the web monitor are both built.
+The reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface is built and the planned web monitor will be.
 _Avoid_: Monitor core, monitor backend, engine
 
 **Virtual terminal**:
@@ -69,20 +69,19 @@ A session whose daemon answers the hello handshake with the matching session ID.
 _Avoid_: Running session, active session
 
 **Detached session**:
-A live session that keeps running with no attachments: an ordinary session after a deliberate detach, or a headless session whenever it has none.
+A live session that keeps running with no attachments: an ordinary session after a deliberate detach, or a kept session whenever it has none.
 _Avoid_: Disconnected session, completed session
 
-**Headless session**:
-A session explicitly created to run without an initial interactive client and to
-remain alive with zero clients, including after later clients leave.
-_Avoid_: Persistent session
+**Kept session**:
+A session explicitly created to remain alive with zero clients from creation on, however its last client leaves, until its command completes or it is killed; it may be attached at creation or start detached.
+_Avoid_: Headless session, persistent session
 
 **Ordinary session**:
 A session created with an initial interactive client, which survives zero clients only after a deliberate detach, not before its first attachment or after an unexpected loss of its last.
 _Avoid_: Normal session, regular session
 
 **Lifetime policy**:
-Whether a session is ordinary or headless, fixed when the session is created.
+Whether a session is ordinary or kept, fixed when the session is created.
 _Avoid_: Session mode, persistence
 
 **Capabilities**:
@@ -100,6 +99,10 @@ _Avoid_: Dead session, orphan
 **Session metadata**:
 The per-session record in climon2 home that describes a session and how to reach its daemon.
 _Avoid_: Session file, PTY file
+
+**Session origin**:
+The machine, and on Linux the PID namespace, where a session daemon was created, recorded in its session metadata; a session whose origin is another host's is never cleaned up.
+_Avoid_: Host, remote session, foreign session
 
 **Discovery pass**:
 One enumeration of the session metadata in a climon2 home, probing each session and classifying every entry as live, uncertain, stale or invalid.
@@ -230,6 +233,10 @@ _Avoid_: Auto-acknowledgement, acknowledgement on visibility
 Prefix+j: moving to the connected session whose pending attention changed most recently, decided when the key is pressed, never the session a notification named.
 _Avoid_: Next toast, notification target
 
+**Clipboard copy**:
+Text a session's command asked to put on the clipboard, which the session reports to its monitors by value instead of setting any clipboard; a monitor holds each session's last copy and writes it to the user's clipboard only when the user presses its consent key.
+_Avoid_: Clipboard sync, paste buffer, OSC 52 forwarding, clipboard pass-through
+
 **Host attention**:
 Whether any connected session needs attention, which a monitor reports to its host as its own program status, never by forwarding a session's.
 _Avoid_: Forwarded status, aggregate session status
@@ -318,7 +325,7 @@ _Avoid_: Reset, cleanup
 ## Monitor links
 
 **Monitor link**:
-A planned secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
+A secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
 _Avoid_: Tunnel, remote connection, bridge
 
 **Hub monitor**:
@@ -342,8 +349,28 @@ A numbered, frozen edition of everything two ends of a monitor link say to each 
 _Avoid_: Link version, protocol version
 
 **Pairing**:
-The remembered trust between one hub monitor and one relay, created by a link invitation and ended when either side forgets the other.
+The remembered trust between a hub's climon2 home and one relay, saved in that home and used by every monitor of it. A link invitation creates it, and it ends when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
+
+**Unreadable store**:
+A pairing store file whose open or read failed; never damaged and never empty.
+_Avoid_: Busy store, locked store, damaged store
+
+**Hub home**:
+A relay's remembered entry for one pairing: the climon2 home whose monitors may link with that relay, whatever number of them do.
+_Avoid_: Hub, hub machine, remembered hub
+
+**Linked monitor**:
+One monitor of a hub home, as a relay sees it while that monitor's link with the relay is established.
+_Avoid_: Connected monitor, hub connection, link holder
+
+**Monitor instance ID**:
+The random value that tells one running monitor apart from the other monitors of its climon2 home on a monitor link.
+_Avoid_: Monitor ID, monitor number, process ID
+
+**Key fingerprint**:
+The short form of a static public key that each side of a pairing shows its user, so the users of both machines can compare their screens.
+_Avoid_: Key hash, thumbprint, key ID
 
 **Remote session**:
 A session that a hub monitor reaches through a monitor link.
@@ -411,6 +438,10 @@ _Avoid_: Install directory, exe dir, `CLIMON2_EXE`
 **Climon2 home**:
 The directory where climon2 keeps its data; `~/.climon2` unless `CLIMON2_HOME` overrides it.
 _Avoid_: Data dir, state dir, config dir
+
+**Home owner**:
+The one host that a climon2 home belongs to, as the home's `owner` record names it: its stable machine ID, or on Linux without one its PID namespace. The first command claims a home without one, every other machine or container is refused, and `c2 home release` removes it.
+_Avoid_: Home host, lock, lease
 
 **Installer**:
 The program shipped in a release archive that places that release's version into a climon2 executable home and makes it the current version.

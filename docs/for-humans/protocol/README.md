@@ -35,17 +35,17 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [daemon-client/](daemon-client/README.md) | The frozen hello and wire revision 1 between a client and a session daemon. |
 | [monitor-client/](monitor-client/README.md) | The native revision-1 calls and records between the monitor and a client library. |
 | [monitor-host/](monitor-host/README.md) | The status reports and bell the monitor writes to its host. |
-| [monitor-link/](monitor-link/README.md) | The agreed, unimplemented link revision 1 between a hub monitor and a relay. |
+| [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
 
 ## Status and scope
 
 | Interface | Status | Reference |
 |---|---|---|
 | [Client](../../../GLOSSARY.md#sessions) to session daemon: [hello handshake](../../../GLOSSARY.md#sessions) | Implemented and frozen | [Request](daemon-client/hello-request.md) and [reply](daemon-client/hello-reply.md). |
-| Client to session daemon: after hello | Wire revision 1 only, agreed and partly implemented; the version-private protocol it replaced is retired ([#104](https://github.com/jackgeek/climon2/issues/104)). Session daemons serve passive monitor connections, interactive attachments and standalone Kill, with the command's final result, heuristic `status-v1` status and acknowledgement, `notification-v1` notifications and `progress-v1` progress ([#98](https://github.com/jackgeek/climon2/issues/98)), and monitors that acquire and inherit control with [canonical presentation](../../../GLOSSARY.md#restoration-and-presentation) | [Post-hello boundary](daemon-client/post-hello.md), [complete wire rules](daemon-client/README.md). |
+| Client to session daemon: after hello | Wire revision 1 only, agreed and partly implemented; the version-private protocol it replaced is retired ([#104](https://github.com/jackgeek/climon2/issues/104)). Session daemons serve passive monitor connections, interactive attachments and standalone Kill, with the command's final result, heuristic `status-v1` status and acknowledgement, `notification-v1` notifications and `progress-v1` progress ([#98](https://github.com/jackgeek/climon2/issues/98)), `clipboard-v1` copies ([#476](https://github.com/jackgeek/climon2/issues/476)), and monitors that acquire and inherit control with [canonical presentation](../../../GLOSSARY.md#restoration-and-presentation) | [Post-hello boundary](daemon-client/post-hello.md), [complete wire rules](daemon-client/README.md). |
 | Monitor to [client library](../../../GLOSSARY.md#sessions) | Complete native revision-1 specification agreed. The library implements its [compatibility check](monitor-client/request-hello.md) bootstrap and description ([#75](https://github.com/jackgeek/climon2/issues/75)) and the instance lifecycle of its [function table](TERMS.md#function-table) ([#85](https://github.com/jackgeek/climon2/issues/85)), opens [passive monitor connections](../../../GLOSSARY.md#attachment-and-control) through monitor-mode Open, Leave and their records ([#93](https://github.com/jackgeek/climon2/issues/93)), takes control and relays display through interactive Open, Acquire, Input, Resize, Ready, Focus and the control, restoration, Display and Geometry records ([#94](https://github.com/jackgeek/climon2/issues/94)), relays status with Set viewing and Acknowledge ([#95](https://github.com/jackgeek/climon2/issues/95)), and relays Command final and Kill on its own auxiliary connection ([#96](https://github.com/jackgeek/climon2/issues/96)), and relays notifications and progress ([#98](https://github.com/jackgeek/climon2/issues/98)). The shared loader that finds, opens and validates libraries is implemented ([#84](https://github.com/jackgeek/climon2/issues/84)). The monitor loads libraries through it and opens one passive client per live session ([#106](https://github.com/jackgeek/climon2/issues/106)), and acquires the session selected with Enter, applying its restorations and submitting Ready and Resize ([#108](https://github.com/jackgeek/climon2/issues/108)), Input ([#109](https://github.com/jackgeek/climon2/issues/109), [#111](https://github.com/jackgeek/climon2/issues/111)) and Focus ([#111](https://github.com/jackgeek/climon2/issues/111)); it reports viewing and acknowledges attention ([#114](https://github.com/jackgeek/climon2/issues/114)), retries lost clients passively ([#116](https://github.com/jackgeek/climon2/issues/116)), sends Kill for Delete ([#117](https://github.com/jackgeek/climon2/issues/117)), shuts every instance down with Leave ([#118](https://github.com/jackgeek/climon2/issues/118)) and reserves each load and client before admitting it ([#120](https://github.com/jackgeek/climon2/issues/120)). | [Library embedding](library-embedding.md), [native contract/header/examples](monitor-client/README.md), and [shared communication contract](#shared-in-process-communication-contract). |
 | [Client executable](../../../GLOSSARY.md#sessions) to same-release library | Same-release loading implemented: the client executable loads its own version folder's library through the shared loader and drives ordinary attach (interactive Open, Input, Resize, Acquire, Ready and Leave, requiring only `daemon-wire-v1`; [#101](https://github.com/jackgeek/climon2/issues/101)), with Set viewing and one Acknowledge after an explicit attach or takeover when `status-v1` is selected ([#102](https://github.com/jackgeek/climon2/issues/102)), and kill ([#100](https://github.com/jackgeek/climon2/issues/100)) through it, with a fixed `cm1_limits` table. On Windows it drives only kill so far ([#318](https://github.com/jackgeek/climon2/issues/318)) | [Library embedding](library-embedding.md). |
-| Monitor to [host](../../../GLOSSARY.md#sessions) | Program-status advertising ([#114](https://github.com/jackgeek/climon2/issues/114)) and the toast bell ([#115](https://github.com/jackgeek/climon2/issues/115)) implemented | [Reports and bell](#monitor-to-host-status-and-bell). |
+| Monitor to [host](../../../GLOSSARY.md#sessions) | Program-status advertising ([#114](https://github.com/jackgeek/climon2/issues/114)), the toast bell ([#115](https://github.com/jackgeek/climon2/issues/115)) and clipboard writes on the consent key ([#476](https://github.com/jackgeek/climon2/issues/476)) implemented | [Reports and bell](#monitor-to-host-status-and-bell). |
 
 Current local runtime communication is implemented on macOS and x86_64
 GNU/Linux. The frozen [session metadata](../../../GLOSSARY.md#sessions)
@@ -59,7 +59,7 @@ through the shared loader ([#84](https://github.com/jackgeek/climon2/issues/84),
 agreed Linux in-process loading in the
 [embedding design](library-embedding.md#artifact-and-dependency-lookup): the
 monitor and its client library ship on both systems in the same release.
-On x86-64 Windows, session daemons host headless sessions
+On x86-64 Windows, session daemons host kept sessions
 ([#317](https://github.com/jackgeek/climon2/issues/317)) and the client
 executable drives its `climon2_client.dll` for `c2 kill`
 ([#318](https://github.com/jackgeek/climon2/issues/318)). Ordinary attach
@@ -117,7 +117,7 @@ The [agreed daemon wire](daemon-client/README.md) is portable, independent of
 today's local private sockets, but it never crosses a machine boundary. A
 [hub monitor](../../../GLOSSARY.md#monitor-links) reaches another machine's
 sessions through a [relay](../../../GLOSSARY.md#monitor-links) over
-[TCP/IP](TERMS.md#tcpip), using the agreed and unimplemented
+[TCP/IP](TERMS.md#tcpip), using the agreed and unreleased
 [monitor link protocol](monitor-link/README.md); the relay is an ordinary
 client of its own machine's daemons. Future [WebSocket](TERMS.md#websocket)
 forwarding feeds xterm.js in a browser, not a native library in that
@@ -126,24 +126,24 @@ browser, and its routing and security remain unresolved. The
 There is no initial application checksum; only a future negotiated integrity
 revision could add one if chosen.
 
-`c2 exec --headless <command> [args...]` creates a
-[headless session](../../../GLOSSARY.md#sessions) without an interactive client. It
+`c2 exec --detached <command> [args...]` creates a
+[kept session](../../../GLOSSARY.md#sessions) without an interactive client. It
 prints the [session ID](../../../GLOSSARY.md#protocol-and-plugin-concepts) and
 succeeds only after daemon-confirmed creation. The
 session's zero-client survival lasts until command completion or explicit
 [Kill](../../../GLOSSARY.md#attachment-and-control), including after later
 [attachment](../../../GLOSSARY.md#attachment-and-control) loss. This CLI spelling
 and lifetime are implemented as agreed in the
-[lifecycle](../behaviour/monitor/lifecycle.md#headless-creation-and-existing-cli-kill).
-The CLI passes the headless [lifetime policy](../../../GLOSSARY.md#sessions) to its
+[lifecycle](../behaviour/monitor/lifecycle.md#kept-session-creation-and-existing-cli-kill).
+The CLI passes the kept [lifetime policy](../../../GLOSSARY.md#sessions) to its
 same-release daemon as a private startup argument; no wire message or field is
 added. Its [hello reply](daemon-client/hello-reply.md) reports `detached`
-whenever it has no attachment. Existing `c2 kill <session>` ends headless sessions; no
+whenever it has no attachment. Existing `c2 kill <session>` ends kept sessions; no
 duplicate command is added. [Ordinary sessions](../../../GLOSSARY.md#sessions) retain
 [leave policy](../../../GLOSSARY.md#attachment-and-control), and this exception does
 not make all sessions persistent. Succession to
 [passive monitor connections](../../../GLOSSARY.md#attachment-and-control) also
-applies to headless sessions under
+applies to kept sessions under
 [wire revision 1](daemon-client/README.md)
 ([#89](https://github.com/jackgeek/climon2/issues/89)).
 
@@ -210,7 +210,11 @@ first frame, each change after the frame that shows it, and the root
 `clear` after it releases the host on exit. It rings the bell
 ([#115](https://github.com/jackgeek/climon2/issues/115)) once for each toast,
 after the frame that first shows its full title has been written, unless
-`monitor.bell` is false.
+`monitor.bell` is false. It writes a session's
+[clipboard copy](../../../GLOSSARY.md#status-and-attention) to the host's
+clipboard only on the user's consent key
+([#476](https://github.com/jackgeek/climon2/issues/476)), never asking the
+host anything.
 
 | Monitor -> host operation | When | Reference |
 |---|---|---|
@@ -218,6 +222,7 @@ after the frame that first shows its full title has been written, unless
 | Root `working` | Monitoring continues without pending attention | [Monitoring report](monitor-host/report-monitoring.md). |
 | Root `clear` | Orderly exit cleanup; attempted before a fail-stop | [Clear report](monitor-host/report-clear.md). |
 | Bell | Each toast's full title is first written, if configured on | [Bell](monitor-host/bell.md). |
+| Clipboard write | Prefix+c with a copy held | [Clipboard write](monitor-host/clipboard-write.md). |
 
 Upstream framing/field/record limits and unknown-key behavior apply.
 These fixed reports fit the existing supported states; no new negotiation,
@@ -675,7 +680,7 @@ contracts and remaining open decisions are distinguished below:
 |---|---|
 | [Daemon wire #67](https://github.com/jackgeek/climon2/issues/67) | Agreed [wire revision 1](daemon-client/README.md), partly implemented: passive monitor connections ([#86](https://github.com/jackgeek/climon2/issues/86)), interactive attachments with optional core Focus ([#87](https://github.com/jackgeek/climon2/issues/87)), Command final with standalone Kill ([#88](https://github.com/jackgeek/climon2/issues/88)), heuristic `status-v1` with Set viewing and Acknowledge ([#91](https://github.com/jackgeek/climon2/issues/91)), explicit and fallback status from program status and shell markers ([#92](https://github.com/jackgeek/climon2/issues/92)), monitors that acquire and inherit control ([#89](https://github.com/jackgeek/climon2/issues/89)), and notifications and progress ([#98](https://github.com/jackgeek/climon2/issues/98)). No remaining schema decision is delegated back to #67. |
 | [Terminal integration #63](https://github.com/jackgeek/climon2/issues/63) | Agreed [terminal contract](terminal-integration.md), including canonical monitor geometry and optional core Focus; session daemons implement wire Focus ([#87](https://github.com/jackgeek/climon2/issues/87)) and canonical monitor-mode presentation ([#89](https://github.com/jackgeek/climon2/issues/89)); the monitor implements selection, painting, input, paste, mouse and focus ([#108](https://github.com/jackgeek/climon2/issues/108) to [#111](https://github.com/jackgeek/climon2/issues/111)), history ([#112](https://github.com/jackgeek/climon2/issues/112)), the selector ([#113](https://github.com/jackgeek/climon2/issues/113)), attention jump, hints and host reports ([#114](https://github.com/jackgeek/climon2/issues/114)), toasts ([#115](https://github.com/jackgeek/climon2/issues/115)) and read-only history with recovery ([#116](https://github.com/jackgeek/climon2/issues/116)). Numeric transfer budgets and native declarations are agreed in #69/#71; the client library implements the native declarations and its limits ([#99](https://github.com/jackgeek/climon2/issues/99)), and the monitor its budgets ([#119](https://github.com/jackgeek/climon2/issues/119), [#120](https://github.com/jackgeek/climon2/issues/120)). |
-| [Lifecycle #61](https://github.com/jackgeek/climon2/issues/61) | Agreed [lifecycle contract](../behaviour/monitor/lifecycle.md), implemented by the monitor: exponential passive recovery ([#116](https://github.com/jackgeek/climon2/issues/116)), Delete/removal ([#117](https://github.com/jackgeek/climon2/issues/117)), concurrent truthful shutdown and bounded whole-process fail-stop ([#118](https://github.com/jackgeek/climon2/issues/118)). Headless creation and lifetime are implemented. Not implemented: the coordinated failure when required identities cannot be retained. Numerical schedules remain #69; no general native-crash survival guarantee. |
+| [Lifecycle #61](https://github.com/jackgeek/climon2/issues/61) | Agreed [lifecycle contract](../behaviour/monitor/lifecycle.md), implemented by the monitor: exponential passive recovery ([#116](https://github.com/jackgeek/climon2/issues/116)), Delete/removal ([#117](https://github.com/jackgeek/climon2/issues/117)), concurrent truthful shutdown and bounded whole-process fail-stop ([#118](https://github.com/jackgeek/climon2/issues/118)). Kept-session creation and lifetime are implemented. Not implemented: the coordinated failure when required identities cannot be retained. Numerical schedules remain #69; no general native-crash survival guarantee. |
 | [Operational limits #69](https://github.com/jackgeek/climon2/issues/69) | Agreed [numerical specification](../behaviour/monitor/operational-limits.md). Its `monitor.limits` configuration is validated by the monitor and `exec` and reported by the monitor ([#82](https://github.com/jackgeek/climon2/issues/82)); `exec` passes the notification assembly limits to the session daemon, which enforces them with the release-constant notification text and record bounds ([#98](https://github.com/jackgeek/climon2/issues/98)). The monitor alone also refuses limits that cannot hold one session's mandatory current model and recent page ([#167](https://github.com/jackgeek/climon2/issues/167)); the monitor reserves each release load and client create against `memory.total_bytes`, the operating-system descriptor limit and the `resources` reservations, raised to a loaded release's qualified requirements, and starts clients fairly ([#120](https://github.com/jackgeek/climon2/issues/120)); it bounds discovery ([#106](https://github.com/jackgeek/climon2/issues/106)), retries ([#116](https://github.com/jackgeek/climon2/issues/116)), shutdown ([#118](https://github.com/jackgeek/climon2/issues/118)), and history, reports in flight and cadence ([#119](https://github.com/jackgeek/climon2/issues/119)). Not implemented: what the [specification's status](../behaviour/monitor/operational-limits.md) leaves out, such as `discovery.stall_ms`, refusing a live model's growth for aggregate pressure before allocation, and charging renderer, search, toast and identity state. |
 | [Interface schemas #71](https://github.com/jackgeek/climon2/issues/71) | Agreed [native revision 1](monitor-client/README.md), header, operation/event schemas, ownership/cleanup calls, errors, limits/measurements and C examples. The client library implements every revision-1 family except plugin extensions, as the [native status](monitor-client/README.md) lists. Declaration checks do not replace future real same/mixed-release compatibility/rejection evidence. |
 | [Linux integration #125](https://github.com/jackgeek/climon2/issues/125) | Agreed Linux loading in the [embedding design](library-embedding.md#artifact-and-dependency-lookup) and [native revision 1](monitor-client/README.md). Every Linux release ships `libclimon2_client.so` as one self-contained library, and release checks enforce its single export, no [soname](TERMS.md#soname), [RPATH or RUNPATH](TERMS.md#rpath-and-runpath), and [glibc](TERMS.md#glibc)-only dependencies ([#75](https://github.com/jackgeek/climon2/issues/75)). Its notification descriptor is one close-on-exec, nonblocking `eventfd` ([#85](https://github.com/jackgeek/climon2/issues/85)). The monitor loads it by exact path ([#106](https://github.com/jackgeek/climon2/issues/106)). Release qualification ([#122](https://github.com/jackgeek/climon2/issues/122)) runs on Linux alongside both macOS architectures; no release has been qualified yet. |
@@ -807,7 +812,7 @@ alone do not provide retry safety or exactly-once execution.
 - [Define monitor exit and failure behavior](https://github.com/jackgeek/climon2/issues/61):
   agreed [lifecycle](../behaviour/monitor/lifecycle.md), implemented by the monitor:
   recovery ([#116](https://github.com/jackgeek/climon2/issues/116)), selector removal ([#117](https://github.com/jackgeek/climon2/issues/117)), and concurrent
-  shutdown/fail-stop with truthful outcomes ([#118](https://github.com/jackgeek/climon2/issues/118)). Its headless
+  shutdown/fail-stop with truthful outcomes ([#118](https://github.com/jackgeek/climon2/issues/118)). Its kept-session
   zero-client lifetime is implemented.
 - [Define monitor operational limits](https://github.com/jackgeek/climon2/issues/69):
   agreed [numerical bounds, progress, admission and exhaustion](../behaviour/monitor/operational-limits.md),
