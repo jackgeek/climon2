@@ -270,10 +270,11 @@ connects to the session again when the link returns. Anything you typed while
 the link was down is not sent, and neither is a copy the session made. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
 The first monitor the relay answers with "not paired" marks the relay in the
-home's store. Within a second every monitor that is not linked shows
-`Pair again` and stops dialling, and so does a monitor you start later. A
-monitor whose link is up keeps it until the relay closes it, and then shows
-`Pair again` as well. One new pairing clears the mark for all of them.
+home's store. Within a second every monitor of the home shows `Pair again`,
+and none dials the relay, nor does a monitor you start later. A monitor whose
+link is still up keeps that link until the relay closes it, and meanwhile the
+relay's sessions stay listed and usable over it. One new pairing clears the
+mark for all of them.
 
 ## Limits
 

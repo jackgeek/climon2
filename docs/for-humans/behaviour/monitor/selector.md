@@ -138,8 +138,10 @@ the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
 `Relay full`, `Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
 them, `Pair again` for a relay that no longer remembers this monitor, and
 `Dialling` while a dial is under way and until a dial says how it went. A
-relay marked as forgotten by its relay shows `Pair again` only when its monitor
-has no link up: an established link stays until the relay closes it. Up and Down move the highlight. A
+relay marked as forgotten by its relay shows `Pair again` at once, in every
+monitor of the home. A monitor whose link to it is still up keeps listing that
+relay's sessions, usable over the link, until the relay closes it. Up and Down
+move the highlight. A
 detail strip under the table gives the highlighted relay's key fingerprint and
 pairing date and, while its link is down, the reason and what happens next, as
 the selector's status strip says them. A key bar under that lists what applies
