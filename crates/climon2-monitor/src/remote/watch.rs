@@ -28,7 +28,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the watcher rests between two looks at the store, on its
@@ -97,9 +97,7 @@ impl Snapshots {
     pub(super) fn after(&self, seen: u64, done: impl Fn() -> bool) {
         while self.latest().look == seen && !done() {
             let latest = self.latest.lock().expect("no holder panics");
-            if latest.look == seen {
-                let _ = self.publishing.wait_timeout(latest, TICK);
-            }
+            let _ = self.publishing.wait_timeout(latest, TICK);
         }
     }
 
@@ -113,9 +111,8 @@ impl Snapshots {
         *self.failure.lock().expect("no holder panics") = failure;
     }
 
-    /// Waits `rest` on `clock`, or until a look is asked for.
-    fn rest(&self, clock: &dyn Clock, rest: Duration) {
-        let until = clock.now() + rest;
+    /// Waits until `clock` reads `until`, or until a look is asked for.
+    fn rest(&self, clock: &dyn Clock, until: Instant) {
         let mut asked = self.asked.lock().expect("no holder panics");
         while !*asked && clock.now() < until {
             asked = self
@@ -282,7 +279,7 @@ impl Watcher {
     ) -> io::Result<thread::JoinHandle<()>> {
         let run = move || {
             while !self.stopping.load(Ordering::Relaxed) {
-                self.snapshots.rest(&*self.clock, LOOK);
+                self.snapshots.rest(&*self.clock, self.clock.now() + LOOK);
                 self.turn();
             }
         };
@@ -581,6 +578,28 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
+    /// #790: the watcher's rest is measured on its clock alone. On a
+    /// clock that stands still it ends only once the clock has moved on by
+    /// the whole rest, not a moment before: so a test that moves the clock
+    /// holds the bound of one second.
+    #[test]
+    fn the_watchers_rest_ends_when_its_clock_has_moved_on_by_the_rest() {
+        let snapshots = Arc::new(Snapshots::default());
+        let clock = super::super::tests::Still::new();
+        let until = clock.now() + LOOK;
+        let (resting, on) = (Arc::clone(&snapshots), Arc::clone(&clock));
+        let rest = thread::spawn(move || resting.rest(&*on, until));
+        clock.advance(LOOK - Duration::from_millis(1));
+        assert!(!rest.is_finished(), "rested before its clock moved on");
+        clock.advance(Duration::from_millis(1));
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        while !rest.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "still resting");
+            thread::sleep(TICK);
+        }
+        rest.join().unwrap();
+    }
+
     /// The watcher publishes a good look, keeps the last one through a
     /// failed look, and rests until a look is asked for.
     #[test]
@@ -598,11 +617,18 @@ mod tests {
 
         snapshots.look_now();
         // A rest asked to end already ends at once, however long it is.
-        snapshots.rest(&crate::monitor::System, Duration::from_secs(3600));
+        snapshots.rest(
+            &crate::monitor::System,
+            Instant::now() + Duration::from_secs(3600),
+        );
         assert!(!*snapshots.asked.lock().unwrap(), "the ask was used up");
         let waiting = Arc::clone(&snapshots);
-        let rest =
-            thread::spawn(move || waiting.rest(&crate::monitor::System, Duration::from_secs(3600)));
+        let rest = thread::spawn(move || {
+            waiting.rest(
+                &crate::monitor::System,
+                Instant::now() + Duration::from_secs(3600),
+            )
+        });
         while !rest.is_finished() {
             snapshots.look_now();
             thread::yield_now();
