@@ -462,7 +462,12 @@ seconds have passed. The reasons with `Relay full` and with `Awaiting
 resources` from the relay's budget name `c2 monitor list`, checked at the
 Monitor layer for HOME-04 and HOME-05.
 
-Not built yet: HOME-09 at the Fault layer.
+HOME-09 is built at the Fault layer too: a link peer stand-in plays the
+relay, so the test decides when its Close comes, and the test marks the
+record as the monitor answered "not paired" does. The linked monitor keeps
+its link, shows `Pair again` and logs one warning; when the stand-in closes
+the link as "not paired" it ends and the monitor dials no more. Like the
+other Fault rows it runs on Linux and macOS.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor's watcher reads the store again every quarter of a second on a
