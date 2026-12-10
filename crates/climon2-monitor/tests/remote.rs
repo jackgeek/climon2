@@ -12,8 +12,10 @@ use common::*;
 use std::time::{Duration, Instant};
 
 /// A redial wait long enough that a dial made without waiting is told
-/// apart from one made after it.
-const SLOW_REDIAL: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
+/// apart from one made after it, with no jitter, which would otherwise
+/// shorten it by up to a fifth.
+const SLOW_REDIAL: &str =
+    r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000, "jitter_percent": 0}}}}"#;
 
 /// ADV-05 and SEL-04 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
