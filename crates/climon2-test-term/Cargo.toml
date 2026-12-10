@@ -12,6 +12,9 @@ workspace = true
 climon2-core = { path = "../climon2-core" }
 alacritty_terminal = { version = "0.26.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
+# Only to read the private keys in a home's key files, for the blanket
+# checks (#515).
+serde_json.workspace = true
 tempfile = "3"
 
 # The product crates with their test hooks, for the Unix PTY host and its
@@ -21,7 +24,8 @@ climon2-cli = { path = "../climon2-cli", features = ["test-hooks"] }
 climon2-client = { path = "../climon2-client", features = ["test-hooks"] }
 climon2-daemon = { path = "../climon2-daemon", features = ["test-hooks"] }
 climon2-install = { path = "../climon2-install", features = ["test-hooks"] }
-climon2-monitor = { path = "../climon2-monitor", features = ["test-hooks"] }
+climon2-monitor-tui = { path = "../climon2-monitor-tui", features = ["test-hooks"] }
+climon2-relay = { path = "../climon2-relay", features = ["test-hooks"] }
 nix = { version = "0.31", features = ["signal", "process", "term", "fs", "user"] }
 climon2-platform = { path = "../climon2-platform" }
 
@@ -34,6 +38,7 @@ sha2 = "0.10"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_JobObjects",

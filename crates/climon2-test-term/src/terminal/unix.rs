@@ -29,7 +29,12 @@ pub struct Terminal {
     pub(crate) screen: SharedScreen,
     pid: Pid,
     exit: Option<i32>,
+    /// What checks the program's output once it is over.
+    on_drop: Option<OutputCheck>,
 }
+
+/// A check of everything a program wrote to its terminal.
+type OutputCheck = Box<dyn FnOnce(&[u8]) + Send>;
 
 /// The `SHELL` every harness spawn carries: the test process's own, or
 /// `/bin/sh` when it has none. A command without `SHELL` makes portable-pty
@@ -105,6 +110,7 @@ impl Terminal {
             screen,
             pid,
             exit: None,
+            on_drop: None,
         })
     }
 
@@ -170,11 +176,14 @@ impl Terminal {
 
     /// Waits until a program's write to this terminal would wait, its
     /// buffer full while [`Terminal::stop_reading`] holds the host's
-    /// reading, as the terminal device itself reports.
+    /// reading, as the terminal device itself reports. A program that waits
+    /// inside its write holds the terminal's write lock until the host
+    /// reads, so this suits programs that write without waiting, as the
+    /// monitor does (#285).
     pub fn wait_for_output_blocked(&self, timeout: Duration) -> io::Result<()> {
         let device = self.opened(std::fs::OpenOptions::new().write(true))?;
         let deadline = Instant::now() + timeout;
-        while writable(&device)? {
+        while !full(&device)? {
             if Instant::now() >= deadline {
                 return Err(self
                     .screen
@@ -322,6 +331,20 @@ fn unread(device: &std::fs::File) -> io::Result<usize> {
     usize::try_from(count).map_err(io::Error::other)
 }
 
+/// Whether the terminal's buffer is full: no write to it is under way,
+/// yet a write would take nothing. Linux reports a terminal unwritable
+/// while any write to it is under way, holding its write lock, however much
+/// room is left, and a loaded host can deschedule that write midway for
+/// milliseconds. A write of nothing through the nonblocking `device` is
+/// refused while one is, and writes nothing otherwise.
+fn full(device: &std::fs::File) -> io::Result<bool> {
+    match nix::unistd::write(device, &[]) {
+        Ok(_) => Ok(!writable(device)?),
+        Err(Errno::EAGAIN) => Ok(false),
+        Err(error) => Err(io::Error::from(error)),
+    }
+}
+
 /// Whether a write to `device` would take bytes now.
 fn writable(device: &std::fs::File) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
@@ -357,8 +380,22 @@ fn pty_size(rows: u16, cols: u16) -> io::Result<PtySize> {
     })
 }
 
+impl Terminal {
+    /// Runs `check` on the most recent output bytes ([`Terminal::received`])
+    /// when this terminal is dropped, unless the test has already failed:
+    /// the blanket checks of a hub monitor's output (#515).
+    pub fn check_on_drop(&mut self, check: impl FnOnce(&[u8]) + Send + 'static) {
+        self.on_drop = Some(Box::new(check));
+    }
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
+        if let Some(check) = self.on_drop.take()
+            && !thread::panicking()
+        {
+            check(&self.received());
+        }
         if let Err(error) = self.poll_exit() {
             eprintln!("PTY child {} status failed: {error}", self.pid);
         }

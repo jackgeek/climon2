@@ -23,19 +23,42 @@ use syn::{
 
 /// Paths outside the registered Windows files whose changes run the Windows
 /// jobs regardless of the switch: the harness's Windows host and its tests,
-/// the installer's Windows tests, the Windows dist and download script whose
-/// zip the Archive job tests, the pinned downloads, the workflows and xtask's
-/// quality code, including what the Windows gate builds xtask from and its
+/// the installer's Windows tests, the relay's packaged tests, the link peers the
+/// Windows link suites drive (#549, #550), the Windows dist and
+/// download script whose zip the Archive job tests, the pinned downloads, the
+/// workflows and xtask's quality code, including what the Windows gate builds xtask from and its
 /// probes' fixtures.
 const WINDOWS_TRIGGERS: &[&str] = &[
     ".github/",
     "crates/climon2-cli/tests/attach_deadline_windows.rs",
     "crates/climon2-cli/tests/exec_windows.rs",
     "crates/climon2-cli/tests/monitor_windows.rs",
+    "crates/climon2-cli/tests/monitor_links_windows.rs",
     "crates/climon2-cli/tests/packaged_windows.rs",
+    "crates/climon2-cli/tests/relay_windows.rs",
+    // The Pair layer's Windows suites (#550), and its content fixtures (#552).
+    "crates/climon2-cli/tests/authority_windows.rs",
+    "crates/climon2-cli/tests/capture_content_windows.rs",
+    "crates/climon2-cli/tests/commands_windows.rs",
+    "crates/climon2-cli/tests/content_windows.rs",
+    "crates/climon2-cli/tests/dialog_windows.rs",
+    "crates/climon2-cli/tests/forget_windows.rs",
+    "crates/climon2-cli/tests/gaps_windows.rs",
+    "crates/climon2-cli/tests/hostile_windows.rs",
+    "crates/climon2-cli/tests/limits_windows.rs",
+    "crates/climon2-cli/tests/loss_windows.rs",
+    "crates/climon2-cli/tests/pair_windows.rs",
+    "crates/climon2-cli/tests/records_windows.rs",
+    "crates/climon2-cli/tests/remote_windows.rs",
+    "crates/climon2-cli/tests/revisions_windows.rs",
+    "crates/climon2-cli/tests/security_windows.rs",
+    "crates/climon2-cli/tests/streams_windows.rs",
+    "crates/climon2-cli/tests/upgrade_windows.rs",
     "crates/climon2-cli/tests/support/",
     "crates/climon2-install/tests/archive_windows.rs",
     "crates/climon2-install/tests/windows.rs",
+    "crates/climon2-link-peers/",
+    "crates/climon2-relay/tests/",
     "crates/climon2-cli/tests/host_models_windows.rs",
     "crates/climon2-cli/tests/sessions_windows.rs",
     "crates/climon2-cli/tests/fullscreen_windows.rs",
@@ -292,11 +315,26 @@ mod tests {
             "crates/climon2-cli/tests/exec_windows.rs",
             "crates/climon2-cli/tests/monitor_windows.rs",
             "crates/climon2-cli/tests/packaged_windows.rs",
+            "crates/climon2-cli/tests/relay_windows.rs",
+            "crates/climon2-cli/tests/authority_windows.rs",
+            "crates/climon2-cli/tests/commands_windows.rs",
+            "crates/climon2-cli/tests/dialog_windows.rs",
+            "crates/climon2-cli/tests/forget_windows.rs",
+            "crates/climon2-cli/tests/hostile_windows.rs",
+            "crates/climon2-cli/tests/limits_windows.rs",
+            "crates/climon2-cli/tests/pair_windows.rs",
+            "crates/climon2-cli/tests/records_windows.rs",
+            "crates/climon2-cli/tests/remote_windows.rs",
+            "crates/climon2-cli/tests/security_windows.rs",
+            "crates/climon2-cli/tests/streams_windows.rs",
             "crates/climon2-cli/tests/support/mod.rs",
+            "crates/climon2-link-peers/src/stand_in.rs",
             "crates/climon2-install/src/windows.rs",
             "crates/climon2-install/src/user_path/windows.rs",
             "crates/climon2-install/tests/windows.rs",
             "crates/climon2-install/tests/archive_windows.rs",
+            "crates/climon2-relay/src/windows.rs",
+            "crates/climon2-relay/tests/relay.rs",
             "crates/climon2-cli/tests/host_models_windows.rs",
             "crates/climon2-cli/tests/sessions_windows.rs",
             "crates/climon2-cli/tests/fullscreen_windows.rs",

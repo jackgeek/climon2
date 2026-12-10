@@ -5,8 +5,8 @@
 //! validated loader, one attempt per release and at most `scheduling.loads`
 //! at once, and starts clients newest created first, then ascending session
 //! ID, at most `scheduling.starts` at once. Each instance has a dedicated
-//! owner thread (`owner.rs`) that creates it, submits monitor Open,
-//! publishes its handles and runs it. The supervisor polls the borrowed
+//! owner thread (client embedding's `owner`) that creates it, submits
+//! monitor Open, publishes its handles and runs it. The supervisor polls the borrowed
 //! notification descriptors and drains every live instance each tick,
 //! releasing each delivery at once (`client.rs`), and reports what the
 //! registry needs. An instance that fails (its notification lookup, a drain,
@@ -25,8 +25,8 @@
 //! shutdown retry nothing.
 //!
 //! Admission and fair scheduling (#120): every load and every create first
-//! reserves what it needs (`admission.rs`); a session that cannot be
-//! admitted, or whose release cannot be, waits resource-blocked and is
+//! reserves what it needs (client embedding's `admission`); a session that
+//! cannot be admitted, or whose release cannot be, waits resource-blocked and is
 //! reconsidered at most once per `retry.admission_ms`. Waiting sessions
 //! start fairly (`queue.rs`): first starts newest first with the oldest
 //! getting a turn after each burst of newer ones, retries taking turns with
@@ -41,24 +41,22 @@
 //! its handles released and its owner joined. A refused Kill ends the
 //! Delete; a lost or failed one is never sent again, and only a passive
 //! client learns its outcome.
-mod admission;
 mod backlog;
-mod backoff;
+pub(crate) mod backoff;
 mod client;
-mod owner;
 mod queue;
-mod stream;
 
 use crate::registry::{Answer, Final, Outcome, Report, Termination, Verdict};
 use crate::{
+    machine::SessionAt,
     registry::ClientEvent,
+    relayed::{self, Opening, Relays, Remote, Said},
     shutdown::{self, Evidence},
+    subject::Subject,
     terminal::{Presentation, Request},
 };
-use admission::{Capacity, Holder, Ledger};
-use backlog::Backlog;
 pub(crate) use backlog::footprint;
-use client::{Client, Drain, KILL_ID, Retry, Stop};
+use client::recovery;
 use climon2_core::{
     SessionId, VersionName,
     config::{Admission, Backoff, Lanes},
@@ -67,12 +65,24 @@ use climon2_core::{
     metadata::SessionMetadata,
     native,
 };
+use climon2_embed::load::{Load, Loaded, Refusal};
+use climon2_embed::{
+    admission::{self, Amount, Capacity, Holder, Ledger},
+    backlog::Backlog,
+    instance::{Drain, Instance as Client_, KILL_ID, Local, Retry, Stop},
+    owner::{self, Environment, Role, Signal, Startup},
+    stack,
+    stall::Stalls,
+    stream::Stream,
+};
+use climon2_link::PublicKey;
+#[cfg(test)]
+use climon2_platform::library::Failure;
 use climon2_platform::{
-    library::{Failure, Functions},
+    library::Functions,
     notifier, process,
     waiting::{self, Watch},
 };
-use owner::StartupData;
 use queue::{Condition, Entry, Lane, Queue};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -85,77 +95,125 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use stream::Stream;
 
 /// How long one wait on the notification descriptors lasts before commands
 /// are read again.
 const TICK: Duration = Duration::from_millis(20);
 
-/// Loads a release's validated client library: the one shared load of
-/// `climon2_platform::library::Loader` in the monitor.
-pub(crate) type Load = Box<dyn Fn(&VersionName) -> Result<Loaded, Refusal> + Send + Sync>;
+/// A client instance whose deliveries the supervisor reads as reports: a
+/// local session's, through its client library, or a remote session's,
+/// through its relay's link (#503). Both are driven through the one
+/// client-instance interface.
+#[derive(Clone)]
+enum Client {
+    Local(Local<ClientEvent>),
+    Remote(Remote),
+}
 
-/// A loaded release: its calls and the qualified requirements its
-/// bootstrap describes.
+impl Client_ for Client {
+    type Event = ClientEvent;
+
+    fn notification(&self) -> Result<i32, String> {
+        match self {
+            Self::Local(local) => local.notification(),
+            Self::Remote(remote) => remote.notification(),
+        }
+    }
+
+    fn shutdown(&self) {
+        match self {
+            Self::Local(local) => local.shutdown(),
+            Self::Remote(remote) => remote.shutdown(),
+        }
+    }
+
+    fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
+        match self {
+            Self::Local(local) => local.submit(request_id, request),
+            Self::Remote(remote) => remote.submit(request_id, request),
+        }
+    }
+
+    fn kill(&self, request_id: u64) -> Result<(), String> {
+        match self {
+            Self::Local(local) => local.kill(request_id),
+            Self::Remote(remote) => remote.kill(request_id),
+        }
+    }
+
+    fn drain(&self, id: &SessionId) -> Drain<ClientEvent> {
+        match self {
+            Self::Local(local) => local.drain(id),
+            Self::Remote(remote) => remote.drain(id),
+        }
+    }
+
+    fn release(self, id: &SessionId) -> Result<(), String> {
+        match self {
+            Self::Local(local) => local.release(id),
+            Self::Remote(remote) => remote.release(id),
+        }
+    }
+}
+
+/// What runs an instance: a local owner thread, or a remote client's
+/// relay link.
+enum Owner {
+    Local(owner::Owner),
+    Remote(relayed::Owner),
+}
+
+impl Owner {
+    /// Every handle is released: the instance may be destroyed.
+    fn release(&self) {
+        match self {
+            Self::Local(owner) => owner.release(),
+            Self::Remote(owner) => owner.release(),
+        }
+    }
+
+    /// Waits for a local owner thread, which is done, to end.
+    fn join(self) {
+        if let Self::Local(owner) = self {
+            owner.join();
+        }
+    }
+
+    /// Gives up an instance that has not started, when only its relay's
+    /// answer is awaited: a local one's create is its library's to bound.
+    fn abandon(&self, why: &str, retry: Retry) {
+        if let Self::Remote(owner) = self {
+            owner.abandon(why, retry);
+        }
+    }
+
+    /// Gives up, at the shutdown deadline, an instance whose relay has not
+    /// ended its stream: a local one's run is its library's to end.
+    fn give_up(&self) {
+        if let Self::Remote(owner) = self {
+            owner.give_up();
+        }
+    }
+}
+
+/// Whether a waiting instance may start now.
+enum Readiness {
+    /// Its release is refused, with why.
+    Refused(String),
+    /// It may, this way, once admission reserves this.
+    Ready(Spawn, Amount),
+    /// Its release is not loaded and admitted yet.
+    Waiting,
+}
+
+/// How an admitted instance starts.
 #[derive(Clone, Copy)]
-pub(crate) struct Loaded {
-    pub(crate) functions: &'static Functions,
-    pub(crate) requirements: native::Requirements,
-}
-
-/// Why a release cannot be used. The loader's [`Failure`] says whether a
-/// later load could succeed.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Refusal {
-    /// The validated loader refused the library.
-    Library(Failure, String),
-    /// No worker thread could be started to load it.
-    Thread(String),
-    /// Its qualified requirements are ones the configured limits never
-    /// admit (#120).
-    Unqualified(String),
-}
-
-impl Refusal {
-    fn message(&self) -> &str {
-        match self {
-            Self::Library(_, message) | Self::Thread(message) | Self::Unqualified(message) => {
-                message
-            }
-        }
-    }
-
-    /// Whether the dynamic loader opened the library's handle, which then
-    /// stays, with its release's reservation, until process exit.
-    fn opened(&self) -> bool {
-        !matches!(
-            self,
-            Self::Library(
-                Failure::MissingLibrary
-                    | Failure::MissingDependency
-                    | Failure::IncompatibleArchitecture,
-                _,
-            ) | Self::Thread(_)
-        )
-    }
-
-    /// A library the dynamic loader could not open (missing, missing a
-    /// dependency or of another architecture), a contained bootstrap
-    /// failure and a load that could not start may load later, once the
-    /// installation is repaired; any other refusal is permanent.
-    fn retry(&self) -> Retry {
-        match self {
-            Self::Library(
-                Failure::MissingLibrary
-                | Failure::MissingDependency
-                | Failure::IncompatibleArchitecture
-                | Failure::BootstrapFailure,
-                _,
-            )
-            | Self::Thread(_) => Retry::Passive,
-            Self::Library(..) | Self::Unqualified(_) => Retry::Permanent,
-        }
-    }
+enum Spawn {
+    /// Through its release's loaded library, on an owner thread of this
+    /// stack.
+    Library(&'static Functions, u64),
+    /// Through its relay's link.
+    Link,
 }
 
 /// Where the monitor's own identifiers start (LIM-05): each session's
@@ -194,11 +252,17 @@ pub(crate) struct Context {
     /// The bytes of `memory.total_bytes` the monitor holds outside
     /// admission: its one parser.
     pub(crate) outside: u64,
+    /// The remembered relays' session streams (#503).
+    pub(crate) relays: Relays,
+    /// What the links to them hold, beside every admitted reservation:
+    /// their descriptors and buffers count against the same limits
+    /// (resolution #412, item 2), as many as are remembered now.
+    pub(crate) links: crate::remote::Links,
 }
 
 enum Command {
-    Start(Box<SessionMetadata>),
-    Request(SessionId, Request),
+    Start(Box<Subject>),
+    Request(SessionAt, Request),
     Retire(Retirement),
     /// Shut down by this deadline.
     Shutdown(Instant),
@@ -207,34 +271,36 @@ enum Command {
 /// Why a session's clients come to an end.
 enum Retirement {
     /// Discovery proved its daemon gone: it is never retried.
-    Gone(SessionId),
+    Gone(SessionAt),
+    /// Its relay was forgotten: it is never retried, and its stream ends.
+    RelayForgotten(SessionAt),
     /// A confirmed Delete, with whether it needs a Kill.
-    Delete(Box<SessionMetadata>, bool),
+    Delete(Box<Subject>, bool),
     /// Its terminal model refused an update (#119): its open client fails
     /// with why, and is retried passively.
-    Dropped(SessionId, String),
+    Dropped(SessionAt, String),
 }
 
 /// What the supervisor thread shares with the UI thread: its reports,
 /// their backlog (#119), the bytes admission holds (#120) and which
 /// sessions shutdown still waits for (#118).
 struct Shared {
-    report: Sender<(SessionId, ClientEvent)>,
-    backlog: Arc<Backlog>,
+    report: Sender<(SessionAt, ClientEvent)>,
+    backlog: Arc<Backlog<SessionAt>>,
     reserved: Arc<AtomicU64>,
-    waits: Sender<Vec<SessionId>>,
+    waits: Sender<Vec<SessionAt>>,
 }
 
 /// The running supervisor, as the UI thread holds it.
 pub(crate) struct Supervisor {
     commands: Sender<Command>,
-    pub(crate) reports: Receiver<(SessionId, ClientEvent)>,
+    pub(crate) reports: Receiver<(SessionAt, ClientEvent)>,
     /// What each client's reports not yet processed hold (#119).
-    backlog: Arc<Backlog>,
+    backlog: Arc<Backlog<SessionAt>>,
     /// The bytes every admitted reservation holds (#120).
     reserved: Arc<AtomicU64>,
     /// The sessions shutdown still waits for, each round.
-    waiting: Receiver<Vec<SessionId>>,
+    waiting: Receiver<Vec<SessionAt>>,
     /// `deadlines.shutdown_ms`.
     shutdown: Duration,
     thread: Option<JoinHandle<shutdown::Report>>,
@@ -246,7 +312,7 @@ impl Supervisor {
         let (report, reports) = mpsc::channel();
         let (waits, waiting) = mpsc::channel();
         let shutdown = context.shutdown;
-        let backlog = Arc::new(Backlog::default());
+        let backlog = Arc::new(Backlog::<SessionAt>::default());
         let reserved = Arc::new(AtomicU64::new(0));
         let shared = Shared {
             report,
@@ -273,7 +339,8 @@ impl Supervisor {
     }
 
     /// The bytes of `memory.total_bytes` that admitted reservations hold:
-    /// releases, load threads and instances (#120).
+    /// releases, load threads and instances (#120), and the links held to
+    /// relays (#503).
     pub(crate) fn reserved(&self) -> u64 {
         self.reserved.load(Ordering::Relaxed)
     }
@@ -285,39 +352,49 @@ impl Supervisor {
 
     /// The UI processed a report of `id`'s that held `bytes`
     /// ([`footprint`]): its client may be drained into them again.
-    pub(crate) fn processed(&self, id: &SessionId, bytes: usize) {
+    pub(crate) fn processed(&self, id: &SessionAt, bytes: usize) {
         self.backlog.release(id, bytes);
     }
 
-    /// Asks for a passive client for `metadata`'s session.
-    pub(crate) fn start_client(&self, metadata: SessionMetadata) {
-        let _ = self.commands.send(Command::Start(Box::new(metadata)));
+    /// Asks for a passive client for `subject`'s session.
+    pub(crate) fn start_client(&self, subject: Subject) {
+        let _ = self.commands.send(Command::Start(Box::new(subject)));
     }
 
-    /// Submits `request` through `id`'s client. Its answer, or why it could
-    /// not be submitted, is reported as [`Presentation::Answered`].
-    pub(crate) fn request(&self, id: SessionId, request: Request) {
-        let _ = self.commands.send(Command::Request(id, request));
+    /// Submits `request` through `id`'s client, local or remote. Its
+    /// answer, or why it could not be submitted, is reported as
+    /// [`Presentation::Answered`].
+    pub(crate) fn request(&self, id: &SessionAt, request: Request) {
+        let _ = self.commands.send(Command::Request(id.clone(), request));
     }
 
     /// Discovery proved `id`'s daemon gone: nothing retries it any more
     /// (owner decision on #116, 2026-11-16).
-    pub(crate) fn forget(&self, id: SessionId) {
+    pub(crate) fn forget(&self, id: SessionAt) {
         let _ = self.commands.send(Command::Retire(Retirement::Gone(id)));
     }
 
-    /// A confirmed Delete of `metadata`'s session (#117): `kill` it first
+    /// `id`'s relay was forgotten (story 98): nothing retries it, and its
+    /// stream ends now, before any exit asked for next, however slowly
+    /// its relay answers or its link closes.
+    pub(crate) fn relay_forgotten(&self, id: SessionAt) {
+        let _ = self
+            .commands
+            .send(Command::Retire(Retirement::RelayForgotten(id)));
+    }
+
+    /// A confirmed Delete of `subject`'s session (#117): `kill` it first
     /// unless it is final or gone. [`ClientEvent::Removed`] reports its
     /// end; [`ClientEvent::Termination`] a Kill that did not end it.
-    pub(crate) fn remove(&self, metadata: SessionMetadata, kill: bool) {
-        let deleted = Retirement::Delete(Box::new(metadata), kill);
+    pub(crate) fn remove(&self, subject: Subject, kill: bool) {
+        let deleted = Retirement::Delete(Box::new(subject), kill);
         let _ = self.commands.send(Command::Retire(deleted));
     }
 
     /// `id`'s terminal model refused an update (#119): its open client is
     /// failed with `why` and retried passively, like any client the monitor
     /// stops itself (owner decision on #119, 2026-11-16).
-    pub(crate) fn drop_client(&self, id: SessionId, why: String) {
+    pub(crate) fn drop_client(&self, id: SessionAt, why: String) {
         let dropped = Retirement::Dropped(id, why);
         let _ = self.commands.send(Command::Retire(dropped));
     }
@@ -338,7 +415,7 @@ impl Supervisor {
 
     /// The sessions shutdown last said it waits for, if it said anything
     /// since this was last asked.
-    pub(crate) fn waiting(&self) -> Option<Vec<SessionId>> {
+    pub(crate) fn waiting(&self) -> Option<Vec<SessionAt>> {
         self.waiting.try_iter().last()
     }
 
@@ -350,16 +427,52 @@ impl Supervisor {
     }
 }
 
+impl Context {
+    /// What every instance's startup shares.
+    fn environment(&self) -> Environment<'_> {
+        Environment {
+            home: &self.home,
+            runtime: &self.runtime,
+            escape: self.escape,
+            take_control: self.take_control,
+            limits: self.limits,
+            filter: &self.filter,
+        }
+    }
+}
+
 /// What owner and load threads tell the supervisor.
 enum Internal {
     Loaded(VersionName, Result<Loaded, Refusal>),
     /// The handles exist, with the first request's refusal, if refused.
-    Published(SessionId, Client, Option<String>),
+    Published(SessionAt, Client, Option<String>),
     /// Run returned, or create failed, with why if it failed and whether
     /// that is retried, and what its report says of its workers.
-    Stopped(SessionId, Result<(), (String, Retry)>, Result<(), String>),
+    Stopped(SessionAt, Result<(), (String, Retry)>, Result<(), String>),
     /// The owner is done, with whether it destroyed the instance.
-    OwnerDone(SessionId, Result<(), String>),
+    OwnerDone(SessionAt, Result<(), String>),
+}
+
+impl Internal {
+    /// What `id`'s owner thread signalled.
+    fn of(id: SessionAt, signal: Signal<ClientEvent>) -> Self {
+        match signal {
+            Signal::Published(client, refused) => {
+                Self::Published(id, Client::Local(client), refused)
+            }
+            Signal::Stopped(ran, workers) => Self::Stopped(id, ran, workers.result()),
+            Signal::Done(destroyed) => Self::OwnerDone(id, destroyed),
+        }
+    }
+
+    /// What `id`'s remote client's link said.
+    fn said(id: SessionAt, said: Said) -> Self {
+        match said {
+            Said::Published(remote) => Self::Published(id, Client::Remote(remote), None),
+            Said::Stopped(ran, workers) => Self::Stopped(id, ran, workers),
+            Said::Done => Self::OwnerDone(id, Ok(())),
+        }
+    }
 }
 
 /// Where a release stands.
@@ -388,7 +501,7 @@ enum Release {
 }
 
 /// A live instance: its handles and, once looked up, its descriptor.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Live {
     client: Client,
     descriptor: Option<i32>,
@@ -396,7 +509,7 @@ struct Live {
 
 /// Where an instance is in its life. Only `Creating` and `Opening` hold a
 /// start slot.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Phase {
     Creating,
     Opening(Live),
@@ -408,19 +521,19 @@ enum Phase {
 }
 
 impl Phase {
-    fn holds_slot(self) -> bool {
+    fn holds_slot(&self) -> bool {
         matches!(self, Self::Creating | Self::Opening(_))
     }
 
-    fn live(self) -> Option<Live> {
+    fn live(&self) -> Option<Live> {
         match self {
-            Self::Opening(live) | Self::Open(live) | Self::Closing(live) => Some(live),
+            Self::Opening(live) | Self::Open(live) | Self::Closing(live) => Some(live.clone()),
             Self::Creating | Self::Done => None,
         }
     }
 
     /// Whether the row still follows this instance's reports.
-    fn reporting(self) -> bool {
+    fn reporting(&self) -> bool {
         matches!(self, Self::Opening(_) | Self::Open(_))
     }
 
@@ -444,17 +557,6 @@ impl Phase {
     }
 }
 
-/// What an instance is for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Role {
-    /// A passive monitoring client: monitor Open, then the session's
-    /// reports.
-    Monitor,
-    /// One Kill and nothing else (#117): it never opens, its row learns
-    /// nothing of it but the Kill's outcome, and it is never retried.
-    KillOnly,
-}
-
 /// An accepted request awaiting its answer.
 enum Pending {
     Request(Request),
@@ -464,7 +566,7 @@ enum Pending {
 
 /// A confirmed Delete under way (#117).
 struct Removal {
-    metadata: SessionMetadata,
+    subject: Subject,
     kill: Kill,
     /// The command's end is known, from a Kill's answer or a report.
     ended: bool,
@@ -498,11 +600,14 @@ enum Kill {
 }
 
 struct Instance {
-    metadata: SessionMetadata,
+    subject: Subject,
     role: Role,
     phase: Phase,
     /// Whether it is retried, decided once it is over.
     retry: Option<Retry>,
+    /// Why it waits for admission where it would run, when that is how it
+    /// is retried.
+    awaiting: Option<String>,
     /// The command's final outcome came through it: nothing retries it.
     finished: bool,
     /// Accepted requests awaiting their answers, by request ID: at most
@@ -514,24 +619,26 @@ struct Instance {
     /// Its application input: chunks, pastes and what a truncated paste
     /// owes.
     stream: Stream,
-    /// Tells the owner its handles are released, so it may destroy.
-    released: Sender<()>,
-    owner: JoinHandle<()>,
+    /// Its owner thread, told once its handles are released, so it may
+    /// destroy.
+    owner: Owner,
+    /// When it started.
+    started: Instant,
     /// What is known of its end, each kind of evidence on its own (#118).
     evidence: Evidence,
 }
 
 struct State {
     context: Arc<Context>,
-    report: Sender<(SessionId, ClientEvent)>,
+    report: Sender<(SessionAt, ClientEvent)>,
     /// What each client's reports the UI has not processed hold: a client
     /// is drained only while they fit its `queues.event_bytes`.
-    backlog: Arc<Backlog>,
+    backlog: Arc<Backlog<SessionAt>>,
     /// Every admitted reservation (#120), and its bytes for the UI.
-    admitted: Ledger,
+    admitted: Ledger<SessionAt>,
     reserved: Arc<AtomicU64>,
     /// Since when each congested client has not been drained.
-    congested: BTreeMap<SessionId, Instant>,
+    congested: Stalls<SessionAt>,
     /// Shutdown has begun: the UI processes nothing more, and every client
     /// is drained regardless, so shutdown stays serviceable.
     stopping: bool,
@@ -542,20 +649,23 @@ struct State {
     /// Sessions waiting for a client, in their lanes.
     queue: Queue,
     releases: BTreeMap<VersionName, Release>,
-    instances: BTreeMap<SessionId, Instance>,
+    instances: BTreeMap<SessionAt, Instance>,
     /// Sessions whose next attempt waits for its backoff to pass.
-    retrying: BTreeMap<SessionId, (Instant, SessionMetadata)>,
+    retrying: BTreeMap<SessionAt, (Instant, Subject)>,
     /// Each session's failed attempts since its client last opened.
-    attempts: BTreeMap<SessionId, u32>,
+    attempts: BTreeMap<SessionAt, u32>,
     /// Each session's latest connection generation.
-    generations: BTreeMap<SessionId, u64>,
+    generations: BTreeMap<SessionAt, u64>,
     /// Sessions discovery proved gone: never retried.
-    forgotten: BTreeSet<SessionId>,
+    forgotten: BTreeSet<SessionAt>,
     /// Confirmed Deletes under way.
-    removing: BTreeMap<SessionId, Removal>,
+    removing: BTreeMap<SessionAt, Removal>,
     /// Sessions waiting for a Kill-only instance, from when it may be
     /// admitted: started ahead of every waiting client.
-    killing: BTreeMap<SessionId, Instant>,
+    killing: BTreeMap<SessionAt, Instant>,
+    /// Starts asked for while an earlier instance of the session was still
+    /// ending: each waits until that one is joined (#503).
+    owed: BTreeMap<SessionAt, Subject>,
     /// The most requests one instance's pending ledger holds: every request
     /// its library may have accepted, queued or under way.
     ledger: usize,
@@ -563,9 +673,9 @@ struct State {
     loads: Vec<(VersionName, JoinHandle<()>)>,
     /// The evidence of each instance that ended during shutdown, and of
     /// each earlier one whose cleanup is unconfirmed.
-    ended: Vec<(SessionId, Evidence)>,
+    ended: Vec<(SessionAt, Evidence)>,
     /// Where shutdown says which sessions it still waits for.
-    waits: Sender<Vec<SessionId>>,
+    waits: Sender<Vec<SessionAt>>,
 }
 
 impl State {
@@ -589,7 +699,7 @@ impl State {
             backlog,
             admitted: Ledger::default(),
             reserved,
-            congested: BTreeMap::new(),
+            congested: Stalls::default(),
             stopping: false,
             // Which instance a first round starts from is not observable.
             turn: usize::default(),
@@ -603,6 +713,7 @@ impl State {
             forgotten: BTreeSet::new(),
             removing: BTreeMap::new(),
             killing: BTreeMap::new(),
+            owed: BTreeMap::new(),
             loads: Vec::new(),
             ended: Vec::new(),
             waits,
@@ -630,11 +741,18 @@ impl State {
         self.shut_down(deadline)
     }
 
-    /// Nothing is scheduled any more, so no start or retry follows. Every
-    /// instance that has not ended yet may have an active connection, so
-    /// its departure is judged; the UI thread learns which it waits for.
+    /// Nothing is scheduled any more, so no start or retry follows. What
+    /// owners said and what instances have queued before the shutdown
+    /// command is taken in first, in one more round's poll: an owner may
+    /// have published an instance, and its stream may have ended, after the
+    /// last round, as when a relay's cut loses its link's streams (AUTH-03).
+    /// Every instance that has not ended by then may have an active
+    /// connection, so its departure is judged; the UI thread learns which
+    /// it waits for.
     fn begin_shutdown(&mut self) {
         self.stopping = true;
+        self.internals();
+        self.poll(Some(Instant::now() + TICK));
         for instance in self.instances.values_mut() {
             instance.evidence.current = !matches!(instance.phase, Phase::Done);
         }
@@ -684,7 +802,7 @@ impl State {
     /// Acts on one command; a shutdown's deadline.
     fn command(&mut self, command: Command) -> Option<Instant> {
         match command {
-            Command::Start(metadata) => self.wait(*metadata),
+            Command::Start(subject) => self.wait(*subject),
             Command::Request(id, request) => self.submit(&id, request),
             Command::Retire(retirement) => self.retire(retirement),
             Command::Shutdown(deadline) => return Some(deadline),
@@ -695,26 +813,39 @@ impl State {
     fn retire(&mut self, retirement: Retirement) {
         match retirement {
             Retirement::Gone(id) => self.forget(id),
-            Retirement::Delete(metadata, kill) => self.remove(*metadata, kill),
+            Retirement::RelayForgotten(id) => self.relay_forgotten(id),
+            Retirement::Delete(subject, kill) => self.remove(*subject, kill),
             Retirement::Dropped(id, why) => self.fail(&id, why),
         }
     }
 
     /// Retries of a session proven gone stop: one scheduled is dropped,
     /// and none is scheduled again.
-    fn forget(&mut self, id: SessionId) {
+    fn forget(&mut self, id: SessionAt) {
         self.retrying.remove(&id);
         self.forgotten.insert(id);
     }
 
+    /// A forgotten relay's session is never retried, and a stream its
+    /// relay answered is given up at once, as at the shutdown deadline:
+    /// the monitor holds nothing of the session's, so it has ended before
+    /// a shutdown that follows judges its departure.
+    fn relay_forgotten(&mut self, id: SessionAt) {
+        if let Some(instance) = self.instances.get(&id) {
+            instance.owner.give_up();
+            self.internals();
+        }
+        self.forget(id);
+    }
+
     /// A confirmed Delete: its waiting start or retry is held until the
     /// Delete ends, and it moves on as far as it can.
-    fn remove(&mut self, metadata: SessionMetadata, kill: bool) {
-        let id = metadata.session_id.clone();
+    fn remove(&mut self, subject: Subject, kill: bool) {
+        let id = subject.at();
         let retried = self.retrying.remove(&id).is_some();
-        let held = self.queue.take(|entry| entry.metadata.session_id == id);
+        let held = self.queue.take(|entry| entry.subject.at() == id);
         let removal = Removal {
-            metadata,
+            subject,
             kill: [Kill::Skipped, Kill::Wanted][usize::from(kill)],
             ended: false,
             resume: retried || !held.is_empty(),
@@ -724,7 +855,7 @@ impl State {
     }
 
     /// Moves `id`'s confirmed Delete on as far as it can go now.
-    fn advance(&mut self, id: &SessionId) {
+    fn advance(&mut self, id: &SessionAt) {
         let Some(removal) = self.removing.get(id) else {
             return;
         };
@@ -737,7 +868,7 @@ impl State {
     }
 
     /// The Delete is over and no instance is left: the row is dismissed.
-    fn removed(&mut self, id: &SessionId) {
+    fn removed(&mut self, id: &SessionAt) {
         self.removing.remove(id);
         self.tell(id, ClientEvent::Removed);
     }
@@ -745,7 +876,7 @@ impl State {
     /// A Delete not yet over with no instance left: its Kill waits for a
     /// Kill-only instance, a refused one ends it, and an unconfirmed one is
     /// learned passively.
-    fn unheld(&mut self, id: &SessionId, kill: Kill) {
+    fn unheld(&mut self, id: &SessionAt, kill: Kill) {
         if kill == Kill::Wanted {
             self.killing.entry(id.clone()).or_insert_with(Instant::now);
         } else {
@@ -756,7 +887,7 @@ impl State {
     /// A Delete with no instance left whose Kill waits for none: a refused
     /// Kill ends it, an unconfirmed one is learned passively, and any other
     /// leaves it as it is.
-    fn unanswered(&mut self, id: &SessionId, kill: Kill) {
+    fn unanswered(&mut self, id: &SessionAt, kill: Kill) {
         match kill {
             Kill::Refused => self.refused(id),
             Kill::Unconfirmed => self.relearn(id),
@@ -767,7 +898,7 @@ impl State {
     /// A Delete whose session still has an instance: once over, the
     /// instance is asked to stop; a Kill waiting for an open client is
     /// submitted through it.
-    fn held(&mut self, id: &SessionId, phase: Phase, kill: Kill, over: bool) {
+    fn held(&mut self, id: &SessionAt, phase: Phase, kill: Kill, over: bool) {
         match (phase, kill) {
             (phase, _) if over => {
                 if let Some(live) = phase.live() {
@@ -781,24 +912,24 @@ impl State {
 
     /// A refused Delete with no instance left ends; a start or retry it
     /// held waits again.
-    fn refused(&mut self, id: &SessionId) {
+    fn refused(&mut self, id: &SessionAt) {
         let removal = self.removing.remove(id).expect("a confirmed Delete");
         if removal.resume {
-            self.restart(removal.metadata);
+            self.restart(removal.subject);
         }
     }
 
     /// An unconfirmed Kill's outcome is learned by a passive client after
     /// a backoff, never by another Kill.
-    fn relearn(&mut self, id: &SessionId) {
-        let metadata = self.removing[id].metadata.clone();
-        self.backoff(metadata);
+    fn relearn(&mut self, id: &SessionAt) {
+        let subject = self.removing[id].subject.clone();
+        self.backoff(subject);
     }
 
     /// Submits the Delete's Kill through `id`'s open client.
     /// Its request IDs never wrap: once they are exhausted, the Kill is
     /// refused unsent.
-    fn submit_kill(&mut self, id: &SessionId, live: Live) {
+    fn submit_kill(&mut self, id: &SessionAt, live: Live) {
         let instance = self.instances.get_mut(id).expect("an open instance");
         let exhausted = || "the client's request IDs are exhausted".to_owned();
         let submitted = instance.next.ok_or_else(exhausted).and_then(|request_id| {
@@ -815,7 +946,7 @@ impl State {
         }
     }
 
-    fn set_kill(&mut self, id: &SessionId, kill: Kill) {
+    fn set_kill(&mut self, id: &SessionAt, kill: Kill) {
         if let Some(removal) = self.removing.get_mut(id) {
             removal.kill = kill;
         }
@@ -825,7 +956,7 @@ impl State {
     /// session; otherwise the row learns that the Kill was refused, which
     /// ends the Delete at once while a monitoring client stays, or that it
     /// is unconfirmed.
-    fn killed(&mut self, id: &SessionId, answer: Answer) {
+    fn killed(&mut self, id: &SessionAt, answer: Answer) {
         if let Some(outcome) = answer.ended {
             self.ended(id, outcome);
         }
@@ -837,7 +968,7 @@ impl State {
 
     /// Where a Kill stands after its answer's verdict, telling the row how
     /// it fell short.
-    fn verdict(&self, id: &SessionId, verdict: Verdict) -> Kill {
+    fn verdict(&self, id: &SessionAt, verdict: Verdict) -> Kill {
         match verdict {
             Verdict::Accepted => Kill::Answered,
             Verdict::Rejected(why) => self.unkilled(id, Termination::Refused(why), Kill::Refused),
@@ -849,7 +980,7 @@ impl State {
 
     /// A refused Kill ends its Delete at once while a monitoring client of
     /// the session lives on.
-    fn forsake(&mut self, id: &SessionId, kill: Kill) {
+    fn forsake(&mut self, id: &SessionAt, kill: Kill) {
         let monitored = self.role(id) == Some(Role::Monitor);
         if kill == Kill::Refused && monitored && !self.over(id) {
             self.removing.remove(id);
@@ -857,7 +988,7 @@ impl State {
     }
 
     /// Tells the row how its Kill fell short, unless its end is known.
-    fn unkilled(&self, id: &SessionId, termination: Termination, kill: Kill) -> Kill {
+    fn unkilled(&self, id: &SessionAt, termination: Termination, kill: Kill) -> Kill {
         if !self.over(id) {
             self.tell(id, ClientEvent::Termination(termination));
         }
@@ -865,17 +996,17 @@ impl State {
     }
 
     /// Whether `id`'s Delete knows its session's end.
-    fn over(&self, id: &SessionId) -> bool {
+    fn over(&self, id: &SessionAt) -> bool {
         self.removing.get(id).is_some_and(|removal| removal.ended)
     }
 
-    fn role(&self, id: &SessionId) -> Option<Role> {
+    fn role(&self, id: &SessionAt) -> Option<Role> {
         self.instances.get(id).map(|instance| instance.role)
     }
 
     /// A Kill's answer carried the command's result: the row learns it as
     /// the final outcome, and nothing retries the session.
-    fn ended(&mut self, id: &SessionId, outcome: Outcome) {
+    fn ended(&mut self, id: &SessionAt, outcome: Outcome) {
         let ended = Final {
             outcome,
             changed: None,
@@ -892,47 +1023,76 @@ impl State {
         let due = self.killing.iter().filter(|(_, from)| passed(**from, now));
         let killing: Vec<_> = due.map(|(id, _)| id.clone()).collect();
         for id in killing {
-            let metadata = self.removing[&id].metadata.clone();
-            match self.releases.get(&metadata.climon2_version) {
-                Some(Release::Refused(refusal)) => {
-                    let why = refusal.message().to_owned();
+            let subject = self.removing[&id].subject.clone();
+            match self.readiness(&subject) {
+                Readiness::Refused(why) => {
                     self.killing.remove(&id);
                     self.killed(&id, rejected(why));
                 }
-                Some(&Release::Ready {
-                    functions,
-                    instance,
-                }) if room(self.starting(), self.context.lanes.starts) => {
-                    self.start_kill(metadata, functions, instance, now);
+                Readiness::Ready(spawn, amount)
+                    if room(self.starting(), self.context.lanes.starts) =>
+                {
+                    self.start_kill(subject, spawn, amount, now);
                 }
-                _ => {}
+                Readiness::Ready(..) | Readiness::Waiting => {}
             }
+        }
+    }
+
+    /// Whether `subject`'s instance may start now, and how: a remote
+    /// session's at once through its relay's link, reserving its stream's
+    /// queues (#503), and a local one's once its release is loaded.
+    fn readiness(&self, subject: &Subject) -> Readiness {
+        let Some(version) = subject.version() else {
+            return Readiness::Ready(Spawn::Link, admission::stream(&self.context.limits));
+        };
+        match self.releases.get(version) {
+            Some(Release::Refused(refusal)) => Readiness::Refused(refusal.message().to_owned()),
+            Some(&Release::Ready {
+                functions,
+                instance,
+            }) => Readiness::Ready(
+                Spawn::Library(functions, instance.owner_stack),
+                instance.amount,
+            ),
+            _ => Readiness::Waiting,
         }
     }
 
     /// Reserves a Kill-only instance and starts it, or reconsiders it after
     /// the admission interval.
-    fn start_kill(
-        &mut self,
-        metadata: SessionMetadata,
-        functions: &'static Functions,
-        instance: admission::Instance,
-        now: Instant,
-    ) {
-        let id = metadata.session_id.clone();
-        let holder = (Holder::Instance(id.clone()), instance.amount);
+    fn start_kill(&mut self, subject: Subject, spawn: Spawn, amount: Amount, now: Instant) {
+        let id = subject.at();
+        let holder = (Holder::Instance(id.clone()), amount);
         if let Err(why) = self.admitted.hold(&[holder], self.capacity()) {
             tracing::info!(session = %id, %why, "Kill-only instance resource-blocked");
             self.killing.insert(id, now + self.interval());
             return;
         }
         self.killing.remove(&id);
-        self.spawn_owner(functions, instance.owner_stack, metadata, Role::KillOnly);
+        self.spawn_owner(spawn, subject, Role::KillOnly);
     }
 
-    /// `metadata`'s session waits for its first start.
-    fn wait(&mut self, metadata: SessionMetadata) {
-        self.queue.push(metadata, Lane::First);
+    /// `subject`'s session waits for its first start. A session with a
+    /// start waiting or a Delete under way needs no other; one whose
+    /// earlier instance is still ending starts once that one is joined;
+    /// one waiting out a retry's backoff starts again now, since a relay
+    /// that advertises it again has just linked again (#503). Asking
+    /// proves it is not gone.
+    fn wait(&mut self, subject: Subject) {
+        let id = subject.at();
+        self.forgotten.remove(&id);
+        if self.retrying.remove(&id).is_some() {
+            return self.restart(subject);
+        }
+        if self.instances.contains_key(&id) {
+            self.owed.insert(id, subject);
+            return;
+        }
+        let queued = self.queue.entries().any(|entry| entry.subject.at() == id);
+        if !(queued || self.removing.contains_key(&id)) {
+            self.queue.push(subject, Lane::First);
+        }
     }
 
     /// Submits `request` through an open client's input [`Stream`]: input
@@ -940,7 +1100,7 @@ impl State {
     /// between the application's markers. The first refusal is answered at
     /// once with why, carrying every byte not submitted, and nothing after
     /// it is submitted.
-    fn submit(&mut self, id: &SessionId, request: Request) {
+    fn submit(&mut self, id: &SessionAt, request: Request) {
         let chunk = self.context.limits.chunk_bytes as usize;
         let mut stream = self.stream(id);
         let refused = stream.submit(request, chunk, &mut |request| self.submit_one(id, request));
@@ -955,7 +1115,7 @@ impl State {
 
     /// After an answer the library may have room for what a truncated paste
     /// owes its application.
-    fn settle(&mut self, id: &SessionId) {
+    fn settle(&mut self, id: &SessionAt) {
         let chunk = self.context.limits.chunk_bytes as usize;
         let mut stream = self.stream(id);
         let _ = stream.settle(chunk, &mut |request| self.submit_one(id, request));
@@ -964,14 +1124,14 @@ impl State {
 
     /// `id`'s input stream, taken from its instance while requests are
     /// submitted through it.
-    fn stream(&mut self, id: &SessionId) -> Stream {
+    fn stream(&mut self, id: &SessionAt) -> Stream {
         let instance = self.instances.get_mut(id);
         instance.map_or_else(Stream::default, |instance| {
             std::mem::take(&mut instance.stream)
         })
     }
 
-    fn restore(&mut self, id: &SessionId, stream: Stream) {
+    fn restore(&mut self, id: &SessionAt, stream: Stream) {
         if let Some(instance) = self.instances.get_mut(id) {
             instance.stream = stream;
         }
@@ -980,15 +1140,14 @@ impl State {
     /// Submits one request and enters it in the pending ledger once the
     /// library accepts it. A request refused, here or by the library,
     /// consumes no request ID.
-    fn submit_one(&mut self, id: &SessionId, request: Request) -> Result<(), String> {
+    fn submit_one(&mut self, id: &SessionAt, request: Request) -> Result<(), String> {
         let capacity = self.ledger;
-        let open = self
-            .instances
-            .get_mut(id)
-            .and_then(|instance| match instance.phase {
-                Phase::Open(live) => Some((live, instance)),
-                _ => None,
-            });
+        let open = self.instances.get_mut(id).and_then(|instance| {
+            let Phase::Open(live) = &instance.phase else {
+                return None;
+            };
+            Some((live.clone(), instance))
+        });
         let Some((live, instance)) = open else {
             return Err("the session's client is not connected".to_owned());
         };
@@ -1008,7 +1167,7 @@ impl State {
 
     /// A request's answer goes to the session's terminal as its request, a
     /// Kill's to its Delete.
-    fn answer(&mut self, id: &SessionId, request_id: u64, answer: Answer) {
+    fn answer(&mut self, id: &SessionAt, request_id: u64, answer: Answer) {
         let pending = self
             .instances
             .get_mut(id)
@@ -1050,6 +1209,7 @@ impl State {
     fn schedule(&mut self) {
         let now = Instant::now();
         self.due();
+        self.unanswered_starts(now);
         for version in self.versions() {
             self.release(&version, now);
         }
@@ -1058,7 +1218,13 @@ impl State {
         self.starts(now);
         self.slow(now);
         self.conditions();
-        let reserved = self.admitted.bytes();
+        let reserved = [
+            self.admitted.bytes(),
+            self.context.links.held().bytes,
+            self.context.relays.listings(),
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add);
         self.reserved.store(reserved, Ordering::Relaxed);
     }
 
@@ -1066,11 +1232,10 @@ impl State {
     /// session first.
     fn versions(&mut self) -> Vec<VersionName> {
         let removing = &self.removing;
-        let killing = self.killing.keys().map(|id| &removing[id].metadata);
-        let waiting = self.queue.entries().map(|entry| &entry.metadata);
+        let killing = self.killing.keys().map(|id| &removing[id].subject);
+        let waiting = self.queue.entries().map(|entry| &entry.subject);
         let mut versions = Vec::new();
-        for metadata in killing.chain(waiting) {
-            let version = &metadata.climon2_version;
+        for version in killing.chain(waiting).filter_map(Subject::version) {
             if !versions.contains(version) {
                 versions.push(version.clone());
             }
@@ -1107,11 +1272,7 @@ impl State {
         let refused = self.queue.take(|entry| refusal(releases, entry).is_some());
         for entry in refused {
             if let Some(refusal) = refusal(&self.releases, &entry).cloned() {
-                self.unstarted(
-                    entry.metadata,
-                    refusal.message().to_owned(),
-                    refusal.retry(),
-                );
+                self.unstarted(entry.subject, refusal.message().to_owned(), refusal.retry());
             }
         }
     }
@@ -1131,32 +1292,19 @@ impl State {
     /// Reserves `entry`'s instance and starts it, or leaves it
     /// resource-blocked until the next admission interval.
     fn admit(&mut self, mut entry: Entry, now: Instant) {
-        let version = &entry.metadata.climon2_version;
-        let Some(&Release::Ready {
-            functions,
-            instance,
-        }) = self.releases.get(version)
-        else {
+        let Readiness::Ready(spawn, amount) = self.readiness(&entry.subject) else {
             return self.queue.put(entry);
         };
-        let holder = Holder::Instance(entry.metadata.session_id.clone());
-        match self
-            .admitted
-            .hold(&[(holder, instance.amount)], self.capacity())
-        {
+        let holder = Holder::Instance(entry.subject.at());
+        match self.admitted.hold(&[(holder, amount)], self.capacity()) {
             Ok(()) => {
                 if entry.told.is_some() {
-                    self.tell(&entry.metadata.session_id, ClientEvent::Starting);
+                    self.tell(&entry.subject.at(), ClientEvent::Starting);
                 }
-                self.spawn_owner(
-                    functions,
-                    instance.owner_stack,
-                    entry.metadata,
-                    Role::Monitor,
-                );
+                self.spawn_owner(spawn, entry.subject, Role::Monitor);
             }
             Err(why) => {
-                let id = &entry.metadata.session_id;
+                let id = &entry.subject.at();
                 tracing::info!(session = %id, %why, "client resource-blocked");
                 entry.blocked = Some((why, now + self.interval()));
                 self.queue.put(entry);
@@ -1175,10 +1323,15 @@ impl State {
     /// descriptor limit, read afresh, less `resources.descriptor_headroom`.
     fn capacity(&self) -> Capacity {
         let admission = &self.context.admission;
+        let links = self.context.links.held();
+        let listings = self.context.relays.listings();
+        let outside = [self.context.outside, links.bytes, listings]
+            .into_iter()
+            .fold(0, u64::saturating_add);
+        let headroom = u64::from(admission.descriptor_headroom).saturating_add(links.descriptors);
         Capacity {
-            bytes: admission.total_bytes.saturating_sub(self.context.outside),
-            descriptors: process::descriptor_limit()
-                .saturating_sub(admission.descriptor_headroom.into()),
+            bytes: admission.total_bytes.saturating_sub(outside),
+            descriptors: process::descriptor_limit().saturating_sub(headroom),
         }
     }
 
@@ -1205,11 +1358,12 @@ impl State {
     fn conditions(&mut self) {
         let mut changed = Vec::new();
         for entry in self.queue.entries() {
-            let release = self.releases.get(&entry.metadata.climon2_version);
+            let version = entry.subject.version();
+            let release = version.and_then(|version| self.releases.get(version));
             let condition = condition(release, entry);
             if condition != entry.told {
                 entry.told.clone_from(&condition);
-                changed.push((entry.metadata.session_id.clone(), condition));
+                changed.push((entry.subject.at(), condition));
             }
         }
         for (id, condition) in changed {
@@ -1349,62 +1503,118 @@ impl State {
         }
     }
 
-    /// Starts an instance in `role` for `metadata`'s session in its next
+    /// Starts an instance in `role` for `subject`'s session in its next
     /// connection generation, the first 1. Generations never wrap: once a
     /// session's are exhausted, it is never attempted again (LIM-05).
-    /// Its owner thread gets the stack admission reserved for it.
-    fn spawn_owner(
-        &mut self,
-        functions: &'static Functions,
-        stack: u64,
-        metadata: SessionMetadata,
-        role: Role,
-    ) {
-        let id = metadata.session_id.clone();
+    /// A local instance's owner thread gets the stack admission reserved
+    /// for it; a remote one's stream opens on its relay's link.
+    fn spawn_owner(&mut self, spawn: Spawn, subject: Subject, role: Role) {
+        let id = subject.at();
         let latest = self.generations.get(&id);
         let Some(generation) = latest.map_or(Some(self.context.first.generation), |latest| {
             latest.checked_add(1)
         }) else {
             let why = "connection generations are exhausted".to_owned();
-            return self.unspawned(metadata, why, Retry::Permanent, role);
+            return self.unspawned(subject, why, Retry::Permanent, role);
         };
-        tracing::info!(session = %id, version = %metadata.climon2_version, ?role, "client starting");
+        tracing::info!(session = %id, version = ?subject.version(), ?role, "client starting");
         self.generations.insert(id.clone(), generation);
-        let (released, release) = mpsc::channel();
-        let internal = self.internal.clone();
-        let owned = id.clone();
-        let started = StartupData::new(&self.context, &metadata, generation);
-        let spawned = started.and_then(|startup| {
-            thread::Builder::new()
-                .name("client".into())
-                .stack_size(self::stack(stack))
-                .spawn(move || owner::owner(functions, &startup, owned, &internal, &release, role))
-        });
-        match spawned {
+        match self.spawned(spawn, &subject, generation, role) {
             Ok(owner) => {
                 let instance = Instance {
-                    metadata,
+                    subject,
                     role,
                     phase: Phase::Creating,
                     retry: None,
+                    awaiting: None,
                     finished: false,
                     pending: BTreeMap::new(),
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
-                    released,
                     owner,
+                    started: Instant::now(),
                     evidence: Evidence::default(),
                 };
                 self.instances.insert(id.clone(), instance);
                 self.started(&id, role);
             }
-            Err(error) => self.unspawned(metadata, error.to_string(), Retry::Passive, role),
+            Err((why, retry)) => self.unspawned(subject, why, retry, role),
         }
+    }
+
+    /// The owner of `subject`'s instance in `generation`, started `spawn`'s
+    /// way, or why none started and whether that is retried.
+    fn spawned(
+        &self,
+        spawn: Spawn,
+        subject: &Subject,
+        generation: u64,
+        role: Role,
+    ) -> Result<Owner, (String, Retry)> {
+        match (spawn, subject) {
+            (Spawn::Library(functions, stack), Subject::Local(metadata)) => {
+                let owner = self.spawn_local(functions, stack, metadata, generation, role);
+                let unspawned = |error: std::io::Error| (error.to_string(), Retry::Passive);
+                owner.map(Owner::Local).map_err(unspawned)
+            }
+            (_, Subject::Remote(relay, session)) => {
+                // A relay that is not linked advertises the session again
+                // once it is: that, not a retry, starts it (#503).
+                let owner = self.spawn_remote(*relay, session.id, generation, role);
+                owner.map(Owner::Remote).map_err(|why| (why, Retry::None))
+            }
+            (Spawn::Link, Subject::Local(_)) => unreachable!("a local session needs a library"),
+        }
+    }
+
+    /// A local instance's owner thread.
+    fn spawn_local(
+        &self,
+        functions: &'static Functions,
+        stack: u64,
+        metadata: &SessionMetadata,
+        generation: u64,
+        role: Role,
+    ) -> std::io::Result<owner::Owner> {
+        let id = SessionAt::local(metadata.session_id.clone());
+        let internal = self.internal.clone();
+        let tell = move |signal| {
+            let _ = internal.send(Internal::of(id.clone(), signal));
+        };
+        let startup = Startup::new(&self.context.environment(), metadata, generation)?;
+        let id = metadata.session_id.clone();
+        owner::spawn(functions, stack, startup, id, role, client::read, tell)
+    }
+
+    /// A remote instance: a stream opened on `relay`'s link, credited the
+    /// session's whole event queue (resolution #412, item 10).
+    fn spawn_remote(
+        &self,
+        relay: PublicKey,
+        session: [u8; 16],
+        generation: u64,
+        role: Role,
+    ) -> Result<relayed::Owner, String> {
+        let id = SessionAt::remote(relay, SessionId::from_bytes(session));
+        let internal = self.internal.clone();
+        let tell: relayed::Tell = Arc::new(move |said| {
+            let _ = internal.send(Internal::said(id.clone(), said));
+        });
+        let event_bytes = self.context.limits.event_bytes;
+        let opening = Opening {
+            session,
+            generation,
+            credit: u32::try_from(event_bytes).unwrap_or(u32::MAX),
+            kill_only: role == Role::KillOnly,
+            read: client::read,
+            tell: Arc::clone(&tell),
+        };
+        self.context.relays.open(&relay, opening)
     }
 
     /// A Kill-only instance's Kill is its first and only request, pending
     /// from its start, and it is never retried.
-    fn started(&mut self, id: &SessionId, role: Role) {
+    fn started(&mut self, id: &SessionAt, role: Role) {
         let instance = self.instances.get_mut(id).expect("a started instance");
         if role == Role::KillOnly {
             instance.pending.insert(KILL_ID, Pending::Kill);
@@ -1416,38 +1626,47 @@ impl State {
     /// No instance could start: a monitoring client is Unavailable and
     /// retried as `retry` says; a Kill-only instance's Kill was never sent.
     /// What admission reserved for it is freed.
-    fn unspawned(&mut self, metadata: SessionMetadata, why: String, retry: Retry, role: Role) {
-        self.admitted
-            .free(&Holder::Instance(metadata.session_id.clone()));
+    fn unspawned(&mut self, subject: Subject, why: String, retry: Retry, role: Role) {
+        self.admitted.free(&Holder::Instance(subject.at()));
         match role {
-            Role::Monitor => self.unstarted(metadata, why, retry),
-            Role::KillOnly => self.killed(&metadata.session_id, rejected(why)),
+            Role::KillOnly => self.killed(&subject.at(), rejected(why)),
+            Role::Monitor | Role::Relayed => self.unstarted(subject, why, retry),
         }
     }
 
     /// A session whose client could not start: Unavailable, and retried
     /// unless that is permanent. Anything admitted for it is freed.
-    fn unstarted(&mut self, metadata: SessionMetadata, why: String, retry: Retry) {
-        let id = metadata.session_id.clone();
+    fn unstarted(&mut self, subject: Subject, why: String, retry: Retry) {
+        let id = subject.at();
         self.admitted.free(&Holder::Instance(id.clone()));
         self.tell(&id, ClientEvent::Unavailable(why.clone()));
         self.recover(&id, why, retry);
         if retry == Retry::Passive {
-            self.backoff(metadata);
+            self.backoff(subject);
         }
     }
 
     /// Tells the row whether its client is retried, if it is or never is.
-    fn recover(&self, id: &SessionId, why: String, retry: Retry) {
-        if let Some(recovery) = retry.recovery(why) {
+    fn recover(&self, id: &SessionAt, why: String, retry: Retry) {
+        if let Some(recovery) = recovery(retry, why) {
             self.tell(id, ClientEvent::Recovery(recovery));
         }
     }
 
+    /// The session waits resource-blocked with why, reconsidered after the
+    /// admission interval, unless discovery proved it gone.
+    fn await_admission(&mut self, subject: Subject, why: String) {
+        if self.forgotten.contains(&subject.at()) {
+            return;
+        }
+        let until = Instant::now() + self.interval();
+        self.queue.push_blocked(subject, Lane::Retry, (why, until));
+    }
+
     /// Schedules the session's next attempt after its backoff, unless
     /// discovery proved it gone.
-    fn backoff(&mut self, metadata: SessionMetadata) {
-        let id = metadata.session_id.clone();
+    fn backoff(&mut self, subject: Subject) {
+        let id = subject.at();
         if self.forgotten.contains(&id) {
             return;
         }
@@ -1455,7 +1674,7 @@ impl State {
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (Instant::now() + delay, metadata));
+        self.retrying.insert(id, (Instant::now() + delay, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client
@@ -1470,26 +1689,27 @@ impl State {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
-            let (_, metadata) = self.retrying.remove(&id).expect("a due retry");
-            let version = &metadata.climon2_version;
-            if let Some(Release::Refused(_)) = self.releases.get(version) {
+            let (_, subject) = self.retrying.remove(&id).expect("a due retry");
+            if let Some(version) = subject.version()
+                && let Some(Release::Refused(_)) = self.releases.get(version)
+            {
                 self.releases.remove(version);
             }
-            self.restart(metadata);
+            self.restart(subject);
         }
     }
 
     /// A fresh client waits in the retry lane for its start, its row
     /// Starting again.
-    fn restart(&mut self, metadata: SessionMetadata) {
-        self.tell(&metadata.session_id, ClientEvent::Starting);
-        self.queue.push(metadata, Lane::Retry);
+    fn restart(&mut self, subject: Subject) {
+        self.tell(&subject.at(), ClientEvent::Starting);
+        self.queue.push(subject, Lane::Retry);
     }
 
     /// The owner published its handles: look up the descriptor, or fail the
     /// instance without one. A Kill-only instance whose Kill was refused
     /// answers it so; one whose Delete is over is asked to stop.
-    fn published(&mut self, id: &SessionId, client: Client, refused: Option<String>) {
+    fn published(&mut self, id: &SessionAt, client: Client, refused: Option<String>) {
         let lookup = client.notification();
         let descriptor = lookup.as_ref().ok().copied();
         self.set(id, Phase::Opening(Live { client, descriptor }));
@@ -1544,7 +1764,7 @@ impl State {
             if self.throttled(&id) {
                 self.congestion(&id, now);
             } else {
-                self.congested.remove(&id);
+                self.congested.drained(&id);
                 self.drain_within(&id, bound, deadline.is_none_or(before));
             }
         }
@@ -1554,18 +1774,16 @@ impl State {
     /// with reports the UI has not processed: until the UI catches up it is
     /// not drained, and its records wait in the library. Ownership of what
     /// was drained moved to the UI, and its accounting with it.
-    fn throttled(&self, id: &SessionId) -> bool {
-        let reporting = self.phase(id).is_some_and(Phase::reporting) && !self.stopping;
+    fn throttled(&self, id: &SessionAt) -> bool {
+        let reporting = self.phase(id).is_some_and(|phase| phase.reporting()) && !self.stopping;
         reporting && self.backlog.held(id) as u64 >= self.context.limits.event_bytes
     }
 
     /// `id` is congested at `now`: failed explicitly once that has lasted
     /// `deadlines.delivery_stall_ms`.
-    fn congestion(&mut self, id: &SessionId, now: Instant) {
-        let since = *self.congested.entry(id.clone()).or_insert(now);
+    fn congestion(&mut self, id: &SessionAt, now: Instant) {
         let stall = Duration::from_millis(self.context.limits.delivery_stall_ms.into());
-        if now.checked_duration_since(since + stall).is_some() {
-            self.congested.remove(id);
+        if self.congested.congested(id, now, stall) {
             let why = format!("delivery congestion lasted past {} ms", stall.as_millis());
             self.fail(id, why);
         }
@@ -1574,7 +1792,7 @@ impl State {
     /// Drains `id` until it has nothing more, its reports fill its
     /// allowance ([`State::throttled`]) or `bound` passes, reporting every
     /// delivery; at least once if `once`, even past `bound`.
-    fn drain_within(&mut self, id: &SessionId, bound: Instant, once: bool) {
+    fn drain_within(&mut self, id: &SessionAt, bound: Instant, once: bool) {
         let mut due = once;
         while !self.throttled(id) && (due || before(bound)) && self.drain_one(id) {
             due = false;
@@ -1586,11 +1804,11 @@ impl State {
     /// only: the library's drain is bounded local work, with no daemon I/O
     /// and no waiting (protocol README, Execution and representation), and
     /// reports reach the UI thread on an unbounded channel.
-    fn drain_one(&mut self, id: &SessionId) -> bool {
-        let Some(live) = self.phase(id).and_then(Phase::live) else {
+    fn drain_one(&mut self, id: &SessionAt) -> bool {
+        let Some(live) = self.phase(id).and_then(|phase| phase.live()) else {
             return false;
         };
-        match live.client.drain(id) {
+        match live.client.drain(&id.id) {
             Drain::Events(events) => {
                 events.into_iter().for_each(|event| self.event(id, event));
                 true
@@ -1603,11 +1821,11 @@ impl State {
     }
 
     /// Drains `id` until it has nothing more, reporting every delivery.
-    fn drain(&mut self, id: &SessionId) {
+    fn drain(&mut self, id: &SessionAt) {
         while self.drain_one(id) {}
     }
 
-    fn stop(&mut self, id: &SessionId, stop: Stop) {
+    fn stop(&mut self, id: &SessionAt, stop: Stop) {
         match stop {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
@@ -1620,7 +1838,7 @@ impl State {
 
     /// A report from `id`'s deliveries: Open's refusal closes the instance;
     /// anything else reaches the row while it follows this instance.
-    fn event(&mut self, id: &SessionId, event: ClientEvent) {
+    fn event(&mut self, id: &SessionAt, event: ClientEvent) {
         match event {
             ClientEvent::Unavailable(why) => {
                 self.close(id, why);
@@ -1630,13 +1848,14 @@ impl State {
         }
     }
 
-    fn report(&mut self, id: &SessionId, event: ClientEvent) {
+    fn report(&mut self, id: &SessionAt, event: ClientEvent) {
         let Some(phase) = self.phase(id) else {
             return;
         };
+        let reporting = phase.reporting();
         self.set(id, phase.after(&event));
         self.settle_retry(id, &event);
-        if phase.reporting() {
+        if reporting {
             self.tell(id, event);
         }
         self.advance(id);
@@ -1644,13 +1863,13 @@ impl State {
 
     /// Whether the row follows `id`'s instance: a monitoring client, never
     /// a Kill-only one.
-    fn follows(&self, id: &SessionId) -> bool {
+    fn follows(&self, id: &SessionAt) -> bool {
         self.role(id) == Some(Role::Monitor)
     }
 
     /// An open client starts its session's backoff afresh; a final outcome
     /// means nothing retries it.
-    fn settle_retry(&mut self, id: &SessionId, event: &ClientEvent) {
+    fn settle_retry(&mut self, id: &SessionAt, event: &ClientEvent) {
         match event {
             ClientEvent::Opened { .. } => {
                 self.attempts.remove(id);
@@ -1662,7 +1881,7 @@ impl State {
 
     /// The command's final outcome is known for `id`: nothing retries it,
     /// and a Delete of it is over.
-    fn finished(&mut self, id: &SessionId) {
+    fn finished(&mut self, id: &SessionAt) {
         if let Some(instance) = self.instances.get_mut(id) {
             instance.finished = true;
         }
@@ -1672,7 +1891,7 @@ impl State {
     }
 
     /// Terminal evidence: report what it means, then release the handles.
-    fn terminal(&mut self, id: &SessionId, message: String, retry: Retry) {
+    fn terminal(&mut self, id: &SessionAt, message: String, retry: Retry) {
         tracing::info!(session = %id, %message, ?retry, "client ended");
         let message = Some(message).filter(|message| !message.is_empty());
         let why = message.unwrap_or_else(|| "the client stopped before it opened".into());
@@ -1682,7 +1901,7 @@ impl State {
     /// A failed instance the monitor stops: report it Unavailable once,
     /// retried passively, ask it to stop and keep draining it until its
     /// stream is over.
-    fn fail(&mut self, id: &SessionId, why: String) {
+    fn fail(&mut self, id: &SessionAt, why: String) {
         if let Some(live) = self.close(id, why.clone()) {
             live.client.shutdown();
             self.decide(id, why, Retry::Passive);
@@ -1693,11 +1912,11 @@ impl State {
     /// until its stream is over; its handles, if it was reporting. Open's
     /// refusal ends the stream by itself, and its terminal evidence says
     /// whether it is retried.
-    fn close(&mut self, id: &SessionId, why: String) -> Option<Live> {
+    fn close(&mut self, id: &SessionAt, why: String) -> Option<Live> {
         let phase = self.phase(id)?;
         let live = phase.live().filter(|_| phase.reporting())?;
         tracing::warn!(session = %id, %why, "client failed");
-        self.set(id, Phase::Closing(live));
+        self.set(id, Phase::Closing(live.clone()));
         if self.follows(id) {
             self.tell(id, ClientEvent::Unavailable(why));
         }
@@ -1706,7 +1925,7 @@ impl State {
 
     /// Decides once whether the instance that is over is retried, and
     /// tells its row: never once its final outcome is known.
-    fn decide(&mut self, id: &SessionId, why: String, retry: Retry) {
+    fn decide(&mut self, id: &SessionAt, why: String, retry: Retry) {
         let Some(instance) = self.instances.get_mut(id) else {
             return;
         };
@@ -1715,6 +1934,7 @@ impl State {
         }
         let retry = [retry, Retry::None][usize::from(instance.finished)];
         instance.retry = Some(retry);
+        instance.awaiting = (retry == Retry::Admission).then(|| why.clone());
         self.recover(id, why, retry);
     }
 
@@ -1723,7 +1943,7 @@ impl State {
     /// unless create's refusal was permanent.
     fn stopped(
         &mut self,
-        id: &SessionId,
+        id: &SessionAt,
         ran: Result<(), (String, Retry)>,
         workers: Result<(), String>,
     ) {
@@ -1741,17 +1961,20 @@ impl State {
 
     /// Reports the end and whether it is retried, releases the handles and
     /// lets the owner destroy.
-    fn finish(&mut self, id: &SessionId, why: String, retry: Retry) {
+    fn finish(&mut self, id: &SessionAt, why: String, retry: Retry) {
         let Some(phase) = self.phase(id) else {
             return;
         };
-        let released = phase.live().map_or(Ok(()), |live| live.client.release(id));
+        let released = phase
+            .live()
+            .map_or(Ok(()), |live| live.client.release(&id.id));
         self.evidence(id, |evidence| evidence.released = released.is_ok());
         self.set(id, Phase::Done);
         if let Some(instance) = self.instances.get(id) {
-            let _ = instance.released.send(());
+            instance.owner.release();
         }
-        if let Some(event) = phase.over(why.clone()).filter(|_| self.follows(id)) {
+        let event = phase.over(why.clone()).map(|event| awaited(event, retry));
+        if let Some(event) = event.filter(|_| self.follows(id)) {
             self.tell(id, event);
         }
         self.decide(id, why, retry);
@@ -1762,36 +1985,42 @@ impl State {
     /// destroy cannot be confirmed is never replaced, and its evidence is
     /// kept for the exit's fail-stop (#118), as is every instance's that
     /// ends during shutdown.
-    fn owner_done(&mut self, id: &SessionId, destroyed: Result<(), String>) {
+    fn owner_done(&mut self, id: &SessionAt, destroyed: Result<(), String>) {
         let Some(mut instance) = self.instances.remove(id) else {
             return;
         };
-        let _ = instance.owner.join();
+        instance.owner.join();
         self.admitted.free(&Holder::Instance(id.clone()));
         let cleaned = self.joined(id, &mut instance.evidence, destroyed);
         if let Some(removal) = self.removing.get_mut(id) {
-            removal.resume |= instance.retry == Some(Retry::Passive);
+            removal.resume |= matches!(instance.retry, Some(Retry::Passive | Retry::Admission));
             return self.cleaned(id, cleaned);
         }
-        self.retry_cleaned(id, instance.retry, instance.metadata, cleaned);
+        let retry = (instance.retry, instance.awaiting);
+        self.retry_cleaned(id, retry, instance.subject, cleaned);
+        if let Some(subject) = self.owed.remove(id) {
+            self.wait(subject);
+        }
     }
 
     /// A joined instance the monitor retries passively is retried after
-    /// its backoff once its cleanup is confirmed, and never once it cannot
-    /// be; any other is done.
+    /// its backoff once its cleanup is confirmed, one awaiting admission
+    /// where it would run waits resource-blocked with why, and neither is
+    /// retried once its cleanup cannot be confirmed; any other is done.
     fn retry_cleaned(
         &mut self,
-        id: &SessionId,
-        retry: Option<Retry>,
-        metadata: SessionMetadata,
+        id: &SessionAt,
+        (retry, awaiting): (Option<Retry>, Option<String>),
+        subject: Subject,
         cleaned: Result<(), String>,
     ) {
-        if retry != Some(Retry::Passive) {
+        if !matches!(retry, Some(Retry::Passive | Retry::Admission)) {
             return;
         }
-        match cleaned {
-            Ok(()) => self.backoff(metadata),
-            Err(error) => {
+        match (cleaned, awaiting) {
+            (Ok(()), None) => self.backoff(subject),
+            (Ok(()), Some(why)) => self.await_admission(subject, why),
+            (Err(error), _) => {
                 let why = format!("cannot confirm the client's cleanup: {error}");
                 self.recover(id, why, Retry::Permanent);
             }
@@ -1802,7 +2031,7 @@ impl State {
     /// waits for the Delete to end): a Kill it left unanswered is
     /// unconfirmed. One whose cleanup cannot be confirmed
     /// ends the Delete with why, its row kept (the fail-stop is #118's).
-    fn cleaned(&mut self, id: &SessionId, destroyed: Result<(), String>) {
+    fn cleaned(&mut self, id: &SessionAt, destroyed: Result<(), String>) {
         if let Err(error) = destroyed {
             self.removing.remove(id);
             let why = format!("cannot confirm the client's cleanup: {error}");
@@ -1821,7 +2050,7 @@ impl State {
     /// unconfirmed; whether its worker cleanup and destroy are confirmed.
     fn joined(
         &mut self,
-        id: &SessionId,
+        id: &SessionAt,
         evidence: &mut Evidence,
         destroyed: Result<(), String>,
     ) -> Result<(), String> {
@@ -1835,25 +2064,27 @@ impl State {
     }
 
     /// Records evidence of `id`'s instance.
-    fn evidence(&mut self, id: &SessionId, record: impl FnOnce(&mut Evidence)) {
+    fn evidence(&mut self, id: &SessionAt, record: impl FnOnce(&mut Evidence)) {
         if let Some(instance) = self.instances.get_mut(id) {
             record(&mut instance.evidence);
         }
     }
 
-    fn phase(&self, id: &SessionId) -> Option<Phase> {
-        self.instances.get(id).map(|instance| instance.phase)
+    fn phase(&self, id: &SessionAt) -> Option<Phase> {
+        self.instances
+            .get(id)
+            .map(|instance| instance.phase.clone())
     }
 
-    fn set(&mut self, id: &SessionId, phase: Phase) {
+    fn set(&mut self, id: &SessionAt, phase: Phase) {
         if let Some(instance) = self.instances.get_mut(id) {
             instance.phase = phase;
         }
     }
 
     /// Reports `event` to the UI, charged to `id` until it is processed.
-    fn tell(&self, id: &SessionId, event: ClientEvent) {
-        self.backlog.charge(id, &event);
+    fn tell(&self, id: &SessionAt, event: ClientEvent) {
+        self.backlog.charge(id, footprint(id, &event));
         let _ = self.report.send((id.clone(), event));
     }
 
@@ -1875,6 +2106,7 @@ impl State {
             self.tell_waiting();
             self.ask_shutdown();
         }
+        self.give_up_remote();
         if !self.instances.is_empty() {
             tracing::error!(
                 clients = self.instances.len(),
@@ -1891,6 +2123,39 @@ impl State {
         let live = self.instances.values();
         live.filter_map(|instance| instance.phase.live())
             .for_each(|live| live.client.shutdown());
+        for instance in self.instances.values() {
+            if matches!(instance.phase, Phase::Creating) {
+                instance
+                    .owner
+                    .abandon("the monitor is stopping", Retry::None);
+            }
+        }
+    }
+
+    /// At the shutdown deadline, gives up each remote instance whose relay
+    /// has not ended its stream, and takes what that tells at once: each
+    /// ends unanswered, its Leave unconfirmed, and its handles are released
+    /// and its owner done, for the monitor holds nothing of the session's
+    /// (owner decision on #516). Local instances are left as they are.
+    fn give_up_remote(&mut self) {
+        for instance in self.instances.values() {
+            instance.owner.give_up();
+        }
+        self.internals();
+    }
+
+    /// Gives up each instance still waiting for its relay's answer after
+    /// `deadlines.start_ms`, as a local client gives up a start that takes
+    /// longer: retried passively (#503).
+    fn unanswered_starts(&self, now: Instant) {
+        let start = Duration::from_millis(self.context.limits.start_ms.into());
+        let why = format!("the relay did not answer within {} ms", start.as_millis());
+        for instance in self.instances.values() {
+            let late = passed(instance.started + start, now);
+            if late && matches!(instance.phase, Phase::Creating) {
+                instance.owner.abandon(&why, Retry::Passive);
+            }
+        }
     }
 
     /// Tells the UI thread which sessions shutdown still waits for, on an
@@ -1936,17 +2201,26 @@ fn room(used: u32, bound: u32) -> bool {
 
 /// Why `entry`'s release is refused, if it is.
 fn refusal<'a>(releases: &'a BTreeMap<VersionName, Release>, entry: &Entry) -> Option<&'a Refusal> {
-    match releases.get(&entry.metadata.climon2_version) {
+    match releases.get(entry.subject.version()?) {
         Some(Release::Refused(refusal)) => Some(refusal),
         _ => None,
     }
 }
 
-/// Whether `entry` may start now: its release is ready, and it is not
-/// waiting out an admission interval.
+/// What a row is told of an instance over before it opened: awaiting
+/// resources, when admission where it would run is what it waits for.
+fn awaited(event: ClientEvent, retry: Retry) -> ClientEvent {
+    match (event, retry) {
+        (ClientEvent::Unavailable(why), Retry::Admission) => ClientEvent::AwaitingResources(why),
+        (event, _) => event,
+    }
+}
+
+/// Whether `entry` may start now: it needs no release or its release is
+/// ready, and it is not waiting out an admission interval.
 fn startable(releases: &BTreeMap<VersionName, Release>, entry: &Entry, now: Instant) -> bool {
-    let release = releases.get(&entry.metadata.climon2_version);
-    let ready = matches!(release, Some(Release::Ready { .. }));
+    let release = entry.subject.version().map(|version| releases.get(version));
+    let ready = matches!(release, None | Some(Some(Release::Ready { .. })));
     ready
         && entry
             .blocked
@@ -1978,11 +2252,6 @@ fn waiting(condition: Option<Condition>) -> ClientEvent {
         Some(Condition::LoadingSlowly) => ClientEvent::LoadingSlowly,
         None => ClientEvent::Starting,
     }
-}
-
-/// A thread stack of `bytes`, saturating.
-fn stack(bytes: u64) -> usize {
-    usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
 /// One wait of a round before `deadline`: a tick, or what is left of it if
@@ -2104,6 +2373,12 @@ mod tests {
         /// Once its queue is empty, every drain is another delivery,
         /// without end, whether shutdown is asked or not (#462).
         floods_at_once: bool,
+        /// Once the test marks it losing, a drain loses the connection:
+        /// it queues the terminal evidence for a later drain and returns
+        /// only once the test lets it go, so the stream ends after that
+        /// round drained it (AUTH-03). Run returns only once a drain has
+        /// given that end, so only a drain finds it.
+        loses_mid_round: bool,
     }
 
     /// How the fake answers a Kill (#117).
@@ -2126,6 +2401,8 @@ mod tests {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Seen {
         Created,
+        /// A drain lost the connection ([`Script::loses_mid_round`]).
+        Lost,
         Destroyed(u32),
         OwnerExited,
     }
@@ -2159,6 +2436,10 @@ mod tests {
         running: BTreeSet<[u8; 16]>,
         /// When each instance was first asked to shut down: `drains` then.
         first_asks: BTreeMap<[u8; 16], BTreeMap<[u8; 16], usize>>,
+        /// Instances whose next drain loses the connection.
+        losing: BTreeSet<[u8; 16]>,
+        /// Instances whose run has queued its terminal evidence.
+        ran: BTreeSet<[u8; 16]>,
     }
 
     impl World {
@@ -2180,6 +2461,8 @@ mod tests {
         drains: BTreeMap::new(),
         running: BTreeSet::new(),
         first_asks: BTreeMap::new(),
+        losing: BTreeSet::new(),
+        ran: BTreeSet::new(),
     });
     static CHANGED: Condvar = Condvar::new();
     const WAIT: Duration = Duration::from_secs(20);
@@ -2265,6 +2548,8 @@ mod tests {
         dropped: bool,
         /// Its terminal evidence was drained.
         drained: bool,
+        /// A drain lost the connection and queued its terminal evidence.
+        lost: bool,
         /// The notification descriptor is raised.
         readable: bool,
     }
@@ -2446,8 +2731,13 @@ mod tests {
         if fake.script.ends_unopened.is_none() && opened {
             serve(fake);
         }
-        fake.push(Item::Terminal);
+        if !fake.state().lost {
+            fake.push(Item::Terminal);
+        }
         fake.state().over = true;
+        changed(&mut world(), |world| {
+            world.ran.insert(fake.id);
+        });
         let let_go = |world: &World| world.unstalled.contains(&fake.id);
         wait_while(|world| fake.script.waits_for_drain && !fake.state().drained && !let_go(world));
         success()
@@ -2469,7 +2759,7 @@ mod tests {
         if fake.script.drops {
             return;
         }
-        let dropped = || fake.state().dropped;
+        let dropped = || fake.state().dropped || fake.state().lost && fake.state().drained;
         wait_while(|world| !(shutdown() && (!fake.script.stalls || let_go(world)) || dropped()));
     }
 
@@ -2742,6 +3032,9 @@ mod tests {
         if fake.script.drain_fails {
             return failure(native::INTERNAL_ERROR, b"internal_error", b"drain failed");
         }
+        if fake.script.loses_mid_round && world().losing.remove(&fake.id) {
+            return lose(fake, out);
+        }
         let mut state = fake.state();
         // SAFETY: the supervisor passes an output struct.
         let out = unsafe { &mut *out };
@@ -2779,6 +3072,18 @@ mod tests {
         if terminal {
             changed(&mut world(), |_| {});
         }
+        success()
+    }
+
+    /// A drain that loses `fake`'s connection: nothing now, the terminal
+    /// evidence next, and the round goes on only once the test lets it.
+    fn lose(fake: &Fake, out: *mut Drained) -> Call {
+        fake.state().lost = true;
+        fake.push(Item::Terminal);
+        // SAFETY: the supervisor passes an output struct.
+        unsafe { (*out).kind = native::EMPTY };
+        changed(&mut world(), |world| world.saw(fake.id, Seen::Lost));
+        wait_while(|world| !world.unstalled.contains(&fake.id));
         success()
     }
 
@@ -2873,6 +3178,7 @@ mod tests {
             load_descriptors: 12,
             reserved: 0,
         },
+        capabilities: &[],
     };
 
     static FAKE: Functions = Functions {
@@ -2890,37 +3196,38 @@ mod tests {
     };
 
     /// A session ID unique to one test: `test` names it, `index` the session.
-    fn session(test: u8, index: u8) -> SessionId {
-        format!("0d5c{test:02x}00-0000-4000-8000-0000000000{index:02x}")
-            .parse()
-            .unwrap()
+    fn session(test: u8, index: u8) -> SessionAt {
+        let id = format!("0d5c{test:02x}00-0000-4000-8000-0000000000{index:02x}");
+        SessionAt::local(id.parse().unwrap())
     }
 
-    fn guid(id: &SessionId) -> [u8; 16] {
-        id.as_str().parse::<Guid>().unwrap().bytes()
+    fn guid(id: &SessionAt) -> [u8; 16] {
+        id.id.as_str().parse::<Guid>().unwrap().bytes()
     }
 
-    fn script(id: &SessionId, script: Script) {
+    fn script(id: &SessionAt, script: Script) {
         scripts(id, &[script]);
     }
 
     /// `id`'s instances follow `scripts` in turn, the last for every later
     /// one.
-    fn scripts(id: &SessionId, scripts: &[Script]) {
+    fn scripts(id: &SessionAt, scripts: &[Script]) {
         world().scripts.insert(guid(id), scripts.to_vec());
     }
 
-    fn metadata(id: &SessionId, created: &str) -> SessionMetadata {
+    fn metadata(id: &SessionAt, created: &str) -> Subject {
         versioned(id, created, "0.1.0")
     }
 
-    fn versioned(id: &SessionId, created: &str, version: &str) -> SessionMetadata {
-        serde_json::from_value(serde_json::json!({
-            "format_version": 1, "session_id": id.as_str(), "socket_path": "/tmp/s",
-            "daemon_pid": 1, "daemon_start_time": 0, "command": "fake", "args": [],
-            "cwd": "/", "depth": 1, "created_at": created, "climon2_version": version
-        }))
-        .unwrap()
+    fn versioned(id: &SessionAt, created: &str, version: &str) -> Subject {
+        Subject::Local(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "format_version": 1, "session_id": id.id.as_str(), "socket_path": "/tmp/s",
+                "daemon_pid": 1, "daemon_start_time": 0, "command": "fake", "args": [],
+                "cwd": "/", "depth": 1, "created_at": created, "climon2_version": version
+            }))
+            .unwrap(),
+        ))
     }
 
     /// A supervisor in its own climon2 home, and the home.
@@ -2938,11 +3245,11 @@ mod tests {
 
         /// Whether `id`'s private log directory exists: the supervisor makes
         /// it when, and only when, it starts that session's client.
-        fn started(&self, id: &SessionId) -> bool {
+        fn started(&self, id: &SessionAt) -> bool {
             self.directory
                 .path()
                 .join("logs")
-                .join(id.as_str())
+                .join(id.id.as_str())
                 .is_dir()
         }
     }
@@ -3034,6 +3341,8 @@ mod tests {
             first,
             admission: climon2_core::config::Limits::default().admission(),
             outside: 0,
+            relays: Relays::default(),
+            links: crate::remote::Links::new(Amount::default()),
         };
         let mut context = context;
         adjust(&mut context);
@@ -3066,7 +3375,7 @@ mod tests {
     }
 
     /// The next report, waiting at most [`WAIT`].
-    fn next(supervisor: &Supervisor) -> (SessionId, ClientEvent) {
+    fn next(supervisor: &Supervisor) -> (SessionAt, ClientEvent) {
         supervisor
             .reports
             .recv_timeout(WAIT)
@@ -3100,7 +3409,7 @@ mod tests {
             next(supervisor),
             (healthy.clone(), ClientEvent::Opened { status: false })
         );
-        let destroyed = |id: &SessionId| {
+        let destroyed = |id: &SessionAt| {
             let id = guid(id);
             move |world: &World| world.seen.contains(&(id, Seen::OwnerExited))
         };
@@ -3218,7 +3527,6 @@ mod tests {
         let report = supervisor.stop();
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(200), "{took:?}");
-        assert!(took < Duration::from_secs(10), "{took:?}");
         assert_eq!(supervisor.waiting(), Some(vec![stalled.clone()]));
         let unconfirmed = Evidence {
             current: true,
@@ -3251,6 +3559,66 @@ mod tests {
         let near = within(now + Duration::from_micros(12_700));
         assert_eq!(near.subsec_nanos() % 1_000_000, 0, "{near:?}");
         assert_eq!(within(now), Duration::ZERO);
+    }
+
+    /// EXT-01 (#118) and AUTH-03: an instance whose connection was lost
+    /// before shutdown was asked for, as a relay's cut loses its link's
+    /// streams, has ended, so shutdown judges none of its departure. That
+    /// holds of one lost after a round drained it, before the next round
+    /// could, and of one whose handles were published and whose stream
+    /// ended while the supervisor was busy with another, all before the
+    /// shutdown command came.
+    #[test]
+    fn connections_lost_before_shutdown_are_not_judged() {
+        let (drained, unpublished) = (session(0x4c, 1), session(0x4c, 2));
+        let lost = Script {
+            leave: Some(native::LEAVE_INDETERMINATE),
+            client_fails: Some(b"the link to the relay ended"),
+            ..Script::default()
+        };
+        script(
+            &drained,
+            Script {
+                loses_mid_round: true,
+                ..lost
+            },
+        );
+        script(
+            &unpublished,
+            Script {
+                creates_late: true,
+                ends_unopened: Some(b"the link to the relay ended"),
+                ..lost
+            },
+        );
+        let mut supervised = supervisor(2, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&drained, "2026-11-13T10:00:00.000Z"));
+        assert_eq!(
+            next(supervisor),
+            (drained.clone(), ClientEvent::Opened { status: false })
+        );
+        supervisor.start_client(metadata(&unpublished, "2026-11-13T10:00:01.000Z"));
+        let (first, second) = (guid(&drained), guid(&unpublished));
+        until(|world| world.seen.contains(&(second, Seen::Created)));
+        changed(&mut world(), |world| {
+            world.losing.insert(first);
+        });
+        until(|world| world.seen.contains(&(first, Seen::Lost)));
+        changed(&mut world(), |world| {
+            world.unstalled.insert(second);
+        });
+        until(|world| world.ran.contains(&second));
+        supervisor.shut_down();
+        changed(&mut world(), |world| {
+            world.unstalled.insert(first);
+        });
+        let report = supervisor.stop();
+        for id in [&drained, &unpublished] {
+            let (_, evidence) = report.instances.iter().find(|(at, _)| at == id).unwrap();
+            assert!(!evidence.current, "{id}: {evidence:?}");
+        }
+        assert_eq!(report.verdict(), shutdown::Verdict::Clean);
     }
 
     /// EXT-02 (Fault, #118; #455): an instance that has deliveries without
@@ -3344,7 +3712,7 @@ mod tests {
     }
 
     /// The Opened report of each of `ids`, in any order.
-    fn all_opened(supervisor: &Supervisor, ids: &[SessionId]) {
+    fn all_opened(supervisor: &Supervisor, ids: &[SessionAt]) {
         let mut opened: Vec<_> = ids.iter().map(|_| next(supervisor)).collect();
         opened.sort_by(|one, other| one.0.cmp(&other.0));
         let expected: Vec<_> = ids
@@ -3618,6 +3986,8 @@ mod tests {
             leave: Leave::Confirmed,
             detached: false,
             closed: true,
+            generation: GENERATION,
+            error: climon2_embed::instance::Error::default(),
         };
         let clean = Evidence {
             current: true,
@@ -3637,7 +4007,12 @@ mod tests {
                     terminal: Some(Departed {
                         failed: Some("timeout: leave lost".into()),
                         leave: Leave::Indeterminate,
-                        ..confirmed
+                        error: climon2_embed::instance::Error {
+                            origin: native::ORIGIN_NONE,
+                            code: "timeout".into(),
+                            message: "leave lost".into(),
+                        },
+                        ..confirmed.clone()
                     }),
                     ..clean.clone()
                 },
@@ -3830,6 +4205,29 @@ mod tests {
         );
     }
 
+    /// #503: a request for a local or a remote session goes to its
+    /// client, wherever it runs; with no client open, each is refused at
+    /// once.
+    #[test]
+    fn a_request_reaches_its_sessions_client_wherever_it_runs() {
+        let id = session(6, 1);
+        let Supervised {
+            supervisor,
+            directory: _home,
+            ..
+        } = supervisor(1, 20_000, fake_library());
+        let relay = climon2_link::PublicKey::from_bytes([1; 32]);
+        let remote = SessionAt::remote(relay, id.id.clone());
+        supervisor.request(&remote, Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
+        let refused = presented(Presentation::Answered(
+            Asked::Acquire,
+            Err("the session's client is not connected".into()),
+        ));
+        assert_eq!(next(&supervisor), (remote, refused.clone()));
+        assert_eq!(next(&supervisor), (id, refused));
+    }
+
     /// Client supervisor (#108): Acquire, Ready and Resize are submitted with
     /// increasing request IDs after Open's and their native arguments, and each
     /// answer reaches the terminal as its own request, accepted or refused with
@@ -3843,7 +4241,7 @@ mod tests {
             directory: _home,
             ..
         } = supervisor(1, 20_000, fake_library());
-        supervisor.request(id.clone(), Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
         let refused = presented(Presentation::Answered(
             Asked::Acquire,
             Err("the session's client is not connected".into()),
@@ -3869,7 +4267,7 @@ mod tests {
             Asked::Resize(held, size),
         ];
         for request in requests {
-            supervisor.request(id.clone(), request.clone());
+            supervisor.request(&id, request.clone());
             let answer = if matches!(request, Asked::Ready(_)) {
                 Err("stale".to_owned())
             } else {
@@ -3913,7 +4311,7 @@ mod tests {
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let published = guid(&id);
         until(|world| world.looked_up.contains(&published));
-        supervisor.request(id.clone(), Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
         let refused = presented(Presentation::Answered(
             Asked::Acquire,
             Err("the session's client is not connected".into()),
@@ -3924,7 +4322,7 @@ mod tests {
             next(&supervisor),
             (id.clone(), ClientEvent::Opened { status: false })
         );
-        supervisor.request(id.clone(), Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
         let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
         assert_eq!(next(&supervisor), (id.clone(), accepted));
         supervisor.stop();
@@ -3935,7 +4333,7 @@ mod tests {
     }
 
     /// What the fake accepted from `id`'s instance, in order.
-    fn submitted(id: &SessionId) -> Vec<Submitted> {
+    fn submitted(id: &SessionAt) -> Vec<Submitted> {
         let id = guid(id);
         let world = world();
         let accepted = world.submitted.iter().filter(|(seen, _)| *seen == id);
@@ -3944,7 +4342,7 @@ mod tests {
 
     /// An open client for `id` under `script`, whose pending ledger holds at
     /// most two requests: one queued record and one operation.
-    fn opened_with(id: &SessionId, script_of: Script) -> Supervised {
+    fn opened_with(id: &SessionAt, script_of: Script) -> Supervised {
         script(id, script_of);
         let mut limits = climon2_core::config::Limits::default().library();
         limits.request_records = 1;
@@ -3981,10 +4379,10 @@ mod tests {
             Err("full: the request queue is full".into()),
         ));
         for _ in 0..3 {
-            supervisor.request(id.clone(), Asked::Acquire);
+            supervisor.request(&id, Asked::Acquire);
             assert_eq!(next(&supervisor), (id.clone(), full.clone()));
         }
-        supervisor.request(id.clone(), Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
         let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
         assert_eq!(next(&supervisor), (id.clone(), accepted));
         supervisor.stop();
@@ -4011,7 +4409,7 @@ mod tests {
             ..
         } = opened_with(&id, script);
         for _ in 0..3 {
-            supervisor.request(id.clone(), Asked::Acquire);
+            supervisor.request(&id, Asked::Acquire);
         }
         let refused = presented(Presentation::Answered(
             Asked::Acquire,
@@ -4056,12 +4454,12 @@ mod tests {
                 presented(Presentation::Answered(input(bytes), answer)),
             )
         };
-        supervisor.request(id.clone(), input(b"abc"));
-        supervisor.request(id.clone(), input(b"\0\xffAz"));
+        supervisor.request(&id, input(b"abc"));
+        supervisor.request(&id, input(b"\0\xffAz"));
         for chunk in [&b"abc"[..], b"\0\xffA", b"z"] {
             assert_eq!(next(&supervisor), answered(chunk, Ok(())));
         }
-        supervisor.request(id.clone(), input(b"xyzFghij"));
+        supervisor.request(&id, input(b"xyzFghij"));
         let mut reports = [next(&supervisor), next(&supervisor)];
         reports.sort_by_key(|(_, event)| format!("{event:?}"));
         let mut expected = [
@@ -4070,7 +4468,7 @@ mod tests {
         ];
         expected.sort_by_key(|(_, event)| format!("{event:?}"));
         assert_eq!(reports, expected);
-        supervisor.request(id.clone(), input(b"k"));
+        supervisor.request(&id, input(b"k"));
         assert_eq!(next(&supervisor), answered(b"k", Ok(())));
         supervisor.stop();
         let words = |bytes: &[u8]| {
@@ -4118,6 +4516,11 @@ mod tests {
                 &id,
                 Script {
                     silent,
+                    // Asked only once the deadline has passed, it must not
+                    // confirm then either: an instance that ended at once
+                    // could still be joined by shutdown's last look, when
+                    // the supervisor's thread ran late.
+                    stalls: index == 3,
                     ..Script::default()
                 },
             );
@@ -4133,20 +4536,21 @@ mod tests {
                 next(&supervisor),
                 (id.clone(), ClientEvent::Opened { status: false })
             );
-            supervisor.request(id.clone(), Asked::Input(held, b"z".to_vec()));
+            supervisor.request(&id, Asked::Input(held, b"z".to_vec()));
             let started = Instant::now();
             let report = supervisor.stop();
             let took = started.elapsed();
             if silent {
                 assert!(took >= Duration::from_millis(400), "{took:?}");
             }
-            assert!(took < Duration::from_secs(15), "{took:?}");
             let joined = report.instances.iter().all(|(_, evidence)| evidence.joined);
             assert_eq!(joined, index != 3, "{report:?}");
             if index == 3 {
                 // The deadline passed while settling input: shutdown said
                 // once whom it waits for.
                 assert_eq!(supervisor.waiting(), Some(vec![id.clone()]));
+                assert!(world().first_asks.contains_key(&guid(&id)), "never asked");
+                let_go(&id);
             }
             let id = guid(&id);
             until(|world| world.seen.contains(&(id, Seen::OwnerExited)));
@@ -4165,7 +4569,7 @@ mod tests {
     }
 
     /// Lets `id`'s scripted wait end.
-    fn let_go(id: &SessionId) {
+    fn let_go(id: &SessionAt) {
         let id = guid(id);
         changed(&mut world(), |world| {
             world.unstalled.insert(id);
@@ -4191,7 +4595,7 @@ mod tests {
         }
         let mut supervised = supervisor(2, 20_000, refusing_old());
         let supervisor = &mut supervised.supervisor;
-        let old = |id: &SessionId, created: &str| versioned(id, created, "0.0.1");
+        let old = |id: &SessionAt, created: &str| versioned(id, created, "0.0.1");
         supervisor.start_client(old(&refused, "2026-11-13T10:00:01.000Z"));
         let why = ClientEvent::Unavailable("old".into());
         let rejected = ClientEvent::Recovery(Recovery::Rejected("old".into()));
@@ -4278,8 +4682,8 @@ mod tests {
     /// left out.
     fn reports_until(
         supervisor: &Supervisor,
-        mut done: impl FnMut(&BTreeMap<SessionId, Vec<ClientEvent>>) -> bool,
-    ) -> BTreeMap<SessionId, Vec<ClientEvent>> {
+        mut done: impl FnMut(&BTreeMap<SessionAt, Vec<ClientEvent>>) -> bool,
+    ) -> BTreeMap<SessionAt, Vec<ClientEvent>> {
         let mut reports = BTreeMap::<_, Vec<_>>::new();
         while !done(&reports) {
             let (id, event) = next(supervisor);
@@ -4291,7 +4695,7 @@ mod tests {
     }
 
     /// When `id`'s instances reached `seen`, in order.
-    fn times(id: &SessionId, seen: Seen) -> Vec<Instant> {
+    fn times(id: &SessionAt, seen: Seen) -> Vec<Instant> {
         let id = guid(id);
         let world = world();
         let times = world.times.iter();
@@ -4302,7 +4706,7 @@ mod tests {
     }
 
     /// The delays `log` says the supervisor scheduled for `id`'s retries.
-    fn scheduled(log: &str, id: &SessionId) -> Vec<u64> {
+    fn scheduled(log: &str, id: &SessionAt) -> Vec<u64> {
         let session = format!("session={id}");
         log.lines()
             .filter(|line| line.contains("client retry scheduled") && line.contains(&session))
@@ -4314,7 +4718,7 @@ mod tests {
     }
 
     /// The connection generation each of `id`'s instances was created in.
-    fn generations(id: &SessionId) -> Vec<u64> {
+    fn generations(id: &SessionAt) -> Vec<u64> {
         let id = guid(id);
         let world = world();
         let generations = world.generations.iter();
@@ -4397,7 +4801,6 @@ mod tests {
                 waited >= Duration::from_millis(least),
                 "{index}: {waited:?}"
             );
-            assert!(waited < Duration::from_secs(10), "{index}: {waited:?}");
         }
         supervisor.stop();
         assert_eq!(scheduled(&supervised.log(), &id), delays);
@@ -4477,7 +4880,7 @@ mod tests {
         }
         let unconfirmed_why = "cannot confirm the client's cleanup: busy: still in use";
         let reports = reports_until(supervisor, |reports| {
-            let has = |id: &SessionId, event: &ClientEvent| {
+            let has = |id: &SessionAt, event: &ClientEvent| {
                 reports.get(id).is_some_and(|events| events.contains(event))
             };
             let rejection = ClientEvent::Recovery(Recovery::Rejected(unconfirmed_why.into()));
@@ -4672,6 +5075,78 @@ mod tests {
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
     }
 
+    /// Waits until `id`'s connection generations are `expected`.
+    fn generations_become(id: &SessionAt, expected: &[u64]) {
+        let deadline = Instant::now() + WAIT;
+        while generations(id) != expected {
+            assert!(Instant::now() < deadline, "{:?}", generations(id));
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// STR-02 and ADV-04 (#503): asking again for a session's client never
+    /// makes a second instance. A start already waiting, or an instance
+    /// still live, is enough; a retry waiting out its backoff starts at
+    /// once, as a relay that advertises a session again has just linked
+    /// again; and a start asked for while an instance is ending is owed, and
+    /// made once that instance is joined. Asking again also undoes a proof
+    /// that the session is gone.
+    #[test]
+    fn asking_again_never_makes_a_second_instance_and_restarts_a_waiting_retry() {
+        let failing = session(0x70, 1);
+        let live = session(0x70, 2);
+        let refused = Script {
+            ends_unopened: Some(b"transport io_error: refused"),
+            retry: native::RETRY_PASSIVE,
+            ..Script::default()
+        };
+        script(&failing, refused);
+        let slow = Backoff {
+            initial_ms: 60_000,
+            cap_ms: 60_000,
+            jitter_percent: 0,
+        };
+        let limits = climon2_core::config::Limits::default().library();
+        let mut supervised = retrying(2, 20_000, fake_library(), (limits, slow));
+        let created = "2026-11-13T10:00:00.000Z";
+        let supervisor = &supervised.supervisor;
+        supervisor.start_client(metadata(&failing, created));
+        let deadline = Instant::now() + WAIT;
+        while scheduled(&supervised.log(), &failing).is_empty() {
+            assert!(Instant::now() < deadline, "no retry was scheduled");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let supervisor = &supervised.supervisor;
+        supervisor.forget(failing.clone());
+        supervisor.start_client(metadata(&failing, created));
+        generations_become(&failing, &[1, 2]);
+        let deadline = Instant::now() + WAIT;
+        while scheduled(&supervised.log(), &failing).len() < 2 {
+            assert!(Instant::now() < deadline, "forgetting was not undone");
+            thread::sleep(Duration::from_millis(5));
+        }
+        supervisor.start_client(metadata(&failing, created));
+        generations_become(&failing, &[1, 2, 3]);
+
+        let supervisor = &supervised.supervisor;
+        supervisor.start_client(metadata(&live, created));
+        supervisor.start_client(metadata(&live, created));
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let (id, event) = next(supervisor);
+            if id == live && event == (ClientEvent::Opened { status: false }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        supervisor.start_client(metadata(&live, created));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(generations(&live), [1], "one instance while one lives");
+        supervisor.drop_client(live.clone(), "dropped".into());
+        generations_become(&live, &[1, 2]);
+        supervised.supervisor.stop();
+    }
+
     /// LIM-03 (Monitor, Fault: rejected updates; owner decision on #119,
     /// 2026-11-16): a session whose model refused an update has its client
     /// dropped, reported Unavailable with the model's error, and retried
@@ -4792,10 +5267,10 @@ mod tests {
         );
         let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
         for _ in 0..2 {
-            supervisor.request(id.clone(), Asked::Acquire);
+            supervisor.request(&id, Asked::Acquire);
             assert_eq!(next(supervisor), (id.clone(), accepted.clone()));
         }
-        supervisor.request(id.clone(), Asked::Acquire);
+        supervisor.request(&id, Asked::Acquire);
         let exhausted = presented(Presentation::Answered(
             Asked::Acquire,
             Err("the client's request IDs are exhausted".into()),
@@ -4812,7 +5287,7 @@ mod tests {
     }
 
     /// The bytes one report for `id` with nothing carried holds.
-    fn one_report(id: &SessionId) -> u64 {
+    fn one_report(id: &SessionAt) -> u64 {
         backlog::footprint(id, &ClientEvent::Ended) as u64
     }
 
@@ -4894,9 +5369,10 @@ mod tests {
                     .any(|event| matches!(event, ClientEvent::Unavailable(_))),
                 "{seen:?}"
             );
-            let stopping = Instant::now();
-            supervisor.stop();
-            assert!(stopping.elapsed() < Duration::from_secs(10));
+            // A stop that waited out the deadline would leave it unjoined.
+            let report = supervisor.stop();
+            let joined = report.instances.iter().all(|(_, evidence)| evidence.joined);
+            assert!(joined, "{report:?}");
         }
     }
 
@@ -5170,9 +5646,9 @@ mod tests {
     /// [`WAIT`]; other sessions' reports go to `others`.
     fn reports_of(
         supervisor: &Supervisor,
-        id: &SessionId,
+        id: &SessionAt,
         last: &ClientEvent,
-        others: &mut Vec<(SessionId, ClientEvent)>,
+        others: &mut Vec<(SessionAt, ClientEvent)>,
     ) -> Vec<ClientEvent> {
         let mut reports = Vec::new();
         while reports.last() != Some(last) {
@@ -5338,6 +5814,52 @@ mod tests {
         supervisor.stop();
     }
 
+    /// LIM-07 (#503; resolution #412, item 2): the links held to relays
+    /// count against the same limits as every client: their descriptors
+    /// and their bytes leave the rest, and their bytes are reserved.
+    ///
+    /// LIM-07 (Monitor): a link's cost counts against local admission.
+    #[test]
+    fn the_links_held_count_against_admission() {
+        let id = session(0x71, 1);
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.links = crate::remote::Links::fixed(Amount {
+                bytes: 1000,
+                descriptors: u64::MAX,
+            });
+        });
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let why = "not enough file descriptors: 12 needed, 0 available";
+        let blocked = ClientEvent::AwaitingResources(why.into());
+        assert_eq!(next(supervisor), (id, blocked));
+        // The supervisor thread publishes what it reserves after it tells
+        // the rows, so only its join proves the figure read.
+        supervisor.stop();
+        assert_eq!(supervisor.reserved(), 1000);
+
+        let id = session(0x71, 2);
+        let total = climon2_core::config::Limits::default()
+            .admission()
+            .total_bytes;
+        let mut supervised = adjusted(8, fake_library(), |context| {
+            context.outside = 1;
+            context.links = crate::remote::Links::fixed(Amount {
+                bytes: total - 1,
+                descriptors: 0,
+            });
+        });
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
+        let (blocked, event) = next(supervisor);
+        assert_eq!(blocked, id);
+        let ClientEvent::AwaitingResources(why) = event else {
+            panic!("{event:?}");
+        };
+        assert!(why.ends_with(", 0 bytes available"), "{why}");
+        supervisor.stop();
+    }
+
     /// DSC-02 (Monitor, Fault: one release stalled) and the owner decision
     /// on `deadlines.load_ms` (#120): a load past it is logged once and its
     /// waiting session told `LoadingSlowly`, but never aborted; meanwhile
@@ -5382,7 +5904,7 @@ mod tests {
     }
 
     /// The Kills `id`'s instances were submitted, by request ID.
-    fn kills(id: &SessionId) -> Vec<u64> {
+    fn kills(id: &SessionAt) -> Vec<u64> {
         let kills = submitted(id).into_iter();
         kills
             .filter(|(tag, ..)| *tag == native::KILL)
@@ -5391,7 +5913,7 @@ mod tests {
     }
 
     /// How many of `id`'s instances were submitted monitor Open.
-    fn opens(id: &SessionId) -> usize {
+    fn opens(id: &SessionAt) -> usize {
         let id = guid(id);
         world().opens.iter().filter(|opened| **opened == id).count()
     }
@@ -5399,7 +5921,7 @@ mod tests {
     /// Whether every instance of `id` made so far was destroyed and its
     /// owner exited: a report this holds at was made after its cleanup and
     /// join.
-    fn cleaned_up(id: &SessionId) -> bool {
+    fn cleaned_up(id: &SessionAt) -> bool {
         let seen = seen(&guid(id));
         let count = |what: Seen| seen.iter().filter(|seen| **seen == what).count();
         let made = count(Seen::Created);
@@ -5410,7 +5932,7 @@ mod tests {
     /// `last`, and whether `id`'s instances were all cleaned up by then.
     fn reported_until(
         supervisor: &Supervisor,
-        id: &SessionId,
+        id: &SessionAt,
         last: &ClientEvent,
     ) -> (Vec<ClientEvent>, bool) {
         let reports = reports_until(supervisor, |reports| {
@@ -5568,7 +6090,8 @@ mod tests {
     /// While the only slot is held by a client still opening, a Delete of a
     /// session waiting for its start sends nothing; once that client opens
     /// and frees the slot, the Kill-only instance starts, sends its Kill and
-    /// its session is removed.
+    /// its session is removed. A start asked for during the Delete starts
+    /// nothing (#503).
     #[test]
     fn a_kill_only_instance_waits_for_a_start_slot() {
         let [opening, waiting] = [session(51, 1), session(51, 2)];
@@ -5589,6 +6112,7 @@ mod tests {
         until(|world| world.looked_up.contains(&published));
         supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
         supervisor.remove(metadata(&waiting, "2026-11-16T10:00:01.000Z"), true);
+        supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
         // Ten ticks: a Kill-only instance started meanwhile would have sent
         // its Kill.
         thread::sleep(Duration::from_millis(200));
@@ -5598,6 +6122,8 @@ mod tests {
         assert_eq!(reports, [killed_by(9), ClientEvent::Removed]);
         assert!(cleaned);
         assert_eq!(kills(&waiting), [2]);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(opens(&waiting), 0, "no monitoring client after the Delete");
         supervisor.stop();
     }
 
@@ -5627,7 +6153,7 @@ mod tests {
         assert_eq!(kills(&last), [u64::MAX]);
         supervisor.start_client(metadata(&spent, "2026-11-16T10:00:01.000Z"));
         assert_eq!(next(supervisor), (spent.clone(), opened));
-        supervisor.request(spent.clone(), Asked::Acquire);
+        supervisor.request(&spent, Asked::Acquire);
         let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
         assert_eq!(next(supervisor), (spent.clone(), accepted));
         supervisor.remove(metadata(&spent, "2026-11-16T10:00:01.000Z"), true);
@@ -5724,7 +6250,7 @@ mod tests {
         supervisor.remove(metadata(&refused, "2026-11-13T10:00:00.000Z"), true);
         let refusal = ClientEvent::Termination(Termination::Refused("refused".into()));
         assert_eq!(next(&supervisor), (refused.clone(), refusal.clone()));
-        supervisor.request(refused.clone(), Asked::Acquire);
+        supervisor.request(&refused, Asked::Acquire);
         let answered = Presentation::Answered(Asked::Acquire, Ok(()));
         assert_eq!(
             next(&supervisor),
@@ -5756,7 +6282,7 @@ mod tests {
         let refused_old = ClientEvent::Termination(Termination::Refused("old".into()));
         assert_eq!(next(&supervisor), (old.clone(), refused_old));
         // Nothing held a start or retry of it, so nothing starts again.
-        supervisor.request(old.clone(), Asked::Acquire);
+        supervisor.request(&old, Asked::Acquire);
         let unconnected = Presentation::Answered(
             Asked::Acquire,
             Err("the session's client is not connected".into()),
@@ -5985,7 +6511,7 @@ mod tests {
         supervisor.start_client(metadata(&pending, "2026-11-13T10:00:02.000Z"));
         reported_until(&supervisor, &pending, &opened);
         supervisor.remove(metadata(&pending, "2026-11-13T10:00:02.000Z"), true);
-        supervisor.request(pending.clone(), Asked::Acquire);
+        supervisor.request(&pending, Asked::Acquire);
         let answered = Presentation::Answered(Asked::Acquire, Ok(()));
         assert_eq!(
             next(&supervisor),

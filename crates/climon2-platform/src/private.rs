@@ -14,7 +14,7 @@
 pub use native::{create_new_file, create_private_file, open_plain_file, private_directory};
 
 #[cfg(unix)]
-mod native {
+pub(crate) mod native {
     use std::{
         fs::{self, DirBuilder, File, OpenOptions},
         io,
@@ -105,4 +105,4 @@ fn not_plain(path: &std::path::Path) -> std::io::Error {
 
 #[cfg(windows)]
 #[path = "private/windows.rs"]
-mod native;
+pub(crate) mod native;

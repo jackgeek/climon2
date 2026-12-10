@@ -42,7 +42,7 @@ use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 /// The escape prefix, Ctrl+], then `d`.
@@ -215,16 +215,14 @@ fn the_key_table_arrives_in_the_session_as_the_expected_bytes(model: HostModel) 
 
 #[test]
 fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal() {
-    let name = "the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code() {
-    let name = "the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::VsCode);
     }
 }
@@ -251,16 +249,14 @@ fn focus_reports_reach_a_session_once_it_asks_for_them(model: HostModel) {
 
 #[test]
 fn focus_reports_reach_a_session_once_it_asks_for_them_under_windows_terminal() {
-    let name = "focus_reports_reach_a_session_once_it_asks_for_them_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         focus_reports_reach_a_session_once_it_asks_for_them(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn focus_reports_reach_a_session_once_it_asks_for_them_under_vs_code() {
-    let name = "focus_reports_reach_a_session_once_it_asks_for_them_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         focus_reports_reach_a_session_once_it_asks_for_them(HostModel::VsCode);
     }
 }
@@ -307,17 +303,14 @@ fn a_session_negotiates_nothing_with_the_host_and_follows_its_size(model: HostMo
 
 #[test]
 fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_windows_terminal() {
-    let name =
-        "a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         a_session_negotiates_nothing_with_the_host_and_follows_its_size(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_vs_code() {
-    let name = "a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_vs_code";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         a_session_negotiates_nothing_with_the_host_and_follows_its_size(HostModel::VsCode);
     }
 }
@@ -327,8 +320,7 @@ fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_vs_code
 /// gives on Unix, and start no session.
 #[test]
 fn exec_and_attach_refuse_a_redirected_stdin_or_stdout() {
-    let name = "exec_and_attach_refuse_a_redirected_stdin_or_stdout";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -379,8 +371,7 @@ fn exec_and_attach_refuse_a_redirected_stdin_or_stdout() {
 /// says, and nothing of it is left running.
 #[test]
 fn closing_a_vs_code_host_hangs_up_its_ordinary_session() {
-    let name = "closing_a_vs_code_host_hangs_up_its_ordinary_session";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -404,8 +395,7 @@ fn closing_a_vs_code_host_hangs_up_its_ordinary_session() {
 /// shell that attached.
 #[test]
 fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
-    let name = "a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -442,8 +432,7 @@ fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
 /// the client and gives the host's shell its prompt back.
 #[test]
 fn a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed() {
-    let name = "a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {

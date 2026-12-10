@@ -31,6 +31,14 @@ permissions:
 # "on" (Settings > Secrets and variables > Actions > Variables). Off, checks run
 # on Linux and Windows, and macOS only builds its release artifact.
 #
+# A pull request into the monitor links feature branch or one of its ticket
+# branches runs no macOS job, whatever the switches below say. It runs every
+# Windows job, the neutral job's Windows leg, Windows Scope (forced to test),
+# Test, Dist and Archive but not Windows Quality, when its head is a Stack W
+# ticket branch or when it changes Windows-only code, and none otherwise. The
+# platforms job asks tools/check-platforms.sh, which names the branches
+# (docs/for-humans/quality-runners.md, "The monitor links feature's branches").
+#
 # The Windows Test, Quality and Archive jobs run unless the repository variable
 # CLIMON2_WINDOWS_TESTS is "off" (docs/for-humans/windows/quality.md). Off, they still run
 # for release tags and for changes that `cargo xtask windows-changed` says
@@ -50,12 +58,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether this run's macOS and Windows jobs run: `switch` leaves it to the
+  # repository variables, `on` (Windows only) runs every Windows job, `off`
+  # none. Only a pull request into the monitor links feature's branches gets
+  # anything but `switch` (#488, #544). Every job with a macOS or Windows leg
+  # asks this job, so the rule is written once.
+  platforms:
+    name: Platforms
+    runs-on: ubuntu-24.04
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+      windows: ${{ steps.decide.outputs.windows }}
+    steps:
+      # The full history lets `cargo xtask windows-changed` diff against the base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash tools/check-platforms.sh | tee -a "$GITHUB_OUTPUT"
   macos:
     name: ${{ matrix.runner }} / bash 5
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "macos-15-intel", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+        runner: >-
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "macos-15-intel", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -103,10 +136,12 @@ jobs:
           if-no-files-found: ignore
   neutral:
     name: Platform-neutral / ${{ matrix.os }}
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: >-
+          ${{ fromJSON(needs.platforms.outputs.windows == 'off' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -122,21 +157,24 @@ jobs:
         run: cargo test --locked -p climon2-launcher
   windows-scope:
     name: Windows scope
+    needs: platforms
+    if: needs.platforms.outputs.windows != 'off'
     runs-on: ubuntu-24.04
     outputs:
       test: ${{ steps.scope.outputs.test }}
     env:
+      WINDOWS: ${{ needs.platforms.outputs.windows }}
       SWITCH: ${{ vars.CLIMON2_WINDOWS_TESTS }}
       REF_TYPE: ${{ github.ref_type }}
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - uses: actions/checkout@v4
-        if: env.SWITCH == 'off' && env.REF_TYPE != 'tag'
+        if: env.WINDOWS != 'on' && env.SWITCH == 'off' && env.REF_TYPE != 'tag'
         with:
           fetch-depth: 0
       - id: scope
         run: |
-          if [[ "$SWITCH" != off || "$REF_TYPE" == tag \
+          if [[ "$WINDOWS" == on || "$SWITCH" != off || "$REF_TYPE" == tag \
             || -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
             echo test=true >> "$GITHUB_OUTPUT"
           else
@@ -170,6 +208,21 @@ jobs:
           New-LocalUser -Name c2second -Password $secure -AccountNeverExpires -PasswordNeverExpires | Out-Null
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
+      # A program that leaves with an access violation writes no log line, and
+      # so looks the same as one ended from outside (PR #716, 2026-12-02).
+      # Windows writes a small dump of each program that crashes; a failed
+      # job uploads the climon2 programs' dumps below.
+      - name: Keep a small dump of every program that crashes
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          $folder = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key -Name DumpFolder -Value $folder -Type ExpandString
+          Set-ItemProperty $key -Name DumpType -Value 1 -Type DWord
+          Set-ItemProperty $key -Name DumpCount -Value 10 -Type DWord
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_JOB_STARTED=$((Get-Date).ToUniversalTime().ToString('o'))`n")
       # Every workspace test that builds on Windows so far: the other crates
       # and climon2-platform's Unix seams stop at compile_error! until their
       # Windows arms exist.
@@ -188,7 +241,7 @@ jobs:
           path: target/apps
           key: apps-${{ hashFiles('pins/vim.txt', 'pins/edit.txt') }}
       - name: Test the platform seams that build on Windows
-        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows
+        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows --test handover_windows
       - name: Test the harness's Windows host
         run: cargo test --locked -p climon2-test-term
       # Also builds the daemon binary, which the CLI's exec tests start.
@@ -199,8 +252,21 @@ jobs:
       - name: Test the client library on Windows
         run: cargo test --locked -p climon2-client --test library_windows
       # Also builds the monitor binary, which the CLI's monitor tests start.
-      - name: Test the monitor on Windows
-        run: cargo test --locked -p climon2-monitor
+      - name: Test the monitor and client embedding on Windows
+        run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed
+      # ONE-04: the whole Link layer, every protocol transcript and every
+      # content fixture, with no Windows-specific expectation. Monitor links
+      # themselves are macOS and Linux only.
+      - name: Test the link code
+        run: cargo test --locked -p climon2-link
+      # The link peers the Pair suites drive monitor links with (#550).
+      - name: Test the link peers
+        run: cargo test --locked -p climon2-link-peers
+      # The relay's own tests on Windows, its fixture replay (#518) among
+      # them; this builds the climon2-relay.exe the packaged relay tests run
+      # (relay_windows.rs, #548).
+      - name: Test the relay and its fixture replay
+        run: cargo test --locked -p climon2-relay
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         run: python -I docs/for-humans/protocol/monitor-client/check.py NativeDeclarations.test_msvc_declarations_and_examples
@@ -209,24 +275,65 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
       # The smoke test (packaged_windows.rs) installs the product from the zip.
-      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor and the smoke test
+      # A test whose failure needs more than its message keeps the rest
+      # there, such as HOS-01's host bytes and hub logs (#814).
+      - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
         shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: |
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
           export CLIMON2_E2E_ARCHIVE
+          # REV-06 installs the second-release fixture beside the release
+          # under test (#550); a dependency's binaries are not built by
+          # its dependents' tests.
+          cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-launcher -p climon2-cli
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer
         run: cargo test --locked -p climon2-install
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
+      # The dumps of the climon2 programs alone, and the Application log's
+      # crash records (event 1000) since the job started, which name the
+      # faulting module and offset.
+      - name: Collect the climon2 programs' crash evidence
+        if: failure()
+        shell: powershell
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'crash-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $dumps = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          Get-ChildItem $dumps -Include 'c2.exe.*.dmp', 'climon2*.dmp' -Recurse -ErrorAction SilentlyContinue |
+            Copy-Item -Destination $evidence
+          $since = [datetime]::Parse($env:CLIMON2_JOB_STARTED).ToUniversalTime()
+          $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue
+          $crashes | Format-List TimeCreated, Message | Out-File (Join-Path $evidence 'application-crashes.txt') -Width 400
+          Get-ChildItem $evidence | Format-Table Name, Length
+      - name: Upload the crash evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-evidence-windows-2025
+          path: ${{ runner.temp }}/crash-evidence
+          if-no-files-found: ignore
+          retention-days: 3
   windows-quality:
     name: Windows-only CRAP and mutation / windows-2025
-    needs: windows-scope
+    needs: [platforms, windows-scope]
     # As the macOS job: a draft feature/* -> main integration PR waits until ready.
     # Off by default during development (see the top of this file); release
-    # qualification (mutate_all) and tags always run it.
+    # qualification (mutate_all) and tags always run it. A monitor links pull
+    # request never does: the owner's machines gate its stack (quality.yml).
     if: >-
-      needs.windows-scope.outputs.test == 'true'
+      needs.platforms.outputs.windows == 'switch'
+      && needs.windows-scope.outputs.test == 'true'
       && (vars.CLIMON2_WINDOWS_QUALITY == 'on'
         || inputs.mutate_all
         || startsWith(github.ref, 'refs/tags/'))
@@ -317,8 +424,10 @@ jobs:
     # A draft feature/* -> main integration PR re-qualifies every macOS change
     # since main on each update, though each ticket PR already qualified its
     # own. Run it once the integration PR is marked ready, and on every update after.
+    needs: platforms
     if: >-
-      vars.CLIMON2_MACOS_TESTS == 'on'
+      needs.platforms.outputs.macos != 'off'
+      && vars.CLIMON2_MACOS_TESTS == 'on'
       && !(github.event_name == 'pull_request'
         && github.event.pull_request.draft
         && github.base_ref == 'main'
@@ -376,14 +485,12 @@ jobs:
           fi
   dist:
     name: Release artifact / ${{ matrix.platform }}
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            platform: macos-universal
-          - runner: ubuntu-24.04
-            platform: linux-x86_64-gnu
+        include: >-
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -415,6 +522,8 @@ jobs:
   # and tests the dist's own checks first. Publishing the zip comes with #330.
   windows-dist:
     name: Windows dist / windows-2025
+    needs: platforms
+    if: needs.platforms.outputs.windows != 'off'
     runs-on: windows-2025
     defaults:
       run:
@@ -487,12 +596,12 @@ jobs:
           cargo test --locked -p climon2-install --test archive_windows
   archive:
     name: Final archive / ${{ matrix.runner }} / bash 5
-    needs: dist
+    needs: [platforms, dist]
     strategy:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "macos-15-intel", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "macos-15-intel", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

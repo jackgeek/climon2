@@ -20,6 +20,8 @@ pub(crate) const SUFFIX: &str = "-linux-x86_64-gnu";
 pub(crate) const SUFFIX: &str = "-macos-universal";
 /// The installed launcher.
 pub(crate) const LAUNCHER: &str = "c2";
+/// Unix measures LIM-13's relay floods.
+pub(crate) const RELAY_FLOOD: bool = true;
 /// How a stalled daemon is stopped, as the report says it.
 pub(crate) const STOP: &str = "SIGSTOP";
 
@@ -43,6 +45,13 @@ pub(crate) fn resume(daemons: &[i32]) {
 /// Ends a daemon that outlived `c2 kill`.
 pub(crate) fn kill(daemon: i32) {
     signal(&[daemon], libc::SIGKILL);
+}
+
+/// Ends outright everything a terminal started: its child leads a process
+/// group of its own.
+pub(crate) fn end_all(terminal: &Terminal) {
+    // SAFETY: the pid leads the terminal's own process group.
+    unsafe { libc::killpg(terminal.pid(), libc::SIGKILL) };
 }
 
 /// A session's attention channel: a FIFO in the user's home, which the

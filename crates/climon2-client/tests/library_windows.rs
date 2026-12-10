@@ -11,8 +11,14 @@ use std::{
     fs,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::{Foundation::HMODULE, System::LibraryLoader::GetModuleHandleW};
+use windows_sys::Win32::{
+    Foundation::HMODULE,
+    System::{Diagnostics::Debug::SetErrorMode, LibraryLoader::GetModuleHandleW},
+};
 
 /// The workspace's own build of the library, beside this test.
 fn built() -> PathBuf {
@@ -284,6 +290,44 @@ fn a_file_that_is_no_x86_64_dll_is_refused_as_another_architecture() {
             "{what}: {error}"
         );
     }
+}
+
+/// Set in the copy of this test binary that
+/// `a_file_that_is_no_image_is_refused_without_a_hard_error_dialog` starts.
+const HARD_ERRORS_SHOWN: &str = "CLIMON2_TEST_HARD_ERRORS_SHOWN";
+
+/// A process may run where Windows shows a hard error as a modal dialog,
+/// as one started from an interactive console does. A file that is no image
+/// is still refused with an error there, never by a dialog that holds the
+/// load until someone clicks OK. The load runs in a copy of this test binary
+/// that lets hard errors show; this one gives it five minutes.
+#[test]
+fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
+    if std::env::var_os(HARD_ERRORS_SHOWN).is_some() {
+        // SAFETY: only this process's error mode changes.
+        unsafe { SetErrorMode(0) };
+        let home = Home::new();
+        home.install(b"not a library");
+        assert_eq!(home.refusal().failure(), Failure::IncompatibleArchitecture);
+        return;
+    }
+    let mut copy = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_file_that_is_no_image_is_refused_without_a_hard_error_dialog",
+        ])
+        .env(HARD_ERRORS_SHOWN, "1")
+        .spawn()
+        .unwrap();
+    let given = Instant::now() + Duration::from_secs(300);
+    while copy.try_wait().unwrap().is_none() {
+        if Instant::now() > given {
+            copy.kill().unwrap();
+            panic!("the load waited on a hard-error dialog");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(copy.wait().unwrap().success(), "the copy's refusal");
 }
 
 /// A dependency is found beside the library or in System32, never in the

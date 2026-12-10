@@ -37,6 +37,13 @@ comments on #488 before writing code.
   trailer and no "Generated with" footer (owner rule). Each commit says why,
   what, and how it was proven, and ends with `(#<ticket>)`.
 - **Push only your own branch, with ordinary pushes.** The coordinator merges.
+- **Before every push to an open pull request, merge the current
+  `origin/feature/monitor-links` tip.**
+- **One pull request per slice, never stacked.** Open the next slice's pull
+  request as soon as the previous one merges (`gh pr view <n> --json state`
+  says `MERGED`), without waiting to be told.
+- **When your pull request merges, merge the tip into any branch still in
+  progress.**
 - **When a permission prompt is denied, stop and report it.** Leave the action
   undone.
 - **Unit tests stay inline** as `#[cfg(test)] mod tests { ... }`. Coverage
@@ -60,6 +67,9 @@ decides how hard you may build:
   uses 2 build jobs and 2 test threads while a gate runs, and refuses
   `llvm-cov` and the mutator then. Without a gate it uses the job count you
   set.
+- **On Windows under `pwsh`**, keep `tools/agents/bin` off your `PATH`:
+  pwsh cannot run its bash `cargo`. Run `bash tools/agents/gate-state.sh`
+  yourself before any build, and wait while it says `running`.
 - `tools/agents/gate-state.sh` prints `running` or `idle`. When a step needs
   the machine and a gate is running, start `tools/agents/gate-wait.sh` in the
   background, do any light work meanwhile, and carry on with that step when
@@ -71,6 +81,9 @@ decides how hard you may build:
 ## Quality commands
 
 Pinned tools live in `/home/jack/dev/climon2.worktrees/ml-gate-a/.metrics/tools/venv/bin/python`.
+That path is on the Linux machine only. On Windows, run `cargo xtask
+setup-quality` in your worktree once, with `CLIMON2_QUALITY_PYTHON` set as
+[Windows quality](../for-humans/windows/quality.md) says.
 
 ```sh
 mkdir -p target/coverage/rust
@@ -85,6 +98,19 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo build --workspace   # before mutating relay or e
 
 Run the packaged end-to-end suites after `cargo build --workspace`: a
 per-crate build leaves binaries without test hooks.
+
+**On Windows**, before the CLI's loss tests (`cargo test --locked -p
+climon2-cli --test loss_windows`), build the hooked monitor and relay:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+```
+
+Never run `cargo build -p climon2-monitor-tui` or `cargo build -p
+climon2-relay` between that command and the tests: it replaces the two
+programs with unhooked ones, and the loss tests then fail after three
+minutes with a message that says so. Run the command above again to repair
+it.
 
 ## Report
 

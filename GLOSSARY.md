@@ -37,7 +37,7 @@ A program that lets the user interact with one session at a time and switch betw
 _Avoid_: Dashboard, multiplexer, switcher
 
 **Monitor library**:
-The planned reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface and the web monitor are both built.
+The reusable form of a monitor, with no interface of its own, on which the monitor's terminal interface is built and the planned web monitor will be.
 _Avoid_: Monitor core, monitor backend, engine
 
 **Virtual terminal**:
@@ -307,7 +307,7 @@ _Avoid_: Reset, cleanup
 ## Monitor links
 
 **Monitor link**:
-A planned secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
+A secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
 _Avoid_: Tunnel, remote connection, bridge
 
 **Hub monitor**:
@@ -331,8 +331,28 @@ A numbered, frozen edition of everything two ends of a monitor link say to each 
 _Avoid_: Link version, protocol version
 
 **Pairing**:
-The remembered trust between one hub monitor and one relay, created by a link invitation and ended when either side forgets the other.
+The remembered trust between a hub's climon2 home and one relay, saved in that home and used by every monitor of it. A link invitation creates it, and it ends when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
+
+**Unreadable store**:
+A pairing store file whose open or read failed; never damaged and never empty.
+_Avoid_: Busy store, locked store, damaged store
+
+**Hub home**:
+A relay's remembered entry for one pairing: the climon2 home whose monitors may link with that relay, whatever number of them do.
+_Avoid_: Hub, hub machine, remembered hub
+
+**Linked monitor**:
+One monitor of a hub home, as a relay sees it while that monitor's link with the relay is established.
+_Avoid_: Connected monitor, hub connection, link holder
+
+**Monitor instance ID**:
+The random value that tells one running monitor apart from the other monitors of its climon2 home on a monitor link.
+_Avoid_: Monitor ID, monitor number, process ID
+
+**Key fingerprint**:
+The short form of a static public key that each side of a pairing shows its user, so the users of both machines can compare their screens.
+_Avoid_: Key hash, thumbprint, key ID
 
 **Remote session**:
 A session that a hub monitor reaches through a monitor link.

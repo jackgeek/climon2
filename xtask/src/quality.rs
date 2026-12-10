@@ -36,9 +36,12 @@ const TOOLS: [(&str, &str, &str); 2] = [
     ),
 ];
 const LLVM_COV: &str = "0.9.1";
-/// Full-host mutation workers, and so the suites the mutation-load measurement runs at once;
-/// 8 leaves room for another agent's tests on the shared development host.
-const MUTATION_WORKERS: &str = "8";
+/// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
+/// On Linux, where the workers share [`WORKERS_TEST_PROGRAMS`] test programs at once, 2
+/// (owner decision, 2026-12-02): each then runs 12 programs at once, and so do the gate's
+/// unloaded runs of the suite, which use a worker's number. With 8 workers of 2 programs
+/// the same gate took 41 minutes, not 20. Elsewhere 8, each running one program at a time.
+const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
 /// (docs/for-humans/windows/quality.md, "Running the gate locally"), and 16 workers'
@@ -54,6 +57,26 @@ const HOST_WORKERS_VARIABLE: &str = "CLIMON2_MUTATION_WORKERS";
 /// do not starve each other's timing tests (docs/for-humans/quality-runners.md,
 /// "Sharing the PC").
 const WORKER_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_JOBS";
+/// How many test programs each of the gate's own runs of the suite has running at once
+/// (`tools/parallel-tests.py`), where `cargo test` runs one at a time. The suite's
+/// programs mostly wait on the processes they start: one at a time, its 300 programs
+/// took eleven minutes on a 32-CPU machine that stayed idle, and 8 at a time took 89 s.
+/// At 16 it took 67 s, but one coverage run in three then failed a test that ran out
+/// of time.
+/// It applies on Linux, where it was measured; elsewhere, and where this is `0`,
+/// `cargo test` runs the suite.
+const GATE_TEST_JOBS_VARIABLE: &str = "CLIMON2_GATE_TEST_JOBS";
+const GATE_TEST_JOBS: &str = "8";
+/// The same for each mutation worker, and so for the stage-timeout measurement and the
+/// load rounds, which must run the tests as the workers do. Unset, the workers share
+/// [`WORKERS_TEST_PROGRAMS`].
+const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
+/// The test programs a gate's mutation workers run at once between them: 24, the most
+/// that passed. At 32 the hub monitor's ten-second shutdown deadline passed in an
+/// end-to-end test (it exited 125), and at 64 the machine's load average passed 250 and
+/// every suite of a load round failed on tests that ran out of time. `cargo test`'s one
+/// each makes 8 for 8 workers.
+const WORKERS_TEST_PROGRAMS: u16 = 24;
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
 /// Rounds of the ticket gate's mutation-load measurement (`cargo xtask check`).
@@ -79,7 +102,11 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-client/src",
     "crates/climon2-install/src",
     "crates/climon2-monitor/src",
+    "crates/climon2-monitor-tui/src",
+    "crates/climon2-embed/src",
+    "crates/climon2-relay/src",
     "crates/climon2-vt/src",
+    "crates/climon2-link/src",
 ];
 /// The test runs that make up the workspace suite on Windows, where only part of the
 /// workspace builds so far: as the Windows Test job runs them.
@@ -117,14 +144,47 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "terminal_windows",
         "--test",
         "handoff_windows",
+        "--test",
+        "seam_key_storage",
+        "--test",
+        "pairing_store",
+        "--test",
+        "key_storage_windows",
+        "--test",
+        "seam_link_socket",
+        "--test",
+        "seam_home_lock",
+        "--test",
+        "seam_host_name",
+        "--test",
+        "seam_clock",
+        "--test",
+        "seam_randomness",
+        "--test",
+        "link_socket_windows",
+        "--test",
+        "home_lock_windows",
+        "--test",
+        "handover_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
     // Builds the client binary and library, which the CLI's attach, kill and
     // smoke tests start.
     &["-p", "climon2-client", "--test", "library_windows"],
-    // Builds the monitor binary, which the CLI's monitor tests start.
-    &["-p", "climon2-monitor"],
+    // Builds the monitor binary, which the CLI's monitor tests start; the
+    // monitor library's and client embedding's own tests run with it.
+    &[
+        "-p",
+        "climon2-monitor-tui",
+        "-p",
+        "climon2-monitor",
+        "-p",
+        "climon2-embed",
+    ],
+    // ONE-04: the Link layer and its protocol transcripts.
+    &["-p", "climon2-link"],
+    &["-p", "climon2-relay"],
     &["-p", "climon2-launcher"],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job
@@ -147,6 +207,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "monitor_windows",
         "--test",
         "packaged_windows",
+        "--test",
+        "relay_windows",
     ],
 ];
 
@@ -662,15 +724,55 @@ fn test_command(python: &Path) -> io::Result<String> {
 
 /// The suite the gate runs, as `cargo test` argument lists: the whole workspace, except on
 /// Windows.
-const SUITE: &[&[&str]] = if cfg!(windows) {
+pub(crate) const SUITE: &[&[&str]] = if cfg!(windows) {
     WINDOWS_SUITE
 } else {
     &[&["--workspace"]]
 };
 
+/// How many test programs run at once: `given`, the variable's value, or else `usual` on
+/// Linux. None, for `cargo test`'s one at a time, elsewhere and where `given` is `0`.
+fn test_jobs(given: Option<OsString>, usual: &str) -> Option<OsString> {
+    let jobs = given.or_else(|| cfg!(target_os = "linux").then(|| usual.into()))?;
+    (jobs != "0").then_some(jobs)
+}
+
+/// A command that takes `cargo test`'s arguments and runs those tests for the gate
+/// itself: several test programs at once where [`GATE_TEST_JOBS_VARIABLE`] applies.
+pub(crate) fn cargo_test(root: &Path) -> io::Result<Command> {
+    let jobs = test_jobs(env::var_os(GATE_TEST_JOBS_VARIABLE), GATE_TEST_JOBS);
+    cargo_test_at_once(root, jobs)
+}
+
+fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command> {
+    let Some(jobs) = jobs else {
+        let mut command = Command::new(env!("CARGO"));
+        command.arg("test");
+        return Ok(command);
+    };
+    let python = venv_python(root);
+    if !python.is_file() {
+        return Err(io::Error::other(
+            "quality tools are missing; run cargo xtask setup-quality",
+        ));
+    }
+    let mut command = Command::new(python);
+    command
+        .arg(root.join("tools/parallel-tests.py"))
+        .arg(env!("CARGO"))
+        .arg(jobs);
+    Ok(command)
+}
+
 /// Names the suite to the quality scripts when it is only part of the workspace; without
-/// it they test the whole workspace. It also applies the worker job limit.
-fn suite_environment(command: &mut Command) -> &mut Command {
+/// it they test the whole workspace. It also applies the worker job limit, and says how
+/// many test programs a worker runs at once.
+fn suite_environment<'a>(command: &'a mut Command, workers: &str) -> &'a mut Command {
+    let jobs = test_jobs(
+        env::var_os(WORKER_TEST_JOBS_VARIABLE),
+        &shared_test_jobs(workers),
+    );
+    worker_test_jobs(command, jobs);
     if SUITE != [["--workspace"]] {
         command.env(
             "CLIMON2_MUTATION_SUITE",
@@ -696,6 +798,21 @@ fn worker_limits(command: &mut Command, jobs: Option<OsString>) -> &mut Command 
             .env("RUST_TEST_THREADS", &jobs);
     }
     command
+}
+
+/// Each of `workers` workers' share of [`WORKERS_TEST_PROGRAMS`], at least one.
+fn shared_test_jobs(workers: &str) -> String {
+    let workers = workers.parse::<u16>().unwrap_or(u16::MAX).max(1);
+    (WORKERS_TEST_PROGRAMS / workers).max(1).to_string()
+}
+
+/// Tells a quality script how many test programs each of its test runs has running at
+/// once, or with None that `cargo test` runs them.
+fn worker_test_jobs(command: &mut Command, jobs: Option<OsString>) -> &mut Command {
+    match jobs {
+        Some(jobs) => command.env("CLIMON2_TEST_JOBS", jobs),
+        None => command.env_remove("CLIMON2_TEST_JOBS"),
+    }
 }
 
 fn changed_sources(root: &Path, base: &OsStr) -> io::Result<Vec<PathBuf>> {
@@ -888,6 +1005,10 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         | Some("crates/climon2-install/src/platform/macos.rs") => Some("macos"),
         Some("crates/climon2-platform/src/home/windows.rs")
         | Some("crates/climon2-platform/src/private/windows.rs")
+        | Some("crates/climon2-platform/src/key_storage/windows.rs")
+        | Some("crates/climon2-platform/src/link_socket/windows.rs")
+        | Some("crates/climon2-platform/src/home_lock/windows.rs")
+        | Some("crates/climon2-platform/src/host_name/windows.rs")
         | Some("crates/climon2-launcher/src/handoff/windows.rs")
         | Some("crates/climon2-cli/src/windows.rs")
         | Some("crates/climon2-platform/src/process/windows.rs")
@@ -907,8 +1028,10 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         | Some("crates/climon2-platform/src/connection/windows.rs")
         | Some("crates/climon2-platform/src/native_path/windows.rs")
         | Some("crates/climon2-platform/src/handoff/windows.rs")
+        | Some("crates/climon2-platform/src/handover/windows.rs")
         | Some("crates/climon2-install/src/windows.rs")
-        | Some("crates/climon2-install/src/user_path/windows.rs") => Some("windows"),
+        | Some("crates/climon2-install/src/user_path/windows.rs")
+        | Some("crates/climon2-relay/src/windows.rs") => Some("windows"),
         _ => None,
     }
 }
@@ -933,6 +1056,23 @@ fn is_active_source(root: &Path, path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "rs")
         && root.join(path).is_file()
         && native_source_is_active(path)
+        && !is_test_module(path)
+}
+
+/// Whether `path` is a test-only module file under a crate's `src/`: a
+/// `tests.rs`, or any file in a `tests/` folder below `src/`. Each is test
+/// code, as an inline `mod tests` is, which the crapper does not score
+/// either (#518).
+fn is_test_module(path: &Path) -> bool {
+    let below_src: Vec<_> = path
+        .components()
+        .map(|component| component.as_os_str())
+        .skip_while(|component| *component != "src")
+        .skip(1)
+        .collect();
+    below_src.split_last().is_some_and(|(file, folders)| {
+        *file == "tests.rs" || folders.iter().any(|folder| *folder == "tests")
+    })
 }
 
 fn verify_native_coverage(root: &Path, report: &Path) -> io::Result<()> {
@@ -1072,11 +1212,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     }
     let coverage = Coverage::prepare(root, &root.join("target/coverage-build"))?;
     for selection in SUITE {
-        run(coverage
-            .cargo()
-            .arg("test")
-            .args(*selection)
-            .arg("--locked"))?;
+        run(&mut coverage.test(cargo_test(root)?, selection))?;
     }
     coverage.report(&report)?;
     if fs::metadata(&report)?.len() == 0 {
@@ -1087,27 +1223,34 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         .args(["--use-existing-coverage", "--threshold", CRAP_THRESHOLD])
         .args(&scored))?;
     let workers = scope.workers()?;
-    // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
     let stage_timeouts = root.join(STAGE_TIMEOUTS);
-    let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
-    run(
-        suite_environment(own_targets(&mut python_script(root, "test-mutation.py")))
-            .arg(MUTATION_TIMEOUT_FACTOR)
-            .arg(&stage_timeouts)
-            .args(paths),
-    )?;
+    if !baseline_measures(scope) {
+        // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
+        let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
+        run(suite_environment(
+            own_targets(&mut python_script(root, "test-mutation.py")),
+            &workers,
+        )
+        .arg(MUTATION_TIMEOUT_FACTOR)
+        .arg(&stage_timeouts)
+        .args(paths))?;
+    }
     if let Some(rounds) = scope.load_rounds() {
-        run(python_script(root, "check-mutation-load.py")
-            .args([
-                "--workers",
-                &workers,
-                "--rounds",
-                rounds,
-                "--timeout-factor",
-                MUTATION_TIMEOUT_FACTOR,
-                "--stage-timeouts",
-            ])
-            .arg(&stage_timeouts))?;
+        // Its stage timeouts cover each stage's build too, so it builds as the workers do.
+        run(suite_environment(
+            own_targets(&mut python_script(root, "check-mutation-load.py")),
+            &workers,
+        )
+        .args([
+            "--workers",
+            &workers,
+            "--rounds",
+            rounds,
+            "--timeout-factor",
+            MUTATION_TIMEOUT_FACTOR,
+            "--stage-timeouts",
+        ])
+        .arg(&stage_timeouts))?;
     }
     if targets.is_empty() {
         eprintln!("{}", selection.nothing_to_mutate());
@@ -1118,23 +1261,46 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, &sources)?;
-    mutate(root, &workers, run, &stage_timeouts)
+    verify_worker_baseline(root, &sources, &workers)?;
+    mutate(root, &workers, run, scope, &stage_timeouts)
+}
+
+/// Whether the mutator's own run of the unmutated suite, which it makes unloaded before
+/// its workers start, measures the stage timeouts, so that the gate does not run the
+/// suite once more only to time it. It does where the suite is named, which leaves no
+/// earlier stage to time, and no load round rehearses the timeouts before the mutator
+/// starts.
+fn baseline_measures(scope: Scope) -> bool {
+    SUITE != [["--workspace"]] && scope.load_rounds().is_none()
+}
+
+/// Names the stage timeouts file to the mutator `mutation`, whose workers apply it, and
+/// has its own run of the suite write that file where no earlier run did.
+fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> &'a mut Command {
+    mutation.env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts);
+    if baseline_measures(scope) {
+        mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
+    }
+    mutation
 }
 
 /// One mutator run for every target, so the full-workspace baseline runs once.
 /// Its workers apply `stage_timeouts`, measured for at least every target.
-fn mutate(root: &Path, workers: &str, run_plan: RunPlan, stage_timeouts: &Path) -> io::Result<()> {
+fn mutate(
+    root: &Path,
+    workers: &str,
+    run_plan: RunPlan,
+    scope: Scope,
+    stage_timeouts: &Path,
+) -> io::Result<()> {
     clear_mutation_history(root)?;
     let mut mutation = mutation_command(root)?;
-    suite_environment(&mut mutation)
-        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
-        .args([
-            "--use-existing-coverage",
-            "--mutate-all",
-            "--max-workers",
-            workers,
-        ]);
+    suite_environment(timed(&mut mutation, scope, stage_timeouts), workers).args([
+        "--use-existing-coverage",
+        "--mutate-all",
+        "--max-workers",
+        workers,
+    ]);
     if let Some(lines) = &run_plan.lines {
         mutation.args(["--lines", &joined(lines)]);
     }
@@ -1174,11 +1340,11 @@ fn python_script(root: &Path, script: &str) -> Command {
     command
 }
 
-fn verify_worker_baseline(root: &Path, sources: &[PathBuf]) -> io::Result<()> {
-    run(suite_environment(own_targets(&mut python_script(
-        root,
-        "check-mutation-workspace.py",
-    )))
+fn verify_worker_baseline(root: &Path, sources: &[PathBuf], workers: &str) -> io::Result<()> {
+    run(suite_environment(
+        own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+        workers,
+    )
     .args(sources))
 }
 
@@ -1770,6 +1936,8 @@ mod tests {
         output: String,
         /// Each quality tool started, in order, with its arguments.
         events: Vec<String>,
+        /// Each test-building tool started, with the build environment it was given.
+        environments: Vec<String>,
     }
 
     #[cfg(unix)]
@@ -1857,8 +2025,16 @@ esac
             &root.join(".metrics/tools/venv/bin/python"),
             r#"#!/bin/sh
 events="$CLIMON2_LOAD_GATE_FIXTURE/events"
+# The build environment each tool starts its Cargo runs in.
+build_environment() {
+    printf '%s debug=%s jobs=%s threads=%s evidence=%s target=%s\n' "$1" \
+        "${CARGO_PROFILE_DEV_DEBUG-unset}" "${CARGO_BUILD_JOBS-unset}" \
+        "${RUST_TEST_THREADS-unset}" "${CLIMON2_TEST_EVIDENCE-unset}" \
+        "${CARGO_TARGET_DIR-unset}" >> "$CLIMON2_LOAD_GATE_FIXTURE/environments"
+}
 case "$*" in
     *check-mutation-load.py*)
+        build_environment load
         shift
         printf 'load %s\n' "$*" >> "$events"
         if [ "$LOAD_GATE_FAIL" = yes ]; then
@@ -1885,12 +2061,14 @@ case "$*" in
         done
         ;;
     *'-m mutator'*)
+        build_environment mutation
         if [ -e .metrics/mutate ]; then echo stale-history >> "$events"; fi
         printf 'mutation-stage-timeouts %s\n' "$CLIMON2_MUTATION_STAGE_TIMEOUTS" >> "$events"
         shift 2
         printf 'mutation %s\n' "$*" >> "$events"
         ;;
     *test-mutation.py*)
+        build_environment stages
         shift 3
         printf 'stages %s\n' "$*" >> "$events"
         ;;
@@ -1923,6 +2101,9 @@ esac
             .env("LOAD_GATE_FAIL", if gate.load_fails { "yes" } else { "no" })
             .env("PATH", env::join_paths(path).unwrap())
             .env_remove("CLIMON2_MUTATION_BASE")
+            .env("CLIMON2_MUTATION_WORKER_JOBS", "3")
+            .env("CLIMON2_TEST_EVIDENCE", root.join("evidence"))
+            .env("CARGO_TARGET_DIR", root.join("shared-target"))
             .stdout(Stdio::from(file.try_clone().unwrap()))
             .stderr(Stdio::from(file))
             .spawn()
@@ -1942,11 +2123,18 @@ esac
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let events = fs::read_to_string(root.join("events")).unwrap_or_default();
+        let lines = |name| {
+            fs::read_to_string(root.join(name))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        };
         GateRun {
             success: status.success(),
             output: fs::read_to_string(output).unwrap(),
-            events: events.lines().map(str::to_owned).collect(),
+            events: lines("events"),
+            environments: lines("environments"),
         }
     }
 
@@ -1970,6 +2158,33 @@ esac
         assert_eq!(
             run.option("load", "--timeout-factor"),
             run.option("mutation", "--timeout-factor")
+        );
+    }
+
+    /// The load rounds time each stage's whole `cargo test`, build included, so they hold
+    /// only when the stages build what the measurement and the workers built. Built with
+    /// debug info, unlike the workers, the warm build's proc-macros shared xtask's debug
+    /// build of syn, so `--lib`, which leaves xtask out, rebuilt the whole graph in each
+    /// load worker within its stage timeout.
+    #[cfg(unix)]
+    #[test]
+    fn the_load_rounds_build_in_the_mutation_workers_environment() {
+        let run = run_gate(Gate {
+            scope: "ticket",
+            changed: true,
+            ..Gate::default()
+        });
+        assert!(run.success, "{}", run.output);
+        let worker = "debug=0 jobs=3 threads=3 evidence=unset target=unset";
+        assert_eq!(
+            run.environments,
+            [
+                format!("stages {worker}"),
+                format!("load {worker}"),
+                format!("mutation {worker}"),
+            ],
+            "{:?}",
+            run.events
         );
     }
 
@@ -2805,6 +3020,93 @@ No selected line holds a mutation site; nothing to mutate.
         );
     }
 
+    /// Gate speed-up (2026-12-02): the mutator runs the unmutated suite itself, unloaded,
+    /// before its workers start. Where the suite is named, which is on Windows, and no load
+    /// round needs the stage timeouts first, that run is told to write them, and the gate
+    /// makes no run of the suite only to time it.
+    #[test]
+    fn the_mutators_own_run_measures_a_named_suite_no_load_round_rehearses() {
+        for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
+            let measures = cfg!(windows) && matches!(scope, Scope::Host | Scope::Native);
+            assert_eq!(baseline_measures(scope), measures, "{scope:?}");
+            let mut mutation = Command::new("mutator");
+            timed(&mut mutation, scope, Path::new("timeouts.json"));
+            let set = |name: &str| {
+                let found = mutation.get_envs().find(|(key, _)| *key == name);
+                found.and_then(|(_, value)| value.map(OsStr::to_owned))
+            };
+            assert_eq!(
+                set("CLIMON2_MUTATION_STAGE_TIMEOUTS"),
+                Some("timeouts.json".into()),
+                "{scope:?}"
+            );
+            assert_eq!(
+                set("CLIMON2_MUTATION_MEASURE"),
+                measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
+                "{scope:?}"
+            );
+        }
+    }
+
+    /// Gate speed-up (2026-12-02): on Linux the gate's own runs of the suite and its
+    /// workers' start several test programs at once; elsewhere, or told `0`, they leave
+    /// the programs to `cargo test`, one at a time, as before.
+    #[test]
+    fn test_runs_start_several_programs_at_once_on_linux_unless_told_otherwise() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(test_jobs(None, "16"), linux.then(|| "16".into()));
+        assert_eq!(test_jobs(Some("3".into()), "16"), Some("3".into()));
+        assert_eq!(test_jobs(Some("0".into()), "16"), None);
+        // The workers share 24 programs at once, and each runs at least one.
+        for (workers, each) in [
+            ("1", "24"),
+            ("2", "12"),
+            ("3", "8"),
+            ("8", "3"),
+            ("40", "1"),
+        ] {
+            assert_eq!(shared_test_jobs(workers), each, "{workers}");
+        }
+
+        let arguments = |command: &Command| {
+            let program = command.get_program().to_owned();
+            let arguments = command.get_args().map(OsStr::to_owned);
+            std::iter::once(program)
+                .chain(arguments)
+                .collect::<Vec<_>>()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let plain = cargo_test_at_once(root.path(), None).unwrap();
+        assert_eq!(arguments(&plain), [env!("CARGO"), "test"]);
+        // Without the pinned tools' Python nothing can run the programs at once.
+        cargo_test_at_once(root.path(), Some("4".into())).unwrap_err();
+        let python = venv_python(root.path());
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        let at_once = cargo_test_at_once(root.path(), Some("4".into())).unwrap();
+        assert_eq!(
+            arguments(&at_once),
+            [
+                python.as_os_str(),
+                root.path().join("tools/parallel-tests.py").as_os_str(),
+                OsStr::new(env!("CARGO")),
+                OsStr::new("4"),
+            ]
+        );
+
+        let told = |jobs: Option<&str>| {
+            let mut script = Command::new("python");
+            worker_test_jobs(&mut script, jobs.map(OsString::from));
+            script
+                .get_envs()
+                .map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
+                .collect::<Vec<_>>()
+        };
+        let name = OsString::from("CLIMON2_TEST_JOBS");
+        assert_eq!(told(Some("8")), [(name.clone(), Some("8".into()))]);
+        assert_eq!(told(None), [(name, None)]);
+    }
+
     #[test]
     fn workers_build_without_debug_info_and_a_job_limit_caps_their_cargo() {
         let limits = |jobs: Option<&str>| {
@@ -2845,7 +3147,8 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            assert_eq!(scope.workers_capped(None).unwrap(), MUTATION_WORKERS);
+            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
+            assert_eq!(scope.workers_capped(None).unwrap(), usual);
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
@@ -2860,6 +3163,48 @@ No selected line holds a mutation site; nothing to mutate.
                 );
             }
         }
+    }
+
+    /// A test-only module file under `src/` (any `tests.rs`, and anything in
+    /// a `tests/` folder below `src/`) is test code, as an inline `mod tests`
+    /// is, so neither the crapper nor the mutator is given it (#518). Shipped
+    /// files beside them, and ones merely named like tests, still are.
+    #[test]
+    fn test_only_module_files_under_src_are_not_shipped_sources() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        run(Command::new("git")
+            .current_dir(root)
+            .args(["init", "--quiet"]))
+        .unwrap();
+        let sources = [
+            ("crates/climon2-relay/src/records.rs", true),
+            ("crates/climon2-relay/src/records/tests/content.rs", false),
+            (
+                "crates/climon2-relay/src/records/tests/deeper/more.rs",
+                false,
+            ),
+            ("crates/climon2-monitor/src/relayed/tests.rs", false),
+            ("crates/climon2-monitor/src/tests.rs", false),
+            ("crates/climon2-monitor/src/relayed.rs", true),
+            ("crates/climon2-monitor/src/relayed/record.rs", true),
+            ("crates/climon2-monitor/src/contests.rs", true),
+            ("crates/climon2-monitor/src/latests/x.rs", true),
+            ("crates/climon2-monitor/src/tests_support.rs", true),
+        ];
+        for (path, _) in sources {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), "pub fn never_called() { if true {} }").unwrap();
+        }
+        let selected = shipped_sources(root).unwrap();
+        for (path, shipped) in sources {
+            assert_eq!(selected.contains(&PathBuf::from(path)), shipped, "{path}");
+        }
+        commit(root);
+        for (path, _) in sources {
+            fs::write(root.join(path), "pub fn never_called() { if false {} }").unwrap();
+        }
+        assert_eq!(changed_sources(root, OsStr::new("HEAD")).unwrap(), selected);
     }
 
     #[test]
@@ -2938,6 +3283,22 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             (
+                "crates/climon2-platform/src/key_storage/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/link_socket/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/home_lock/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/host_name/windows.rs",
+                cfg!(windows),
+            ),
+            (
                 "crates/climon2-launcher/src/handoff/windows.rs",
                 cfg!(windows),
             ),
@@ -2995,6 +3356,10 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/handoff/windows.rs",
+                cfg!(windows),
+            ),
+            (
+                "crates/climon2-platform/src/handover/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-install/src/windows.rs", cfg!(windows)),

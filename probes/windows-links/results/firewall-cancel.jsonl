@@ -1,0 +1,12 @@
+{"probe":"fw-cancel","dialog":"climon2-relay.exe, managed by your organization (Allow disabled)","prompts_before":6,"prompts_after":5,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe (Allow enabled)","prompts_before":5,"prompts_after":4,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe or probe.exe (Allow enabled), batch 1","prompts_before":4,"prompts_after":3,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe or probe.exe (Allow enabled), batch 2","prompts_before":3,"prompts_after":3,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe or probe.exe (Allow enabled), batch 3","prompts_before":3,"prompts_after":3,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe or probe.exe (Allow enabled), batch 4","prompts_before":3,"prompts_after":3,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe, managed by your organization (Allow disabled)","prompts_before":3,"prompts_after":2,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe, managed by your organization (Allow disabled)","prompts_before":2,"prompts_after":1,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"climon2-relay.exe, managed by your organization (Allow disabled)","prompts_before":1,"prompts_after":0,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"ALLOW pressed: elevated admin prompt, C:\\c2fw\\versions\\single-admin-elevated","prompts_before":1,"prompts_after":0,"added":["C:\\c2fw\\versions\\single-admin-elevated\\climon2-relay.exe|Allow|Private|TCP","C:\\c2fw\\versions\\single-admin-elevated\\climon2-relay.exe|Allow|Private|UDP"],"removed":["C:\\c2fw\\versions\\single-admin-elevated\\climon2-relay.exe|Block|Private|TCP","C:\\c2fw\\versions\\single-admin-elevated\\climon2-relay.exe|Block|Private|UDP"]}
+{"probe":"fw-cancel","dialog":"admin-filtered prompt: managed by your organization, Allow disabled; Cancel pressed","prompts_before":1,"prompts_after":0,"added":[],"removed":[]}
+{"probe":"fw-cancel","dialog":"standard prompt: managed by your organization, Allow disabled; Cancel pressed","prompts_before":1,"prompts_after":0,"added":[],"removed":[]}

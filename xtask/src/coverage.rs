@@ -8,6 +8,12 @@
 //! ELF and COFF instead need runtime counter relocation: without it Linux and
 //! Windows binaries ignore `%c`, and a process ended by SIGKILL or
 //! `TerminateProcess` loses its counters.
+//!
+//! Continuous mode has a price: every counted region writes to the mapped file.
+//! On Windows the terminal model's tests took 104 seconds with it and 4 without,
+//! at any number of test threads. A test run of packages that start no program
+//! (`SELF_CONTAINED`) needs none of the above, as each of its test binaries ends
+//! by returning, so its profile is written at exit instead.
 use crate::quality::{coverage_command, output, run};
 use std::{
     io,
@@ -17,6 +23,22 @@ use std::{
 
 const SECTIONS: [&str; 3] = ["__llvm_prf_cnts", "__llvm_prf_data", "__llvm_prf_bits"];
 const PROFILE: &str = "climon2-%c%m.profraw";
+/// The profile of a run whose every process ends by returning: written at exit, in a
+/// merge pool of its own.
+const AT_EXIT: &str = "climon2-exit-%m.profraw";
+/// The packages whose tests start no program: nothing they run execs or is killed.
+const SELF_CONTAINED: &[&str] = &["climon2-core", "climon2-link", "climon2-vt"];
+
+/// Whether `selection`, `cargo test` arguments, names packages and only self-contained
+/// ones. The whole workspace names none.
+fn self_contained(selection: &[&str]) -> bool {
+    let mut packages = selection
+        .windows(2)
+        .filter(|pair| pair[0] == "-p")
+        .map(|pair| pair[1])
+        .peekable();
+    packages.peek().is_some() && packages.all(|package| SELF_CONTAINED.contains(&package))
+}
 
 pub(crate) struct Coverage {
     root: PathBuf,
@@ -93,7 +115,11 @@ impl Coverage {
 
     /// A `cargo` command built and run with instrumentation in this session.
     pub(crate) fn cargo(&self) -> Command {
-        let mut command = Command::new(env!("CARGO"));
+        self.instrumented(Command::new(env!("CARGO")))
+    }
+
+    /// `command`, run in this session: what it builds and runs is instrumented.
+    fn instrumented(&self, mut command: Command) -> Command {
         command
             .current_dir(&self.root)
             .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -105,10 +131,78 @@ impl Coverage {
         command
     }
 
+    /// The tests of `selection` in this session, run by `runner`, a command that takes
+    /// `cargo test`'s arguments (`quality::cargo_test`). Their profile is written at exit
+    /// where the selection is self-contained.
+    pub(crate) fn test(&self, runner: Command, selection: &[&str]) -> Command {
+        let mut command = self.instrumented(runner);
+        if self_contained(selection) {
+            command.env(
+                "LLVM_PROFILE_FILE",
+                Path::new(self.profile()).with_file_name(AT_EXIT),
+            );
+        }
+        command.args(selection).arg("--locked");
+        command
+    }
+
     /// Exports every profile written so far as LCOV.
     pub(crate) fn report(&self, lcov: &Path) -> io::Result<()> {
         run(coverage_command(&self.root, &self.build)
             .args(["report", "--lcov", "--output-path"])
             .arg(lcov))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    /// What `command` sets `name` to.
+    fn set<'a>(command: &'a Command, name: &str) -> Option<&'a OsStr> {
+        let mut values = command.get_envs();
+        values
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value)
+    }
+
+    #[test]
+    fn a_run_of_self_contained_packages_alone_writes_its_profile_at_exit() {
+        let folder = Path::new("build").join("profiles");
+        let continuous = folder.join(PROFILE);
+        let coverage = Coverage {
+            root: PathBuf::from("root"),
+            build: PathBuf::from("build"),
+            environment: vec![(
+                "LLVM_PROFILE_FILE".to_owned(),
+                continuous.to_str().unwrap().to_owned(),
+            )],
+        };
+        let at_exit = folder.join("climon2-exit-%m.profraw");
+        let runs: [(&[&str], &Path); 7] = [
+            (&["-p", "climon2-core", "-p", "climon2-vt"], &at_exit),
+            (&["-p", "climon2-link"], &at_exit),
+            (&["-p", "climon2-vt", "--test", "bound"], &at_exit),
+            (&["--workspace"], &continuous),
+            (&["-p", "climon2-vt", "-p", "climon2-platform"], &continuous),
+            (&["-p", "climon2-cli", "--lib"], &continuous),
+            (&["climon2-vt", "-p"], &continuous),
+        ];
+        for (selection, profile) in runs {
+            let mut runner = Command::new("cargo");
+            runner.arg("test");
+            let command = coverage.test(runner, selection);
+            assert_eq!(
+                set(&command, "LLVM_PROFILE_FILE"),
+                Some(profile.as_os_str()),
+                "{selection:?}"
+            );
+            let arguments: Vec<_> = command.get_args().collect();
+            let mut expected = vec!["test"];
+            expected.extend(selection);
+            expected.push("--locked");
+            assert_eq!(arguments, expected);
+        }
     }
 }

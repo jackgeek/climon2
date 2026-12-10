@@ -1,5 +1,8 @@
 //! CLI argument data without terminal, process or environment access.
-use crate::{lifetime::Start, selector::Selector, session::NestedStart};
+use crate::{
+    lifetime::Start, monitor::MonitorArgs, relay::RelayArgs, selector::Selector,
+    session::NestedStart,
+};
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,7 +23,8 @@ pub enum CliArgs {
     },
     Attach(Selector),
     Kill(Selector),
-    Monitor,
+    Monitor(MonitorArgs),
+    Relay(RelayArgs),
     /// `home`: the climon2 home, its owner and whether this host owns it.
     Home,
     /// `home release [--force]`: remove the home's owner record (ADR 0014);
@@ -45,7 +49,7 @@ impl UsageError {
     }
 }
 
-pub const USAGE: &str = "usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] | home|h [release [--force]]";
+pub const USAGE: &str = "usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]";
 
 impl fmt::Display for UsageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -92,9 +96,9 @@ pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
 type Parser = fn(Vec<OsString>) -> Result<CliArgs, UsageError>;
 
 /// A command: its full name, its single-letter shortcut (a pure synonym), its
-/// parser, and whether it takes `--force` first: attach, kill, list and
-/// monitor, which the home owner check can refuse. `exec` takes it among its
-/// own options.
+/// parser, and whether it takes `--force` first: attach, kill, list, monitor
+/// and relay, which the home owner check can refuse. `exec` takes it among
+/// its own options.
 struct Subcommand {
     name: &'static str,
     shortcut: &'static str,
@@ -119,8 +123,8 @@ impl Subcommand {
     }
 }
 
-/// Every command, in usage order. `r` is reserved for `relay`.
-const SUBCOMMANDS: [Subcommand; 6] = [
+/// Every command, in usage order.
+const SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         name: "exec",
         shortcut: "x",
@@ -148,7 +152,13 @@ const SUBCOMMANDS: [Subcommand; 6] = [
     Subcommand {
         name: "monitor",
         shortcut: "m",
-        parse: parse_monitor,
+        parse: |arguments| MonitorArgs::parse(arguments).map(CliArgs::Monitor),
+        forcible: true,
+    },
+    Subcommand {
+        name: "relay",
+        shortcut: "r",
+        parse: |arguments| RelayArgs::parse(arguments).map(CliArgs::Relay),
         forcible: true,
     },
     Subcommand {
@@ -277,14 +287,6 @@ fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
         [flag] if flag == "--json" => Ok(CliArgs::List { json: true }),
         _ => Err(UsageError),
     }
-}
-
-/// `monitor` takes no arguments.
-fn parse_monitor(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
-    arguments
-        .is_empty()
-        .then_some(CliArgs::Monitor)
-        .ok_or(UsageError)
 }
 
 /// `home` takes nothing, or `release` and then optionally `--force`.

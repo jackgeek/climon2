@@ -3,12 +3,9 @@ use crate::{TempHome, runtime_directory};
 use portable_pty::CommandBuilder;
 use std::{
     env, fs,
-    io::Read,
     path::{Path, PathBuf},
-    process::{Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, Instant},
 };
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -86,48 +83,6 @@ pub fn copy_executable(from: &Path, to: &Path) {
     );
 }
 
-/// Runs `command` with null stdin and collects its output, waiting at most
-/// `timeout` for it to exit. A command still running at the deadline is killed
-/// and reaped, and the test fails with a message naming its process ID.
-pub fn output_within(command: &mut std::process::Command, timeout: Duration) -> Output {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|error| panic!("spawn {command:?}: {error}"));
-    let stdout = drain(child.stdout.take().expect("piped stdout"));
-    let stderr = drain(child.stderr.take().expect("piped stderr"));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll child") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!(
-                "{command:?} (pid {}) did not exit within {timeout:?}; killed and reaped",
-                child.id()
-            );
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
-    Output {
-        status,
-        stdout: stdout.join().expect("stdout reader"),
-        stderr: stderr.join().expect("stderr reader"),
-    }
-}
-
-fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        pipe.read_to_end(&mut bytes).expect("read child output");
-        bytes
-    })
-}
-
 pub struct Isolation {
     directory: TempHome,
     id: String,
@@ -189,6 +144,12 @@ impl Isolation {
         command
     }
 
+    /// Hosts `command` in a terminal of `rows` by `cols`. Its processes are
+    /// this isolation's by the marker [`Self::command`] sets.
+    pub fn terminal(&self, command: CommandBuilder, rows: u16, cols: u16) -> crate::Terminal {
+        crate::Terminal::spawn(command, rows, cols).expect("a terminal")
+    }
+
     /// Pids of the live processes this test owns, whatever their environment.
     pub fn owned_pids(&self) -> Vec<i32> {
         ownership::live(&self.id)
@@ -227,7 +188,14 @@ impl Isolation {
 }
 
 impl Drop for Isolation {
+    /// Forgets the test's processes, and makes the blanket checks of a
+    /// monitor-link scenario (SEC-07, SEC-10) on a home with `links/`,
+    /// unless the test has already failed.
     fn drop(&mut self) {
         ownership::forget(&self.id);
+        let home = self.climon2_home();
+        if !thread::panicking() && home.join("links").exists() {
+            crate::blanket::check(&home);
+        }
     }
 }

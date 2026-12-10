@@ -1,19 +1,24 @@
-//! Clipboard copies (`clipboard-v1`, #476): pure. Each session holds the
-//! last copy it reported, in memory only, until a newer one replaces it,
-//! the session is removed or the monitor exits; a too-large report keeps
-//! it. Every report raises a toast naming the session and the size, never
-//! the text, and prefix+c sends the active session's held copy to the host
-//! as one OSC 52 write to its clipboard. Nothing else ever writes a
-//! clipboard sequence, and the copied text is never drawn, logged or kept
-//! in history.
+//! Clipboard copies (`clipboard-v1`, #476): pure. Each session, local or
+//! remote, holds the last copy it reported, in memory only, until a newer
+//! one replaces it, the session is removed or the monitor exits; a
+//! too-large report keeps it. Every report raises a toast naming the
+//! session and the size, never the text, and only prefix+c hands the
+//! active session's held copy to its consumer for the user's clipboard.
+//! The copied text is never drawn, logged or kept in history; how it reaches the user's clipboard is the consumer's (ADR
+//! 0011): the terminal interface writes one OSC 52 sequence.
 
-use base64::{Engine, engine::general_purpose::STANDARD};
-use climon2_core::{SessionId, native};
+use crate::machine::SessionAt;
+use climon2_core::native;
 use std::collections::BTreeMap;
 
 /// The confirmation prefix+c shows once it has written a copy: the monitor
 /// cannot tell whether the host honours clipboard writes (#476 item 9).
 pub(crate) const SENT: &str = "Sent to your terminal's clipboard";
+/// The largest copy offered, in bytes: the release constant of the
+/// protocol. A record that carries more, as a relay's can, is reported as
+/// too large with none of its content (#517): each end applies its own
+/// bound.
+const LARGEST: u64 = 65_536;
 /// The bound past which a copy is too large to offer, as the toast says.
 const TOO_LARGE: &str = "copy too large to offer (over 64 KiB)";
 const PREVIOUS: &str = "the previous copy is still available";
@@ -27,11 +32,16 @@ pub(crate) enum Copy {
 }
 
 impl Copy {
-    /// The copy a `CM1_CLIPBOARD` record carries, if its kind is known.
+    /// The copy a `CM1_CLIPBOARD` record carries, if its kind is known and
+    /// it holds something: an empty copy is ignored, and one past
+    /// [`LARGEST`] is too large, whoever sent it.
     pub(crate) fn of(record: &native::Clipboard) -> Option<Self> {
-        match record.kind {
-            native::COPIED => Some(Self::Text(bytes(record.bytes).into())),
-            native::COPY_TOO_LARGE => Some(Self::TooLarge),
+        match (record.kind, record.bytes.length) {
+            (native::COPIED, 0) => None,
+            (native::COPIED, length) if length <= LARGEST => {
+                Some(Self::Text(bytes(record.bytes).into()))
+            }
+            (native::COPIED | native::COPY_TOO_LARGE, _) => Some(Self::TooLarge),
             _ => None,
         }
     }
@@ -66,7 +76,7 @@ pub(crate) struct Offered {
 
 /// The monitor's clipboard: each session's held copy.
 pub(crate) struct Clipboard {
-    held: BTreeMap<SessionId, Box<[u8]>>,
+    held: BTreeMap<SessionAt, Box<[u8]>>,
     /// How the prefix reads in a hint (`Ctrl+]`).
     prefix: String,
     hints: bool,
@@ -83,10 +93,11 @@ impl Clipboard {
 
     /// `id`, labelled `label` and placed at `placement`, reported `copy`:
     /// it holds a copy and says so, or says a too-large one cannot be
-    /// offered.
+    /// offered. A remote session's copies are held like a local one's: its
+    /// relay is never trusted with the user's clipboard (#517).
     pub(crate) fn offer(
         &mut self,
-        id: &SessionId,
+        id: &SessionAt,
         copy: Copy,
         label: &str,
         placement: Placement,
@@ -120,22 +131,26 @@ impl Clipboard {
         }
     }
 
-    /// Prefix+c for `id`: its held copy as one clipboard write, if any.
-    pub(crate) fn send(&self, id: &SessionId) -> Option<Vec<u8>> {
+    /// Prefix+c for `id`: its held copy, if any.
+    pub(crate) fn send(&self, id: &SessionAt) -> Option<Box<[u8]>> {
         let text = self.held.get(id)?;
         tracing::info!(session = %id, bytes = text.len(), "copy sent");
-        Some(write(text))
+        Some(text.clone())
     }
 
     /// `id` was removed: its copy goes.
-    pub(crate) fn forget(&mut self, id: &SessionId) {
+    pub(crate) fn forget(&mut self, id: &SessionAt) {
         self.held.remove(id);
     }
 }
 
-/// One OSC 52 write of `text` to the host's clipboard, ended by BEL.
-fn write(text: &[u8]) -> Vec<u8> {
-    format!("\x1b]52;c;{}\x07", STANDARD.encode(text)).into_bytes()
+/// `label` as a toast names a session on `machine`: a remote session's
+/// is followed by the name of its machine (#476 item 5).
+pub(crate) fn named(label: &str, machine: Option<&str>) -> String {
+    match machine {
+        Some(machine) => format!("{label} on {machine}"),
+        None => label.to_owned(),
+    }
 }
 
 /// A copy's size as a toast shows it: bytes below 1 KiB, then KiB to one
@@ -155,10 +170,13 @@ fn size(bytes: usize) -> String {
 mod tests {
     use super::*;
 
-    fn id(suffix: u8) -> SessionId {
-        format!("00000000-0000-4000-8000-0000000000{suffix:02x}")
-            .parse()
-            .unwrap()
+    fn id(suffix: u8) -> SessionAt {
+        let id = format!("00000000-0000-4000-8000-0000000000{suffix:02x}");
+        SessionAt::local(id.parse().unwrap())
+    }
+
+    fn sent(bytes: &[u8]) -> Option<Box<[u8]>> {
+        Some(bytes.into())
     }
 
     fn text(bytes: &[u8]) -> Copy {
@@ -176,18 +194,15 @@ mod tests {
         }
     }
 
-    /// #476 items 4 and 8 (pure; owner decision, 2026-11-29: the write ends
-    /// with BEL): a held copy is one OSC 52 write to the clipboard, its text
-    /// base64 encoded, every time it is sent; a session that holds none
-    /// sends nothing.
+    /// #476 items 4 and 8 (pure): a held copy is sent exactly as it was
+    /// copied, every time; a session that holds none sends nothing.
     #[test]
-    fn a_held_copy_is_sent_as_one_clipboard_write_each_time() {
+    fn a_held_copy_is_sent_exactly_each_time() {
         let mut clipboard = offering(true);
         assert_eq!(clipboard.send(&id(1)), None);
         clipboard.offer(&id(1), text(b"Hello"), "a", Placement::OnScreen);
-        let sent = Some(b"\x1b]52;c;SGVsbG8=\x07".to_vec());
-        assert_eq!(clipboard.send(&id(1)), sent);
-        assert_eq!(clipboard.send(&id(1)), sent);
+        assert_eq!(clipboard.send(&id(1)), sent(b"Hello"));
+        assert_eq!(clipboard.send(&id(1)), sent(b"Hello"));
         assert_eq!(clipboard.send(&id(2)), None);
     }
 
@@ -203,8 +218,8 @@ mod tests {
         clipboard.offer(&id(2), text(b"two"), "b", other);
         clipboard.offer(&id(1), text(b"one"), "a", other);
         clipboard.offer(&id(1), Copy::TooLarge, "a", other);
-        assert_eq!(clipboard.send(&id(1)), Some(b"\x1b]52;c;b25l\x07".to_vec()));
-        assert_eq!(clipboard.send(&id(2)), Some(b"\x1b]52;c;dHdv\x07".to_vec()));
+        assert_eq!(clipboard.send(&id(1)), sent(b"one"));
+        assert_eq!(clipboard.send(&id(2)), sent(b"two"));
         clipboard.forget(&id(1));
         assert_eq!(clipboard.send(&id(1)), None);
         assert!(clipboard.send(&id(2)).is_some());
@@ -273,5 +288,78 @@ mod tests {
         for (bytes, shown) in sizes {
             assert_eq!(size(bytes), shown);
         }
+    }
+
+    fn record(kind: u32, bytes: &[u8]) -> native::Clipboard {
+        native::Clipboard {
+            kind,
+            reserved: 0,
+            bytes: native::Bytes {
+                data: bytes.as_ptr(),
+                length: bytes.len() as u64,
+            },
+        }
+    }
+
+    /// STR-07 and HOS-03 (C11, pure): the hub monitor applies its own
+    /// 65,536-byte bound to a record whatever its sender says: the
+    /// largest copy is held exactly, one byte more is too large with none
+    /// of its content, an empty copy and an unknown kind are ignored, and
+    /// a too-large report is one whatever it carries.
+    #[test]
+    fn a_record_is_bounded_by_the_hub_monitors_own_limit() {
+        let largest = vec![b'x'; 65_536];
+        assert_eq!(
+            Copy::of(&record(native::COPIED, &largest)),
+            Some(Copy::Text(largest.clone().into()))
+        );
+        let above = vec![b'x'; 65_537];
+        assert_eq!(
+            Copy::of(&record(native::COPIED, &above)),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(
+            Copy::of(&record(native::COPIED, b"\x00\xff")),
+            Some(Copy::Text(b"\x00\xff"[..].into()))
+        );
+        assert_eq!(Copy::of(&record(native::COPIED, b"")), None);
+        assert_eq!(
+            Copy::of(&record(native::COPY_TOO_LARGE, b"")),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(
+            Copy::of(&record(native::COPY_TOO_LARGE, b"smuggled")),
+            Some(Copy::TooLarge)
+        );
+        assert_eq!(Copy::of(&record(0, b"x")), None);
+        assert_eq!(Copy::of(&record(3, b"x")), None);
+    }
+
+    /// STR-07 (#517, C11; owner decision, 2026-11-30: pass-through is
+    /// removed): a remote session's copy is offered like a local one's,
+    /// never written at once: it is held apart from the local session of
+    /// the same ID, toasted with its machine and sent only by prefix+c.
+    #[test]
+    fn a_remote_copy_is_held_and_offered_like_a_local_one() {
+        let relay = climon2_link::PublicKey::from_bytes([1; 32]);
+        let remote = SessionAt::remote(relay, id(1).id);
+        let mut clipboard = offering(true);
+        assert_eq!(
+            clipboard.offer(&remote, text(b"Hi"), "a on yak", Placement::OnScreen),
+            toast(
+                "a on yak: copied 2 B",
+                Some("Ctrl+] then c sends it to your clipboard")
+            )
+        );
+        assert_eq!(clipboard.send(&remote), sent(b"Hi"));
+        assert_eq!(clipboard.send(&id(1)), None, "a local session is another");
+    }
+
+    /// #476 item 5: a local session's toast names it alone, a remote
+    /// one's its machine too.
+    #[test]
+    fn a_remote_toast_names_its_machine() {
+        assert_eq!(named("vim", None), "vim");
+        assert_eq!(named("vim", Some("yak")), "vim on yak");
     }
 }

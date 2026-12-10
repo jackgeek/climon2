@@ -94,6 +94,10 @@ fn main() {
             "a_path_change_is_broadcast_to_running_programs",
             tests::a_path_change_is_broadcast_to_running_programs,
         ),
+        (
+            "a_key_an_ended_process_left_behind_starts_empty",
+            tests::a_key_an_ended_process_left_behind_starts_empty,
+        ),
     ]);
 }
 
@@ -111,7 +115,6 @@ mod support {
         process::{Child, Command, Stdio},
         ptr,
         sync::atomic::{AtomicU32, Ordering},
-        time::{Duration, Instant},
     };
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LocalFree},
@@ -135,11 +138,12 @@ mod support {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     /// A version folder's files: the agreed archive layout
     /// (docs/for-humans/windows/distribution.md, "The archive").
-    pub const VERSION_FILES: [&str; 8] = [
+    pub const VERSION_FILES: [&str; 9] = [
         "climon2-cli.exe",
         "climon2-daemon.exe",
         "climon2-client.exe",
         "climon2-monitor.exe",
+        "climon2-relay.exe",
         "climon2_client.dll",
         "conpty.dll",
         "OpenConsole.exe",
@@ -217,13 +221,22 @@ mod support {
 
     impl Registry {
         fn new() -> Self {
-            let path = format!(
-                r"{PARENT}\{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::SeqCst)
-            );
-            open(&path);
-            Self(path)
+            let next = NEXT.fetch_add(1, Ordering::SeqCst);
+            Self::named(&format!("{}-{next}", std::process::id()))
+        }
+
+        /// The key `name`, empty. A test process that is ended leaves its keys
+        /// behind, and a later one may be given its process number.
+        pub fn named(name: &str) -> Self {
+            let registry = Self(format!(r"{PARENT}\{name}"));
+            registry.empty();
+            registry
+        }
+
+        /// Removes everything in the key, whatever access a test left on it.
+        fn empty(&self) {
+            self.secure("Environment", "D:(A;;KA;;;WD)");
+            unsafe { RegDeleteTreeW(open(&self.0), ptr::null()) };
         }
 
         fn value(&self, key: &str, name: &str) -> Option<(Vec<u8>, REG_VALUE_TYPE)> {
@@ -325,9 +338,8 @@ mod support {
 
     impl Drop for Registry {
         fn drop(&mut self) {
-            self.secure("Environment", "D:(A;;KA;;;WD)");
+            self.empty();
             unsafe {
-                RegDeleteTreeW(open(&self.0), ptr::null());
                 RegDeleteKeyW(
                     open(PARENT),
                     wide(self.0.rsplit('\\').next().unwrap()).as_ptr(),
@@ -344,7 +356,6 @@ mod support {
         pub status: i32,
         pub stdout: String,
         pub stderr: String,
-        pub took: Duration,
     }
 
     impl Outcome {
@@ -440,13 +451,11 @@ mod support {
                 .env("LOCALAPPDATA", self.local())
                 .envs(&self.variables)
                 .stdin(Stdio::null());
-            let started = Instant::now();
             let output = command.output().unwrap();
             Outcome {
                 status: output.status.code().unwrap(),
                 stdout: String::from_utf8(output.stdout).unwrap(),
                 stderr: String::from_utf8(output.stderr).unwrap(),
-                took: started.elapsed(),
             }
         }
     }
@@ -631,7 +640,7 @@ mod harness {
 #[cfg(windows)]
 mod tests {
     use crate::support::*;
-    use std::{collections::BTreeMap, fs, os::windows::ffi::OsStrExt, path::Path, time::Duration};
+    use std::{collections::BTreeMap, fs, os::windows::ffi::OsStrExt, path::Path};
     use windows_sys::Win32::System::Registry::{REG_DWORD, REG_EXPAND_SZ, REG_SZ};
 
     const USAGE: &str = "usage: install [--dir <directory>] [--no-modify-path]";
@@ -757,7 +766,8 @@ mod tests {
             "cannot lock {}; is another installer running?",
             home.join("install.lock").display()
         ));
-        assert!(outcome.took < Duration::from_secs(10), "{outcome:#?}");
+        // The test holds the lock throughout, so an installer that waited for
+        // it would never end.
         assert!(!home.join(VERSION).exists());
         assert_eq!(world.registry.path(), None);
         drop(lock);
@@ -1005,5 +1015,18 @@ mod tests {
         assert_eq!(broadcasts(&[]), "1");
         // A reinstall changes nothing, so it broadcasts nothing.
         assert_eq!(broadcasts(&[]), "0");
+    }
+
+    pub fn a_key_an_ended_process_left_behind_starts_empty() {
+        let name = format!("{}-left", std::process::id());
+        let left = Registry::named(&name);
+        left.set_path(REG_SZ, r"C:\one");
+        left.set_record(r"C:\one");
+        // As `a_registry_failure_fails_the_install` leaves it when it is ended.
+        left.secure("Environment", "D:P(A;;KR;;;WD)");
+        std::mem::forget(left);
+        let registry = Registry::named(&name);
+        assert_eq!(registry.path(), None);
+        assert_eq!(registry.record(), None);
     }
 }

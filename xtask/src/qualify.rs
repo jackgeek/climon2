@@ -43,10 +43,17 @@ pub(crate) enum Layer {
     Measure,
     Docs,
     HostManual,
+    /// A packaged relay, alone or with a link peer stand-in in the hub
+    /// monitor's role (docs/for-humans/behaviour/monitor-link/acceptance.md,
+    /// "Evidence policy"; #553).
+    Relay,
+    /// A packaged relay and packaged hub monitors joined over loopback, with
+    /// real session daemons behind the relay (#553).
+    Pair,
 }
 
 impl Layer {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Contract,
         Self::Library,
         Self::Monitor,
@@ -54,6 +61,8 @@ impl Layer {
         Self::Measure,
         Self::Docs,
         Self::HostManual,
+        Self::Relay,
+        Self::Pair,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -65,6 +74,8 @@ impl Layer {
             Self::Measure => "Measure",
             Self::Docs => "Docs",
             Self::HostManual => "Host manual",
+            Self::Relay => "Relay",
+            Self::Pair => "Pair",
         }
     }
 
@@ -189,6 +200,7 @@ const DISPOSITIONS: &str = "qualification/dispositions.json";
 const MANUAL: &str = "qualification/manual.json";
 const MATRIX: &str = "docs/for-humans/behaviour/monitor/acceptance.md";
 const WINDOWS_MATRIX: &str = "docs/for-humans/windows/qualification.md";
+const LINK_MATRIX: &str = "docs/for-humans/behaviour/monitor-link/acceptance.md";
 
 /// `qualify run`'s options.
 #[derive(Debug, Eq, PartialEq)]
@@ -329,14 +341,19 @@ fn invalid(error: String) -> io::Error {
 }
 
 /// The matrix's scenarios, on every platform, then the Windows-only
-/// scenarios and manual checklist (#330), on Windows alone.
+/// scenarios and manual checklist (#330), and the monitor-link scenarios
+/// Windows runs (#553), on Windows alone. An ID any two define is an error.
 fn matrix(root: &Path) -> io::Result<Vec<Scenario>> {
+    type Read = fn(&str, &[Platform], &mut Vec<Scenario>) -> Result<(), String>;
+    let windows = &[Platform::WindowsX86_64][..];
+    let documents: [(&str, &[Platform], Read); 3] = [
+        (MATRIX, &Platform::ALL[..], sources::scenarios),
+        (WINDOWS_MATRIX, windows, sources::scenarios),
+        (LINK_MATRIX, windows, sources::link_scenarios),
+    ];
     let mut scenarios = Vec::new();
-    for (document, platforms) in [
-        (MATRIX, &Platform::ALL[..]),
-        (WINDOWS_MATRIX, &[Platform::WindowsX86_64][..]),
-    ] {
-        sources::scenarios(
+    for (document, platforms, read) in documents {
+        read(
             &fs::read_to_string(root.join(document))?,
             platforms,
             &mut scenarios,
@@ -1065,6 +1082,12 @@ mod tests {
         assert_eq!(manual(&json!({})).unwrap_err(), "no \"records\" array");
     }
 
+    /// The monitor-link cases Windows records that no README claims: no
+    /// test plays LIM-11 between packaged ends (its Windows tests use a
+    /// stand-in, the Fault layer), and no test can deliver WLNK-04's
+    /// sign-out and shutdown events.
+    const UNCLAIMED_LINKS: [&str; 2] = ["LIM-11 Pair", "WLNK-04 Relay"];
+
     fn root() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
     }
@@ -1073,14 +1096,16 @@ mod tests {
     /// 76-scenario matrix with every layer named (CLP-01 to CLP-03 since
     /// #476), followed by the Windows
     /// scenarios (#330), WIN-01 to WIN-11 in the Contract layer and the
-    /// checklist, WINM-01 to WINM-16 in the Host manual layer, each for both
-    /// hosts but WINM-12, VS Code's alone. Every scenario-to-test row in a
+    /// checklist, WINM-01 to WINM-20 in the Host manual layer, each for both
+    /// hosts but WINM-12, VS Code's alone, then the 90 monitor-link
+    /// scenarios Windows runs, at their Relay and Pair layers (#553; STO-09
+    /// since #787). Every scenario-to-test row in a
     /// crate README names tests, and each WIN scenario is claimed; the
     /// committed dispositions and manual records are valid against it.
     #[test]
     fn the_matrix_readmes_and_owner_records_are_consistent() {
         let scenarios = matrix(root()).unwrap();
-        assert_eq!(scenarios.len(), 103);
+        assert_eq!(scenarios.len(), 197);
         let (shared, windows) = scenarios.split_at(76);
         assert!(
             shared
@@ -1090,24 +1115,43 @@ mod tests {
         let cases: usize = shared.iter().map(|scenario| scenario.layers.len()).sum();
         assert_eq!(cases, 181);
         let hosts = ["Windows Terminal".to_owned(), "VS Code".to_owned()];
-        for (index, scenario) in windows.iter().enumerate() {
+        let (contracts, rest) = windows.split_at(11);
+        let (checklist, links) = rest.split_at(20);
+        for (index, scenario) in contracts.iter().enumerate() {
             assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
-            let (id, layer, hosts) = match index {
-                0..11 => (
-                    format!("WIN-{:02}", index + 1),
-                    Layer::Contract,
-                    &hosts[..0],
-                ),
-                22 => ("WINM-12".to_owned(), Layer::HostManual, &hosts[1..]),
-                _ => (
-                    format!("WINM-{:02}", index - 10),
-                    Layer::HostManual,
-                    &hosts[..],
-                ),
-            };
+            let id = format!("WIN-{:02}", index + 1);
             assert_eq!(
                 (&scenario.id, &scenario.layers[..], &scenario.hosts[..]),
-                (&id, &[layer][..], hosts)
+                (&id, &[Layer::Contract][..], &hosts[..0])
+            );
+        }
+        // #553: the monitor-link scenarios Windows runs, at their Relay and
+        // Pair layers, the Windows forms in their scenarios' places.
+        for scenario in links {
+            assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
+            assert!(scenario.hosts.is_empty(), "{}", scenario.id);
+            assert!(
+                !scenario.layers.is_empty()
+                    && scenario
+                        .layers
+                        .iter()
+                        .all(|layer| matches!(layer, Layer::Relay | Layer::Pair)),
+                "{}",
+                scenario.id
+            );
+        }
+        for id in ["RLY-02", "REV-06", "REV-08", "SEC-07"] {
+            let windows = format!("{id}-W");
+            assert!(links.iter().any(|scenario| scenario.id == windows), "{id}");
+            assert!(links.iter().all(|scenario| scenario.id != id), "{id}");
+        }
+        for (index, scenario) in checklist.iter().enumerate() {
+            assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
+            let id = format!("WINM-{:02}", index + 1);
+            let hosts = [&hosts[..], &hosts[1..]][usize::from(id == "WINM-12")];
+            assert_eq!(
+                (&scenario.id, &scenario.layers[..], &scenario.hosts[..]),
+                (&id, &[Layer::HostManual][..], hosts)
             );
         }
         let claims = claims(root(), &scenarios).unwrap();
@@ -1117,7 +1161,19 @@ mod tests {
             claimed.contains("DEL-01") && claimed.contains("PERF-01"),
             "{claimed:?}"
         );
-        for scenario in &windows[..11] {
+        let unclaimed: Vec<String> = links
+            .iter()
+            .flat_map(|scenario| {
+                scenario.layers.iter().filter_map(|layer| {
+                    let proven = claims.iter().any(|claim| {
+                        claim.id == scenario.id && claim.layers.contains(layer) && !claim.supplement
+                    });
+                    (!proven).then(|| format!("{} {}", scenario.id, layer.name()))
+                })
+            })
+            .collect();
+        assert_eq!(unclaimed, UNCLAIMED_LINKS, "no claim");
+        for scenario in contracts {
             let contract = claims.iter().any(|claim| {
                 claim.id == scenario.id
                     && claim.layers.contains(&Layer::Contract)

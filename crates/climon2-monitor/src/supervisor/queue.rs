@@ -13,7 +13,8 @@
 //! #117's seam: a Kill-only instance for a resource-blocked row goes
 //! through admission at the head of the queue (owner decision on #120), as
 //! a lane picked before both of these.
-use climon2_core::{SessionId, Timestamp, metadata::SessionMetadata};
+use crate::{machine::SessionAt, subject::Subject};
+use climon2_core::Timestamp;
 use std::{cmp::Reverse, collections::BTreeMap, time::Instant};
 
 /// Which lane a waiting session is in.
@@ -35,7 +36,7 @@ pub(super) enum Condition {
 /// One waiting session.
 #[derive(Clone, Debug)]
 pub(super) struct Entry {
-    pub(super) metadata: SessionMetadata,
+    pub(super) subject: Subject,
     pub(super) lane: Lane,
     /// When it entered the queue, for the retry lane's order.
     arrival: u64,
@@ -45,7 +46,9 @@ pub(super) struct Entry {
     pub(super) told: Option<Condition>,
 }
 
-type Key = (Reverse<Timestamp>, SessionId);
+/// Newest created first, a session advertised with no creation time
+/// last, then by session.
+type Key = (Reverse<Option<Timestamp>>, SessionAt);
 
 /// The sessions waiting for a client.
 pub(super) struct Queue {
@@ -71,23 +74,41 @@ impl Queue {
         }
     }
 
-    /// `metadata`'s session waits in `lane`, behind those already waiting
+    /// `subject`'s session waits in `lane`, behind those already waiting
     /// there.
-    pub(super) fn push(&mut self, metadata: SessionMetadata, lane: Lane) {
+    pub(super) fn push(&mut self, subject: Subject, lane: Lane) {
+        self.enter(subject, lane, None);
+    }
+
+    /// `subject`'s session waits in `lane`, resource-blocked with why until
+    /// the moment `blocked` gives, its row already told so.
+    pub(super) fn push_blocked(
+        &mut self,
+        subject: Subject,
+        lane: Lane,
+        blocked: (String, Instant),
+    ) {
+        self.enter(subject, lane, Some(blocked));
+    }
+
+    fn enter(&mut self, subject: Subject, lane: Lane, blocked: Option<(String, Instant)>) {
         self.arrivals += 1;
+        let told = blocked
+            .as_ref()
+            .map(|(why, _)| Condition::AwaitingResources(why.clone()));
         let entry = Entry {
-            metadata,
+            subject,
             lane,
             arrival: self.arrivals,
-            blocked: None,
-            told: None,
+            blocked,
+            told,
         };
         self.put(entry);
     }
 
     /// Puts a picked entry back where it waited, as it is now.
     pub(super) fn put(&mut self, entry: Entry) {
-        let key = key(&entry.metadata);
+        let key = key(&entry.subject);
         self.waiting.insert(key, entry);
     }
 
@@ -154,11 +175,8 @@ impl Queue {
     }
 }
 
-fn key(metadata: &SessionMetadata) -> Key {
-    (
-        Reverse(metadata.created_at.clone()),
-        metadata.session_id.clone(),
-    )
+fn key(subject: &Subject) -> Key {
+    (Reverse(subject.created()), subject.at())
 }
 
 #[cfg(test)]
@@ -167,24 +185,27 @@ mod tests {
     //! session each free start slot goes to.
     use super::*;
 
-    fn metadata(index: u8, created: &str) -> SessionMetadata {
-        serde_json::from_value(serde_json::json!({
-            "format_version": 1,
-            "session_id": format!("00000000-0000-4000-8000-0000000000{index:02x}"),
-            "socket_path": "/tmp/s", "daemon_pid": 1, "daemon_start_time": 0,
-            "command": "fake", "args": [], "cwd": "/", "depth": 1,
-            "created_at": created, "climon2_version": "0.1.0"
-        }))
-        .unwrap()
+    fn metadata(index: u8, created: &str) -> Subject {
+        Subject::Local(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "format_version": 1,
+                "session_id": format!("00000000-0000-4000-8000-0000000000{index:02x}"),
+                "socket_path": "/tmp/s", "daemon_pid": 1, "daemon_start_time": 0,
+                "command": "fake", "args": [], "cwd": "/", "depth": 1,
+                "created_at": created, "climon2_version": "0.1.0"
+            }))
+            .unwrap(),
+        ))
     }
 
     /// Session `index`, created `second` seconds into the minute.
-    fn at(index: u8, second: u8) -> SessionMetadata {
+    fn at(index: u8, second: u8) -> Subject {
         metadata(index, &format!("2026-11-16T10:00:{second:02}.000Z"))
     }
 
     fn index(entry: &Entry) -> u8 {
-        let id = entry.metadata.session_id.as_str();
+        let id = entry.subject.at().id;
+        let id = id.as_str();
         u8::from_str_radix(&id[id.len() - 2..], 16).unwrap()
     }
 

@@ -1,7 +1,8 @@
 # Commands
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
-sessions, and showing or releasing the climon2 home's owner.
+sessions, running a relay and linking monitors, and showing or releasing the
+climon2 home's owner.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -13,6 +14,9 @@ c2 kill 3f2a9c1e
 c2 list
 c2 list --json
 c2 monitor
+c2 monitor pair buildbox.lan:7222
+c2 monitor list
+c2 relay
 c2 home
 c2 home release
 c2 home release --force
@@ -28,7 +32,13 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `kill` | `k` |
 | `list` | `l` |
 | `monitor` | `m` |
+| `relay` | `r` |
 | `home` | `h` |
+
+`c2 monitor` also takes verbs, each with a shortcut of its own: `pair` (`p`),
+`list` (`l`), `edit` (`e`), `disconnect` (`d`), `reconnect` (`r`) and `forget`
+(`f`). `c2 relay` takes `--listen <ip>:<port>`. See
+[Sessions on other machines](links.md).
 
 ```sh
 c2 x vim
@@ -301,24 +311,26 @@ climon2.
 
 Sharing a home with another machine, for example through a network home
 directory, or with a container that has another machine ID, is refused.
-`exec`, `attach`, `list`, `kill` and `monitor` then exit with 125 before they
-do anything else:
+`exec`, `attach`, `list`, `kill`, `monitor` and `relay` then exit with 125
+before they do anything else:
 
 ```text
-climon2: error: this climon2 home is in use by another machine or container (machine 8f2c4d1e9a7b4c3d8e6f5a4b3c2d1e0f, PID namespace 4026531836). climon2 does not work across machines yet (`c2 relay` is planned). To move this home here, run `c2 home release`, or `c2 home release --force` if the host that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`.
+climon2: error: this climon2 home is in use by another machine or container (machine 8f2c4d1e9a7b4c3d8e6f5a4b3c2d1e0f, PID namespace 4026531836). A climon2 home serves one machine: to monitor sessions on another, run `c2 relay` there and `c2 monitor pair` here. To move this home here, run `c2 home release`, or `c2 home release --force` if the host that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`.
 ```
 
 To use such a home anyway, give the command `--force`, for example
 `c2 list --force` or `c2 exec --force --detached make`. For `exec` it goes
 with its other options in any order; for the others it comes
-first. `exec`,
-`attach`, `kill`, `list` and `monitor` take it. The command then runs
+first, as in `c2 monitor --force pair buildbox`. `exec`, `attach`, `kill`,
+`list`, `monitor` and `relay` take it. The command then runs
 without claiming the home and prints a warning naming its owner. Sessions the
 owner runs may then be judged ended here, so use it with care.
 
-climon2 does not work across machines yet; `c2 relay` is planned. Until then,
-give each machine and container a climon2 home of its own, with
-`CLIMON2_HOME` if their home directories are shared.
+Give each machine and container a climon2 home of its own, with
+`CLIMON2_HOME` if their home directories are shared. To watch sessions on
+another machine from here, run `c2 relay` on that machine and pair this
+monitor with it: `c2 monitor pair <host:port>`. See
+[Sessions on other machines](links.md).
 
 `c2 home` shows the home, its owner and whether this computer is the owner. It
 works whoever owns the home, and changes nothing:

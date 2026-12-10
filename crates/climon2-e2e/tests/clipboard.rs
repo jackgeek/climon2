@@ -203,12 +203,12 @@ fn monitor_with_two(package: &Package) -> Terminal {
     terminal.send("\x1ds").unwrap();
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
-            let running = |label| {
+            let listed = |label| {
                 screen
                     .lines()
                     .any(|line| line.contains("Running") && line.contains(label))
             };
-            running("Alpha") && running("Beta")
+            listed("Alpha") && listed("Beta")
         })
         .unwrap_or_else(|_| panic!("never listed both:\n{}", terminal.screen()));
     terminal

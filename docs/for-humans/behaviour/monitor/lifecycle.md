@@ -95,7 +95,10 @@ uses the fail-stop policy below, not another retry. Every successfully opened
 library handle remains loaded until process exit, including later-rejected ones.
 
 Recovery is passive: refresh metadata and reconcile retained state, but never
-automatically request takeover or replay indeterminate requests/input. Remove the
+automatically request takeover or replay indeterminate requests/input. The one
+exception, for remote sessions only, is
+[taking control back after a reconnect](#taking-control-back-after-a-reconnect).
+Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive
 succession remains valid under the agreed wire rules, not a monitor takeover
@@ -104,6 +107,97 @@ request. Control, current restoration and readiness still gate live input.
 Stop initiating retry during shutdown or a confirmed pending termination/removal.
 Recovery needed to learn an indeterminate Kill's outcome remains passive and
 must never replay Kill.
+
+## Remote sessions and link loss
+
+**Implemented ([#504](https://github.com/jackgeek/climon2/issues/504))**
+for the [hub monitor](../../../../GLOSSARY.md#monitor-links), as
+[Define what a lost monitor link means for sessions the hub monitor controls](https://github.com/jackgeek/climon2/issues/198)
+and
+[Define keepalive, dead-link detection and redial backoff for monitor links](https://github.com/jackgeek/climon2/issues/477)
+decided. The [monitor links](../monitor-link/README.md) specifications hold
+the rest.
+
+A hub monitor reaches each
+[remote session](../../../../GLOSSARY.md#monitor-links) through its
+monitor link to a [relay](../../../../GLOSSARY.md#monitor-links). Each end of
+a link sends a keepalive after 5 seconds of sending nothing and declares the
+link lost after 15 seconds of receiving nothing it can authenticate; neither
+number is a setting.
+
+When a link ends, however it ends, the relay leaves every session it holds
+for the hub monitor at once, so no session ends because a link ended and
+control passes by the existing succession: to a local attachment, else to
+a local monitor's passive connection, else the session runs detached. A
+relay that is killed outright leaves nothing, so an ordinary session whose
+only participant it was ends, as it does when a monitor is killed.
+
+On the hub monitor, every remote session of that relay becomes Disconnected
+and keeps its retained history read-only, under exactly `Reconnecting...`
+while the relay is redialled, or under the reason once the ending is final.
+Input typed during the gap is discarded, and a Kill in flight is never
+replayed: its outcome is learned passively after the reconnect.
+
+The hub monitor redials by itself, with no PIN:
+
+- After a lost link, a relay stopping or restarting for an upgrade, or a
+  failed dial, it waits the `retry` backoff of
+  [operational limits](operational-limits.md), kept per relay, with no end.
+  The backoff starts again from its first delay only after a link has stayed
+  up 15 seconds.
+- After the relay refuses it (on hold, cut, busy, replaced, incompatible or
+  a protocol violation) it redials every 60 seconds, varied by the same
+  jitter.
+- After the relay has forgotten it, and after its own user's disconnect, it
+  never dials.
+- A starting monitor dials every relay at once, and Reconnect or an edit of
+  a relay's address dials it at once. A pending redial keeps the wait it had
+  left across a sleep; nothing treats sleep specially. A TCP connect that has
+  not completed in 10 seconds is a failed dial.
+
+The relay never dials. It keeps listening, says on its screen that it waits
+for the hub monitor whose link was lost, and takes that hub monitor's new
+connection in place of an old, half-dead one. A drop sets no hold, lifts
+none and forgets nobody.
+
+When the version that is current on the relay's machine changes, the relay
+restarts into it in the same terminal
+([#509](https://github.com/jackgeek/climon2/issues/509)). It closes the link
+as "restarting for an upgrade", leaves every session as above, and starts the
+new version with its original arguments, keeping its port open throughout.
+The hub monitor redials as after a lost link and links again with no PIN. A
+live link invitation holds the restart back until it ends, for at most 5
+minutes. A new version that fails to start shows its error, and the relay
+does not fall back to the old one.
+
+### Taking control back after a reconnect
+
+**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as
+item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided. This amends passive recovery for remote
+sessions only; local sessions keep the passive rule unchanged.
+
+After a reconnect the hub monitor takes control of a remote session again
+by itself only when all three hold:
+
+1. It was the session's controller when the link ended.
+2. Nobody has controlled the session since. The relay tells it so when it
+   starts the session's new client: its
+   [Stream opened](../../protocol/monitor-link/stream-opened.md) says
+   whether the relay's latest discovery pass found the session with a
+   controller, from the session daemon's own hello reply.
+3. The session is still the hub monitor's selected session, and the
+   selection has not changed in between, even to another row and back.
+
+It then sends one Acquire once the new client is open, as Enter does.
+Otherwise recovery is passive: the session's row reconnects, and while it
+is selected it shows the placeholder until the user takes control.
+
+The relay sees only who controls the session when it looks, so a client
+that took control during the gap and left again before the reconnect leaves
+no trace. The session then has no controller, and the hub monitor takes
+control back. The owner accepted this on 2026-11-28. A stream that ended
+because it fell behind is reopened by the ordinary passive retry, not by a
+reconnect, so control is not taken back then either.
 
 ## Selector Delete: terminate and remove
 
@@ -204,6 +298,15 @@ attention clear, report the affected instances and unconfirmed Leave/cleanup,
 then terminate the entire monitor process with failure. Never kill an individual
 thread, unload running code or claim a stalled thread joined. Whole-process
 termination is the bounded fail-stop boundary, not a clean detach.
+
+A [remote session](../../../../GLOSSARY.md#monitor-links)'s client runs on
+its [relay](../../../../GLOSSARY.md#monitor-links), not in the hub monitor,
+so only its Leave can stay unconfirmed. A remote session whose relay has not
+reported its client's end by the shutdown deadline is given up at the
+deadline (owner decision on
+[#516](https://github.com/jackgeek/climon2/issues/516)): the hub monitor
+has closed its stream and holds nothing of it, so the exit fails naming
+that session's Leave as unconfirmed, and it is never a fail-stop.
 
 When output is broken, restoration/attention clear and diagnostics are
 best-effort through available channels. Return failure and never promise the host

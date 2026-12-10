@@ -1,5 +1,6 @@
 //! Platform-neutral session contracts: parsing and policy, never platform I/O.
 
+pub mod calendar;
 pub mod cli;
 pub mod config;
 pub mod diagnostics;
@@ -12,11 +13,15 @@ pub mod keys;
 pub mod layout;
 pub mod lifetime;
 pub mod metadata;
+pub mod monitor;
+pub mod monitor_status;
 mod names;
 pub mod native;
 pub mod owner;
+pub mod pairing;
 pub mod preferences;
 pub mod protocol;
+pub mod relay;
 pub mod selector;
 pub mod session;
 pub mod startup_envelope;

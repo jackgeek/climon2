@@ -14,7 +14,10 @@ use climon2_core::{
         RevocationReason, StatusState,
     },
 };
+use clipboard::clipboard;
 use std::mem;
+
+mod clipboard;
 
 /// Bytes every record is charged before its variable data: a delivered
 /// record is held twice, as its `cm1_record` and as the library's own copy,
@@ -160,26 +163,6 @@ impl Report {
                 },
             ),
         }
-    }
-}
-
-/// A copy's native record: its bytes, or too large with none.
-fn clipboard(copy: Option<&[u8]>) -> native::Clipboard {
-    let (kind, bytes) = match copy {
-        Some(bytes) => (native::COPIED, bytes),
-        None => (native::COPY_TOO_LARGE, &[][..]),
-    };
-    native::Clipboard {
-        kind,
-        reserved: 0,
-        bytes: native::Bytes {
-            data: if bytes.is_empty() {
-                std::ptr::null()
-            } else {
-                bytes.as_ptr()
-            },
-            length: bytes.len() as u64,
-        },
     }
 }
 
