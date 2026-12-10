@@ -119,8 +119,8 @@ impl Default for Resources {
         Self {
             stack_bytes: 2_097_152,
             max_workers_per_client: 2,
-            descriptors_per_client: 8,
-            descriptors_per_load: 4,
+            descriptors_per_client: 12,
+            descriptors_per_load: 12,
             descriptor_headroom: 64,
             release_bytes: 67_108_864,
         }
