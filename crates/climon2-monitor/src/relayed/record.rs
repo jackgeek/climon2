@@ -2,13 +2,18 @@
 //! resolution #480), so the supervisor reads a remote session's records
 //! with the one reader it reads a local session's with. The record points
 //! into the Event, and lives only while it is read.
+mod answers;
+mod requests;
+
 use climon2_core::native::{self, Bytes};
 use climon2_link::client::{
-    Answer, Authority, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry,
-    OptionalCommand, OptionalText, Progress, Request, Status, Title,
+    Answer, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry, OptionalCommand,
+    OptionalText, Progress, Status, Title,
 };
-use climon2_link::client::{Arguments, Flag, Input, Resize};
 use std::ptr;
+
+use answers::answer;
+pub(crate) use requests::request;
 
 /// Reads `event` as the record it carries, with `read`.
 pub(crate) fn read<R>(event: &Event, read: impl FnOnce(&native::Record) -> R) -> R {
@@ -207,137 +212,6 @@ fn data(data: &Data, selected: &[Bytes]) -> (u32, native::RecordData) {
         .expect("every record kind has its builder")
 }
 
-/// Builds one answer's result tag and result, if `answer` is of its kind.
-type AnswerBuilder = fn(&Answer, &[Bytes]) -> Option<(u32, native::ResponseResult)>;
-
-/// How each answer becomes the result its tag selects.
-const ANSWERS: [AnswerBuilder; 13] = [
-    |answer, _| matches!(answer, Answer::None).then(|| (native::RESULT_NONE, zero())),
-    |answer, selected| {
-        let Answer::Opened(opened) = answer else {
-            return None;
-        };
-        let opened = native::Opened {
-            connection_id: native::Guid {
-                bytes: opened.connection_id,
-            },
-            selected: native::Tokens {
-                data: [selected.as_ptr(), ptr::null()][usize::from(selected.is_empty())],
-                count: selected.len() as u64,
-            },
-        };
-        Some((native::OPENED, native::ResponseResult { opened }))
-    },
-    |answer, _| {
-        let Answer::InputAccepted(accepted_bytes) = answer else {
-            return None;
-        };
-        let accepted_bytes = *accepted_bytes;
-        Some((
-            native::INPUT_ACCEPTED,
-            native::ResponseResult { accepted_bytes },
-        ))
-    },
-    |answer, _| matches!(answer, Answer::ResizeAccepted).then(|| (native::RESIZE_ACCEPTED, zero())),
-    |answer, _| {
-        let Answer::Acquired(authority) = answer else {
-            return None;
-        };
-        Some((native::ACQUIRED, authority_result(authority)))
-    },
-    |answer, _| {
-        let Answer::Ready(authority) = answer else {
-            return None;
-        };
-        Some((native::READY_RESULT, authority_result(authority)))
-    },
-    |answer, _| {
-        let Answer::Viewing(flag) = answer else {
-            return None;
-        };
-        Some((native::VIEWING_RESULT, flag_result(flag)))
-    },
-    |answer, _| {
-        let Answer::Acknowledgement(changed) = answer else {
-            return None;
-        };
-        let changed = *changed;
-        Some((native::ACKNOWLEDGEMENT, native::ResponseResult { changed }))
-    },
-    |answer, _| {
-        let Answer::Left(attachment_detached) = answer else {
-            return None;
-        };
-        let attachment_detached = *attachment_detached;
-        let result = native::ResponseResult {
-            attachment_detached,
-        };
-        Some((native::LEFT, result))
-    },
-    |answer, _| {
-        let Answer::Termination(termination) = answer else {
-            return None;
-        };
-        let termination = native::Termination {
-            command_result: optional_command(&termination.command),
-            cleanup: termination.cleanup,
-            reserved: 0,
-        };
-        Some((native::TERMINATION, native::ResponseResult { termination }))
-    },
-    |answer, _| {
-        let Answer::Focus(flag) = answer else {
-            return None;
-        };
-        Some((native::FOCUS_RESULT, flag_result(flag)))
-    },
-    |answer, _| {
-        let Answer::KnownFinal(known) = answer else {
-            return None;
-        };
-        let known_final = command(known);
-        Some((native::KNOWN_FINAL, native::ResponseResult { known_final }))
-    },
-    |answer, _| matches!(answer, Answer::BreakSent).then(|| (native::BREAK_SENT, zero())),
-];
-
-/// The result tag that selects `answer`, and the result member it
-/// selects; an Opened answer's tokens are `selected`.
-fn answer(answer: &Answer, selected: &[Bytes]) -> (u32, native::ResponseResult) {
-    ANSWERS
-        .iter()
-        .find_map(|build| build(answer, selected))
-        .expect("every answer has its builder")
-}
-
-/// A result with nothing in it.
-fn zero() -> native::ResponseResult {
-    // SAFETY: an all-zero result is a valid plain value.
-    unsafe { std::mem::zeroed() }
-}
-
-fn authority_result(authority: &climon2_link::client::AuthorityResult) -> native::ResponseResult {
-    native::ResponseResult {
-        authority: native::AuthorityResult {
-            changed: authority.changed,
-            reserved: [0; 7],
-            period: authority.period,
-            restoration_id: authority.restoration_id,
-        },
-    }
-}
-
-fn flag_result(flag: &climon2_link::client::FlagResult) -> native::ResponseResult {
-    native::ResponseResult {
-        flag: native::FlagResult {
-            changed: flag.changed,
-            value: flag.value,
-            reserved: [0; 2],
-            accepted_bytes: flag.accepted_bytes,
-        },
-    }
-}
-
 /// Counted bytes as the header requires: empty as a null pointer.
 fn counted(bytes: &[u8]) -> Bytes {
     Bytes {
@@ -433,90 +307,15 @@ fn barrier(barrier: &Barrier) -> native::Barrier {
     }
 }
 
-/// The request a session's client submits, as the Request that carries it
-/// across the link: input and a paste's part as input, and taking control
-/// in `generation`, the stream's.
-pub(crate) fn request(
-    id: u64,
-    request: &climon2_embed::request::Request,
-    generation: u64,
-) -> Request {
-    use climon2_embed::request::{Paste, Request as Asked};
-    let arguments = match request {
-        Asked::Acquire => Arguments::TakeControl(generation),
-        Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Arguments::Input(Input {
-                authority: authority(held),
-                bytes: bytes.clone(),
-            })
-        }
-        held => authorized(held),
-    };
-    Request { id, arguments }
-}
-
-/// A request that carries its authority, alone, with a flag or with a
-/// size.
-fn authorized(request: &climon2_embed::request::Request) -> Arguments {
-    use climon2_embed::request::Request as Asked;
-    match request {
-        Asked::Ready(held) => Arguments::Ready(authority(held)),
-        Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
-        Asked::Focus(..) | Asked::Viewing(..) => flagged(request),
-        resized => self::resized(resized),
-    }
-}
-
-/// Focus or Set viewing, under its authority, with its value as 1 or 0.
-fn flagged(request: &climon2_embed::request::Request) -> Arguments {
-    use climon2_embed::request::Request as Asked;
-    match request {
-        Asked::Focus(held, focused) => Arguments::Focus(flag(held, *focused)),
-        Asked::Viewing(held, viewing) => Arguments::Viewing(flag(held, *viewing)),
-        other => unreachable!("{other:?} carries no flag"),
-    }
-}
-
-/// A Resize, under its authority.
-fn resized(request: &climon2_embed::request::Request) -> Arguments {
-    let climon2_embed::request::Request::Resize(held, size) = request else {
-        unreachable!("{request:?} carries no size");
-    };
-    Arguments::Resize(Resize {
-        authority: authority(held),
-        geometry: Geometry {
-            columns: size.cols.into(),
-            rows: size.rows.into(),
-        },
-    })
-}
-
-fn authority(held: &climon2_embed::request::Authority) -> Authority {
-    Authority {
-        generation: held.generation,
-        period: held.period,
-        restoration_id: held.restoration,
-    }
-}
-
-fn flag(held: &climon2_embed::request::Authority, value: bool) -> Flag {
-    Flag {
-        authority: authority(held),
-        value: u8::from(value),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Each relayed Event as the native record it carries, field for field,
     //! and each request as the Request that carries it, against the layouts
     //! of the protocol's record pages and the native header (#480).
     use super::*;
-    use climon2_core::protocol::TerminalSize;
-    use climon2_embed::request::{Authority as Held, Paste, Request as Asked};
     use climon2_link::client::{
-        AuthorityResult, AvailableProgress, Clipboard, Display, Final, FlagResult, GeometryChange,
-        Granted, Metadata, Notification, Opened, Response, Restoration, Revoked, Termination,
+        AvailableProgress, Clipboard, Display, Final, GeometryChange, Granted, Metadata,
+        Notification, Restoration, Revoked,
     };
 
     fn bytes(bytes: Bytes) -> String {
@@ -765,7 +564,7 @@ mod tests {
         )
     }
 
-    fn described(data: Data) -> String {
+    pub(super) fn described(data: Data) -> String {
         let event = Event {
             generation: 41,
             data,
@@ -784,7 +583,7 @@ mod tests {
         }
     }
 
-    fn link_command() -> CommandResult {
+    pub(super) fn link_command() -> CommandResult {
         CommandResult {
             kind: native::SIGNAL,
             value: 9,
@@ -795,7 +594,7 @@ mod tests {
         }
     }
 
-    fn link_error() -> Error {
+    pub(super) fn link_error() -> Error {
         Error {
             origin: native::ORIGIN_DAEMON,
             code: "timeout".into(),
@@ -957,164 +756,6 @@ mod tests {
         ];
         for (data, expected) in cases {
             assert_eq!(described(data), expected);
-        }
-    }
-
-    /// A Response keeps its request ID, outcome and error, and each answer
-    /// becomes the result its tag selects; an answer with nothing in it is a
-    /// zero result.
-    #[test]
-    fn each_answer_becomes_the_result_its_tag_selects() {
-        let authority = AuthorityResult {
-            changed: 1,
-            period: 2,
-            restoration_id: 3,
-        };
-        let flag = FlagResult {
-            changed: 1,
-            value: 0,
-            accepted_bytes: 99,
-        };
-        let cases = [
-            (Answer::None, "0 2/0/timeout/no answer []"),
-            (
-                Answer::Opened(Opened {
-                    connection_id: [7; 16],
-                    selected: vec!["status-v1".into(), "focus-v1".into()],
-                }),
-                "1 2/0/timeout/no answer [[7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] \
-                 [\"status-v1\", \"focus-v1\"]]",
-            ),
-            (
-                Answer::Opened(Opened {
-                    connection_id: [0; 16],
-                    selected: Vec::new(),
-                }),
-                "1 2/0/timeout/no answer [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] []]",
-            ),
-            (Answer::InputAccepted(5), "2 2/0/timeout/no answer [5]"),
-            (Answer::ResizeAccepted, "3 2/0/timeout/no answer []"),
-            (
-                Answer::Acquired(authority.clone()),
-                "4 2/0/timeout/no answer [1/[0, 0, 0, 0, 0, 0, 0]/2/3]",
-            ),
-            (
-                Answer::Ready(authority),
-                "5 2/0/timeout/no answer [1/[0, 0, 0, 0, 0, 0, 0]/2/3]",
-            ),
-            (
-                Answer::Viewing(flag.clone()),
-                "6 2/0/timeout/no answer [1/0/[0, 0]/99]",
-            ),
-            (Answer::Acknowledgement(1), "7 2/0/timeout/no answer [1]"),
-            (Answer::Left(1), "8 2/0/timeout/no answer [1]"),
-            (
-                Answer::Termination(Termination {
-                    command: OptionalCommand {
-                        present: 1,
-                        command: link_command(),
-                    },
-                    cleanup: native::CLEANUP_INCOMPLETE,
-                }),
-                "9 2/0/timeout/no answer [1:0:2/9/1:0:KILL 2/0]",
-            ),
-            (
-                Answer::Focus(flag),
-                "10 2/0/timeout/no answer [1/0/[0, 0]/99]",
-            ),
-            (
-                Answer::KnownFinal(link_command()),
-                "11 2/0/timeout/no answer [2/9/1:0:KILL]",
-            ),
-            (Answer::BreakSent, "12 2/0/timeout/no answer []"),
-        ];
-        for (answer, expected) in cases {
-            let data = Data::Response(Response {
-                request_id: 17,
-                outcome: native::REJECTED,
-                error: link_error(),
-                answer,
-            });
-            assert_eq!(described(data), format!("1 gen 41 res 0: 17 2 {expected}"));
-        }
-    }
-
-    fn held() -> Held {
-        Held {
-            generation: 4,
-            period: 5,
-            restoration: 6,
-        }
-    }
-
-    fn link_held() -> Authority {
-        Authority {
-            generation: 4,
-            period: 5,
-            restoration_id: 6,
-        }
-    }
-
-    /// Each request a session's client submits crosses as the Request that
-    /// carries it: input and a paste's part as input of its bytes, a flag as
-    /// 1 or 0, and taking control in the stream's own generation.
-    #[test]
-    fn each_request_crosses_as_its_record() {
-        let paste = Paste {
-            bracketed: true,
-            starts: true,
-            bytes: b"pasted".to_vec(),
-            ends: false,
-        };
-        let size = TerminalSize { cols: 81, rows: 25 };
-        let cases = [
-            (Asked::Acquire, Arguments::TakeControl(3)),
-            (Asked::Ready(held()), Arguments::Ready(link_held())),
-            (
-                Asked::Acknowledge(held()),
-                Arguments::Acknowledge(link_held()),
-            ),
-            (
-                Asked::Resize(held(), size),
-                Arguments::Resize(Resize {
-                    authority: link_held(),
-                    geometry: Geometry {
-                        columns: 81,
-                        rows: 25,
-                    },
-                }),
-            ),
-            (
-                Asked::Input(held(), b"ls\r".to_vec()),
-                Arguments::Input(Input {
-                    authority: link_held(),
-                    bytes: b"ls\r".to_vec(),
-                }),
-            ),
-            (
-                Asked::Paste(held(), paste),
-                Arguments::Input(Input {
-                    authority: link_held(),
-                    bytes: b"pasted".to_vec(),
-                }),
-            ),
-            (
-                Asked::Focus(held(), true),
-                Arguments::Focus(Flag {
-                    authority: link_held(),
-                    value: 1,
-                }),
-            ),
-            (
-                Asked::Viewing(held(), false),
-                Arguments::Viewing(Flag {
-                    authority: link_held(),
-                    value: 0,
-                }),
-            ),
-        ];
-        for (asked, arguments) in cases {
-            assert_eq!(request(9, &asked, 3), Request { id: 9, arguments });
         }
     }
 }
