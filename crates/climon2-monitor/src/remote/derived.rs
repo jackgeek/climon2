@@ -4,7 +4,10 @@
 //! link thread's last report as the file types it, put through the one
 //! display function of `shown.rs`. So `list` cannot disagree with that
 //! monitor's own dialog given the same inputs. Pure.
-use super::{Known, Report, Standing, shown::shown};
+use super::{
+    Known, Report, Standing,
+    shown::{shown, waited},
+};
 use crate::{down, redial, relays};
 use climon2_core::{
     monitor_status::{Behind, Cause, Report as Typed},
@@ -37,6 +40,14 @@ pub(crate) fn derived(relay: &Relay, report: Option<&Typed>) -> Derived {
         release: release(standing, report),
         why: why(standing),
     }
+}
+
+/// How the relay whose record is `relay` is shown whatever any monitor
+/// reports, when its record alone decides: the display function's rows
+/// for a record that is disconnected or forgotten by the relay. `list`
+/// lists such a relay once, with no monitor (#779).
+pub(crate) fn marked(relay: &Relay) -> Option<Derived> {
+    waited(&Known::of(relay)).map(|_| derived(relay, None))
 }
 
 /// What the link thread last reported, as `report` types it if there is

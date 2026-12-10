@@ -428,3 +428,77 @@ fn cmd_04_list_deletes_nothing_and_never_takes_another_list_for_a_monitor() {
     drop(testing);
     assert_eq!(names(&home), before);
 }
+
+/// CMD-04 (spec #705, "`list` reads the store itself and applies the
+/// display function above"): a relay its user disconnected and whose
+/// relay forgot the home shows as the links dialog shows it,
+/// `Disconnected`, since the display function reads a disconnect first.
+#[test]
+fn cmd_04_a_relay_disconnected_and_forgotten_shows_as_the_dialog_shows_it() {
+    let (_directory, home) = home();
+    let mut both = relay("buildbox", 1);
+    both.disconnected = true;
+    both.forgotten_by_relay = true;
+    remember(&home, std::slice::from_ref(&both));
+    let _running = Played::start(&home, 812);
+    assert_eq!(
+        listing::list(&home).unwrap(),
+        [listed(&both, Some("Disconnected"), Some("disconnected"))]
+    );
+}
+
+/// CMD-04 (spec #705: "One whose file has another version shows `-` for
+/// STATE"): a running monitor's file of another version shows no state
+/// however old it is: `list` can't tell what it says, so it can't say it
+/// is not responding either.
+#[test]
+fn cmd_04_a_file_of_another_version_shows_no_state_however_old() {
+    let (_directory, home) = home();
+    let [buildbox, ..] = three(&home);
+    let other = Played::start(&home, 4031);
+    let header = format!(
+        r#"{{"version":2,"process":4031,"instance":"{}","relays":"new"}}"#,
+        instance(4031)
+    );
+    other.write(&home, header.as_bytes());
+    let stale = other.written(&home) + ANSWERS_WITHIN + Duration::from_secs(1);
+    let mut expected = listed(&buildbox, None, None);
+    expected.monitors = vec![Monitored {
+        process: Some(4031),
+        instance: Some(instance(4031)),
+        ..Monitored::default()
+    }];
+    assert_eq!(listing::list_at(&home, stale).unwrap()[0], expected);
+}
+
+/// CMD-04 (#793: "Damaged or unreadable: `-` for STATE and MONITOR …
+/// `list` still exits 0"): a status folder `list` can't read is one
+/// monitor whose file can't be used, the CLI log is warned once, naming
+/// the folder, and the store's own rows still list. The warning goes to a
+/// log of the test's own: one logged with none would leave the callsite
+/// disabled for the other tests of this file.
+#[test]
+fn cmd_04_a_status_folder_that_cannot_be_read_still_lists() {
+    let (directory, home) = home();
+    let [buildbox, laptop, _] = three(&home);
+    fs::write(folder(&home), b"not a folder").unwrap();
+    let log = climon2_platform::logging::LogFile::general(directory.path()).unwrap();
+    let dispatch = log.dispatch(Some("info")).unwrap();
+    let listed_now = tracing::dispatcher::with_default(&dispatch, || listing::list(&home)).unwrap();
+    let mut expected = listed(&buildbox, None, None);
+    expected.monitors = vec![Monitored::default()];
+    assert_eq!(listed_now[0], expected);
+    assert_eq!(
+        listed_now[1],
+        listed(&laptop, Some("Disconnected"), Some("disconnected"))
+    );
+    let logged = fs::read_to_string(log.path()).unwrap();
+    let warned: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("WARN"))
+        .collect();
+    let [warning] = warned[..] else {
+        panic!("{logged}");
+    };
+    assert!(warning.contains(FOLDER), "{warning}");
+}

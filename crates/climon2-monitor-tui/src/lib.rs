@@ -373,6 +373,7 @@ impl Interface {
             filter,
             dispatch,
             link_clock: link_clock(),
+            look_clock: std::sync::Arc::new(System),
         })?;
         let selector = Selector::new(prefix, hints, search);
         let mut interface = Self {

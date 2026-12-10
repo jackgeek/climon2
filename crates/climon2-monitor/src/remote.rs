@@ -59,7 +59,7 @@ mod shown;
 mod watch;
 mod withdrawn;
 
-pub(crate) use derived::{Derived, derived};
+pub(crate) use derived::{Derived, derived, marked};
 pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;
@@ -233,19 +233,20 @@ struct Thread {
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Remote {
-    /// Starts the watcher of `home`'s store, and holds the link of each
-    /// relay its first look finds, dialling each one not disconnected, on
-    /// `clock`, each thread logging to `dispatch`, whatever other monitors
-    /// of the home do. A store that cannot be read is no error: the
+    /// Starts the watcher of `home`'s store, its looks on the second of
+    /// `clocks`, and holds the link of each relay its first look finds,
+    /// dialling each one not disconnected, on the first, each thread
+    /// logging to `dispatch`, whatever other monitors of the home do. A store that cannot be read is no error: the
     /// monitor holds no relay until a look reads it. `links` counts every
     /// relay held.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
-        clock: LinkClock,
+        clocks: (LinkClock, LinkClock),
         dispatch: &tracing::Dispatch,
         links: Links,
     ) -> io::Result<Self> {
+        let (clock, looks) = clocks;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let snapshots = Arc::new(Snapshots::default());
@@ -257,8 +258,8 @@ impl Remote {
             stopping: Arc::clone(&stopping),
             snapshots: Arc::clone(&snapshots),
         };
-        let mut watcher =
-            watch::Watcher::new(home.links(), Arc::clone(&snapshots), Arc::clone(&stopping));
+        let (folder, stops) = (home.links(), Arc::clone(&stopping));
+        let mut watcher = watch::Watcher::new(folder, Arc::clone(&snapshots), stops, looks);
         tracing::dispatcher::with_default(dispatch, || watcher.turn());
         let mut remote = Self {
             heard,

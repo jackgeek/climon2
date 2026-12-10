@@ -88,7 +88,7 @@ pub(crate) fn shown(known: &Known, report: Option<Report>) -> Standing {
 
 /// Why a relay whose record is `known` is never dialled, if it is not:
 /// its user disconnected it, or else its relay forgot the home.
-fn waited(known: &Known) -> Option<Ending> {
+pub(super) fn waited(known: &Known) -> Option<Ending> {
     let waits = [
         (known.disconnected, redial::DISCONNECTED),
         (known.forgotten_by_relay, redial::NOT_PAIRED),

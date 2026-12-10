@@ -898,6 +898,21 @@ pub fn started_logging(
     clock: Arc<dyn climon2_monitor::Clock + Send + Sync>,
     filter: &str,
 ) -> Monitor {
+    started_looking(root, config, (clock, Arc::new(Clock)), filter)
+}
+
+/// [`started_logging`], the monitor's links running on the first of
+/// `clocks` and its looks at the store on the second.
+pub fn started_looking(
+    root: &Path,
+    config: &str,
+    clocks: (
+        Arc<dyn climon2_monitor::Clock + Send + Sync>,
+        Arc<dyn climon2_monitor::Clock + Send + Sync>,
+    ),
+    filter: &str,
+) -> Monitor {
+    let (clock, looks) = clocks;
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -911,6 +926,7 @@ pub fn started_logging(
         filter: filter.to_owned(),
         dispatch: log.dispatch(Some(filter)).unwrap(),
         link_clock: clock,
+        look_clock: looks,
     })
     .unwrap()
 }

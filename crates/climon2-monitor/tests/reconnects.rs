@@ -178,3 +178,39 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_and_keeps_a_link() {
     drop(again);
     leave(&mut monitor);
 }
+
+/// STO-05 as amended (#790; spec #705, Testing Decisions): a reconnect of
+/// a relay a monitor waits to dial again has it start its dial within one
+/// second of the store write, on clocks the test moves. The monitor's
+/// links and its looks at the store run on clocks that stand still: the
+/// backoff never ends, and no look comes while the looks' clock stands.
+/// Once the test moves that clock on by one second the dial comes: a look
+/// ends within it, and the link thread dials on that look's news with no
+/// wait of its own.
+#[test]
+fn sto_05_a_reconnect_starts_a_waiting_monitors_dial_within_one_second() {
+    let (_directory, root) = home();
+    let relay = TestRelay::new();
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let (links, looks) = (Manual::new(), Manual::new());
+    let clocks = (
+        Arc::new(links.clone()) as Arc<dyn climon2_monitor::Clock + Send + Sync>,
+        Arc::new(looks.clone()) as Arc<dyn climon2_monitor::Clock + Send + Sync>,
+    );
+    let mut monitor = started_looking(&root, STEADY, clocks, "info");
+    let key = relay.identity.public();
+    let own = own.public();
+    let served = relay.serve(own);
+    until_state(&mut [&mut monitor], &key, LinkState::Linked);
+    served.drop_link();
+    redial_in(&mut [&mut monitor], &key, &links, SECOND);
+
+    reconnect(&root, "buildbox");
+    assert!(!relay.dialled_within(QUIET), "dialled with no look");
+    looks.advance(SECOND);
+    let served = relay.serve(own);
+    until_state(&mut [&mut monitor], &key, LinkState::Linked);
+    drop(served);
+    leave(&mut monitor);
+}

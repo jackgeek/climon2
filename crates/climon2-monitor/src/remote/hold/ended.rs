@@ -25,10 +25,11 @@ impl Linking {
         }
     }
 
-    /// The connection to `relay` was left because the store `withdrawn`
-    /// it, with no Close: an established link's end is logged with its
-    /// counters, carried over `wire`, and a dial is logged as abandoned.
-    pub(super) fn left(
+    /// The connection to `relay` was dropped because the store
+    /// `withdrawn` it, with no Close: an established link's end is logged
+    /// with its counters, carried over `wire`, and a dial is logged as
+    /// abandoned.
+    pub(super) fn dropped(
         &self,
         relay: &Relay,
         linked: Option<Linked>,
@@ -163,7 +164,7 @@ mod tests {
         };
         let (dispatch, log) = crate::tests::shared_log();
         tracing::dispatcher::with_default(&dispatch, || {
-            linking.left(
+            linking.dropped(
                 &waiting(true, false),
                 Some(linked),
                 &wire,
