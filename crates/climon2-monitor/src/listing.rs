@@ -94,7 +94,7 @@ pub fn list_at(home: &HomeLayout, now: SystemTime) -> io::Result<Vec<Listed>> {
     }
     let store = KeyStore::open(&home.links())?;
     let relays = pairing::load_relays(&store)?;
-    let running = running::running(&home.links())?;
+    let running = running::running(&home.links());
     let listed = |relay: &Relay| listed(relay, &running, now);
     Ok(relays.records().iter().map(listed).collect())
 }
