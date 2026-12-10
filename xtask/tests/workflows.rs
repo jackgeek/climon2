@@ -378,6 +378,50 @@ fn the_windows_test_job_uploads_crash_evidence_when_it_fails() {
     }
 }
 
+/// #814: a Windows CLI test that keeps evidence beyond its panic message
+/// (HOS-01's host bytes and the hub's logs, whose home is gone once the test
+/// ends) writes it under `CLIMON2_TEST_EVIDENCE`, and a failed job uploads
+/// that folder.
+#[test]
+fn the_windows_test_job_uploads_failed_tests_evidence() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let cli = test
+        .iter()
+        .position(|line| line.contains("cargo test --locked -p climon2-launcher -p climon2-cli"))
+        .unwrap_or_else(|| panic!("no CLI tests: {test:#?}"));
+    let started = test[..cli]
+        .iter()
+        .rposition(|line| line.trim_start().starts_with("- name: "))
+        .unwrap();
+    let evidence = "CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence";
+    assert!(
+        test[started..cli]
+            .iter()
+            .any(|line| line.trim() == evidence),
+        "{:#?}",
+        &test[started..cli]
+    );
+    let upload = test
+        .iter()
+        .position(|line| line.trim() == "- name: Upload failed tests' evidence")
+        .unwrap_or_else(|| panic!("no evidence upload: {test:#?}"));
+    let step: Vec<_> = test[upload + 1..]
+        .iter()
+        .take_while(|line| !line.trim_start().starts_with("- "))
+        .map(|line| line.trim())
+        .collect();
+    for line in [
+        "if: failure()",
+        "uses: actions/upload-artifact@v4",
+        "name: test-evidence-windows-2025",
+        "path: ${{ runner.temp }}/test-evidence",
+        "if-no-files-found: ignore",
+    ] {
+        assert!(step.contains(&line), "{line}: {step:#?}");
+    }
+}
+
 /// #327: the Windows Test job builds and tests the monitor before the CLI's
 /// tests start it, and checks the native interface's declarations and
 /// examples with MSVC.

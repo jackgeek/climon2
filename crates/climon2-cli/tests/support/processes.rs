@@ -106,6 +106,54 @@ pub fn one(folder: &Path, name: &str) -> u32 {
     pid
 }
 
+/// Process `root` and every process under it, each as `pid parent image`,
+/// for a failure's message. A reused parent id may add a stranger.
+pub fn tree(root: u32) -> Vec<String> {
+    // Taking a snapshot has no preconditions.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return vec!["no process snapshot".to_owned()];
+    }
+    // A new handle nothing else owns.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap(),
+        ..PROCESSENTRY32W::default()
+    };
+    let mut all = Vec::new();
+    // The snapshot is open and `entry` names its own size.
+    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while more {
+        let file = &entry.szExeFile;
+        let length = file
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(file.len());
+        let name = String::from_utf16_lossy(&file[..length]);
+        all.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+        // As for the first entry.
+        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+    let mut under = vec![root];
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (pid, parent, _) in &all {
+            if under.contains(parent) && !under.contains(pid) {
+                under.push(*pid);
+                grown = true;
+            }
+        }
+    }
+    all.iter()
+        .filter(|(pid, _, _)| under.contains(pid))
+        .map(|(pid, parent, name)| {
+            let image = image(*pid).unwrap_or_else(|| name.clone());
+            format!("{pid} {parent} {image}")
+        })
+        .collect()
+}
+
 /// The path of process `pid`'s executable, if it can be read, compared in
 /// lower case without the `\\?\` prefix.
 fn image(pid: u32) -> Option<String> {
