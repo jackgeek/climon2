@@ -161,7 +161,9 @@ fn signal(number: u64, name: Value) -> Value {
 /// connection closed with no final evidence is a failure that calls for
 /// passive retry, never a completion; and a close that meets the caller's
 /// unanswered Leave after the final leaves that Leave indeterminate, never
-/// confirmed.
+/// confirmed. A daemon that closes on an Acquire it never read resets the
+/// connection (#292): after the final, that reset is the same clean stop;
+/// before any final evidence, the same failure.
 #[test]
 fn installed_library_relays_each_command_final_once_and_closure_invents_nothing() {
     let package = Package::new();
@@ -236,6 +238,38 @@ fn installed_library_relays_each_command_final_once_and_closure_invents_nothing(
             terminal: (CLIENT_FAILED, RETRY_NONE, LEAVE_INDETERMINATE),
             error: Some(lost),
             kinds: &["hello", "open", "leave"],
+        },
+        Case {
+            name: "final-reset",
+            steps: submitted(
+                opened_then(vec![command_final(exit(0)), json!("reset")]),
+                json!({}),
+                &[alone[0].clone(), acquire(2, 1)],
+            ),
+            records: vec![
+                Expect::Opened(1),
+                Expect::Metadata,
+                Expect::Final(native_command(EXIT, 0, None)),
+            ],
+            terminal: clean,
+            error: None,
+            kinds: &["hello", "open"],
+        },
+        Case {
+            name: "no-final-reset",
+            steps: submitted(
+                opened_then(vec![json!("reset")]),
+                json!({}),
+                &[alone[0].clone(), acquire(2, 1)],
+            ),
+            records: vec![
+                Expect::Opened(1),
+                Expect::Metadata,
+                Expect::Diagnostic(lost),
+            ],
+            terminal: (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED),
+            error: Some(lost),
+            kinds: &["hello", "open"],
         },
     ];
     assert_cases(&package, &root, &cases);
