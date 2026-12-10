@@ -14,12 +14,13 @@ reached `main`. Its layout is the one this design builds on.
 2. **Ask the owner where the work lands.** `AGENTS.md` allows a feature branch
    for a large feature with the owner's permission; this is one. Propose
    `feature/monitor-ui-redo` and wait for the answer.
-3. **Rebase this folder's facts onto `main`.** [monitor-ui.md](monitor-ui.md)
-   was written against `main` at `83d662f8` and the links branch at `b21a9a99`.
-   Re-check its "Status" values and source paths against current `main`,
-   especially the items marked `links` and `planned #N`, and correct it first.
-   Its last part, "Integrating a new design", is your map of the crates, seams,
-   rules, tests and pitfalls.
+3. **Rebase this folder's facts onto `main`.** Done on 2026-12-10
+   ([#617](https://github.com/jackgeek/climon2/issues/617)):
+   [monitor-ui.md](monitor-ui.md) was re-checked against `main` at `6520459e`,
+   and its "What changed in the 2026-12-10 refresh" section lists what moved.
+   If `main` has moved much since, check the items it names again. Its last
+   part, "Integrating a new design", is your map of the crates, seams, rules,
+   tests and pitfalls.
 
 ## What to read
 
