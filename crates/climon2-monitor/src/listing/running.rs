@@ -19,18 +19,22 @@ pub(super) enum Running {
 }
 
 /// Every monitor running in the home whose links folder is `links`, in no
-/// order; none when it has no status folder.
-pub(super) fn running(links: &Path) -> io::Result<Vec<Running>> {
+/// order; none when it has no status folder. A status folder that can't
+/// be read is one monitor whose file can't be used, so `list` still
+/// lists what the store says (#793).
+pub(super) fn running(links: &Path) -> Vec<Running> {
     let folder = links.join(FOLDER);
     if !folder.exists() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let store = KeyStore::open(&folder)?;
-    let mut running = Vec::new();
-    for name in names(&folder)? {
-        running.extend(monitor(&store, &name));
+    let listed = KeyStore::open(&folder).and_then(|store| Ok((names(&folder)?, store)));
+    match listed {
+        Ok((names, store)) => names
+            .iter()
+            .filter_map(|name| monitor(&store, name))
+            .collect(),
+        Err(error) => vec![unusable(&folder, &error)],
     }
-    Ok(running)
 }
 
 /// The name each status file in `folder` has, its `.json` left off: a
@@ -112,7 +116,7 @@ mod tests {
         store.store(&format!("{name}.json"), b"{}").unwrap();
         store.store(&format!(".{name}.json"), b"{}").unwrap();
         untestable(&store.directory().join(format!("{name}.lock")));
-        let running = running(&links).unwrap();
+        let running = running(&links);
         assert!(matches!(running[..], [Running::Unusable]), "{running:?}");
     }
 }

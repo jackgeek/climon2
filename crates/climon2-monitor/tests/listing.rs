@@ -470,3 +470,21 @@ fn cmd_04_a_file_of_another_version_shows_no_state_however_old() {
     }];
     assert_eq!(listing::list_at(&home, stale).unwrap()[0], expected);
 }
+
+/// CMD-04 (#793: "Damaged or unreadable: `-` for STATE and MONITOR …
+/// `list` still exits 0"): a status folder `list` can't read is one
+/// monitor whose file can't be used, and the store's own rows still list.
+#[test]
+fn cmd_04_a_status_folder_that_cannot_be_read_still_lists() {
+    let (_directory, home) = home();
+    let [buildbox, laptop, _] = three(&home);
+    fs::write(folder(&home), b"not a folder").unwrap();
+    let listed_now = listing::list(&home).unwrap();
+    let mut expected = listed(&buildbox, None, None);
+    expected.monitors = vec![Monitored::default()];
+    assert_eq!(listed_now[0], expected);
+    assert_eq!(
+        listed_now[1],
+        listed(&laptop, Some("Disconnected"), Some("disconnected"))
+    );
+}
