@@ -133,24 +133,21 @@ impl Shown {
 /// session's ever becomes the hub monitor's terminal's own.
 #[test]
 fn wlnk_06_a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
-    outside(
-        "wlnk_06_a_recorded_sessions_paths_and_titles_are_shown_as_inert_text",
-        || {
-            replayed("paths-and-titles", |shown| {
-                shown.row(0, &["t\u{ef}tle-one \u{2713}", "Controlling"]);
-                let printed = if shown.windows() {
-                    "na\u{ef}ve \u{2713} caf\u{e9}-\u{fffd}"
-                } else {
-                    "na\u{ef}ve \u{2713} caf\u{fffd}"
-                };
-                shown.row(1, &[printed]);
-                shown.row(2, &["second"]);
-                shown.settle();
-                let title = shown.terminal.title().unwrap_or_default();
-                assert!(!title.contains("tle-"), "{}: titled {title:?}", shown.name);
-            });
-        },
-    );
+    outside(|| {
+        replayed("paths-and-titles", |shown| {
+            shown.row(0, &["t\u{ef}tle-one \u{2713}", "Controlling"]);
+            let printed = if shown.windows() {
+                "na\u{ef}ve \u{2713} caf\u{e9}-\u{fffd}"
+            } else {
+                "na\u{ef}ve \u{2713} caf\u{fffd}"
+            };
+            shown.row(1, &[printed]);
+            shown.row(2, &["second"]);
+            shown.settle();
+            let title = shown.terminal.title().unwrap_or_default();
+            assert!(!title.contains("tle-"), "{}: titled {title:?}", shown.name);
+        });
+    });
 }
 
 /// The full-screen program: on macOS and Linux the TUI fixture's status line
@@ -159,80 +156,71 @@ fn wlnk_06_a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
 /// shows it again once redrawn at the new size.
 #[test]
 fn wlnk_06_a_recorded_full_screen_program_takes_clicks_pastes_and_redraws() {
-    outside(
-        "wlnk_06_a_recorded_full_screen_program_takes_clicks_pastes_and_redraws",
-        || {
-            replayed("full-screen", |shown| {
-                if shown.windows() {
-                    // Edit's title comes before it has drawn its screen and
-                    // turned its mouse on: its menu bar comes after.
-                    shown.row(0, &["tui.txt", "Controlling"]);
-                    shown.row(1, &["File  Edit  View  Help"]);
-                    shown.settle();
-                    shown.terminal.send("\x1b[<0;10;5M\x1b[<0;10;5m").unwrap();
-                    shown.terminal.paste("pasted").unwrap();
-                    shown.shows("pasted");
-                    shown.terminal.resize(31, 100).unwrap();
-                    shown.shows("pasted");
-                    return;
-                }
-                shown.row(0, &["climon2-tui-fixture", "Controlling"]);
-                shown.row(1, &["size=29x120 cursor-ok mouse-wait paste-wait"]);
+    outside(|| {
+        replayed("full-screen", |shown| {
+            if shown.windows() {
+                // Edit's title comes before it has drawn its screen and
+                // turned its mouse on: its menu bar comes after.
+                shown.row(0, &["tui.txt", "Controlling"]);
+                shown.row(1, &["File  Edit  View  Help"]);
+                shown.settle();
                 shown.terminal.send("\x1b[<0;10;5M\x1b[<0;10;5m").unwrap();
-                shown.row(1, &["mouse-ok"]);
                 shown.terminal.paste("pasted").unwrap();
-                shown.row(1, &["paste-ok"]);
+                shown.shows("pasted");
                 shown.terminal.resize(31, 100).unwrap();
-                shown.row(1, &["size=30x100 cursor-ok mouse-ok paste-ok"]);
-            });
-        },
-    );
+                shown.shows("pasted");
+                return;
+            }
+            shown.row(0, &["climon2-tui-fixture", "Controlling"]);
+            shown.row(1, &["size=29x120 cursor-ok mouse-wait paste-wait"]);
+            shown.terminal.send("\x1b[<0;10;5M\x1b[<0;10;5m").unwrap();
+            shown.row(1, &["mouse-ok"]);
+            shown.terminal.paste("pasted").unwrap();
+            shown.row(1, &["paste-ok"]);
+            shown.terminal.resize(31, 100).unwrap();
+            shown.row(1, &["size=30x100 cursor-ok mouse-ok paste-ok"]);
+        });
+    });
 }
 
 /// Reports: the blocked status makes the session Needs attention, which the
 /// hub monitor reports to its own terminal as attention.
 #[test]
 fn wlnk_06_a_recorded_sessions_reports_raise_attention() {
-    outside(
-        "wlnk_06_a_recorded_sessions_reports_raise_attention",
-        || {
-            replayed("reports", |shown| {
-                shown.shows("reporting");
-                shown.shows("reported");
-                shown.row(0, &["Needs attention", "Controlling"]);
-                shown.settle();
-                let signals = shown.terminal.host_signals();
-                let blocked = signals.iter().any(|signal| {
-                    matches!(signal, HostSignal::Osc7501(report)
+    outside(|| {
+        replayed("reports", |shown| {
+            shown.shows("reporting");
+            shown.shows("reported");
+            shown.row(0, &["Needs attention", "Controlling"]);
+            shown.settle();
+            let signals = shown.terminal.host_signals();
+            let blocked = signals.iter().any(|signal| {
+                matches!(signal, HostSignal::Osc7501(report)
                     if report.windows(13).any(|window| window == b"state=blocked"))
-                });
-                assert!(blocked, "{}: {signals:?}", shown.name);
             });
-        },
-    );
+            assert!(blocked, "{}: {signals:?}", shown.name);
+        });
+    });
 }
 
 /// A clipboard copy: the session's copy never reaches the hub monitor's
 /// terminal's clipboard, and the session's output around it shows.
 #[test]
 fn wlnk_06_a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
-    outside(
-        "wlnk_06_a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard",
-        || {
-            replayed("clipboard", |shown| {
-                shown.shows("copying");
-                shown.shows("copied");
-                shown.settle();
-                let stores: Vec<_> = shown
-                    .terminal
-                    .host_requests()
-                    .into_iter()
-                    .filter(|request| request.starts_with("ClipboardStore"))
-                    .collect();
-                assert!(stores.is_empty(), "{}: {stores:?}", shown.name);
-            });
-        },
-    );
+    outside(|| {
+        replayed("clipboard", |shown| {
+            shown.shows("copying");
+            shown.shows("copied");
+            shown.settle();
+            let stores: Vec<_> = shown
+                .terminal
+                .host_requests()
+                .into_iter()
+                .filter(|request| request.starts_with("ClipboardStore"))
+                .collect();
+            assert!(stores.is_empty(), "{}: {stores:?}", shown.name);
+        });
+    });
 }
 
 /// Ending: the session's last output stays shown, and it is listed as failed
@@ -240,7 +228,7 @@ fn wlnk_06_a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
 /// Windows, and as ended.
 #[test]
 fn wlnk_06_a_recorded_sessions_end_shows_its_status() {
-    outside("wlnk_06_a_recorded_sessions_end_shows_its_status", || {
+    outside(|| {
         replayed("ending", |shown| {
             shown.shows("ending");
             shown.shows("bye");
