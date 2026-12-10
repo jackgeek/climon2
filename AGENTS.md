@@ -14,6 +14,13 @@ Features are incomplete if they are not tested by automated testing.
   already in a file over it, split the file along its natural seams in the same
   pull request when that's practical, or in a follow-up. Large files make the
   mutation gate slower and are harder to review.
+- A test may be slow but must never fail for being slow. Gates run tests on
+  loaded machines, where a test can get little CPU for seconds at a time.
+  - Wait for the effect itself (a signal, a channel, a polled condition) with
+    a give-up limit of minutes. The limit only ends a hung test.
+  - Assert an upper time bound only on a clock the test moves (a hook clock),
+    never on real elapsed time. A bound the spec states stays, on such a clock.
+  - Pace a test by events, not by sleeps.
 
 When executable or dynamic-library artifacts, their consumption relationships,
 or their architecture decisions change, update `docs/for-humans/architecture/runtime-artifacts.md`.

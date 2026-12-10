@@ -1,6 +1,8 @@
 //! The PERF-01 workload matrix (docs/for-humans/behaviour/monitor/acceptance.md, PERF-01): the
 //! evidence points, the scenarios each runs and the fixed output rates each
-//! scenario's sessions write at.
+//! scenario's sessions write at; and LIM-13's relay flood
+//! (docs/for-humans/behaviour/monitor-link/acceptance.md), the same job with
+//! remote sessions in place of half the local ones.
 
 use std::{fmt, str::FromStr};
 
@@ -115,6 +117,9 @@ pub enum Scenario {
     ContinuousArrivals,
     /// The newest sessions' daemons never answer while older ones start.
     StalledNewerStarts,
+    /// LIM-13: half the sessions are remote, behind a relay, and flood it
+    /// while the hub monitor reads the link slowly.
+    RelayFlood,
 }
 
 /// Every scenario, in the order PERF-01 lists them.
@@ -140,6 +145,7 @@ impl fmt::Display for Scenario {
             Self::ReconnectStorm => "reconnect-storm",
             Self::ContinuousArrivals => "continuous-arrivals",
             Self::StalledNewerStarts => "stalled-newer-starts",
+            Self::RelayFlood => "relay-flood",
         })
     }
 }
@@ -151,6 +157,8 @@ pub struct Rates {
     pub background: u32,
     /// The selected session.
     pub selected: u32,
+    /// Each remote session.
+    pub remote: u32,
 }
 
 /// Ten 72-byte lines a second.
@@ -161,19 +169,21 @@ const SUSTAINED_RATE: u32 = 256 * 1024;
 impl Scenario {
     /// The fixed output rates the scenario's sessions write at.
     pub fn rates(self) -> Rates {
-        let (background, selected) = match self {
-            Self::BackgroundOutput => (BACKGROUND_RATE, 0),
-            Self::SustainedOutput => (0, SUSTAINED_RATE),
+        let (background, selected, remote) = match self {
+            Self::BackgroundOutput => (BACKGROUND_RATE, 0, 0),
+            Self::SustainedOutput => (0, SUSTAINED_RATE, 0),
+            Self::RelayFlood => (BACKGROUND_RATE, 0, SUSTAINED_RATE),
             Self::PassiveIdle
             | Self::Loading
             | Self::Switching
             | Self::ReconnectStorm
             | Self::ContinuousArrivals
-            | Self::StalledNewerStarts => (0, 0),
+            | Self::StalledNewerStarts => (0, 0, 0),
         };
         Rates {
             background,
             selected,
+            remote,
         }
     }
 }
@@ -188,14 +198,31 @@ pub struct Case {
     pub scenario: Scenario,
 }
 
+impl Case {
+    /// How many of the case's sessions are remote: the newer half of a
+    /// relay flood's, none of PERF-01's.
+    pub fn remote(&self) -> u32 {
+        match self.scenario {
+            Scenario::RelayFlood => self.population.offered() / 2,
+            _ => 0,
+        }
+    }
+}
+
 impl fmt::Display for Case {
-    /// The case's stable ID.
+    /// The case's stable ID: a relay flood is LIM-13's, of one release.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "PERF-01/{}/{}/{}/{}",
-            self.geometry, self.population, self.releases, self.scenario
-        )
+        let (geometry, population) = (self.geometry, self.population);
+        match self.scenario {
+            Scenario::RelayFlood => {
+                write!(formatter, "LIM-13/{geometry}/{population}/relay-flood")
+            }
+            scenario => write!(
+                formatter,
+                "PERF-01/{geometry}/{population}/{}/{scenario}",
+                self.releases
+            ),
+        }
     }
 }
 
@@ -211,11 +238,13 @@ fn populations(geometry: Geometry) -> [Population; 3] {
 }
 
 /// Every case at the given geometries, in matrix order: geometry, then
-/// population, then releases, then scenario.
+/// population, then releases, then scenario; after each geometry's PERF-01
+/// cases, its LIM-13 relay floods of many sessions, 10 and the largest.
 pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
     let mut cases = Vec::new();
     for &geometry in geometries {
-        for population in populations(geometry) {
+        let populations = populations(geometry);
+        for population in populations {
             for releases in [Releases::One, Releases::Mixed] {
                 for scenario in SCENARIOS {
                     cases.push(Case {
@@ -227,8 +256,27 @@ pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
                 }
             }
         }
+        for population in &populations[1..] {
+            cases.push(Case {
+                geometry,
+                population: *population,
+                releases: Releases::One,
+                scenario: Scenario::RelayFlood,
+            });
+        }
     }
     cases
+}
+
+/// The cases of [`matrix`] at `geometries` whose ID contains `only`, if
+/// given, leaving out the relay floods unless `relay_flood`: Windows skips
+/// LIM-13, as the owner decided (#519).
+pub fn selected(geometries: &[Geometry], only: Option<&str>, relay_flood: bool) -> Vec<Case> {
+    matrix(geometries)
+        .into_iter()
+        .filter(|case| relay_flood || case.scenario != Scenario::RelayFlood)
+        .filter(|case| only.is_none_or(|only| case.to_string().contains(only)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -242,7 +290,7 @@ mod tests {
     #[test]
     fn the_matrix_runs_every_evidence_point_and_capacity_at_the_boundary() {
         let cases = matrix(&GEOMETRIES);
-        assert_eq!(cases.len(), 3 * 3 * 2 * 8);
+        assert_eq!(cases.len(), 3 * (3 * 2 * 8 + 2));
         let ids: HashSet<_> = cases.iter().map(ToString::to_string).collect();
         assert_eq!(ids.len(), cases.len(), "every ID is unique");
         for id in [
@@ -258,6 +306,7 @@ mod tests {
             assert!(ids.contains(id), "{id}");
         }
         assert!(!ids.contains("PERF-01/500x200/100/one-release/passive-idle"));
+        assert!(!ids.contains("PERF-01/80x24/10/one-release/relay-flood"));
         assert!(!ids.contains("PERF-01/80x24/capacity/one-release/passive-idle"));
         assert_eq!(
             cases[0].to_string(),
@@ -269,12 +318,77 @@ mod tests {
     #[test]
     fn a_geometry_selects_only_its_own_cases() {
         let cases = matrix(&[GEOMETRIES[1]]);
-        assert_eq!(cases.len(), 48);
+        assert_eq!(cases.len(), 50);
         assert!(cases.iter().all(|case| case.geometry == GEOMETRIES[1]));
         assert_eq!(
-            cases.last().unwrap().to_string(),
+            cases[47].to_string(),
             "PERF-01/200x60/100/ten-releases/stalled-newer-starts"
         );
+    }
+
+    /// LIM-13: each geometry floods a relay from many sessions, 10 and its
+    /// largest population, once each, with one release; half of them,
+    /// rounded down, are remote. PERF-01's cases have none.
+    #[test]
+    fn each_geometry_floods_a_relay_from_10_sessions_and_its_largest_population() {
+        let ids = |geometry: Geometry| {
+            let cases = matrix(&[geometry]);
+            let floods = cases.iter().filter(|case| case.remote() > 0);
+            floods
+                .map(|case| (case.to_string(), case.remote()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(GEOMETRIES[0]),
+            [
+                ("LIM-13/80x24/10/relay-flood".to_owned(), 5),
+                ("LIM-13/80x24/100/relay-flood".to_owned(), 50),
+            ]
+        );
+        assert_eq!(
+            ids(GEOMETRIES[2]),
+            [
+                ("LIM-13/500x200/10/relay-flood".to_owned(), 5),
+                ("LIM-13/500x200/capacity/relay-flood".to_owned(), 50),
+            ]
+        );
+        let cases = matrix(&GEOMETRIES);
+        let floods = cases
+            .iter()
+            .filter(|case| case.scenario == Scenario::RelayFlood);
+        assert!(floods.clone().all(|case| case.releases == Releases::One));
+        assert_eq!(floods.count(), 6);
+        let three = Case {
+            population: Population::Sessions(3),
+            ..cases[cases.len() - 1]
+        };
+        assert_eq!(three.remote(), 1);
+    }
+
+    /// `only` keeps the cases whose ID contains it; without `relay_flood`
+    /// no LIM-13 case is left, and every PERF-01 case is.
+    #[test]
+    fn a_selection_keeps_matching_cases_and_relay_floods_only_where_measured() {
+        let all = matrix(&GEOMETRIES);
+        assert_eq!(selected(&GEOMETRIES, None, true), all);
+        let local = selected(&GEOMETRIES, None, false);
+        let perf: Vec<Case> = all
+            .iter()
+            .copied()
+            .filter(|case| case.scenario != Scenario::RelayFlood)
+            .collect();
+        assert_eq!(local, perf);
+        let floods = selected(&GEOMETRIES, Some("LIM-13"), true);
+        assert_eq!(floods.len(), 6);
+        assert!(
+            floods
+                .iter()
+                .all(|case| case.scenario == Scenario::RelayFlood)
+        );
+        assert!(selected(&GEOMETRIES, Some("LIM-13"), false).is_empty());
+        let one = selected(&GEOMETRIES, Some("LIM-13/80x24/10/"), true);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].to_string(), "LIM-13/80x24/10/relay-flood");
     }
 
     #[test]
@@ -293,21 +407,23 @@ mod tests {
     }
 
     /// Fixed rates: ten 72-byte lines a second in the background, 256 KiB a
-    /// second from the selected session, and silence elsewhere.
+    /// second from the selected session and from each remote session of a
+    /// relay flood, and silence elsewhere.
     #[test]
     fn output_scenarios_write_at_their_fixed_rates_and_the_rest_are_silent() {
         let rates = |scenario: Scenario| {
             let rates = scenario.rates();
-            (rates.background, rates.selected)
+            (rates.background, rates.selected, rates.remote)
         };
-        assert_eq!(rates(Scenario::BackgroundOutput), (720, 0));
-        assert_eq!(rates(Scenario::SustainedOutput), (0, 262_144));
+        assert_eq!(rates(Scenario::BackgroundOutput), (720, 0, 0));
+        assert_eq!(rates(Scenario::SustainedOutput), (0, 262_144, 0));
+        assert_eq!(rates(Scenario::RelayFlood), (720, 0, 262_144));
         for scenario in SCENARIOS {
             if !matches!(
                 scenario,
                 Scenario::BackgroundOutput | Scenario::SustainedOutput
             ) {
-                assert_eq!(rates(scenario), (0, 0), "{scenario}");
+                assert_eq!(rates(scenario), (0, 0, 0), "{scenario}");
             }
         }
     }

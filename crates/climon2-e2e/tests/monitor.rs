@@ -33,7 +33,7 @@ const COLS: u16 = 120;
 const TITLE: &str = "OUTER-TITLE";
 const BEFORE: &[u8] = b"BEFORE-MONITOR\r\n";
 const DONE: &[u8] = b"OUTER-DONE=";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] | home|h [release [--force]]\r\n";
+const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\r\n";
 const NO_TERMINAL: &str = "climon2: error: c2 monitor needs a terminal\r\n";
 /// Three bracketed pastes with the default prefix: one holding prefix+x, one
 /// after a typed prefix and followed by a typed x, and one holding the prefix
@@ -637,21 +637,36 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 }
 
 /// The key introduction's dialog as the selector document specifies it: the
-/// configured `prefix` followed by x, s, j (owner decision on #114) and ?,
+/// configured `prefix` followed by x, s, j (owner decision on #114), l
+/// (#474, item 1), c (#476) and ?,
 /// the selector's keys (#113), the
 /// Don't show again checkbox,
 /// any `problem` with the saved choice, and the Continue action that Enter
 /// takes, in a box titled Keys with one column of space inside its border.
 fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<String> {
+    key_introduction_in(ROWS, prefix, checked, problem)
+}
+
+/// [`key_introduction`] on a host `rows` tall: the dialog drops its blank
+/// separator lines when it would not fit with its border, and the default
+/// take-control key (Ctrl+T) is listed after the prefix actions.
+fn key_introduction_in(
+    rows: u16,
+    prefix: &str,
+    checked: bool,
+    problem: Option<&str>,
+) -> Vec<String> {
     let mut lines = vec![
         format!("{prefix} then x  Exit the monitor"),
         format!("{prefix} then s  Open the session list"),
         format!("{prefix} then j  Jump to the session that needs attention"),
+        format!("{prefix} then l  Open the links dialog"),
         format!("{prefix} then c  Send the session's last copy to your clipboard"),
         format!("{prefix} then ?  Show this dialog"),
+        "Ctrl+T  Take control of the session".to_owned(),
         String::new(),
         "In the session list:".to_owned(),
-        "Type or paste  Search by status and title".to_owned(),
+        "Type or paste  Search by status, machine and title".to_owned(),
         "Left, Right, Home, End, Backspace  Edit the search".to_owned(),
         "Up, Down, PageUp, PageDown  Move the highlight".to_owned(),
     ];
@@ -674,6 +689,17 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         "Click outside  Cancel".to_owned(),
         "Wheel  Scroll the list".to_owned(),
         String::new(),
+        "In the links dialog:".to_owned(),
+        "p Pair  d Disconnect  r Reconnect".to_owned(),
+        format!(
+            "e Edit  {delete} Forget  {} Close",
+            if prefix == "Ctrl+[" {
+                "Ctrl+[ then Ctrl+["
+            } else {
+                "Esc"
+            }
+        ),
+        String::new(),
         format!(
             "[{}] Don't show again (Space)",
             if checked { 'x' } else { ' ' }
@@ -681,6 +707,9 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
     ]);
     lines.extend(problem.map(str::to_owned));
     lines.extend([String::new(), "Continue (Enter)".to_owned()]);
+    if lines.len() + 2 > usize::from(rows) - 1 {
+        lines.retain(|line| !line.is_empty());
+    }
     let width = lines.iter().map(|line| line.chars().count()).max().unwrap();
     let mut boxed = vec![format!("┌ Keys {}┐", "─".repeat(width - 4))];
     boxed.extend(lines.iter().map(|line| format!("│ {line:<width$} │")));
@@ -1185,10 +1214,12 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     shows(&mut hidden, &opened);
     let monitor = monitor_process(&package).0;
     read_alone(&mut hidden, monitor, b"\x1d?");
-    // The dialog's 21 rows, with Delete listed (#117), leave one spare.
-    hidden.resize(23, 71).unwrap();
-    let small = empty_monitor(23, 71, &[EMPTY]);
-    let still_open = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    // The dialog's 23 rows, with Delete (#117), prefix+l (#474), prefix+c
+    // (#476), the take-control key and the links dialog's keys listed, leave
+    // one spare below the top row once its blank separators go.
+    hidden.resize(25, 71).unwrap();
+    let small = empty_monitor(25, 71, &[EMPTY]);
+    let still_open = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut hidden, &still_open);
     hidden.send(b"\r").unwrap();
     shows(&mut hidden, &small);
@@ -1536,7 +1567,7 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
     read_alone(&mut terminal, monitor, INERT);
     terminal.resize(25, 81).unwrap();
     let small = expected_screen(25, 81, "Ctrl+]");
-    let unchanged = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    let unchanged = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut terminal, &unchanged);
     assert!(!preferences_file(&package).exists());
     terminal.send(b"\r").unwrap();
@@ -1575,7 +1606,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
     terminal.resize(25, 81).unwrap();
     let still_open = overlaid(
         &empty_monitor(25, 81, &[EMPTY]),
-        &key_introduction("Ctrl+[", false, None),
+        &key_introduction_in(25, "Ctrl+[", false, None),
     );
     shows(&mut terminal, &still_open);
     read_alone(&mut terminal, monitor, b"\x1b");
@@ -1613,7 +1644,7 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
     let small = expected_screen(25, 81, "Ctrl+M");
     shows(
         &mut terminal,
-        &overlaid(&small, &key_introduction("Ctrl+M", false, None)),
+        &overlaid(&small, &key_introduction_in(25, "Ctrl+M", false, None)),
     );
     terminal.send(b"\r\r").unwrap();
     shows(&mut terminal, &small);
@@ -1626,10 +1657,11 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
 /// A kept session running `script` in bash: its full session ID. Each
 /// script holds until `$HOME/<finish>` exists, giving up after two minutes,
 /// so a failed test leaves nothing running for long. Its daemon reads the
-/// status clock [`clock`] gives it.
+/// status clock [`clock`] gives it. A release archive's daemon has no clock
+/// hook, so there it is given none and reads the real clock ([`settled`]).
 fn kept(package: &Package, script: &str, finish: &str) -> String {
     let at = clock(package, None);
-    kept_on(package, script, finish, &at)
+    kept_on(package, script, finish, (!archive()).then_some(&at))
 }
 
 /// The [`T0`] of the daemons' controllable status clock,
@@ -1659,17 +1691,22 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
     path
 }
 
-/// [`kept`], with the daemon reading its status clock from `clock`.
-fn kept_on(package: &Package, script: &str, finish: &str, clock: &Path) -> String {
+/// [`kept`], with the daemon reading its status clock from `clock`,
+/// if one is given.
+fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
     let script = format!(
         "{script}\nuntil [ -e \"$HOME/{finish}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
     );
+    let mut hooks = Vec::new();
+    if let Some(clock) = clock {
+        hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
+    }
     let output = support::scripted_with(
         package,
         "c2",
         &["exec", "--detached", "/bin/bash", "-c", &script],
         std::process::Stdio::piped(),
-        &[("CLIMON2_DAEMON_CLOCK", clock)],
+        &hooks,
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
@@ -2615,7 +2652,11 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     let package = Package::new();
     without_introduction(&package);
     let mut elsewhere = package.command("c2");
-    elsewhere.env("CLIMON2_DAEMON_CLOCK", clock(&package, None));
+    // A release archive's daemon has no clock hook.
+    let at = clock(&package, None);
+    if !archive() {
+        elsewhere.env("CLIMON2_DAEMON_CLOCK", at);
+    }
     elsewhere.args(["exec", "/bin/bash", "-c", &quiet_hold("Elsewhere")]);
     let mut elsewhere = Terminal::spawn(elsewhere, ROWS, COLS).unwrap();
     // The controlled session's metadata, not a listing that could race its
@@ -4871,7 +4912,10 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
 /// controlled once eligible. Slow's Open stays unanswered until the test
 /// releases it, so Slow is the late session whatever the host's speed;
 /// Held's client fails at its own start deadline soon after collection
-/// ends, and its row then shows that failure instead.
+/// ends, and its row then shows that failure instead. Its passive retry
+/// (#116) waits beyond the test: a retried start still under way at prefix+x
+/// would fail at its deadline during shutdown and fail the exit, however
+/// slowly the test reaches prefix+x.
 #[test]
 fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible() {
     // Wide enough for the late note beside the held row's label.
@@ -4890,6 +4934,7 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             serde_json::json!({
                 "scheduling": {"starts": 1},
                 "deadlines": {"start_ms": 10_000, "operation_ms": 120_000},
+                "retry": {"initial_ms": 120_000, "cap_ms": 120_000},
             }),
         );
         let go = package.isolation.home().join("slow.go");
@@ -5160,6 +5205,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
     let taken = kept(&package, &watched("Taken"), "finish");
     let mut other = attach(&package, &taken);
+    answered_before_the_stop(&package, &mut other, "Taken");
     first_row_starts(&terminal, "RAW");
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
@@ -5202,12 +5248,27 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     received_by(&package, "Alpha", b"az");
     // What Taken receives from its controller follows anything sent before.
     other.send("t").unwrap();
-    received_by(&package, "Taken", b"t");
+    received_by(&package, "Taken", b"rt");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// Waits until the [`watched`] session `title`'s daemon has sent every
+/// answer its attached client `other` awaits, so stopping the daemon then
+/// leaves none of them due. Once its restoration is shown the client sends
+/// Ready, Set viewing and Acknowledge, each bounded by the operation
+/// deadline; a loaded daemon may not have answered them yet. The key goes
+/// after them on the same connection, and the listing's Hello, read after
+/// the key reached the session, is answered only after the turn that read
+/// the key has sent its answer and theirs.
+fn answered_before_the_stop(package: &Package, other: &mut Terminal, title: &str) {
+    other.send("r").unwrap();
+    received_by(package, title, b"r");
+    let attached = json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
+    listed_as(package, title, &attached);
 }
 
 /// INP-01 (Monitor: takeover on a too-small host; owner decision on #110,
@@ -5456,7 +5517,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     ];
     for (name, millis, steps) in sessions {
         let at = clock(&package, Some(millis));
-        kept_on(&package, &stepped(name, steps), "finish", &at);
+        kept_on(&package, &stepped(name, steps), "finish", Some(&at));
         clocks.insert(name, at);
     }
     let mut terminal = outer(&package, "c2 monitor");
@@ -5931,12 +5992,11 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
 
 /// Has the selected [`watched`] session `title` write `modes`, then
 /// `marker`, and waits until a whole frame shows `marker` on its first row:
-/// the monitor's model of the session then has those modes.
+/// the monitor's model of the session then has those modes. The marker
+/// before can show before the session removes its file, so [`emit`] waits
+/// for that removal, which would otherwise take these.
 fn set_modes(package: &Package, terminal: &Terminal, title: &str, modes: &[u8], marker: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.mode.new"));
-    fs::write(&staged, [modes, marker.as_bytes()].concat()).unwrap();
-    fs::rename(&staged, home.join(format!("{title}.mode"))).unwrap();
+    emit(package, title, &[modes, marker.as_bytes()].concat());
     whole_frame_shows(terminal, marker, |screen| {
         screen
             .lines()
@@ -6537,7 +6597,20 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
     terminal.send(ESCAPE).unwrap();
     selector_closed(&terminal);
     terminal.send("\x1ds").unwrap();
-    enter_on(&mut terminal, REJECTING);
+    // Both rows retry, and each retry moves its row to the top as it enters
+    // its condition again (DSC-01), so the highlight is put on the rejecting
+    // row by searching for it, never by moving it to where the row was.
+    terminal.send(REJECTING).unwrap();
+    whole_frame_shows(&terminal, "the rejecting row alone", |screen| {
+        let listed: Vec<_> = screen
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with(" ║Unavailable"))
+            .collect();
+        matches!(listed[..], [(row, line)] if line.contains(REJECTING)
+            && highlighted_rows(&terminal) == [row])
+    });
+    terminal.send("\r").unwrap();
     let missing = |lines: &[&str]| {
         lines[0].starts_with(&format!("fake {REJECTING} | "))
             && lines.iter().any(|line| line.trim() == NO_CONTENT)
@@ -7181,6 +7254,10 @@ fn frame_rows(terminal: &Terminal, top: &str, rows: &[(usize, &str)]) {
 /// A wheel notch up (back) or down over the session's canvas.
 const WHEEL_UP: &str = "\x1b[<64;10;10M";
 const WHEEL_DOWN: &str = "\x1b[<65;10;10M";
+/// Wheel notches that one host read holds whole: within 1,000 bytes, which
+/// the terminal's input queue holds before a write to it waits (1,024 bytes
+/// on macOS, 4,095 on Linux).
+const NOTCHES_PER_READ: usize = 1000 / WHEEL_UP.len();
 /// The glossary's truncation notice.
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
 
@@ -7293,7 +7370,8 @@ fn the_wheel_scrolls_anchored_history_and_typing_returns_live() {
 /// bytes), a 120x29 session that writes 8,000 lines, far fewer than
 /// `history.max_rows`, keeps only the newest of them: its live page ends
 /// at the last line, and scrolled to its oldest row the view shows the
-/// truncation notice above a line written after the first thousand.
+/// truncation notice above a line written after the first thousand. The
+/// session receives none of the wheel's bytes.
 #[test]
 fn history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice() {
     let package = Package::new();
@@ -7324,27 +7402,18 @@ fn history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice() {
                 .and_then(|number| number.parse::<u32>().ok())
                 .is_some_and(|number| number > 1000)
     };
-    // Eight batches of a thousand notches reach the oldest row. Each batch
-    // follows a whole frame that scrolled or shows the oldest row kept, and
-    // the test then waits while the view still scrolls: a loaded host is
-    // never asked to work through all the notches within one wait.
-    let shown = std::cell::RefCell::new(String::new());
-    let scrolled = |terminal: &Terminal| {
-        whole_frame_shows(terminal, "the oldest row kept", |screen| {
-            let moved = screen != *shown.borrow();
-            if moved {
-                screen.clone_into(&mut shown.borrow_mut());
-            }
-            moved || oldest_kept(screen)
-        });
-    };
-    for _ in 0..8 {
-        terminal.send(WHEEL_UP.repeat(1000)).unwrap();
-        scrolled(&terminal);
+    // 8,000 notches reach the oldest row, each host read holding whole
+    // reports. A read that ended right after a report's Escape would
+    // release that Escape to the session, which returns the view live (a
+    // known limit of the release, monitor README), and a loaded monitor
+    // that falls behind reads as much as its terminal holds, split anywhere.
+    let monitor = monitor_process(&package).0;
+    let notches = WHEEL_UP.repeat(8000);
+    for read in notches.as_bytes().chunks(WHEEL_UP.len() * NOTCHES_PER_READ) {
+        read_alone(&mut terminal, monitor, read);
     }
-    while !oldest_kept(&shown.borrow()) {
-        scrolled(&terminal);
-    }
+    whole_frame_shows(&terminal, "the oldest row kept", oldest_kept);
+    received_by(&package, "Deep", b"");
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -9425,8 +9494,11 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
 fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     let package = Package::new();
     without_introduction(&package);
+    // A release archive's daemons have no clock hook: there Asking reads
+    // the real clock, on which its attention comes later than Calm's.
     let asking_clock = clock(&package, None);
-    kept_on(&package, &watched("Asking"), "finish", &asking_clock);
+    let hooked = (!archive()).then_some(asking_clock.as_path());
+    kept_on(&package, &watched("Asking"), "finish", hooked);
     kept(&package, &watched("Calm"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Calm", RUNNING, "29 120");
@@ -9447,8 +9519,7 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     not_asking(&terminal);
     listed_with(&terminal, ATTENTION, "Calm");
 
-    // Asking's attention is the newer (a release archive's daemons use the
-    // real clock, on which it is later anyway).
+    // Asking's attention is the newer.
     set_clock(&asking_clock, T0 + 10_000);
     report_state(&package, "Asking", "idle");
     listed_with(&terminal, ATTENTION, "Asking");

@@ -1,0 +1,47 @@
+[package]
+name = "climon2-monitor-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "climon2-monitor"
+path = "src/main.rs"
+
+[features]
+test-hooks = ["climon2-monitor/test-hooks"]
+
+[dependencies]
+base64 = "0.22.1"
+climon2-core = { path = "../climon2-core" }
+climon2-monitor = { path = "../climon2-monitor" }
+climon2-platform = { path = "../climon2-platform" }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+# Only to paint SGR 58 underline colours; `ratatui/underline-color` would also
+# lock every optional backend.
+ratatui-core = { version = "0.1.2", default-features = false, features = ["underline-color"] }
+serde_json.workspace = true
+tracing = "0.1.44"
+unicode-width = "0.2.3"
+
+[dev-dependencies]
+# Only to build the terminal models its tests show: shipped code sees the
+# monitor library's read-only views (ADR 0011, rule 4).
+climon2-vt = { path = "../climon2-vt" }
+tempfile = "3.27.0"
+
+# For the key file test support the tests share with the platform's (#789).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+# On Unix climon2-test-term builds the monitor with its test hooks; on
+# Windows its tests ask for them themselves, as the relay's do, so that the
+# climon2-monitor.exe they build reads the links' clock hook the CLI's
+# packaged loss tests move.
+[target.'cfg(windows)'.dev-dependencies]
+climon2-monitor-tui = { path = ".", features = ["test-hooks"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true

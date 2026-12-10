@@ -1,6 +1,7 @@
 //! Samples the measured processes on a thread of its own every
-//! [`INTERVAL`]: the clients' process trees and the session daemons,
-//! separately, and how many sessions are still waiting for a client.
+//! [`INTERVAL`]: the clients' process trees, a relay flood's relay's and the
+//! session daemons, separately, and how many sessions are still waiting for
+//! a client.
 
 use crate::sample::{self, Sample, Tick};
 use std::{
@@ -21,6 +22,8 @@ pub struct Watched {
     /// Each client's root process: a monitor or a standalone client.
     pub clients: Vec<i32>,
     pub daemons: Vec<i32>,
+    /// A relay flood's relay's root process.
+    pub relays: Vec<i32>,
     /// Sessions that should have a client.
     pub expected: u32,
 }
@@ -30,6 +33,7 @@ pub struct Watched {
 pub struct Sampled {
     pub clients: Vec<Tick>,
     pub daemons: Vec<Tick>,
+    pub relays: Vec<Tick>,
     pub backlog_max: u32,
 }
 
@@ -159,6 +163,11 @@ impl Sampler {
                     .clients
                     .push(tick(at, sample::descendants(&now.clients)));
                 sampled.daemons.push(tick(at, now.daemons.iter().copied()));
+                if !now.relays.is_empty() {
+                    sampled
+                        .relays
+                        .push(tick(at, sample::descendants(&now.relays)));
+                }
                 streaks.observe(
                     at,
                     now.daemons

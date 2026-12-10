@@ -146,6 +146,13 @@ fn require_private(folder: &File, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether `file` is owned by the user's SID and holds exactly the private
+/// DACL a new file is created with (ADR 0013): anything else lets someone
+/// other than its user reach it, or is someone else's.
+pub(crate) fn has_private_descriptor(file: &File) -> io::Result<bool> {
+    Ok(found_sddl(file)? == sddl(&Descriptor::private(FILE)?.0)?)
+}
+
 fn unsafe_directory(path: &Path, problem: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,

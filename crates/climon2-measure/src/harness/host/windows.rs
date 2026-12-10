@@ -35,6 +35,8 @@ use windows_sys::Win32::{
 pub(crate) const SUFFIX: &str = "-windows-x86_64-msvc";
 /// The installed launcher.
 pub(crate) const LAUNCHER: &str = "c2.exe";
+/// Windows skips LIM-13's relay floods, as the owner decided (#519).
+pub(crate) const RELAY_FLOOD: bool = false;
 /// How a stalled daemon is stopped, as the report says it.
 pub(crate) const STOP: &str = "NtSuspendProcess";
 
@@ -76,6 +78,14 @@ pub(crate) fn kill(daemon: i32) {
     if let Some(process) = open(daemon, PROCESS_TERMINATE) {
         // The handle is open with PROCESS_TERMINATE.
         unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+    }
+}
+
+/// Ends outright everything a terminal started: the process it was spawned
+/// with and every descendant, found before any is ended.
+pub(crate) fn end_all(terminal: &Terminal) {
+    for process in crate::sample::descendants(&[pid(terminal)]) {
+        kill(process);
     }
 }
 

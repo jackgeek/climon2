@@ -85,6 +85,47 @@ home, then both CLIs list both versions and both clients deliver command exit
 statuses. With no prior archive, the first-release gate explicitly reports that
 no compatibility evidence was fabricated.
 
+### Test hooks in archive mode
+
+A test that sets a test hook must also say what it does against an archive,
+whose binaries ignore every hook. `cargo test -p xtask --test test_hooks`
+enforces this. It treats as a hook every `CLIMON2_*` name that crate code
+under `crates/*/src` holds only behind the `test-hooks` feature. It then fails
+on every test here that sets a hook (directly, or through a helper, constant
+or shell line), unless the test or a helper on that route calls `archive()`
+or reads `CLIMON2_E2E_ARCHIVE` itself. A helper that sets a hook only inside
+`if let Some(..) = parameter` sets it only for callers that pass something
+other than `None`. A test passes the guard by returning early or expecting
+the archive's behaviour (LOSS-07, 5ce07dcc), or by getting the effect in a
+way that works in both modes (PAIR-08 and AUTH-03 restart the hub monitor
+instead of moving its clock, ef4a51d5). A helper whose hook only steadies a
+value its callers do not depend on gives the hook only outside archive mode.
+
+## Waiting on effects
+
+Wait on the effect a step's assertion reads. Never wait on an earlier log
+line, or on part of a frame that is still being drawn. A process logs a line
+when it reaches a point, and may still write the store, the file or the rest
+of the frame after that. A test that reads as soon as the line appears races
+the writer and loses on a slow or loaded runner. Each of these cost a CI
+failure:
+
+- #572 (STO-03, `forget.rs`): the hub monitor logs how a "not paired" dial
+  ended before it marks `forgotten_by_relay` in `relays.json`. The scenarios
+  waited for that line, then read the mark as false. They now also wait for
+  "not dialled again", which is logged once the mark is written.
+- #576 (AUTH-03, `support/pair.rs`): the relay draws its key bar last in a
+  frame. `press_stop` pressed `s` once the new link's detail row was drawn,
+  read a key bar still being redrawn, and never confirmed Stop. It now waits
+  for the stop box itself, or for the relay to leave its screen.
+- #578 (LOSS-07, `loss.rs`): the test moved the links' clock as soon as the
+  proxy accepted a dial, while that dial's opening, timed on the same clock,
+  was still running. It now moves the clock only once the strip shows the
+  monitor waiting ("next attempt in 55–60s").
+
+Where the effect has no line of its own, poll the store or file itself until
+it holds the value, within `TIMEOUT`.
+
 ## Library layer
 
 `tests/library.rs` loads the installed client library,
@@ -180,6 +221,26 @@ both at the same time. Releases ship no private dependencies, so
 release-relative private-dependency resolution (LIB-01) is not exercised.
 The Fault case returns early in archive mode.
 
+## Content fixtures
+
+`examples/capture_content` is the capture command for the monitor link's
+[content fixtures](../../GLOSSARY.md#testing) (#518). After `cargo build
+--workspace`, `cargo run -p climon2-e2e --example capture_content` records,
+for each script this operating system has no file for, a real session (the
+generic terminal fixture, whose `print-hex` action writes bytes that are not
+UTF-8, or the TUI fixture) behind a packaged relay, driven by a link peer
+stand-in hub monitor that sends what a packaged hub monitor of 120 by 30
+cells sends. It writes `crates/climon2-link/tests/content/<platform>/` and
+never rewrites a file. It is an example, not a test, so no test run records
+anything.
+
+`tests/content.rs` replays every recording to a packaged hub monitor through
+a link peer stand-in relay (`tests/support/replay.rs`) and checks its
+terminal against expectations written by hand from each script. The
+stand-in answers each request the recording holds next with what followed it
+in the recording, under the hub monitor's own request ID, and any other
+request with the plain answer of its kind.
+
 ## Session continuity scenarios
 
 Detach and reattach, takeover and hand-back, the placeholder, kill, listing
@@ -223,6 +284,7 @@ sessions in `tests/kept.rs`.
 | ADRs 0001/0002/0005/#26/#39 actual previous/current archive compatibility, no fabricated previous release | `actual_previous_release_remains_live_across_current_archive_install` |
 | #19/#25 client panic after exec, diagnostic/log suffix, actual daemon leave policy | `debug_hook_client_panic_after_exec_logs_and_uses_daemon_leave_policy` |
 | #25/#39 actual release default INFO-or-above | smoke's `assert_archive_default_levels` in archive mode |
+| Test support: a private package installed while another test thread forks still runs at once; only `cp` writes its executable home (ETXTBSY) | `a_fork_during_a_private_installation_leaves_its_executables_runnable` |
 
 ### Library layer (`tests/library.rs`, #75, #84)
 

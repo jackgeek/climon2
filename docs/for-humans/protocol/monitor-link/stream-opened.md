@@ -1,6 +1,6 @@
 # Stream opened — `0x21`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480); the Controlled field was added by the owner's decision on [#505](https://github.com/jackgeek/climon2/issues/505) before link revision 1 shipped. The `climon2-link` crate implements its layout and its order; the relay sends it once a stream's client exists, saying what its latest discovery pass found of the session's controller, and the hub monitor then sends monitor Open, asking for the families a local monitor asks for (#503), and uses Controlled to decide whether to take control back after a reconnect (#505); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that the client
 asked for by [Open stream](stream-open.md) has started. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),
@@ -11,15 +11,19 @@ asked for by [Open stream](stream-open.md) has started. See the
 | Field | Type | Meaning |
 |---|---|---|
 | Capabilities | `tokens` | The capability list from the client library's description, unchanged. |
+| Controlled | `u8` | 1 when the relay's latest [discovery pass](../../../../GLOSSARY.md#sessions) found the session with a [controller](../../../../GLOSSARY.md#attachment-and-control), or could not tell; 0 when it found none. No other value is allowed. |
 
 ## Example
 
-A library that offers `status-v1`:
+A library that offers `status-v1`, for a session the relay found with no
+controller:
 
 ```text
 21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d
-76 31
+76 31 00
 ```
+
+The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
 
 ## Rules
 
@@ -32,5 +36,22 @@ A library that offers `status-v1`:
   does not prove the session daemon was reached.
 - After it, the hub monitor may send requests and the relay may send
   [Events](event.md) within the stream's credit.
+- Controlled comes from the
+  [session daemon](../../../../GLOSSARY.md#sessions)'s hello reply
+  ([daemon client interface](../daemon-client/README.md)), as the relay's
+  latest discovery pass, at most about a second old, received it: its
+  `state.controlled` when the daemon advertises `state-v1`. A daemon that
+  states no session state counts as controlled. Discovery only probes, so
+  reading it registers nothing with the session and takes no control.
+- Controlled says nothing about which client controls the session, and
+  nothing about the time before the pass: a client that took control and
+  left again before it leaves no trace.
+- After a reconnect the hub monitor takes control of a session again by
+  itself only when it controlled the session when the link ended, the
+  session is still its selected one, and Controlled is 0
+  ([lifecycle](../../behaviour/monitor/lifecycle.md#remote-sessions-and-link-loss)).
+  Otherwise its recovery is passive.
+- A Controlled value other than 0 or 1 breaks the record's layout, which is
+  a [protocol violation](README.md#protocol-violations) that ends the link.
 
 Owned by [#196](https://github.com/jackgeek/climon2/issues/196).

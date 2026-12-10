@@ -6,6 +6,11 @@ measures how the monitor uses resources on the **exact candidate archive**,
 against standalone clients doing equivalent work, and records each platform's
 qualified library requirements. See the acceptance matrix's
 [PERF-01](../../docs/for-humans/behaviour/monitor/acceptance.md) workload.
+It also measures monitor links' LIM-13
+([#519](https://github.com/jackgeek/climon2/issues/519); the
+[monitor-link acceptance criteria](../../docs/for-humans/behaviour/monitor-link/acceptance.md)):
+a relay flooded by remote sessions while its hub monitor reads slowly. See
+[The relay flood](#the-relay-flood-lim-07).
 
 ```sh
 cargo xtask dist
@@ -22,7 +27,7 @@ cargo xtask measure --archive target/dist/climon2-0.1.0-linux-x86_64-gnu.tar.gz 
 | `--out <dir>` | Where `report.json` (every sample) and `report.md` (the summary) are written, after every case. |
 | `--seconds <1..=600>` | Each scenario's window, 60 by default: the owner's decision. **A shorter window is for local proof only**; the report's environment then says `REDUCED ... not qualification evidence`. |
 | `--geometry <80x24\|200x60\|500x200>` | Only these geometries (repeatable; default all three). The workflow runs one per job. |
-| `--only <text>` | Only cases whose ID contains the text, such as `/10/one-release/`. |
+| `--only <text>` | Only cases whose ID contains the text, such as `/10/one-release/` or `LIM-13`. |
 
 Its exit status is 0 when every selected case ran, **whether or not targets were
 met**: a missed target is a failed Measure case in the report, which needs the
@@ -108,6 +113,65 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 Ten mixed releases are recorded `not run`: no ten-release mixed-version
 fixture exists yet (owner question on #121).
 
+## The relay flood (LIM-13)
+
+After each geometry's PERF-01 cases come two LIM-13 cases,
+`LIM-13/<geometry>/<sessions>/relay-flood`, with 10 sessions and with the
+geometry's largest PERF-01 population (100, or the 100 offered for capacity at
+500x200), all of the candidate release. Half the sessions, rounded down, are
+remote, in place of local ones:
+
+1. The newer half, `r006`... for 10 sessions, run in a second isolated user's
+   home and write 262144 B/s each, the sustained rate. The rest,
+   `s001`..., are local and write at the background rate.
+2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
+   `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
+   does, with the PIN its pair box shows.
+3. The hub monitor dials a loopback forwarder in the harness rather than the
+   relay. The forwarder carries the hub monitor's bytes at once and the
+   relay's at 65536 B/s, a quarter of one remote session's output, with a
+   burst of a tenth of a second's worth: the
+   hub monitor reading slowly, as the relay sees it.
+4. The monitor runs alone, at the default limits: a remote session has no
+   standalone client to compare, and LIM-13 sets no target, so no repeat
+   with a sufficient configuration runs.
+5. A session daemon sends its display only to the client that controls the
+   session, so passive streams carry little. The hub monitor therefore
+   starts with the first remote session selected, and so controlled, and
+   every fifth second selects the next remote one through the selector
+   (a switch probe). In the other seconds the selector opens and closes.
+   Typed input is not probed: its echo scrolls away between frames.
+
+A remote session counts as connected as a local one does: while its daemon
+holds more descriptors than with no client. The relay's client holds them for
+the hub monitor. So the run's offered, admitted and backlog totals, and its
+daemon usage, count remote sessions as local ones.
+
+The run also records the relay:
+
+- its process tree's processor time, resident memory, threads and
+  descriptors, sampled with the others;
+- its `relay.limits.memory.total_bytes`, the default 268435456;
+- the bytes the forwarder carried from the relay to the hub monitor;
+- how many remote sessions had a client once the hub monitor was ready;
+- from the relay's general log at the window's end, before the hub monitor
+  leaves and so ends every stream, how many session streams opened, fell
+  behind and ended. The log does not say why a stream that did not fall
+  behind ended. The cause known for a running session is its daemon dropping
+  the relay's client, which queued more than the daemon's 16 MiB for one
+  attachment before the relay's fall-behind deadline. The owner accepted that
+  on 2026-11-29, and these counts measure it.
+
+A relay flood fails only when the relay's resident memory rises above its
+memory total, or when no remote session had a client at all. Latency, the
+admitted count and the stream counts are recorded with no target.
+`report.md` gives each relay a row under "Relays", and `report.json` keeps
+it under each run's `relay`.
+
+LIM-13 runs on macOS and Linux. Windows skips it, as the owner decided: the
+harness leaves the relay floods out of the matrix there, and `--only LIM-13`
+selects no case.
+
 ## What it records
 
 `report.md` declares the environment (OS, architecture, hardware, runner,
@@ -159,10 +223,14 @@ per run. `report.json` keeps every latency sample.
 | PERF-01 Measure case record: a miss is a failed case for disposition; defaults that cannot admit | `report::tests::a_missed_target_fails_the_case_and_standalone_runs_set_none`, `defaults_admitting_fewer_than_offered_are_a_finding_for_exact_populations_only`, `the_report_lists_failed_cases_for_disposition_and_every_run` |
 | PERF-01 sampling and attributable components | `sample::tests::usage_sums_processor_time_and_each_ticks_resident_memory`, `a_stat_line_yields_processor_ticks_threads_and_resident_pages`, `smaps_attributes_resident_memory_to_its_components`, `the_running_process_samples_itself` |
 | PERF-01 workload rates; NOT-02 and STA-02 triggers | `workload::tests::*` |
-| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::tests::the_row_to_click_is_the_one_labelled_with_the_title` |
+| LIM-13 cases: two relay floods per geometry, half their sessions remote, at their fixed rates | `matrix::tests::each_geometry_floods_a_relay_from_10_sessions_and_its_largest_population`, `output_scenarios_write_at_their_fixed_rates_and_the_rest_are_silent` |
+| LIM-13 outcome: the relay within its memory total and remote sessions measured; no latency or throughput target | `relay::tests::the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured`, `the_memory_total_is_read_from_the_relay_limits`, `report::tests::a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits` |
+| LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
+| LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
+| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::rows::tests::the_row_to_click_is_the_one_labelled_with_the_title` |
 | Command line | `args::tests::*`; xtask `measure::tests::measure_runs_the_release_harness_with_the_given_flags` |
 | Workflow placement (release candidates and dispatch, three runners, not on pull requests, not gating publication) | `xtask/tests/workflows.rs` |
 
 The measurements themselves (NOT-02, STA-02, LIM-06 and PERF-01 Measure
-cases) are the workflow's reports on the candidate artifacts, not workspace
-tests.
+cases, and monitor links' LIM-13) are the workflow's reports on the candidate
+artifacts, not workspace tests.

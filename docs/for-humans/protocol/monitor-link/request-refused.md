@@ -1,6 +1,6 @@
 # Request refused — `0x26`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout and its order; the relay sends it for each request its library does not accept, and the hub monitor answers that request as refused (#503); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that the client
 library did not accept a [request](request.md) when the relay submitted it.
 See the [overview](../README.md), [glossary](../../../../GLOSSARY.md),

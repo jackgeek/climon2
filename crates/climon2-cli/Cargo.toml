@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-test-hooks = []
+test-hooks = ["climon2-platform/test-hooks"]
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
@@ -24,6 +24,10 @@ tempfile = "3.27.0"
 filetime = "0.2.27"
 portable-pty = { version = "0.9.0", default-features = false }
 climon2-test-term = { path = "../climon2-test-term" }
+# The relay's Windows tests link a stand-in hub monitor (#548, #550).
+climon2-link-peers = { path = "../climon2-link-peers" }
+# Only to work out a relay's key fingerprint independently of the link code.
+sha2.workspace = true
 
 [lints]
 workspace = true
@@ -33,6 +37,7 @@ workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",

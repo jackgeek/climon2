@@ -1,0 +1,391 @@
+//! The link peer stand-in (spec #488; acceptance, Evidence policy): a
+//! test-only relay that speaks the monitor link's bytes itself, over
+//! loopback, exact or with one deliberate defect. It is built from the link
+//! code's own relay end, so an exact stand-in is an honest relay with no
+//! terminal, no store and no sessions.
+
+use climon2_link::{
+    Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, PublicKey,
+    Randomness, RelayClose, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
+};
+use std::{
+    io::{self, ErrorKind, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// The one thing a stand-in relay gets wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Defect {
+    /// None: it pairs, then links, as an honest relay does.
+    Exact,
+    /// It pairs with its identity key, then answers the hub monitor's first
+    /// pinned-key link with another key.
+    LinksWithAnotherKey,
+    /// It supports link revisions 2 and 3 only, so it shares none with
+    /// this release and refuses the opening.
+    SharesNoRevision,
+}
+
+/// The link revisions of a stand-in that shares none with this release.
+pub fn unshared() -> Revisions {
+    Revisions::new(&[2, 3]).unwrap()
+}
+
+/// A stand-in relay serving one pairing connection and the link connection
+/// after it, or, advertising, every link connection until it finishes.
+pub struct StandInRelay {
+    address: SocketAddr,
+    pin: String,
+    identity: StaticKey,
+    served: Option<JoinHandle<()>>,
+    finishing: Arc<AtomicBool>,
+    refusing: Arc<AtomicBool>,
+    refused: Arc<AtomicUsize>,
+    /// How many link connections a serving stand-in has taken.
+    dials: Arc<AtomicUsize>,
+}
+
+impl StandInRelay {
+    pub fn start(defect: Defect) -> Self {
+        let mut randomness = Seeded::now();
+        let identity = key(&mut randomness);
+        let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
+        let invitations = Invitations::new(introduction);
+        let started = Instant::now();
+        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        climon2_test_term::blanket::pin(&pin.to_string());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let linking = match defect {
+            Defect::Exact | Defect::SharesNoRevision => identity.clone(),
+            Defect::LinksWithAnotherKey => key(&mut randomness),
+        };
+        let revisions = match defect {
+            Defect::SharesNoRevision => unshared(),
+            _ => Revisions::published(),
+        };
+        let served = thread::spawn(move || {
+            serve(
+                &listener,
+                (&invitations, revisions),
+                linking,
+                started,
+                &mut randomness,
+            );
+        });
+        Self {
+            address,
+            pin: pin.to_string(),
+            identity,
+            served: Some(served),
+            finishing: Arc::new(AtomicBool::new(false)),
+            refusing: Arc::new(AtomicBool::new(false)),
+            refused: Arc::new(AtomicUsize::new(0)),
+            dials: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// An exact stand-in that pairs once, then serves link connections from
+    /// the hub monitor it paired with until it finishes, advertising
+    /// `advertised` on each once it is established. Each link stays up
+    /// until the hub monitor ends it.
+    pub fn advertising(advertised: Vec<Advertisement>) -> Self {
+        Self::advertising_as("0.0.0-stand-in", advertised)
+    }
+
+    /// [`StandInRelay::advertising`], stating `release` in each Hello.
+    pub fn advertising_as(release: &str, advertised: Vec<Advertisement>) -> Self {
+        Self::serving_as(release, None, move || {
+            let mut unsaid = Some(advertised.clone());
+            Box::new(move |end: &mut RelayEnd| advertise(end, &mut unsaid))
+        })
+    }
+
+    /// An exact stand-in that pairs once and takes the first `taken` link
+    /// connections after it, each with a script of its own from `script`,
+    /// then refuses every later one with `reason`, as a relay on hold or
+    /// busy with another hub monitor does.
+    pub fn refusing_after(
+        taken: usize,
+        reason: RelayClose,
+        script: impl Fn() -> Script + Send + 'static,
+    ) -> Self {
+        Self::serving_as("0.0.0-stand-in", Some((taken, reason)), script)
+    }
+
+    /// An exact stand-in that pairs once, then serves link connections from
+    /// the hub monitor it paired with until it finishes, each with a script
+    /// of its own from `script`: between two steps of the link, the script
+    /// sees the relay's end and says what comes next. Each link stays up
+    /// until the hub monitor ends it.
+    pub fn serving(script: impl Fn() -> Script + Send + 'static) -> Self {
+        Self::serving_as("0.0.0-stand-in", None, script)
+    }
+
+    /// [`StandInRelay::serving`], stating `release` in each Hello, and,
+    /// given a `refusal` of how many links to take and why, refusing every
+    /// link after those.
+    fn serving_as(
+        release: &str,
+        refusal: Option<(usize, RelayClose)>,
+        script: impl Fn() -> Script + Send + 'static,
+    ) -> Self {
+        let mut randomness = Seeded::now();
+        let identity = key(&mut randomness);
+        let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
+        let invitations = Invitations::new(introduction);
+        let started = Instant::now();
+        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        climon2_test_term::blanket::pin(&pin.to_string());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let finishing = Arc::new(AtomicBool::new(false));
+        let refusing = Arc::new(AtomicBool::new(false));
+        let refused = Arc::new(AtomicUsize::new(0));
+        let dials = Arc::new(AtomicUsize::new(0));
+        let advertiser = Advertiser {
+            listener,
+            invitations,
+            identity: identity.clone(),
+            script: Box::new(script),
+            release: release.to_owned(),
+            refusal,
+            started,
+            finishing: Arc::clone(&finishing),
+            refusing: Arc::clone(&refusing),
+            refused: Arc::clone(&refused),
+            dials: Arc::clone(&dials),
+        };
+        let served = thread::spawn(move || advertiser.serve(&mut randomness));
+        Self {
+            address,
+            pin: pin.to_string(),
+            identity,
+            served: Some(served),
+            finishing,
+            refusing,
+            refused,
+            dials,
+        }
+    }
+
+    /// An advertising stand-in drops its link and from then on shares no
+    /// link revision with this release: it refuses every dial in the
+    /// opening, as a relay of another release would.
+    pub fn refuse(&self) {
+        self.refusing.store(true, Ordering::Relaxed);
+    }
+
+    /// How many dials an advertising stand-in has refused.
+    pub fn refused(&self) -> usize {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    /// How many link connections a serving stand-in has taken since it
+    /// paired, its pairing's first link among them.
+    pub fn dials(&self) -> usize {
+        self.dials.load(Ordering::Relaxed)
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// The PIN of its one invitation.
+    pub fn pin(&self) -> &str {
+        &self.pin
+    }
+
+    /// The key it hands over when it pairs.
+    pub fn identity(&self) -> PublicKey {
+        self.identity.public()
+    }
+
+    /// Waits until it has served both connections, or the first alone when
+    /// no pairing came of it; an advertising stand-in stops serving once
+    /// its current connection ends.
+    pub fn finish(mut self) {
+        self.finishing.store(true, Ordering::Relaxed);
+        self.served.take().unwrap().join().unwrap();
+    }
+}
+
+/// What a serving stand-in does between two steps of one link.
+pub type Script = Box<dyn FnMut(&mut RelayEnd) -> Next>;
+
+/// What a serving stand-in serves.
+struct Advertiser {
+    listener: TcpListener,
+    invitations: Invitations,
+    identity: StaticKey,
+    script: Box<dyn Fn() -> Script + Send>,
+    release: String,
+    /// How many links it takes before it refuses every later one, and
+    /// what with, if it refuses any.
+    refusal: Option<(usize, RelayClose)>,
+    started: Instant,
+    finishing: Arc<AtomicBool>,
+    refusing: Arc<AtomicBool>,
+    refused: Arc<AtomicUsize>,
+    dials: Arc<AtomicUsize>,
+}
+
+impl Advertiser {
+    fn serve(&self, randomness: &mut Seeded) {
+        let mut pairing = RelayEnd::new(Revisions::published(), self.invitations.clone());
+        run(&mut pairing, &self.listener, self.started, randomness);
+        let now = Time::since_start(self.started.elapsed());
+        let Invitation::Paired(hub) = self.invitations.invitation(now) else {
+            return;
+        };
+        let remembered = vec![PublicKey::from_bytes(*hub.key())];
+        self.listener.set_nonblocking(true).unwrap();
+        let mut linked = 0;
+        while !self.finishing.load(Ordering::Relaxed) {
+            let Ok((stream, _)) = self.listener.accept() else {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            self.dials.fetch_add(1, Ordering::Relaxed);
+            let refusing = self.refusing.load(Ordering::Relaxed);
+            let revisions = [Revisions::published(), unshared()][usize::from(refusing)].clone();
+            let hello = Hello::new(&self.release, "stand-in", 1_048_576).unwrap();
+            let mut link = RelayEnd::new(revisions, self.invitations.clone()).linking(
+                self.identity.clone(),
+                remembered.clone(),
+                hello,
+            );
+            let refused = self.refusal.filter(|&(taken, _)| linked >= taken);
+            if let Some((_, reason)) = refused {
+                link = link.admitting(move |_, _| Some(reason));
+            }
+            linked += 1;
+            let mut wire = Wire {
+                stream,
+                started: self.started,
+            };
+            let mut script = (self.script)();
+            // A link up when the stand-in starts refusing is dropped; a
+            // connection it refuses runs until the opening closes it.
+            let between = |end: &mut RelayEnd| {
+                let dropped = !refusing && self.refusing.load(Ordering::Relaxed);
+                Ok([script(end), Next::Stop][usize::from(dropped)])
+            };
+            drive(&mut link, &mut wire, randomness, between).unwrap();
+            if refusing {
+                self.refused.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Once the link is established, sends what is still unsaid.
+fn advertise(end: &mut RelayEnd, unsaid: &mut Option<Vec<Advertisement>>) -> Next {
+    if !matches!(end.link(), Link::Established(_)) {
+        return Next::Wait;
+    }
+    let Some(advertised) = unsaid.take() else {
+        return Next::Wait;
+    };
+    for advertisement in advertised {
+        end.send(&RelayRecord::Advertisement(advertisement))
+            .unwrap();
+    }
+    Next::Step
+}
+
+fn serve(
+    listener: &TcpListener,
+    (invitations, revisions): (&Invitations, Revisions),
+    linking: StaticKey,
+    started: Instant,
+    randomness: &mut Seeded,
+) {
+    let mut pairing = RelayEnd::new(revisions, invitations.clone());
+    run(&mut pairing, listener, started, randomness);
+    let Invitation::Paired(hub) = invitations.invitation(Time::since_start(started.elapsed()))
+    else {
+        return;
+    };
+    let hello = Hello::new("0.0.0-stand-in", "stand-in", 1_048_576).unwrap();
+    let remembered = vec![PublicKey::from_bytes(*hub.key())];
+    let mut link = RelayEnd::new(Revisions::published(), invitations.clone())
+        .linking(linking, remembered, hello);
+    run(&mut link, listener, started, randomness);
+}
+
+/// Serves one connection `listener` accepts as `end`, on a clock that
+/// started at `started`, until the link code is done with it.
+pub fn run(end: &mut RelayEnd, listener: &TcpListener, started: Instant, randomness: &mut Seeded) {
+    let (stream, _) = listener.accept().unwrap();
+    let mut wire = Wire { stream, started };
+    drive(end, &mut wire, randomness, |_| Ok(Next::Wait)).unwrap();
+}
+
+pub(crate) fn key(randomness: &mut Seeded) -> StaticKey {
+    let mut private = [0; 32];
+    randomness.fill(&mut private);
+    StaticKey::from_private(private)
+}
+
+pub(crate) struct Wire {
+    pub(crate) stream: TcpStream,
+    pub(crate) started: Instant,
+}
+
+impl Carrier for Wire {
+    fn now(&mut self) -> Time {
+        Time::since_start(self.started.elapsed())
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.stream.write_all(bytes)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        let wait = wait.unwrap_or(WAIT).max(Duration::from_millis(1));
+        self.stream.set_read_timeout(Some(wait))?;
+        self.stream
+            .read(buffer)
+            .map_err(|error| match error.kind() {
+                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
+                _ => error,
+            })
+    }
+}
+
+/// Test randomness, seeded from the clock: the SplitMix64 generator, which
+/// is not for secrets.
+pub struct Seeded(u64);
+
+impl Seeded {
+    pub fn now() -> Self {
+        Self(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64,
+        )
+    }
+}
+
+impl Randomness for Seeded {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        for byte in bytes {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut mixed = self.0;
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            *byte = (mixed ^ (mixed >> 31)) as u8;
+        }
+    }
+}

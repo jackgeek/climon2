@@ -81,6 +81,7 @@ prefix:
 | prefix+x | Exit the monitor |
 | prefix+s | Open the session list |
 | prefix+j | Jump to the session that needs attention |
+| prefix+l | Open the links dialog |
 | prefix+c | Send the session's last copy to your clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)) |
 | prefix+? | Show this dialog |
 
@@ -89,7 +90,18 @@ typing or pasting to search, the search's editing keys, Up/Down/PageUp/PageDown,
 the select and cancel keys (as the footer names them), Delete (`Del`, or
 `Del (fn+⌫)` on macOS, owner decision on #117), clicking a row or outside the
 box, and the wheel (owner decision on #113: the footer names only select,
-cancel and help, and help lists everything else).
+cancel and help, and help lists everything else). It lists the search as
+`Type or paste  Search by status, machine and title`, because a search also
+matches machine names (see the machine column [below](#selector)).
+
+Between the prefix actions and the selector's keys, when the take-control key
+is enabled, it lists that key as `<key>  Take control of the session`, which
+is pressed without the prefix. After the selector's keys it lists the links
+dialog's keys under **In the links dialog**: `p Pair  d Disconnect  r
+Reconnect` and `e Edit  Del Forget  Esc Close`, with Delete as the selector
+names it, and the prefix twice for close when Escape is the prefix. On a host
+too short to show the dialog whole, its blank separator lines are dropped
+first.
 
 Provide an initially unchecked **Don't show again** checkbox. Persist the
 selected preference separately from the user's configuration, per climon2 home
@@ -109,6 +121,77 @@ returns to it on close. Showing or closing help does not itself acquire a
 session or acknowledge attention. Existing modal focus/viewing and stale-input
 rules apply.
 
+## Links dialog
+
+**Amended for monitor links** ([#474](https://github.com/jackgeek/climon2/issues/474#issuecomment-7228329441);
+implemented by [#512](https://github.com/jackgeek/climon2/issues/512)).
+Prefix+l opens the links dialog, a modal box titled `Links`, over a session or
+over the selector, with the same input rules as the key introduction; while it
+is open prefix+s does nothing, prefix+? opens help over it, and a jump closes
+it. Escape, or with Escape as the prefix the prefix twice, closes it, back to
+what it covered.
+
+The dialog lists every relay the [hub monitor](../../../../GLOSSARY.md#monitor-links)
+remembers, one row each: its name, its state, the release its relay named on
+its last link in this run (`-` until then), the address the monitor dials, and
+the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
+`Relay full`, `Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
+them, `Pair again` for a relay that no longer remembers this monitor, and
+`Dialling` while a dial is under way and until a dial says how it went. A
+relay marked as forgotten by its relay shows `Pair again` at once, in every
+monitor of the home. A monitor whose link to it is still up keeps listing that
+relay's sessions, usable over the link, until the relay closes it. Up and Down
+move the highlight. A
+detail strip under the table gives the highlighted relay's key fingerprint and
+pairing date and, while its link is down, the reason and what happens next, as
+the selector's status strip says them. A key bar under that lists what applies
+to the highlighted relay: `p` pairs (`p Pair again` for a relay showing
+`Pair again`), `d` disconnects while the relay is dialled, `r` reconnects it
+while it is disconnected or waiting to be dialled again, `e` edits it, Del
+forgets it, and Escape closes. Disconnect and reconnect act at once. With no
+relays the dialog says what a relay is and how to get a PIN: run `c2 relay` on
+the other machine and press `p` there.
+
+Pair asks for the address that reaches the relay and its PIN, which shows as
+one `•` per character typed and is never drawn. A PIN that is not 8 digits,
+hyphens and spaces ignored, or a missing address, is refused before anything
+is dialled. While it pairs the form says so; a failure names which of the
+three happened (unreachable, no invitation open, or the pairing failed) and
+the form stays filled to try again. A new relay is then named: the form shows
+the name it suggested and its key fingerprint, to compare with the relay's
+screen, in a name field that Enter keeps and typing changes. The relay is
+remembered under its suggested name meanwhile, with the first free suffix
+(`buildbox-2`) when another relay has that name, and Escape keeps that one.
+For a relay showing `Pair again`, pair reuses its address and name and asks
+only for the PIN.
+
+Edit changes the name and the address in one form, with no PIN; a changed
+address is dialled at once while the relay waits to be dialled again. A name
+another relay already has is refused, when naming and when editing, and the
+form asks for another. Forget asks first, `Forget <relay>?`, saying that its
+link closes now if one is up, that its sessions leave the list, and that
+linking with it again needs a new PIN, with `[ Cancel ]` focused before
+`[ Forget ]`; Tab, Left and Right move the focus, Enter acts on it and Escape
+cancels. A change the monitor refuses is said under the table, or in its form.
+Every name, address and release is shown as inert text.
+
+While the monitor cannot read the home's pairing store, the dialog and the
+status strip carry a notice that names the file and the error, `relay changes
+not followed: <error>`: at once for a store found damaged, and after five
+seconds of failed looks for one that cannot be opened or read. The first good
+look clears it. It is not a link state, and the last good reading stays in use
+meanwhile.
+
+Every monitor of a climon2 home has this dialog in full, with the state of
+its own links ([#709](https://github.com/jackgeek/climon2/issues/709)). A
+change made in another monitor's dialog, or by command, shows here within a
+second, and each monitor applies it to its own link. Changes made at the
+same moment are applied to the home's remembered relays in the order they
+arrive. The edit form writes only the fields its user changed, so a name
+changed elsewhere while the form was open stands. An edit, a disconnect or a reconnect of a
+relay forgotten meanwhile is refused with `this relay is no longer
+remembered`, and forgetting it again succeeds and says nothing.
+
 ## Selector
 
 The selector overlays the [host](../../../../GLOSSARY.md#sessions) without resizing the
@@ -116,7 +199,72 @@ The selector overlays the [host](../../../../GLOSSARY.md#sessions) without resiz
 without captions. Search occupies the first interior line; a single horizontal
 separator joins the edges with U+255F and U+2562. Below it are two borderless
 columns: effective status on the left and literal title/command fallback on the
-right. There is no details pane/view, working-directory display, control-elsewhere
+right.
+
+**Amended for monitor links** ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 1; implemented by [#502](https://github.com/jackgeek/climon2/issues/502)).
+A [hub monitor](../../../../GLOSSARY.md#monitor-links) lists its
+[remote sessions](../../../../GLOSSARY.md#monitor-links) and its
+[local sessions](../../../../GLOSSARY.md#monitor-links) in this one list, in
+the same order. While the monitor remembers at least one
+[relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
+status and title: `local` for this machine's sessions, otherwise the name the
+monitor knows the relay by. It is as wide as the widest name and shown
+literally. A monitor that remembers no relay has no machine column. A remote
+session's client runs over a session stream of its relay's link
+([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
+status that stream reports, Enter selects and acquires it, and Delete offers
+what it offers a local row, its Kill crossing the stream. A row whose stream
+the relay refuses is `Unavailable`. A relay that refuses the link because the
+two share no [link revision](../../../../GLOSSARY.md#monitor-links) has every row without a final outcome say
+`Upgrade` ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 2; implemented by [#508](https://github.com/jackgeek/climon2/issues/508)),
+sorting where Disconnected rows sort, until a link to it is established
+again.
+
+**Amended for link state** ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/issues/511)).
+While a relay's link is down, each of its rows without a final outcome
+says why in place of its status, sorting where Disconnected rows sort,
+until a link to it is established again. Every way a link ends maps onto
+one of the first five labels, and a dial its user asked for shows the
+sixth until it links or fails:
+
+| Label | The link ended because | What the hub monitor does |
+|---|---|---|
+| `Link lost` | it was lost, or a dial failed; the relay stopped, restarted for an upgrade, or took a newer connection from this monitor; either end broke the protocol | redials it after the backoff (every minute after a protocol violation) |
+| `On hold` | the relay's user cut the link or holds the relay, or another [hub home](../../../../GLOSSARY.md#monitor-links) has it or replaced this one | retries every minute |
+| `Relay full` | the relay already links 8 monitors of this climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)) | retries every minute |
+| `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
+| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
+
+While the monitor remembers a relay, a **status strip** sits on the row
+above the key-hint footer, or on the box's last row with key hints off. While
+a row whose link is down is highlighted, it names the relay, the reason and
+what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
+while a dial its user asked for is under way, where next is
+redialling or retrying every minute with the next attempt in whole seconds,
+the machine to upgrade, or that the relay is not dialled until it is
+reconnected or paired again. With `Relay full` the reason is followed by
+`(see c2 monitor list)`, the one place that lists the home's monitors holding
+the relay's slots ([#781](https://github.com/jackgeek/climon2/issues/781),
+item 3): `○ buildbox: relay full (see c2 monitor list); retrying every minute,
+next attempt in 60s`. A session stream the relay refuses as out of resources
+says it the same way in its `Awaiting resources` row's reason: `relay out of
+resources (see c2 monitor list)`. Otherwise it shows one state mark per relay, `●`
+while linked and `○` while not. Enter on such a row opens its retained
+history read-only as for any disconnected row
+([below](#confirmed-selection-and-history)): the status slot says the label,
+the error slot `<relay>: <reason>` (`<relay>: dialling` while it is
+dialled), and the overlay is `Reconnecting...` while the relay is redialled
+or dialled, otherwise `Not reconnecting: <relay>: <reason>`. A
+relay's name defaults to the host name it suggests inside the encrypted
+pairing; the name its user chooses never crosses the link. The selector gains
+no link actions: pairing, naming, disconnecting, reconnecting and forgetting
+belong to the [links dialog](#links-dialog) and the `c2 monitor` commands
+(`pair`, `list`, `edit`, `disconnect`, `reconnect` and `forget`, built by
+[#501](https://github.com/jackgeek/climon2/issues/501) and #513). There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
@@ -146,7 +294,8 @@ Delete opens the termination/removal confirmation below, not search editing.
 
 Search is case-insensitive ordered-subsequence matching against one string:
 displayed status (including failure details), one space, then the displayed
-title/command fallback. Hidden command arguments are not searched separately.
+title/command fallback. With a machine column the string is status, one space,
+machine, one space, then title, so searching a relay's name finds its sessions. Hidden command arguments are not searched separately.
 All query characters must occur in order across that text; nonmatching
 characters are skipped. For example, `bld` matches `Build`, `blr` matches
 `Build Replica`, and `Fo Br` matches `foo bar`. Matches may span the status/title

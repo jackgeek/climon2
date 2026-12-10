@@ -34,8 +34,8 @@ locally the tests are skipped and the skip is reported. On Arch Linux, use
 `CLIMON2_TEST_BASH=/usr/bin/bash`. `install.sh` still works with macOS
 `/bin/bash` 3.2.
 
-On arm64 macOS, add both Rust targets before you run workspace tests, `dist`
-or `install`:
+On macOS, Apple Silicon or Intel, add both Rust targets before you run
+workspace tests, `dist` or `install`:
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 ## What CI runs
@@ -81,7 +81,13 @@ many CPUs as it has, up to 16.
 packaged tests (built by the installer), ShellCheck, append-only metadata
 fixtures, proofs that instrumentation and worker isolation work, a CRAP score
 of 5 or less on every shipped function (using coverage), and mutation testing
-with no survivors.
+with no survivors. It runs the tests in its coverage build, and once more in a
+build without coverage before it mutates. `cargo xtask test` runs them alone,
+without coverage.
+
+Test code is not shipped, so neither score applies to it: an inline
+`mod tests`, a crate's `tests/` folder, and a test-only module file under its
+`src/`, which is any `tests.rs` and any file in a `tests/` folder below `src/`.
 
 It comes in two levels:
 
@@ -130,7 +136,8 @@ It comes in two levels:
 chooses as the ticket gate does, and does not measure load.
 
 **Build check.** Like `cargo xtask test`, the gate's tests first run the
-monitor's build test alone. This proves the plain monitor binary has no test
+build test of `climon2-monitor-tui`, the package that builds the monitor
+binary, alone. This proves the plain monitor binary has no test
 hooks. Only then do the workspace tests build it with hooks at the same path.
 
 **How a mutant is tested.** The unchanged workspace must pass inside a real
@@ -158,10 +165,12 @@ limit for the whole run (10 times the unchanged whole-workspace run, at least
 2 s) still applies.
 
 **Load measurement.** Both levels measure how tests behave under load before
-mutating, even when no changed shipped code needs mutating. The gate first
-times one whole-workspace run with nothing else running, in the warm build.
-Then it runs its rounds (one for the ticket gate, five for the full gate). Each
-round runs 8 suites at once, each in its own copy of the warm build
+mutating, even when no changed shipped code needs mutating. The gate has already
+timed one whole-workspace run with nothing else running, in the warm build,
+for its stage limits; with nothing to mutate, the measurement times that run
+itself. Then it runs its rounds (one for the ticket gate, five for the full gate). Each
+round runs a suite for each mutation worker at once (two on Linux, eight
+elsewhere), each in its own copy of the warm build
 (copy-on-write where the file system supports it). Each suite acts out a
 mutant's run on the unchanged workspace, in its own session: the first two
 stages in order, each under its stage limit, then the whole workspace, all
@@ -192,8 +201,10 @@ Shared files must not hide macOS-only code that Linux cannot check.
 
 ## Building release archives
 
-`xtask dist` needs either an **arm64 macOS host** with both Rust macOS
-targets, or an **x86_64 GNU/Linux host**.
+`xtask dist` needs either a **macOS host**, Apple Silicon or Intel, with both
+Rust macOS targets, or an **x86_64 GNU/Linux host**. Either Mac builds the
+same universal archive. Published archives are built on Apple Silicon, by the
+`dist` job on `macos-15`.
 
 - macOS builds keep deployment target 15.0, universal binaries and signature
   checks.

@@ -85,6 +85,121 @@ dispatch or shell-specific logic.
 - Linux authenticates with `SO_PEERCRED`; macOS uses `getpeereid`. Both require
   the effective user's UID.
 
+## Monitor links
+
+Seven seams for monitor links (#491, #499, #501, #509), each with one contract suite that every
+platform's implementation passes by itself (`tests/seam_*.rs`, ONE-03). The
+link code uses none of them: its callers do, and pass time and randomness in.
+
+- `link_socket::listen(SocketAddr)` binds a `LinkListener`;
+  `accept(deadline)` returns the next connection as a `LinkStream`.
+  `link_socket::dial(SocketAddr, deadline)` connects one, and
+  `link_socket::dial_named(&str, deadline)` connects to an address as its
+  user typed it: a host name or an IP literal (an IPv6 one bracketed), a
+  colon and a port, resolved at each dial and each result tried in turn. An
+  address with no host or port is `InvalidInput`.
+  `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
+  the end of the stream; `write_all` sends. Every expired deadline is
+  `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
+  On Windows (`src/link_socket/windows.rs`, ADR 0013) a listener sets
+  `SO_EXCLUSIVEADDRUSE` before it binds and is watched through `WSAPoll`.
+  `tests/link_socket_windows.rs` checks WLNK-03 on loopback: no other socket
+  of the account binds the listener's address, with any option, and a port
+  another socket holds is a start failure. The suite's connect deadline uses
+  a listener that never answers, made each platform's way
+  (`tests/support/silent_listener.rs`): a full queue on Unix, conditional
+  accept on Windows, where a full queue refuses at once.
+- `key_storage::KeyStore::open(&Path)` is the owner-only `links/` folder,
+  through `private::private_directory`. `store(name, contents)` writes a new
+  owner-only temporary file beside the target, flushes it and renames it into
+  place, and refuses empty contents. `load(name)` is `Ok(None)` only for a
+  missing file. A file that is there has three outcomes, told apart by what
+  was observed and never by an error code. It is read. It is damaged
+  (`InvalidData`) when it was opened and found wrong: a link, a special
+  file, a file another user owns or can reach, or an empty file. It is
+  unreadable when the open, a check or the read itself failed: the error is
+  `climon2_core::pairing::Unreadable`, which names the file and keeps the
+  operating system's error, and `pairing::unreadable` finds it in an
+  `io::Error` (#787). A name is one
+  plain file name. The rules are shared; each platform's body says how a key
+  file is opened, what makes it reachable by others and how it is replaced.
+  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
+  and made durable by flushing the folder. On Windows
+  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
+  holding exactly the private descriptor, and is replaced by a
+  POSIX-semantics rename (`FileRenameInfoEx`), which goes through while
+  climon2's readers hold the file with delete sharing. Where the file system
+  has no such rename it falls back to `MoveFileExW` with write-through. A
+  replace a holder refuses is retried for up to a second, then fails naming
+  the file, and the temporary file is removed. A read a holder refuses is
+  retried for the same second, for every caller. A holder's refusal is the
+  same three codes for both: 5, 32 and 33.
+  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  apart from the Windows calls, so its tests prove the one-second bound on
+  every platform on a clock they move. In a test build on Windows,
+  `key_storage::hook` stands a thread's retry clock still, so the tests of a
+  real holder prove the same bound, and a holder that lets go within it,
+  without measuring real time.
+  `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
+  store (#500) reads and replaces its three files through it.
+  `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
+  platform with the same expectations; `tests/support/key_files.rs` says
+  what owner-only is on each (a mode on Unix, the private descriptor on
+  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
+  second account is denied `links/` and every key file in it (SEC-07-W).
+  `tests/pairing_store.rs` runs that store on a real folder (STO-01, STO-02):
+  the three files are plain owner-only files in an owner-only folder with the
+  specified fields, the next process reads them back, every way of damaging a
+  file is an error naming it, a removed identity is made again only at a
+  relay's start, and a killed writer's `.<name>.<random>.tmp` file is never
+  read as a record, because the store reads its three names and never lists
+  the folder.
+- `host_name::get()` is the machine's host name, as `hostname` gives it,
+  which each side of a pairing suggests as its name: `gethostname` on Unix,
+  `GetComputerNameExW(ComputerNameDnsHostname)` on Windows (#545).
+- `randomness::fill(&mut [u8])` fills from the operating system's generator
+  through the `getrandom` crate, with no fallback.
+- `clock::monotonic()` is the time since the process first asked, for
+  deadlines; `clock::wall()` is the time since the Unix epoch, for dates.
+- `home_lock::take(&Path)` takes a lock one process at a time holds (`flock`),
+  creating its owner-only file when missing and never opening it through a
+  link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
+  left through `Held::note`. Dropping the `Held` frees the lock, and the
+  operating system frees it for a holder that dies. The relay holds
+  `links/relay.lock` this way. On Windows (`src/home_lock/windows.rs`,
+  ADR 0013) the lock is the open itself: the holder opens the private file for
+  writing and lets others only read it, so every other taker is refused with a
+  sharing violation and then reads the note. `tests/home_lock_windows.rs`
+  checks WLNK-07: the holder's child does not hold the lock, and it is free at
+  once after `TerminateProcess`. For the monitors' status files (#712),
+  `home_lock::open` and `Opened::take` take a lock in two steps;
+  `Held::names(&Path)` tells whether the path still names the file locked
+  (on Unix a file can be deleted between the steps; on Windows the holder's
+  open lets no one delete it, and a file deleted between the steps is
+  `NotFound` at `take`); and `Held::remove(&Path)` deletes the lock file,
+  on Unix while the lock is held and on Windows just after it goes, since
+  Windows deletes no file its holder has open. `home_lock::shared(&Path)`
+  (#793) tries the lock shared, without making the file: `None` while a
+  holder has it, `Some(Shared)` otherwise, and `NotFound` when there is no
+  file. Any number share it at once, and while one does `take` finds it
+  busy, so `c2 monitor list` can ask whether a monitor runs without ever
+  looking like one. On Unix it is `flock(LOCK_SH)` on a read-only open; on
+  Windows an open that reads and lets others read and delete but not
+  write, which the holder's writing open bars.
+- `handover::Handover` is a relay's listener and its home's lock on their
+  way to the relay that replaces it for an upgrade (#509).
+  `Handover::pass(&mut Command)` gives both up, open across exec, and names
+  their descriptors in the command's environment as `CLIMON2_RELAY_HANDOVER`
+  (`<listener>,<lock>`). `Handover::take(value, lock path)` takes them in
+  the next program once the first is a listening TCP socket and the second
+  holds the lock on that file, and makes both close on exec again; any other
+  value is an error that leaves every descriptor it named open and
+  untouched. The port never closes and the home stays locked throughout.
+  Unix only; Windows hands the same two over in #551.
+
 ## Processes and startup
 
 - `process::start_time(pid) -> io::Result<Option<u64>>` uses `proc_pidinfo` on
@@ -369,8 +484,9 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   `TerminateProcess` and all 32 bits (#327); on Unix it is `_exit`, which
   skips exit handlers.
 - `src/presentation/windows.rs`: `local_datetime` uses the system's offset
-  for the instant; `columns` is the visible console window's width, or 80
-  when stdout is not a console.
+  for the instant, as does `utc_offset`, which the relay's events pane
+  stamps its lines by (#515); `columns` is the visible console window's
+  width, or 80 when stdout is not a console.
 
 For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):

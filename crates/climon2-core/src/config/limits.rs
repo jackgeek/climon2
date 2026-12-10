@@ -8,7 +8,6 @@
 //! [`MandatoryAllocation`]; only `exec` passes the assembly limits on, to the
 //! daemon it starts.
 use super::{ConfigError, Range, object};
-use crate::protocol::TerminalSize;
 use serde::{Deserialize, Serialize};
 
 /// A positive budget or ceiling, held in a `u64`.
@@ -42,13 +41,24 @@ const PERCENT: Range = Range { min: 0, max: 50 };
 /// release's qualified `instance_bytes` (#119).
 const LIBRARY_INSTANCE_BYTES: u64 = 1_048_576;
 
+/// The section that holds the monitor's limits.
+const MONITOR: &str = "monitor.limits";
+/// The section that holds the relay's limits (spec #488).
+const RELAY: &str = "relay.limits";
+
+/// What names the client library's share of a client's memory in the
+/// refusals of `section`.
+fn library_share_name(section: &str) -> String {
+    format!(
+        "the client library's share ({section}.queues.request_bytes + \
+         {section}.queues.event_bytes + {section}.payload.wire_frame_bytes + \
+         its 1048576-byte instance allocation)"
+    )
+}
+
 /// What the monitor keeps for each session's held clipboard copy (#476),
 /// beside the client library's share of `memory.client_bytes`.
 const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
-
-/// What names the client library's share of `memory.client_bytes`, and the
-/// session's held copy beside it, in refusals.
-const SESSION_SHARE: &str = "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation) and its 65536-byte clipboard copy";
 
 /// Local history rows, 200 through 100,000.
 const HISTORY_ROWS: Range = Range {
@@ -462,59 +472,11 @@ impl Limits {
     /// terminal model takes the rest ([`Limits::model`]), never a second
     /// allowance (#119).
     pub fn library(&self) -> crate::native::Limits {
-        let Groups {
-            resources,
-            queues,
-            transfer,
-            payload,
-            deadlines,
-            ..
-        } = self.0;
-        crate::native::Limits {
-            client_bytes: self.0.library_share(),
-            request_bytes: queues.request_bytes,
-            event_bytes: queues.event_bytes,
-            progress_bytes: queues.progress_bytes,
-            drain_payload_bytes: transfer.drain_payload_bytes,
-            request_records: queues.request_records,
-            event_records: queues.event_records,
-            progress_records: queues.progress_records,
-            deliveries: queues.deliveries,
-            operations: queues.operations,
-            chunk_bytes: transfer.chunk_bytes,
-            drain_records: transfer.drain_records,
-            wire_frame_bytes: payload.wire_frame_bytes,
-            metadata_record_bytes: payload.metadata_record_bytes,
-            title_bytes: payload.title_bytes,
-            notification_title_bytes: payload.notification_title_bytes,
-            notification_body_bytes: payload.notification_body_bytes,
-            max_workers: resources.max_workers_per_client,
-            operation_ms: deadlines.operation_ms,
-            kill_ms: deadlines.kill_ms,
-            restoration_stall_ms: deadlines.restoration_stall_ms,
-            restoration_total_ms: deadlines.restoration_total_ms,
-            delivery_stall_ms: deadlines.delivery_stall_ms,
-            leave_ms: deadlines.leave_ms,
-            cleanup_ms: deadlines.cleanup_ms,
-            start_ms: deadlines.start_ms,
-            reserved: 0,
-        }
+        self.0.shared().library()
     }
 
     pub fn discovery(&self) -> DiscoveryLimits {
-        let Groups {
-            scheduling,
-            discovery,
-            ..
-        } = self.0;
-        DiscoveryLimits {
-            probes: scheduling.probes,
-            pass_ms: discovery.pass_ms,
-            batch_records: discovery.batch_records,
-            batch_bytes: discovery.batch_bytes,
-            metadata_file_bytes: discovery.metadata_file_bytes,
-            metadata_depth: discovery.metadata_depth,
-        }
+        self.0.shared().discovery()
     }
 
     /// Each session's terminal model: `memory.client_bytes` less the
@@ -587,22 +549,10 @@ impl Limits {
     }
 
     pub fn admission(&self) -> Admission {
-        let Groups {
-            memory,
-            resources,
-            retry,
-            ..
-        } = self.0;
-        Admission {
-            total_bytes: memory.total_bytes,
-            stack_bytes: resources.stack_bytes,
-            max_workers_per_client: resources.max_workers_per_client,
-            descriptors_per_client: resources.descriptors_per_client,
-            descriptors_per_load: resources.descriptors_per_load,
-            descriptor_headroom: resources.descriptor_headroom,
-            release_bytes: resources.release_bytes,
-            admission_ms: retry.admission_ms,
-        }
+        let Groups { memory, retry, .. } = self.0;
+        self.0
+            .shared()
+            .admission(memory.total_bytes, retry.admission_ms)
     }
 }
 
@@ -616,29 +566,24 @@ impl TryFrom<Groups> for Limits {
 
 /// A setting's full name, or what else a rule compares, and its value, for
 /// its errors.
-#[derive(Clone, Copy)]
-struct Named<'a> {
-    name: &'a str,
+struct Named {
+    name: String,
     value: u64,
 }
 
-/// The setting at `group.field` of the groups in scope, named by that path, so
-/// that no message can name a setting other than the one it reads.
+/// The setting at `group.field` of the groups in scope, named by its path
+/// under `section`, so that no message can name a setting other than the
+/// one it reads.
 macro_rules! named {
-    ($group:ident . $field:ident) => {
+    ($section:expr, $group:ident . $field:ident) => {
         Named {
-            name: concat!(
-                "monitor.limits.",
-                stringify!($group),
-                ".",
-                stringify!($field)
-            ),
+            name: format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
             value: u64::from($group.$field),
         }
     };
 }
 
-fn at_most(lesser: Named, greater: Named) -> Option<String> {
+fn at_most(lesser: &Named, greater: &Named) -> Option<String> {
     (lesser.value > greater.value).then(|| {
         format!(
             "{} ({}) may not exceed {} ({})",
@@ -647,7 +592,7 @@ fn at_most(lesser: Named, greater: Named) -> Option<String> {
     })
 }
 
-fn below(lesser: Named, greater: Named) -> Option<String> {
+fn below(lesser: &Named, greater: &Named) -> Option<String> {
     (lesser.value >= greater.value).then(|| {
         format!(
             "{} ({}) must be less than {} ({})",
@@ -657,340 +602,36 @@ fn below(lesser: Named, greater: Named) -> Option<String> {
 }
 
 /// The refusal of the first of `rules` broken, in their order.
-fn first_broken<const N: usize>(rules: [Option<String>; N]) -> Option<String> {
+fn first_broken(rules: impl IntoIterator<Item = Option<String>>) -> Option<String> {
     rules.into_iter().flatten().next()
 }
 
-impl Groups {
-    /// The client library's share of `memory.client_bytes`: its request and
-    /// event queues, one wire frame and its instance allocation, what #99's
-    /// create requires; saturating, so an oversized share is refused.
-    fn library_share(&self) -> u64 {
-        [
-            self.queues.request_bytes,
-            self.queues.event_bytes,
-            self.payload.wire_frame_bytes.into(),
-            LIBRARY_INSTANCE_BYTES,
-        ]
+/// The refusal of the first setting of `ranges` outside its range, in
+/// their order.
+fn out_of_range(ranges: impl IntoIterator<Item = (Named, Range)>) -> Option<String> {
+    ranges
         .into_iter()
-        .fold(0, u64::saturating_add)
-    }
-
-    /// What a session's client budget holds beside its terminal model: the
-    /// client library's share and the session's held clipboard copy.
-    fn session_share(&self) -> u64 {
-        self.library_share().saturating_add(HELD_COPY_BYTES)
-    }
-
-    /// The first rule these limits break: a setting outside its range, or
-    /// else settings that disagree.
-    fn violation(&self) -> Option<String> {
-        self.out_of_range().or_else(|| self.disagreement())
-    }
-
-    /// The first setting outside its range, in the order of the groups.
-    fn out_of_range(&self) -> Option<String> {
-        let Self {
-            memory,
-            history,
-            resources,
-            queues,
-            transfer,
-            payload,
-            scheduling,
-            discovery,
-            deadlines,
-            retry,
-            ui,
-        } = self;
-        [
-            (named!(memory.total_bytes), POSITIVE_64),
-            (named!(memory.client_bytes), POSITIVE_64),
-            (named!(memory.history_bytes_per_session), POSITIVE_64),
-            (named!(memory.history_bytes_total), POSITIVE_64),
-            (named!(memory.queue_bytes_total), POSITIVE_64),
-            (named!(history.max_rows), HISTORY_ROWS),
-            (named!(resources.stack_bytes), POSITIVE_64),
-            (named!(resources.max_workers_per_client), WORKERS),
-            (named!(resources.descriptors_per_client), POSITIVE_32),
-            (named!(resources.descriptors_per_load), POSITIVE_32),
-            (named!(resources.descriptor_headroom), POSITIVE_32),
-            (named!(resources.release_bytes), POSITIVE_64),
-            (named!(queues.request_bytes), POSITIVE_64),
-            (named!(queues.request_records), POSITIVE_32),
-            (named!(queues.event_bytes), POSITIVE_64),
-            (named!(queues.event_records), POSITIVE_32),
-            (named!(queues.progress_bytes), POSITIVE_64),
-            (named!(queues.progress_records), POSITIVE_32),
-            (named!(queues.deliveries), POSITIVE_32),
-            (named!(queues.operations), POSITIVE_32),
-            (named!(transfer.chunk_bytes), POSITIVE_32),
-            (named!(transfer.drain_records), POSITIVE_32),
-            (named!(transfer.drain_payload_bytes), POSITIVE_64),
-            (named!(payload.wire_frame_bytes), POSITIVE_32),
-            (named!(payload.metadata_record_bytes), POSITIVE_32),
-            (named!(payload.title_bytes), POSITIVE_32),
-            (named!(payload.notification_title_bytes), POSITIVE_32),
-            (named!(payload.notification_body_bytes), POSITIVE_32),
-            (named!(payload.assembly_records), POSITIVE_32),
-            (named!(payload.assembly_bytes), POSITIVE_64),
-            (named!(scheduling.probes), POSITIVE_32),
-            (named!(scheduling.loads), POSITIVE_32),
-            (named!(scheduling.starts), POSITIVE_32),
-            (named!(scheduling.newer_start_burst), POSITIVE_32),
-            (named!(discovery.pass_ms), MILLIS),
-            (named!(discovery.stall_ms), MILLIS),
-            (named!(discovery.batch_records), POSITIVE_32),
-            (named!(discovery.batch_bytes), POSITIVE_64),
-            (named!(discovery.metadata_file_bytes), POSITIVE_64),
-            (named!(discovery.metadata_depth), POSITIVE_32),
-            (named!(deadlines.load_ms), MILLIS),
-            (named!(deadlines.start_ms), MILLIS),
-            (named!(deadlines.operation_ms), MILLIS),
-            (named!(deadlines.kill_ms), MILLIS),
-            (named!(deadlines.restoration_stall_ms), MILLIS),
-            (named!(deadlines.restoration_total_ms), MILLIS),
-            (named!(deadlines.delivery_stall_ms), MILLIS),
-            (named!(deadlines.leave_ms), MILLIS),
-            (named!(deadlines.cleanup_ms), MILLIS),
-            (named!(deadlines.shutdown_ms), MILLIS),
-            (named!(deadlines.final_host_ms), MILLIS),
-            (named!(deadlines.assembly_ms), MILLIS),
-            (named!(retry.initial_ms), MILLIS),
-            (named!(retry.cap_ms), MILLIS),
-            (named!(retry.jitter_percent), PERCENT),
-            (named!(retry.admission_ms), MILLIS),
-            (named!(ui.fps), FPS),
-            (named!(ui.client_quantum_ms), QUANTUM),
-            (named!(ui.background_quantum_ms), QUANTUM),
-            (named!(ui.search_bytes), POSITIVE_64),
-        ]
-        .into_iter()
-        .find_map(|(setting, range)| range.refusal(setting.name, setting.value))
-    }
-
-    /// The first rule between settings these limits break, in this order:
-    /// sub-budgets, reservations and every other monitor byte budget fit the
-    /// totals that include them (each client's queues fit both the aggregate
-    /// queue budget and the client's own, and the client library's whole
-    /// share fits the client's budget; the daemon's notification assembly
-    /// limits are not monitor budgets); progress reserves leave room for
-    /// ordinary work; the
-    /// largest chunk fits one request, the ordinary event capacity and one
-    /// delivery, and the largest metadata record fits the reserve, that
-    /// capacity and one delivery; the per-client quantum fits the aggregate
-    /// one; the initial retry delay fits its cap.
-    fn disagreement(&self) -> Option<String> {
-        let Self {
-            memory,
-            resources,
-            queues,
-            transfer,
-            payload,
-            discovery,
-            retry,
-            ui,
-            ..
-        } = self;
-        let total = named!(memory.total_bytes);
-        let client = named!(memory.client_bytes);
-        let per_session = named!(memory.history_bytes_per_session);
-        let history = named!(memory.history_bytes_total);
-        let queued = named!(memory.queue_bytes_total);
-        let request = named!(queues.request_bytes);
-        let events = named!(queues.event_bytes);
-        let reserve = named!(queues.progress_bytes);
-        let ordinary = Named {
-            name: "monitor.limits.queues.event_bytes - monitor.limits.queues.progress_bytes",
-            value: events.value.saturating_sub(reserve.value),
-        };
-        let chunk = named!(transfer.chunk_bytes);
-        let delivery = named!(transfer.drain_payload_bytes);
-        let record = named!(payload.metadata_record_bytes);
-        first_broken([
-            at_most(client, total),
-            at_most(history, total),
-            at_most(queued, total),
-            at_most(named!(resources.stack_bytes), total),
-            at_most(named!(resources.release_bytes), total),
-            at_most(delivery, total),
-            at_most(named!(discovery.batch_bytes), total),
-            at_most(named!(discovery.metadata_file_bytes), total),
-            at_most(named!(ui.search_bytes), total),
-            at_most(per_session, history),
-            at_most(per_session, client),
-            at_most(request, queued),
-            at_most(events, queued),
-            at_most(request, client),
-            at_most(events, client),
-            at_most(
-                Named {
-                    name: SESSION_SHARE,
-                    value: self.session_share(),
-                },
-                client,
-            ),
-            below(reserve, events),
-            below(
-                named!(queues.progress_records),
-                named!(queues.event_records),
-            ),
-            at_most(chunk, request),
-            at_most(chunk, ordinary),
-            at_most(chunk, delivery),
-            at_most(record, reserve),
-            at_most(record, ordinary),
-            at_most(record, delivery),
-            at_most(
-                named!(ui.client_quantum_ms),
-                named!(ui.background_quantum_ms),
-            ),
-            at_most(named!(retry.initial_ms), named!(retry.cap_ms)),
-        ])
-    }
+        .find_map(|(setting, range)| range.refusal(&setting.name, setting.value))
 }
 
-/// The session daemon's notification assembly limits:
-/// `payload.assembly_records` incomplete assemblies, holding at most
-/// `payload.assembly_bytes` together, each living `deadlines.assembly_ms`
-/// from its creation. `exec` passes the values it validated to the daemon
-/// it starts, which keeps them for the session's lifetime; no monitor
-/// reconfigures a running daemon.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Assembly {
-    records: u32,
-    bytes: u64,
-    lifetime_ms: u32,
-}
+// Declared after `named!`, which they use.
+mod assembly;
+mod checks;
+mod relay;
 
-impl Assembly {
-    /// Limits within their settings' ranges: a positive count and byte
-    /// budget, and a lifetime of 1 through 3,600,000 ms.
-    pub fn new(records: u32, bytes: u64, lifetime_ms: u32) -> Option<Self> {
-        let within = POSITIVE_32.contains(records.into())
-            && POSITIVE_64.contains(bytes)
-            && MILLIS.contains(lifetime_ms.into());
-        within.then_some(Self {
-            records,
-            bytes,
-            lifetime_ms,
-        })
-    }
+pub use assembly::{Assembly, MandatoryAllocation};
+pub use relay::RelayLimits;
 
-    pub fn records(self) -> u32 {
-        self.records
-    }
-
-    pub fn bytes(self) -> u64 {
-        self.bytes
-    }
-
-    pub fn lifetime_ms(self) -> u32 {
-        self.lifetime_ms
-    }
-}
-
-/// The documented defaults.
-impl Default for Assembly {
-    fn default() -> Self {
-        Limits::default().assembly()
-    }
-}
-
-/// One session's mandatory allocation, as the monitor's terminal model of it
-/// is charged: the current model, and the history holding its recent page,
-/// beside the parser the monitor shares among all its models. The monitor
-/// cannot admit a session its limits cannot hold this for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MandatoryAllocation {
-    /// The session geometry the bytes are charged at.
-    pub size: TerminalSize,
-    /// Bytes of the monitor's one parser, which every session's model shares
-    /// and the aggregate budget holds once.
-    pub parser: u64,
-    /// Bytes of the current model alone.
-    pub current_model: u64,
-    /// Bytes of the history that holds the recent page.
-    pub recent_page: u64,
-}
-
-impl Limits {
-    /// The daemon's notification assembly limits these settings give.
-    pub fn assembly(&self) -> Assembly {
-        let Groups {
-            payload, deadlines, ..
-        } = &self.0;
-        Assembly {
-            records: payload.assembly_records,
-            bytes: payload.assembly_bytes,
-            lifetime_ms: deadlines.assembly_ms,
-        }
-    }
-
-    /// The most rows of local history a session's terminal model keeps.
-    pub fn history_rows(&self) -> u32 {
-        self.0.history.max_rows
-    }
-
-    /// Refuses limits that cannot hold one session's `mandatory` allocation:
-    /// the total must hold the parser and the session's current model,
-    /// recent page and client library share together, then the client
-    /// budget the model, page and library share, the history total, then
-    /// the per-session history budget, the page. Each total comes before the
-    /// budgets it contains, so a refusal names the limit to raise.
-    pub fn hold(&self, mandatory: MandatoryAllocation) -> Result<(), ConfigError> {
-        let memory = &self.0.memory;
-        let TerminalSize { cols, rows } = mandatory.size;
-        let session = format!("a {cols}x{rows} session");
-        let model_and_page = format!(
-            "the current model and recent page of {session}, its client library's share and its clipboard copy"
-        );
-        let with_parser = format!("the parser and {model_and_page}");
-        let recent_page = format!("the recent page of {session}");
-        let model_and_page = Named {
-            name: &model_and_page,
-            value: mandatory.current_model + mandatory.recent_page + self.0.session_share(),
-        };
-        let with_parser = Named {
-            name: &with_parser,
-            value: mandatory.parser + model_and_page.value,
-        };
-        let recent_page = Named {
-            name: &recent_page,
-            value: mandatory.recent_page,
-        };
-        first_broken([
-            at_most(with_parser, named!(memory.total_bytes)),
-            at_most(model_and_page, named!(memory.client_bytes)),
-            at_most(recent_page, named!(memory.history_bytes_total)),
-            at_most(recent_page, named!(memory.history_bytes_per_session)),
-        ])
-        .map_or(Ok(()), |detail| Err(ConfigError::Invalid(detail)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Assembly;
-
-    /// LIM-01 (pure, exec-provided assembly limits): the documented
-    /// defaults are 32 assemblies, 65,536 bytes and 5,000 ms; each limit
-    /// is accepted at its bounds and refused one past them.
-    #[test]
-    fn assembly_limits_hold_their_settings_ranges() {
-        let defaults = Assembly::default();
-        assert_eq!(
-            (defaults.records(), defaults.bytes(), defaults.lifetime_ms()),
-            (32, 65_536, 5_000)
-        );
-        let lowest = Assembly::new(1, 1, 1).unwrap();
-        assert_eq!(
-            (lowest.records(), lowest.bytes(), lowest.lifetime_ms()),
-            (1, 1, 1)
-        );
-        assert!(Assembly::new(u32::MAX, u64::MAX, 3_600_000).is_some());
-        for (records, bytes, lifetime_ms) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 3_600_001)] {
-            assert_eq!(Assembly::new(records, bytes, lifetime_ms), None);
-        }
-    }
+/// The groups the monitor's limits and the relay's share, with the same
+/// field names, defaults and validation (resolution #412, item 5): what
+/// each client library instance is made from, and its discovery.
+#[derive(Clone, Copy)]
+struct Shared {
+    resources: Resources,
+    queues: Queues,
+    transfer: Transfer,
+    payload: Payload,
+    scheduling: Scheduling,
+    discovery: Discovery,
+    deadlines: Deadlines,
 }

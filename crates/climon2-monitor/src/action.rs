@@ -1,0 +1,112 @@
+//! What a consumer asks of the monitor library (ADR 0011): one closed set.
+//! A consumer decodes its own device's input and sends these; the library
+//! keeps the rules that belong to no device. The set has no wildcard
+//! member and is not `non_exhaustive`, so a consumer that matches on it
+//! fails its build when a member is added.
+use crate::machine::SessionAt;
+use climon2_link::{Pin, PublicKey};
+
+/// One action, by what it acts on: which row is chosen, what drives the
+/// selected session, or what the user looks at.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Action {
+    Choose(Choice),
+    Drive(Drive),
+    Look(Look),
+    Link(Linking),
+}
+
+/// Which row is chosen, or removed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Choice {
+    /// Enter on a row (spec #73, "Enter"): selects it, and takes control
+    /// of a connected one.
+    Select(SessionAt),
+    /// The attention jump (spec #73, "Attention jump target").
+    Jump,
+    /// A confirmed Delete (#117): kills the session first while its row
+    /// offers that, then removes it.
+    Delete(SessionAt),
+    /// Prefix+c (#476): the active session's held clipboard copy goes to
+    /// the user's clipboard, as an [`Event::Clipboard`](crate::Event::Clipboard).
+    /// The active session is the row its consumer's session list highlights
+    /// while the list is open, else the selected one. With none held,
+    /// nothing happens.
+    Copy,
+}
+
+/// What drives the selected session: its control, its application's
+/// input, and its size.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Drive {
+    /// Takes control of the selected session while it shows the
+    /// non-controller placeholder.
+    TakeControl,
+    /// Application input for the current target, as opaque bytes. It is
+    /// refused without control.
+    Input(Vec<u8>),
+    /// One part of a paste, for the target that took input when it began.
+    Paste(Paste),
+    /// The size its consumer can show changed: the selected controller is
+    /// resized to it.
+    Resize,
+}
+
+/// What the user looks at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Look {
+    /// Scrolls the selected session's history by rows, back when
+    /// positive.
+    Scroll(isize),
+    /// Dismisses the shown toast.
+    Dismiss,
+    /// Acknowledges the selected session's attention once it is viewed.
+    Acknowledge,
+}
+
+/// One part of a paste, as its consumer's device delivered it. The library
+/// brackets it as the target's application asked when it began.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Paste {
+    /// This part begins a paste.
+    pub starts: bool,
+    pub bytes: Vec<u8>,
+    /// This part ends its paste.
+    pub ends: bool,
+}
+
+/// What the user does to a relay's link (spec #488; the links dialog,
+/// #474): pairs with a relay, or changes one already remembered. Each
+/// change is made at once, and an [`Event::Link`](crate::Event::Link) says
+/// what it came to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Linking {
+    /// Pairs with the relay at `address` by the PIN of its link invitation
+    /// (#474, items 6 and 10): a new relay, or again with one remembered
+    /// there. The pairing runs off the consumer's thread, and its outcome
+    /// arrives as an event of a later step. One pairing runs at a time.
+    Pair { address: String, pin: Pin },
+    /// Changes the remembered relay with this key.
+    Relay(PublicKey, Change),
+}
+
+/// A change to a remembered relay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Change {
+    /// Its name, address or both, with no PIN (#474, items 9 and 11): a
+    /// name another relay has is refused.
+    Edit {
+        name: Option<String>,
+        address: Option<String>,
+    },
+    /// Disconnect: its link closes, and it is not dialled again until it
+    /// is reconnected, across restarts (#474, item 12).
+    Disconnect,
+    /// Reconnect: a disconnected relay, or one that waits to be dialled
+    /// again, is dialled at once, skipping the rest of the wait (#477,
+    /// item 11).
+    Reconnect,
+    /// Forgets it (#474, item 13): its link closes now, its sessions leave
+    /// the list, and linking again needs a new PIN.
+    Forget,
+}

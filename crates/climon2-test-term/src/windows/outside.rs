@@ -15,6 +15,13 @@
 //! standard output and error going to files, waits for it, and writes its
 //! exit status beside them.
 //!
+//! The relay starts the program with a console of its own that is never
+//! shown (`CREATE_NO_WINDOW`), as a script run in a terminal has one. Every
+//! console program a test run there starts shares that console. Without one,
+//! each of them needed a new console: on a desktop where Windows Terminal is
+//! the default terminal each opened a window, hundreds in a test file, and
+//! creating a console sometimes held a program back 13 to 15 seconds.
+//!
 //! This is test code: it must pass its own tests in the Windows Test job and
 //! is outside CRAP and mutation (docs/for-humans/windows/quality.md).
 
@@ -32,7 +39,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
     System::Threading::{
-        CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
         InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
@@ -60,18 +67,21 @@ macro_rules! outside_relay {
 /// Set in a test run again by [`rerun_outside`].
 const RERUN: &str = "CLIMON2_TEST_OUTSIDE";
 
-/// Runs the test `name` of this test binary again outside every job, through
-/// the relay, which the binary must declare with
-/// [`outside_relay!`](crate::outside_relay), and fails unless it passes.
-/// True when it ran there, so the caller returns; false in that second run,
-/// where the caller runs the test's body. A daemon `c2 exec` starts from
-/// the body can then leave every job, as it does under a real host.
-pub fn rerun_outside(name: &str, timeout: Duration) -> bool {
+/// Runs the calling test again outside every job, through the relay, which
+/// the binary must declare with [`outside_relay!`](crate::outside_relay),
+/// and fails unless it passes. True when it ran there, so the caller
+/// returns; false in that second run, where the caller runs the test's
+/// body. A daemon `c2 exec` starts from the body can then leave every job,
+/// as it does under a real host. The test's name comes from its thread
+/// ([`current_test_name`](crate::current_test_name)), so the rerun picks out
+/// this test even in a module (#811).
+pub fn rerun_outside(timeout: Duration) -> bool {
     if std::env::var_os(RERUN).is_some() {
         return false;
     }
+    let name = crate::current_test_name();
     let finished = Outside::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
         .env(RERUN, "1")
         .run(timeout)
         .expect("run the test outside every job");
@@ -393,7 +403,7 @@ fn create(
             ptr::null(),
             ptr::null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
             environment.as_ptr().cast(),
             directory.as_ptr(),
             &startup.StartupInfo,

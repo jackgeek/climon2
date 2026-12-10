@@ -36,6 +36,31 @@ impl JobShape {
         }
     }
 
+    /// Whether any process is still in `job`.
+    pub(crate) fn emptied(job: &OwnedHandle) -> io::Result<bool> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject,
+        };
+        let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // The call writes one JOBOBJECT_BASIC_ACCOUNTING_INFORMATION of the
+        // size given into `accounting`.
+        let read = unsafe {
+            QueryInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&raw mut accounting).cast(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses == 0)
+    }
+
     /// The job to start the shell in, if this shape has one.
     pub(crate) fn create(self) -> io::Result<Option<OwnedHandle>> {
         let Some(limits) = self.limits() else {

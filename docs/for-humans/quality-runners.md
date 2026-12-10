@@ -19,7 +19,9 @@ Each platform's gate runs on its own machine, so the three run at once.
 
 Every gate mutates only the source a push changes. On `main` that means the
 push itself, and on any other branch it means the branch's difference from
-`main`. A gate with nothing to mutate passes in a minute.
+`main`. A gate with nothing to mutate passes in a minute. One feature's
+branches are gated differently: see
+[The monitor links feature's branches](#the-monitor-links-features-branches).
 
 ## What a gate mutates
 
@@ -90,6 +92,73 @@ was chosen in another file. That only ever tries more mutants, never fewer,
 and the plan shows how many each file gains this way. A new file adds all its
 lines to the list, so it can gain the most. Until the mutator takes a list per
 file, the owner keeps this (2026-11-27).
+
+## The monitor links feature's branches
+
+The monitor links feature
+([#488](https://github.com/jackgeek/climon2/issues/488)) is too large for one
+pull request. It lands on a feature branch, `feature/monitor-links`, which
+merges into `main` once, when the feature is complete. Each ticket of the
+feature has its own branch, a ticket branch, whose pull request targets the
+feature branch or another ticket branch. A chain of ticket branches, each
+based on the one before, is a stack.
+
+A ticket branch must be named `monitor-links/<ticket>-<slug>`, for example
+`monitor-links/489-link-crate`. The name is how the workflow recognises the
+branch on a push, which has no pull request to look at.
+
+Stack W is the feature's Windows work: the tickets that build monitor links
+on Windows. Its ticket branches are named `monitor-links/win-<ticket>-<slug>`,
+for example `monitor-links/win-544-windows-ci`. The `win-` is how the
+workflows tell a Stack W branch from the rest (owner decision, 2026-11-28).
+
+These branches are gated as follows (owner decisions, 2026-11-27 and
+2026-11-28):
+
+| Branch | On a push | On a manual run |
+| --- | --- | --- |
+| `monitor-links/win-*` | No gate | The Linux gate, then the Windows gate if the Linux gate passed. Each mutates the branch's difference from `feature/monitor-links` |
+| Any other `monitor-links/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-links` |
+| `feature/monitor-links` | No gate | Every gate. Each mutates the branch's difference from `main` |
+
+On a Stack W branch the Windows gate starts only once the Linux gate has
+passed, so the two never share the PC at once (see
+[Sharing the PC](#sharing-the-pc)), and a failed Linux gate costs no Windows
+run. The job that runs it, `windows-after-linux`, waits for the Linux job and
+otherwise runs exactly as the Windows job does.
+
+A push runs no gate because a gate per push would mutate again, on every push,
+all the source the feature has changed so far. Instead, one manual run on the
+top branch of a stack gates every ticket branch beneath it:
+
+```sh
+gh workflow run quality.yml --ref monitor-links/489-link-crate
+```
+
+A manual run on `feature/monitor-links` is the full check before the feature
+merges into `main`. When it merges, the push to `main` runs every gate as for
+any other merge.
+
+The script `tools/quality-scope.sh` holds these rules. The workflow's first
+job runs it, and the gates read its answer.
+
+The feature's pull requests also run fewer hosted checks in
+`.github/workflows/check.yml`. A pull request whose base is
+`feature/monitor-links` or a `monitor-links/*` branch runs no macOS job,
+whatever the repository variables say. Its Windows jobs depend on its head:
+
+- From a Stack W branch it runs every Windows job: the neutral job's Windows
+  leg, and the Windows Scope, Test, Dist and Archive jobs, with the scope
+  forced to test.
+- From any other branch it runs the same Windows jobs only when it changes
+  Windows-only code, as `cargo xtask windows-changed` decides against the
+  pull request's base, so that a Windows-only edit never merges untested.
+  Otherwise it runs Linux only.
+
+The Windows Quality job never runs on these pull requests: the manual runs
+above gate them. Every platform runs on the pull request that merges
+`feature/monitor-links` into `main`. The script `tools/check-platforms.sh`
+holds these rules, and the workflow's first job runs it.
 
 ## Skipping a squash-merge's gates on main
 
@@ -370,8 +439,9 @@ sudo pacman -S --needed base-devel git rustup python clang shellcheck vim less
 ```
 
 `/bin/bash` must be GNU bash 5, which it is on Arch. The workflow runs the
-Linux gate with four mutation workers (`CLIMON2_MUTATION_WORKERS`); see
-[Sharing the PC](#sharing-the-pc).
+Linux gate with two mutation workers (`CLIMON2_MUTATION_WORKERS`); see
+[Sharing the PC](#sharing-the-pc) and
+[Test programs at once](#test-programs-at-once).
 
 ### Windows VM
 
@@ -388,6 +458,15 @@ owner's VM uses both:
   `C:\c2runner\python313`.
 - **PowerShell 7:** the release's `win-x64` zip unpacked into
   `C:\Program Files\PowerShell\7`, once its SHA-256 matches the release's.
+
+Turn Smart App Control off, in Windows Security under App & browser control.
+In its evaluation mode, which a new Windows installation starts in, it checks
+every program the first time it runs. A gate builds new test programs for
+every mutant, and each first run then waited 2.5 seconds on average and up to
+24, which more than doubled the time of a pass of the tests and made tests
+that start a daemon time out. Windows does not let it be turned on again
+without a reset. `(Get-MpComputerStatus).SmartAppControlState` shows its
+state, which must be `Off`.
 
 Give the runner its own Rust as well. Set `RUSTUP_HOME` and `CARGO_HOME` to
 folders of its own, and put their `bin` folder first on the `PATH` in its
@@ -464,11 +543,36 @@ timeout now bound a gate.
 
 The first bounds each mutant. A mutant's tests run in **stages**: its library
 tests, then its crate's integration tests, then the whole suite, which is the
-full workspace except on Windows. Before any mutant runs,
-`tools/test-mutation.py` times each stage once, unloaded. Each earlier stage
+full workspace except on Windows. There the suite is a list of `cargo test`
+runs and a mutant has no earlier stages: it runs the entries that name its own
+crate first, so its own tests can kill it before another crate's run, and then
+the rest in order. Before the entries it moved, it builds the entries they
+moved past without running them: a test may start a program that an earlier
+entry builds, as the CLI's tests start the daemon. Before any mutant runs,
+`tools/test-mutation.py` times each stage once, unloaded. On Windows that
+timing is not a run of its own: the mutator runs the unchanged suite once
+itself before it starts any mutant, and that run is the one timed. Each earlier stage
 then gets 10 times its run, and the mutant's whole run gets 10 times one run
-of the suite, which keeps it inside the mutator's own timeout. A mutant that
-outlives a timeout counts as killed, as one that fails a test does.
+of the suite, which keeps it inside the mutator's own timeout. On Windows each
+entry of the suite also gets 10 times its own run, and at least a minute, so a
+mutant that makes one crate's tests hang ends after that entry's time, not
+after the whole suite's. A mutant that outlives a timeout counts as killed, as
+one that fails a test does.
+
+The mutator runs several mutants at once, each in a **worker**: a folder that
+stands in for the checkout, with a copy of the one file being mutated. It
+makes new workers for every mutated file and removes them when that file's
+mutants finish. On Windows a worker's build is not removed with it. It is
+kept in `target/mutation-kept`, one folder for each worker, and Cargo reaches
+whichever worker is current through one fixed path there. A worker therefore
+copies the gate's build once and afterwards builds only what a mutant
+changed. Without that, every mutated file began with each worker copying
+several gigabytes and building every crate again, about a minute and a half
+for each file. Before any mutant runs, the gate builds and tests the unchanged
+source in one worker, to tell a broken worker from a killed mutant; that
+check has a kept build of the same kind. A kept build stays for the next
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+Deleting `target/mutation-kept` is always safe.
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left
@@ -494,8 +598,12 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 ## Sharing the PC
 
 The Linux gate and the Windows gate run on the same PC, the Windows one
-inside the VM, and they run at the same time. So the workflow limits their
-mutation workers, set in `quality.yml`: four on Linux, two on Windows.
+inside the VM, and they run at the same time, except on a Stack W branch,
+where the Windows gate waits for the Linux one. So the workflow limits their
+mutation workers, set in `quality.yml`: two on Linux, eight on Windows. Linux
+had four until 2026-12-02, when its workers began to run several test
+programs at once (see [Test programs at once](#test-programs-at-once)); what
+follows is how the counts were first found.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.
@@ -509,6 +617,12 @@ they did, so only the slower Linux gate stepped up to four. Then, with Linux
 at four, the Windows gate's load still made the Linux gate's coverage-stage
 timing tests fail twice running (an 8 MiB flood with a 15 s deadline took
 29 s), so Windows went down to two.
+
+On 2026-12-02 the VM had 30 GB, and Windows went up to eight. A Windows gate
+of 75 mutants took 21 min 24 s with two workers and 18 min 40 s with eight,
+and eight left 18 GB of memory free. Its load on the Linux gate was not
+measured then. If the Linux gate's timing tests fail while a Windows gate
+runs, take Windows down again.
 
 Each worker builds and tests the workspace on its own.
 `CLIMON2_MUTATION_WORKER_JOBS`, also set in `quality.yml`, gives its Cargo 4
@@ -527,6 +641,71 @@ nears 8.4 GB, and 6 of them filled the VM's disk. So every gate builds its
 workers without debug info, which halves that.
 
 Change the values in `quality.yml` to resize either.
+
+## Test programs at once
+
+Cargo builds each crate's unit tests, and each file in its `tests/` folder,
+into a **test program**, and `cargo test` runs a workspace's test programs one
+after another. climon2 has about 300, and most of their time goes on waiting
+for the daemons, relays and terminals they start. Run that way on the 32-CPU
+Omarchy PC, the suite took eleven minutes with one or two CPUs busy, and a
+gate runs the suite at least seven times.
+
+So on Linux the gate runs its test programs several at once, with
+`tools/parallel-tests.py`. The script has Cargo build and start every test
+program as usual, but under a test runner that only notes the program, with
+the folder, environment and arguments Cargo gave it. It then runs the noted
+programs at once, each exactly as noted. Cargo still runs the documentation
+tests itself. The whole suite then takes about a minute and a half.
+
+| Variable | Usual value | What it sets |
+| --- | --- | --- |
+| `CLIMON2_GATE_TEST_JOBS` | 8 | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 shared among the workers: 12 each for 2 workers, 3 each for 8 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+
+Setting either to `0` gives that part of the gate back to `cargo test`. On
+Windows and macOS nothing changes unless a variable is set: neither has been
+measured. `cargo xtask test` alone still uses `cargo test`.
+
+The workers share 24 because more fails tests. With 32, the hub monitor in an
+end-to-end test could not confirm its clients' shutdown inside its ten-second
+deadline and exited 125. With 64, the PC's load average passed 250 and every
+suite of a load round failed on tests that ran out of time. Fewer workers with more programs
+each make the gate's unloaded runs of the suite faster, since those runs use
+a worker's number. So the Linux gate has two workers, in `quality.yml` and
+when `CLIMON2_MUTATION_WORKERS` is unset (owner decision, 2026-12-02): the
+same gate of 10 mutants took 41 minutes with eight workers and under 20 with
+two.
+
+A mutant's run stops at its first failing test program and ends the others,
+so a killed mutant costs no more than that program.
+
+Each test program also has a timeout of its own there. The run that measures
+the stage timeouts notes how long each program takes, and each gets 10 times
+its longest run, and at least ten seconds. A mutant that makes one program
+hang is then killed at that program's timeout. Without it the mutant waited
+out its stage's, which is 10 times the run of every program in the stage: 36
+seconds for the library tests and 288 for the monitor's integration tests, in
+a gate where 15 of 113 mutants hung. The load rounds run their suites under
+the same program timeouts, so a program that load alone would push past its
+timeout fails the measurement before any mutant runs.
+
+### A second for a crate's unit tests
+
+A crate's unit tests, run together as one test program, should take no more
+than a second on an idle machine. A mutant that makes that program wait (a
+test waiting out its give-up limit, say) is killed only at 10 times the
+program's run, and a program that takes a second already has the least
+timeout, ten seconds. Every second more is ten seconds more for each such
+mutant: one 2.4-second unit test cost a gate of 249 mutants about ten
+minutes, twice, before anyone saw it.
+
+So while the gate measures its library stage it reports each unit-test
+program over the second, with its slowest tests, as a line that starts
+`Slow unit tests:`. It is a warning, not a failure. On 2026-12-02 two
+programs are over: the relay's (2.4 s, one test) and the monitor's (1.4 s,
+its supervisor's shutdown tests, 1.1 s each). Pace a slow unit test by an
+event, or move its wait onto a clock the test moves.
 
 ## The Mac's test threads
 

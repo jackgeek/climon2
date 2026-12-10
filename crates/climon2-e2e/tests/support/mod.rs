@@ -4,12 +4,23 @@ pub mod control;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
+/// Only the Pair-layer suites use these (#501).
+#[allow(dead_code)]
+pub mod pair;
 /// Only the passive-connection suites use it (#93).
 #[allow(dead_code)]
 pub mod passive;
+/// Only the Pair-layer suites that drive remote sessions use it.
+#[allow(dead_code)]
+pub mod remote;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
+
+/// The on-path proxy and the link peer stand-in, which build on every
+/// platform (#550). Only the Pair-layer suites use them.
+#[allow(unused_imports)]
+pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
 use climon2_test_term::{Isolation, Modes, Terminal, bin_path, process_command};
@@ -24,8 +35,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-// A failed handoff can spend both the five-second startup and leave budgets.
-pub const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a test waits for an effect before it gives up. A gate runs these tests on
+/// a loaded machine, where a process can get little CPU for seconds at a time, so the
+/// limit only ends a hung test: a passing test goes on as soon as the effect appears.
+/// It is no bound on the product, and no wait for something not to happen.
+pub const TIMEOUT: Duration = Duration::from_secs(300);
 /// The escape prefix, Ctrl+], then `d`.
 #[allow(dead_code)]
 pub const DETACH: &[u8] = b"\x1dd";
@@ -52,7 +66,20 @@ impl Installed {
         } else {
             let binary = bin_path("c2");
             let payload = Payload::from_siblings(binary.parent().unwrap(), VERSION).unwrap();
-            install(&payload, &installed.home()).unwrap();
+            // The installer writes every file itself, and a child forked by
+            // another test thread holds each descriptor it inherited until
+            // it execs: Linux refuses to execute a file any process holds
+            // open for writing (ETXTBSY). So it installs where nothing is
+            // run, and only an external `cp` writes the executable home.
+            let staged = installed.directory.path().join("staged");
+            install(&payload, &staged).unwrap();
+            let copied = Command::new("cp")
+                .arg("-a")
+                .arg(&staged)
+                .arg(installed.home())
+                .status()
+                .unwrap();
+            assert!(copied.success(), "cp -a {}: {copied}", staged.display());
         }
         assert_eq!(
             fs::read_to_string(installed.home().join("current")).unwrap(),
@@ -161,6 +188,12 @@ impl Package {
     }
 
     pub fn client_pid(&self) -> i32 {
+        self.pid_of("climon2-client")
+    }
+
+    /// The process of this package's isolation that runs the executable
+    /// `name`.
+    pub fn pid_of(&self, name: &str) -> i32 {
         self.pids()
             .into_iter()
             .find(|pid| {
@@ -170,9 +203,9 @@ impl Package {
                     .unwrap();
                 Path::new(String::from_utf8_lossy(&output.stdout).trim())
                     .file_name()
-                    .is_some_and(|name| name == "climon2-client")
+                    .is_some_and(|comm| comm == name)
             })
-            .expect("installed client owns the outer PTY")
+            .unwrap_or_else(|| panic!("no {name} runs"))
     }
 
     pub fn bash(&self, bash: &Path) -> CommandBuilder {
@@ -522,6 +555,7 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-daemon"),
         format!("{root}/{version}/climon2-client"),
         format!("{root}/{version}/climon2-monitor"),
+        format!("{root}/{version}/climon2-relay"),
         format!("{root}/{version}/{LIBRARY}"),
         format!("{root}/LICENSE"),
         format!("{root}/README.md"),

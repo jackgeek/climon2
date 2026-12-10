@@ -34,7 +34,9 @@ use mutation_slice::{Selection, Slice};
 const HELP: &str = "\
 Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
-check runs test, append-only fixtures, tooling proofs, coverage, crapper, mutation-load measurement and mutation.
+check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
+measurement and mutation. It runs the workspace tests in its coverage run and again, built
+without coverage, before it mutates, so it leaves out test's own run of them.
 check is the ticket gate: 1 load round, then mutation of only the functions, consts and statics
 added or changed since the merge base of CLIMON2_MUTATION_BASE (default HEAD) and HEAD, and of
 the functions in the same file that name a changed struct, enum, const, static or type;
@@ -51,7 +53,8 @@ test runs the Windows source-ownership check, then fmt, clippy and workspace tes
 including packaged acceptance, plus ShellCheck.
 windows-changed prints whether the changes since the merge base of <base> and HEAD must run
 the Windows Test and Quality jobs whatever CLIMON2_WINDOWS_TESTS says.
-Before the workspace tests it runs the monitor's build test alone, against its plain binary.
+Before the workspace tests it runs the monitor terminal interface's build test alone, against
+its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
 mutation-probe runs the sentinel, whose one checked mutant must be killed and one unchecked
 mutant survive, then checks real-binary worker isolation.
@@ -79,7 +82,8 @@ mutate --mutate-slice <k> mutates the whole shipped files in slice k of 10, chos
 each file's path; main mutates the next slice on each squash-merge.
 On Windows it tests only what builds there, after the sentinel and a probe that a killed
 process keeps its coverage. Windows builds no check, tooling-probe or release-check.
-Each load round runs 8 workspace suites at once before mutating, even with nothing to mutate;
+Each load round runs a workspace suite for every mutation worker at once (2 on Linux, 8
+elsewhere) before mutating, even with nothing to mutate;
 mutate skips it. Logs remain in target/flake-logs.
 Cross-architecture execution of the same final archive is enforced in CI.";
 
@@ -229,39 +233,61 @@ fn check(options: CheckOptions) -> io::Result<()> {
         return quality::plan(workspace_root(), options.selection(), options.scope());
     }
     fixtures::check(workspace_root())?;
-    test()?;
+    // No workspace tests here: the gate's coverage run is `cargo test --workspace
+    // --locked` too, and its stage-timeout measurement, or with nothing to mutate its
+    // load measurement, runs the suite once more built without coverage.
+    source_checks()?;
     quality::probe(workspace_root())?;
     quality::tooling_probe(workspace_root())?;
     quality::check(workspace_root(), options.selection(), options.scope())
 }
 
+/// The Cargo steps of `cargo xtask test` before its workspace tests, which the gate
+/// (`cargo xtask check`) runs too.
+const SOURCE_STEPS: [&[&str]; 3] = [
+    &["fmt", "--all", "--", "--check"],
+    &[
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    // Alone, the monitor's terminal interface builds its binary without
+    // test hooks; workspace tests that follow in the same build rebuild
+    // the hooked sibling in its place.
+    &[
+        "test",
+        "-p",
+        "climon2-monitor-tui",
+        "--locked",
+        "--test",
+        "build",
+    ],
+];
+/// `cargo xtask test`'s own run of the workspace tests, its last step.
+const WORKSPACE_TESTS: &[&str] = &["test", "--workspace", "--locked"];
+
 fn test() -> io::Result<()> {
+    source_checks()?;
+    cargo_steps(&[WORKSPACE_TESTS])
+}
+
+/// What `cargo xtask test` checks before its workspace tests: the Windows
+/// source-ownership check, ShellCheck, then [`SOURCE_STEPS`].
+fn source_checks() -> io::Result<()> {
     let root = workspace_root();
     windows_source::check(root)?;
     quality::run(Command::new("shellcheck").arg(root.join("install.sh")))?;
-    for args in [
-        &["fmt", "--all", "--", "--check"][..],
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        // Alone, the monitor package builds its binary without test hooks; the
-        // workspace tests that follow rebuild the hooked sibling in its place.
-        &[
-            "test",
-            "-p",
-            "climon2-monitor",
-            "--locked",
-            "--test",
-            "build",
-        ],
-        &["test", "--workspace", "--locked"],
-    ] {
+    cargo_steps(&SOURCE_STEPS)
+}
+
+/// Runs each of `steps`, a Cargo command's arguments, in order.
+fn cargo_steps(steps: &[&[&str]]) -> io::Result<()> {
+    let root = workspace_root();
+    for args in steps.iter().copied() {
         eprintln!("> cargo {}", args.join(" "));
         let status = Command::new(env!("CARGO"))
             .args(args)
@@ -332,6 +358,20 @@ mod mutate_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Gate speed-up (owner decision, 2026-12-02): the gate runs the workspace tests in
+    /// its coverage run, which is the same `cargo test` of the same suite, so it makes no
+    /// run of its own of them first. `cargo xtask test` still ends with them.
+    #[test]
+    fn the_gate_leaves_the_workspace_tests_to_its_coverage_run() {
+        let whole_workspace = |step: &[&str]| step[0] == "test" && step.contains(&"--workspace");
+        assert!(!SOURCE_STEPS.iter().any(|step| whole_workspace(step)));
+        assert!(whole_workspace(WORKSPACE_TESTS));
+        let mut covered = vec!["test"];
+        covered.extend(quality::SUITE.iter().flat_map(|selection| selection.iter()));
+        covered.push("--locked");
+        assert_eq!(WORKSPACE_TESTS, covered);
+    }
 
     fn parse(args: &[&str]) -> Option<CheckOptions> {
         CheckOptions::parse(&args.iter().map(OsString::from).collect::<Vec<_>>())

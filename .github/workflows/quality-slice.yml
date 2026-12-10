@@ -167,7 +167,7 @@ jobs:
     timeout-minutes: 300
     # As quality.yml's Linux gate, which shares the PC with the Windows gate.
     env:
-      CLIMON2_MUTATION_WORKERS: "4"
+      CLIMON2_MUTATION_WORKERS: "2"
       CLIMON2_MUTATION_WORKER_JOBS: "4"
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
@@ -243,7 +243,7 @@ jobs:
     timeout-minutes: 150
     # As quality.yml's Windows gate; the runner's .env supplies the rest.
     env:
-      CLIMON2_NATIVE_MUTATION_WORKERS: "2"
+      CLIMON2_NATIVE_MUTATION_WORKERS: "8"
       CLIMON2_MUTATION_WORKER_JOBS: "4"
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"

@@ -5,7 +5,6 @@ mod client;
 mod exec;
 mod kill;
 pub mod list;
-mod monitor;
 #[cfg(unix)]
 #[path = "unix.rs"]
 mod native;
@@ -13,12 +12,15 @@ mod native;
 #[path = "windows.rs"]
 mod native;
 mod ownership;
+mod sibling;
 
 use climon2_core::{
     cli::{CliArgs, CommandArgs},
     layout::{ExecutableLayout, VersionBinary},
     lifetime::Start,
+    monitor::MonitorArgs,
     owner::Refusal,
+    relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
 };
@@ -34,7 +36,8 @@ pub use climon2_core::failure::Failure as Error;
 
 /// Arguments exclude argv[0]. Success is a final status, except a successful
 /// exec that attaches, or attach, which replace this process with the metadata
-/// version's client, and monitor, which replaces it with this version's monitor.
+/// version's client, and monitor and relay, which replace it with this
+/// version's monitor and relay.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
         CliArgs::parse(arguments).map_err(|error| Error::new(error.exit_code(), error))?;
@@ -69,11 +72,12 @@ enum Work {
 }
 
 /// Subcommands that another executable of a version folder carries out: the
-/// client attaches or kills, and the monitor monitors.
+/// client attaches or kills, the monitor monitors and the relay relays.
 enum Handoff {
     Attach(Selector),
     Kill(Selector),
-    Monitor,
+    Monitor(MonitorArgs),
+    Relay(RelayArgs),
 }
 
 fn work(arguments: CliArgs) -> Result<Work, String> {
@@ -88,11 +92,21 @@ fn work(arguments: CliArgs) -> Result<Work, String> {
     }
 }
 
+/// The client's subcommands; the rest go to [`sibling`].
 fn handoff(arguments: CliArgs) -> Result<Handoff, String> {
     match arguments {
         CliArgs::Attach(selector) => Ok(Handoff::Attach(selector)),
         CliArgs::Kill(selector) => Ok(Handoff::Kill(selector)),
-        CliArgs::Monitor => Ok(Handoff::Monitor),
+        other => sibling(other),
+    }
+}
+
+/// The subcommands this version's own monitor and relay carry out; the rest
+/// only present something.
+fn sibling(arguments: CliArgs) -> Result<Handoff, String> {
+    match arguments {
+        CliArgs::Monitor(arguments) => Ok(Handoff::Monitor(arguments)),
+        CliArgs::Relay(arguments) => Ok(Handoff::Relay(arguments)),
         other => Err(presentation(&other)),
     }
 }

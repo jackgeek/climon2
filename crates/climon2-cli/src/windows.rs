@@ -45,7 +45,12 @@ fn run_handoff(handoff: Handoff, force: bool) -> Result<u32, Error> {
             crate::logged(force, |home, _, _| crate::attach::run(home, selector))
         }
         Handoff::Kill(selector) => crate::logged(force, |home, _, _| kill(home, &selector)),
-        Handoff::Monitor => crate::logged(force, |_, _, _| crate::monitor::run()),
+        Handoff::Monitor(arguments) => {
+            crate::logged(force, |_, _, _| crate::sibling::monitor(&arguments))
+        }
+        Handoff::Relay(arguments) => {
+            crate::logged(force, |_, _, _| crate::sibling::relay(&arguments))
+        }
     }
 }
 

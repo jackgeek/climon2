@@ -24,12 +24,12 @@ flowchart TB
             client["climon2-client<br/>client executable"]
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
+            relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
         subgraph planned["Planned executables of version v"]
             web["climon2-web<br/>web monitor executable; planned"]
-            relay["climon2-relay<br/>relay executable on another machine; planned"]
         end
         browser(["Browser with xterm.js<br/>future external consumer"])
 
@@ -38,24 +38,26 @@ flowchart TB
         cli -->|"exec (not --detached) / attach / kill: session version"| client
         cli -->|"hello probes for discovery"| daemon
         daemon -->|"runs on session PTY"| command
-        cli -->|"monitor / m: execs own version"| monitor
+        cli -->|"monitor / m, and monitor pair: execs own version"| monitor
         monitor -->|"hello probes for discovery"| daemon
         monitor -->|"loads session-version library through the shared loader; one owner thread per live session's passive client"| library
         client -->|"attach and kill: loads its own version folder's library through the shared loader; C ABI; current"| library
         library -->|"daemon wire revision 1: passive monitor connections, interactive attachments and Kill; control and display of the selected session"| daemon
-        monitor -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
+        monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
+        monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
+        monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
         cli -.->|"web: execs own version; planned"| web
-        cli -.->|"relay / r: execs own version; planned"| relay
+        cli -->|"relay / r: execs own version"| relay
+        relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
         web -.->|"hello probes for discovery; planned"| daemon
         web -.->|"loads session-version library, as the monitor does; planned"| library
-        relay -.->|"hello probes for discovery on its own machine; planned"| daemon
-        relay -.->|"loads session-version library on its own machine; planned"| library
+        relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
+        relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
         browser -.->|"web view over WebSocket; planned"| web
     end
 
     style web stroke-dasharray: 5 5
-    style relay stroke-dasharray: 5 5
     style browser stroke-dasharray: 5 5
 ```
 
@@ -104,6 +106,7 @@ flowchart TB
             wdaemon["climon2-daemon.exe<br/>described above"]
             wclient["climon2-client.exe<br/>described above"]
             wmonitor["climon2-monitor.exe<br/>described above"]
+            wrelay["climon2-relay.exe<br/>described above"]
             wlibrary[["climon2_client.dll"]]
             conpty[["conpty.dll"]]
             openconsole["OpenConsole.exe"]
@@ -116,6 +119,7 @@ flowchart TB
         wcli -->|"starts detached, outside every job; reads readiness"| wdaemon
         wclient -->|"loads the copy beside itself by exact path; current"| wlibrary
         wmonitor -->|"loads each session version's copy by exact path; never frees it; current"| wlibrary
+        wrelay -->|"loads each session version's copy by exact path; never frees it; current (#548)"| wlibrary
         wdaemon -->|"loads by full path from own folder"| conpty
         conpty -->|"starts from beside the DLL"| openconsole
         openconsole -->|"hosts the session pseudoconsole"| wcommand
@@ -130,7 +134,7 @@ flowchart TB
 | Node | Purpose |
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
-| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe` and waits for it. `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -146,7 +150,7 @@ system's `cmd.exe`, which is not part of the release
 **Current (#319, #329, #327):** the Windows release zip carries `c2.exe`,
 `install.exe` and, in its version folder, `climon2-cli.exe`,
 `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`,
-`climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
+`climon2-relay.exe` (#548), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
 `cargo xtask dist` checks that each file is x86-64 code of its kind and that
 none imports the Visual C++ runtime
 ([Windows packaging](../windows/distribution.md#how-it-is-built)). The download
@@ -362,6 +366,13 @@ so the monitor is always the current version. That handoff between executables
 of one release is not frozen. Since #106 it discovers sessions and loads their
 libraries.
 
+**Current (#490):** the `climon2-monitor` executable is built from the
+monitor's terminal interface package, `climon2-monitor-tui`, which links the
+[monitor library](../../../GLOSSARY.md#sessions) (`climon2-monitor`) statically
+as an ordinary Rust crate. The executable, its name, its place in the version
+folder and every arrow above are unchanged; no dynamic library is added
+([ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md)).
+
 The agreed [embedding design](../protocol/library-embedding.md) loads
 `<executable home>/<session version>/libclimon2_client.dylib` on macOS, or
 `libclimon2_client.so` on x86-64 GNU/Linux, with no release fallback. It uses a versioned C interface, per-instance client threads,
@@ -388,8 +399,7 @@ it, as the diagram shows, and the monitor consumes it through that library
 (#106).
 
 The wire core is independent of the current private Unix socket carrier.
-Three executables are planned, and none is built. A
-[relay](../../../GLOSSARY.md#monitor-links) serves one machine's sessions to a
+A [relay](../../../GLOSSARY.md#monitor-links) serves one machine's sessions to a
 [hub monitor](../../../GLOSSARY.md#monitor-links) on another over a
 [monitor link](../../../GLOSSARY.md#monitor-links) carried by
 [TCP/IP](../protocol/TERMS.md#tcpip). The relay is an ordinary client of its
@@ -401,16 +411,107 @@ terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
 content. The monitor and the web monitor are built on one monitor library, an
 ordinary Rust crate linked into each, so it adds no dynamic library; the
+monitor already is (#490). The
 relay shares only the code that runs client library instances
 ([ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md)). The
-relay's executable and the monitor's are drawn in one version folder for
-brevity, although a relay runs on another machine, from its own install.
+relay's executable and the monitor's are drawn in one version folder, as
+each machine's install has both, although a hub monitor links to a relay
+running on another machine, from that machine's own install.
 Dashed arrows above point from consumer to provider, not in the direction
 [bytes](../protocol/TERMS.md#byte) happen to flow.
 No native client library is assumed inside a browser. Browser authentication
 and transport security remain unresolved;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
-them. No implementation of a relay or a web monitor is claimed.
+them. No implementation of a web monitor is claimed.
+
+**Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
+the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the
+launcher and the current version's CLI, which execs its own version's relay
+with the arguments it was given, as it execs the monitor. The relay binds its
+TCP listener, shows its own screen and stops; since #502 it probes its
+machine's daemons only while a hub monitor is linked, and since #503 it loads
+each session's own version's client library through the shared loader to run
+a client for each session stream its hub monitor opens. Each of those clients
+writes its own log,
+`<climon2 home>/logs/<session-id>/library-<UTC second>-<pid>-<monitor>-<generation>.log`,
+where `<monitor>` is the first 8 hexadecimal digits of the monitor instance ID
+of the monitor that opened the stream
+([#746](https://github.com/jackgeek/climon2/issues/746)). The Windows release ships it as `climon2-relay.exe` (#548), and it runs
+the same on Windows, with a firewall warning when it listens off loopback
+([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
+not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).
+
+**Current (#509):** a relay restarts itself when its installation's
+`current` file names a new version. On macOS and Linux it closes its links,
+gives its terminal back, and execs the launcher with `relay` and its original
+arguments, so the launcher and the new version's CLI start the new version's
+relay in the same process and terminal. The listening socket and the home's
+relay lock stay open across the exec and the new relay takes them over, so the
+port never closes. The Windows form of the restart comes with
+[#551](https://github.com/jackgeek/climon2/issues/551).
+
+**Current (#501):** `c2 monitor pair <host:port>`, or `c2 m p`, reaches the
+current version's monitor executable as bare `c2 monitor` does, with the verb
+and the address. That executable reads the PIN of the relay's
+[link invitation](../../../GLOSSARY.md#monitor-links) and dials the relay over TCP twice: a pairing connection, then
+the first monitor link, which it closes at once. Each machine's own
+`links/` folder records the pairing. The relay accepts both on its
+listener. On Windows the hub monitor runs the same pairing (#549).
+The `links/` folder holds secrets: each end's private key and its remembered
+pairings, in owner-only files. Copying a home, or its `links/` folder, copies
+the keys, and the copy is the same identity as the original.
+
+**Current (#513):** `c2 monitor list`, `edit`, `disconnect`, `reconnect` and
+`forget` reach the same executable the same way. None of them dials: each
+reads or changes the hub monitor's `links/relays.json` and returns, and every
+process that changes that file holds the lock on `links/relays.lock` while it
+does. The same holds on Windows (#549).
+
+**Current (#709):** no monitor holds a home's links. Every monitor of a
+climon2 home dials every relay `links/relays.json` remembers, with the home's
+pairing, and reads that file again every quarter of a second for changes
+that the commands and the other monitors make. `links/monitor.lock` is
+retired: nothing makes, locks or reads it, and one left by an earlier build
+is ignored. Nothing writes or reads `links/links-status.json` either, and
+one left behind is ignored.
+
+**Current (#787 to #791):** each monitor has one store reader. It reads
+`links/relays.json` every 250 milliseconds and at once after its own writes,
+and publishes each look as a whole snapshot that the monitor's link threads
+read, so no link thread reads the store itself. A record has a `reconnects`
+counter, which only a reconnect, by command or by the links dialog, raises
+under the store's lock; a record written before it existed reads as zero. A
+link thread writes a relay's `last_linked_at` only when its snapshot's value
+is over a minute old or absent. A key or pairing file that exists has one of
+three outcomes: read, damaged (opened and found wrong), or unreadable (the
+open or read failed). A failed look keeps the last good snapshot. On Windows
+a failed open, read or replace is retried for one second first.
+
+**Current (#792):** each running monitor writes what each relay's link
+thread last reported to an owner-only file of its own,
+`links/status/<name>.json`, and holds the lock on `links/status/<name>.lock`
+for as long as it runs. `<name>` is all 32 hexadecimal digits of the monitor
+instance ID, so a status file matches the relay's log line for that monitor.
+The `links/status/` folder is owner-only too. The monitor rewrites its file
+on every change and otherwise every 5 seconds, so the file's modification
+time says the monitor still answers. The operating system lets a lock go
+when its holder ends, however it ends, so a file whose lock is free is
+stale: a starting monitor deletes the stale files it finds, and a monitor
+that exits cleanly removes its own file, then its lock. A monitor that
+can't write its file runs on and tries again at every beat.
+
+**Current (#793):** `c2 monitor list` reads `links/relays.json` and every
+status file whose monitor runs, and gives one row per running monitor per
+relay. It tests each lock with a shared try-lock, which no monitor can take
+meanwhile and any number of `list` runs share, so it never takes a
+monitor's lock and two runs never take each other for a monitor. It makes,
+changes and deletes nothing in `links/status/`.
+
+**Current (#503):** a hub monitor opens one session stream over the monitor
+link for each remote session it starts a client for, and drives that session
+through it as it drives a local one through its own client library. The relay
+runs one client instance of the session's own version for each stream, on its
+own machine, so the hub monitor loads none of the relay's releases.
 
 `c2 exec --detached` returns after daemon-confirmed creation without
 starting an interactive client: the CLI starts the daemon, passing the kept

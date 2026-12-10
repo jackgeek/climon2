@@ -22,6 +22,9 @@ use unix as native;
 mod native;
 
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// The most general logs one process opens in one role within one second:
+/// once per program it becomes by exec.
+const APART: u32 = 100;
 
 #[derive(Clone, Copy)]
 pub enum Role {
@@ -29,16 +32,15 @@ pub enum Role {
     Daemon,
     Client,
     Monitor,
+    Relay,
 }
 
 impl Role {
+    /// Each role's name, in declaration order.
+    const NAMES: [&'static str; 5] = ["cli", "daemon", "client", "monitor", "relay"];
+
     fn name(self) -> &'static str {
-        match self {
-            Self::Cli => "cli",
-            Self::Daemon => "daemon",
-            Self::Client => "client",
-            Self::Monitor => "monitor",
-        }
+        Self::NAMES[self as usize]
     }
 
     /// The log of one process in this role: its role, UTC second and pid, so
@@ -66,6 +68,19 @@ pub fn timestamp() -> io::Result<Timestamp> {
     text.parse().map_err(io::Error::other)
 }
 
+/// Whether `opened` failed because its name is another log's.
+fn taken(opened: &io::Result<LogFile>) -> bool {
+    opened
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
+}
+
+/// `name`, a log's file name, with `-<number>` before its `.log`.
+fn numbered(name: &str, number: u32) -> String {
+    let stem = name.strip_suffix(".log").unwrap_or(name);
+    format!("{stem}-{number}.log")
+}
+
 fn file_stamp(at: SystemTime) -> io::Result<String> {
     OffsetDateTime::from(at)
         .format(format_description!(
@@ -88,7 +103,7 @@ pub fn library_log_name(at: SystemTime, pid: u32) -> io::Result<String> {
 
 fn session_log_name(role: Role) -> io::Result<String> {
     match role {
-        Role::Client | Role::Monitor => {
+        Role::Client | Role::Monitor | Role::Relay => {
             role.process_log_name(SystemTime::now(), std::process::id())
         }
         Role::Cli | Role::Daemon => Ok(format!("{}.log", role.name())),
@@ -96,12 +111,13 @@ fn session_log_name(role: Role) -> io::Result<String> {
 }
 
 /// The CLI's general log is named by its UTC second and pid alone. Any other
-/// role's is a process log: the monitor runs under the pid of the CLI that
-/// exec'd it, possibly within the same second, so its log is named apart.
+/// role's is a process log: the monitor and the relay run under the pid of
+/// the CLI that exec'd them, possibly within the same second, so their logs
+/// are named apart.
 fn general_log_name(role: Role, at: SystemTime, pid: u32) -> io::Result<String> {
     match role {
         Role::Cli => Ok(format!("{}-{pid}.log", file_stamp(at)?)),
-        Role::Daemon | Role::Client | Role::Monitor => role.process_log_name(at, pid),
+        Role::Daemon | Role::Client | Role::Monitor | Role::Relay => role.process_log_name(at, pid),
     }
 }
 
@@ -111,16 +127,40 @@ fn general_log_name(role: Role, at: SystemTime, pid: u32) -> io::Result<String> 
 /// monitor's own general log and from the session's other generations, even
 /// within one second (#116's retries). The library creates the file itself.
 pub fn library_log(home: &Path, id: &SessionId, generation: u64) -> io::Result<PathBuf> {
+    instance_log(home, id, &generation.to_string())
+}
+
+/// Where a relay's library instance for session `id` logs, for the linked
+/// monitor whose monitor instance ID starts `monitor`, in that monitor's
+/// connection `generation`: a new
+/// `library-<stamp>-<pid>-<monitor>-<generation>.log`, as [`library_log`]
+/// makes one. Two monitors of one hub home count their generations apart,
+/// so they may open one session in the same second with the same
+/// generation: the monitor in the name keeps their logs apart (#746).
+pub fn relayed_library_log(
+    home: &Path,
+    id: &SessionId,
+    monitor: &str,
+    generation: u64,
+) -> io::Result<PathBuf> {
+    instance_log(home, id, &format!("{monitor}-{generation}"))
+}
+
+/// A library instance's log for session `id` in `home`, its name ending in
+/// `instance`, in that session's private log directory, which this creates.
+fn instance_log(home: &Path, id: &SessionId, instance: &str) -> io::Result<PathBuf> {
     let logs = home.join("logs");
     crate::private::private_directory(&logs)?;
     let directory = logs.join(id.as_str());
     crate::private::private_directory(&directory)?;
-    let name = format!(
-        "library-{}-{}-{generation}.log",
-        file_stamp(SystemTime::now())?,
-        std::process::id()
-    );
+    let name = instance_log_name(SystemTime::now(), std::process::id(), instance)?;
     Ok(directory.join(name))
+}
+
+/// The name of the log of the library instance `instance` that the process
+/// `pid` creates at `at`.
+fn instance_log_name(at: SystemTime, pid: u32, instance: &str) -> io::Result<String> {
+    Ok(format!("library-{}-{pid}-{instance}.log", file_stamp(at)?))
 }
 
 impl LogFile {
@@ -149,10 +189,32 @@ impl LogFile {
         Self::general_as(home, Role::Monitor)
     }
 
+    /// The relay's general log, named apart from the CLI's.
+    pub fn relay(home: &Path) -> io::Result<Self> {
+        Self::general_as(home, Role::Relay)
+    }
+
     fn general_as(home: &Path, role: Role) -> io::Result<Self> {
+        Self::general_named(home, role, SystemTime::now(), std::process::id())
+    }
+
+    /// The general log of process `pid` in `role`, opened at `at`. A
+    /// process keeps its pid when it becomes another program by exec, as
+    /// the relay does when it restarts for an upgrade (#509), so within one
+    /// second the same name may be taken: the next of `-2`, `-3` and so on
+    /// before `.log` that is free is used instead, and no log is reopened.
+    fn general_named(home: &Path, role: Role, at: SystemTime, pid: u32) -> io::Result<Self> {
         crate::private::private_directory(&home.join("logs"))?;
-        let name = general_log_name(role, SystemTime::now(), std::process::id())?;
-        Self::open(&home.join("logs/general"), &name, role)
+        let name = general_log_name(role, at, pid)?;
+        let directory = home.join("logs/general");
+        let mut opened = Self::open(&directory, &name, role);
+        for number in 2..=APART {
+            if !taken(&opened) {
+                break;
+            }
+            opened = Self::open(&directory, &numbered(&name, number), role);
+        }
+        opened
     }
 
     pub fn session(
@@ -320,5 +382,102 @@ fn prune_root(home: &Path, root: &Path, now: SystemTime) -> io::Result<()> {
 pub fn prune(home: &Path, now: SystemTime) {
     if let Err(error) = prune_logs(home, now) {
         tracing::warn!(errno = error.raw_os_error(), "log pruning failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #509: a process that becomes another climon2 program by exec keeps
+    /// its pid, as the relay's upgrade restart does through the launcher
+    /// and the CLI. Within one second each general log the same pid opens
+    /// in a role is named apart, never reopened, and keeps its own header.
+    #[test]
+    fn a_pid_that_opens_its_general_log_again_within_a_second_gets_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        for (role, prefix) in [(Role::Cli, ""), (Role::Relay, "relay-")] {
+            let opened: Vec<_> = (0..3)
+                .map(|_| LogFile::general_named(home.path(), role, at, 41).unwrap())
+                .collect();
+            let names: Vec<_> = opened
+                .iter()
+                .map(|log| log.path().file_name().unwrap().to_str().unwrap().to_owned())
+                .collect();
+            let stamp = format!("{prefix}20270115T080000Z-41");
+            assert_eq!(
+                names,
+                [
+                    format!("{stamp}.log"),
+                    format!("{stamp}-2.log"),
+                    format!("{stamp}-3.log")
+                ]
+            );
+            for log in &opened {
+                let header = fs::read_to_string(log.path()).unwrap();
+                assert_eq!(header.lines().count(), 1, "{header}");
+                assert!(
+                    header.contains(&format!("role={} pid=", role.name())),
+                    "{header}"
+                );
+            }
+        }
+    }
+
+    /// A monitor's library log is named by its second, its pid and its
+    /// connection generation; a relay's by the linked monitor too, so two
+    /// monitors of one hub home that open one session in the same second
+    /// with the same generation get logs of their own (#746). Each is in
+    /// the session's log directory, which is created.
+    #[test]
+    fn a_library_log_is_named_for_its_instance_and_a_relays_for_its_monitor_too() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(
+            instance_log_name(at, 41, "aabbccdd-7").unwrap(),
+            "library-20270115T080000Z-41-aabbccdd-7.log"
+        );
+        let home = tempfile::tempdir().unwrap();
+        let id: SessionId = "00000000-0000-4000-8000-000000000001".parse().unwrap();
+        let directory = home.path().join("logs").join(id.as_str());
+        let pid = std::process::id();
+        let own = library_log(home.path(), &id, 7).unwrap();
+        assert!(directory.is_dir());
+        let name = |log: &Path| log.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(own.parent(), Some(&*directory));
+        assert!(name(&own).starts_with("library-2"), "{own:?}");
+        assert!(name(&own).ends_with(&format!("Z-{pid}-7.log")), "{own:?}");
+        let relayed = |monitor| relayed_library_log(home.path(), &id, monitor, 7).unwrap();
+        let (one, other) = (relayed("aabbccdd"), relayed("11223344"));
+        assert_eq!(one.parent(), Some(&*directory));
+        assert!(name(&one).starts_with("library-2"), "{one:?}");
+        assert!(
+            name(&one).ends_with(&format!("Z-{pid}-aabbccdd-7.log")),
+            "{one:?}"
+        );
+        assert!(
+            name(&other).ends_with(&format!("Z-{pid}-11223344-7.log")),
+            "{other:?}"
+        );
+    }
+
+    /// One second's names run out after the hundredth: then the open
+    /// fails as taken, and no log is reopened.
+    #[test]
+    fn a_hundred_general_logs_in_one_second_are_the_most_one_pid_opens() {
+        let home = tempfile::tempdir().unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        for _ in 0..100 {
+            LogFile::general_named(home.path(), Role::Relay, at, 41).unwrap();
+        }
+        let last = home
+            .path()
+            .join("logs/general/relay-20270115T080000Z-41-100.log");
+        let before = fs::read(&last).unwrap();
+        let error = LogFile::general_named(home.path(), Role::Relay, at, 41)
+            .err()
+            .expect("no name is left");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&last).unwrap(), before);
     }
 }

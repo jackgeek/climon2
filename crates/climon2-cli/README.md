@@ -1,17 +1,19 @@
 # climon2-cli
 
 CLI orchestration for `exec [--force] [--keep] [--detached] [--nested] COMMAND [ARG...]`, `attach SESSION-ID`,
-`kill SESSION-ID`, `list [--json]`, `monitor` and `home [release]`. Each command has a
-single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `h`; `r` is
-reserved for `relay`), `-n` is the short form of `--nested`, and help has
-only `--help` (#287). The usage string is
-`usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] | home|h [release [--force]]`.
+`kill SESSION-ID`, `list [--json]`, `monitor`, `relay` and `home [release]`. Each command has a
+single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `r`, `h`), `-n` is the short form of
+`--nested` (#139), and help has only `--help` (#287). exec's options come
+before the command, in any order, each at most once. `--force` (ADR 0014) is one of exec's options and the first argument of
+attach, kill, list, monitor and relay. The usage string is
+`usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]`.
 
 `run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error>`
 excludes argv[0]. `Error` exposes `code`, `message`, and optional absolute `logs`.
 A successful ordinary or `--keep` exec, or attach, replaces the CLI process with
 the metadata version's client; a successful detached exec returns 0; a successful monitor
-replaces it with the CLI's own version's `climon2-monitor`. Usage errors
+or relay replaces it with the CLI's own version's `climon2-monitor` or
+`climon2-relay`. Usage errors
 (including a malformed session selector) are 2; climon2 failures are 125; daemon
 startup preserves 126/127.
 
@@ -154,7 +156,10 @@ reattaches restored, and gives the outer shell 7 on `exit 7` and
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the
-session's command starts in). On Unix `climon2-test-term` enables it; on
+session's command starts in). It also turns on `climon2-platform`'s
+`test-hooks`, whose `CLIMON2_PROMPT_TRACE=<path>` makes the Windows prompt
+append a line to that file for each console input record it takes, so a test
+whose key started nothing can say whether the key reached the prompt. On Unix `climon2-test-term` enables it; on
 Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
@@ -242,6 +247,15 @@ it, passing no arguments or envelope: the handoff is between executables of one
 release and is not frozen. If that fails it reports
 `cannot start the climon2 <version> monitor: …` with 125. The monitor resolves
 the home and reads its configuration itself.
+
+Relay (#499) takes one flag, `--listen <ip>:<port>`, whose value is an IP
+literal and a port; anything else is a usage error (2). After the common
+general log is opened, it finds `<executable home>/<own version>/climon2-relay`
+the same way and replaces the CLI with it, passing the flag on as it was
+parsed. If that fails it reports `cannot start the climon2 <version> relay: …`
+with 125. The relay reads `relay.listen`, needs a terminal and takes the
+home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
+Tested by `tests/relay.rs`, with a recording relay in a version folder.
 
 Kill never reads configuration. It selects one live session the same way,
 requires the `kill` and `client-startup-v1` capabilities, and spawns that
@@ -392,3 +406,91 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | WIN-09 Contract: Ctrl+Break under the Windows Terminal model ends a program using the default handler and the shell survives (#326) | `tests/packaged_windows.rs`: `ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives` |
 | WIN-10 Contract: `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the client, the CLI and the launcher | `tests/packaged_windows.rs`: `full_width_statuses_pass_through_the_client_the_cli_and_the_launcher` |
 | WIN-11 Contract: `exec` from a working directory over 260 characters exits 126 | `tests/exec_windows.rs`: `exec_from_a_working_directory_over_260_characters_exits_126` |
+
+## Monitor link scenarios on Windows (#550, #551, #552)
+
+The Pair layer of the monitor link scenarios on Windows: a packaged relay
+and packaged hub monitors, each in its own climon2 home, over loopback,
+with real session daemons behind the relay, under the Windows Terminal
+model. The Relay layer rows are the packaged relay run from `pwsh` under
+both host models (`tests/relay_windows.rs`). The scenarios are
+`docs/for-humans/behaviour/monitor-link/acceptance.md`'s; each test's doc
+comment names the scenarios it proves.
+
+| Scenario | Named test |
+|---|---|
+| PAIR-01 Pair: `c2 monitor pair` pairs and then links, reports paired only once the first pinned-key link succeeds, and the links dialog pairs | `tests/pair_windows.rs`: `pair_01_c2_monitor_pair_pairs_and_then_links`, `pair_01_a_relay_whose_first_link_fails_is_not_reported_as_paired`; `tests/dialog_windows.rs`: `pair_09_the_dialog_pairs_names_and_pairs_again` |
+| PAIR-04 Pair: each pairing failure is named, by command with 125 and in the links dialog, and an edited share fails the pairing | `tests/pair_windows.rs`: `pair_04_each_failure_is_named_with_125`, `pair_04_an_edited_share_fails_the_pairing`; `tests/dialog_windows.rs`: `pair_09_the_dialog_pairs_names_and_pairs_again` |
+| PAIR-07 Pair: a hub monitor stopped before its first link is kept by the relay and remembers nothing | `tests/pair_windows.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
+| PAIR-08 Pair: only a successful pairing replaces the link | `tests/pair_windows.rs`: `pair_08_only_a_successful_pairing_replaces_the_link` |
+| PAIR-09 Pair: naming, free suffixes, a full store and a full relay, pairing again with only a PIN, and the dialog's form | `tests/commands_windows.rs`: `pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling`, `pair_09_a_full_relay_refuses_with_a_reason_the_command_gives`; `tests/forget_windows.rs`: `sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin`; `tests/dialog_windows.rs`: `pair_09_the_dialog_pairs_names_and_pairs_again` |
+| PAIR-10 Pair: the PIN comes only from the prompt or stdin | `tests/pair_windows.rs`: `pair_10_the_pin_comes_only_from_the_prompt_or_stdin` |
+| RLY-01 Relay: `c2 relay` binds its listener at the start and shows the port bound, under each host model | `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code` |
+| RLY-02-W Relay: the menu's stop ends the relay with 0, a Ctrl+C or Ctrl+Break event with 130 and closing its console with 129, each closing a linked stand-in's link as stopping, under each host model | `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code`, `console_events_stop_the_relay_with_130_under_windows_terminal`, `console_events_stop_the_relay_with_130_under_vs_code`, `closing_the_console_stops_the_relay_with_129_under_windows_terminal`, `closing_the_console_stops_the_relay_with_129_under_vs_code` |
+| RLY-02-W Pair: each stop of a packaged relay closes a packaged hub monitor's link as stopping | `tests/pair_windows.rs`: `rly_02_w_each_stop_closes_a_hub_monitors_link_as_stopping` |
+| RLY-03 Relay: `--listen` with port 0 binds the port Windows picked, under each host model | `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code` |
+| WLNK-08 Relay: `c2 relay` and `c2 r` run the installed product's own `climon2-relay.exe` (from the release zip in the archive run), and a version without one fails naming it | `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code`, `a_version_without_a_relay_fails_naming_the_version` |
+| WLNK-04 Relay supplement: a closed console, not the sign-out and shutdown events themselves, stops a linked relay with 129 after it sends the link's Close | `tests/relay_windows.rs`: `closing_the_console_stops_the_relay_with_129_under_windows_terminal`, `closing_the_console_stops_the_relay_with_129_under_vs_code` |
+| WLNK-05 Relay: on loopback the packaged relay warns of no firewall (the address that is not loopback is the relay's unit tests') | `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code` |
+| AUTH-01 Pair: a remembered hub monitor links with no prompt and is shown | `tests/authority_windows.rs`: `auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown` |
+| AUTH-02 Pair: a second remembered hub monitor is refused as busy and the link stays | `tests/authority_windows.rs`: `auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason` |
+| AUTH-03 Relay and Pair: cut, hold, accept and stop each close with their reason | `tests/authority_windows.rs`: `auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason` |
+| AUTH-04 Pair: a held relay refuses every hub monitor as on hold and keeps every pairing | `tests/authority_windows.rs`: `auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason` |
+| AUTH-05 Pair: a disconnected relay stays disconnected until reconnected | `tests/authority_windows.rs`: `auth_05_a_disconnected_relay_stays_disconnected_until_reconnected` |
+| AUTH-06 Relay and Pair: the relay shows the linked hub monitor and the sessions it serves | `tests/authority_windows.rs`: `auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown` |
+| STO-01 Pair: each side keeps its pairing in its own files | `tests/security_windows.rs`: `sto_01_each_side_keeps_its_pairing_in_its_own_files` |
+| STO-03 Pair: a forgotten hub monitor stops redialling, whether linked or offline, and so does every running monitor of its home | `tests/forget_windows.rs`: `sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin`, `sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial`; `tests/shared_home_windows.rs`: `home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home` |
+| STO-04 Pair: forgetting a relay by command, linked or unreachable | `tests/forget_windows.rs`: `sto_04_forgetting_a_linked_relay_closes_its_link_and_the_relay_drops_it`, `sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry` |
+| STO-05 Pair (#709): two monitors of one home each have the full links dialog and the ordinary strip, and each applies a pairing, a disconnect, a reconnect, an edit and a forget made in either dialog to its own link; an edit form writes only the fields its user changed; an edit of a relay forgotten meanwhile is refused as no longer remembered; no `links\monitor.lock` is made and one left behind is ignored; each running monitor keeps a status file and a lock of its own in `links\status\` and leaves neither once it leaves (#792). The tests wait for each effect with no time bound: the second STO-05 allows is the monitor library's to show | `tests/commands_windows.rs`: `sto_05_every_monitor_has_the_full_dialog_and_follows_each_change`, `sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused`, `sto_06_every_running_monitor_acts_on_each_command` |
+| STO-06 Pair: every running monitor acts on each change to the store, and dials a relay paired while it runs | `tests/commands_windows.rs`: `sto_06_every_running_monitor_acts_on_each_command`, `cmd_03_each_command_changes_the_store_and_the_running_monitor_acts`, `sto_06_a_relay_paired_while_a_monitor_runs_is_dialled` |
+| HOME-01 Pair (#709): two packaged monitors of one home list a relay's sessions over a link each, with a stream each to every session; each takes control of one session in turn and the most recent takeover wins; each types, resizes, kills and deletes | `tests/shared_home_windows.rs`: `home_01_two_monitors_of_one_home_each_drive_a_remote_session` |
+| HOME-02 Pair (#709, #763): a monitor that exits, one killed outright and one suspended leave the controlling monitor in control and the relay linked, and a monitor started later links with no PIN. In a test build the relay's and the monitors' clocks stand still, so the suspended monitor's link is kept at 14.999 seconds and lost at 15, and the controlling one's, heard in between, is kept | `tests/shared_home_windows/faults.rs`: `home_02_other_monitors_ending_leave_the_controlling_one_untouched` |
+| HOME-05 Pair (#709) and LIM-09 as amended: a stream refused for want of room awaits resources in its own monitor only, and is admitted once the other monitor leaves | `tests/shared_home_windows.rs`: `home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only` |
+| HOME-06 Pair (#709): a cut, a hold, a stop, a forget, an upgrade restart and a new pairing reach every monitor of the home, a second hub home is refused as busy while one connection is up, and a new pairing's reservation admits every monitor of its home and nobody else | `tests/shared_home_windows.rs`: `home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home`, `home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home`, `home_06_a_new_pairing_closes_every_link_of_the_home_as_replaced`, `home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again` |
+| HOME-08 Pair (#710): a pairing made by command with no monitor running links a monitor started later, and two started after every monitor was closed, with no PIN; when the home last linked never moves backwards, and both monitors' dialogs and `list` show the same last-linked day (#791); after pairing again both linked monitors redial at once with the new pairing, on clocks that stand still in a test build, and the name and address are kept. The dialog pairing with two monitors running is STO-05's | `tests/shared_home_windows.rs`: `home_08_a_pairing_outlives_every_monitor_of_its_home`, `home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once` |
+| HOME-09 Pair (#710): a home forgotten while its monitors wait to dial a relay on hold is learnt by the first monitor to dial, and every other monitor, one started later too, shows `Pair again` and dials no more, on clocks that stand still in a test build; one new pairing links them all. A forget while several are linked is HOME-06's | `tests/shared_home_windows.rs`: `home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home`, `home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home` |
+| STO-05 Pair (#762): a dial under way to a relay that does not answer is abandoned on a disconnect and on a forget, on a clock that stands still in a test build, so nothing but the store ends it | `tests/shared_home_windows.rs`: `sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget` |
+| STO-05 Pair (#790): two monitors waiting to redial a restarted relay both dial at once on `c2 monitor reconnect`, and again on Reconnect in one monitor's links dialog, each raising the record's `reconnects` counter; an address edit abandons a dial under way to an address that does not answer and links with the new one, and an edit while linked keeps the link. Clocks stand still in a test build | `tests/shared_home_windows/reconnects.rs`: `sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once`, `sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link` |
+| SEC-01 Pair: two links of one pairing share no key or ciphertext | `tests/security_windows.rs`: `sec_01_two_links_of_one_pairing_share_no_key_or_ciphertext` |
+| SEC-02 Pair: an altered transport unit ends the link and the hub monitor redials | `tests/security_windows.rs`: `sec_02_an_altered_unit_ends_the_link_and_the_hub_monitor_redials` |
+| SEC-06 Pair: only the pinned key links, wherever the relay is | `tests/security_windows.rs`: `sec_06_only_the_pinned_key_links_wherever_the_relay_is` |
+| SEC-07-W Pair: a second account that is not an administrator opens nothing of either home, the hub monitor's status folder, status file and lock included (#792) | `tests/security_windows.rs`: `sec_07_w_a_second_account_opens_nothing_of_either_home` |
+| SEC-09 Pair: a stolen invitation pairs once, and a forgotten thief links nothing | `tests/forget_windows.rs`: `sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing` |
+| SEC-10 Relay and Pair: the blanket checks, which every Windows home with a `links` folder makes when it is dropped (`support::Home`), in every test of `tests/pair_windows.rs` and each of `tests/relay_windows.rs` that runs the packaged relay | `tests/pair_windows.rs`: `pair_01_c2_monitor_pair_pairs_and_then_links`, `pair_04_each_failure_is_named_with_125`, `pair_04_an_edited_share_fails_the_pairing`, `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay`, `pair_10_the_pin_comes_only_from_the_prompt_or_stdin`, `pair_01_a_relay_whose_first_link_fails_is_not_reported_as_paired`, `pair_08_only_a_successful_pairing_replaces_the_link`, `rly_02_w_each_stop_closes_a_hub_monitors_link_as_stopping`; `tests/relay_windows.rs`: `the_relay_listens_and_stops_from_its_menu_under_windows_terminal`, `the_relay_listens_and_stops_from_its_menu_under_vs_code`, `console_events_stop_the_relay_with_130_under_windows_terminal`, `console_events_stop_the_relay_with_130_under_vs_code`, `closing_the_console_stops_the_relay_with_129_under_windows_terminal`, `closing_the_console_stops_the_relay_with_129_under_vs_code` |
+| CMD-01 Pair: each command works by full name and by shortcut, against a running monitor | `tests/commands_windows.rs`: `cmd_03_each_command_changes_the_store_and_the_running_monitor_acts` |
+| CMD-02 Pair: an address edit by command, to a host name, dials at once | `tests/gaps_windows.rs`: `loss_08_an_address_edit_by_command_dials_at_once` |
+| CMD-03 Pair: disconnect, reconnect and edit return at once, print nothing and change the store | `tests/commands_windows.rs`: `cmd_03_each_command_changes_the_store_and_the_running_monitor_acts` |
+| CMD-04 Pair (#793): with none running, `list` gives the store's one row; two monitors in different states, one linked and one waiting out a 30-second backoff after the relay restarts, give two rows by process ID with their own state, release and why; a monitor ended outright gives no row and its files stay; a disconnected relay is the store's one row; a suspended monitor shows `Not responding` once its file is over 15 seconds old, and its state again once resumed; a leftover `links\links-status.json` and `links\monitor.lock` are ignored | `tests/commands_windows.rs`: `cmd_04_list_gives_a_row_for_each_running_monitor` |
+| DLG-03 Pair: the running monitor shows a relay's new name | `tests/commands_windows.rs`: `cmd_03_each_command_changes_the_store_and_the_running_monitor_acts` |
+| LOG-01 Relay and Pair: each side records its links in its own general log | `tests/records_windows.rs`: `log_01_each_side_records_its_links_in_its_own_general_log` |
+| LOG-03 Relay and Pair: refusals are recorded once; cut, accept, forget and stop each once; the relay records a remote session's control by session id only | `tests/records_windows.rs`: `log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once`; `tests/streams_windows.rs`: `str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one` |
+| LOG-06 Pair: the hub monitor records link changes, not every dial | `tests/records_windows.rs`: `log_06_the_hub_monitor_records_link_changes_not_every_dial` |
+| HOME-11 Pair (#714): three packaged monitors of one home each log 8 digits of their monitor instance once, and the relay's link up, link ended, counters and session records name each connection by the same digits and count the monitors linked; a cut is one record for the hub home and then one "link ended" for each connection | `tests/records_windows.rs`: `home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits` |
+| ADV-01 Relay and Pair: two relays' sessions join the hub monitor's list by machine | `tests/remote_windows.rs`: `adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine` |
+| ADV-02 Pair: each advertised session carries what it ran and nothing private | `tests/limits_windows.rs`: `adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private` |
+| ADV-03 Relay and Pair: a relay running inside a session of its own advertises its sessions | `tests/remote_windows.rs`: `adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine` |
+| ADV-04 Pair: only proof withdraws a session, and a reconnect takes a fresh snapshot | `tests/remote_windows.rs`: `adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot` |
+| ADV-05 Pair: one session id locally and on two relays is three rows | `tests/remote_windows.rs`: `adv_05_one_session_id_locally_and_on_two_relays_is_three_rows` |
+| ADV-06 Relay and Pair: a relay with more sessions than it may advertise says so | `tests/limits_windows.rs`: `adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so` |
+| STR-01 Pair: the hub monitor drives a remote session as a local one | `tests/streams_windows.rs`: `str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one` |
+| STR-02 Pair: a reconnect means new client instances and new streams | `tests/streams_windows.rs`: `str_02_a_reconnect_means_new_instances_and_new_streams` |
+| STR-04 Pair: a client library that fails to load is a failed start | `tests/streams_windows.rs`: `str_04_a_library_that_fails_to_load_is_a_failed_start` |
+| STR-05 Pair: a remote session's status arrives through its own stream | `tests/streams_windows.rs`: `str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one` |
+| STR-06 Pair: a local client always takes a remote session back | `tests/streams_windows.rs`: `str_06_a_local_client_always_takes_a_remote_session_back` |
+| STR-07 Pair: a remote copy is offered and sent only on the consent key | `tests/streams_windows.rs`: `str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c` |
+| LIM-07 Pair: remote sessions count against the hub monitor's own limits | `tests/limits_windows.rs`: `lim_07_remote_sessions_count_against_the_hub_monitors_own_limits` |
+| LIM-09 Pair: a full relay is awaited and admits once it has room | `tests/limits_windows.rs`: `lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room` |
+| LIM-10 Pair: a flooding remote session never stalls the link | `tests/limits_windows.rs`: `lim_10_a_flooding_remote_session_never_stalls_the_link` |
+| REV-05 Pair: relays of other releases are listed alike, and the relay shows the hub monitor's release | `tests/revisions_windows.rs`: `rev_05_relays_of_other_releases_are_listed_alike`; `tests/authority_windows.rs`: `auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown` |
+| REV-06-W Relay and Pair: the relay serves each session through its own release | `tests/revisions_windows.rs`: `rev_06_the_relay_serves_each_session_through_its_own_release` |
+| REV-08-W Pair: the relay restarts into the new version for an upgrade (#551) | `tests/upgrade_windows.rs`: `rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin`, `rev_08_w_a_live_invitation_holds_the_restart_until_it_ends`, `rev_08_w_a_hold_survives_the_restart`, `rev_08_w_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_back`, `rev_08_w_a_console_event_stops_the_new_relay_and_the_old_one_passes_it_through`, `rev_08_w_closing_the_console_ends_both_relays` |
+| LOSS-02 and AUTH-04 Pair: the upgrade restart leaves each session to its succession (#551) | `tests/upgrade_windows.rs`: `loss_02_the_upgrade_restart_leaves_each_session_to_its_succession` |
+| LOSS-01 Pair: a link silent one way is lost within 15 seconds by either end | `tests/loss_windows.rs`: `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |
+| LOSS-02 Pair: every ending leaves each session to its succession | `tests/loss_windows.rs`: `loss_02_every_ending_leaves_each_session_to_its_succession` |
+| LOSS-04 Pair: a killed relay ends only the ordinary session it alone held | `tests/loss_windows.rs`: `loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held` |
+| LOSS-05 Pair: both ends notice a lost link | `tests/loss_windows.rs`: `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |
+| LOSS-06 Pair: only the selected session nobody took is taken back; one not controlled at the drop recovers passively | `tests/gaps_windows.rs`: `loss_06_only_the_selected_session_nobody_took_is_taken_back`, `loss_06_a_session_not_controlled_at_the_drop_recovers_passively` |
+| LOSS-07 Pair: a lost relay is redialled by the backoff, and a refusing one every 60 seconds | `tests/loss_windows.rs`: `loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns`, `loss_07_a_refusing_relay_is_redialled_every_60_seconds` |
+| LOSS-08 Pair: an address edit or a reconnect dials a waiting relay at once | `tests/gaps_windows.rs`: `loss_08_an_address_edit_by_command_dials_at_once`, `loss_08_an_address_edit_and_reconnect_dial_at_once` |
+| LOSS-09 Pair: a new connection supersedes a half-dead one, and the screen of a link lost to silence | `tests/loss_windows.rs`: `loss_09_a_new_connection_supersedes_a_half_dead_one`, `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |
+| HOME-07 Relay: a session that several linked monitors of one hub home open is marked with how many have it open, and with one linked monitor its row reads as it always did | `tests/authority_windows.rs`: `home_07_a_session_several_monitors_open_is_marked_with_how_many` |

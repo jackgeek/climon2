@@ -1,0 +1,575 @@
+//! #514 (spec #488): the Pair, Relay and Fault layers of LIM-09, LIM-11,
+//! ADV-06 and LOSS-03. A packaged relay runs within `relay.limits`, real
+//! session daemons behind it, and a packaged hub monitor links to it over
+//! loopback. Expectations come from the limits (#412), link loss (#198),
+//! records (#480) and relay interface (#408) resolutions.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_link::{
+    Advertisement, Carrier, EndReason, Hello, HubClose, HubEnd, HubRecord, HubStream, Next,
+    OpenStream, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
+    client, drive,
+};
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    net::TcpStream,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+use support::{
+    Package, TIMEOUT, kill_session,
+    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
+};
+
+const MIB: u64 = 1 << 20;
+/// What the installed release's client library is qualified to need: a
+/// release of 64 MiB, and for each client its library's share at the
+/// default limits (queues of 256 KiB and 1 MiB, a 1 MiB frame and its 1 MiB
+/// instance), an owner stack and two workers' of 2 MiB each.
+const RELEASE: u64 = 64 * MIB;
+const CLIENT: u64 = 262_144 + 3 * MIB + 3 * 2 * MIB;
+/// What one open connection holds: one read and its largest record.
+const BUFFERS: u64 = 16_384 + MIB;
+/// The kept session every relay home starts with.
+const RELAYED: &str = "/bin/bash -c until";
+/// A run report's Leave confirmed by the session daemon, as the client
+/// interface numbers it.
+const LEAVE_CONFIRMED: u32 = 2;
+
+fn relay_limits(limits: Value) -> String {
+    json!({"relay": {"limits": limits}}).to_string()
+}
+
+/// The contents of every general log of `package` whose name starts with
+/// `role`.
+fn logged(package: &Package, role: &str) -> String {
+    let logs = package.logs().into_iter().filter(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        name.starts_with(role)
+    });
+    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
+}
+
+/// Waits until `package`'s relay log holds `text`, and gives how long
+/// that took from `since`.
+fn logged_by(package: &Package, text: &str, since: Instant) -> Duration {
+    let deadline = Instant::now() + TIMEOUT;
+    while !logged(package, "relay-").contains(text) {
+        assert!(Instant::now() < deadline, "{text} never logged");
+        thread::sleep(Duration::from_millis(10));
+    }
+    since.elapsed()
+}
+
+/// The process ID of the daemon of `package`'s session `id`.
+fn daemon(package: &Package, id: &str) -> Pid {
+    let path = package
+        .isolation
+        .climon2_home()
+        .join("sessions")
+        .join(format!("{id}.pty"));
+    let metadata: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    Pid::from_raw(metadata["daemon_pid"].as_i64().unwrap() as i32)
+}
+
+/// The packaged hub monitor's process in `hub`'s home.
+fn monitor_process(hub: &Package) -> Pid {
+    let monitors: Vec<_> = hub
+        .isolation
+        .owned_pids()
+        .into_iter()
+        .filter(|pid| {
+            let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
+            let ps = Command::new("/bin/ps")
+                .args(["-p", &pid.to_string(), "-o", "comm="])
+                .output()
+                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+                .unwrap_or_default();
+            exe.ends_with("climon2-monitor") || ps.trim().ends_with("climon2-monitor")
+        })
+        .collect();
+    assert_eq!(monitors.len(), 1, "{monitors:?}");
+    Pid::from_raw(monitors[0])
+}
+
+/// LIM-09 at the Pair layer (LM7, W12): with room in `relay.limits` for
+/// the release and one client beside the link's buffers, the second
+/// session's stream is refused as "relay out of resources": the hub
+/// monitor shows that row `Awaiting resources` while the first carries on.
+/// Once the first session ends and its client is joined, the hub monitor's
+/// next attempt, at its admission rate, is admitted.
+#[test]
+fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
+    let total = RELEASE + BUFFERS + 2 * CLIENT - 1;
+    let config = relay_limits(json!({"memory": {"total_bytes": total}}));
+    let mut relay = RelayHome::start_configured(&config);
+    let second = kept(&relay.package, &["/bin/sleep", "120"]);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    let mut monitor = hub_monitor_with(&hub, json!({"limits": {"retry": {"admission_ms": 100}}}));
+    let one_awaits = |screen: &str| {
+        let rows = rows(screen);
+        let awaiting = rows
+            .iter()
+            .filter(|row| row.starts_with("Awaiting resources"));
+        let idle = rows.iter().filter(|row| row.starts_with("Idle"));
+        rows.len() == 2 && awaiting.count() == 1 && idle.count() == 1
+    };
+    if monitor.wait_for_screen(TIMEOUT, one_awaits).is_err() {
+        panic!("{:?}", rows(&monitor.screen()));
+    }
+    let screen = monitor.screen();
+    let started = rows(&screen)
+        .into_iter()
+        .find(|row| row.starts_with("Idle"))
+        .unwrap();
+    let (ended, gone, waiting) = match started.contains(RELAYED) {
+        true => (relay.session().to_owned(), RELAYED, "/bin/sleep 120"),
+        false => (second.clone(), "/bin/sleep 120", RELAYED),
+    };
+    kill_session(&relay.package, &ended);
+    lists(
+        &mut monitor,
+        &[&["Idle", "yak", waiting], &["Failed", "yak", gone]],
+    );
+
+    leave(monitor);
+    if ended != second {
+        kill_session(&relay.package, &second);
+    }
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// A hub monitor stand-in's byte stream: one loopback connection, and its
+/// clock.
+/// The stand-in's connection, reading at most `rate` bytes a second when
+/// it has one.
+struct Dialled {
+    stream: TcpStream,
+    started: Instant,
+    rate: Option<u32>,
+    read: u64,
+}
+
+impl Dialled {
+    fn new(stream: TcpStream, rate: Option<u32>) -> Self {
+        Self {
+            stream,
+            started: Instant::now(),
+            rate,
+            read: 0,
+        }
+    }
+
+    /// How many bytes the rate allows now, at most `most`.
+    fn allowed(&self, most: usize) -> usize {
+        let Some(rate) = self.rate else {
+            return most;
+        };
+        let earned = (self.started.elapsed().as_secs_f64() * f64::from(rate)) as u64;
+        usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
+    }
+}
+
+impl Carrier for Dialled {
+    fn now(&mut self) -> Time {
+        Time::since_start(self.started.elapsed())
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.stream.write_all(bytes)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        let wait = wait
+            .unwrap_or(Duration::from_millis(50))
+            .max(Duration::from_millis(1));
+        let allowed = self.allowed(buffer.len());
+        if allowed == 0 {
+            thread::sleep(wait.min(Duration::from_millis(5)));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
+        }
+        self.stream.set_read_timeout(Some(wait))?;
+        match self.stream.read(&mut buffer[..allowed]) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"))
+            }
+            Ok(read) => {
+                self.read += read as u64;
+                Ok(read)
+            }
+            other => other,
+        }
+    }
+}
+
+/// Holds `stream`'s receive buffer to `bytes`, as a slow network's
+/// would be, so what the relay sent and the stand-in has not read waits
+/// on the relay's side.
+fn receive_buffer(stream: &TcpStream, bytes: libc::c_int) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the option is an int, read from `bytes`, whose size is given.
+    let set = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            (&raw const bytes).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+}
+
+/// How the stand-in reads the relay: the stream's first credit, whether it
+/// grants back each Event's length as it reads it, as a hub monitor does,
+/// and at most how many bytes a second it reads.
+#[derive(Clone, Copy)]
+struct Reading {
+    credit: u32,
+    grants: bool,
+    rate: Option<u32>,
+}
+
+/// Reads everything, granting no credit past the stream's first 16 KiB.
+const STARVING: Reading = Reading {
+    credit: 16_384,
+    grants: false,
+    rate: None,
+};
+
+/// Randomness for the stand-in: a xorshift seeded from the clock.
+struct Seeded(u64);
+
+impl Randomness for Seeded {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        for byte in bytes {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            *byte = self.0 as u8;
+        }
+    }
+}
+
+/// 64 hexadecimal digits as 32 bytes.
+fn key(hex: &Value) -> [u8; 32] {
+    let hex = hex.as_str().unwrap();
+    let mut key = [0; 32];
+    for (at, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap();
+    }
+    key
+}
+
+/// LIM-11 at the Fault layer (L4, LM11): a link peer stand-in plays the
+/// hub monitor `hub` paired as and takes control of `flood`, which floods,
+/// reading everything the relay sends but granting no credit past the
+/// stream's first 16 KiB.
+/// Once the stream's events have waited for credit for three quarters of
+/// the relay's `deadlines.delivery_stall_ms`, the relay ends the stream as
+/// fallen behind, not before, and the session keeps running. What the
+/// stream said, in order, and how long after it opened the end came.
+fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, Duration) {
+    stand_in(hub, relay, flood, STARVING)
+}
+
+/// What a stand-in that reads as `reading` says heard on the stream of
+/// `flood`, as [`starved`] does.
+fn stand_in(
+    hub: &Package,
+    relay: &RelayHome,
+    flood: &str,
+    reading: Reading,
+) -> (Vec<RelayStream>, Duration) {
+    let file = support::pair::links_file(hub, "relays.json").unwrap();
+    let record = &file["relays"][0];
+    let own = StaticKey::from_private(key(&record["private_key"]));
+    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
+    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
+    let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
+    let session = flood.parse::<climon2_core::SessionId>().unwrap().bytes();
+    let stream = TcpStream::connect(relay.listen()).unwrap();
+    if reading.rate.is_some() {
+        receive_buffer(&stream, 65_536);
+    }
+    let started = Instant::now();
+    let mut said = Vec::new();
+    let mut opened = None;
+    let mut asked = false;
+    let between = |end: &mut HubEnd| {
+        assert!(
+            started.elapsed() < TIMEOUT,
+            "the stream never ended: {} records, the last {:?}",
+            said.len(),
+            said.last()
+        );
+        let records = end.records();
+        // What the stand-in sends in reply goes out at once.
+        let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
+        for record in records {
+            match record {
+                RelayRecord::Advertisement(Advertisement::Session(advertised))
+                    if advertised.id == session && !asked =>
+                {
+                    asked = true;
+                    let open = OpenStream {
+                        session,
+                        generation: 1,
+                        credit: reading.credit,
+                    };
+                    end.send(&HubRecord {
+                        stream: 1,
+                        record: HubStream::Open(open),
+                    })
+                    .unwrap();
+                }
+                RelayRecord::Stream { stream: 1, record } => {
+                    if let RelayStream::Opened(_) = record {
+                        let monitor = HubStream::Request(client::Request {
+                            id: 1,
+                            arguments: client::Arguments::Open(client::Open {
+                                mode: 1,
+                                geometry: client::Geometry {
+                                    columns: 0,
+                                    rows: 0,
+                                },
+                                required: vec!["daemon-wire-v1".into(), "monitor-v1".into()],
+                                optional: Vec::new(),
+                            }),
+                        });
+                        end.send(&HubRecord {
+                            stream: 1,
+                            record: monitor,
+                        })
+                        .unwrap();
+                        let control = HubStream::Request(client::Request {
+                            id: 2,
+                            arguments: client::Arguments::TakeControl(1),
+                        });
+                        end.send(&HubRecord {
+                            stream: 1,
+                            record: control,
+                        })
+                        .unwrap();
+                        opened = Some(Instant::now());
+                    }
+                    if let (RelayStream::Event(_), true) = (&record, reading.grants) {
+                        // Refused once the stream's end, read in the same
+                        // step, has crossed it.
+                        let length = u32::try_from(record.length()).unwrap();
+                        let _ = end.send(&HubRecord {
+                            stream: 1,
+                            record: HubStream::Credit(length),
+                        });
+                    }
+                    let over = matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
+                    said.push(record);
+                    if over {
+                        end.close(HubClose::Disconnected).unwrap();
+                        return Ok(Next::Step);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(replied)
+    };
+    let mut wire = Dialled::new(stream, reading.rate);
+    let seed = started.elapsed().as_nanos() as u64 | 1;
+    drive(&mut end, &mut wire, &mut Seeded(seed), between).unwrap();
+    let opened = opened.expect("the stream opened");
+    (said, opened.elapsed())
+}
+
+/// A kept session of `relay`'s that writes about 1.3 MB a second for
+/// two minutes.
+fn flooding(relay: &RelayHome) -> String {
+    kept(
+        &relay.package,
+        &[
+            "/bin/bash",
+            "-c",
+            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
+        ],
+    )
+}
+
+/// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
+/// stand-in credits the flooding session's stream its whole 1 MiB event
+/// queue and grants back what it reads, as a hub monitor does, but reads
+/// only 64 KiB a second. The relay hands the link no more than it takes,
+/// so its events wait on the relay, where it can drop them. The stream
+/// falls behind, and its Stream ended arrives before the mebibyte of
+/// events its credit allows has crossed the slow link, which takes 16
+/// seconds: the bound is on what crossed, not on a clock, so a slow
+/// machine does not fail it.
+#[test]
+fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
+    let mut relay = RelayHome::start_configured(&config);
+    let flood = flooding(&relay);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    let slow = Reading {
+        credit: 1_048_576,
+        grants: true,
+        rate: Some(65_536),
+    };
+    let (said, after) = stand_in(&hub, &relay, &flood, slow);
+    let Some(RelayStream::Ended(ended)) = said.last() else {
+        panic!("{said:?}");
+    };
+    assert_eq!(ended.reason, EndReason::FellBehind, "{ended:?}");
+    let events = said
+        .iter()
+        .filter(|record| matches!(record, RelayStream::Event(_)));
+    let crossed: usize = events.map(RelayStream::length).sum();
+    assert!(
+        crossed < slow.credit as usize,
+        "{crossed} bytes after {after:?}"
+    );
+
+    kill_session(&relay.package, &flood);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// LIM-11 at the Fault layer (L4, LM11): see [`starved`]. The run report
+/// that ends the stream proves the client left deliberately: its Leave
+/// was confirmed, so the session keeps running. The session writes about
+/// 1.3 MB a second, busy but within what its daemon queues for one
+/// attachment (16 MiB) in the 1.5 seconds the relay waits: a flood that
+/// fills that sooner is dropped by the daemon first.
+#[test]
+fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
+    let mut relay = RelayHome::start_configured(&config);
+    let flood = flooding(&relay);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    let (said, after) = starved(&hub, &relay, &flood);
+    assert!(after >= Duration::from_millis(1500), "{after:?}");
+    let Some(RelayStream::Ended(ended)) = said.last() else {
+        panic!("{said:?}");
+    };
+    assert_eq!(ended.reason, EndReason::FellBehind, "{said:?}");
+    assert_eq!(ended.leave, LEAVE_CONFIRMED, "{ended:?}");
+    assert_eq!(
+        ended.retry,
+        climon2_core::native::RETRY_PASSIVE,
+        "{ended:?}"
+    );
+    let events = said
+        .iter()
+        .filter(|record| matches!(record, RelayStream::Event(_)));
+    assert!(events.count() > 0, "{said:?}");
+    let log = logged(&relay.package, "relay-");
+    assert!(
+        log.contains(&format!("session stream fell behind session={flood} ")),
+        "{log}"
+    );
+    let still = support::scripted(&relay.package, "c2", &["list"]);
+    assert!(
+        String::from_utf8_lossy(&still.stdout).contains(&flood),
+        "the session ended: {still:?}"
+    );
+
+    kill_session(&relay.package, &flood);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// ADV-06 at the Relay and Pair layers (LM3, RT2; the owner's decision of
+/// 2026-11-29): with 10 live sessions in its home and, in a test build,
+/// room to advertise 8 (`CLIMON2_RELAY_SESSIONS_MOST`), the relay
+/// advertises 8 and says on its screen that 2 are not served, and the hub
+/// monitor lists the 8. The real 128 is proven by the unit and Link tests.
+/// A release archive has no test hook: there all 10 are advertised and
+/// listed, and the screen says nothing of sessions not served.
+#[test]
+fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
+    let mut relay = RelayHome::start_with(&[("CLIMON2_RELAY_SESSIONS_MOST", "8")]);
+    let others: Vec<String> = (0..9)
+        .map(|_| kept(&relay.package, &["/bin/sleep", "120"]))
+        .collect();
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    let mut monitor = hub_monitor_with(&hub, json!({}));
+    let listed = [8, 10][usize::from(support::library::archive())];
+    let served = |screen: &str| rows(screen).len() == listed;
+    if monitor.wait_for_screen(TIMEOUT, served).is_err() {
+        panic!("{} rows", rows(&monitor.screen()).len());
+    }
+    if support::library::archive() {
+        thread::sleep(Duration::from_secs(2));
+        let screen = relay.screen();
+        assert!(!screen.contains("not served"), "{screen}");
+    } else {
+        relay.wait_for("2 sessions are not served");
+    }
+
+    leave(monitor);
+    // All at once: each kill waits out its session's five-second hang-up
+    // grace, and nine one after another took 45 seconds.
+    thread::scope(|scope| {
+        for id in &others {
+            scope.spawn(|| kill_session(&relay.package, id));
+        }
+    });
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// LOSS-03 at the Relay and Fault layers (L5, LM11): the link is lost
+/// while one session daemon is stopped and so never accepts the relay's
+/// Leave.
+/// The relay gives up on that daemon after `relay.limits`'
+/// `deadlines.leave_ms`, and its Leave of the other session is not
+/// delayed by it.
+#[test]
+fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
+    let config = relay_limits(json!({"deadlines": {"leave_ms": 3000}}));
+    let mut relay = RelayHome::start_configured(&config);
+    let stuck = kept(&relay.package, &["/bin/sleep", "120"]);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    let mut monitor = hub_monitor_with(&hub, json!({}));
+    lists(
+        &mut monitor,
+        &[
+            &["Idle", "yak", "/bin/sleep 120"],
+            &["Idle", "yak", RELAYED],
+        ],
+    );
+    let paused = daemon(&relay.package, &stuck);
+    kill(paused, Signal::SIGSTOP).unwrap();
+    // The link ends as a lost link does: the hub monitor is killed.
+    kill(monitor_process(&hub), Signal::SIGKILL).unwrap();
+    let left = Instant::now();
+    drop(monitor);
+    let ended = |session: &str| format!("session stream ended session={session}");
+    let answered = logged_by(&relay.package, &ended(relay.session()), left);
+    assert!(answered < Duration::from_millis(2500), "{answered:?}");
+    let gave_up = logged_by(&relay.package, &ended(&stuck), left);
+    assert!(gave_up >= Duration::from_millis(3000), "{gave_up:?}");
+    kill(paused, Signal::SIGCONT).unwrap();
+
+    kill_session(&relay.package, &stuck);
+    relay.stop();
+    hub.assert_clean();
+}

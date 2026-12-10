@@ -1,6 +1,6 @@
-# Event — `0x81` to `0x8e`
+# Event — `0x81` to `0x8f`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517).**
 The [relay](../../../../GLOSSARY.md#monitor-links) sends one client interface
 [event](../TERMS.md#event) on a
 [session stream](../../../../GLOSSARY.md#monitor-links), exactly as the
@@ -56,6 +56,7 @@ A union is encoded as its active member alone.
 | `0x8c` | [Session ended](../monitor-client/event-session-ended.md) | Command result, Available status. |
 | `0x8d` | [Geometry](../monitor-client/event-geometry.md) | Period `u64`, Geometry. |
 | `0x8e` | [Diagnostic](../monitor-client/event-diagnostic.md) | `error`. |
+| `0x8f` | [Clipboard copy](../monitor-client/event-clipboard.md) | Kind `u32`, copied `bytes`. |
 
 ### Response results
 
@@ -98,6 +99,14 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
 - The session's status and notifications arrive only as events on its stream.
   Nothing raised while the link was down is replayed. After a reconnect, the
   new client's Initial metadata carries the current status.
+- A clipboard copy crosses as an ordinary event of the stream, and the hub
+  monitor asks for `clipboard-v1` in its Open as it does for a local
+  session. The relay adds no bound of its own. The hub monitor applies its
+  own 65,536-byte bound to the record, whatever kind the relay states: a
+  copy of more bytes is treated as too large and its content is dropped, an
+  empty copy and an unknown kind are ignored. It offers a copy only through
+  its consent key, as for a local session. A copy made while the link is
+  down is lost, like a notification raised then.
 - The hub monitor treats every byte of every event as hostile, as it treats
   the output of a local session.
 - The client's final run report is not an event. It travels in

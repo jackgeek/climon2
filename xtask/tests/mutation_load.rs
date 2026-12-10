@@ -12,6 +12,9 @@ use std::{
 
 struct Fixture {
     directory: tempfile::TempDir,
+    /// How many test programs each suite runs at once (`CLIMON2_TEST_JOBS`); None for
+    /// `cargo test`'s one at a time.
+    at_once: Option<&'static str>,
 }
 
 impl Fixture {
@@ -30,7 +33,15 @@ impl Fixture {
         )
         .unwrap();
         fs::write(root.join("src/lib.rs"), test).unwrap();
-        Self { directory }
+        Self {
+            directory,
+            at_once: None,
+        }
+    }
+
+    fn at_once(mut self, jobs: Option<&'static str>) -> Self {
+        self.at_once = jobs;
+        self
     }
 
     fn root(&self) -> &Path {
@@ -70,7 +81,11 @@ impl Fixture {
             .arg(stages)
             .env("CARGO_TARGET_DIR", &forbidden)
             .env("CARGO_BUILD_TARGET_DIR", &forbidden)
-            .env("CARGO_BUILD_BUILD_DIR", &forbidden);
+            .env("CARGO_BUILD_BUILD_DIR", &forbidden)
+            .env_remove("CLIMON2_TEST_JOBS");
+        if let Some(jobs) = self.at_once {
+            command.env("CLIMON2_TEST_JOBS", jobs);
+        }
         command
     }
 
@@ -328,14 +343,23 @@ pub fn under_load() -> bool {
 }
 "#;
 
+/// Also where each suite runs several test programs at once (gate speed-up, 2026-12-02):
+/// the report names the same tests and targets.
 #[test]
 fn load_sensitive_failures_are_named_concisely_without_retrying() {
+    for at_once in [None, Some("3")] {
+        load_sensitive_failures_are_named(at_once);
+    }
+}
+
+fn load_sensitive_failures_are_named(at_once: Option<&'static str>) {
     let fixture = Fixture::new(&format!(
         "{UNDER_LOAD}\
          #[test]\nfn first_failure() {{ assert!(!under_load(), \"first defect\"); }}\n\
          #[test]\nfn second_failure() {{ assert!(!under_load(), \"second defect\"); }}\n\
          #[test]\nfn passing_neighbor() {{}}\n"
-    ));
+    ))
+    .at_once(at_once);
     fs::create_dir(fixture.root().join("tests")).unwrap();
     fs::write(
         fixture.root().join("tests/other.rs"),
@@ -574,14 +598,20 @@ const SLOW: &str = "#[test]\nfn slow() {\n    if !load_fixture::under_load() {\n
 
 /// A fixture whose library test does `unit_under_load` under load, with the integration test
 /// `slow`, and hand-written stage timeouts for `--lib` and `--test slow`, with the suite's
-/// timeout, which is too short for any run and no stage here.
+/// timeout, `suite_timeout`, which is no stage here but the limit of each suite's whole run.
 fn staged(unit_under_load: &str, library_timeout: f64) -> Fixture {
+    staged_within(unit_under_load, library_timeout, 600.0)
+}
+
+fn staged_within(unit_under_load: &str, library_timeout: f64, suite_timeout: f64) -> Fixture {
     let fixture = Fixture::new(&STAGED.replace("UNIT_UNDER_LOAD", unit_under_load));
     fs::create_dir(fixture.root().join("tests")).unwrap();
     fs::write(fixture.root().join("tests/slow.rs"), SLOW).unwrap();
     fs::write(
         fixture.root().join("stage-timeouts.json"),
-        format!(r#"{{"--lib": {library_timeout:.1}, "--test slow": 30.0, "suite": 0.001}}"#),
+        format!(
+            r#"{{"--lib": {library_timeout:.1}, "--test slow": 30.0, "suite": {suite_timeout:.1}}}"#
+        ),
     )
     .unwrap();
     fixture
@@ -618,19 +648,85 @@ fn each_load_suite_runs_the_workers_stages_in_order_under_their_own_timeouts() {
     );
 }
 
+/// Gate speed-up (owner decision, 2026-12-02): the stage timeouts hold the suite's, which
+/// `test-mutation.py` measured in an unloaded run of the suite just before. The load
+/// measurement takes that as the mutation timeout and makes no unloaded run of its own:
+/// it used to run the suite once more only to time it. A suite whose whole run, stages
+/// and all, outlives it is killed at it, as a mutant's run is.
+#[test]
+fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_made() {
+    let fixture = staged("", 5.0);
+    let (success, output) = fixture.measure(1, 1);
+    assert!(success, "{output}");
+    assert!(
+        output.contains("The mutation timeout is 600.0s, from the stage timeouts"),
+        "{output}"
+    );
+    assert!(!output.contains("Unloaded baseline"), "{output}");
+    let names = |fixture: &Fixture| {
+        let mut names: Vec<_> = fixture
+            .logs()
+            .iter()
+            .map(|log| log.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&fixture), ["r1-worker-1.log", "warm.log"]);
+
+    // Under load the integration test takes six seconds: past a three-second timeout.
+    let fixture = staged_within("", 5.0, 3.0);
+    let (success, output) = fixture.measure(1, 1);
+    assert!(!success, "{output}");
+    assert!(output.contains("the 3.0s mutation timeout"), "{output}");
+    assert_eq!(orders(&fixture), ["unit\nslow\n"], "{output}");
+}
+
+/// Gate speed-up (2026-12-02): workers run each test program under its own measured
+/// timeout, so the load suites do too. A program that load pushes past its timeout would
+/// be a killed mutant in a worker; here it fails the measurement, named.
+#[test]
+fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
+    let fixture = staged("", 30.0).at_once(Some("2"));
+    // Under load the integration test takes six seconds.
+    fs::write(
+        fixture.root().join("stage-timeouts.json.programs"),
+        r#"{"load-fixture tests/slow.rs": 2.0, "load-fixture unittests src/lib.rs": 600.0}"#,
+    )
+    .unwrap();
+    let (success, output) = fixture.measure(1, 1);
+    assert!(!success, "{output}");
+    assert!(output.contains("--test slow"), "{output}");
+    let logs = fixture.logs();
+    let suite = logs
+        .iter()
+        .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
+        .unwrap();
+    let text = fs::read_to_string(suite).unwrap();
+    assert!(
+        text.contains("Killed `load-fixture tests/slow.rs`: it outlived its 2.0s program timeout"),
+        "{text}"
+    );
+}
+
 /// The owner kept the load measurement so a load-sensitive run cannot pass as a killed mutant:
 /// a stage that fails, or outlives its stage timeout, under load fails the measurement, and
 /// that suite runs no later stage.
 #[test]
 fn a_load_stage_that_fails_or_outlives_its_stage_timeout_fails_the_measurement() {
-    for (unit_under_load, expected) in [
-        ("panic!(\"unit defect under load\");", "unit"),
+    // The stage's timeout runs from Cargo's start, and on a loaded machine Cargo can take
+    // seconds to reach the test. So the stage that must fail by its test has a timeout it
+    // cannot reach, and the one that must outlive its timeout has one long enough for
+    // the test to have begun, and a test that never ends by itself.
+    for (unit_under_load, library_timeout, expected) in [
+        ("panic!(\"unit defect under load\");", 600.0, "    1  unit"),
         (
-            "std::thread::sleep(std::time::Duration::from_secs(30));",
+            "std::thread::sleep(std::time::Duration::from_secs(600));",
+            10.0,
             "stage timeout",
         ),
     ] {
-        let fixture = staged(unit_under_load, 2.0);
+        let fixture = staged(unit_under_load, library_timeout);
         let (success, output) = fixture.measure(1, 1);
         assert!(!success, "{output}");
         assert!(output.contains(expected), "{output}");

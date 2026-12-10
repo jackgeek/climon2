@@ -13,8 +13,15 @@ use std::{
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
 /// seconds in a test run (never in a `--no-run` build), fails `MUTATION_RUNNER_FAILURE` (a
 /// stage, or `build-<stage>` for its build) and
-/// hangs `MUTATION_RUNNER_HANG` after recording its process ID.
+/// hangs `MUTATION_RUNNER_HANG` after recording its process ID. As `parallel-tests.py`
+/// does for real test programs, it notes `MUTATION_RUNNER_PROGRAM_TIMES` where it is asked
+/// for the programs' times, and journals, beside the calls, the program timeouts each call
+/// was given.
 const CARGO: &str = r#"#!/bin/sh
+printf '%s\n' "${CLIMON2_TEST_PROGRAM_TIMEOUTS-none}" >> "$MUTATION_RUNNER_JOURNAL.limits"
+if [ -n "$CLIMON2_TEST_PROGRAM_TIMES" ] && [ -n "$MUTATION_RUNNER_PROGRAM_TIMES" ]; then
+    printf '%s' "$MUTATION_RUNNER_PROGRAM_TIMES" > "$CLIMON2_TEST_PROGRAM_TIMES"
+fi
 if [ "$MUTATION_RUNNER_OVERLAY" = yes ]; then
     test -f target/mutation-tests/cache-proof || exit 99
     printf 'private worker' > target/mutation-tests/cache-proof
@@ -32,6 +39,7 @@ case " $* " in
         ;;
 esac
 printf '%s %s\n' "$stage" "$*" >> "$MUTATION_RUNNER_JOURNAL"
+printf '%s %s\n' "$stage" "${CLIMON2_TEST_UNIT_BUDGET-none}" >> "$MUTATION_RUNNER_JOURNAL.budget"
 if [ "$stage" = "$MUTATION_RUNNER_HANG" ]; then
     printf '%s' $$ > "$MUTATION_RUNNER_JOURNAL.hung"
     exec sleep 600
@@ -283,6 +291,185 @@ fn surviving_fast_tests_always_reach_the_full_workspace() {
     }
 }
 
+/// Gate speed-up (2026-12-02): where `CLIMON2_TEST_JOBS` gives a number, each stage's
+/// tests go through `parallel-tests.py`, which has Cargo list the test programs under a
+/// test runner (`--config`) and runs that many at once. The stages, their order and what
+/// kills a mutant stay as they are, and builds still go straight to Cargo.
+#[test]
+fn stages_run_their_test_programs_at_once_where_told_how_many() {
+    for (failure, stages) in [
+        ("", vec!["unit", "integration", "full"]),
+        ("integration", vec!["unit", "integration"]),
+    ] {
+        let fixture = Fixture::new()
+            .with("CLIMON2_TEST_JOBS", "3")
+            .with("MUTATION_RUNNER_FAILURE", failure)
+            .timeouts(&[("--lib", 600.0), ("suite", 600.0)]);
+        let run = fixture.run(&fixture.workspace(OVERLAY));
+        assert_eq!(run.status.success(), failure.is_empty(), "{}", run.output);
+        let (builds, tests): (Vec<_>, Vec<_>) = run
+            .calls
+            .iter()
+            .partition(|call| call.starts_with("build-"));
+        let tested: Vec<_> = tests
+            .iter()
+            .map(|call| call.split_once(' ').unwrap().0)
+            .collect();
+        assert_eq!(tested, stages, "{:?}", run.calls);
+        for call in tests {
+            assert!(call.contains(" --config target."), "{call}");
+            assert!(call.contains("record-test-program.sh"), "{call}");
+        }
+        for call in builds {
+            assert!(!call.contains("--config"), "{call}");
+        }
+    }
+}
+
+/// Gate speed-up (2026-12-02): the measurement writes each test program's own timeout
+/// beside the stage timeouts, the factor times its longest run and at least ten seconds,
+/// and a mutant's run gives its test runs those, so that a hung program ends at its own
+/// timeout and not at its stage's. A measurement that timed no program leaves none, not
+/// the last one's.
+#[test]
+fn each_test_programs_timeout_is_measured_and_given_to_a_mutants_runs() {
+    let times = r#"{"example tests/terminal.rs": 2.5, "example unittests src/lib.rs": 0.1}"#;
+    let fixture = Fixture::new().with("MUTATION_RUNNER_PROGRAM_TIMES", times);
+    fixture.add_crate(fixture.root(), "example");
+    let (run, timeouts) = fixture.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    let programs = PathBuf::from(format!("{}.programs", timeouts.display()));
+    let measured: BTreeMap<String, f64> =
+        serde_json::from_str(&fs::read_to_string(&programs).unwrap()).unwrap();
+    let expected = [
+        ("example tests/terminal.rs".to_owned(), 25.0),
+        ("example unittests src/lib.rs".to_owned(), 10.0),
+    ];
+    assert_eq!(measured, BTreeMap::from(expected));
+
+    let limits = || {
+        let given = fs::read_to_string(fixture.journal().with_extension("limits")).unwrap();
+        fs::remove_file(fixture.journal().with_extension("limits")).unwrap();
+        given.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    // The measurement itself runs under no program timeout.
+    assert!(limits().iter().all(|limit| limit == "none"));
+    let mutant = Fixture {
+        temp: fixture.temp,
+        environment: vec![(
+            "CLIMON2_MUTATION_STAGE_TIMEOUTS".to_owned(),
+            timeouts.to_str().unwrap().to_owned(),
+        )],
+    };
+    let run = mutant.run(&mutant.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    let given = fs::read_to_string(mutant.journal().with_extension("limits")).unwrap();
+    let tests: Vec<_> = given.lines().filter(|limit| *limit != "none").collect();
+    assert_eq!(tests.len(), 3, "{given}");
+    for limit in tests {
+        assert_eq!(Path::new(limit), programs.canonicalize().unwrap());
+    }
+
+    // A later measurement that times no program leaves no timeouts behind.
+    let (run, _) = mutant.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    assert!(!programs.exists());
+}
+
+/// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
+/// A mutant runs those that name its own package first, so its own tests can kill it before
+/// any other crate's run; the rest keep the suite's order, and so does the unmutated root.
+#[test]
+fn a_named_suite_runs_the_mutated_packages_tests_first() {
+    const SUITE: &str = r#"[["-p","first"],["-p","example","--lib"],["-p","last","-p","example","--test","terminal"],["-p","last"]]"#;
+    let arguments =
+        |selection: &str| format!("test {selection} --locked --target-dir target/mutation-tests");
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_SUITE", SUITE);
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(
+        run.calls,
+        [
+            format!("unit {}", arguments("-p example --lib")),
+            format!(
+                "integration {}",
+                arguments("-p last -p example --test terminal")
+            ),
+            format!("full {}", arguments("-p first")),
+            format!("full {}", arguments("-p last")),
+        ]
+    );
+
+    let fixture = Fixture::new()
+        .with("CLIMON2_MUTATION_SUITE", SUITE)
+        .with("MUTATION_RUNNER_FAILURE", "unit");
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.stages(), ["unit"]);
+
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_SUITE", SUITE);
+    let run = fixture.run(&fixture.workspace("workspace"));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["full", "unit", "integration", "full"]);
+}
+
+/// `CLIMON2_MUTATION_TIMINGS` names a file that gets a line for each stage's build and one for
+/// its tests, with the worker, the mutated source, the stage and its exit status.
+#[test]
+fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
+    let fixture = Fixture::new()
+        .with("MUTATION_RUNNER_FAILURE", "integration")
+        .timeouts(&[("--lib", 30.0), ("--test terminal", 30.0)]);
+    let timings = fixture.root().join("timings.tsv");
+    let fixture = fixture.with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    let noted: Vec<Vec<String>> = fs::read_to_string(timings)
+        .unwrap()
+        .lines()
+        .map(|line| line.split('\t').skip(1).map(str::to_owned).collect())
+        .collect();
+    let line = |stage: &str, phase: &str, status: &str| {
+        let fields = [
+            "worker-0",
+            "crates/example/src/lib.rs",
+            stage,
+            phase,
+            status,
+        ];
+        fields.map(str::to_owned).to_vec()
+    };
+    let without_seconds: Vec<Vec<String>> = noted
+        .iter()
+        .map(|fields| [&fields[..4], &fields[5..]].concat())
+        .collect();
+    assert_eq!(
+        without_seconds,
+        [
+            line("--lib", "build", "0"),
+            line("--lib", "test", "0"),
+            line("--test terminal", "build", "0"),
+            line("--test terminal", "test", "1"),
+        ]
+    );
+    assert!(noted.iter().all(|fields| fields[4].parse::<f64>().is_ok()));
+}
+
+/// A worker with no warm build keeps the suite's order: a later run may need what an earlier
+/// one builds.
+#[test]
+fn a_cold_worker_keeps_the_named_suites_order() {
+    let fixture = Fixture::new().with(
+        "CLIMON2_MUTATION_SUITE",
+        r#"[["-p","first"],["-p","example","--lib"]]"#,
+    );
+    fs::remove_dir_all(fixture.root().join("target/mutation-tests")).unwrap();
+    let workspace = fixture.workspace(OVERLAY);
+    let run = fixture.finish(fixture.command(&[], &workspace));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["full", "unit"]);
+}
+
 /// The mutator's baseline runs in the unmutated root: only the full workspace, so the
 /// mutator's timeout for the whole command stays ten times that run.
 #[test]
@@ -441,11 +628,55 @@ fn measurement_times_each_earlier_stage_once_in_the_warm_build() {
         timeouts.keys().collect::<Vec<_>>(),
         ["--lib", "--test terminal", "suite"]
     );
+    // Each timeout is ten times the run the measurement reports, which is at least the
+    // stage's sleep: no upper bound on real time, which a loaded machine stretches.
+    let took = |start: &str| {
+        let rest = run.output.split_once(start).expect(start).1;
+        let seconds: f64 = rest.split_once("s unloaded").unwrap().0.parse().unwrap();
+        seconds
+    };
+    let ten_times = |timeout: f64, run: f64| (timeout - 10.0 * run).abs() <= 0.6;
     let library = timeouts["--lib"];
-    assert!((3.0..6.0).contains(&library), "{library}");
+    assert!(library >= 3.0, "{library}");
+    assert!(
+        ten_times(library, took("Stage `--lib` took ")),
+        "{}",
+        run.output
+    );
     assert_eq!(timeouts["--test terminal"], 2.0);
     let suite = timeouts["suite"];
-    assert!((4.0..7.0).contains(&suite), "{suite}");
+    assert!(suite >= 4.0, "{suite}");
+    assert!(ten_times(suite, took("The suite took ")), "{}", run.output);
+}
+
+/// Gate speed-up (2026-12-02): while it times the earlier stages, which hold the unit
+/// tests, the measurement asks for each unit-test program over a second to be reported
+/// as slow; not while it times the suite, and a mutant's run asks for no report.
+#[test]
+fn the_measurement_asks_for_slow_unit_test_programs_in_the_earlier_stages_only() {
+    let fixture = Fixture::new();
+    fixture.add_crate(fixture.root(), "example");
+    let (run, timeouts) = fixture.measure("10", &["crates/example/src/lib.rs"]);
+    assert!(run.status.success(), "{}", run.output);
+    let budgets = fixture.journal().with_extension("budget");
+    assert_eq!(
+        fs::read_to_string(&budgets).unwrap(),
+        "unit 1.0\nintegration 1.0\nfull none\n"
+    );
+    fs::remove_file(&budgets).unwrap();
+    let mutant = Fixture {
+        temp: fixture.temp,
+        environment: vec![(
+            "CLIMON2_MUTATION_STAGE_TIMEOUTS".to_owned(),
+            timeouts.to_str().unwrap().to_owned(),
+        )],
+    };
+    let run = mutant.run(&mutant.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(
+        fs::read_to_string(&budgets).unwrap(),
+        "unit none\nintegration none\nfull none\n"
+    );
 }
 
 /// With no source to mutate, nothing is timed.

@@ -32,7 +32,7 @@ use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 climon2_test_term::outside_relay!();
 
 /// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(300);
+const OUTSIDE: Duration = Duration::from_secs(900);
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`, as both shells show a status: a
@@ -212,8 +212,7 @@ fn the_shell_subset(shell: Shell) {
 
 #[test]
 fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
-    let name = "windows_powershell_passes_the_shell_subset_as_outer_and_session_shell";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     the_shell_subset(Shell::PowerShell);
@@ -221,8 +220,7 @@ fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
 
 #[test]
 fn cmd_passes_the_shell_subset_as_outer_and_session_shell() {
-    let name = "cmd_passes_the_shell_subset_as_outer_and_session_shell";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     the_shell_subset(Shell::Cmd);

@@ -5,9 +5,31 @@ use climon2_platform::logging::{
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    path::Path,
     time::{Duration, SystemTime},
 };
+
+/// On Unix the path's permission bits are `mode`. Windows has no mode
+/// bits: its owner-only descriptors are checked by `private_windows.rs`.
+fn assert_mode(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
+    #[cfg(windows)]
+    let _ = (path, mode);
+}
+
+/// The system clock's smallest step: Windows counts in 100 ns ticks, so a
+/// nanosecond added to a time there is lost.
+#[cfg(unix)]
+const TICK: Duration = Duration::from_nanos(1);
+#[cfg(windows)]
+const TICK: Duration = Duration::from_nanos(100);
 
 fn id() -> SessionId {
     "12345678-1234-4234-8234-123456789abc".parse().unwrap()
@@ -27,10 +49,7 @@ fn diagnostic_roles_have_private_files_and_required_headers() {
         assert!(text.contains(&format!("pid={}", std::process::id())));
         assert!(text.contains(concat!("version=", env!("CARGO_PKG_VERSION"))));
         assert!(text.contains(id().as_str()));
-        assert_eq!(
-            fs::metadata(log.path()).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_mode(log.path(), 0o600);
     }
     let names = [&cli, &daemon, &client].map(|log| log.path().file_name().unwrap().to_owned());
     assert_eq!(names[..2], ["cli.log", "daemon.log"]);
@@ -41,7 +60,8 @@ fn diagnostic_roles_have_private_files_and_required_headers() {
         "{client_name}"
     );
     let text = fs::read_to_string(cli.path()).unwrap();
-    assert!(text.contains(general.path().to_str().unwrap()));
+    let named = format!("general_log={:?}", general.path().as_os_str());
+    assert!(text.contains(&named), "{text}");
     assert!(
         fs::read_to_string(daemon.path())
             .unwrap()
@@ -78,6 +98,8 @@ fn general_logs_are_named_and_headed_by_their_roles() {
             "monitor",
             "monitor-",
         ),
+        // #499: the relay, exec'd by the CLI as the monitor is.
+        (LogFile::relay(home.path()).unwrap(), "relay", "relay-"),
     ] {
         let name = log.path().file_name().unwrap().to_str().unwrap();
         let stamp = name
@@ -97,10 +119,7 @@ fn general_logs_are_named_and_headed_by_their_roles() {
             )),
             "{header}"
         );
-        assert_eq!(
-            fs::metadata(log.path()).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_mode(log.path(), 0o600);
     }
 }
 
@@ -150,10 +169,7 @@ fn each_monitor_library_instance_logs_apart_by_its_generation() {
         [1, 2].map(|generation| library_log(home.path(), &id(), generation).unwrap());
     let directory = home.path().join("logs").join(id().as_str());
     assert_eq!(first.parent(), Some(directory.as_path()));
-    assert_eq!(
-        fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+    assert_mode(&directory, 0o700);
     let names =
         [&first, &second].map(|path| path.file_name().unwrap().to_str().unwrap().to_owned());
     for (name, generation) in names.iter().zip([1, 2]) {
@@ -204,13 +220,14 @@ fn pruning_retains_live_recent_and_unknown_artifacts() {
 }
 
 /// #25, #74: general logs, the monitor's included, are kept for exactly seven
-/// days and pruned one nanosecond later.
+/// days and pruned one clock tick later.
 #[test]
 fn general_logs_are_pruned_only_after_exactly_seven_days() {
     let home = tempfile::tempdir().unwrap();
     let logs = [
         LogFile::general(home.path()).unwrap(),
         LogFile::monitor(home.path()).unwrap(),
+        LogFile::relay(home.path()).unwrap(),
     ];
     let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_232_245);
     for log in &logs {
@@ -222,13 +239,15 @@ fn general_logs_are_pruned_only_after_exactly_seven_days() {
     for log in &logs {
         assert!(log.path().exists(), "{:?} pruned at the limit", log.path());
     }
-    prune(home.path(), written + seven_days + Duration::from_nanos(1));
+    prune(home.path(), written + seven_days + TICK);
     for log in &logs {
         assert!(!log.path().exists(), "{:?} kept past the limit", log.path());
     }
 }
 
 /// #25/#26: invalid metadata entries still protect their logs from pruning.
+/// Unix only: a symlink needs a privilege on Windows.
+#[cfg(unix)]
 #[test]
 fn dangling_metadata_entry_is_not_absence_of_metadata() {
     let home = tempfile::tempdir().unwrap();
@@ -242,6 +261,8 @@ fn dangling_metadata_entry_is_not_absence_of_metadata() {
 }
 
 /// #25: symlinks must not redirect log writes or pruning outside climon2 home.
+/// Unix only: a symlink needs a privilege on Windows.
+#[cfg(unix)]
 #[test]
 fn logging_refuses_symlinked_directories_and_files() {
     use std::os::unix::fs::symlink;

@@ -45,7 +45,8 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, FALSE, HANDLE, TRUE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
         System::{
             Console::{
@@ -58,7 +59,7 @@ use windows_sys::{
                 ReadConsoleInputW, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
                 SetConsoleOutputCP, WINDOW_BUFFER_SIZE_EVENT,
             },
-            Threading::WaitForSingleObject,
+            Threading::{GetCurrentProcess, TerminateProcess, WaitForSingleObject},
         },
     },
     core::BOOL,
@@ -298,6 +299,36 @@ impl Signals {
     pub fn termination_signal(&self) -> Option<u32> {
         NonZeroU32::new(TERMINATION.load(Ordering::SeqCst)).map(NonZeroU32::get)
     }
+}
+
+/// The status [`end_on_interrupt`] ends the process with; zero until it is
+/// set.
+static INTERRUPTED_STATUS: AtomicU32 = AtomicU32::new(0);
+
+/// From now on a Ctrl+C or Ctrl+Break event ends this process at once with
+/// `status`, as a waiting prompt's process should (#549): the default
+/// handler would end it with `0xC000013A`. It is a handler routine, never
+/// the ignore flag, which children would inherit.
+pub fn end_on_interrupt(status: u32) -> io::Result<()> {
+    INTERRUPTED_STATUS.store(status, Ordering::SeqCst);
+    // SAFETY: a handler routine that lives as long as the process.
+    check(unsafe { SetConsoleCtrlHandler(Some(interrupted), TRUE) })
+}
+
+/// Ends the process with the status [`end_on_interrupt`] set on Ctrl+C or
+/// Ctrl+Break, and leaves every other event to the next handler.
+unsafe extern "system" fn interrupted(event: u32) -> BOOL {
+    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        return FALSE;
+    }
+    // SAFETY: the process's own pseudo-handle; ending it never returns.
+    unsafe {
+        TerminateProcess(
+            GetCurrentProcess(),
+            INTERRUPTED_STATUS.load(Ordering::SeqCst),
+        )
+    };
+    TRUE
 }
 
 /// The signal a console control event stands for; none for Ctrl+Break.
@@ -657,6 +688,8 @@ impl Prompt {
     fn take_record(&mut self) -> io::Result<Option<Input>> {
         match wait_records(self.input.as_handle(), 1) {
             Ok(records) => {
+                #[cfg(feature = "test-hooks")]
+                trace(&records);
                 self.typed.extend(self.keys.feed(&records));
                 Ok(None)
             }
@@ -702,6 +735,44 @@ impl Drop for ConsoleHandler {
 impl Drop for Prompt {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+/// Test hook: appends one line for each record a prompt took to the file
+/// `CLIMON2_PROMPT_TRACE` names, so a test whose key started nothing can
+/// say whether the key reached the prompt.
+#[cfg(feature = "test-hooks")]
+fn trace(records: &[INPUT_RECORD]) {
+    let Some(path) = std::env::var_os("CLIMON2_PROMPT_TRACE") else {
+        return;
+    };
+    let lines: String = records.iter().map(described).collect();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(lines.as_bytes());
+    }
+}
+
+/// One line saying what `record` is: a key with its direction, character,
+/// virtual key and repeat count; a window size; or another type's number.
+#[cfg(feature = "test-hooks")]
+fn described(record: &INPUT_RECORD) -> String {
+    match u32::from(record.EventType) {
+        KEY_EVENT => {
+            // SAFETY: a key record's active member is its key event.
+            let key = unsafe { record.Event.KeyEvent };
+            // SAFETY: the character is UTF-16 under ReadConsoleInputW.
+            let unit = unsafe { key.uChar.UnicodeChar };
+            format!(
+                "key down={} unit={unit:04x} vk={:02x} repeat={}\n",
+                key.bKeyDown, key.wVirtualKeyCode, key.wRepeatCount
+            )
+        }
+        WINDOW_BUFFER_SIZE_EVENT => "size\n".to_owned(),
+        other => format!("other {other}\n"),
     }
 }
 
@@ -769,6 +840,34 @@ fn write_console(mut console: File, chunks: &Receiver<Vec<u8>>, room: &Notifier)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only Ctrl+C and Ctrl+Break end a waiting prompt's process; a close,
+    /// sign-out or shutdown goes on to the next handler.
+    #[test]
+    fn an_interrupt_handler_leaves_every_other_event_alone() {
+        use windows_sys::Win32::System::Console::{
+            CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+        };
+        // A handler that ended the process anyway would end it with this,
+        // not with the 0 that passes a test run.
+        INTERRUPTED_STATUS.store(130, Ordering::SeqCst);
+        for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
+            // SAFETY: none of these events ends the process.
+            assert_eq!(unsafe { interrupted(event) }, FALSE, "{event}");
+        }
+    }
+
+    /// Ending on an interrupt adds the handler, with its status, which
+    /// only then can be removed again.
+    #[test]
+    fn ending_on_an_interrupt_adds_the_handler() {
+        // SAFETY: a handler routine that lives as long as the process.
+        let remove = || unsafe { SetConsoleCtrlHandler(Some(interrupted), FALSE) };
+        assert_eq!(remove(), FALSE, "no handler was added yet");
+        end_on_interrupt(130).unwrap();
+        assert_eq!(INTERRUPTED_STATUS.load(Ordering::SeqCst), 130);
+        assert_eq!(remove(), TRUE);
+    }
     use windows_sys::Win32::System::Console::{CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT};
 
     fn key(unit: u16, down: bool, repeat: u16) -> INPUT_RECORD {
@@ -780,6 +879,21 @@ mod tests {
         record.Event.KeyEvent.wRepeatCount = repeat;
         record.Event.KeyEvent.uChar.UnicodeChar = unit;
         record
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn a_traced_record_says_what_it_is() {
+        assert_eq!(
+            described(&key(0x0d, true, 1)),
+            "key down=1 unit=000d vk=00 repeat=1\n"
+        );
+        assert_eq!(described(&resize()), "size\n");
+        let focus = INPUT_RECORD {
+            EventType: 0x10,
+            ..INPUT_RECORD::default()
+        };
+        assert_eq!(described(&focus), "other 16\n");
     }
 
     fn resize() -> INPUT_RECORD {

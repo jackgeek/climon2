@@ -71,6 +71,13 @@ struct Session {
 }
 
 impl Session {
+    /// Waits until the fixture has checked that it started at the session's 91x37.
+    /// Its start is not bounded: a client that changes the terminal's size before
+    /// this fails that check, and the fixture exits 101.
+    fn size_checked(&self) {
+        wait_file(&self.directory.path().join("size-checked"));
+    }
+
     fn start(mode: &str) -> Self {
         Self::configured(mode, |_, _| {})
     }
@@ -1480,6 +1487,9 @@ fn fixture_child() {
         fs::rename("initial-size.tmp", "initial-size").unwrap();
     } else {
         assert_eq!(size, "91x37");
+        // A client that attaches from a host of another size changes the terminal's:
+        // it waits for this first ([`Session::size_checked`]).
+        fs::write("size-checked", b"").unwrap();
     }
     if mode == "raw" {
         let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();

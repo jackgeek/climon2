@@ -26,6 +26,17 @@ pub fn local_datetime(timestamp: &Timestamp) -> io::Result<String> {
         .map_err(io::Error::other)
 }
 
+/// How many seconds the system's local time is ahead of UTC at `wall`, in
+/// seconds since the Unix epoch; behind is negative. An instant the system
+/// cannot convert is shown in UTC.
+pub fn utc_offset(wall: u64) -> i64 {
+    let at = i64::try_from(wall)
+        .ok()
+        .and_then(|wall| OffsetDateTime::from_unix_timestamp(wall).ok());
+    at.and_then(|at| UtcOffset::local_offset_at(at).ok())
+        .map_or(0, |offset| i64::from(offset.whole_seconds()))
+}
+
 pub fn columns() -> usize {
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     // The standard handle needs no closing, and `info` is writable.
@@ -59,5 +70,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(super::window_width(&info), 130);
+    }
+
+    /// An instant past what a calendar can say is shown in UTC.
+    #[test]
+    fn an_instant_the_system_cannot_convert_has_no_offset() {
+        assert_eq!(super::utc_offset(u64::MAX), 0);
+        assert_eq!(super::utc_offset(i64::MAX as u64), 0);
     }
 }

@@ -1,6 +1,7 @@
 //! #316: the private descriptor denies a second, non-administrator account
 //! the runtime directory, and also a session log, a metadata file and the
-//! `logs` folder (docs/for-humans/windows/quality.md, "Facts only CI can show").
+//! `logs` folder (docs/for-humans/windows/quality.md, "Facts only CI can show"),
+//! and `links/` and every key file in it (spec #488, SEC-07-W; ADR 0013).
 //!
 //! CI's Windows jobs create that account and name it in
 //! `CLIMON2_SECOND_ACCOUNT` and `CLIMON2_SECOND_ACCOUNT_PASSWORD`. Without
@@ -8,6 +9,7 @@
 //! fails.
 #![cfg(windows)]
 use climon2_platform::{
+    key_storage::KeyStore,
     logging::{LogFile, Role},
     private, runtime,
 };
@@ -37,6 +39,8 @@ const PASSWORD: &str = "CLIMON2_SECOND_ACCOUNT_PASSWORD";
 const CHILD: &str = "CLIMON2_TEST_CROSS_ACCOUNT_CHILD";
 const ID: &str = "12345678-1234-4234-8234-123456789abc";
 const ERROR_ACCESS_DENIED: i32 = 5;
+/// The pairing store's files in `links/`.
+const KEY_FILES: [&str; 3] = ["relay-identity.json", "hub-monitors.json", "relays.json"];
 
 /// The second account's name and password, or `None`, after saying why,
 /// where it was not created.
@@ -103,6 +107,11 @@ fn denied_everything_private(account: &str, password: &str) {
     let _listener = runtime::bind(&socket).unwrap();
     let log = LogFile::session(&home, &ID.parse().unwrap(), Role::Daemon, None, None).unwrap();
     let metadata = publish_metadata(&home);
+    let links = home.join("links");
+    let store = KeyStore::open(&links).unwrap();
+    for name in KEY_FILES {
+        store.store(name, b"secret key").unwrap();
+    }
     assert!(runtime.path().starts_with(&parent), "{:?}", runtime.path());
 
     let results = as_account(account, password, || {
@@ -116,6 +125,11 @@ fn denied_everything_private(account: &str, password: &str) {
             ("session log", read(log.path())),
             ("metadata file", read(&metadata)),
             ("logs folder", list(&home.join("logs"))),
+            ("links folder", list(&links)),
+            ("file in links", create(&links.join("planted"))),
+            ("relay identity", read(&links.join(KEY_FILES[0]))),
+            ("remembered hub monitors", read(&links.join(KEY_FILES[1]))),
+            ("relays", read(&links.join(KEY_FILES[2]))),
         ]
     });
 

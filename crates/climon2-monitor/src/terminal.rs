@@ -6,76 +6,12 @@
 //! selected controller) are its outputs. The model never answers queries
 //! and nothing here writes to the host.
 use climon2_core::protocol::TerminalSize;
+pub use climon2_embed::request::Authority;
+pub(crate) use climon2_embed::request::{Paste, Request};
 use climon2_vt::{Geometry, Limits, Model, Parser, Rejected, view::View};
 
-/// A control period's authority: the connection generation, period and
-/// restoration ID the daemon judges each request by.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Authority {
-    pub(crate) generation: u64,
-    pub(crate) period: u64,
-    pub(crate) restoration: u64,
-}
-
-/// A request the monitor submits through the session's client.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Request {
-    /// Take control: explicit selection.
-    Acquire,
-    /// The restoration under this authority is applied.
-    Ready(Authority),
-    /// The selected controller's desired application area.
-    Resize(Authority, TerminalSize),
-    /// Application input for the ready controller, at most `chunk_bytes`
-    /// once submitted. Refused, it carries the bytes that were not sent.
-    Input(Authority, Vec<u8>),
-    /// Part of a paste for the ready controller, submitted as input; once
-    /// refused, the rest of its paste is discarded.
-    Paste(Authority, Paste),
-    /// The application's desired keyboard focus (`focus-v1`), under ready
-    /// authority: non-user, never input.
-    Focus(Authority, bool),
-    /// Whether the monitor views the session (`status-v1`; #114): true
-    /// only under ready authority.
-    Viewing(Authority, bool),
-    /// Acknowledges pending attention, after an explicit action, once the
-    /// session is viewed (`status-v1`; #114).
-    Acknowledge(Authority),
-}
-
-/// Part of a paste, as the application receives it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Paste {
-    /// The application's paste markers go around the paste: it had
-    /// bracketed paste on when the paste began.
-    pub(crate) bracketed: bool,
-    /// The paste begins with this part.
-    pub(crate) starts: bool,
-    pub(crate) bytes: Vec<u8>,
-    /// The paste ends with this part.
-    pub(crate) ends: bool,
-}
-
-impl Paste {
-    /// The part that closes a bracketed paste cut short: its end marker
-    /// alone.
-    pub(crate) fn end() -> Self {
-        Self {
-            bracketed: true,
-            starts: false,
-            bytes: Vec::new(),
-            ends: true,
-        }
-    }
-}
-
-impl Authority {
-    /// Whether `other` belongs to the same control period: its
-    /// restoration may differ.
-    fn same_period(self, other: Self) -> bool {
-        (self.generation, self.period) == (other.generation, other.period)
-    }
-}
+mod acquiring;
+use acquiring::Acquiring;
 
 /// Why the daemon revoked this monitor's control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -132,7 +68,7 @@ const PASTE_TRUNCATED: &str = "Paste truncated";
 
 /// The control the monitor holds, as the top row names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Control {
+pub enum Control {
     /// Acquire is submitted and not yet answered or granted.
     Acquiring,
     /// Control is held, but its restoration is not yet applied and ready.
@@ -147,7 +83,8 @@ pub(crate) enum Control {
 }
 
 impl Control {
-    pub(crate) fn label(self) -> &'static str {
+    /// What the top row says of it.
+    pub fn label(self) -> &'static str {
         LABELS[self as usize]
     }
 }
@@ -234,10 +171,7 @@ pub(crate) struct Terminal {
     limits: Limits,
     model: Option<Model>,
     held: Option<Held>,
-    /// Acquire is submitted and not yet answered. It counts only while no
-    /// control is held: a grant shows as held control instead, and every
-    /// end of held control clears it.
-    acquiring: bool,
+    acquiring: Acquiring,
     /// Once the command ended (the model changes no more): whether its
     /// frozen view shows, which it does only if the control period held then
     /// had applied a restoration.
@@ -278,7 +212,7 @@ impl Terminal {
             limits,
             model: None,
             held: None,
-            acquiring: false,
+            acquiring: Acquiring::No,
             finished: None,
             error: None,
             focusable: false,
@@ -296,7 +230,7 @@ impl Terminal {
 
     /// Explicit selection asks for control.
     pub(crate) fn acquire(&mut self) -> Request {
-        self.acquiring = true;
+        self.acquiring = Acquiring::Awaited;
         self.error = None;
         Request::Acquire
     }
@@ -406,11 +340,13 @@ impl Terminal {
     }
 
     /// An answer: Ready accepted, or a refusal shown as the error. A
-    /// refusal of work under a superseded authority is expected after a race
-    /// and not shown; a Resize refused so is sent again under the current one.
+    /// refusal of work under a superseded authority, or of an Acquire the
+    /// end of the connection gave up, is expected after a race and not
+    /// shown; a Resize refused so is sent again under the current one.
     fn answered(&mut self, request: Request, answer: Result<(), String>) {
+        let current = self.current(&request);
         self.settled(&request);
-        match (answer, self.current(&request)) {
+        match (answer, current) {
             (Ok(()), _) => self.accepted(&request),
             (Err(error), true) => self.error = Some(refusal(&request, error)),
             (Err(_), false) => self.superseded(&request),
@@ -421,17 +357,18 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire => self.acquiring = false,
+            Request::Acquire => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}
         }
     }
 
-    /// Whether `request`'s authority is the one held; Acquire has none.
+    /// Whether `request`'s authority is the one held; Acquire has none, and
+    /// is current unless the end of the connection gave it up.
     fn current(&self, request: &Request) -> bool {
         match *request {
-            Request::Acquire => true,
+            Request::Acquire => self.acquiring != Acquiring::Abandoned,
             Request::Ready(authority)
             | Request::Resize(authority, _)
             | Request::Input(authority, _)
@@ -479,7 +416,8 @@ impl Terminal {
     /// first final result freezes the live model's view, if there is one.
     /// The end of the connection also ends its errors: work refused as it
     /// closed is the loss's symptom, and the row's diagnostic says why
-    /// (#116, #119). Only a takeover's revocation says another client took
+    /// (#116, #119), as is the refusal of an Acquire it gave up, answered
+    /// after it (#511). Only a takeover's revocation says another client took
     /// control: one for the session's end does not, and a new connection
     /// knows nothing of who controls the session (#400).
     fn ended(&mut self, presentation: &Presentation) {
@@ -487,10 +425,10 @@ impl Terminal {
             let live = self.held.is_some_and(|held| held.live);
             self.finished.get_or_insert(live);
         } else {
-            self.held = None;
-            self.acquiring = false;
-            self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
             let open = *presentation != Presentation::Ended;
+            self.acquiring = self.acquiring.ended(open);
+            self.held = None;
+            self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
             self.focusable &= open;
             self.viewable &= open;
             self.error = self.error.take().filter(|_| open);
@@ -671,7 +609,7 @@ impl Terminal {
         }
         match self.held {
             Some(held) => held.control(),
-            None if self.acquiring => Control::Acquiring,
+            None if self.acquiring == Acquiring::Awaited => Control::Acquiring,
             None => Control::NotControlling,
         }
     }
@@ -1261,6 +1199,32 @@ mod tests {
         assert_eq!(terminal.error(), Some(closed));
         terminal.present(&mut parser, Presentation::Ended);
         assert_eq!(terminal.error(), None);
+    }
+
+    /// SEL-07 and REC-02 (pure supplement): an Acquire the end of the
+    /// connection gave up, answered as refused after it because there was
+    /// no client left to submit it to, is the loss's symptom too and not
+    /// shown, so the row's diagnostic says why. One asked for after the end
+    /// and refused is shown, and so is one refused after a revocation alone.
+    #[test]
+    fn an_acquire_the_end_of_the_connection_gave_up_is_not_refused_as_an_error() {
+        let mut parser = Parser::new();
+        let not_connected = "the session's client is not connected";
+        let refused = |why: &str| Presentation::Answered(Request::Acquire, Err(why.into()));
+        let mut ended = Terminal::new(LIMITS);
+        ended.acquire();
+        ended.present(&mut parser, Presentation::Ended);
+        ended.present(&mut parser, refused(not_connected));
+        assert_eq!(ended.error(), None);
+        ended.acquire();
+        ended.present(&mut parser, refused(not_connected));
+        assert_eq!(ended.error(), Some(not_connected));
+
+        let mut revoked = Terminal::new(LIMITS);
+        revoked.acquire();
+        revoked.present(&mut parser, Presentation::Revoked(Revocation::Takeover));
+        revoked.present(&mut parser, refused("unsupported"));
+        assert_eq!(revoked.error(), Some("unsupported"));
     }
 
     /// CTL-05 and TRM-04 (pure supplement): Ready or Resize refused under a

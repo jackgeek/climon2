@@ -1,0 +1,3 @@
+{"addr":"0.0.0.0:47199","bind_err":null,"excl":false,"listen":true,"listen_err":null,"ok":true,"pid":7620,"probe":"bind","reuse":false,"setsockopt_excl_err":null,"setsockopt_reuse_err":null,"t_ms":1795891233895.0374,"tag":"fwd-test","user":"jack"}
+{"peer":"172.18.0.1:58656","pid":7620,"probe":"accepted","t_ms":1795891246986.1318,"tag":"fwd-test","user":"jack"}
+{"peer":"172.18.0.1:58670","pid":7620,"probe":"accepted","t_ms":1795891247007.505,"tag":"fwd-test","user":"jack"}
