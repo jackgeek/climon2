@@ -125,3 +125,59 @@ impl Linking {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        Counters, Linked, Wire,
+        tests::{linking, waiting},
+    };
+    use super::Withdrawn;
+    use climon2_platform::link_socket;
+    use std::time::Duration;
+
+    /// R15: a link that was up and that the store withdrew, with no
+    /// Close, is logged with its counters as the link counted them: it
+    /// broke no rule itself, so the violations are the relay's alone.
+    #[test]
+    fn a_withdrawn_link_is_logged_with_its_own_counters() {
+        let (linking, _heard, _directory) = linking();
+        let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.local_address().unwrap().to_string();
+        let stream = link_socket::dial_named(&address, Duration::from_secs(10)).unwrap();
+        let wire = Wire {
+            stream,
+            clock: &*linking.clock,
+            base: linking.base,
+            sent: 3,
+            received: 5,
+        };
+        let counters = Counters {
+            violations: 2,
+            ..Counters::default()
+        };
+        let linked = Linked {
+            connection: linking.relayed.linked(),
+            at: linking.clock.now(),
+            counters,
+        };
+        let (dispatch, log) = crate::tests::shared_log();
+        tracing::dispatcher::with_default(&dispatch, || {
+            linking.left(
+                &waiting(true, false),
+                Some(linked),
+                &wire,
+                Withdrawn::Disconnected,
+            );
+        });
+        let log = log();
+        assert!(
+            log.contains("relay link ended relay=\"buildbox\" why=\"disconnected\""),
+            "{log}"
+        );
+        assert!(
+            log.contains("bytes_to_relay=3 bytes_from_relay=5 violations=2"),
+            "{log}"
+        );
+    }
+}
