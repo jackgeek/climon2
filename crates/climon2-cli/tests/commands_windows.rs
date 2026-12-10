@@ -156,54 +156,51 @@ fn no_retired_files(hub: &Hub) {
 /// refused, as the dialog refuses it.
 #[test]
 fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
-    outside(
-        "cmd_03_each_command_changes_the_store_and_the_running_monitor_acts",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            let host = host_name();
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&[&host, RELAYED]]);
-            relay.wait_for(LINKED);
-            // The pairing command's first link, then the monitor's.
-            says(&relay.home, "relay", "linked to ", 2);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        let host = host_name();
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&[&host, RELAYED]]);
+        relay.wait_for(LINKED);
+        // The pairing command's first link, then the monitor's.
+        says(&relay.home, "relay", "linked to ", 2);
 
-            silent(&hub.c2(&["m", "d", &host], ""));
-            assert_eq!(records(&hub)[0]["disconnected"], true);
-            // The pairing command's first link closed as disconnected too.
-            says(&relay.home, "relay", "disconnected by its user", 2);
-            relay.wait_for(" Listening");
-            silent(&hub.c2(&["monitor", "disconnect", &host], ""));
+        silent(&hub.c2(&["m", "d", &host], ""));
+        assert_eq!(records(&hub)[0]["disconnected"], true);
+        // The pairing command's first link closed as disconnected too.
+        says(&relay.home, "relay", "disconnected by its user", 2);
+        relay.wait_for(" Listening");
+        silent(&hub.c2(&["monitor", "disconnect", &host], ""));
 
-            silent(&hub.c2(&["m", "r", &host], ""));
-            assert_eq!(records(&hub)[0]["disconnected"], false);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "linked to ", 3);
-            silent(&hub.c2(&["monitor", "reconnect", &host], ""));
+        silent(&hub.c2(&["m", "r", &host], ""));
+        assert_eq!(records(&hub)[0]["disconnected"], false);
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "linked to ", 3);
+        silent(&hub.c2(&["monitor", "reconnect", &host], ""));
 
-            silent(&hub.c2(&["m", "e", &host, "--name", "yak"], ""));
-            assert_eq!(records(&hub)[0]["name"], "yak");
-            lists(&mut monitor, &[&["yak", RELAYED]]);
-            silent(&hub.c2(&["monitor", "edit", "yak", "--name", "yak"], ""));
+        silent(&hub.c2(&["m", "e", &host, "--name", "yak"], ""));
+        assert_eq!(records(&hub)[0]["name"], "yak");
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        silent(&hub.c2(&["monitor", "edit", "yak", "--name", "yak"], ""));
 
-            let mut other = RelayHome::start(MODEL).unwrap();
-            pair(&hub, &mut other);
-            lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
-            refused(
-                &hub.c2(&["m", "e", "yak", "--name", &host], ""),
-                &format!("climon2: error: another relay is already named {host}\n"),
-            );
-            assert_eq!(records(&hub)[0]["name"], "yak");
-            let usage = hub.c2(&["m", "e", "yak"], "");
-            assert_eq!(usage.status.code(), Some(2), "{usage:?}");
-            hub.leave(monitor);
-            other.stop();
-            relay.stop();
-        },
-    );
+        let mut other = RelayHome::start(MODEL).unwrap();
+        pair(&hub, &mut other);
+        lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
+        refused(
+            &hub.c2(&["m", "e", "yak", "--name", &host], ""),
+            &format!("climon2: error: another relay is already named {host}\n"),
+        );
+        assert_eq!(records(&hub)[0]["name"], "yak");
+        let usage = hub.c2(&["m", "e", "yak"], "");
+        assert_eq!(usage.status.code(), Some(2), "{usage:?}");
+        hub.leave(monitor);
+        other.stop();
+        relay.stop();
+    });
 }
 
 /// STO-06 (ST14-15): a relay paired by command while a monitor runs, in a
@@ -211,23 +208,20 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
 /// after the pairing command's own first link, and listed.
 #[test]
 fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
-    outside(
-        "sto_06_a_relay_paired_while_a_monitor_runs_is_dialled",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            let mut monitor = hub.monitor(MODEL);
-            pair(&hub, &mut relay);
-            lists(&mut monitor, &[&[&host_name(), RELAYED]]);
-            relay.wait_for(LINKED);
-            // The pairing command's first link, then the monitor's.
-            says(&relay.home, "relay", "linked to ", 2);
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        let mut monitor = hub.monitor(MODEL);
+        pair(&hub, &mut relay);
+        lists(&mut monitor, &[&[&host_name(), RELAYED]]);
+        relay.wait_for(LINKED);
+        // The pairing command's first link, then the monitor's.
+        says(&relay.home, "relay", "linked to ", 2);
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// STO-06 as amended (ST14-15; spec #705, M6): with two monitors of one
@@ -238,7 +232,7 @@ fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
 /// the forgotten relay's rows. Neither retired file is made.
 #[test]
 fn sto_06_every_running_monitor_acts_on_each_command() {
-    outside("sto_06_every_running_monitor_acts_on_each_command", || {
+    outside(|| {
         let Some(mut relay) = RelayHome::start(MODEL) else {
             return;
         };
@@ -302,103 +296,100 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
 /// re-read (`remote/watch.rs`, `remote/hold.rs`), shown there.
 #[test]
 fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
-    outside(
-        "sto_05_every_monitor_has_the_full_dialog_and_follows_each_change",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            hub.local("local");
-            let host = host_name();
-            let address = relay.listen().to_string();
-            let mut first = hub.monitor(MODEL);
-            let mut second = hub.monitor(MODEL);
-            for monitor in [&mut first, &mut second] {
-                lists(monitor, &[&["local"]]);
-                open(monitor);
-                none_listed(monitor);
-            }
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        hub.local("local");
+        let host = host_name();
+        let address = relay.listen().to_string();
+        let mut first = hub.monitor(MODEL);
+        let mut second = hub.monitor(MODEL);
+        for monitor in [&mut first, &mut second] {
+            lists(monitor, &[&["local"]]);
+            open(monitor);
+            none_listed(monitor);
+        }
 
-            // Paired in the first monitor's dialog, under the name the
-            // relay suggests: both monitors dial it.
-            let pin = relay.mint();
-            first.send("p").unwrap();
-            in_box(&mut first, " Pair with a relay ", &["Address", "PIN"]);
-            first.send(format!("{address}\t{pin}\r")).unwrap();
-            in_box(&mut first, " Name the relay ", &["Paired."]);
-            first.send("\r").unwrap();
-            closed(&mut first, " Name the relay ");
-            // What an earlier build's monitor left behind.
-            let links = hub.home.home().join("links");
-            fs::write(links.join("monitor.lock"), "pid 1").unwrap();
-            let linked = [host.as_str(), "Linked", RELEASE, address.as_str()];
-            let full = "p Pair  d Disconnect  e Edit";
-            for monitor in [&mut first, &mut second] {
-                row(monitor, &linked, full);
-            }
-            // The pairing's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 3);
-            relay.wait_for(LINKED);
+        // Paired in the first monitor's dialog, under the name the
+        // relay suggests: both monitors dial it.
+        let pin = relay.mint();
+        first.send("p").unwrap();
+        in_box(&mut first, " Pair with a relay ", &["Address", "PIN"]);
+        first.send(format!("{address}\t{pin}\r")).unwrap();
+        in_box(&mut first, " Name the relay ", &["Paired."]);
+        first.send("\r").unwrap();
+        closed(&mut first, " Name the relay ");
+        // What an earlier build's monitor left behind.
+        let links = hub.home.home().join("links");
+        fs::write(links.join("monitor.lock"), "pid 1").unwrap();
+        let linked = [host.as_str(), "Linked", RELEASE, address.as_str()];
+        let full = "p Pair  d Disconnect  e Edit";
+        for monitor in [&mut first, &mut second] {
+            row(monitor, &linked, full);
+        }
+        // The pairing's check link, then each monitor's own.
+        says(&relay.home, "relay", "relay link up", 3);
+        relay.wait_for(LINKED);
 
-            // Disconnected in the second monitor's dialog: both links
-            // close, after the pairing's check link closed so too.
-            second.send("d").unwrap();
-            let waiting = "p Pair  r Reconnect  e Edit";
-            for monitor in [&mut first, &mut second] {
-                row(monitor, &[&host, "Disconnected", RELEASE], waiting);
-            }
-            says(&relay.home, "relay", "disconnected by its user", 3);
-            relay.wait_for(" Listening");
-            assert_eq!(records(&hub)[0]["disconnected"], true);
+        // Disconnected in the second monitor's dialog: both links
+        // close, after the pairing's check link closed so too.
+        second.send("d").unwrap();
+        let waiting = "p Pair  r Reconnect  e Edit";
+        for monitor in [&mut first, &mut second] {
+            row(monitor, &[&host, "Disconnected", RELEASE], waiting);
+        }
+        says(&relay.home, "relay", "disconnected by its user", 3);
+        relay.wait_for(" Listening");
+        assert_eq!(records(&hub)[0]["disconnected"], true);
 
-            // Reconnected in the first monitor's dialog: both dial.
-            first.send("r").unwrap();
-            for monitor in [&mut first, &mut second] {
-                row(monitor, &linked, full);
-            }
-            says(&relay.home, "relay", "relay link up", 5);
-            let status = links.join("status");
-            let kept = |extension: &str| {
-                let entries = fs::read_dir(&status).unwrap();
-                let named =
-                    |entry: &fs::DirEntry| entry.file_name().to_string_lossy().ends_with(extension);
-                entries.map(Result::unwrap).filter(named).count()
-            };
-            assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
-            for monitor in [&mut first, &mut second] {
-                close(monitor, " Links ");
-                lists(monitor, &[&["local"], &[&host, RELAYED]]);
-                strip_says(monitor, &format!("● {host}"));
-                assert!(!monitor.screen().contains(ELSEWHERE));
-                open(monitor);
-            }
+        // Reconnected in the first monitor's dialog: both dial.
+        first.send("r").unwrap();
+        for monitor in [&mut first, &mut second] {
+            row(monitor, &linked, full);
+        }
+        says(&relay.home, "relay", "relay link up", 5);
+        let status = links.join("status");
+        let kept = |extension: &str| {
+            let entries = fs::read_dir(&status).unwrap();
+            let named =
+                |entry: &fs::DirEntry| entry.file_name().to_string_lossy().ends_with(extension);
+            entries.map(Result::unwrap).filter(named).count()
+        };
+        assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
+        for monitor in [&mut first, &mut second] {
+            close(monitor, " Links ");
+            lists(monitor, &[&["local"], &[&host, RELAYED]]);
+            strip_says(monitor, &format!("● {host}"));
+            assert!(!monitor.screen().contains(ELSEWHERE));
+            open(monitor);
+        }
 
-            // Forgotten in the second monitor's dialog: both let it go.
-            second.send("\x1b[3~").unwrap();
-            let asked = format!("Forget {host}?");
-            in_box(&mut second, " Forget the relay ", &[&asked]);
-            second.send("\x1b[C\r").unwrap();
-            for monitor in [&mut first, &mut second] {
-                none_listed(monitor);
-                close(monitor, " Links ");
-                lists(monitor, &[&["local"]]);
-            }
-            relay.wait_for(" Listening");
-            assert!(records(&hub).is_empty());
-            let lock = fs::read_to_string(links.join("monitor.lock")).unwrap();
-            assert_eq!(lock, "pid 1", "the leftover lock was written");
-            assert!(!links.join("links-status.json").exists());
-            // The test's own file has no private descriptor, which the
-            // home's check at its end asks of every file.
-            fs::remove_file(links.join("monitor.lock")).unwrap();
-            hub.leave(first);
-            hub.leave(second);
-            assert_eq!(fs::read_dir(&status).unwrap().count(), 0, "both left");
-            hub.finish();
-            relay.stop();
-        },
-    );
+        // Forgotten in the second monitor's dialog: both let it go.
+        second.send("\x1b[3~").unwrap();
+        let asked = format!("Forget {host}?");
+        in_box(&mut second, " Forget the relay ", &[&asked]);
+        second.send("\x1b[C\r").unwrap();
+        for monitor in [&mut first, &mut second] {
+            none_listed(monitor);
+            close(monitor, " Links ");
+            lists(monitor, &[&["local"]]);
+        }
+        relay.wait_for(" Listening");
+        assert!(records(&hub).is_empty());
+        let lock = fs::read_to_string(links.join("monitor.lock")).unwrap();
+        assert_eq!(lock, "pid 1", "the leftover lock was written");
+        assert!(!links.join("links-status.json").exists());
+        // The test's own file has no private descriptor, which the
+        // home's check at its end asks of every file.
+        fs::remove_file(links.join("monitor.lock")).unwrap();
+        hub.leave(first);
+        hub.leave(second);
+        assert_eq!(fs::read_dir(&status).unwrap().count(), 0, "both left");
+        hub.finish();
+        relay.stop();
+    });
 }
 
 /// STO-05 as rewritten (spec #705, M1): the store decides. An edit form
@@ -408,82 +399,79 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
 /// forgot meanwhile is refused as no longer remembered.
 #[test]
 fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
-    outside(
-        "sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            silent(&hub.c2(&["m", "e", &host_name(), "--name", "yak"], ""));
-            let address = relay.listen().to_string();
-            let mut first = hub.monitor(MODEL);
-            let mut second = hub.monitor(MODEL);
-            for monitor in [&mut first, &mut second] {
-                lists(monitor, &[&["yak", RELAYED]]);
-                open(monitor);
-                row(monitor, &["yak", "Linked", RELEASE, &address], "p Pair");
-            }
-            says(&relay.home, "relay", "relay link up", 3);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        silent(&hub.c2(&["m", "e", &host_name(), "--name", "yak"], ""));
+        let address = relay.listen().to_string();
+        let mut first = hub.monitor(MODEL);
+        let mut second = hub.monitor(MODEL);
+        for monitor in [&mut first, &mut second] {
+            lists(monitor, &[&["yak", RELAYED]]);
+            open(monitor);
+            row(monitor, &["yak", "Linked", RELEASE, &address], "p Pair");
+        }
+        says(&relay.home, "relay", "relay link up", 3);
 
-            // The second monitor's form opens on the name yak.
-            second.send("e").unwrap();
-            let opened = ["Name     yak".to_owned(), format!("Address  {address}")];
-            let opened: Vec<_> = opened.iter().map(String::as_str).collect();
-            in_box(&mut second, " Edit the relay ", &opened);
-            // Meanwhile the first renames the relay.
-            first.send("e").unwrap();
-            in_box(&mut first, " Edit the relay ", &opened);
-            first.send("\x7f\x7f\x7fox\r").unwrap();
-            closed(&mut first, " Edit the relay ");
-            row(&mut first, &["ox", "Linked"], "p Pair");
-            assert_eq!(records(&hub)[0]["name"], "ox");
+        // The second monitor's form opens on the name yak.
+        second.send("e").unwrap();
+        let opened = ["Name     yak".to_owned(), format!("Address  {address}")];
+        let opened: Vec<_> = opened.iter().map(String::as_str).collect();
+        in_box(&mut second, " Edit the relay ", &opened);
+        // Meanwhile the first renames the relay.
+        first.send("e").unwrap();
+        in_box(&mut first, " Edit the relay ", &opened);
+        first.send("\x7f\x7f\x7fox\r").unwrap();
+        closed(&mut first, " Edit the relay ");
+        row(&mut first, &["ox", "Linked"], "p Pair");
+        assert_eq!(records(&hub)[0]["name"], "ox");
 
-            // The second changes only the address, to another name of
-            // the same loopback port.
-            let port = relay.listen().port();
-            let moved = format!("localhost:{port}");
-            second.send("\t").unwrap();
-            second.send("\x7f".repeat(address.chars().count())).unwrap();
-            second.send(format!("{moved}\r")).unwrap();
-            closed(&mut second, " Edit the relay ");
-            for monitor in [&mut first, &mut second] {
-                row(monitor, &["ox", "Linked", RELEASE, &moved], "p Pair");
-            }
-            let stored = records(&hub).remove(0);
-            assert_eq!(
-                (&stored["name"], &stored["address"]),
-                (&json!("ox"), &json!(moved))
-            );
-            // Each monitor kept its link: nothing dialled the new address.
-            assert_eq!(times(&relay.home, "relay", "relay link up"), 3);
+        // The second changes only the address, to another name of
+        // the same loopback port.
+        let port = relay.listen().port();
+        let moved = format!("localhost:{port}");
+        second.send("\t").unwrap();
+        second.send("\x7f".repeat(address.chars().count())).unwrap();
+        second.send(format!("{moved}\r")).unwrap();
+        closed(&mut second, " Edit the relay ");
+        for monitor in [&mut first, &mut second] {
+            row(monitor, &["ox", "Linked", RELEASE, &moved], "p Pair");
+        }
+        let stored = records(&hub).remove(0);
+        assert_eq!(
+            (&stored["name"], &stored["address"]),
+            (&json!("ox"), &json!(moved))
+        );
+        // Each monitor kept its link: nothing dialled the new address.
+        assert_eq!(times(&relay.home, "relay", "relay link up"), 3);
 
-            // The second's form is open when the first forgets the relay.
-            second.send("e").unwrap();
-            in_box(&mut second, " Edit the relay ", &["Name     ox"]);
-            first.send("\x1b[3~").unwrap();
-            in_box(&mut first, " Forget the relay ", &["Forget ox?"]);
-            first.send("\x1b[C\r").unwrap();
-            none_listed(&mut first);
-            second.send("en\r").unwrap();
-            in_box(
-                &mut second,
-                " Edit the relay ",
-                &["this relay is no longer remembered"],
-            );
-            assert!(records(&hub).is_empty());
-            close(&mut second, " Edit the relay ");
-            none_listed(&mut second);
-            relay.wait_for(" Listening");
-            no_retired_files(&hub);
-            for mut monitor in [first, second] {
-                close(&mut monitor, " Links ");
-                hub.leave(monitor);
-            }
-            relay.stop();
-        },
-    );
+        // The second's form is open when the first forgets the relay.
+        second.send("e").unwrap();
+        in_box(&mut second, " Edit the relay ", &["Name     ox"]);
+        first.send("\x1b[3~").unwrap();
+        in_box(&mut first, " Forget the relay ", &["Forget ox?"]);
+        first.send("\x1b[C\r").unwrap();
+        none_listed(&mut first);
+        second.send("en\r").unwrap();
+        in_box(
+            &mut second,
+            " Edit the relay ",
+            &["this relay is no longer remembered"],
+        );
+        assert!(records(&hub).is_empty());
+        close(&mut second, " Edit the relay ");
+        none_listed(&mut second);
+        relay.wait_for(" Listening");
+        no_retired_files(&hub);
+        for mut monitor in [first, second] {
+            close(&mut monitor, " Links ");
+            hub.leave(monitor);
+        }
+        relay.stop();
+    });
 }
 
 /// Waits until `c2 m l --json` lists the first relay with running
@@ -553,7 +541,7 @@ fn status_files(links: &std::path::Path) -> Vec<String> {
 /// `links\monitor.lock` left by an earlier build are ignored.
 #[test]
 fn cmd_04_list_gives_a_row_for_each_running_monitor() {
-    outside("cmd_04_list_gives_a_row_for_each_running_monitor", || {
+    outside(|| {
         let Some(mut relay) = RelayHome::start(MODEL) else {
             return;
         };
@@ -732,66 +720,63 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
 /// 125 before anything is dialled.
 #[test]
 fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
-    outside(
-        "pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling",
-        || {
-            let Some(mut first) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let mut second = RelayHome::start(MODEL).unwrap();
-            let hub = hub().unwrap();
-            let host = host_name();
-            pair(&hub, &mut first);
-            let pin = second.mint();
-            let output = hub.c2(
-                &["monitor", "pair", &second.listen().to_string()],
-                &format!("{pin}\n"),
-            );
-            assert_eq!(output.status.code(), Some(0), "{output:?}");
-            let said = String::from_utf8(output.stdout).unwrap();
-            assert!(
-                said.starts_with(&format!("paired with {host}-2 (key fingerprint ")),
-                "{said}"
-            );
-            assert!(
-                said.ends_with(&format!("): another relay is named {host}\n")),
-                "{said}"
-            );
-            assert_eq!(records(&hub)[1]["name"], format!("{host}-2"));
+    outside(|| {
+        let Some(mut first) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let mut second = RelayHome::start(MODEL).unwrap();
+        let hub = hub().unwrap();
+        let host = host_name();
+        pair(&hub, &mut first);
+        let pin = second.mint();
+        let output = hub.c2(
+            &["monitor", "pair", &second.listen().to_string()],
+            &format!("{pin}\n"),
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let said = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            said.starts_with(&format!("paired with {host}-2 (key fingerprint ")),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(&format!("): another relay is named {host}\n")),
+            "{said}"
+        );
+        assert_eq!(records(&hub)[1]["name"], format!("{host}-2"));
 
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let address = listener.local_addr().unwrap().to_string();
-            let named = hub.c2(&["m", "p", &address, "--name", &host], "12345678\n");
-            refused(
-                &named,
-                &format!("climon2: error: another relay is already named {host}\n"),
-            );
-            let mut file = links_file(&hub.home, "relays.json").unwrap();
-            let template = file["relays"][0].clone();
-            let relays = file["relays"].as_array_mut().unwrap();
-            for byte in 0..62_u8 {
-                let mut filler = template.clone();
-                filler["name"] = json!(format!("filler {byte}"));
-                filler["relay_public_key"] = json!(format!("{byte:02x}").repeat(32));
-                relays.push(filler);
-            }
-            // Written in place, so the file keeps its private descriptor.
-            fs::write(
-                hub.home.home().join("links").join("relays.json"),
-                file.to_string(),
-            )
-            .unwrap();
-            let full = hub.c2(&["monitor", "pair", &address], "12345678\n");
-            refused(
-                &full,
-                "climon2: error: this monitor already remembers 64 relays\n",
-            );
-            assert!(listener.accept().is_err(), "nothing dialled the address");
-            first.stop();
-            second.stop();
-        },
-    );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let named = hub.c2(&["m", "p", &address, "--name", &host], "12345678\n");
+        refused(
+            &named,
+            &format!("climon2: error: another relay is already named {host}\n"),
+        );
+        let mut file = links_file(&hub.home, "relays.json").unwrap();
+        let template = file["relays"][0].clone();
+        let relays = file["relays"].as_array_mut().unwrap();
+        for byte in 0..62_u8 {
+            let mut filler = template.clone();
+            filler["name"] = json!(format!("filler {byte}"));
+            filler["relay_public_key"] = json!(format!("{byte:02x}").repeat(32));
+            relays.push(filler);
+        }
+        // Written in place, so the file keeps its private descriptor.
+        fs::write(
+            hub.home.home().join("links").join("relays.json"),
+            file.to_string(),
+        )
+        .unwrap();
+        let full = hub.c2(&["monitor", "pair", &address], "12345678\n");
+        refused(
+            &full,
+            "climon2: error: this monitor already remembers 64 relays\n",
+        );
+        assert!(listener.accept().is_err(), "nothing dialled the address");
+        first.stop();
+        second.stop();
+    });
 }
 
 /// PAIR-09 (owner decision, 2026-11-29): a relay that already remembers 64
@@ -802,48 +787,43 @@ fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
 /// so it keeps the private descriptor the relay gave it.
 #[test]
 fn pair_09_a_full_relay_refuses_with_a_reason_the_command_gives() {
-    outside(
-        "pair_09_a_full_relay_refuses_with_a_reason_the_command_gives",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let (filler, hub) = (self::hub().unwrap(), self::hub().unwrap());
-            pair(&filler, &mut relay);
-            let store = relay.home.home().join("links").join("hub-monitors.json");
-            relay.restart(|| {
-                let remembered: Vec<_> = (0..64_u8)
-                    .map(|byte| {
-                        json!({
-                            "public_key": format!("{byte:02x}").repeat(32),
-                            "name": format!("hub {byte}"),
-                            "paired_at": 1,
-                            "last_linked_at": null,
-                        })
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let (filler, hub) = (self::hub().unwrap(), self::hub().unwrap());
+        pair(&filler, &mut relay);
+        let store = relay.home.home().join("links").join("hub-monitors.json");
+        relay.restart(|| {
+            let remembered: Vec<_> = (0..64_u8)
+                .map(|byte| {
+                    json!({
+                        "public_key": format!("{byte:02x}").repeat(32),
+                        "name": format!("hub {byte}"),
+                        "paired_at": 1,
+                        "last_linked_at": null,
                     })
-                    .collect();
-                let stored = json!({"version": 1, "hold": false, "hub_monitors": remembered});
-                fs::write(&store, format!("{stored}\n")).unwrap();
-            });
-            let pin = relay.mint();
-            let address = relay.listen().to_string();
-            let output = hub.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
-            refused(
-                &output,
-                &format!(
-                    "climon2: error: the relay at {address} remembers too many hub monitors: \
+                })
+                .collect();
+            let stored = json!({"version": 1, "hold": false, "hub_monitors": remembered});
+            fs::write(&store, format!("{stored}\n")).unwrap();
+        });
+        let pin = relay.mint();
+        let address = relay.listen().to_string();
+        let output = hub.c2(&["monitor", "pair", &address], &format!("{pin}\n"));
+        refused(
+            &output,
+            &format!(
+                "climon2: error: the relay at {address} remembers too many hub monitors: \
                      forget one there\n"
-                ),
-            );
-            assert!(
-                links_file(&hub.home, "relays.json").is_none_or(|file| file["relays"] == json!([]))
-            );
-            relay.wait_for(
-                "refused a pairing: this relay remembers 64 hub monitors; forget one first",
-            );
-            let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
-            assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 64);
-            relay.stop();
-        },
-    );
+            ),
+        );
+        assert!(
+            links_file(&hub.home, "relays.json").is_none_or(|file| file["relays"] == json!([]))
+        );
+        relay.wait_for("refused a pairing: this relay remembers 64 hub monitors; forget one first");
+        let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
+        assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 64);
+        relay.stop();
+    });
 }

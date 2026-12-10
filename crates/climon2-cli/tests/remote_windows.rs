@@ -55,60 +55,57 @@ fn paired(hub: &Hub, relay: &mut RelayHome, name: &str) {
 /// relay's name lists only its sessions.
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
-    outside(
-        "adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine",
-        || {
-            let Some(hub) = Hub::new(serde_json::json!({})) else {
-                return;
-            };
-            hub.local("Here");
-            let mut zebra = RelayHome::start_in_session(MODEL).unwrap();
-            let mut yak = RelayHome::start(MODEL).unwrap();
-            paired(&hub, &mut zebra, "zebra");
-            paired(&hub, &mut yak, "yak");
+    outside(|| {
+        let Some(hub) = Hub::new(serde_json::json!({})) else {
+            return;
+        };
+        hub.local("Here");
+        let mut zebra = RelayHome::start_in_session(MODEL).unwrap();
+        let mut yak = RelayHome::start(MODEL).unwrap();
+        paired(&hub, &mut zebra, "zebra");
+        paired(&hub, &mut yak, "yak");
 
-            let mut monitor = hub.monitor(MODEL);
-            lists(
-                &mut monitor,
-                &[&["local", "Here"], &["zebra", RELAYED], &["yak", RELAYED]],
-            );
-            assert!(!monitor.screen().contains("--listen"), "its own session");
+        let mut monitor = hub.monitor(MODEL);
+        lists(
+            &mut monitor,
+            &[&["local", "Here"], &["zebra", RELAYED], &["yak", RELAYED]],
+        );
+        assert!(!monitor.screen().contains("--listen"), "its own session");
 
-            let later = yak.kept(&titled("Later"));
-            lists(
-                &mut monitor,
-                &[
-                    &["local", "Here"],
-                    &["zebra", RELAYED],
-                    &["yak", RELAYED],
-                    &["yak", "Later"],
-                ],
-            );
-            kill_session(&yak, &later);
-            lists(
-                &mut monitor,
-                &[
-                    &["local", "Here"],
-                    &["zebra", RELAYED],
-                    &["yak", RELAYED],
-                    &["Failed", "yak", "Later"],
-                ],
-            );
+        let later = yak.kept(&titled("Later"));
+        lists(
+            &mut monitor,
+            &[
+                &["local", "Here"],
+                &["zebra", RELAYED],
+                &["yak", RELAYED],
+                &["yak", "Later"],
+            ],
+        );
+        kill_session(&yak, &later);
+        lists(
+            &mut monitor,
+            &[
+                &["local", "Here"],
+                &["zebra", RELAYED],
+                &["yak", RELAYED],
+                &["Failed", "yak", "Later"],
+            ],
+        );
 
-            monitor.send("zebra").unwrap();
-            lists(&mut monitor, &[&["zebra", RELAYED]]);
-            monitor.send("\x7f\x7f\x7f\x7f\x7fyak").unwrap();
-            lists(
-                &mut monitor,
-                &[&["yak", RELAYED], &["Failed", "yak", "Later"]],
-            );
+        monitor.send("zebra").unwrap();
+        lists(&mut monitor, &[&["zebra", RELAYED]]);
+        monitor.send("\x7f\x7f\x7f\x7f\x7fyak").unwrap();
+        lists(
+            &mut monitor,
+            &[&["yak", RELAYED], &["Failed", "yak", "Later"]],
+        );
 
-            hub.leave(monitor);
-            hub.finish();
-            zebra.stop();
-            yak.stop();
-        },
-    );
+        hub.leave(monitor);
+        hub.finish();
+        zebra.stop();
+        yak.stop();
+    });
 }
 
 /// ADV-04 at the Pair layer: a session whose daemon stops answering, its
@@ -119,51 +116,48 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
 /// again, and its connected row stays Disconnected with its history.
 #[test]
 fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot() {
-    outside(
-        "adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = Hub::new(serde_json::json!({})).unwrap();
-            paired(&hub, &mut relay, "yak");
-            let stopped = relay.kept(&titled("Stopped"));
-            let ended = relay.kept(&titled("Ended"));
-            let mut monitor = hub.monitor(MODEL);
-            let all: [&[&str]; 3] = [&["yak", RELAYED], &["yak", "Stopped"], &["yak", "Ended"]];
-            lists(&mut monitor, &all);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = Hub::new(serde_json::json!({})).unwrap();
+        paired(&hub, &mut relay, "yak");
+        let stopped = relay.kept(&titled("Stopped"));
+        let ended = relay.kept(&titled("Ended"));
+        let mut monitor = hub.monitor(MODEL);
+        let all: [&[&str]; 3] = [&["yak", RELAYED], &["yak", "Stopped"], &["yak", "Ended"]];
+        lists(&mut monitor, &all);
 
-            let daemon = relay
-                .home
-                .sessions()
-                .into_iter()
-                .find(|session| session.session_id.to_string() == stopped)
-                .expect("the stopped session's metadata")
-                .daemon_pid;
-            processes::suspend(daemon);
-            thread::sleep(Duration::from_secs(6));
-            lists(&mut monitor, &all);
-            processes::resume(daemon);
-            kill_session(&relay, &stopped);
-            let failed: &[&str] = &["Failed", "yak", "Stopped"];
-            lists(
-                &mut monitor,
-                &[&["yak", RELAYED], failed, &["yak", "Ended"]],
-            );
+        let daemon = relay
+            .home
+            .sessions()
+            .into_iter()
+            .find(|session| session.session_id.to_string() == stopped)
+            .expect("the stopped session's metadata")
+            .daemon_pid;
+        processes::suspend(daemon);
+        thread::sleep(Duration::from_secs(6));
+        lists(&mut monitor, &all);
+        processes::resume(daemon);
+        kill_session(&relay, &stopped);
+        let failed: &[&str] = &["Failed", "yak", "Stopped"];
+        lists(
+            &mut monitor,
+            &[&["yak", RELAYED], failed, &["yak", "Ended"]],
+        );
 
-            relay.press_stop();
-            relay.exited(0);
-            kill_session(&relay, &ended);
-            relay.start_again();
-            lists(
-                &mut monitor,
-                &[&["yak", RELAYED], failed, &["Disconnected", "yak", "Ended"]],
-            );
+        relay.press_stop();
+        relay.exited(0);
+        kill_session(&relay, &ended);
+        relay.start_again();
+        lists(
+            &mut monitor,
+            &[&["yak", RELAYED], failed, &["Disconnected", "yak", "Ended"]],
+        );
 
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// A session a stand-in advertises: `id` running `command`.
@@ -186,32 +180,29 @@ fn advertised(id: &str, command: &str) -> Advertisement {
 /// three rows, never merged.
 #[test]
 fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
-    outside(
-        "adv_05_one_session_id_locally_and_on_two_relays_is_three_rows",
-        || {
-            let Some(hub) = Hub::new(serde_json::json!({})) else {
-                return;
-            };
-            let local = hub.local("Here");
-            let alpha = StandInRelay::advertising(vec![advertised(&local, "alpha-copy")]);
-            let beta = StandInRelay::advertising(vec![advertised(&local, "beta-copy")]);
-            for (stand_in, name) in [(&alpha, "alpha"), (&beta, "beta")] {
-                hub.pair(&stand_in.address().to_string(), stand_in.pin());
-                hub.ran(&["monitor", "edit", "stand-in", "--name", name]);
-            }
-            let mut monitor = hub.monitor(MODEL);
-            lists(
-                &mut monitor,
-                &[
-                    &["local", "Here"],
-                    &["alpha", "alpha-copy"],
-                    &["beta", "beta-copy"],
-                ],
-            );
-            hub.leave(monitor);
-            alpha.finish();
-            beta.finish();
-            hub.finish();
-        },
-    );
+    outside(|| {
+        let Some(hub) = Hub::new(serde_json::json!({})) else {
+            return;
+        };
+        let local = hub.local("Here");
+        let alpha = StandInRelay::advertising(vec![advertised(&local, "alpha-copy")]);
+        let beta = StandInRelay::advertising(vec![advertised(&local, "beta-copy")]);
+        for (stand_in, name) in [(&alpha, "alpha"), (&beta, "beta")] {
+            hub.pair(&stand_in.address().to_string(), stand_in.pin());
+            hub.ran(&["monitor", "edit", "stand-in", "--name", name]);
+        }
+        let mut monitor = hub.monitor(MODEL);
+        lists(
+            &mut monitor,
+            &[
+                &["local", "Here"],
+                &["alpha", "alpha-copy"],
+                &["beta", "beta-copy"],
+            ],
+        );
+        hub.leave(monitor);
+        alpha.finish();
+        beta.finish();
+        hub.finish();
+    });
 }

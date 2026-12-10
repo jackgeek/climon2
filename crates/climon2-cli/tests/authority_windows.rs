@@ -115,77 +115,74 @@ fn initially_controls_printer(monitor: &mut Terminal) -> bool {
 /// link; nothing rings.
 #[test]
 fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
-    outside(
-        "auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            let secret = relay.kept(PRINTER);
-            pair(&hub, &mut relay);
-            hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&["yak", RELAYED], &["yak", "Printer"]]);
-            relay.wait_for(&format!(" Linked with {}", host_name()));
-            relay.wait_for(LINKED);
-            let detail = relay.row(1);
-            let print = hub_fingerprint(&hub);
-            assert!(
-                detail.starts_with(&format!(" {print} from 127.0.0.1:")),
-                "{detail}"
-            );
-            assert!(detail.contains(" (unauthenticated) · linked "), "{detail}");
-            assert!(
-                detail.ends_with(&format!(" · climon2 {}", env!("CARGO_PKG_VERSION"))),
-                "the hub monitor's release (REV-05): {detail}"
-            );
-            let printer_first = initially_controls_printer(&mut monitor);
-            relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
-            let (taken, open) = if printer_first {
-                (secret.clone(), relay.session().to_owned())
-            } else {
-                (relay.session().to_owned(), secret.clone())
-            };
-            relay.wait_for(&format!("│◆ {taken} "));
-            relay.wait_for(&format!("│◇ {open} "));
-            relay.wait_for(&format!(
-                " linked to {} {print} from 127.0.0.1:",
-                host_name()
-            ));
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        let secret = relay.kept(PRINTER);
+        pair(&hub, &mut relay);
+        hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&["yak", RELAYED], &["yak", "Printer"]]);
+        relay.wait_for(&format!(" Linked with {}", host_name()));
+        relay.wait_for(LINKED);
+        let detail = relay.row(1);
+        let print = hub_fingerprint(&hub);
+        assert!(
+            detail.starts_with(&format!(" {print} from 127.0.0.1:")),
+            "{detail}"
+        );
+        assert!(detail.contains(" (unauthenticated) · linked "), "{detail}");
+        assert!(
+            detail.ends_with(&format!(" · climon2 {}", env!("CARGO_PKG_VERSION"))),
+            "the hub monitor's release (REV-05): {detail}"
+        );
+        let printer_first = initially_controls_printer(&mut monitor);
+        relay.wait_for("│2 served · ◇ 1 open · ◆ 1 controlled");
+        let (taken, open) = if printer_first {
+            (secret.clone(), relay.session().to_owned())
+        } else {
+            (relay.session().to_owned(), secret.clone())
+        };
+        relay.wait_for(&format!("│◆ {taken} "));
+        relay.wait_for(&format!("│◇ {open} "));
+        relay.wait_for(&format!(
+            " linked to {} {print} from 127.0.0.1:",
+            host_name()
+        ));
 
-            support::hub::escape(&mut monitor);
-            monitor.send("\x1ds").unwrap();
-            monitor.wait_for_text("╟", TIMEOUT).unwrap();
-            monitor.send("Printer").unwrap();
-            lists(&mut monitor, &[&["Printer"]]);
-            monitor.send("\r").unwrap();
-            // Only once the top row names the chosen session does Ctrl+T
-            // take control of it, not of the one selected before.
-            let chosen = |screen: &str| {
-                let top = screen.lines().next().unwrap_or_default();
-                top.contains("Printer") && top.contains("ontrolling")
-            };
-            monitor.wait_for_screen(TIMEOUT, chosen).unwrap();
-            take_control(&mut monitor);
-            monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
-            relay.wait_for(&format!("│◆ {secret} "));
-            // A session selected before keeps its control in the background.
-            relay.wait_for(if printer_first {
-                "│2 served · ◇ 1 open · ◆ 1 controlled"
-            } else {
-                "│2 served · ◇ 0 open · ◆ 2 controlled"
-            });
-            assert!(!relay.screen().contains("SECRET"), "{}", relay.screen());
-            assert!(!relay.rang(), "the relay rang");
+        support::hub::escape(&mut monitor);
+        monitor.send("\x1ds").unwrap();
+        monitor.wait_for_text("╟", TIMEOUT).unwrap();
+        monitor.send("Printer").unwrap();
+        lists(&mut monitor, &[&["Printer"]]);
+        monitor.send("\r").unwrap();
+        // Only once the top row names the chosen session does Ctrl+T
+        // take control of it, not of the one selected before.
+        let chosen = |screen: &str| {
+            let top = screen.lines().next().unwrap_or_default();
+            top.contains("Printer") && top.contains("ontrolling")
+        };
+        monitor.wait_for_screen(TIMEOUT, chosen).unwrap();
+        take_control(&mut monitor);
+        monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
+        relay.wait_for(&format!("│◆ {secret} "));
+        // A session selected before keeps its control in the background.
+        relay.wait_for(if printer_first {
+            "│2 served · ◇ 1 open · ◆ 1 controlled"
+        } else {
+            "│2 served · ◇ 0 open · ◆ 2 controlled"
+        });
+        assert!(!relay.screen().contains("SECRET"), "{}", relay.screen());
+        assert!(!relay.rang(), "the relay rang");
 
-            hub.leave(monitor);
-            relay.wait_for(" link to ");
-            relay.wait_for(" ended: hub monitor stopped");
-            relay.wait_for(" Listening");
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        relay.wait_for(" link to ");
+        relay.wait_for(" ended: hub monitor stopped");
+        relay.wait_for(" Listening");
+        relay.stop();
+    });
 }
 
 /// AUTH-02, AUTH-03 and AUTH-04 at the Pair layer (U6, U8-9, U16, RT11):
@@ -198,65 +195,62 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
 /// as "relay stopping".
 #[test]
 fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
-    outside(
-        "auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let (first, second) = (hub().unwrap(), hub().unwrap());
-            // The relay stays reserved for the hub monitor paired last until
-            // its own monitor links, so that one is the first to link.
-            pair(&second, &mut relay);
-            pair(&first, &mut relay);
-            let mut one = first.monitor(MODEL);
-            lists(&mut one, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
-            let two = second.monitor(MODEL);
-            says(&second.home, "monitor", &why("busy"), 1);
-            assert_eq!(
-                times(&first.home, "monitor", "relay link ended"),
-                0,
-                "linked"
-            );
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let (first, second) = (hub().unwrap(), hub().unwrap());
+        // The relay stays reserved for the hub monitor paired last until
+        // its own monitor links, so that one is the first to link.
+        pair(&second, &mut relay);
+        pair(&first, &mut relay);
+        let mut one = first.monitor(MODEL);
+        lists(&mut one, &[&[RELAYED]]);
+        relay.wait_for(LINKED);
+        let two = second.monitor(MODEL);
+        says(&second.home, "monitor", &why("busy"), 1);
+        assert_eq!(
+            times(&first.home, "monitor", "relay link ended"),
+            0,
+            "linked"
+        );
 
-            relay.press("c");
-            relay.wait_for(" On hold");
-            relay.wait_for(HELD);
-            relay.wait_for(" · refusing every hub monitor · every pairing is kept");
-            says(&first.home, "monitor", &why("cut"), 1);
-            let (one, two) = (again(&first, one), again(&second, two));
-            says(&first.home, "monitor", &why("on hold"), 1);
-            says(&second.home, "monitor", &why("on hold"), 1);
-            let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
-            assert_eq!(remembered["hold"], true);
-            assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 2);
+        relay.press("c");
+        relay.wait_for(" On hold");
+        relay.wait_for(HELD);
+        relay.wait_for(" · refusing every hub monitor · every pairing is kept");
+        says(&first.home, "monitor", &why("cut"), 1);
+        let (one, two) = (again(&first, one), again(&second, two));
+        says(&first.home, "monitor", &why("on hold"), 1);
+        says(&second.home, "monitor", &why("on hold"), 1);
+        let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
+        assert_eq!(remembered["hold"], true);
+        assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 2);
 
-            let busy = [&first, &second].map(|hub| times(&hub.home, "monitor", &why("busy")));
-            relay.press("a");
-            relay.wait_for(" accepting links");
-            let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
-            assert_eq!(remembered["hold"], false);
-            let (one, two) = (again(&first, one), again(&second, two));
-            relay.wait_for(LINKED);
-            let linked_first = relay.row(1).contains(&hub_fingerprint(&first));
-            let (linked, linked_hub, waiting, waiting_hub, before) = if linked_first {
-                (one, &first, two, &second, busy[1])
-            } else {
-                (two, &second, one, &first, busy[0])
-            };
-            says(&waiting_hub.home, "monitor", &why("busy"), before + 1);
-            linked_hub.leave(linked);
-            relay.wait_for(" ended: hub monitor stopped");
-            let waiting = again(waiting_hub, waiting);
-            relay.wait_for(&format!(" {} from ", hub_fingerprint(waiting_hub)));
-            relay.press_stop();
-            relay.exited(0);
-            says(&waiting_hub.home, "monitor", &why("relay stopping"), 1);
-            waiting_hub.leave(waiting);
-            relay.finish();
-        },
-    );
+        let busy = [&first, &second].map(|hub| times(&hub.home, "monitor", &why("busy")));
+        relay.press("a");
+        relay.wait_for(" accepting links");
+        let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
+        assert_eq!(remembered["hold"], false);
+        let (one, two) = (again(&first, one), again(&second, two));
+        relay.wait_for(LINKED);
+        let linked_first = relay.row(1).contains(&hub_fingerprint(&first));
+        let (linked, linked_hub, waiting, waiting_hub, before) = if linked_first {
+            (one, &first, two, &second, busy[1])
+        } else {
+            (two, &second, one, &first, busy[0])
+        };
+        says(&waiting_hub.home, "monitor", &why("busy"), before + 1);
+        linked_hub.leave(linked);
+        relay.wait_for(" ended: hub monitor stopped");
+        let waiting = again(waiting_hub, waiting);
+        relay.wait_for(&format!(" {} from ", hub_fingerprint(waiting_hub)));
+        relay.press_stop();
+        relay.exited(0);
+        says(&waiting_hub.home, "monitor", &why("relay stopping"), 1);
+        waiting_hub.leave(waiting);
+        relay.finish();
+    });
 }
 
 /// AUTH-05 at the Pair layer (U17, ST10): disconnecting a relay closes its
@@ -265,37 +259,34 @@ fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
 /// reconnected, which links at once.
 #[test]
 fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
-    outside(
-        "auth_05_a_disconnected_relay_stays_disconnected_until_reconnected",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let hub = hub().unwrap();
-            pair(&hub, &mut relay);
-            let name = host_name();
-            let mut monitor = hub.monitor(MODEL);
-            lists(&mut monitor, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let hub = hub().unwrap();
+        pair(&hub, &mut relay);
+        let name = host_name();
+        let mut monitor = hub.monitor(MODEL);
+        lists(&mut monitor, &[&[RELAYED]]);
+        relay.wait_for(LINKED);
 
-            hub.ran(&["monitor", "disconnect", &name]);
-            says(&relay.home, "relay", "disconnected by its user", 2);
-            relay.wait_for(" Listening");
-            says(&hub.home, "monitor", &why("disconnected"), 1);
-            hub.leave(monitor);
-            let mut monitor = hub.monitor(MODEL);
-            thread::sleep(Duration::from_secs(2));
-            assert_eq!(times(&relay.home, "relay", "linked to "), 2, "redialled");
-            assert!(relay.screen().contains(" Listening"));
+        hub.ran(&["monitor", "disconnect", &name]);
+        says(&relay.home, "relay", "disconnected by its user", 2);
+        relay.wait_for(" Listening");
+        says(&hub.home, "monitor", &why("disconnected"), 1);
+        hub.leave(monitor);
+        let mut monitor = hub.monitor(MODEL);
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(times(&relay.home, "relay", "linked to "), 2, "redialled");
+        assert!(relay.screen().contains(" Listening"));
 
-            hub.ran(&["monitor", "reconnect", &name]);
-            lists(&mut monitor, &[&[RELAYED]]);
-            relay.wait_for(LINKED);
-            assert_eq!(times(&relay.home, "relay", "linked to "), 3);
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        hub.ran(&["monitor", "reconnect", &name]);
+        lists(&mut monitor, &[&[RELAYED]]);
+        relay.wait_for(LINKED);
+        assert_eq!(times(&relay.home, "relay", "linked to "), 3);
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// One record on a stand-in monitor's one session stream.
@@ -364,41 +355,38 @@ fn marked(relay: &mut RelayHome, status: &str, count: &str, row: &str) {
 /// the row read as they always did.
 #[test]
 fn home_07_a_session_several_monitors_open_is_marked_with_how_many() {
-    outside(
-        "home_07_a_session_several_monitors_open_is_marked_with_how_many",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            let pin = relay.mint();
-            let home = peers::pair(relay.listen(), &pin, TIMEOUT).unwrap();
-            let id = relay.session().to_owned();
-            let session = id.parse::<climon2_core::SessionId>().unwrap().bytes();
-            let (one, several) = (" Linked with laptop", " Linked with laptop · 2 monitors");
-            let counted = |open: u8, controlled: u8| {
-                format!("│1 served · ◇ {open} open · ◆ {controlled} controlled")
-            };
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        let pin = relay.mint();
+        let home = peers::pair(relay.listen(), &pin, TIMEOUT).unwrap();
+        let id = relay.session().to_owned();
+        let session = id.parse::<climon2_core::SessionId>().unwrap().bytes();
+        let (one, several) = (" Linked with laptop", " Linked with laptop · 2 monitors");
+        let counted = |open: u8, controlled: u8| {
+            format!("│1 served · ◇ {open} open · ◆ {controlled} controlled")
+        };
 
-            let first = home.monitor(relay.listen(), 1, TIMEOUT);
-            marked(&mut relay, one, &counted(0, 0), &format!("│  {id} "));
-            open(&first, session, 1);
-            marked(&mut relay, one, &counted(1, 0), &format!("│◇ {id} "));
+        let first = home.monitor(relay.listen(), 1, TIMEOUT);
+        marked(&mut relay, one, &counted(0, 0), &format!("│  {id} "));
+        open(&first, session, 1);
+        marked(&mut relay, one, &counted(1, 0), &format!("│◇ {id} "));
 
-            let second = home.monitor(relay.listen(), 2, TIMEOUT);
-            marked(&mut relay, several, &counted(1, 0), &format!("│◇  {id} "));
-            open(&second, session, 2);
-            marked(&mut relay, several, &counted(1, 0), &format!("│◇2 {id} "));
-            first.send(on_stream(HubStream::Request(client::Request {
-                id: 2,
-                arguments: client::Arguments::TakeControl(1),
-            })));
-            marked(&mut relay, several, &counted(0, 1), &format!("│◆2 {id} "));
+        let second = home.monitor(relay.listen(), 2, TIMEOUT);
+        marked(&mut relay, several, &counted(1, 0), &format!("│◇  {id} "));
+        open(&second, session, 2);
+        marked(&mut relay, several, &counted(1, 0), &format!("│◇2 {id} "));
+        first.send(on_stream(HubStream::Request(client::Request {
+            id: 2,
+            arguments: client::Arguments::TakeControl(1),
+        })));
+        marked(&mut relay, several, &counted(0, 1), &format!("│◆2 {id} "));
 
-            second.leave();
-            marked(&mut relay, one, &counted(0, 1), &format!("│◆ {id} "));
-            first.leave();
-            relay.wait_for(" Listening");
-            relay.stop();
-        },
-    );
+        second.leave();
+        marked(&mut relay, one, &counted(0, 1), &format!("│◆ {id} "));
+        first.leave();
+        relay.wait_for(" Listening");
+        relay.stop();
+    });
 }
