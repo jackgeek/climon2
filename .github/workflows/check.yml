@@ -275,8 +275,12 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
       # The smoke test (packaged_windows.rs) installs the product from the zip.
+      # A test whose failure needs more than its message keeps the rest
+      # there, such as HOS-01's host bytes and hub logs (#814).
       - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
         shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: |
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
           export CLIMON2_E2E_ARCHIVE
@@ -289,6 +293,13 @@ jobs:
       # the Windows Archive job runs them.
       - name: Test the installer
         run: cargo test --locked -p climon2-install
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
       # The dumps of the climon2 programs alone, and the Application log's
       # crash records (event 1000) since the job started, which name the
       # faulting module and offset.

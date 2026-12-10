@@ -37,6 +37,7 @@ use std::{
 use support::{
     Home, Package, TIMEOUT,
     hub::{Hub, boxed, escape, in_box, lists, shows, strip_says},
+    requests::{Baseline, untouched},
     wait,
 };
 
@@ -807,20 +808,6 @@ fn controls(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// What the host was asked or told that a hostile relay's text could have
-/// put there: a title naming it, or any request at all.
-fn untouched(monitor: &Terminal, requests: usize) {
-    let title = monitor.title().unwrap_or_default();
-    assert!(!title.contains("PWNED"), "{title}");
-    assert_eq!(
-        monitor.host_requests().len(),
-        requests,
-        "{:?}",
-        monitor.host_requests()
-    );
-    assert!(monitor.modes().alternate_screen);
-}
-
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
@@ -865,7 +852,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
     let mut monitor = hub.monitor_logging(model, Some("trace"));
-    let requests = monitor.host_requests().len();
+    let baseline = Baseline::of(&monitor);
     lists(
         &mut monitor,
         &[
@@ -884,7 +871,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     if monitor.wait_for_screen(TIMEOUT, both).is_err() {
         panic!("no toast:\n{}", monitor.screen());
     }
-    untouched(&monitor, requests);
+    untouched(&monitor, &baseline, &hub.home);
 
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
@@ -900,7 +887,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     escape(&mut monitor);
     let closed = |screen: &str| !screen.contains("┌ Links ");
     assert!(monitor.wait_for_screen(TIMEOUT, closed).is_ok());
-    untouched(&monitor, requests);
+    untouched(&monitor, &baseline, &hub.home);
     hub.leave(monitor);
 
     let logged = hub.general_logs();
