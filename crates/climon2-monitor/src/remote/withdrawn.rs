@@ -36,6 +36,16 @@ pub(super) enum Withdrawn {
     Moved,
 }
 
+/// Why each withdrawal ends a connection, as the log says it, in the
+/// order of [`Withdrawn`]'s variants.
+const WHYS: [&str; 5] = [
+    crate::redial::FORGOTTEN.why,
+    crate::redial::DISCONNECTED.why,
+    crate::redial::NOT_PAIRED.why,
+    "paired again",
+    "address edited",
+];
+
 /// How a withdrawn connection is left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Leave {
@@ -89,13 +99,7 @@ impl Withdrawn {
 
     /// Why, as the log says it.
     pub(super) fn why(self) -> &'static str {
-        match self {
-            Self::Forgotten => crate::redial::FORGOTTEN.why,
-            Self::Disconnected => crate::redial::DISCONNECTED.why,
-            Self::NotPaired => crate::redial::NOT_PAIRED.why,
-            Self::PairedAgain => "paired again",
-            Self::Moved => "address edited",
-        }
+        WHYS[self as usize]
     }
 }
 
