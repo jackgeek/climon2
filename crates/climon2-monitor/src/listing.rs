@@ -19,7 +19,7 @@
 //! monitors' states. `links/links-status.json` and `links/monitor.lock`,
 //! left by an earlier build, are not read.
 
-use crate::{down, redial, remote};
+use crate::remote;
 use climon2_core::{
     layout::HomeLayout,
     monitor_status::{Read, RelayReport, Report, Status},
@@ -99,10 +99,11 @@ pub fn list_at(home: &HomeLayout, now: SystemTime) -> io::Result<Vec<Listed>> {
     Ok(relays.records().iter().map(listed).collect())
 }
 
-/// `relay` as listed with the monitors `running`, at `now`.
+/// `relay` as listed with the monitors `running`, at `now`: a relay its
+/// record marks, as the display function shows it, with no monitors.
 fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
-    let stored = stored(relay);
-    let mut monitors: Vec<_> = match stored {
+    let marked = remote::marked(relay);
+    let mut monitors: Vec<_> = match marked {
         Some(_) => Vec::new(),
         None => running
             .iter()
@@ -110,14 +111,15 @@ fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
             .collect(),
     };
     monitors.sort_by_key(|monitored| (monitored.process.is_none(), monitored.process));
+    let marked = marked.unwrap_or_default();
     Listed {
         name: relay.name.clone(),
-        state: stored.map(|(state, _)| state.to_owned()),
+        state: marked.state.map(str::to_owned),
         address: relay.address.clone(),
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
-        why: stored.map(|(_, why)| why.to_owned()),
+        why: marked.why.map(str::to_owned),
         monitors,
     }
 }
@@ -162,18 +164,6 @@ fn reported<'a>(status: &'a Status, relay: &Relay) -> Option<&'a Report> {
 fn answers(written: SystemTime, now: SystemTime) -> bool {
     now.duration_since(written)
         .map_or(true, |age| age <= ANSWERS_WITHIN)
-}
-
-/// What the store says of `relay`'s link, as its state and why, if it
-/// says anything: it forgot this hub monitor, or its user disconnected it.
-fn stored(relay: &Relay) -> Option<(&'static str, &'static str)> {
-    if relay.forgotten_by_relay {
-        return Some((crate::relays::PAIR_AGAIN, redial::NOT_PAIRED.why));
-    }
-    let disconnected = down::Label::Disconnected.text();
-    relay
-        .disconnected
-        .then_some((disconnected, redial::DISCONNECTED.why))
 }
 
 #[cfg(test)]
