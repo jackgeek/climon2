@@ -22,7 +22,7 @@ use crate::{
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
     relays::{Paired, RelayView},
-    remote::{Dialling, Heard, LinkState, Links, Remote, Standing},
+    remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
     subject::Subject,
@@ -255,22 +255,11 @@ impl Monitor {
         let hints = config.settings().show_key_hints;
         let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
-        let greeting = Greeting::starting(limits.library().wire_frame_bytes);
-        tracing::dispatcher::with_default(&dispatch, || greeting.record());
-        let dialling = Dialling {
-            greeting,
-            retry: limits.retry(),
-        };
         let links = Links::new(admission::link(&limits.library()));
-        let remote = Remote::start(
-            &home,
-            dialling,
-            (link_clock, look_clock),
-            &dispatch,
-            links.clone(),
-        )?;
-        let context = context(&home, load, &config, filter, (remote.streams(), links))?;
-        let supervisor = Supervisor::start(context, dispatch)?;
+        let clocks = (link_clock, look_clock);
+        let remote = remote(&home, limits, clocks, &dispatch, links.clone())?;
+        let relayed = (remote.streams(), links);
+        let supervisor = supervised(&home, load, &config, filter, relayed, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
         let model = limits.model();
@@ -770,6 +759,19 @@ fn terminal<'a>(
 }
 
 /// What the supervisor's instances share, from the started configuration.
+/// Starts the supervisor, which runs local sessions and the relayed
+/// streams in `relayed`, in the context the configuration gives it.
+fn supervised(
+    home: &HomeLayout,
+    load: Load,
+    config: &MonitorConfig,
+    filter: String,
+    relayed: (Relays, Links),
+    dispatch: tracing::Dispatch,
+) -> io::Result<Supervisor> {
+    Supervisor::start(context(home, load, config, filter, relayed)?, dispatch)
+}
+
 fn context(
     home: &HomeLayout,
     load: Load,
@@ -856,6 +858,24 @@ fn incomplete(progress: &Progress) -> Option<String> {
             Some(format!("cannot list sessions: {error}"))
         }
     }
+}
+
+/// Records this monitor's greeting and starts the remote side, which
+/// dials each paired relay with it on `clocks`, the links' and the looks'.
+fn remote(
+    home: &HomeLayout,
+    limits: &climon2_core::config::Limits,
+    clocks: (LinkClock, LinkClock),
+    dispatch: &tracing::Dispatch,
+    links: Links,
+) -> io::Result<Remote> {
+    let greeting = Greeting::starting(limits.library().wire_frame_bytes);
+    tracing::dispatcher::with_default(dispatch, || greeting.record());
+    let dialling = Dialling {
+        greeting,
+        retry: limits.retry(),
+    };
+    Remote::start(home, dialling, clocks, dispatch, links)
 }
 
 #[cfg(test)]
