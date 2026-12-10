@@ -231,3 +231,26 @@ fn a_version_1_file_must_have_its_relays() {
         Read::Other(_)
     ));
 }
+
+/// #780, item 3: a monitor's files in the status folder are named by its
+/// instance ID: `<name>.json`, `<name>.lock`, and a write cut short,
+/// `.<name>.json.<random>.tmp`. Each file's name gives its monitor's.
+#[test]
+fn a_monitors_files_are_named_by_its_instance() {
+    assert_eq!(
+        monitor_status::status_file(INSTANCE),
+        format!("{INSTANCE}.json")
+    );
+    assert_eq!(
+        monitor_status::lock_file(INSTANCE),
+        format!("{INSTANCE}.lock")
+    );
+    for file in [
+        format!("{INSTANCE}.json"),
+        format!("{INSTANCE}.lock"),
+        format!(".{INSTANCE}.json.0011.tmp"),
+        INSTANCE.to_owned(),
+    ] {
+        assert_eq!(monitor_status::owner(&file), INSTANCE, "{file}");
+    }
+}

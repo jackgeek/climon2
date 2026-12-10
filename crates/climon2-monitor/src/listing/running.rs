@@ -5,7 +5,7 @@
 //! two `list` runs at once never take each other for a monitor. A file
 //! whose lock is free, or that is gone, is ignored. Nothing here makes,
 //! changes or deletes a file.
-use climon2_core::monitor_status::{self, FOLDER, Read};
+use climon2_core::monitor_status::{self, FOLDER, Read, lock_file, owner, status_file};
 use climon2_platform::{home_lock, key_storage::KeyStore};
 use std::{fs, io, path::Path, time::SystemTime};
 
@@ -19,38 +19,40 @@ pub(super) enum Running {
 }
 
 /// Every monitor running in the home whose links folder is `links`, in no
-/// order; none when it has no status folder.
-pub(super) fn running(links: &Path) -> io::Result<Vec<Running>> {
+/// order; none when it has no status folder. A status folder that can't
+/// be read is one monitor whose file can't be used, so `list` still
+/// lists what the store says (#793).
+pub(super) fn running(links: &Path) -> Vec<Running> {
     let folder = links.join(FOLDER);
     if !folder.exists() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let store = KeyStore::open(&folder)?;
-    let mut running = Vec::new();
-    for name in names(&folder)? {
-        running.extend(monitor(&store, &name));
+    let listed = KeyStore::open(&folder).and_then(|store| Ok((names(&folder)?, store)));
+    match listed {
+        Ok((names, store)) => names
+            .iter()
+            .filter_map(|name| monitor(&store, name))
+            .collect(),
+        Err(error) => vec![unusable(&folder, &error)],
     }
-    Ok(running)
 }
 
-/// The name each status file in `folder` has, its `.json` left off: a
-/// temporary file, whose name starts with a dot, is none.
+/// The name of the monitor each status file in `folder` belongs to: a
+/// lock or a temporary file is none.
 fn names(folder: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder)? {
         let file = entry?.file_name().to_string_lossy().into_owned();
-        let name = file
-            .strip_suffix(".json")
-            .filter(|_| !file.starts_with('.'));
-        names.extend(name.map(str::to_owned));
+        let name = owner(&file);
+        names.extend((status_file(name) == file).then(|| name.to_owned()));
     }
     Ok(names)
 }
 
 /// The monitor whose status file in `store` is named `name`, if it runs.
 fn monitor(store: &KeyStore, name: &str) -> Option<Running> {
-    let file = format!("{name}.json");
-    match runs(&store.directory().join(format!("{name}.lock"))) {
+    let file = status_file(name);
+    match runs(&store.directory().join(lock_file(name))) {
         Ok(true) => read(store, &file),
         Ok(false) => None,
         Err(error) => Some(unusable(&store.directory().join(file), &error)),
@@ -109,10 +111,10 @@ mod tests {
         KeyStore::open(&links).unwrap();
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
         let name = "0123456789abcdef0123456789abcdef";
-        store.store(&format!("{name}.json"), b"{}").unwrap();
+        store.store(&status_file(name), b"{}").unwrap();
         store.store(&format!(".{name}.json"), b"{}").unwrap();
-        untestable(&store.directory().join(format!("{name}.lock")));
-        let running = running(&links).unwrap();
+        untestable(&store.directory().join(lock_file(name)));
+        let running = running(&links);
         assert!(matches!(running[..], [Running::Unusable]), "{running:?}");
     }
 }

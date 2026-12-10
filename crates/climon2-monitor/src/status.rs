@@ -18,7 +18,7 @@
 //! and locks its file again (`hold_with`), so a sweep never deletes the
 //! files of a monitor that is starting.
 
-use climon2_core::monitor_status::FOLDER;
+use climon2_core::monitor_status::{FOLDER, lock_file, owner, status_file};
 use climon2_platform::{
     home_lock::{self, Held, Taken},
     key_storage::KeyStore,
@@ -56,14 +56,14 @@ impl Own {
 
     /// Replaces this monitor's status file with `contents`.
     pub(crate) fn write(&self, contents: &[u8]) -> io::Result<()> {
-        self.store.store(&file(&self.name), contents)
+        self.store.store(&status_file(&self.name), contents)
     }
 }
 
 impl Drop for Own {
     /// The monitor ends cleanly: its status file goes, then its lock.
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.store.directory().join(file(&self.name)));
+        let _ = fs::remove_file(self.store.directory().join(status_file(&self.name)));
         if let Some(held) = self.held.take() {
             let _ = held.remove(&lock(&self.store, &self.name));
         }
@@ -131,9 +131,8 @@ fn monitors(store: &KeyStore) -> io::Result<BTreeMap<String, Vec<PathBuf>>> {
     for entry in fs::read_dir(store.directory())? {
         let path = entry?.path();
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-        let name = file_name.trim_start_matches('.');
-        let name = name.split_once('.').map_or(name, |(name, _)| name);
-        monitors.entry(name.to_owned()).or_default().push(path);
+        let name = owner(&file_name).to_owned();
+        monitors.entry(name).or_default().push(path);
     }
     Ok(monitors)
 }
@@ -156,12 +155,7 @@ fn swept(store: &KeyStore, name: &str, files: &[PathBuf]) -> io::Result<()> {
 
 /// The lock of the monitor named `name`.
 fn lock(store: &KeyStore, name: &str) -> PathBuf {
-    store.directory().join(format!("{name}.lock"))
-}
-
-/// The status file of the monitor named `name`.
-fn file(name: &str) -> String {
-    format!("{name}.json")
+    store.directory().join(lock_file(name))
 }
 
 #[cfg(test)]
@@ -198,7 +192,7 @@ mod tests {
     /// file, its free lock and a temporary file a write cut short.
     fn killed(links: &Path, name: &str) {
         let store = KeyStore::open(&links.join(FOLDER)).unwrap();
-        store.store(&file(name), b"{}").unwrap();
+        store.store(&status_file(name), b"{}").unwrap();
         drop(home_lock::take(&lock(&store, name)).unwrap());
         store
             .store(&format!(".{name}.json.0011.tmp"), b"cut")
@@ -214,7 +208,7 @@ mod tests {
         let name = own.name.clone();
         assert_eq!(names(&links), [format!("{name}.lock")]);
         own.write(b"written\n").unwrap();
-        let path = links.join(FOLDER).join(file(&name));
+        let path = links.join(FOLDER).join(status_file(&name));
         assert_eq!(fs::read(&path).unwrap(), b"written\n");
         assert_eq!(
             names(&links),

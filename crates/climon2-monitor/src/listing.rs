@@ -19,7 +19,7 @@
 //! monitors' states. `links/links-status.json` and `links/monitor.lock`,
 //! left by an earlier build, are not read.
 
-use crate::{down, redial, remote};
+use crate::remote;
 use climon2_core::{
     layout::HomeLayout,
     monitor_status::{Read, RelayReport, Report, Status},
@@ -94,15 +94,16 @@ pub fn list_at(home: &HomeLayout, now: SystemTime) -> io::Result<Vec<Listed>> {
     }
     let store = KeyStore::open(&home.links())?;
     let relays = pairing::load_relays(&store)?;
-    let running = running::running(&home.links())?;
+    let running = running::running(&home.links());
     let listed = |relay: &Relay| listed(relay, &running, now);
     Ok(relays.records().iter().map(listed).collect())
 }
 
-/// `relay` as listed with the monitors `running`, at `now`.
+/// `relay` as listed with the monitors `running`, at `now`: a relay its
+/// record marks, as the display function shows it, with no monitors.
 fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
-    let stored = stored(relay);
-    let mut monitors: Vec<_> = match stored {
+    let marked = remote::marked(relay);
+    let mut monitors: Vec<_> = match marked {
         Some(_) => Vec::new(),
         None => running
             .iter()
@@ -110,36 +111,28 @@ fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
             .collect(),
     };
     monitors.sort_by_key(|monitored| (monitored.process.is_none(), monitored.process));
+    let marked = marked.unwrap_or_default();
     Listed {
         name: relay.name.clone(),
-        state: stored.map(|(state, _)| state.to_owned()),
+        state: marked.state.map(str::to_owned),
         address: relay.address.clone(),
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
-        why: stored.map(|(_, why)| why.to_owned()),
+        why: marked.why.map(str::to_owned),
         monitors,
     }
 }
 
-/// `relay` as the monitor `running` shows it, at `now`.
+/// `relay` as the monitor `running` shows it, at `now`. A file of another
+/// version shows no state, however old it is.
 fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
     let Running::Read(read, written) = running else {
         return Monitored::default();
     };
     let (header, shown) = match read {
-        Read::Current(status) => (
-            &status.header,
-            remote::derived(relay, reported(status, relay)),
-        ),
+        Read::Current(status) => (&status.header, current(relay, status, *written, now)),
         Read::Other(header) => (header, remote::Derived::default()),
-    };
-    let shown = match answers(*written, now) {
-        true => shown,
-        false => remote::Derived {
-            state: Some(NOT_RESPONDING),
-            ..remote::Derived::default()
-        },
     };
     Monitored {
         process: Some(header.process),
@@ -148,6 +141,24 @@ fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
         version: shown.release,
         why: shown.why.map(str::to_owned),
     }
+}
+
+/// `relay` as a monitor whose current-version file `status` was last
+/// written at `written` shows it at `now`: [`NOT_RESPONDING`] once the
+/// file is too old.
+fn current(
+    relay: &Relay,
+    status: &Status,
+    written: SystemTime,
+    now: SystemTime,
+) -> remote::Derived {
+    if !answers(written, now) {
+        return remote::Derived {
+            state: Some(NOT_RESPONDING),
+            ..remote::Derived::default()
+        };
+    }
+    remote::derived(relay, reported(status, relay))
 }
 
 /// What `status` gives for `relay`, if anything.
@@ -162,18 +173,6 @@ fn reported<'a>(status: &'a Status, relay: &Relay) -> Option<&'a Report> {
 fn answers(written: SystemTime, now: SystemTime) -> bool {
     now.duration_since(written)
         .map_or(true, |age| age <= ANSWERS_WITHIN)
-}
-
-/// What the store says of `relay`'s link, as its state and why, if it
-/// says anything: it forgot this hub monitor, or its user disconnected it.
-fn stored(relay: &Relay) -> Option<(&'static str, &'static str)> {
-    if relay.forgotten_by_relay {
-        return Some((crate::relays::PAIR_AGAIN, redial::NOT_PAIRED.why));
-    }
-    let disconnected = down::Label::Disconnected.text();
-    relay
-        .disconnected
-        .then_some((disconnected, redial::DISCONNECTED.why))
 }
 
 #[cfg(test)]

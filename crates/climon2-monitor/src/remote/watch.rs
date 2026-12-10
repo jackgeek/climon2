@@ -15,7 +15,8 @@
 //! watcher has seen relays is acted on only when the next look confirms
 //! it; a whole, valid file that lacks a relay is acted on at once.
 
-use super::{Known, Remote, named, notice::Failure};
+use super::{Known, LinkClock, Remote, named, notice::Failure};
+use crate::monitor::Clock;
 use climon2_core::pairing::{self, KeyFiles, Relay};
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
@@ -27,13 +28,18 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-/// How long the watcher rests between two looks at the store: every
-/// monitor follows a change within one second (M8), so a rest and a look
-/// together must stay well inside it.
+/// How long the watcher rests between two looks at the store, on its
+/// clock: every monitor follows a change within one second (M8), so a
+/// rest and a look together must stay well inside it. A link thread
+/// acts on each look's news at once, with no wait of its own.
 pub(super) const LOOK: Duration = Duration::from_millis(250);
+
+/// How often a wait on a clock reads it again, and a waiting link thread
+/// asks whether it is to stop: short beside [`LOOK`].
+pub(super) const TICK: Duration = Duration::from_millis(10);
 
 /// One good look at the store: its number among the looks published, and
 /// the relays the store remembered then, in the order it keeps them.
@@ -60,17 +66,14 @@ pub(crate) struct Snapshots {
     failure: Mutex<Option<Failure>>,
     asked: Mutex<bool>,
     asking: Condvar,
+    /// Told of every look published.
+    publishing: Condvar,
 }
 
 impl Snapshots {
     /// The latest good look.
     pub(super) fn latest(&self) -> Arc<Snapshot> {
         Arc::clone(&self.latest.lock().expect("no holder panics"))
-    }
-
-    /// The record of the relay with key `relay` at the latest good look.
-    pub(super) fn record(&self, relay: &PublicKey) -> Option<Relay> {
-        self.latest().record(relay).cloned()
     }
 
     /// Asks the watcher to look at once: this monitor wrote the store, or
@@ -86,6 +89,16 @@ impl Snapshots {
         let mut latest = self.latest.lock().expect("no holder panics");
         let look = latest.look + 1;
         *latest = Arc::new(Snapshot { look, relays });
+        self.publishing.notify_all();
+    }
+
+    /// Waits until a look later than look number `seen` is published, or
+    /// `done` holds, which is asked after every [`TICK`].
+    pub(super) fn after(&self, seen: u64, done: impl Fn() -> bool) {
+        while self.latest().look == seen && !done() {
+            let latest = self.latest.lock().expect("no holder panics");
+            let _ = self.publishing.wait_timeout(latest, TICK);
+        }
     }
 
     /// Why the last look failed, while looks fail (#789).
@@ -98,13 +111,16 @@ impl Snapshots {
         *self.failure.lock().expect("no holder panics") = failure;
     }
 
-    /// Waits `rest`, or until a look is asked for.
-    fn rest(&self, rest: Duration) {
-        let asked = self.asked.lock().expect("no holder panics");
-        let (mut asked, _) = self
-            .asking
-            .wait_timeout_while(asked, rest, |asked| !*asked)
-            .expect("no holder panics");
+    /// Waits until `clock` reads `until`, or until a look is asked for.
+    fn rest(&self, clock: &dyn Clock, until: Instant) {
+        let mut asked = self.asked.lock().expect("no holder panics");
+        while !*asked && clock.now() < until {
+            asked = self
+                .asking
+                .wait_timeout(asked, TICK)
+                .expect("no holder panics")
+                .0;
+        }
         *asked = false;
     }
 }
@@ -210,8 +226,10 @@ impl Looks {
     }
 
     /// A look failed with `error`: nothing is published, and only the
-    /// first of a run of failures is said.
+    /// first of a run of failures is said. It confirms no vanish: only
+    /// two looks in a row that find the store missing do.
     fn failed(&mut self, error: io::Error) -> Look {
+        self.missing = false;
         let first = !std::mem::replace(&mut self.failing, true);
         let said = first.then_some(Said::Failing(error));
         Look { relays: None, said }
@@ -224,22 +242,24 @@ impl Looks {
     }
 }
 
-/// The watcher: the folder it reads, what it remembers of its looks, and
-/// where it publishes them.
+/// The watcher: the folder it reads, what it remembers of its looks,
+/// where it publishes them, and the clock it rests on.
 pub(super) struct Watcher {
     links: PathBuf,
     looks: Looks,
     snapshots: Arc<Snapshots>,
     stopping: Arc<AtomicBool>,
+    clock: LinkClock,
 }
 
 impl Watcher {
     /// A watcher of `links` that publishes to `snapshots` until
-    /// `stopping`.
+    /// `stopping`, resting on `clock`.
     pub(super) fn new(
         links: PathBuf,
         snapshots: Arc<Snapshots>,
         stopping: Arc<AtomicBool>,
+        clock: LinkClock,
     ) -> Self {
         let looks = Looks::default();
         Self {
@@ -247,6 +267,7 @@ impl Watcher {
             looks,
             snapshots,
             stopping,
+            clock,
         }
     }
 
@@ -258,7 +279,7 @@ impl Watcher {
     ) -> io::Result<thread::JoinHandle<()>> {
         let run = move || {
             while !self.stopping.load(Ordering::Relaxed) {
-                self.snapshots.rest(LOOK);
+                self.snapshots.rest(&*self.clock, self.clock.now() + LOOK);
                 self.turn();
             }
         };
@@ -410,10 +431,15 @@ mod tests {
         relays.iter().map(named).collect()
     }
 
+    /// The system's clock, for a watcher whose rests are not at issue.
+    fn real() -> LinkClock {
+        Arc::new(crate::monitor::System)
+    }
+
     /// A watcher of `home` and the snapshots it publishes.
     fn watching(home: &HomeLayout) -> (Watcher, Arc<Snapshots>) {
         let snapshots = Arc::new(Snapshots::default());
-        let watcher = Watcher::new(home.links(), Arc::clone(&snapshots), Arc::default());
+        let watcher = Watcher::new(home.links(), Arc::clone(&snapshots), Arc::default(), real());
         (watcher, snapshots)
     }
 
@@ -441,13 +467,18 @@ mod tests {
         let both = [("denizen".to_owned(), 4), ("other".to_owned(), 6)];
         assert_eq!(names(&latest.relays), both);
         let key = PublicKey::from_bytes([3; 32]);
-        assert_eq!(snapshots.record(&key).unwrap().name, "denizen");
+        assert_eq!(snapshots.latest().record(&key).unwrap().name, "denizen");
 
         remember(&home, &[record("yak", 5)]);
         watcher.turn();
         assert_eq!(names(&snapshots.latest().relays), [("yak".to_owned(), 5)]);
         assert_eq!(snapshots.latest().look, 3);
-        assert!(snapshots.record(&PublicKey::from_bytes([9; 32])).is_none());
+        assert!(
+            snapshots
+                .latest()
+                .record(&PublicKey::from_bytes([9; 32]))
+                .is_none()
+        );
     }
 
     /// STO-08 (#778, items 3 and 5): a failed look, damaged or unreadable,
@@ -500,6 +531,25 @@ mod tests {
         assert_eq!(looks.look(Read::Missing).relays.unwrap().len(), 0);
     }
 
+    /// STO-08 (#778, item 4): a look that fails between two that find
+    /// the store missing confirms nothing: the vanish is acted on only
+    /// when the look after the failure finds it missing again.
+    #[test]
+    fn sto_08_a_failed_look_does_not_confirm_a_vanished_store() {
+        let mut looks = Looks::default();
+        let held = Read::Relays(vec![record("denizen", 4)]);
+        assert!(looks.look(held).relays.is_some());
+        assert!(looks.look(Read::Missing).relays.is_none(), "one look");
+        let failed = looks.look(Read::Failed(io::Error::other("refused")));
+        assert!(failed.relays.is_none());
+        assert!(
+            looks.look(Read::Missing).relays.is_none(),
+            "a failure between"
+        );
+        let confirmed = looks.look(Read::Missing).relays;
+        assert_eq!(confirmed.unwrap().len(), 0, "two looks in a row");
+    }
+
     /// A read tells a missing folder and a missing file from a valid
     /// file, empty or not, and from a damaged one.
     #[test]
@@ -528,6 +578,28 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
+    /// #790: the watcher's rest is measured on its clock alone. On a
+    /// clock that stands still it ends only once the clock has moved on by
+    /// the whole rest, not a moment before: so a test that moves the clock
+    /// holds the bound of one second.
+    #[test]
+    fn the_watchers_rest_ends_when_its_clock_has_moved_on_by_the_rest() {
+        let snapshots = Arc::new(Snapshots::default());
+        let clock = super::super::tests::Still::new();
+        let until = clock.now() + LOOK;
+        let (resting, on) = (Arc::clone(&snapshots), Arc::clone(&clock));
+        let rest = thread::spawn(move || resting.rest(&*on, until));
+        clock.advance(LOOK - Duration::from_millis(1));
+        assert!(!rest.is_finished(), "rested before its clock moved on");
+        clock.advance(Duration::from_millis(1));
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        while !rest.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "still resting");
+            thread::sleep(TICK);
+        }
+        rest.join().unwrap();
+    }
+
     /// The watcher publishes a good look, keeps the last one through a
     /// failed look, and rests until a look is asked for.
     #[test]
@@ -545,10 +617,18 @@ mod tests {
 
         snapshots.look_now();
         // A rest asked to end already ends at once, however long it is.
-        snapshots.rest(Duration::from_secs(3600));
+        snapshots.rest(
+            &crate::monitor::System,
+            Instant::now() + Duration::from_secs(3600),
+        );
         assert!(!*snapshots.asked.lock().unwrap(), "the ask was used up");
         let waiting = Arc::clone(&snapshots);
-        let rest = thread::spawn(move || waiting.rest(Duration::from_secs(3600)));
+        let rest = thread::spawn(move || {
+            waiting.rest(
+                &crate::monitor::System,
+                Instant::now() + Duration::from_secs(3600),
+            )
+        });
         while !rest.is_finished() {
             snapshots.look_now();
             thread::yield_now();
@@ -564,7 +644,12 @@ mod tests {
         let home = HomeLayout::at(folder.path()).unwrap();
         let snapshots = Arc::new(Snapshots::default());
         let stopping = Arc::new(AtomicBool::new(false));
-        let watcher = Watcher::new(home.links(), Arc::clone(&snapshots), Arc::clone(&stopping));
+        let watcher = Watcher::new(
+            home.links(),
+            Arc::clone(&snapshots),
+            Arc::clone(&stopping),
+            real(),
+        );
         let thread = watcher.spawn(tracing::Dispatch::none()).unwrap();
         remember(&home, &[record("denizen", 4)]);
         while snapshots.latest().relays.is_empty() {
@@ -627,6 +712,7 @@ mod tests {
             remote.home.links(),
             Arc::clone(&remote.snapshots),
             Arc::default(),
+            real(),
         );
         let offers = |remote: &Remote| remote.listed()[0].offers;
 
@@ -653,7 +739,7 @@ mod tests {
         let asked = || std::mem::take(&mut *snapshots.asked.lock().unwrap());
 
         let links = remote.home.links();
-        let mut watcher = Watcher::new(links, Arc::clone(&snapshots), Arc::default());
+        let mut watcher = Watcher::new(links, Arc::clone(&snapshots), Arc::default(), real());
         watcher.turn();
         assert_eq!(remote.stored(), [Stored::Added(key)]);
         assert!(!asked(), "what the watcher brought");

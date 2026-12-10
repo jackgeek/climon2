@@ -462,21 +462,29 @@ seconds have passed. The reasons with `Relay full` and with `Awaiting
 resources` from the relay's budget name `c2 monitor list`, checked at the
 Monitor layer for HOME-04 and HOME-05.
 
-Not built yet: HOME-09 at the Fault layer.
+HOME-09 is built at the Fault layer too: a link peer stand-in plays the
+relay, so the test decides when its Close comes, and the test marks the
+record as the monitor answered "not paired" does. The linked monitor keeps
+its link, shows `Pair again` and logs one warning; when the stand-in closes
+the link as "not paired" it ends and the monitor dials no more. Like the
+other Fault rows it runs on Linux and macOS.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
-Each monitor's watcher reads the store again every quarter of a second, in
-real time, and its link threads read the latest look: while a link is up,
-while it waits to dial again, and while a dial is under way
+Each monitor's watcher reads the store again every quarter of a second on a
+clock of its own, and its link threads act on each new look at once: while
+a link is up, while it waits to dial again, and while a dial is under way
 ([#762](https://github.com/jackgeek/climon2/issues/762),
-[#788](https://github.com/jackgeek/climon2/issues/788)). No test
-measures that second, since no test fails for being slow
-([Durations](#durations)). The tests prove instead that the store alone
-moves a monitor. In a test build the monitors' clocks stand still, so a wait
-of 60 seconds never ends and a dial that nobody answers never gives up. A
-monitor that then stops waiting, or abandons its dial, did so because of the
-change in the store. The packaged tests wait for each effect without a time
-bound.
+[#788](https://github.com/jackgeek/climon2/issues/788)). A link thread has
+no wait of its own between looks. The second is proven at the Monitor layer
+on clocks the test moves: the watcher's clock and the links' clock both
+stand still, so no look comes and no backoff ends by themselves. The test
+stores a reconnect, sees no dial, moves the watcher's clock on by one
+second, and the waiting monitor then dials. In the packaged tests the
+watcher runs in real time, and the links' clock stands still in a test
+build, so a wait of 60 seconds never ends and a dial that nobody answers
+never gives up. A monitor that then stops waiting, or abandons its dial,
+did so because of the change in the store. The packaged tests wait for each
+effect without a time bound ([Durations](#durations)).
 
 A reconnect reaches every monitor through the store alone
 ([#790](https://github.com/jackgeek/climon2/issues/790)): it raises the
