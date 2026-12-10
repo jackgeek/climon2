@@ -280,6 +280,9 @@ impl Linking {
     /// that it dials now. Its link's thread is the one witness of every
     /// such dial: the store's watcher misses a disconnect and a
     /// reconnect that are both stored between two of its looks (#733).
+    /// A wait begins when the thread first reads it, at a turn or when it
+    /// withdraws a dial or a link, so a reconnect stored before the next
+    /// turn still ends a wait that was told (#817).
     fn leaves_wait(&self) {
         if self.told.take().is_some() | self.woke.take() {
             self.tell(Heard::Reported(self.relay, Report::Dialling));
@@ -402,7 +405,7 @@ impl Linking {
         if let Some(withdrawn) = withdrawn {
             abandoned(relay, withdrawn);
         }
-        self.over() || withdrawn.is_some()
+        self.leaving(withdrawn, false).is_some()
     }
 
     /// Why the latest snapshot ends the connection dialled with the
@@ -492,7 +495,11 @@ impl Linking {
     /// if it must: the monitor is stopping, the roster told the thread to
     /// end, which it does only for a relay it no longer remembers, or the
     /// store withdrew the relay as `withdrawn` says, which is then given
-    /// too.
+    /// too. A record that withdraws it to wait for a reconnect or a new
+    /// pairing tells the monitor at once that it does not dial: a
+    /// reconnect stored before the next turn reads the record would
+    /// otherwise leave the wait untold, and the monitor would show the
+    /// link as it last was while the relay is dialled again (#817).
     fn leaving(
         &self,
         withdrawn: Option<Withdrawn>,
@@ -504,6 +511,9 @@ impl Linking {
         let ending = self.ending.load(Ordering::Relaxed);
         let withdrawn = withdrawn.or(ending.then_some(Withdrawn::Forgotten));
         let leave = withdrawn?.leave(established)?;
+        if withdrawn.is_some_and(Withdrawn::waits) {
+            self.waiting_for();
+        }
         Some((leave, withdrawn))
     }
 
@@ -673,7 +683,7 @@ mod tests {
         jitter_percent: 0,
     };
 
-    fn waiting(disconnected: bool, forgotten_by_relay: bool) -> Relay {
+    pub(super) fn waiting(disconnected: bool, forgotten_by_relay: bool) -> Relay {
         Relay {
             name: "buildbox".to_owned(),
             address: "127.0.0.1:9".to_owned(),
@@ -709,7 +719,7 @@ mod tests {
 
     /// A relay's link, number 7, its reports going to the receiver
     /// given.
-    fn linking() -> (Linking, mpsc::Receiver<(u64, Heard)>, tempfile::TempDir) {
+    pub(super) fn linking() -> (Linking, mpsc::Receiver<(u64, Heard)>, tempfile::TempDir) {
         let directory = tempfile::tempdir().unwrap();
         let (report, heard) = mpsc::channel();
         let clock: super::super::LinkClock = super::super::tests::Still::new();
@@ -1071,6 +1081,35 @@ mod tests {
         let (mut plain, heard, _directory) = self::linking();
         let said = turned(&mut plain, &heard);
         assert!(matches!(said[..], [Heard::Down { .. }]), "{said:?}");
+    }
+
+    /// #817: a dial the store withdraws because the record waits, for a
+    /// reconnect or for a new pairing, tells the monitor at once that it
+    /// does not dial. A reconnect stored before the thread's next turn
+    /// reads the record then leaves that wait, and the next dial is told
+    /// as dialling, so nothing shows the link as it last was.
+    #[test]
+    fn a_dial_withdrawn_for_a_wait_is_told_before_the_next_turn() {
+        let dialled = waiting(false, false);
+        for record in [waiting(true, false), waiting(false, true)] {
+            let (mut linking, heard, _directory) = linking();
+            let (under_way, _dials) = mpsc::channel();
+            let (connect, let_go) = held_dial(under_way);
+            linking.connect = connect;
+            linking.snapshots.publish(vec![record]);
+            linking.turn(&dialled);
+            assert_eq!(
+                told(&heard),
+                [Heard::Reported(linking.relay, Report::NotDialling)]
+            );
+            linking.connect = Arc::new(link_socket::dial_named);
+            let said = turned(&mut linking, &heard);
+            assert_eq!(
+                said.first(),
+                Some(&Heard::Reported(linking.relay, Report::Dialling))
+            );
+            drop(let_go);
+        }
     }
 
     /// #778, item 7: a relay that refused this monitor as not paired is
