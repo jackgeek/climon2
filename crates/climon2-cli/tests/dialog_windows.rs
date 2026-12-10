@@ -93,7 +93,7 @@ fn names(hub: &Hub) -> Vec<String> {
 /// this hub monitor, the dialog says Pair again and asks only for a PIN.
 #[test]
 fn pair_09_the_dialog_pairs_names_and_pairs_again() {
-    outside("pair_09_the_dialog_pairs_names_and_pairs_again", || {
+    outside(|| {
         let Some(hub) = Hub::new(serde_json::json!({})) else {
             return;
         };

@@ -874,10 +874,7 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
 /// the daemon it started, and with it the session's command.
 #[test]
 fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
-    if climon2_test_term::rerun_outside(
-        "an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon",
-        Duration::from_secs(900),
-    ) {
+    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
         return;
     }
     let (install, home) = (Install::new(&["climon2-client.exe"]), Home::new());
@@ -985,10 +982,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
 /// log. `--nested` starts the session with neither warning nor wait.
 #[test]
 fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
-    if climon2_test_term::rerun_outside(
-        "a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it",
-        Duration::from_secs(900),
-    ) {
+    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());
@@ -1086,10 +1080,7 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
 /// new size.
 #[test]
 fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
-    if climon2_test_term::rerun_outside(
-        "a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at",
-        Duration::from_secs(900),
-    ) {
+    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());
@@ -1184,10 +1175,7 @@ fn mode_size(text: &str) -> Option<String> {
 /// status reaches it.
 #[test]
 fn a_nested_session_is_released_only_once_its_client_has_attached() {
-    if climon2_test_term::rerun_outside(
-        "a_nested_session_is_released_only_once_its_client_has_attached",
-        Duration::from_secs(900),
-    ) {
+    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());

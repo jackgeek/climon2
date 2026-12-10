@@ -44,12 +44,12 @@ pub const RELAYED: &str = "RELAYED";
 /// How long one whole Pair test may take outside every job.
 const OUTSIDE: Duration = Duration::from_secs(900);
 
-/// Runs `body` as the test `name` outside every job, through the relay its
+/// Runs `body` as the calling test outside every job, through the relay its
 /// binary declares with `climon2_test_term::outside_relay!`: cargo and the
 /// CI runner run tests in a job that refuses breakaway, and a daemon must
 /// leave every job, as it does under a real host.
-pub fn outside(name: &str, body: impl FnOnce()) {
-    if !climon2_test_term::rerun_outside(name, OUTSIDE) {
+pub fn outside(body: impl FnOnce()) {
+    if !climon2_test_term::rerun_outside(OUTSIDE) {
         body();
     }
 }

@@ -212,8 +212,7 @@ fn the_shell_subset(shell: Shell) {
 
 #[test]
 fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
-    let name = "windows_powershell_passes_the_shell_subset_as_outer_and_session_shell";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     the_shell_subset(Shell::PowerShell);
@@ -221,8 +220,7 @@ fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
 
 #[test]
 fn cmd_passes_the_shell_subset_as_outer_and_session_shell() {
-    let name = "cmd_passes_the_shell_subset_as_outer_and_session_shell";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     the_shell_subset(Shell::Cmd);

@@ -182,102 +182,97 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
 /// session ends for both, and the other removes its row.
 #[test]
 fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
-    outside(
-        "home_01_two_monitors_of_one_home_each_drive_a_remote_session",
-        || {
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let alpha = watched(&relay, "Alpha");
-            let beta = watched(&relay, "Beta");
-            let listed: [&[&str]; 3] = [&["yak", "Alpha"], &["yak", "Beta"], &["yak", RELAYED]];
-            let (mut first, _) = settled(&hub, &listed);
-            let (mut second, _) = settled(&hub, &listed);
-            // The pairing command's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 3);
-            relay.wait_for(LINKED);
-            // A size of its own tells the second monitor's control apart.
-            second.resize(25, 100).unwrap();
-            escape(&mut first);
-            escape(&mut second);
+    outside(|| {
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let alpha = watched(&relay, "Alpha");
+        let beta = watched(&relay, "Beta");
+        let listed: [&[&str]; 3] = [&["yak", "Alpha"], &["yak", "Beta"], &["yak", RELAYED]];
+        let (mut first, _) = settled(&hub, &listed);
+        let (mut second, _) = settled(&hub, &listed);
+        // The pairing command's check link, then each monitor's own.
+        says(&relay.home, "relay", "relay link up", 3);
+        relay.wait_for(LINKED);
+        // A size of its own tells the second monitor's control apart.
+        second.resize(25, 100).unwrap();
+        escape(&mut first);
+        escape(&mut second);
 
-            take(&relay, &mut first, "Alpha", "LIVE-1");
-            shows(&mut first, "SIZE 29 120");
-            first.send("one").unwrap();
-            received_by(&relay, "Alpha", "one");
+        take(&relay, &mut first, "Alpha", "LIVE-1");
+        shows(&mut first, "SIZE 29 120");
+        first.send("one").unwrap();
+        received_by(&relay, "Alpha", "one");
 
-            // The most recent takeover wins, from either monitor.
-            take(&relay, &mut second, "Alpha", "LIVE-2");
-            shows(&mut second, "SIZE 24 100");
-            shows(&mut first, VIEWED_ELSEWHERE);
-            second.send("two").unwrap();
-            received_by(&relay, "Alpha", "two");
-            first.send(TAKE_CONTROL).unwrap();
-            controls(&relay, &mut first, "Alpha", "LIVE-3");
-            shows(&mut second, VIEWED_ELSEWHERE);
-            first.send("three").unwrap();
-            received_by(&relay, "Alpha", "three");
-            first.resize(28, 110).unwrap();
-            shows(&mut first, "SIZE 27 110");
-            second.send(TAKE_CONTROL).unwrap();
-            controls(&relay, &mut second, "Alpha", "LIVE-4");
-            shows(&mut first, VIEWED_ELSEWHERE);
-            second.resize(22, 90).unwrap();
-            shows(&mut second, "SIZE 21 90");
-            assert!(controlled(&relay, &alpha));
-            // HOME-07 (V1; #713): the relay marks the session one monitor
-            // controls and counts the two that have it open.
-            relay.wait_for(&format!("◆2 {alpha} "));
+        // The most recent takeover wins, from either monitor.
+        take(&relay, &mut second, "Alpha", "LIVE-2");
+        shows(&mut second, "SIZE 24 100");
+        shows(&mut first, VIEWED_ELSEWHERE);
+        second.send("two").unwrap();
+        received_by(&relay, "Alpha", "two");
+        first.send(TAKE_CONTROL).unwrap();
+        controls(&relay, &mut first, "Alpha", "LIVE-3");
+        shows(&mut second, VIEWED_ELSEWHERE);
+        first.send("three").unwrap();
+        received_by(&relay, "Alpha", "three");
+        first.resize(28, 110).unwrap();
+        shows(&mut first, "SIZE 27 110");
+        second.send(TAKE_CONTROL).unwrap();
+        controls(&relay, &mut second, "Alpha", "LIVE-4");
+        shows(&mut first, VIEWED_ELSEWHERE);
+        second.resize(22, 90).unwrap();
+        shows(&mut second, "SIZE 21 90");
+        assert!(controlled(&relay, &alpha));
+        // HOME-07 (V1; #713): the relay marks the session one monitor
+        // controls and counts the two that have it open.
+        relay.wait_for(&format!("◆2 {alpha} "));
 
-            // Delete from each: a Kill across that monitor's own stream.
-            for (monitor, title, id) in
-                [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)]
-            {
-                monitor.send("\x1ds").unwrap();
-                monitor.send(title).unwrap();
-                lists(monitor, &[&["yak", title]]);
-                monitor.send("\x1b[3~").unwrap();
-                shows(monitor, "Terminate and remove");
-                monitor.send("\t\r").unwrap();
-                sessions_until(&relay, |now| !now.contains(&format!("{id}.pty")));
-                monitor.send("\x7f".repeat(title.len())).unwrap();
-            }
-            // Each removes the ended session the other killed.
-            for (monitor, title) in [(&mut first, "Beta"), (&mut second, "Alpha")] {
-                monitor.send(title).unwrap();
-                lists(monitor, &[&["yak", title]]);
-                monitor.send("\x1b[3~").unwrap();
-                shows(monitor, "[ Remove ]");
-                monitor.send("\t\r").unwrap();
-                monitor.send("\x7f".repeat(title.len())).unwrap();
-                lists(monitor, &[&["yak", RELAYED]]);
-            }
+        // Delete from each: a Kill across that monitor's own stream.
+        for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
+            monitor.send("\x1ds").unwrap();
+            monitor.send(title).unwrap();
+            lists(monitor, &[&["yak", title]]);
+            monitor.send("\x1b[3~").unwrap();
+            shows(monitor, "Terminate and remove");
+            monitor.send("\t\r").unwrap();
+            sessions_until(&relay, |now| !now.contains(&format!("{id}.pty")));
+            monitor.send("\x7f".repeat(title.len())).unwrap();
+        }
+        // Each removes the ended session the other killed.
+        for (monitor, title) in [(&mut first, "Beta"), (&mut second, "Alpha")] {
+            monitor.send(title).unwrap();
+            lists(monitor, &[&["yak", title]]);
+            monitor.send("\x1b[3~").unwrap();
+            shows(monitor, "[ Remove ]");
+            monitor.send("\t\r").unwrap();
+            monitor.send("\x7f".repeat(title.len())).unwrap();
+            lists(monitor, &[&["yak", RELAYED]]);
+        }
 
-            hub.leave(first);
-            hub.leave(second);
-            relay.press_stop();
-            relay.exited(0);
-            // Each monitor had a stream, and so a client instance, of its
-            // own to each session: selecting a session opens another. Each
-            // of the four takeovers of Alpha was granted, and the three
-            // that took it from the other monitor cost that one its
-            // control. A monitor's initial selection may add to each.
-            let log = logged(&relay.home, "relay");
-            for id in [&alpha, &beta] {
-                let opened = format!("session stream opened session={id}");
-                assert!(log.matches(&opened).count() >= 2, "{opened}:\n{log}");
-            }
-            let gained = format!("hub monitor gained control of a session session={alpha}");
-            assert!(log.matches(&gained).count() >= 4, "{log}");
-            let lost = format!("hub monitor lost control of a session session={alpha}");
-            assert!(log.matches(&lost).count() >= 3, "{log}");
-            for id in [&alpha, &beta] {
-                let killed = format!("hub monitor asked to kill a session session={id}");
-                assert_eq!(log.matches(&killed).count(), 1, "{killed}:\n{log}");
-            }
-            relay.finish();
-        },
-    );
+        hub.leave(first);
+        hub.leave(second);
+        relay.press_stop();
+        relay.exited(0);
+        // Each monitor had a stream, and so a client instance, of its
+        // own to each session: selecting a session opens another. Each
+        // of the four takeovers of Alpha was granted, and the three
+        // that took it from the other monitor cost that one its
+        // control. A monitor's initial selection may add to each.
+        let log = logged(&relay.home, "relay");
+        for id in [&alpha, &beta] {
+            let opened = format!("session stream opened session={id}");
+            assert!(log.matches(&opened).count() >= 2, "{opened}:\n{log}");
+        }
+        let gained = format!("hub monitor gained control of a session session={alpha}");
+        assert!(log.matches(&gained).count() >= 4, "{log}");
+        let lost = format!("hub monitor lost control of a session session={alpha}");
+        assert!(log.matches(&lost).count() >= 3, "{log}");
+        for id in [&alpha, &beta] {
+            let killed = format!("hub monitor asked to kill a session session={id}");
+            assert_eq!(log.matches(&killed).count(), 1, "{killed}:\n{log}");
+        }
+        relay.finish();
+    });
 }
 
 /// What a relay's memory total must hold for its release, two linked
@@ -301,35 +296,32 @@ const ROOM_FOR_ONE_CLIENT: u64 = {
 /// admitted.
 #[test]
 fn home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only() {
-    outside(
-        "home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only",
-        || {
-            let limits = json!({"memory": {"total_bytes": ROOM_FOR_ONE_CLIENT}});
-            let config = json!({"relay": {"limits": limits}}).to_string();
-            let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
-                return;
-            };
-            let admission = json!({"limits": {"retry": {"admission_ms": 100}}});
-            let hub = linked_with(&mut relay, admission);
-            let mut first = hub.monitor(MODEL);
-            lists(&mut first, &[&["yak", RELAYED]]);
-            awaits(&mut first, 1, 0);
-            says(&relay.home, "relay", "session stream opened", 1);
+    outside(|| {
+        let limits = json!({"memory": {"total_bytes": ROOM_FOR_ONE_CLIENT}});
+        let config = json!({"relay": {"limits": limits}}).to_string();
+        let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
+            return;
+        };
+        let admission = json!({"limits": {"retry": {"admission_ms": 100}}});
+        let hub = linked_with(&mut relay, admission);
+        let mut first = hub.monitor(MODEL);
+        lists(&mut first, &[&["yak", RELAYED]]);
+        awaits(&mut first, 1, 0);
+        says(&relay.home, "relay", "session stream opened", 1);
 
-            let mut second = hub.monitor(MODEL);
-            awaits(&mut second, 1, 1);
-            says(&relay.home, "relay", "relay link up", 3);
-            // The first monitor is told nothing of it.
-            awaits(&mut first, 1, 0);
-            assert!(!first.screen().contains("Awaiting resources"));
+        let mut second = hub.monitor(MODEL);
+        awaits(&mut second, 1, 1);
+        says(&relay.home, "relay", "relay link up", 3);
+        // The first monitor is told nothing of it.
+        awaits(&mut first, 1, 0);
+        assert!(!first.screen().contains("Awaiting resources"));
 
-            hub.leave(first);
-            awaits(&mut second, 1, 0);
-            lists(&mut second, &[&["yak", RELAYED]]);
-            hub.leave(second);
-            relay.stop();
-        },
-    );
+        hub.leave(first);
+        awaits(&mut second, 1, 0);
+        lists(&mut second, &[&["yak", RELAYED]]);
+        hub.leave(second);
+        relay.stop();
+    });
 }
 
 /// HOME-06 at the Pair layer (spec #705, A7, A8): with two monitors of one
@@ -339,65 +331,62 @@ fn home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only() {
 /// stop closes both links as the relay stopping.
 #[test]
 fn home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home() {
-    outside(
-        "home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            // The relay stays reserved for the home paired last until one
-            // of its monitors links, so that home is the one that links.
-            let other = linked_with(&mut relay, json!({}));
-            let home = linked_with(&mut relay, json!({}));
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (first, _) = start(&home, &listed);
-            let (second, _) = start(&home, &listed);
-            relay.wait_for(LINKED);
-            // Each home's pairing check, then each of this home's monitors.
-            says(&relay.home, "relay", "relay link up", 4);
-            let logs = |reason: &str| times(&home.home, "monitor", &why(reason));
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        // The relay stays reserved for the home paired last until one
+        // of its monitors links, so that home is the one that links.
+        let other = linked_with(&mut relay, json!({}));
+        let home = linked_with(&mut relay, json!({}));
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (first, _) = start(&home, &listed);
+        let (second, _) = start(&home, &listed);
+        relay.wait_for(LINKED);
+        // Each home's pairing check, then each of this home's monitors.
+        says(&relay.home, "relay", "relay link up", 4);
+        let logs = |reason: &str| times(&home.home, "monitor", &why(reason));
 
-            // Another hub home is busy while one connection is up.
-            let outsider = other.monitor(MODEL);
-            says(&other.home, "monitor", &why("busy"), 1);
-            home.leave(first);
-            says(&relay.home, "relay", "ended: hub monitor stopped", 1);
-            other.leave(outsider);
-            let outsider = other.monitor(MODEL);
-            says(&other.home, "monitor", &why("busy"), 2);
-            other.leave(outsider);
-            let (first, _) = start(&home, &listed);
-            assert_eq!(logs("cut") + logs("on hold"), 0);
+        // Another hub home is busy while one connection is up.
+        let outsider = other.monitor(MODEL);
+        says(&other.home, "monitor", &why("busy"), 1);
+        home.leave(first);
+        says(&relay.home, "relay", "ended: hub monitor stopped", 1);
+        other.leave(outsider);
+        let outsider = other.monitor(MODEL);
+        says(&other.home, "monitor", &why("busy"), 2);
+        other.leave(outsider);
+        let (first, _) = start(&home, &listed);
+        assert_eq!(logs("cut") + logs("on hold"), 0);
 
-            relay.press("c");
-            relay.wait_for(" On hold");
-            relay.wait_for(HELD);
-            says(&home.home, "monitor", &why("cut"), 2);
-            // A starting monitor dials at once: both are refused.
-            home.leave(first);
-            home.leave(second);
-            let first = home.monitor(MODEL);
-            let second = home.monitor(MODEL);
-            says(&home.home, "monitor", &why("on hold"), 2);
+        relay.press("c");
+        relay.wait_for(" On hold");
+        relay.wait_for(HELD);
+        says(&home.home, "monitor", &why("cut"), 2);
+        // A starting monitor dials at once: both are refused.
+        home.leave(first);
+        home.leave(second);
+        let first = home.monitor(MODEL);
+        let second = home.monitor(MODEL);
+        says(&home.home, "monitor", &why("on hold"), 2);
 
-            let linked = times(&relay.home, "relay", "relay link up");
-            relay.press("a");
-            relay.wait_for(" accepting links");
-            home.leave(first);
-            home.leave(second);
-            let (first, _) = start(&home, &listed);
-            let (second, _) = start(&home, &listed);
-            says(&relay.home, "relay", "relay link up", linked + 2);
-            relay.wait_for(LINKED);
+        let linked = times(&relay.home, "relay", "relay link up");
+        relay.press("a");
+        relay.wait_for(" accepting links");
+        home.leave(first);
+        home.leave(second);
+        let (first, _) = start(&home, &listed);
+        let (second, _) = start(&home, &listed);
+        says(&relay.home, "relay", "relay link up", linked + 2);
+        relay.wait_for(LINKED);
 
-            relay.press_stop();
-            relay.exited(0);
-            says(&home.home, "monitor", &why("relay stopping"), 2);
-            home.leave(first);
-            home.leave(second);
-            relay.finish();
-        },
-    );
+        relay.press_stop();
+        relay.exited(0);
+        says(&home.home, "monitor", &why("relay stopping"), 2);
+        home.leave(first);
+        home.leave(second);
+        relay.finish();
+    });
 }
 
 /// HOME-06 at the Pair layer (A7, R7) and STO-03 as amended: with two
@@ -408,50 +397,47 @@ fn home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home() {
 /// links with the new key once it dials.
 #[test]
 fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
-    outside(
-        "home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home",
-        || {
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (mut first, _) = start(&hub, &listed);
-            let (mut second, _) = start(&hub, &listed);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 3);
-            let before = hub.relays()["relays"][0].clone();
+    outside(|| {
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (mut first, _) = start(&hub, &listed);
+        let (mut second, _) = start(&hub, &listed);
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "relay link up", 3);
+        let before = hub.relays()["relays"][0].clone();
 
-            relay.forget(&hub_fingerprint(&hub)[..9]);
-            relay.wait_for(" Listening");
-            let not_paired = why("the relay no longer remembers this monitor");
-            // Each monitor's link ended so, and each is not dialled again.
-            says(&hub.home, "monitor", &not_paired, 4);
-            for monitor in [&mut first, &mut second] {
-                lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-                dialog_says(monitor, "yak", "Pair again", "p Pair again  e Edit");
-            }
-            let kept = hub.relays()["relays"][0].clone();
-            assert_eq!(kept["forgotten_by_relay"], true);
-            for field in ["name", "address", "public_key", "private_key", "paired_at"] {
-                assert_eq!(kept[field], before[field], "{field}");
-            }
-            let linked = times(&relay.home, "relay", "relay link up");
+        relay.forget(&hub_fingerprint(&hub)[..9]);
+        relay.wait_for(" Listening");
+        let not_paired = why("the relay no longer remembers this monitor");
+        // Each monitor's link ended so, and each is not dialled again.
+        says(&hub.home, "monitor", &not_paired, 4);
+        for monitor in [&mut first, &mut second] {
+            lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
+            dialog_says(monitor, "yak", "Pair again", "p Pair again  e Edit");
+        }
+        let kept = hub.relays()["relays"][0].clone();
+        assert_eq!(kept["forgotten_by_relay"], true);
+        for field in ["name", "address", "public_key", "private_key", "paired_at"] {
+            assert_eq!(kept[field], before[field], "{field}");
+        }
+        let linked = times(&relay.home, "relay", "relay link up");
 
-            // One new pairing, with only a PIN, links every monitor again:
-            // the pairing's check link, then each monitor's own.
-            let pin = relay.mint();
-            let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
-            assert_eq!(again.status.code(), Some(0), "{again:?}");
-            says(&relay.home, "relay", "relay link up", linked + 3);
-            relay.wait_for(LINKED);
-            for monitor in [&mut first, &mut second] {
-                dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
-            }
-            hub.leave(first);
-            hub.leave(second);
-            relay.stop();
-        },
-    );
+        // One new pairing, with only a PIN, links every monitor again:
+        // the pairing's check link, then each monitor's own.
+        let pin = relay.mint();
+        let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        says(&relay.home, "relay", "relay link up", linked + 3);
+        relay.wait_for(LINKED);
+        for monitor in [&mut first, &mut second] {
+            dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        }
+        hub.leave(first);
+        hub.leave(second);
+        relay.stop();
+    });
 }
 
 /// HOME-06 at the Pair layer (A7, R7): with two monitors of one home
@@ -459,34 +445,31 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
 /// paired hub monitor.
 #[test]
 fn home_06_a_new_pairing_closes_every_link_of_the_home_as_replaced() {
-    outside(
-        "home_06_a_new_pairing_closes_every_link_of_the_home_as_replaced",
-        || {
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (first, _) = start(&hub, &listed);
-            let (second, _) = start(&hub, &listed);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 3);
-            let before = hub.relays()["relays"][0].clone();
+    outside(|| {
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (first, _) = start(&hub, &listed);
+        let (second, _) = start(&hub, &listed);
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "relay link up", 3);
+        let before = hub.relays()["relays"][0].clone();
 
-            let pin = relay.mint();
-            let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
-            assert_eq!(again.status.code(), Some(0), "{again:?}");
-            says(&hub.home, "monitor", &why("replaced"), 2);
-            let paired = hub.relays()["relays"][0].clone();
-            assert_ne!(paired["public_key"], before["public_key"]);
-            assert_eq!(
-                (&paired["name"], &paired["address"]),
-                (&before["name"], &before["address"])
-            );
-            hub.leave(first);
-            hub.leave(second);
-            relay.stop();
-        },
-    );
+        let pin = relay.mint();
+        let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        says(&hub.home, "monitor", &why("replaced"), 2);
+        let paired = hub.relays()["relays"][0].clone();
+        assert_ne!(paired["public_key"], before["public_key"]);
+        assert_eq!(
+            (&paired["name"], &paired["address"]),
+            (&before["name"], &before["address"])
+        );
+        hub.leave(first);
+        hub.leave(second);
+        relay.stop();
+    });
 }
 
 /// HOME-06 at the Pair layer (A7): with two monitors of one home linked,
@@ -495,45 +478,42 @@ fn home_06_a_new_pairing_closes_every_link_of_the_home_as_replaced() {
 /// with the new version's relay, with no PIN.
 #[test]
 fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() {
-    outside(
-        "home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            install_second_release(&relay.package);
-            let hub = linked_with(&mut relay, json!({}));
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (mut first, _) = start(&hub, &listed);
-            let (mut second, _) = start(&hub, &listed);
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 3);
-            let paired = hub.relays()["relays"][0]["public_key"].clone();
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        install_second_release(&relay.package);
+        let hub = linked_with(&mut relay, json!({}));
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (mut first, _) = start(&hub, &listed);
+        let (mut second, _) = start(&hub, &listed);
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "relay link up", 3);
+        let paired = hub.relays()["relays"][0]["public_key"].clone();
 
-            make_current(&relay.package, SECOND);
-            let restarting = why("relay restarting for an upgrade");
-            says(&hub.home, "monitor", &restarting, 2);
-            // The new version's relay holds the home's lock, and each
-            // monitor links with it.
-            let new = relay.package.folder.join(SECOND);
-            let deadline = Instant::now() + TIMEOUT;
-            while processes::named(&new, "climon2-relay.exe") != [relay.pid()] {
-                assert!(Instant::now() < deadline, "no relay of the new version");
-                thread::sleep(Duration::from_millis(50));
-            }
-            says(&relay.home, "relay", "relay link up", 5);
-            relay.wait_for(LINKED);
-            for monitor in [&mut first, &mut second] {
-                dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
-            }
-            assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
-            hub.leave(first);
-            hub.leave(second);
-            relay.press_stop();
-            relay.exited(0);
-            relay.finish();
-        },
-    );
+        make_current(&relay.package, SECOND);
+        let restarting = why("relay restarting for an upgrade");
+        says(&hub.home, "monitor", &restarting, 2);
+        // The new version's relay holds the home's lock, and each
+        // monitor links with it.
+        let new = relay.package.folder.join(SECOND);
+        let deadline = Instant::now() + TIMEOUT;
+        while processes::named(&new, "climon2-relay.exe") != [relay.pid()] {
+            assert!(Instant::now() < deadline, "no relay of the new version");
+            thread::sleep(Duration::from_millis(50));
+        }
+        says(&relay.home, "relay", "relay link up", 5);
+        relay.wait_for(LINKED);
+        for monitor in [&mut first, &mut second] {
+            dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        }
+        assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
+        hub.leave(first);
+        hub.leave(second);
+        relay.press_stop();
+        relay.exited(0);
+        relay.finish();
+    });
 }
 
 /// Whether the binaries under test are a release archive's, which have no
@@ -638,53 +618,50 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
 /// store's day (#786, item 3).
 #[test]
 fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
-    outside(
-        "home_08_a_pairing_outlives_every_monitor_of_its_home",
-        || {
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            // The pairing command's check link, closed at once.
-            says(&relay.home, "relay", "relay link up", 1);
-            relay.wait_for(" Listening");
-            let paired = record(&hub);
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+    outside(|| {
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        // The pairing command's check link, closed at once.
+        says(&relay.home, "relay", "relay link up", 1);
+        relay.wait_for(" Listening");
+        let paired = record(&hub);
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
 
-            let (first, _) = start(&hub, &listed);
-            says(&relay.home, "relay", "relay link up", 2);
-            relay.wait_for(LINKED);
-            let once = last_linked(&hub);
-            assert!(once >= paired["last_linked_at"].as_u64().unwrap());
-            hub.leave(first);
-            assert!(monitor_pids(&hub).is_empty(), "a monitor still runs");
+        let (first, _) = start(&hub, &listed);
+        says(&relay.home, "relay", "relay link up", 2);
+        relay.wait_for(LINKED);
+        let once = last_linked(&hub);
+        assert!(once >= paired["last_linked_at"].as_u64().unwrap());
+        hub.leave(first);
+        assert!(monitor_pids(&hub).is_empty(), "a monitor still runs");
 
-            let (mut second, _) = start(&hub, &listed);
-            let (mut third, _) = start(&hub, &listed);
-            says(&relay.home, "relay", "relay link up", 4);
-            relay.wait_for(LINKED);
-            for monitor in [&mut second, &mut third] {
-                dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
-            }
-            assert!(last_linked(&hub) >= once);
-            let shown = [
-                dialog_day(&mut second, "yak"),
-                dialog_day(&mut third, "yak"),
-            ];
-            let output = hub.c2(&["monitor", "list"], "");
-            let list = String::from_utf8(output.stdout).unwrap();
-            let list = days(&list);
-            assert!(!list.is_empty(), "no day listed");
-            assert!(list.iter().all(|day| *day == shown[0]), "{list:?}");
-            assert_eq!(shown[1], shown[0]);
-            // Nothing paired again: every link used the one pairing.
-            assert_eq!(record(&hub)["public_key"], paired["public_key"]);
-            let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
-            assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 1);
-            hub.leave(second);
-            hub.leave(third);
-            relay.stop();
-        },
-    );
+        let (mut second, _) = start(&hub, &listed);
+        let (mut third, _) = start(&hub, &listed);
+        says(&relay.home, "relay", "relay link up", 4);
+        relay.wait_for(LINKED);
+        for monitor in [&mut second, &mut third] {
+            dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        }
+        assert!(last_linked(&hub) >= once);
+        let shown = [
+            dialog_day(&mut second, "yak"),
+            dialog_day(&mut third, "yak"),
+        ];
+        let output = hub.c2(&["monitor", "list"], "");
+        let list = String::from_utf8(output.stdout).unwrap();
+        let list = days(&list);
+        assert!(!list.is_empty(), "no day listed");
+        assert!(list.iter().all(|day| *day == shown[0]), "{list:?}");
+        assert_eq!(shown[1], shown[0]);
+        // Nothing paired again: every link used the one pairing.
+        assert_eq!(record(&hub)["public_key"], paired["public_key"]);
+        let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
+        assert_eq!(remembered["hub_monitors"].as_array().unwrap().len(), 1);
+        hub.leave(second);
+        hub.leave(third);
+        relay.stop();
+    });
 }
 
 /// HOME-08 at the Pair layer (spec #705, M3): with two monitors of one
@@ -695,43 +672,40 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
 /// pass. The name and the address are kept.
 #[test]
 fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
-    outside(
-        "home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once",
-        || {
-            let still = Still::new();
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (mut first, _) = start_in(&hub, &listed, &still.hook());
-            let (mut second, _) = start_in(&hub, &listed, &still.hook());
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 3);
-            let before = record(&hub);
+    outside(|| {
+        let still = Still::new();
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (mut first, _) = start_in(&hub, &listed, &still.hook());
+        let (mut second, _) = start_in(&hub, &listed, &still.hook());
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "relay link up", 3);
+        let before = record(&hub);
 
-            let pin = relay.mint();
-            let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
-            assert_eq!(again.status.code(), Some(0), "{again:?}");
-            says(&hub.home, "monitor", &why("replaced"), 2);
-            // The pairing's check link, then each monitor's own.
-            says(&relay.home, "relay", "relay link up", 6);
-            relay.wait_for(LINKED);
-            for monitor in [&mut first, &mut second] {
-                lists(monitor, &listed);
-                dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
-            }
-            let paired = record(&hub);
-            assert_ne!(paired["public_key"], before["public_key"]);
-            assert_eq!(
-                (&paired["name"], &paired["address"]),
-                (&before["name"], &before["address"])
-            );
-            assert!(last_linked(&hub) >= before["last_linked_at"].as_u64().unwrap());
-            hub.leave(first);
-            hub.leave(second);
-            relay.stop();
-        },
-    );
+        let pin = relay.mint();
+        let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        says(&hub.home, "monitor", &why("replaced"), 2);
+        // The pairing's check link, then each monitor's own.
+        says(&relay.home, "relay", "relay link up", 6);
+        relay.wait_for(LINKED);
+        for monitor in [&mut first, &mut second] {
+            lists(monitor, &listed);
+            dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        }
+        let paired = record(&hub);
+        assert_ne!(paired["public_key"], before["public_key"]);
+        assert_eq!(
+            (&paired["name"], &paired["address"]),
+            (&before["name"], &before["address"])
+        );
+        assert!(last_linked(&hub) >= before["last_linked_at"].as_u64().unwrap());
+        hub.leave(first);
+        hub.leave(second);
+        relay.stop();
+    });
 }
 
 /// HOME-09 at the Pair layer (spec #705, M5): the relay's user forgets
@@ -744,63 +718,60 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
 /// whole home. One new pairing then links every monitor.
 #[test]
 fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() {
-    outside(
-        "home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home",
-        || {
-            let still = Still::new();
-            let Some((hub, mut relay)) = linked() else {
-                return;
-            };
-            let listed: [&[&str]; 1] = [&["yak", RELAYED]];
-            let (mut first, _) = start_in(&hub, &listed, &still.hook());
-            let (mut second, _) = start_in(&hub, &listed, &still.hook());
-            relay.wait_for(LINKED);
-            says(&relay.home, "relay", "relay link up", 3);
-            relay.press("c");
-            relay.wait_for(HELD);
-            says(&hub.home, "monitor", &why("cut"), 2);
+    outside(|| {
+        let still = Still::new();
+        let Some((hub, mut relay)) = linked() else {
+            return;
+        };
+        let listed: [&[&str]; 1] = [&["yak", RELAYED]];
+        let (mut first, _) = start_in(&hub, &listed, &still.hook());
+        let (mut second, _) = start_in(&hub, &listed, &still.hook());
+        relay.wait_for(LINKED);
+        says(&relay.home, "relay", "relay link up", 3);
+        relay.press("c");
+        relay.wait_for(HELD);
+        says(&hub.home, "monitor", &why("cut"), 2);
 
-            relay.forget(&hub_fingerprint(&hub)[..9]);
-            let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
-            assert_eq!(remembered["hub_monitors"], json!([]));
-            let not_paired = why("the relay no longer remembers this monitor");
-            let mut told = hub.monitor_with(MODEL, &still.hook());
-            // The refusal, and that the relay is not dialled again.
-            says(&hub.home, "monitor", &not_paired, 2);
-            assert_eq!(record(&hub)["forgotten_by_relay"], true);
-            let asks = "p Pair again  e Edit";
-            for monitor in [&mut first, &mut second] {
-                lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-                dialog_says(monitor, "yak", "Pair again", asks);
-            }
-            dialog_says(&mut told, "yak", "Pair again", asks);
-            let mut later = hub.monitor_with(MODEL, &still.hook());
-            dialog_says(&mut later, "yak", "Pair again", asks);
-            if !archive() {
-                // On clocks that stand still only the monitor started
-                // first after the forget ever dialled.
-                assert_eq!(times(&hub.home, "monitor", "relay link refused"), 1);
-            }
+        relay.forget(&hub_fingerprint(&hub)[..9]);
+        let remembered = links_file(&relay.home, "hub-monitors.json").unwrap();
+        assert_eq!(remembered["hub_monitors"], json!([]));
+        let not_paired = why("the relay no longer remembers this monitor");
+        let mut told = hub.monitor_with(MODEL, &still.hook());
+        // The refusal, and that the relay is not dialled again.
+        says(&hub.home, "monitor", &not_paired, 2);
+        assert_eq!(record(&hub)["forgotten_by_relay"], true);
+        let asks = "p Pair again  e Edit";
+        for monitor in [&mut first, &mut second] {
+            lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
+            dialog_says(monitor, "yak", "Pair again", asks);
+        }
+        dialog_says(&mut told, "yak", "Pair again", asks);
+        let mut later = hub.monitor_with(MODEL, &still.hook());
+        dialog_says(&mut later, "yak", "Pair again", asks);
+        if !archive() {
+            // On clocks that stand still only the monitor started
+            // first after the forget ever dialled.
+            assert_eq!(times(&hub.home, "monitor", "relay link refused"), 1);
+        }
 
-            // One new pairing, with only a PIN, clears it for every
-            // monitor: the pairing's check link, then each monitor's own.
-            let linked = times(&relay.home, "relay", "relay link up");
-            let pin = relay.mint();
-            let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
-            assert_eq!(again.status.code(), Some(0), "{again:?}");
-            says(&relay.home, "relay", "relay link up", linked + 5);
-            relay.wait_for(LINKED);
-            assert_eq!(record(&hub)["forgotten_by_relay"], false);
-            for monitor in [&mut first, &mut second, &mut told, &mut later] {
-                lists(monitor, &listed);
-                dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
-            }
-            for monitor in [first, second, told, later] {
-                hub.leave(monitor);
-            }
-            relay.stop();
-        },
-    );
+        // One new pairing, with only a PIN, clears it for every
+        // monitor: the pairing's check link, then each monitor's own.
+        let linked = times(&relay.home, "relay", "relay link up");
+        let pin = relay.mint();
+        let again = hub.c2(&["monitor", "pair", "yak"], &format!("{pin}\n"));
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        says(&relay.home, "relay", "relay link up", linked + 5);
+        relay.wait_for(LINKED);
+        assert_eq!(record(&hub)["forgotten_by_relay"], false);
+        for monitor in [&mut first, &mut second, &mut told, &mut later] {
+            lists(monitor, &listed);
+            dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        }
+        for monitor in [first, second, told, later] {
+            hub.leave(monitor);
+        }
+        relay.stop();
+    });
 }
 
 /// A relay that takes each connection and never answers it: a dial of it
@@ -872,37 +843,34 @@ fn left(stream: TcpStream) {
 /// sees two dials in all.
 #[test]
 fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
-    outside(
-        "sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget",
-        || {
-            let still = Still::new();
-            let Some((hub, relay)) = linked() else {
-                return;
-            };
-            relay.stop();
-            let silent = Silent::listening();
-            hub.ran(&["monitor", "edit", "yak", "--address", &silent.address()]);
-            let mut monitor = hub.monitor_with(MODEL, &still.hook());
+    outside(|| {
+        let still = Still::new();
+        let Some((hub, relay)) = linked() else {
+            return;
+        };
+        relay.stop();
+        let silent = Silent::listening();
+        hub.ran(&["monitor", "edit", "yak", "--address", &silent.address()]);
+        let mut monitor = hub.monitor_with(MODEL, &still.hook());
 
-            let dial = silent.dialled();
-            hub.ran(&["monitor", "disconnect", "yak"]);
-            left(dial);
-            dialog_says(&mut monitor, "yak", "Disconnected", "p Pair  r Reconnect");
+        let dial = silent.dialled();
+        hub.ran(&["monitor", "disconnect", "yak"]);
+        left(dial);
+        dialog_says(&mut monitor, "yak", "Disconnected", "p Pair  r Reconnect");
 
-            hub.ran(&["monitor", "reconnect", "yak"]);
-            let dial = silent.dialled();
-            hub.ran(&["monitor", "forget", "yak"]);
-            left(dial);
-            monitor.send("\x1dl").unwrap();
-            let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
-            if monitor.wait_for_screen(TIMEOUT, none).is_err() {
-                panic!("still listed:\n{}", monitor.screen());
-            }
-            escape(&mut monitor);
-            if !archive() {
-                assert!(!silent.dialled_again(), "a dial the store did not ask for");
-            }
-            hub.leave(monitor);
-        },
-    );
+        hub.ran(&["monitor", "reconnect", "yak"]);
+        let dial = silent.dialled();
+        hub.ran(&["monitor", "forget", "yak"]);
+        left(dial);
+        monitor.send("\x1dl").unwrap();
+        let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
+        if monitor.wait_for_screen(TIMEOUT, none).is_err() {
+            panic!("still listed:\n{}", monitor.screen());
+        }
+        escape(&mut monitor);
+        if !archive() {
+            assert!(!silent.dialled_again(), "a dial the store did not ask for");
+        }
+        hub.leave(monitor);
+    });
 }

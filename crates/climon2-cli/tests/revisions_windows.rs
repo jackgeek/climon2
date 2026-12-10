@@ -53,7 +53,7 @@ fn advertised(last: u8, command: &str) -> Advertisement {
 /// release as stated, its control characters removed.
 #[test]
 fn rev_05_relays_of_other_releases_are_listed_alike() {
-    outside("rev_05_relays_of_other_releases_are_listed_alike", || {
+    outside(|| {
         let Some(hub) = Hub::new(serde_json::json!({})) else {
             return;
         };
@@ -162,49 +162,46 @@ fn monitor_logged(hub: &Hub, text: &str) {
 /// opening it is a failed start naming the cause.
 #[test]
 fn rev_06_the_relay_serves_each_session_through_its_own_release() {
-    outside(
-        "rev_06_the_relay_serves_each_session_through_its_own_release",
-        || {
-            let Some(mut relay) = RelayHome::start(MODEL) else {
-                return;
-            };
-            install_second_release(&relay.package);
-            second_release_session(&relay);
-            let hub = Hub::new(serde_json::json!({})).unwrap();
-            assert!(!hub.package.folder.join(SECOND).exists());
-            let pin = relay.mint();
-            hub.pair(&relay.listen().to_string(), &pin);
-            hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
+    outside(|| {
+        let Some(mut relay) = RelayHome::start(MODEL) else {
+            return;
+        };
+        install_second_release(&relay.package);
+        second_release_session(&relay);
+        let hub = Hub::new(serde_json::json!({})).unwrap();
+        assert!(!hub.package.folder.join(SECOND).exists());
+        let pin = relay.mint();
+        hub.pair(&relay.listen().to_string(), &pin);
+        hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
 
-            let mut monitor = hub.monitor(MODEL);
-            let second_row = format!("daemon:{SECOND}");
-            lists(&mut monitor, &[&["yak", RELAYED], &["yak", &second_row]]);
-            hub.leave(monitor);
+        let mut monitor = hub.monitor(MODEL);
+        let second_row = format!("daemon:{SECOND}");
+        lists(&mut monitor, &[&["yak", RELAYED], &["yak", &second_row]]);
+        hub.leave(monitor);
 
-            // On Windows a version folder cannot go while a session of that
-            // release runs: its daemon runs from the folder, so the folder
-            // is in use. What can go is the release's client library, which
-            // only clients load; the relay unloads it when it stops.
-            let folder = relay.package.folder.join(SECOND);
-            let moved = fs::rename(&folder, relay.package.folder.join("moved"));
-            assert_eq!(
-                moved.map_err(|error| error.raw_os_error()),
-                Err(Some(32)),
-                "a running release's folder was moved"
-            );
-            let library = folder.join("climon2_client.dll");
-            let hidden = folder.join("climon2_client.hidden");
-            relay.restart(|| fs::rename(&library, &hidden).unwrap());
-            let mut monitor = hub.monitor(MODEL);
-            lists(
-                &mut monitor,
-                &[&["yak", RELAYED], &["Unavailable", "yak", "pwsh.exe"]],
-            );
-            monitor_logged(&hub, "the relay cannot load the session's client library");
-            hub.leave(monitor);
+        // On Windows a version folder cannot go while a session of that
+        // release runs: its daemon runs from the folder, so the folder
+        // is in use. What can go is the release's client library, which
+        // only clients load; the relay unloads it when it stops.
+        let folder = relay.package.folder.join(SECOND);
+        let moved = fs::rename(&folder, relay.package.folder.join("moved"));
+        assert_eq!(
+            moved.map_err(|error| error.raw_os_error()),
+            Err(Some(32)),
+            "a running release's folder was moved"
+        );
+        let library = folder.join("climon2_client.dll");
+        let hidden = folder.join("climon2_client.hidden");
+        relay.restart(|| fs::rename(&library, &hidden).unwrap());
+        let mut monitor = hub.monitor(MODEL);
+        lists(
+            &mut monitor,
+            &[&["yak", RELAYED], &["Unavailable", "yak", "pwsh.exe"]],
+        );
+        monitor_logged(&hub, "the relay cannot load the session's client library");
+        hub.leave(monitor);
 
-            fs::rename(&hidden, &library).unwrap();
-            relay.stop();
-        },
-    );
+        fs::rename(&hidden, &library).unwrap();
+        relay.stop();
+    });
 }

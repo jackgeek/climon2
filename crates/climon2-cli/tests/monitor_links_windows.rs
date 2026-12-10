@@ -73,14 +73,14 @@ macro_rules! under_both_models {
     ($scenario:ident, $windows_terminal:ident, $vs_code:ident) => {
         #[test]
         fn $windows_terminal() {
-            if !rerun_outside(stringify!($windows_terminal), OUTSIDE) {
+            if !rerun_outside(OUTSIDE) {
                 $scenario(HostModel::WindowsTerminal);
             }
         }
 
         #[test]
         fn $vs_code() {
-            if !rerun_outside(stringify!($vs_code), OUTSIDE) {
+            if !rerun_outside(OUTSIDE) {
                 $scenario(HostModel::VsCode);
             }
         }
@@ -978,8 +978,7 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
 
 #[test]
 fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin_on_windows() {
-    let name = "pair_10_the_pin_comes_only_from_the_prompt_or_stdin_on_windows";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         pair_10_the_pin_comes_only_from_the_prompt_or_stdin();
     }
 }
@@ -1014,8 +1013,7 @@ fn pair_10_a_console_is_prompted_and_echoes_the_typing() {
 
 #[test]
 fn pair_10_a_console_is_prompted_and_echoes_the_typing_under_windows_terminal() {
-    let name = "pair_10_a_console_is_prompted_and_echoes_the_typing_under_windows_terminal";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         pair_10_a_console_is_prompted_and_echoes_the_typing();
     }
 }
@@ -1082,8 +1080,7 @@ fn cmd_01_each_verb_works_by_name_and_by_shortcut() {
 
 #[test]
 fn cmd_01_each_verb_works_by_name_and_by_shortcut_on_windows() {
-    let name = "cmd_01_each_verb_works_by_name_and_by_shortcut_on_windows";
-    if !rerun_outside(name, OUTSIDE) {
+    if !rerun_outside(OUTSIDE) {
         cmd_01_each_verb_works_by_name_and_by_shortcut();
     }
 }
