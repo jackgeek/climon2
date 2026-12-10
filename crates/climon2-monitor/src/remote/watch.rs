@@ -210,8 +210,10 @@ impl Looks {
     }
 
     /// A look failed with `error`: nothing is published, and only the
-    /// first of a run of failures is said.
+    /// first of a run of failures is said. It confirms no vanish: only
+    /// two looks in a row that find the store missing do.
     fn failed(&mut self, error: io::Error) -> Look {
+        self.missing = false;
         let first = !std::mem::replace(&mut self.failing, true);
         let said = first.then_some(Said::Failing(error));
         Look { relays: None, said }
@@ -498,6 +500,25 @@ mod tests {
         let confirmed = looks.look(Read::Missing).relays;
         assert_eq!(confirmed.unwrap().len(), 0, "two looks");
         assert_eq!(looks.look(Read::Missing).relays.unwrap().len(), 0);
+    }
+
+    /// STO-08 (#778, item 4): a look that fails between two that find
+    /// the store missing confirms nothing: the vanish is acted on only
+    /// when the look after the failure finds it missing again.
+    #[test]
+    fn sto_08_a_failed_look_does_not_confirm_a_vanished_store() {
+        let mut looks = Looks::default();
+        let held = Read::Relays(vec![record("denizen", 4)]);
+        assert!(looks.look(held).relays.is_some());
+        assert!(looks.look(Read::Missing).relays.is_none(), "one look");
+        let failed = looks.look(Read::Failed(io::Error::other("refused")));
+        assert!(failed.relays.is_none());
+        assert!(
+            looks.look(Read::Missing).relays.is_none(),
+            "a failure between"
+        );
+        let confirmed = looks.look(Read::Missing).relays;
+        assert_eq!(confirmed.unwrap().len(), 0, "two looks in a row");
     }
 
     /// A read tells a missing folder and a missing file from a valid
