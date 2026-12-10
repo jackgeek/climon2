@@ -15,7 +15,11 @@ use crate::{
     relayed::Relayed,
     supervisor::backoff,
 };
-use climon2_core::{config::Backoff, layout::HomeLayout, pairing::Relay};
+use climon2_core::{
+    config::Backoff,
+    layout::HomeLayout,
+    pairing::{PublicKey as Paired, Relay},
+};
 use climon2_link::{
     HubClose, HubEnd, Link, Next, Noted, Opening, PublicKey, RelayRecord, Revisions, StaticKey,
     display_name, drive,
@@ -87,7 +91,7 @@ fn start(
         snapshots: Arc::clone(&shared.snapshots),
         seen: Cell::new(0),
         relay: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()),
-        keypair: *relay.public_key.as_bytes(),
+        keypair: relay.public_key,
         greeting: shared.dialling.greeting,
         retry: shared.dialling.retry,
         redial: Redial::new(shared.dialling.retry),
@@ -125,7 +129,7 @@ struct Linking {
     relay: PublicKey,
     /// The hub monitor key of the pairing it last dialled with: a new one
     /// starts its backoff afresh (M3).
-    keypair: [u8; 32],
+    keypair: Paired,
     greeting: Greeting,
     retry: Backoff,
     redial: Redial,
@@ -258,7 +262,7 @@ impl Linking {
     /// home paired with it again, and its backoff starts afresh (M3;
     /// #785, item 2).
     fn paired_again(&mut self, relay: &Relay) {
-        let keypair = *relay.public_key.as_bytes();
+        let keypair = relay.public_key;
         if std::mem::replace(&mut self.keypair, keypair) != keypair {
             self.redial = Redial::new(self.retry);
         }
@@ -319,18 +323,18 @@ impl Linking {
     fn connected(&self, relay: &Relay) -> io::Result<Option<io::Result<LinkStream>>> {
         let (connect, address) = (Arc::clone(&self.connect), relay.address.clone());
         let dial = move || connect(&address, CONNECT_WAIT);
-        withdrawn::abandonable(dial, || self.abandons(relay))
+        withdrawn::abandonable(dial, || self.abandon(relay))
     }
 
-    /// Whether the dial of `relay` under way is abandoned now: the
-    /// monitor stops, the thread is told to end, or the store withdrew
-    /// it, which the log says.
-    fn abandons(&self, relay: &Relay) -> bool {
+    /// Abandons the dial of `relay` under way if the monitor stops, the
+    /// thread is told to end, or the store withdrew it, which the log
+    /// says: whether it did.
+    fn abandon(&self, relay: &Relay) -> bool {
         let withdrawn = self.withdrawn(relay);
         if let Some(withdrawn) = withdrawn {
             abandoned(relay, withdrawn);
         }
-        self.leaving(withdrawn, false).is_some()
+        self.depart(withdrawn, false).is_some()
     }
 
     /// Why the latest snapshot ends the connection dialled with the
@@ -408,7 +412,7 @@ mod tests {
             snapshots: Arc::default(),
             seen: Cell::new(0),
             relay: PublicKey::from_bytes([3; 32]),
-            keypair: [4; 32],
+            keypair: Stored::new([4; 32]),
             greeting: Greeting::starting(1024),
             retry: STEADY,
             redial: Redial::new(STEADY),
@@ -470,7 +474,7 @@ mod tests {
         assert_eq!(next(&mut linking), 4, "the same keypair");
         linking.paired_again(&paired_with(5));
         assert_eq!(next(&mut linking), 1, "a new keypair");
-        assert_eq!(linking.keypair, [5; 32]);
+        assert_eq!(linking.keypair, Stored::new([5; 32]));
         linking.paired_again(&paired_with(5));
         assert_eq!(next(&mut linking), 2);
     }
