@@ -89,7 +89,7 @@ fn start(
     let held = Linking {
         store: KeyStore::open(&home.links())?,
         snapshots: Arc::clone(&shared.snapshots),
-        seen: Cell::new(0),
+        seen: Cell::default(),
         relay: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()),
         keypair: relay.public_key,
         greeting: shared.dialling.greeting,
