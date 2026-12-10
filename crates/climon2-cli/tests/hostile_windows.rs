@@ -3,6 +3,8 @@
 //! relay, a link peer stand-in in a relay's role, breaks the protocol or
 //! reaches for sessions that are not its own, under the Windows Terminal
 //! model. Expectations are the Unix suite's (`climon2-e2e`'s `hostile`).
+//! Also the proof that HOS-01's check names the sender of a request it does
+//! not expect (#814).
 #![cfg(windows)]
 // Each test binary uses part of it.
 #[allow(dead_code)]
@@ -12,13 +14,22 @@ use climon2_link_peers::{
     hostile::{Heard, HostileRelay, Plan},
     played::{Played, VIOLATION, advertised, answering},
 };
-use climon2_test_term::{HostModel, Terminal, controlled_pwsh};
-use std::{collections::BTreeMap, fs, time::Duration, time::Instant};
+use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use std::{
+    collections::BTreeMap,
+    fs,
+    panic::{self, AssertUnwindSafe},
+    path::Path,
+    time::Duration,
+    time::Instant,
+};
 use support::{
-    TIMEOUT,
+    TIMEOUT, enter,
     hub::{Hub, escape, lists, rows},
     pair::{RELAYED, RelayHome, host_name, outside},
     remote::{kill_session, shows},
+    requests::{Baseline, untouched},
+    wait,
 };
 
 climon2_test_term::outside_relay!();
@@ -245,5 +256,82 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         relay.finish();
         yak.stop();
         hub.finish();
+    });
+}
+
+/// #814: a request HOS-01 does not expect fails its check naming the
+/// sender. A test-only write of a cursor query from the shell at the
+/// prompt shows in the failure with the bytes after it, and the host's
+/// bytes and the home's logs are kept where the message says.
+#[test]
+fn an_unexpected_host_request_fails_naming_its_sender() {
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        let general = hub.home.home().join(r"logs\general");
+        fs::create_dir_all(&general).unwrap();
+        fs::write(general.join("forced.log"), "FORCED-LOG-LINE\n").unwrap();
+        let shell = hub
+            .home
+            .pwsh(&hub.package, &controlled_pwsh().unwrap(), "OUTER");
+        let settings = HostSettings {
+            model: MODEL,
+            job: JobShape::None,
+        };
+        let mut terminal =
+            Terminal::spawn_hosted(shell, 30, 120, Options::default(), settings).unwrap();
+        wait(&mut terminal, &hub.home, "OUTER> ");
+        let baseline = Baseline::of(&terminal);
+        // The typed line shows the two halves apart; only the write joins them.
+        enter(
+            &mut terminal,
+            "[Console]::Write(\"$([char]27)[6n\" + 'FORCED-' + 'SENDER')",
+        );
+        let written = |screen: &str| screen.contains("FORCED-SENDER");
+        if terminal.wait_for_screen(TIMEOUT, written).is_err() {
+            panic!("{}", terminal.screen());
+        }
+
+        let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+            untouched(&terminal, &baseline, &hub.home);
+        }));
+        let payload = failed.expect_err("an extra request passed");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        // The query, then the bytes the host received right after it.
+        let lines: Vec<&str> = message.lines().collect();
+        let query = lines
+            .iter()
+            .position(|line| line.ends_with("after the baseline: \"\\u{1b}[6n\""))
+            .unwrap_or_else(|| panic!("no query after the baseline: {message}"));
+        assert!(
+            lines[query + 2].starts_with("  after: ") && lines[query + 2].contains("FORCED-SENDER"),
+            "{message}"
+        );
+        assert!(message.contains("pwsh"), "{message}");
+        let kept = message
+            .lines()
+            .find_map(|line| line.strip_prefix("EVIDENCE kept in "))
+            .and_then(|line| line.split(": host.bytes").next())
+            .unwrap_or_else(|| panic!("no evidence folder: {message}"));
+        let kept = Path::new(kept);
+        assert!(
+            message.contains(&kept.join("logs").display().to_string()),
+            "{message}"
+        );
+        let logged = fs::read_to_string(kept.join(r"logs\general\forced.log")).unwrap();
+        assert_eq!(logged, "FORCED-LOG-LINE\n");
+        let bytes = fs::read(kept.join("host.bytes")).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|run| run == text);
+        assert!(has(b"\x1b[6n") && has(b"FORCED-SENDER"), "{bytes:?}");
+        assert_eq!(
+            fs::read_to_string(kept.join("report.txt")).unwrap(),
+            message
+        );
+        fs::remove_dir_all(kept).unwrap();
+        terminal.close();
     });
 }
