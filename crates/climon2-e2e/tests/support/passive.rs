@@ -426,6 +426,8 @@ pub fn kinds(peer: &Value) -> Vec<String> {
                 "hello".to_owned()
             } else if frame.get("wait_expired").is_some() {
                 "wait_expired".to_owned()
+            } else if frame.get("reset_expired").is_some() {
+                "reset_expired".to_owned()
             } else if frame.get("held").is_some() {
                 format!("held:{}", frame["type"])
             } else {
