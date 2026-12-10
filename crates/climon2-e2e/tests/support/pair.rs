@@ -185,10 +185,12 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     }
 }
 
-/// Leaves the hub monitor with prefix+x.
+/// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
+/// where the monitor printed why it failed (#831).
 pub fn leave(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    assert_eq!(status, 0, "{}", terminal.screen());
 }
 
 /// A relay running in a terminal of its own, in a home of its own that has

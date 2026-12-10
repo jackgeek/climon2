@@ -54,14 +54,15 @@ fn take_control(monitor: &mut Terminal) {
 /// control of one of the relay's sessions: with no local session, the
 /// first remote row to become eligible is selected and acquired, which
 /// one depending on which status arrives first. Returns whether it took
-/// the session running `printf`.
+/// the session running `printf`. The top row cuts a long command short, so
+/// a session is told by how its command starts: the relay home's own
+/// command is cut before its loop body (#831).
 fn initially_controls_printf(monitor: &mut Terminal) -> bool {
     let printf = std::cell::Cell::new(false);
     let controlled = |screen: &str| {
         let top = screen.lines().next().unwrap_or_default();
         printf.set(top.contains("do printf 'SECRET"));
-        let named = printf.get() || top.contains("do sleep 0.1;");
-        named && top.contains("| Controlling")
+        top.starts_with(RELAYED) && top.contains("| Controlling")
     };
     if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
