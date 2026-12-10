@@ -211,14 +211,34 @@ fn retryable(error: &io::Error) -> bool {
 
 /// What a read toward the current frame, `start` bytes of it here,
 /// returned: the end of the stream is closure between frames and truncation
-/// inside one.
+/// inside one. A reset is such an end: the daemon closed with bytes the
+/// library sent still unread, and everything it sent was read first (#292).
 fn arrived(read: io::Result<usize>, start: usize) -> Result<Option<usize>, Fault> {
-    match pending(read).map_err(|_| BROKEN)? {
-        Some(0) => Err(ended(start)),
-        count => Ok(count),
+    match pending(read) {
+        Ok(Some(0)) => Err(ended(start)),
+        Ok(count) => Ok(count),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Err(ended(start)),
+        Err(_) => Err(BROKEN),
     }
 }
 
 fn ended(start: usize) -> Fault {
     if start == 0 { CLOSED } else { TRUNCATED }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BROKEN, CLOSED, TRUNCATED, arrived};
+    use std::io::{Error, ErrorKind};
+
+    /// A reset ends the stream where it met it, as a close does (#292); any
+    /// other failed read breaks the connection.
+    #[test]
+    fn a_reset_ends_the_stream_and_any_other_failure_breaks_it() {
+        let reset = || Err(Error::from(ErrorKind::ConnectionReset));
+        assert_eq!(arrived(reset(), 0), Err(CLOSED));
+        assert_eq!(arrived(reset(), 3), Err(TRUNCATED));
+        let refused = Err(Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(arrived(refused, 0), Err(BROKEN));
+    }
 }
