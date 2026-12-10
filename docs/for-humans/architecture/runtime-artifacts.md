@@ -475,6 +475,18 @@ retired: nothing makes, locks or reads it, and one left by an earlier build
 is ignored. Nothing writes or reads `links/links-status.json` either, and
 one left behind is ignored.
 
+**Current (#787 to #791):** each monitor has one store reader. It reads
+`links/relays.json` every 250 milliseconds and at once after its own writes,
+and publishes each look as a whole snapshot that the monitor's link threads
+read, so no link thread reads the store itself. A record has a `reconnects`
+counter, which only a reconnect, by command or by the links dialog, raises
+under the store's lock; a record written before it existed reads as zero. A
+link thread writes a relay's `last_linked_at` only when its snapshot's value
+is over a minute old or absent. A key or pairing file that exists has one of
+three outcomes: read, damaged (opened and found wrong), or unreadable (the
+open or read failed). A failed look keeps the last good snapshot. On Windows
+a failed open, read or replace is retried for one second first.
+
 **Current (#792):** each running monitor writes what each relay's link
 thread last reported to an owner-only file of its own,
 `links/status/<name>.json`, and holds the lock on `links/status/<name>.lock`
