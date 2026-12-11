@@ -27,8 +27,9 @@ const HOLD: Duration = Duration::from_millis(2000);
 const FADE: Duration = Duration::from_millis(300);
 pub const ERASE: Duration = Duration::from_millis(400);
 
-/// What one toast says: its session's label, or [`MORE`], and the
-/// prefix+j hint a needs-attention toast carries while key hints are on.
+/// What one toast says: its session's label, or [`MORE`], and the line
+/// under it a copy too large to offer has. No toast carries a key hint
+/// (#851).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Toast {
     pub label: String,
@@ -47,9 +48,8 @@ struct Shown {
 }
 
 /// The toasts of one monitor run.
+#[derive(Default)]
 pub struct Toasts {
-    /// The prefix+j hint, unless key hints are off.
-    hint: Option<String>,
     /// What each session already announced: toasted, or a final outcome
     /// first learned while viewed.
     ledger: BTreeSet<(SessionAt, News)>,
@@ -68,15 +68,8 @@ pub struct Showing<'a> {
 }
 
 impl Toasts {
-    /// Needs-attention toasts carry `hint`, unless it is none.
-    pub fn new(hint: Option<String>) -> Self {
-        Self {
-            hint,
-            ledger: BTreeSet::new(),
-            waiting: VecDeque::new(),
-            more: false,
-            shown: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// `id`, labelled `label`, announced `news` while this monitor `viewed`
@@ -91,9 +84,8 @@ impl Toasts {
             return;
         }
         self.ledger.insert(key);
-        let hint = self.hint.clone().filter(|_| attention);
         if !viewed {
-            self.queue(Toast { label, hint });
+            self.queue(Toast { label, hint: None });
         }
     }
 
@@ -286,8 +278,6 @@ mod tests {
         Duration::from_millis(millis)
     }
 
-    const HINT: &str = "Ctrl+] then j: jump to attention";
-
     /// More toasts than any test queues: the waiting ones, then [`MORE`].
     const SHOWN_AT_MOST: usize = 8;
 
@@ -327,11 +317,10 @@ mod tests {
     /// of another session toasts. An episode first seen while viewed is not
     /// toasted but stays eligible, toasting once announced unviewed, as a
     /// menu opening announces it; a final outcome learned while viewed
-    /// never toasts. Needs-attention toasts carry the hint, final ones do
-    /// not.
+    /// never toasts. No toast carries a key hint (#851).
     #[test]
     fn each_episode_and_final_outcome_toasts_once_unless_viewed() {
-        let mut toasts = Toasts::new(Some(HINT.to_owned()));
+        let mut toasts = Toasts::new();
         let (alpha, beta) = (id(1), id(2));
         let announce = |toasts: &mut Toasts, id: &SessionAt, news, viewed| {
             toasts.announce(id, news, format!("{news:?} {id}"), viewed);
@@ -345,7 +334,7 @@ mod tests {
         let first: Vec<_> = toasts.waiting.iter().cloned().collect();
         let hinted = |label: &str| Toast {
             label: label.to_owned(),
-            hint: Some(HINT.to_owned()),
+            hint: None,
         };
         assert_eq!(
             first,
@@ -367,14 +356,6 @@ mod tests {
                 MORE.to_owned(),
             ]
         );
-        let mut unhinted = Toasts::new(None);
-        announce(&mut unhinted, &beta, News::Final, false);
-        announce(&mut unhinted, &alpha, News::Attention(3), false);
-        let hints: Vec<_> = unhinted.waiting.iter().map(|toast| &toast.hint).collect();
-        assert_eq!(hints, [&None, &None]);
-        let mut finals = Toasts::new(Some(HINT.to_owned()));
-        announce(&mut finals, &beta, News::Final, false);
-        assert_eq!(finals.waiting[0].hint, None);
     }
 
     /// The label of the toast shown at `now`, if one began then; its title
@@ -401,11 +382,11 @@ mod tests {
     #[test]
     fn the_queue_holds_three_toasts_and_one_more_stands_for_the_rest() {
         let start = Instant::now();
-        let mut together = Toasts::new(None);
+        let mut together = Toasts::new();
         for number in 1..=5 {
             episode(&mut together, number);
         }
-        let mut apart = Toasts::new(None);
+        let mut apart = Toasts::new();
         episode(&mut apart, 1);
         assert_eq!(began(&mut apart, start).as_deref(), Some("E1"));
         assert_eq!(began(&mut apart, start), None);
@@ -427,7 +408,7 @@ mod tests {
         assert_eq!(all[0].as_deref(), Some("E1"));
         assert_eq!(all[1..3], expected);
         assert_eq!(all[3..], [Some(MORE.to_owned()), None]);
-        let mut again = Toasts::new(None);
+        let mut again = Toasts::new();
         for number in 1..=4 {
             episode(&mut again, number);
         }
@@ -450,7 +431,7 @@ mod tests {
     /// the hold.
     #[test]
     fn the_hold_starts_when_the_title_has_been_written() {
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         let start = Instant::now();
         // The consumer places the toast.
         let host = true;
@@ -493,7 +474,7 @@ mod tests {
         let host = true;
         let start = Instant::now();
         for (dismissed, end) in [(200, 400), (450, 850)] {
-            let mut toasts = Toasts::new(None);
+            let mut toasts = Toasts::new();
             toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
             toasts.advance(start, |_| host);
             toasts.dismiss(start + ms(dismissed));
@@ -514,7 +495,7 @@ mod tests {
     /// happens; a dismissed toast ends early, and the next begins then.
     #[test]
     fn a_dismissed_toast_ends_early_and_the_next_begins() {
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         let start = Instant::now();
         toasts.dismiss(start);
         for episode in 1..=2 {
@@ -591,7 +572,7 @@ mod tests {
     /// has no room for waits.
     #[test]
     fn the_shown_toast_is_offered_as_it_is_now() {
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         let start = Instant::now();
         assert!(toasts.shown().is_none());
         assert!(toasts.showing(start).is_none());

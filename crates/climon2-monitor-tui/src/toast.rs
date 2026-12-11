@@ -371,7 +371,7 @@ mod tests {
     /// waits until it does.
     #[test]
     fn a_toast_waits_until_it_fits() {
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
         let start = Instant::now();
         frame(&mut toasts, start, area(12, 30));
@@ -408,62 +408,58 @@ mod tests {
     }
 
     /// NOT-02 (pure supplement): the toast in its cells, yellow: its border
-    /// clockwise from the top-left corner, its blank inside, its label and
-    /// hint truncated with `…` within the padding, faded to nothing, never
+    /// clockwise from the top-left corner, its blank inside, its label (no
+    /// key hint since #851) truncated with `…` within the padding, faded to nothing, never
     /// dim (#848), and once it erases the inside shows what lies beneath.
     #[test]
-    fn a_toast_draws_its_border_label_and_hint_in_yellow() {
-        let mut toasts = Toasts::new(Some("C-] then j".to_owned()));
+    fn a_toast_draws_its_border_and_label_in_yellow() {
+        let mut toasts = Toasts::new();
         toasts.announce(&id(1), News::Attention(1), "Long label".to_owned(), false);
         let start = Instant::now();
         frame(&mut toasts, start, area(20, 6));
         assert!(toasts.titled(start, start + DRAW));
         let (_, early) = drawn(&toasts, start, 100);
         assert_eq!(
-            early[1..],
+            early[2..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
-                "xxxxxxxxxxxx┌────xxx",
-                "xxxxxxxxxxxxx      x",
+                "xxxxxxxxxxxx┌───xxxx",
                 "xxxxxxxxxxxxx      x",
                 "xxxxxxxxxxxxxxxxxxxx",
             ]
         );
         let (held, shown) = drawn(&toasts, start, 400);
         assert_eq!(
-            shown[2..],
+            shown[3..],
             [
                 "xxxxxxxxxxxx┌──────┐",
                 "xxxxxxxxxxxx│ Lon… │",
-                "xxxxxxxxxxxx│ C-]… │",
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
-        assert_eq!(held[(12, 2)].fg, Color::Yellow);
-        assert_eq!(held[(14, 3)].fg, Color::Yellow);
-        assert_eq!(held[(14, 3)].modifier, ratatui::style::Modifier::empty());
-        assert_eq!(held[(13, 3)].fg, Color::Reset);
+        assert_eq!(held[(12, 3)].fg, Color::Yellow);
+        assert_eq!(held[(14, 4)].fg, Color::Yellow);
+        assert_eq!(held[(14, 4)].modifier, ratatui::style::Modifier::empty());
+        assert_eq!(held[(13, 4)].fg, Color::Reset);
         let (_, faded) = drawn(&toasts, start, 2400);
         assert_eq!(
-            faded[2..],
+            faded[3..],
             [
                 "xxxxxxxxxxxx┌──────┐",
-                "xxxxxxxxxxxx│      │",
                 "xxxxxxxxxxxx│      │",
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
         let (_, erasing) = drawn(&toasts, start, 2900);
         assert_eq!(
-            erasing[2..],
+            erasing[3..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
-                "xxxxxxxxxxxx│xxxxxxx",
                 "xxxxxxxxxxxx│xxxxxxx",
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
-        let mut none = Toasts::new(None);
+        let mut none = Toasts::new();
         frame(&mut none, start, area(20, 6));
         let untouched = drawn(&none, start, 500).1;
         assert!(untouched[1..].iter().all(|row| *row == "x".repeat(20)));
@@ -564,7 +560,7 @@ mod tests {
         assert_eq!(canvas(host, None), host);
         assert_eq!(canvas(host, Some((80, 24))), Rect::new(0, 1, 80, 24));
         let start = Instant::now();
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
         frame(&mut toasts, start, host);
         let toast = toasts.shown().unwrap();
@@ -580,7 +576,7 @@ mod tests {
     /// stays.
     #[test]
     fn a_wide_character_cut_by_the_toast_is_blanked() {
-        let mut toasts = Toasts::new(None);
+        let mut toasts = Toasts::new();
         toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
         let start = Instant::now();
         frame(&mut toasts, start, area(20, 6));

@@ -1,0 +1,422 @@
+//! #851 (spec #845; the library's seam "Command registry", decided on
+//! #618): the command registry, each command's keys and the pure key
+//! resolver, through the library's own interface
+//! (docs/for-humans/behaviour/monitor/keys.md; docs/tui/keyboard.md).
+
+mod common;
+
+use climon2_core::{
+    config::tui::{COMMAND_IDS, KeySettings},
+    keys::{ControlKey, TakeControlKey},
+};
+use climon2_monitor::{
+    Action, Choice,
+    command::{
+        Command, ConsumerCommand, Context, Key, KeyMode, Keymap, LibraryCommand, Modal, Resolved,
+        Scope, Source, Unavailable,
+    },
+};
+use common::*;
+use std::collections::BTreeSet;
+use std::time::Instant;
+
+const DIRECT: KeyMode = KeyMode::Direct;
+const PREFIXED: KeyMode = KeyMode::Prefixed;
+
+fn key(text: &str) -> Key {
+    Key::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+}
+
+fn keymap_with(prefix: &str, bindings: &[(&'static str, &[&str])]) -> Keymap {
+    let settings = KeySettings {
+        mode: KeyMode::Direct,
+        bindings: bindings
+            .iter()
+            .map(|(id, keys)| (*id, keys.iter().map(|text| key(text)).collect()))
+            .collect(),
+    };
+    let take = TakeControlKey::from_name("t").unwrap();
+    Keymap::new(ControlKey::from_name(prefix).unwrap(), take, &settings)
+}
+
+fn keymap() -> Keymap {
+    keymap_with("Ctrl+]", &[])
+}
+
+fn command(id: &str) -> Command {
+    Command::by_id(id).unwrap_or_else(|| panic!("{id}"))
+}
+
+fn run(id: &str) -> Resolved {
+    Resolved::Run(command(id))
+}
+
+/// The keys `id` has, as the registry shows them.
+fn shown(keymap: &Keymap, id: &str) -> Vec<String> {
+    let keys = keymap.keys(command(id));
+    keys.iter().map(|(key, _)| key.to_string()).collect()
+}
+
+/// Every key the binding vocabulary can name, bindable or not.
+fn vocabulary() -> Vec<Key> {
+    let mut texts: Vec<String> = Vec::new();
+    let named = [
+        "Up", "Down", "Left", "Right", "PageUp", "PageDown", "Home", "End", "Delete",
+    ];
+    for letter in 'a'..='z' {
+        for modifiers in ["", "Shift+", "Ctrl+", "Ctrl+Shift+", "Alt+", "Alt+Shift+"] {
+            texts.push(format!("{modifiers}{letter}"));
+        }
+    }
+    for character in "0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".chars() {
+        texts.push(character.to_string());
+    }
+    for name in named {
+        for modifiers in ["", "Ctrl+", "Alt+"] {
+            texts.push(format!("{modifiers}{name}"));
+        }
+    }
+    texts.extend(["Ctrl+]", "Ctrl+^", "Ctrl+_", "Ctrl+Space"].map(str::to_owned));
+    texts
+        .iter()
+        .filter_map(|text| Key::parse(text).ok())
+        .collect()
+}
+
+/// KEY-13: every command is in the palette's list, once, with the ID
+/// settings use; and every key that works everywhere runs a registered
+/// command that has that key, in either mode, with or without the prefix.
+#[test]
+fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
+    let all: Vec<Command> = Command::all().collect();
+    let ids: Vec<&str> = all.iter().map(|command| command.id()).collect();
+    assert_eq!(ids, COMMAND_IDS);
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
+    for each in &all {
+        assert_eq!(Command::by_id(each.id()), Some(*each));
+        assert!(!each.name().is_empty(), "{}", each.id());
+    }
+    let keymap = keymap();
+    for typed in vocabulary() {
+        for (mode, pending) in [
+            (DIRECT, false),
+            (DIRECT, true),
+            (PREFIXED, false),
+            (PREFIXED, true),
+        ] {
+            if let Resolved::Run(ran) = keymap.resolve(mode, pending, typed) {
+                assert!(all.contains(&ran), "{typed}");
+                let has = keymap.keys(ran).iter().any(|(each, _)| *each == typed);
+                assert!(has, "{typed} ran {} without being its key", ran.id());
+                assert_eq!(ran.scope(), Scope::Everywhere, "{typed}");
+            }
+        }
+    }
+}
+
+/// KEY-11: every default Ctrl key is on the browser-safe list; the other
+/// defaults use Alt with an arrow, or are prefix commands; none uses Cmd or
+/// Super, which the key vocabulary cannot name.
+#[test]
+fn key_11_every_default_key_is_browser_safe() {
+    let safe = [
+        "Ctrl+B", "Ctrl+E", "Ctrl+F", "Ctrl+G", "Ctrl+K", "Ctrl+L", "Ctrl+O", "Ctrl+P", "Ctrl+R",
+        "Ctrl+S", "Ctrl+U", "Ctrl+Y", "Ctrl+5", "Ctrl+6", "Ctrl+7",
+    ];
+    let arrows = ["Alt+Up", "Alt+Down", "Alt+Left", "Alt+Right"];
+    let keymap = keymap();
+    for each in Command::all() {
+        for (typed, source) in keymap.keys(each) {
+            assert_eq!(*source, Source::Default, "{}", each.id());
+            let text = typed.to_string();
+            if typed.ctrl() {
+                assert!(safe.contains(&text.as_str()), "{}: {text}", each.id());
+            } else if typed.alt() {
+                assert!(arrows.contains(&text.as_str()), "{}: {text}", each.id());
+            }
+        }
+    }
+}
+
+/// The defaults the keyboard design lists, as the registry shows them.
+#[test]
+fn the_default_keys_are_the_keyboard_designs() {
+    let keymap = keymap();
+    for (id, keys) in [
+        ("palette", &["Ctrl+P", "P"][..]),
+        ("mode.direct", &["1"]),
+        ("mode.prefixed", &["2"]),
+        ("sessions.focus", &["Ctrl+S"]),
+        ("sessions.large", &["Ctrl+G", "G"]),
+        ("sessions.next", &["Alt+Down", "Down"]),
+        ("sessions.previous", &["Alt+Up", "Up"]),
+        ("attention.jump", &["J"]),
+        ("clipboard.copy", &["Ctrl+Y"]),
+        ("session.take_control", &["T"]),
+        ("session.delete", &["K"]),
+        ("session.annotations", &["D"]),
+        ("session.rename", &["R"]),
+        ("session.colour", &["C"]),
+        ("session.note", &["N"]),
+        ("session.revert_field", &["Ctrl+R"]),
+        ("session.send_prefix", &[]),
+        ("session.send_key", &[]),
+        ("drawers.toggle", &["H"]),
+        ("chrome.toggle", &[]),
+        ("bell.toggle", &[]),
+        ("keys.list", &["?"]),
+        ("links.open", &["L"]),
+        ("links.pair", &["P"]),
+        ("links.edit", &["E"]),
+        ("links.disconnect", &["D"]),
+        ("links.reconnect", &["R"]),
+        ("links.forget", &["Delete"]),
+        ("exit", &["X"]),
+    ] {
+        assert_eq!(shown(&keymap, id), keys, "{id}");
+    }
+    assert_eq!(command("exit"), Command::Consumer(ConsumerCommand::Exit));
+    assert_eq!(
+        command("attention.jump"),
+        Command::Library(LibraryCommand::Jump)
+    );
+    assert_eq!(command("clipboard.copy").name(), "Copy session clipboard");
+}
+
+/// KEY-01: each mode follows the routing table: a bound Ctrl or Alt key
+/// alone runs its command in Direct mode and goes to the session in
+/// Prefixed mode; after the prefix it goes alone to the session in Direct
+/// mode and runs in Prefixed mode; a bound plain key after the prefix runs
+/// in both; an unbound one after the prefix is sent with the prefix; the
+/// prefix twice sends one; a lone prefix waits; any other key goes to the
+/// session.
+#[test]
+fn key_01_each_mode_follows_the_routing_table() {
+    let keymap = keymap();
+    let prefix = key("Ctrl+]");
+    for (mode, pending, typed, expected) in [
+        (DIRECT, false, "Ctrl+S", run("sessions.focus")),
+        (DIRECT, false, "Alt+Down", run("sessions.next")),
+        (PREFIXED, false, "Ctrl+S", Resolved::Send),
+        (PREFIXED, false, "Alt+Up", Resolved::Send),
+        (DIRECT, true, "Ctrl+S", Resolved::Send),
+        (DIRECT, true, "Alt+Up", Resolved::Send),
+        (PREFIXED, true, "Ctrl+S", run("sessions.focus")),
+        (PREFIXED, true, "Alt+Up", run("sessions.previous")),
+        (DIRECT, true, "x", run("exit")),
+        (PREFIXED, true, "x", run("exit")),
+        (DIRECT, true, "Down", run("sessions.next")),
+        (DIRECT, false, "x", Resolved::Send),
+        (PREFIXED, false, "g", Resolved::Send),
+        (DIRECT, true, "z", Resolved::SendPrefixed),
+        (PREFIXED, true, "Ctrl+T", Resolved::SendPrefixed),
+        (DIRECT, false, "Ctrl+T", Resolved::Send),
+        (DIRECT, false, "Ctrl+]", Resolved::Await),
+        (PREFIXED, false, "Ctrl+]", Resolved::Await),
+        (DIRECT, true, "Ctrl+]", Resolved::Send),
+        (PREFIXED, true, "Ctrl+]", Resolved::Send),
+    ] {
+        let typed = if typed == "Ctrl+]" {
+            prefix
+        } else {
+            key(typed)
+        };
+        assert_eq!(
+            keymap.resolve(mode, pending, typed),
+            expected,
+            "{mode:?} {pending} {typed}"
+        );
+    }
+}
+
+/// KEY-01 and KEY-03: with `Ctrl+[` as the prefix, a bare Escape is the
+/// prefix.
+#[test]
+fn key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped() {
+    let escape = keymap_with("Ctrl+[", &[]);
+    let typed = Key::from(ControlKey::from_name("Ctrl+[").unwrap());
+    assert_eq!(escape.resolve(DIRECT, false, typed), Resolved::Await);
+    assert_eq!(escape.prefix(), typed);
+    let palette = keymap_with("Ctrl+P", &[]);
+    assert_eq!(shown(&palette, "palette"), ["P"]);
+    assert_eq!(
+        palette.resolve(DIRECT, false, key("Ctrl+P")),
+        Resolved::Await
+    );
+}
+
+/// KEY-02: a letter names its key, so `r` and `R` are one binding and
+/// `Shift+R` another; after the prefix, `j` runs the jump and `Shift+J`,
+/// bound to nothing, is sent with the prefix.
+#[test]
+fn key_02_a_letter_names_its_key_and_shift_is_another_binding() {
+    let keymap = keymap_with(
+        "Ctrl+]",
+        &[("exit", &["r"]), ("session.rename", &["Shift+R"])],
+    );
+    assert_eq!(keymap.resolve(DIRECT, true, key("R")), run("exit"));
+    assert_eq!(
+        keymap.resolve(DIRECT, true, key("Shift+R")),
+        run("session.rename")
+    );
+    assert_eq!(shown(&keymap, "exit"), ["R"]);
+    assert_eq!(
+        keymap.resolve(DIRECT, true, key("j")),
+        run("attention.jump")
+    );
+    assert_eq!(
+        keymap.resolve(DIRECT, true, key("Shift+J")),
+        Resolved::SendPrefixed
+    );
+}
+
+/// SET-04 (the registry's part): a setting takes its key from another
+/// command's default, and its keys are the setting's; a key in one element
+/// is not taken by a command whose keys act elsewhere.
+#[test]
+fn a_setting_takes_its_key_from_a_default() {
+    let keymap = keymap_with("Ctrl+]", &[("bell.toggle", &["Ctrl+G", "B"])]);
+    assert_eq!(shown(&keymap, "bell.toggle"), ["Ctrl+G", "B"]);
+    assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Settings);
+    assert_eq!(shown(&keymap, "sessions.large"), ["G"]);
+    assert_eq!(
+        keymap.resolve(DIRECT, false, key("Ctrl+G")),
+        run("bell.toggle")
+    );
+    let relay = keymap_with("Ctrl+]", &[("links.reconnect", &["Ctrl+P", "X"])]);
+    assert_eq!(shown(&relay, "palette"), ["P"]);
+    assert_eq!(shown(&relay, "exit"), ["X"]);
+    assert_eq!(shown(&relay, "links.pair"), ["P"]);
+}
+
+/// The relay commands, Revert field and take control have keys only in
+/// their element, without the prefix, and never run from a key elsewhere.
+#[test]
+fn an_elements_own_keys_act_only_inside_it() {
+    let keymap = keymap();
+    for (scope, typed, id) in [
+        (Scope::LinksDialog, "p", "links.pair"),
+        (Scope::LinksDialog, "D", "links.disconnect"),
+        (Scope::LinksDialog, "Delete", "links.forget"),
+        (Scope::AnnotationsDrawer, "Ctrl+R", "session.revert_field"),
+        (Scope::Placeholder, "t", "session.take_control"),
+    ] {
+        assert_eq!(
+            keymap.local(scope, key(typed)),
+            Some(command(id)),
+            "{typed}"
+        );
+        for (mode, pending) in [(DIRECT, false), (DIRECT, true), (PREFIXED, true)] {
+            assert_ne!(
+                keymap.resolve(mode, pending, key(typed)),
+                run(id),
+                "{typed}"
+            );
+        }
+    }
+    assert_eq!(keymap.local(Scope::LinksDialog, key("x")), None);
+    assert_eq!(keymap.local(Scope::Placeholder, key("Shift+T")), None);
+    let shifted = Keymap::new(
+        ControlKey::from_name("Ctrl+]").unwrap(),
+        TakeControlKey::from_name("Ctrl+T").unwrap(),
+        &KeySettings::default(),
+    );
+    assert_eq!(shown(&shifted, "session.take_control"), ["Ctrl+T"]);
+    assert_eq!(
+        shifted.keys(command("session.take_control"))[0].1,
+        Source::Settings
+    );
+}
+
+/// KEY-06 and KEY-12 (the registry's part): keys are spelled for the mode,
+/// and the prefix and `Ctrl+^` and `Ctrl+_` as `Ctrl+5`, `Ctrl+6` and
+/// `Ctrl+7`.
+#[test]
+fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
+    let keymap = keymap();
+    let spelled = |id: &str, mode| keymap.spelled(command(id), mode);
+    assert_eq!(
+        spelled("sessions.large", DIRECT),
+        ["Ctrl+G", "Ctrl+5 then G"]
+    );
+    assert_eq!(
+        spelled("sessions.large", PREFIXED),
+        ["Ctrl+5 then G", "Ctrl+5 then Ctrl+G"]
+    );
+    assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
+    assert_eq!(
+        spelled("session.send_prefix", DIRECT),
+        ["Ctrl+5 then Ctrl+5"]
+    );
+    for (prefix, shown) in [("Ctrl+^", "Ctrl+6"), ("Ctrl+_", "Ctrl+7")] {
+        let keymap = keymap_with(prefix, &[]);
+        assert_eq!(
+            keymap.spelled(command("exit"), DIRECT),
+            [format!("{shown} then X")]
+        );
+    }
+}
+
+/// KEY-05 and KEY-04 through the monitor: with no session a session
+/// command is unavailable and acts on nothing; the jump and exit act from
+/// anywhere, and under a modal element only they do.
+#[test]
+fn key_05_with_no_session_a_session_command_is_unavailable() {
+    let (_directory, root) = home();
+    let monitor = started(&root);
+    let nowhere = Context::default();
+    let copy = LibraryCommand::Copy;
+    assert_eq!(monitor.acted_on(&nowhere), None);
+    assert_eq!(
+        monitor.available(Command::Library(copy), &nowhere),
+        Err(Unavailable::NoSession)
+    );
+    assert_eq!(monitor.command(copy, &nowhere), None);
+    assert_eq!(
+        monitor.command(LibraryCommand::Jump, &nowhere),
+        Some(Action::Choose(Choice::Jump))
+    );
+    assert_eq!(monitor.command(LibraryCommand::NextSession, &nowhere), None);
+    let covered = Context {
+        modal: Some(Modal::SessionsList),
+        ..Context::default()
+    };
+    assert_eq!(monitor.available(command("exit"), &covered), Ok(()));
+    assert_eq!(
+        monitor.available(command("palette"), &covered),
+        Err(Unavailable::Covered)
+    );
+}
+
+/// Next and previous session select the neighbouring row in the rows'
+/// order, the first or the last with none selected, and nothing past
+/// either end.
+#[test]
+fn next_and_previous_session_select_the_neighbouring_row() {
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    uncertain(&root, &id(2), "htop");
+    let mut monitor = started(&root);
+    until_rows(&mut monitor, &["Unavailable|-|top", "Unavailable|-|htop"]);
+    let rows: Vec<_> = monitor.rows().into_iter().map(|row| row.id).collect();
+    let context = Context::default();
+    let select = |index: usize| Some(Action::Choose(Choice::Select(rows[index].clone())));
+    let (next, previous) = (LibraryCommand::NextSession, LibraryCommand::PreviousSession);
+    assert_eq!(monitor.command(next, &context), select(0));
+    assert_eq!(monitor.command(previous, &context), select(1));
+    monitor.act(
+        Action::Choose(Choice::Select(rows[0].clone())),
+        Instant::now(),
+        &Fake,
+    );
+    assert_eq!(monitor.command(next, &context), select(1));
+    assert_eq!(monitor.command(previous, &context), None);
+    monitor.act(
+        Action::Choose(Choice::Select(rows[1].clone())),
+        Instant::now(),
+        &Fake,
+    );
+    assert_eq!(monitor.command(next, &context), None);
+    assert_eq!(monitor.command(previous, &context), select(0));
+    assert_eq!(monitor.acted_on(&context), Some(rows[1].clone()));
+}

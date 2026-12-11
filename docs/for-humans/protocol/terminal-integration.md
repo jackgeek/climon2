@@ -453,12 +453,13 @@ Use the shared `client.escape_prefix` and `client.take_control_key`, existing
 defaults and [C0](TERMS.md#c0)-key vocabulary from
 [#64's resolution](https://github.com/jackgeek/climon2/issues/64#issuecomment-6599174136).
 Both keys always exist; a missing one takes its default. Ordinary attach semantics are unchanged.
-Lowercase prefix+s opens the selector (no-op if already open);
+Keys run commands from the monitor's command registry
+([keys](../behaviour/monitor/keys.md), [#851](https://github.com/jackgeek/climon2/issues/851)):
+by default `Ctrl+G` or prefix+g opens the selector (no-op if already open);
 prefix+x requests exit; prefix+? opens the
 [key introduction/help dialog](../behaviour/monitor/selector.md#key-introduction-and-help),
 even when startup help or implicit hints are disabled (no-op if already open).
 Prefix+d has no monitor detach meaning.
-No prefix+h/prefix+r or additional history/retry binding is added.
 Prefix twice emits one literal prefix; unknown suffixes emit prefix+suffix without
 second interpretation, including a prefixed take-control key.
 A lone prefix waits indefinitely; Escape is not cancellation.
@@ -469,7 +470,7 @@ Empty, revoked, restoring, stale-inspection, and too-small targets do not buffer
 application input for later.
 
 Ctrl+[ remains allowed as prefix: bare Escape waits, and legacy
-Alt+s/Alt+x/Alt+j/Alt+? can be identical to prefix+s/x/j/?.
+Alt+g/Alt+x/Alt+j/Alt+? can be identical to prefix+g/x/j/?.
 Identical encodings receive identical treatment.
 Recognized mouse reports, host replies, and non-key terminal events bypass
 shortcut detection. Unbracketed paste remains indistinguishable from typing.

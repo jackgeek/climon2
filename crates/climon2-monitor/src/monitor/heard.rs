@@ -160,7 +160,7 @@ impl Monitor {
     ) {
         match event {
             ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
-            ClientEvent::Copy(copy) => self.copied(id, copy, consumer),
+            ClientEvent::Copy(copy) => self.copied(id, copy),
             event => self.client(id, event, now, consumer),
         }
     }

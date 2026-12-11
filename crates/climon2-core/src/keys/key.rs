@@ -20,9 +20,10 @@ pub enum Code {
     PageDown,
     Home,
     End,
+    Delete,
 }
 
-const NAMED: [(&str, Code); 8] = [
+const NAMED: [(&str, Code); 9] = [
     ("Up", Code::Up),
     ("Down", Code::Down),
     ("Left", Code::Left),
@@ -31,6 +32,7 @@ const NAMED: [(&str, Code); 8] = [
     ("PageDown", Code::PageDown),
     ("Home", Code::Home),
     ("End", Code::End),
+    ("Delete", Code::Delete),
 ];
 
 /// One key a command can be bound to.
@@ -162,6 +164,30 @@ impl Key {
             (Code::Char('o'), (_, true, true)) => Some(ALT_SHIFT_O),
             (Code::Char(letter), (true, _, _)) => kept_letter(letter),
             _ => None,
+        }
+    }
+
+    /// A key a device decoded, bindable or not: Ctrl+C is a key a command
+    /// cannot have, and none ever matches it. A letter names its key.
+    pub fn new(code: Code, ctrl: bool, alt: bool, shift: bool) -> Self {
+        let code = match code {
+            Code::Char(character) => Code::Char(character.to_ascii_lowercase()),
+            other => other,
+        };
+        Self {
+            code,
+            ctrl,
+            alt,
+            shift,
+        }
+    }
+
+    /// The key that types the printable ASCII `character`: a letter's
+    /// upper case is `Shift` and the letter.
+    pub(crate) fn typed(character: char) -> Self {
+        Self {
+            shift: character.is_ascii_uppercase(),
+            ..Self::plain(character)
         }
     }
 

@@ -358,7 +358,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         let gamma = ordinary(&relay, "Gamma");
         let mut attached = attach(&relay, &alpha);
         shows(&mut attached, "SIZE 24 80");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],

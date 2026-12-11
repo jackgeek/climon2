@@ -147,7 +147,7 @@ fn take(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) {
 /// Waits until `monitor`'s links dialog, opened here and closed again,
 /// lists the relay `name` in `state`, with `offered` in its key bar.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let row = format!("{name:20}  {state}");
     in_box(monitor, " Links ", &[&row, offered]);
     escape(monitor);
@@ -229,7 +229,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 
         // Delete from each: a Kill across that monitor's own stream.
         for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
-            monitor.send("\x1ds").unwrap();
+            monitor.send("\x1dg").unwrap();
             monitor.send(title).unwrap();
             lists(monitor, &[&["yak", title]]);
             monitor.send("\x1b[3~").unwrap();
@@ -595,7 +595,7 @@ fn days(text: &str) -> Vec<&str> {
 /// The day `monitor`'s links dialog says the relay `name` last linked,
 /// once it shows it linked.
 fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let row = format!("{name:20}  Linked");
     let lines = in_box(monitor, " Links ", &[&row]);
     let line = lines.iter().find(|line| line.starts_with(&row)).unwrap();
@@ -862,7 +862,7 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
         let dial = silent.dialled();
         hub.ran(&["monitor", "forget", "yak"]);
         left(dial);
-        monitor.send("\x1dl").unwrap();
+        monitor.send("\x1b\x1b[I\x1dl").unwrap();
         let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
         if monitor.wait_for_screen(TIMEOUT, none).is_err() {
             panic!("still listed:\n{}", monitor.screen());

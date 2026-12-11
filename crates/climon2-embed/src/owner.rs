@@ -213,7 +213,7 @@ pub struct Environment<'a> {
     pub runtime: &'a Path,
     /// The client escape prefix.
     pub escape: ControlKey,
-    pub take_control: Option<ControlKey>,
+    pub take_control: Option<climon2_core::keys::TakeControlKey>,
     pub limits: native::Limits,
     /// The library log's filter.
     pub filter: &'a str,

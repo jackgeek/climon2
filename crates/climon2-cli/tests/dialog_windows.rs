@@ -107,7 +107,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         let unreachable = nothing.local_addr().unwrap().to_string();
         drop(nothing);
         let mut monitor = hub.monitor(MODEL);
-        monitor.send("\x1dl").unwrap();
+        monitor.send("\x1b\x1b[I\x1dl").unwrap();
         shows(&mut monitor, " Links ", &["p Pair"]);
         let failures = [
             (

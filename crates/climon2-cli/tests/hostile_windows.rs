@@ -116,7 +116,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing a
 /// hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(ECHO).unwrap();
     lists(monitor, &[&["Idle", "local", ECHO]]);
@@ -232,7 +232,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         assert!(matches!(relay.heard(), Heard::Held(_)));
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[

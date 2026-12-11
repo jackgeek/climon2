@@ -58,8 +58,8 @@ const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 const HELD: &str = " p Pair  a Accept links  f Forget  s Stop";
 /// What a monitor shows of a session another client controls.
 const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The take-control key, Ctrl+T.
-const TAKE_CONTROL: &str = "\x14";
+/// The take-control key, T.
+const TAKE_CONTROL: &str = "t";
 /// A bare Escape, which a modal takes once the next byte arrives: here a
 /// focus report, which is never a key.
 const ESCAPE: &str = "\x1b\x1b[I";
@@ -181,7 +181,7 @@ fn controlled(relay: &RelayHome, id: &str) -> bool {
 /// has a line starting with the relay `name` in `state`, and one starting
 /// with `offered` in its key bar.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let row = format!("{name:20}  {state}");
     let holds = |screen: &str| {
         let inside = |line: &str| {
@@ -268,7 +268,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 
     // Delete from each: a Kill across that monitor's own stream.
     for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         monitor.send(title).unwrap();
         lists(monitor, &[&["yak", title]]);
         monitor.send("\x1b[3~").unwrap();
@@ -599,7 +599,7 @@ fn days(text: &str) -> Vec<&str> {
 /// The day `monitor`'s links dialog says the relay `name` last linked,
 /// once it shows it linked.
 fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let row = format!("{name:20}  Linked");
     let linked = |screen: &str| -> Option<String> {
         let line = screen
@@ -871,7 +871,7 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
     let dial = silent.dialled();
     c2(&hub, &["monitor", "forget", "yak"]);
     left(dial);
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
     if monitor.wait_for_screen(TIMEOUT, none).is_err() {
         panic!("still listed:\n{}", monitor.screen());

@@ -127,7 +127,7 @@ fn table_row(cells: &[&str]) -> String {
 
 /// Opens the links dialog with prefix+l.
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     shows(monitor, " Links ", &["p Pair"])
 }
 
@@ -197,9 +197,9 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
-    monitor.send("\x1d?").unwrap();
+    monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
     monitor
-        .wait_for_text("Ctrl+] then l  Open the links dialog", TIMEOUT)
+        .wait_for_text("Ctrl+5 then L  Monitor links", TIMEOUT)
         .unwrap();
     leave(monitor);
 
@@ -334,11 +334,9 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         " Links ",
         &[&print(0), "link lost; redialling, next attempt "],
     );
+    // The dialog opened with the selector closed (KEY-04, #851), so
+    // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
-    // Escape closes the selector too, back to the local session; the
-    // dialog opens over it.
-    monitor.send(ESCAPE).unwrap();
     let uncovered = |screen: &str| !screen.contains('╟');
     monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
     open(&mut monitor);

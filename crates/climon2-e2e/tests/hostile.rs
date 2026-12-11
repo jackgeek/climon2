@@ -115,7 +115,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
@@ -187,7 +187,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send("LOCAL-CONTENT").unwrap();
     lists(monitor, &[&["Idle", "local", LOCAL_COMMAND]]);
@@ -302,7 +302,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     assert!(matches!(relay.heard(), Heard::Held(_)));
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     lists(
         &mut monitor,
         &[
@@ -425,7 +425,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
 
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last] {
@@ -436,7 +436,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last, last] {
         assert!(

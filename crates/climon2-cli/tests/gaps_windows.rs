@@ -359,7 +359,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         hub.pair(&held.address().to_string(), held.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", "held"]);
         let mut monitor = hub.monitor(MODEL);
-        monitor.send("\x1dl").unwrap();
+        monitor.send("\x1b\x1b[I\x1dl").unwrap();
         in_box(&mut monitor, " Links ", &["p Pair"]);
         let proxied = proxy.address().to_string();
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);

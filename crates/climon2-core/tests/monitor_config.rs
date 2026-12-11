@@ -151,7 +151,7 @@ const GROUPS: [&str; 11] = [
 /// The agreed defaults, as the monitor reports its effective configuration.
 fn defaults() -> Value {
     json!({
-        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+T"},
+        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "T"},
         "monitor": {
             "limits": {
                 "memory": {
@@ -948,7 +948,7 @@ fn inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off() {
     let config =
         monitor("[client]\nescape_prefix = \"Ctrl+[\"\ntake_control_key = \"Ctrl+\\\\\"").unwrap();
     assert_eq!(config.escape_prefix().byte(), 0x1B);
-    assert_eq!(config.take_control_key().map(ControlKey::byte), Some(0x1C));
+    assert_eq!(config.take_control_key().byte(), 0x1C);
     let mut expected = defaults();
     set(&mut expected, "client.escape_prefix", json!("Ctrl+["));
     set(&mut expected, "client.take_control_key", json!("Ctrl+\\"));
@@ -959,7 +959,7 @@ fn inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off() {
             "client: take_control_key may not be Ctrl+[",
         ),
         (
-            "client.escape_prefix = \"Ctrl+T\"",
+            "client = { escape_prefix = \"Ctrl+T\", take_control_key = \"ctrl+t\" }",
             "client: escape_prefix and take_control_key are the same key",
         ),
         (
@@ -1252,8 +1252,5 @@ fn the_monitor_reads_its_library_discovery_and_scheduling_limits() {
         ),
         (12, 3, 9)
     );
-    assert_eq!(
-        config.take_control_key(),
-        Some(ControlKey::from_name("Ctrl+T").unwrap())
-    );
+    assert_eq!(config.take_control_key().to_string(), "T");
 }

@@ -178,7 +178,7 @@ impl Selector {
             Routed::Key(key) => self.key(key, rows, area),
             Routed::Paste(paste) => self.paste(paste, rows, area),
             Routed::Mouse(mouse) => self.mouse(mouse, rows, area),
-            Routed::Action(_)
+            Routed::Command(_)
             | Routed::Unknown(..)
             | Routed::Rest(_)
             | Routed::Focus(_)
@@ -1463,7 +1463,9 @@ mod tests {
         let mut selector = selector("Ctrl+]", false);
         selector.open(&rows, None, SMALL);
         let ignored = [
-            Routed::Action(crate::keys::Action::SessionList),
+            Routed::Command(climon2_monitor::command::Command::Consumer(
+                climon2_monitor::command::ConsumerCommand::SessionsList,
+            )),
             Routed::Unknown(0x1d, Key::Escape),
             Routed::Rest(Key::Bytes(b"b".to_vec())),
         ];

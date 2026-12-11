@@ -197,7 +197,7 @@ impl Hub {
         if let Err(error) = opened {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
-        terminal.send("\x1ds").unwrap();
+        terminal.send("\x1dg").unwrap();
         wait(&mut terminal, &self.home, "╟");
         terminal
     }
@@ -301,6 +301,12 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
                     .all(|texts| rows.iter().filter(|row| holds(row, texts)).count() == 1)
         })
     };
+    // The links dialog no longer opens over the selector (KEY-04, #851), so
+    // once it closes the selector is opened again; over an open selector or
+    // dialog prefix+g does nothing.
+    if rows(&terminal.screen()).is_none() {
+        terminal.send("\x1dg").unwrap();
+    }
     if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
         panic!(
             "wanted {wanted:?}, listed:\n{}\nLOGS:\n{}",

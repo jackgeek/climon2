@@ -11,7 +11,7 @@ const SAMPLE: &str = r#"
 # The defaults.
 [client]
 escape_prefix = "Ctrl+]"      # the prefix
-take_control_key = "Ctrl+T"
+take_control_key = "t"
 
 [scrollback]
 max_rows = 10000
@@ -29,8 +29,10 @@ fn attach(text: &str) -> Result<AttachConfig, ConfigError> {
     AttachConfig::parse(text.as_bytes())
 }
 
-fn bindings(settings: ClientSettings) -> (Option<ControlKey>, Option<ControlKey>) {
-    (settings.escape_prefix(), settings.take_control_key())
+/// The prefix and the take-control key's byte.
+fn bindings(settings: ClientSettings) -> (Option<ControlKey>, Option<u8>) {
+    let take = settings.take_control_key().map(|key| key.byte());
+    (settings.escape_prefix(), take)
 }
 
 fn rows(text: &str) -> u32 {
@@ -54,7 +56,7 @@ fn invalid(result: Result<impl std::fmt::Debug, ConfigError>) -> String {
 #[test]
 fn documented_sample_with_comments_is_the_default() {
     let config = exec(SAMPLE).unwrap();
-    assert_eq!(bindings(config.client), (key(0x1D), key(0x14)));
+    assert_eq!(bindings(config.client), (key(0x1D), Some(b't')));
     assert_eq!(config.scrollback.max_rows.get(), 10_000);
     assert_eq!(attach(SAMPLE).unwrap().client, config.client);
 }
@@ -63,7 +65,7 @@ fn documented_sample_with_comments_is_the_default() {
 #[test]
 fn missing_tables_and_fields_mean_defaults() {
     let defaults = ExecConfig::default();
-    assert_eq!(bindings(defaults.client), (key(0x1D), key(0x14)));
+    assert_eq!(bindings(defaults.client), (key(0x1D), Some(b't')));
     assert_eq!(defaults.scrollback.max_rows, MaxRows::default());
     assert_eq!(MaxRows::default().get(), 10_000);
     assert_eq!(AttachConfig::default().client, ClientSettings::default());
@@ -79,12 +81,12 @@ fn missing_tables_and_fields_mean_defaults() {
     for (text, expected) in [
         (
             "[client]\nescape_prefix = \"Ctrl+[\"\ntake_control_key = \"Ctrl+Space\"",
-            (key(0x1B), key(0x00)),
+            (key(0x1B), Some(0x00)),
         ),
-        ("client.escape_prefix = 'Ctrl+\\'", (key(0x1C), key(0x14))),
+        ("client.escape_prefix = 'Ctrl+\\'", (key(0x1C), Some(b't'))),
         (
             "client = { take_control_key = \"Ctrl+A\" }",
-            (key(0x1D), key(0x01)),
+            (key(0x1D), Some(0x01)),
         ),
     ] {
         assert_eq!(bindings(exec(text).unwrap().client), expected, "{text}");
@@ -200,8 +202,8 @@ fn known_tables_reject_wrong_types_bad_keys_and_conflicts() {
             "client.escape_prefix: invalid type: boolean `true`, expected a string",
         ),
         (
-            "client.take_control_key = \"Ctrl+a\"",
-            "client.take_control_key: invalid key string \"Ctrl+a\"",
+            "client.take_control_key = \"Alt+T\"",
+            "client.take_control_key: invalid key string \"Alt+T\"",
         ),
         (
             "client.escape_prefix = \"Alt+X\"",
@@ -212,7 +214,7 @@ fn known_tables_reject_wrong_types_bad_keys_and_conflicts() {
             "client: take_control_key may not be Ctrl+[",
         ),
         (
-            "client.escape_prefix = \"Ctrl+T\"",
+            "client = { escape_prefix = \"Ctrl+T\", take_control_key = \"ctrl+t\" }",
             "client: escape_prefix and take_control_key are the same key",
         ),
         (
@@ -287,7 +289,7 @@ fn source_is_read_once_from_the_home_and_missing_means_defaults() {
     let source = ConfigSource::read(&home).unwrap();
     fs::remove_file(home.config()).unwrap();
     let config = source.exec().unwrap();
-    assert_eq!(bindings(config.client), (key(0x02), key(0x14)));
+    assert_eq!(bindings(config.client), (key(0x02), Some(b't')));
     assert_eq!(config.scrollback.max_rows.get(), 7);
     assert_eq!(source.attach().unwrap().client, config.client);
 

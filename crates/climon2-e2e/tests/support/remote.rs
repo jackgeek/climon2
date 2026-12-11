@@ -17,8 +17,8 @@ use std::{
 /// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The take-control key, Ctrl+T.
-pub const TAKE_CONTROL: &str = "\x14";
+/// The take-control key, T.
+pub const TAKE_CONTROL: &str = "t";
 /// The status clock's time every session here reads in a test build:
 /// nothing advances it, so only what an application reports changes its
 /// status. A release archive's daemon has no clock hook, so there no
@@ -175,7 +175,7 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 /// it is Running: Enter acquires only a row whose client is connected,
 /// and a row shows its status only then. A title can come before.
 pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);

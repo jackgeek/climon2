@@ -595,7 +595,7 @@ fn ordinary_attach_and_takeover_acknowledge_pending_attention_once_ready() {
         second.wait_for_text("MORE", TIMEOUT).unwrap();
         fs::write(&worked, b"").unwrap();
         await_host(&again);
-        session.terminal.send(b"\x14").unwrap();
+        session.terminal.send(b"t").unwrap();
         session.terminal.wait_for_text("MORE", TIMEOUT).unwrap();
         second.wait_for_text("take control", TIMEOUT).unwrap();
         fs::write(&taken, b"").unwrap();

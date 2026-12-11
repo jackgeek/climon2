@@ -9,7 +9,7 @@ defaults:
 [client]
 # Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
 escape_prefix = "Ctrl+]"
-take_control_key = "Ctrl+T"
+take_control_key = "T"
 
 [scrollback]
 max_rows = 10000
@@ -105,14 +105,15 @@ comment, and a key may be set only once. A `[section]` line starts a table, so
 default. Fields climon2 does not know are ignored. TOML has no null, so no
 setting can be turned off by leaving it empty.
 
-**Keys.** A key setting can be `Ctrl+A` to `Ctrl+Z`, `Ctrl+[`, `Ctrl+\`,
-`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. Both keys always exist: leave
-one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
+**Keys.** `escape_prefix` can be `Ctrl+A` to `Ctrl+Z`, `Ctrl+[`, `Ctrl+\`,
+`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`; `take_control_key` can be any
+of those or one of the keys under **The take-control key** below. Both keys
+always exist: leave one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
 Escape), and the two bindings cannot be the same key.
 
 **Clipboard.** When a program in a session copies text with OSC 52, the
 [monitor](monitor.md#copies) offers the copy and sends it to your clipboard
-only when you press the escape prefix then `c`; `c2 exec` and `c2 attach`
+only when you press `Ctrl+Y`; `c2 exec` and `c2 attach`
 drop copies. No setting changes this, and an old `client.clipboard` field
 is ignored like any other unknown field. Copies need
 `monitor.limits.transfer.drain_payload_bytes` of at least 65536 (the
@@ -421,7 +422,7 @@ upper case. A key is one of:
 
 - **A prefix command**, run after the prefix: one printable character other
   than a space; `Shift+` and a letter; or `Up`, `Down`, `Left`, `Right`,
-  `PageUp`, `PageDown`, `Home` or `End`. A letter names its key, so `t` and
+  `PageUp`, `PageDown`, `Home`, `End` or `Delete`. A letter names its key, so `t` and
   `T` are the same key and an upper-case T is `Shift+T`. Other characters,
   such as `?` and `+`, are written as they are, never with Shift.
 - `Ctrl+`, `Ctrl+Shift+`, `Alt+` or `Alt+Shift+` and a letter.
@@ -450,13 +451,15 @@ default that is the prefix is dropped: with the prefix `Ctrl+P`, the palette
 keeps only prefix `P`. Keys you change in the monitor's key bindings screen
 win over this setting, and take their key from any command that had it.
 
-**The take-control key.** `client.take_control_key` will default to `t`, in
+**The take-control key.** `client.take_control_key` defaults to `t`, in
 the monitor and in `c2 attach`, which takes control only while the session is
-shown as controlled elsewhere or not controlled here. It is a key as above
-other than an unmodified named key; it cannot be turned off. A plain
-character or `Shift` and a letter never clashes with anything, because typed
-keys reach no session while the placeholder shows. With `Ctrl` or `Alt` it
-cannot be the prefix or any command's key, nor a key that cannot be bound.
+shown as controlled elsewhere or not controlled here. It is one printable
+character other than a space, `Shift` and a letter, or one of the `Ctrl`
+keys above; it travels to the session as one byte, so no `Alt` or named key
+can be it, and it cannot be turned off. A plain character or `Shift` and a
+letter never clashes with anything, because typed keys reach no session
+while the placeholder shows. With `Ctrl` it cannot be the prefix or any
+command's key, nor a key that cannot be bound.
 
 **Error messages.** Each starts `config.toml is invalid:` and names the
 setting by its full path. The first error found is reported:

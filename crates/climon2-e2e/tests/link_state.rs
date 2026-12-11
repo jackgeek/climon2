@@ -118,7 +118,7 @@ fn redialled(relay: &StandInRelay, dials: usize) {
 /// Selects the one row `text` finds from a fresh selector, and waits until
 /// its top row holds each of `top` and the screen `overlay`.
 fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(text).unwrap();
     monitor.wait_for_text(text, TIMEOUT).unwrap();
@@ -325,14 +325,12 @@ fn sel_09_the_selector_has_no_link_actions() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
-    monitor.send("\x1d?").unwrap();
+    // Help opens only with no modal element open (KEY-04, #851).
+    monitor.send("\x1b\x1b[I\x1d?").unwrap();
     shows(&mut monitor, "In the session list:");
     let help = monitor.screen().to_lowercase();
     // Prefix+l opens the links dialog, which is not the selector (#512).
-    assert!(
-        help.contains("ctrl+] then l  open the links dialog"),
-        "{help}"
-    );
+    assert!(help.contains("ctrl+5 then l  monitor links"), "{help}");
     // The session list's keys end where the links dialog's keys begin.
     let help = help.split("in the session list:").nth(1).unwrap();
     let help = help.split("in the links dialog:").next().unwrap();
@@ -346,7 +344,7 @@ fn sel_09_the_selector_has_no_link_actions() {
     ] {
         assert!(!help.contains(action), "{action}: {help}");
     }
-    monitor.send("\r").unwrap();
+    monitor.send("\r\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);

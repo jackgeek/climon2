@@ -296,7 +296,9 @@ It returns all instance/communication/control handles or none; partial local
 setup is rolled back before returning failure.
 
 `cm1_settings` is the caller's fully resolved validated snapshot.
-Enabled keys are bytes 0..31; disabled keys require byte zero.
+An enabled escape key is a byte 0..31. An enabled take-control key is a
+byte 0..31 or a printable byte 33..126 (default 116, `t`, since
+[#851](https://github.com/jackgeek/climon2/issues/851)). A disabled key requires byte zero.
 Take-control cannot be 27; enabled escape and take-control cannot coincide.
 The library never interprets submitted Input as shortcuts; executable/monitor
 wrappers own routing. This snapshot does not permit the library to own the host.

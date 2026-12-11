@@ -2,14 +2,14 @@
 //! frame into a buffer, and [`crate::paint`] writes it to the host.
 use crate::{
     introduction::KeyIntroduction,
-    keys::EXIT,
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
     selector::Selector,
     theme::{self, Theme},
     toast::{self, LANE},
 };
-use climon2_core::{keys::ControlKey, protocol::TerminalSize};
+use climon2_core::protocol::TerminalSize;
 use climon2_monitor::SessionAt;
+use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand};
 use climon2_monitor::view::{self as vt, Content, CursorShape, Modes, MouseReporting, Underline};
 pub(crate) use climon2_monitor::{Canvas, Placeholder, Session};
 use climon2_monitor::{GONE, Recovery, View, toast::Toasts, truncate};
@@ -59,6 +59,8 @@ const SEPARATOR: &str = " | ";
 const STATUS_SLOT: u16 = 18;
 /// The control slot's width: the longest control, "Not controlling".
 const CONTROL_SLOT: u16 = 15;
+/// The key-mode slot's width: the longer mode, "Prefixed" (#851).
+const MODE_SLOT: u16 = 8;
 /// The control slot while the canvas is scrolled back into the session's
 /// history (owner decision on #112, 2026-11-16).
 const HISTORY: &str = "History";
@@ -119,6 +121,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) session: Option<Session<'a>>,
     /// How the monitor colours its own cells (#848).
     pub(crate) theme: Theme,
+    /// The key mode, which the top row shows (#851).
+    pub(crate) mode: KeyMode,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
@@ -143,9 +147,9 @@ impl Scene<'_> {
 pub(crate) struct Screen {
     /// The empty state's key hint, unless key hints are off.
     hint: Option<String>,
-    /// The top row's key hint while a session is selected, unless key hints
-    /// are off.
-    top_hint: Option<String>,
+    /// The top row's key hint while a session is selected, in Direct and
+    /// in Prefixed mode, unless key hints are off.
+    top_hint: Option<[String; 2]>,
     /// The placeholder's takeover hint, while a take-control key is bound
     /// and key hints are on.
     takeover: Option<String>,
@@ -179,20 +183,27 @@ struct Coherent {
 }
 
 impl Screen {
-    /// The empty state names `prefix` in its key hint, and the top row names
-    /// it beside a selected session, and the placeholder names the
-    /// take-control key, unless `hints` is off.
-    pub(crate) fn new(
-        size: TerminalSize,
-        prefix: ControlKey,
-        take_control: Option<ControlKey>,
-        hints: bool,
-    ) -> Self {
-        let exit = char::from(EXIT.key);
+    /// The empty state names the exit command's key in its key hint, the
+    /// top row the session list's beside a selected session, spelled for
+    /// the key mode, and the placeholder the take-control key, as `keymap`
+    /// gives them, unless `hints` is off or the command has no key.
+    pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
+        let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        let list = Command::Consumer(ConsumerCommand::SessionsList);
+        let take = Command::Library(LibraryCommand::TakeControl);
+        let top = [KeyMode::Direct, KeyMode::Prefixed]
+            .map(|mode| first(list, mode).map(|key| format!("{key}: sessions")));
+        let top_hint = match top {
+            [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
+            _ => None,
+        };
         Self {
-            hint: hints.then(|| format!("Press {prefix} then {exit} to exit.")),
-            top_hint: hints.then(|| format!("{prefix} then s: sessions")),
-            takeover: take_control
+            hint: first(exit, KeyMode::Direct)
+                .filter(|_| hints)
+                .map(|key| format!("Press {key} to exit.")),
+            top_hint,
+            takeover: first(take, KeyMode::Direct)
                 .filter(|_| hints)
                 .map(|key| format!("Press {key} to take control")),
             size,
@@ -319,6 +330,12 @@ impl Screen {
         Some(bytes)
     }
 
+    /// The top row's key hint in `mode`, unless key hints are off.
+    fn top_hint(&self, mode: KeyMode) -> Option<&str> {
+        let hints = self.top_hint.as_ref()?;
+        Some(hints[usize::from(mode == KeyMode::Prefixed)].as_str())
+    }
+
     /// The permanent top row, and below it the selected session's canvas or
     /// the body, under the selector and then the key introduction while they
     /// are open, and any toast over them all. Too small a host shows only
@@ -332,24 +349,7 @@ impl Screen {
             height: below.y,
             ..area
         };
-        let cursor = match (self.desire(), &scene.session) {
-            (None, _) => {
-                top_row(&mut buffer, top, TOO_SMALL);
-                None
-            }
-            (Some(_), Some(session)) => {
-                let error = error(scene.notice, session.error, scene.late);
-                let hint = self.top_hint.as_deref();
-                session_row(&mut buffer, top, (session, scene.theme), error, hint);
-                let canvas = (&mut buffer, &mut underlines);
-                self.canvas(session.id, &session.canvas, canvas, below)
-            }
-            (Some(_), None) => {
-                top_row(&mut buffer, top, NO_SELECTION);
-                self.body(scene, &mut buffer, below);
-                None
-            }
-        };
+        let cursor = self.upper(scene, (&mut buffer, &mut underlines), (top, below));
         let strip = scene.strip.as_deref();
         let theme = scene.theme;
         let search = scene
@@ -361,7 +361,7 @@ impl Screen {
         scene
             .links
             .render((scene.relays, theme), below, &mut buffer);
-        scene.introduction.render(below, &mut buffer);
+        scene.introduction.render(below, &mut buffer, scene.mode);
         toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
         let modes = self.followed(scene);
         Frame {
@@ -370,6 +370,37 @@ impl Screen {
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
             underlines,
+        }
+    }
+
+    /// The top row and what lies below it, before any modal element: why
+    /// the host is too small, or the selected session's row and canvas, or
+    /// the body with nothing selected. Returns the canvas's cursor, if any.
+    fn upper(
+        &mut self,
+        scene: &Scene<'_>,
+        (buffer, underlines): (&mut Buffer, &mut Underlines),
+        (top, below): (Rect, Rect),
+    ) -> Option<HostCursor> {
+        match (self.desire(), &scene.session) {
+            (None, _) => {
+                top_row(buffer, top, TOO_SMALL);
+                None
+            }
+            (Some(_), Some(session)) => {
+                let slots = Slots {
+                    error: error(scene.notice, session.error, scene.late),
+                    mode: mode_name(scene.mode),
+                    hint: self.top_hint(scene.mode),
+                };
+                session_row(buffer, top, (session, scene.theme), slots);
+                self.canvas(session.id, &session.canvas, (buffer, underlines), below)
+            }
+            (Some(_), None) => {
+                top_row(buffer, top, NO_SELECTION);
+                self.body(scene, buffer, below);
+                None
+            }
         }
     }
 
@@ -585,19 +616,34 @@ fn top_row(buffer: &mut Buffer, top: Rect, text: &str) {
     buffer.set_stringn(top.x, top.y, text, top.width.into(), style);
 }
 
-/// The reversed top row of a selected session. Its status, control and
-/// any key hint have fixed-width slots at the right edge, separated by
-/// `|`, so none of them ever moves whatever the values. The label fills
-/// the cells they leave from the left, truncated with `…` when it
-/// overflows them (nothing marquees), and any error follows it in what
+/// What the top row of a selected session shows beside it.
+struct Slots<'a> {
+    error: Option<&'a str>,
+    /// The key mode's name.
+    mode: &'a str,
+    hint: Option<&'a str>,
+}
+
+/// The key mode's name in the top row (KEY-06).
+fn mode_name(mode: KeyMode) -> &'static str {
+    match mode {
+        KeyMode::Direct => "Direct",
+        KeyMode::Prefixed => "Prefixed",
+    }
+}
+
+/// The reversed top row of a selected session. Its status, control, key
+/// mode and any key hint have fixed-width slots at the right edge,
+/// separated by `|`, so none of them ever moves whatever the values. The
+/// label fills the cells they leave from the left, truncated with `…` when
+/// it overflows them (nothing marquees), and any error follows it in what
 /// the label leaves: the error is clipped first, and never squeezes out the
 /// label.
 fn session_row(
     buffer: &mut Buffer,
     top: Rect,
     (session, theme): (&Session<'_>, Theme),
-    error: Option<&str>,
-    hint: Option<&str>,
+    Slots { error, mode, hint }: Slots<'_>,
 ) {
     let style = Style::new().reversed();
     top_row(buffer, top, "");
@@ -605,6 +651,7 @@ fn session_row(
     let slots = [
         (session.status, STATUS_SLOT),
         (control(session), CONTROL_SLOT),
+        (mode, MODE_SLOT),
     ]
     .into_iter()
     .chain(hint.map(|hint| (hint, hint.width() as u16)));
@@ -799,7 +846,18 @@ fn decscusr(shape: CursorShape, blinking: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::{
+        config::tui::KeySettings,
+        keys::{ControlKey, TakeControlKey},
+    };
     use climon2_monitor::{Control, SessionState, diagnostic};
+
+    /// The default keys with `take` the take-control key.
+    fn keymap(take: &str) -> Keymap {
+        let prefix = ControlKey::from_byte(0x1d).unwrap();
+        let take = TakeControlKey::from_name(take).unwrap();
+        Keymap::new(prefix, take, &KeySettings::default())
+    }
     use climon2_vt::{Geometry, Limits, Model, Parser};
 
     /// INP-05 (pure supplement; owner decision on #111): the host's mouse
@@ -839,9 +897,25 @@ mod tests {
         assert_eq!(keypad_mode(false, false), b"");
     }
 
+    /// KEY-06 (pure supplement, #851): the top row's hint names the
+    /// session list's key for the mode, a plain key after the prefix in
+    /// Prefixed mode; with key hints off there is none.
+    #[test]
+    fn the_top_rows_hint_follows_the_key_mode() {
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let screen = Screen::new(size, &keymap("t"), true);
+        assert_eq!(screen.top_hint(KeyMode::Direct), Some("Ctrl+G: sessions"));
+        assert_eq!(
+            screen.top_hint(KeyMode::Prefixed),
+            Some("Ctrl+5 then G: sessions")
+        );
+        let quiet = Screen::new(size, &keymap("t"), false);
+        assert_eq!(quiet.top_hint(KeyMode::Direct), None);
+        assert_eq!(mode_name(KeyMode::Prefixed), "Prefixed");
+    }
+
     fn desire(cols: u16, rows: u16) -> Option<(u16, u16)> {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let screen = Screen::new(TerminalSize { cols, rows }, prefix, None, true);
+        let screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
         screen.desire().map(|size| (size.cols, size.rows))
     }
 
@@ -865,8 +939,10 @@ mod tests {
     }
 
     /// The top row of a selected session `width` cells wide, as text.
+    /// The key-mode slot takes 11 more cells than the top row had before
+    /// it (#851), which the row is given, so each label keeps its room.
     fn top(width: u16, label: &str, control: &str, error: Option<&str>, hint: bool) -> String {
-        let area = Rect::new(0, 0, width, 1);
+        let area = Rect::new(0, 0, width + 11, 1);
         let mut buffer = Buffer::empty(area);
         let id = id();
         let session = Session {
@@ -882,8 +958,11 @@ mod tests {
             &mut buffer,
             area,
             (&session, Theme::new(None)),
-            session.error,
-            hint.then_some(HINT),
+            Slots {
+                error: session.error,
+                mode: "Direct",
+                hint: hint.then_some(HINT),
+            },
         );
         // The cell a wide character covers is never painted. Only the
         // status label's cells are red and not reversed (#848).
@@ -918,7 +997,12 @@ mod tests {
         let styled = |theme: Theme| {
             let area = Rect::new(0, 0, 60, 1);
             let mut buffer = Buffer::empty(area);
-            session_row(&mut buffer, area, (&session, theme), None, None);
+            let slots = Slots {
+                error: None,
+                mode: "Prefixed",
+                hint: None,
+            };
+            session_row(&mut buffer, area, (&session, theme), slots);
             let start = (0..60).find(|x| buffer[(*x, 0)].symbol() == "N").unwrap();
             let style = |x: u16| (buffer[(x, 0)].fg, buffer[(x, 0)].modifier);
             (
@@ -943,11 +1027,11 @@ mod tests {
     #[test]
     fn status_and_control_keep_their_slots_whatever_the_control() {
         let rows = [
-            "Paint           | Unavailable        | Acquiring       | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Restoring       | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Controlling     | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Not controlling | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Ended           | Ctrl+] then s: sessions",
+            "Paint           | Unavailable        | Acquiring       | Direct   | Ctrl+] then s: sessions",
+            "Paint           | Unavailable        | Restoring       | Direct   | Ctrl+] then s: sessions",
+            "Paint           | Unavailable        | Controlling     | Direct   | Ctrl+] then s: sessions",
+            "Paint           | Unavailable        | Not controlling | Direct   | Ctrl+] then s: sessions",
+            "Paint           | Unavailable        | Ended           | Direct   | Ctrl+] then s: sessions",
         ];
         let controls = [
             Control::Acquiring,
@@ -961,7 +1045,7 @@ mod tests {
         }
         assert_eq!(
             top(60, "Paint", "Controlling", None, false),
-            "Paint                 | Unavailable        | Controlling    "
+            "Paint                 | Unavailable        | Controlling     | Direct  "
         );
     }
 
@@ -976,7 +1060,7 @@ mod tests {
         let error = Some("connection refused by the daemon");
         assert_eq!(
             top(60, "Build", "Controlling", error, false),
-            "Build | connection re | Unavailable        | Controlling    "
+            "Build | connection re | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(
@@ -986,41 +1070,39 @@ mod tests {
                 error,
                 false
             ),
-            "A very long session … | Unavailable        | Controlling    "
+            "A very long session … | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(60, "A long title 日本語 here", "Controlling", error, false),
-            "A long title 日本語 … | Unavailable        | Controlling    "
+            "A long title 日本語 … | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(60, "Twenty-one columns!!!", "Controlling", error, false),
-            "Twenty-one columns!!! | Unavailable        | Controlling    "
+            "Twenty-one columns!!! | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(60, "Twenty-two columns!!!!", "Controlling", error, false),
-            "Twenty-two columns!!… | Unavailable        | Controlling    "
+            "Twenty-two columns!!… | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(60, "seventeen columns", "Controlling", error, false),
-            "seventeen columns | c | Unavailable        | Controlling    "
+            "seventeen columns | c | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(60, "eighteen columns..", "Controlling", error, false),
-            "eighteen columns..    | Unavailable        | Controlling    "
+            "eighteen columns..    | Unavailable        | Controlling     | Direct  "
         );
         assert_eq!(
             top(30, "Paint", "Controlling", error, true),
-            " | Unavailable        | Contro"
+            " | Unavailable        | Controlling     |"
         );
     }
 
     /// The canvas a `takeover` screen 50 by 6 paints, as text below its top
     /// row: an odd spare row or column falls before the text.
-    fn shown(takeover: Option<u8>, hints: bool, canvas: &Canvas<'_>) -> Vec<String> {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let takeover = takeover.map(|byte| ControlKey::from_byte(byte).unwrap());
+    fn shown(takeover: &str, hints: bool, canvas: &Canvas<'_>) -> Vec<String> {
         let size = TerminalSize { cols: 50, rows: 6 };
-        let screen = Screen::new(size, prefix, takeover, hints);
+        let screen = Screen::new(size, &keymap(takeover), hints);
         let mut screen = screen;
         let mut buffer = Buffer::empty(Rect::new(0, 0, 50, 6));
         let below = Rect::new(0, 1, 50, 5);
@@ -1056,15 +1138,18 @@ mod tests {
         for (placeholder, line) in says {
             let canvas = Canvas::Placeholder(placeholder);
             assert_eq!(
-                shown(Some(0x14), true, &canvas),
+                shown("Ctrl+T", true, &canvas),
                 ["", "", line, "           Press Ctrl+T to take control", ""]
             );
+            assert_eq!(
+                shown("t", true, &canvas),
+                ["", "", line, "              Press T to take control", ""]
+            );
             let alone = ["", "", line, "", ""];
-            assert_eq!(shown(None, true, &canvas), alone);
-            assert_eq!(shown(Some(0x14), false, &canvas), alone);
+            assert_eq!(shown("Ctrl+T", false, &canvas), alone);
         }
         assert_eq!(
-            shown(Some(0x14), true, &Canvas::NoContent("Starting", None)),
+            shown("Ctrl+T", true, &Canvas::NoContent("Starting", None)),
             [
                 "",
                 "",
@@ -1074,7 +1159,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            shown(Some(0x14), true, &Canvas::Nothing),
+            shown("Ctrl+T", true, &Canvas::Nothing),
             ["", "", "", "", ""]
         );
     }
@@ -1091,7 +1176,7 @@ mod tests {
         let mut model = model(50, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
         let retrying = Recovery::Retrying("transport io_error: reset".into());
         let rejected = Recovery::Rejected("unsupported_capability".into());
-        let history = |recovery| shown(None, true, &Canvas::Retained(model.view(), recovery));
+        let history = |recovery| shown("t", true, &Canvas::Retained(model.view(), recovery));
         assert_eq!(
             history(Some(&retrying)),
             [
@@ -1110,7 +1195,7 @@ mod tests {
             history(Some(&Recovery::Gone))[2],
             format!("{:<13}Session no longer exists", "four")
         );
-        let none = |recovery| shown(None, true, &Canvas::NoContent("Disconnected", recovery));
+        let none = |recovery| shown("t", true, &Canvas::NoContent("Disconnected", recovery));
         let centred =
             |text: &str| format!("{:>width$}", text, width = (50 + text.len()).div_ceil(2));
         let content = |overlay: &str| {
@@ -1146,16 +1231,16 @@ mod tests {
         };
         let area = Rect::new(0, 0, 90, 1);
         let mut buffer = Buffer::empty(area);
-        session_row(
-            &mut buffer,
-            area,
-            (&session, Theme::new(None)),
-            session.error,
-            None,
-        );
+        let slots = Slots {
+            error: session.error,
+            mode: "Direct",
+            hint: None,
+        };
+        session_row(&mut buffer, area, (&session, Theme::new(None)), slots);
         let top: String = (0..90).map(|x| buffer[(x, 0)].symbol()).collect();
         let label = "Lost | transport io_error: reset";
-        let expected = format!("{label:<51} | {:<18} | {:<15}", "Disconnected", "History");
+        let slots = format!("{:<18} | {:<15} | Direct  ", "Disconnected", "History");
+        let expected = format!("{label:<40} | {slots}");
         assert_eq!(top, expected);
     }
 
@@ -1179,8 +1264,7 @@ mod tests {
     /// each frame is handed over once.
     #[test]
     fn only_the_newest_frame_waits_for_the_host() {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, prefix, None, true);
+        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
         screen.exiting(3).unwrap();
         let first = painted_text(&screen.commit().unwrap());
         assert!(first.contains("for 3 sessions"), "{first}");
@@ -1204,8 +1288,7 @@ mod tests {
     /// included, which then goes to the host instead.
     #[test]
     fn a_deferred_frame_waits_until_another_is_drawn() {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, prefix, None, true);
+        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
         assert!(!screen.undrawn());
         screen.defer();
         assert!(screen.undrawn());
@@ -1223,8 +1306,7 @@ mod tests {
     /// is the same.
     #[test]
     fn a_frame_showing_a_title_is_told_once_it_is_written() {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, prefix, None, true);
+        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
         let toast = Instant::now();
         let later = toast + std::time::Duration::from_secs(1);
         screen.present(screen.exit_frame(1), Some(toast)).unwrap();
@@ -1245,8 +1327,7 @@ mod tests {
     /// whole host with its count alone, centred across and down it.
     #[test]
     fn the_exit_screen_is_its_count_alone_in_the_middle_of_the_host() {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, prefix, None, true);
+        let screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
         let buffer = screen.exit_frame(1).buffer;
         assert_eq!(buffer.area, Rect::new(0, 0, 40, 9));
         let rows: Vec<String> = (0..9)
@@ -1331,17 +1412,17 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let preference = crate::preferences::Preferences::read(&layout);
-        let mut key_introduction = KeyIntroduction::new(prefix, None, preference, false);
+        let mut key_introduction = KeyIntroduction::new(prefix, keymap("t"), preference, false);
         if introduction {
             key_introduction.open();
         }
-        let mut screen = Screen::new(TerminalSize { cols, rows: 4 }, prefix, None, false);
+        let mut screen = Screen::new(TerminalSize { cols, rows: 4 }, &keymap("t"), false);
         let mut list = Selector::new(prefix, false, 4096);
         if selector {
             list.open(&[], None, screen.overlay());
         }
         let id = id();
-        let toasts = Toasts::new(None);
+        let toasts = Toasts::new();
         let links = crate::links::LinksDialog::new(prefix);
         let scene = Scene {
             introduction: &key_introduction,
@@ -1367,6 +1448,7 @@ mod tests {
                 canvas: Canvas::View(model.view()),
             }),
             theme: Theme::new(None),
+            mode: KeyMode::Direct,
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
@@ -1657,8 +1739,7 @@ mod tests {
     /// another.
     #[test]
     fn an_open_synchronized_update_keeps_the_last_coherent_canvas() {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let mut screen = Screen::new(TerminalSize { cols: 6, rows: 3 }, prefix, None, true);
+        let mut screen = Screen::new(TerminalSize { cols: 6, rows: 3 }, &keymap("t"), true);
         let mut model = model(6, 2, b"\x1b[4:3mold\x1b[0m");
         let mut parser = Parser::new();
         let calls = std::cell::Cell::new(0);

@@ -205,7 +205,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
         monitor.send("through the flood").unwrap();
         received_by(&relay, "Beta", "through the flood");
         watched(&relay, "Gamma");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[

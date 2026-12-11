@@ -1133,7 +1133,7 @@ impl Run {
             home = ?shared.paths.home,
             runtime = ?shared.paths.runtime,
             escape = ?settings.escape_prefix().map(ControlKey::byte),
-            take_control = ?settings.take_control_key().map(ControlKey::byte),
+            take_control = ?settings.take_control_key().map(climon2_core::keys::TakeControlKey::byte),
             "client instance running"
         );
         self.start_workers(shared);

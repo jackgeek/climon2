@@ -34,6 +34,9 @@ use climon2_core::{
     monitor::{Link, MonitorArgs, Verb},
     protocol::TerminalSize,
 };
+use climon2_monitor::command::{
+    Command, ConsumerCommand, Context, KeyMode, Keymap, LibraryCommand, Modal, Scope,
+};
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Presence, Startup, System,
     TICK, Target, Verdict, View,
@@ -45,7 +48,6 @@ use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};
 use introduction::KeyIntroduction;
-use keys::Action;
 use mouse::{Area, Gestures, Mouse, Wheel};
 use preferences::Preferences;
 use router::{Begin, Key, Pasted, Routed, Router};
@@ -225,22 +227,37 @@ struct Device {
     colours: theme::Colours,
 }
 
-/// What a global action does to the interface.
-type Opens = fn(&mut Interface);
-
-/// What each global action but exit opens or does: the key introduction,
-/// the attention jump, the selector, the links dialog and the copy (#476).
-const OPENED: [(Action, Opens); 5] = [
-    (Action::KeyIntroduction, |interface| {
-        interface.device.introduction.open();
-    }),
-    (Action::Jump, Interface::jump),
-    (Action::SessionList, Interface::session_list),
-    (Action::Links, Interface::links),
-    (Action::Copy, Interface::copy),
-];
-
 impl Device {
+    /// What the library is told of this interface when it asks about a
+    /// command (#851): the modal element open, uppermost first. The
+    /// selector stands for the large sessions drawer and the key
+    /// introduction for the key bindings screen until they are replaced
+    /// (#858, #853); no small sessions drawer has focus yet (#857).
+    fn context(&self) -> Context {
+        let modal = if self.deleting.is_some() {
+            Some(Modal::Confirmation)
+        } else if self.introduction.is_open() {
+            Some(Modal::KeyBindings)
+        } else if self.links.is_open() {
+            Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
+        } else {
+            self.selector.is_open().then_some(Modal::SessionsList)
+        };
+        Context {
+            modal,
+            ..Context::default()
+        }
+    }
+
+    /// The attention jump closes every modal element first (KEY-04),
+    /// cancelling an open confirmation.
+    fn close_modals(&mut self) {
+        self.deleting = None;
+        self.introduction.close();
+        self.links.close();
+        self.selector.close();
+    }
+
     /// Whether the selector, the links dialog or the key introduction
     /// covers the canvas.
     fn covered(&self) -> bool {
@@ -320,13 +337,13 @@ impl Consumer for Device {
 /// run, so an action the library adds fails this build until the
 /// interface says how its user takes it.
 const _: fn(&library::Action) = |action| match action {
-    // Enter on a selector row.
+    // Enter on a selector row, and the next and previous session commands.
     library::Action::Choose(Choice::Select(_))
-    // Prefix+j.
+    // The attention jump command.
     | library::Action::Choose(Choice::Jump)
     // Remove in the Delete confirmation.
     | library::Action::Choose(Choice::Delete(_))
-    // Prefix+c (#476).
+    // The copy command (#476).
     | library::Action::Choose(Choice::Copy)
     // The take-control key on the non-controller placeholder.
     | library::Action::Drive(Drive::TakeControl)
@@ -359,8 +376,12 @@ struct Interface {
     monitor: Monitor,
     device: Device,
     router: Router,
-    /// The take-control key's byte, if one is bound.
-    take_control: Option<u8>,
+    /// Each command's keys (#851).
+    keymap: Keymap,
+    /// The escape prefix's byte.
+    prefix: u8,
+    /// The key mode keys are resolved in.
+    mode: KeyMode,
     /// The mouse gesture under way and its owner.
     gestures: Gestures<Target>,
     /// What received application input after the last read; a change
@@ -381,6 +402,28 @@ type InputContext = (
     Option<library::Authority>,
 );
 
+impl Device {
+    /// The device a terminal `size` with the escape `prefix` and keys
+    /// `keymap` starts with, the saved `preferences` in its key
+    /// introduction, key hints on or off and a search of at most `search`
+    /// bytes.
+    fn new(
+        (size, prefix, keymap): (TerminalSize, climon2_core::keys::ControlKey, &Keymap),
+        preferences: preferences::Preferences,
+        (hints, search): (bool, usize),
+    ) -> Self {
+        Self {
+            screen: Screen::new(size, keymap, hints),
+            introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
+            links: links::LinksDialog::new(prefix),
+            selector: Selector::new(prefix, hints, search),
+            deleting: None,
+            host_focused: true,
+            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+        }
+    }
+}
+
 impl Interface {
     fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
         let Started {
@@ -391,7 +434,9 @@ impl Interface {
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
-        let take_control = config.take_control_key();
+        let keys = &config.tui().keys;
+        let keymap = Keymap::new(prefix, config.take_control_key(), keys);
+        let mode = preferences.choices().key_mode.unwrap_or(keys.mode);
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
@@ -406,20 +451,13 @@ impl Interface {
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
         })?;
-        let selector = Selector::new(prefix, hints, search);
         let mut interface = Self {
             monitor,
-            device: Device {
-                screen: Screen::new(size, prefix, take_control, hints),
-                introduction: KeyIntroduction::new(prefix, take_control, preferences, hints),
-                links: links::LinksDialog::new(prefix),
-                selector,
-                deleting: None,
-                host_focused: true,
-                colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
-            },
-            router: Router::new(prefix),
-            take_control: take_control.map(climon2_core::keys::ControlKey::byte),
+            device: Device::new((size, prefix, &keymap), preferences, (hints, search)),
+            router: Router::new(prefix, keymap.clone(), mode),
+            keymap,
+            prefix: prefix.byte(),
+            mode,
             gestures: Gestures::default(),
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
@@ -648,6 +686,7 @@ impl Interface {
             now,
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
+            mode: self.mode,
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let events = self.monitor.painted(&self.device);
@@ -835,19 +874,33 @@ impl Interface {
     }
 
     fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
-        if let Some(modes) = self
-            .accepting()
-            .filter(|_| !matches!(routed, Routed::Action(_)))
-        {
-            routed.encode(&modes, typed);
-            return Ok(None);
+        match self.application(&routed) {
+            Some(modes) => {
+                routed.encode(&modes, typed);
+                Ok(None)
+            }
+            None => {
+                self.submit(typed);
+                self.unencoded(routed)
+            }
         }
-        self.submit(typed);
+    }
+
+    /// Runs a command, or gives other input to the open modal element;
+    /// keys nothing claims do nothing.
+    fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
-            Routed::Action(action) => Ok(self.action(action)),
+            Routed::Command(command) => Ok(self.command(command)),
             Routed::Unknown(..) | Routed::Rest(_) => Ok(None),
             input => self.modal(&input).map(|()| None),
         }
+    }
+
+    /// The modes `routed` is encoded in for the selected session, while it
+    /// accepts application input and `routed` runs no command.
+    fn application(&self, routed: &Routed) -> Option<Modes> {
+        let command = matches!(routed, Routed::Command(_));
+        self.accepting().filter(|_| !command)
     }
 
     /// The selected session's terminal modes while it accepts application
@@ -867,54 +920,64 @@ impl Interface {
         self.ask(library::Action::Drive(Drive::Input(mem::take(typed))));
     }
 
-    /// Prefix+x ends the monitor. Prefix+? opens the key introduction, and
-    /// prefix+s the selector unless the modal key introduction is open;
-    /// prefix+j jumps from anywhere. The Delete confirmation takes them its
-    /// own way (#117).
-    fn action(&mut self, action: Action) -> Option<Ending> {
-        if self.device.deleting.is_some() {
-            return self.confirming(action);
+    /// A command a key ran (#851): nothing, its key used up, unless the
+    /// library says it can run now; then its library action, or what this
+    /// interface does for it.
+    fn command(&mut self, command: Command) -> Option<Ending> {
+        let context = self.device.context();
+        if !self.runnable(command, &context) {
+            return None;
         }
-        self.global(action)
-    }
-
-    /// A global action with no Delete confirmation open.
-    fn global(&mut self, action: Action) -> Option<Ending> {
-        if action == Action::Exit {
-            return Some(Ending::Exit);
-        }
-        let opened = OPENED.iter().find(|(each, _)| *each == action);
-        if let Some((_, open)) = opened {
-            open(self);
-        }
-        None
-    }
-
-    /// Inside the Delete confirmation (owner decision on #117): prefix+x
-    /// exits, prefix+j cancels it and jumps, prefix+c copies (#476), and
-    /// prefix+s, prefix+l and prefix+? do nothing.
-    fn confirming(&mut self, action: Action) -> Option<Ending> {
-        match action {
-            Action::Exit => Some(Ending::Exit),
-            Action::Copy => {
-                self.copy();
+        match command {
+            Command::Library(command) => {
+                self.library_command(command, &context);
                 None
             }
-            Action::Jump => {
-                self.device.deleting = None;
-                self.jump();
-                None
-            }
-            Action::KeyIntroduction | Action::SessionList | Action::Links => None,
+            Command::Consumer(command) => self.consumer_command(command),
         }
     }
 
-    /// Prefix+s opens the selector, unless the modal key introduction or
-    /// the links dialog is open.
-    fn session_list(&mut self) {
-        if self.device.introduction.is_open() || self.device.links.is_open() {
+    /// Whether `command` runs now: this interface offers it and the library
+    /// says it is available in `context`.
+    fn runnable(&self, command: Command, context: &Context) -> bool {
+        keys::offered(command) && self.monitor.available(command, context).is_ok()
+    }
+
+    /// A library command asks the library for its action; the attention
+    /// jump closes every modal element first (KEY-04).
+    fn library_command(&mut self, command: LibraryCommand, context: &Context) {
+        if command == LibraryCommand::Jump {
+            self.device.close_modals();
+        }
+        if let Some(action) = self.monitor.command(command, context) {
+            self.ask(action);
+        }
+    }
+
+    /// The consumer command `command` as this interface carries it out, by
+    /// [`HANDLERS`]; one it does not offer yet ([`keys::offered`], which
+    /// names every consumer command, so one the library adds fails this
+    /// build until it is placed) does nothing.
+    fn consumer_command(&mut self, command: ConsumerCommand) -> Option<Ending> {
+        let (_, handler) = HANDLERS.iter().find(|(each, _)| *each == command)?;
+        handler(self)
+    }
+
+    /// Switches the key mode at once and saves it (KEY-06); the mode in
+    /// use already does nothing.
+    fn switch(&mut self, mode: KeyMode) {
+        if mode == self.mode {
             return;
         }
+        self.mode = mode;
+        self.router.switch(mode);
+        let choice = preferences::Choice::KeyMode(mode);
+        self.device.introduction.choose(choice);
+    }
+
+    /// Opens the selector, which stands for the large sessions drawer
+    /// until #858 replaces it.
+    fn session_list(&mut self) {
         let area = self.device.screen.menu();
         let rows = self.monitor.rows();
         self.device
@@ -922,20 +985,9 @@ impl Interface {
             .open(&rows, self.monitor.selected(), area);
     }
 
-    /// Prefix+l opens the links dialog (#512), unless the modal key
-    /// introduction is open.
-    fn links(&mut self) {
-        if !self.device.introduction.is_open() {
-            self.device.links.open();
-        }
-    }
-
-    /// Prefix+j (spec #73, "Attention jump target"; #114): the library
-    /// jumps, and a jump that selected a session closes every overlay
-    /// ([`Interface::deliver`]). With none needing attention the selection
-    /// and every overlay stay, under the library's notice.
-    fn jump(&mut self) {
-        self.ask(library::Action::Choose(Choice::Jump));
+    /// Sends one prefix to the selected session.
+    fn send_prefix(&mut self) {
+        self.submit(&mut vec![self.prefix]);
     }
 
     /// Input no application takes goes to [`Interface::modal_input`]. When
@@ -965,12 +1017,18 @@ impl Interface {
             self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
-        } else if self
-            .take_control
-            .is_some_and(|byte| *input == Routed::Key(Key::Bytes(vec![byte])))
-        {
-            self.ask(library::Action::Drive(Drive::TakeControl));
+        } else if let Some(command) = self.placeholder_command(input) {
+            self.command(command);
         }
+    }
+
+    /// The command a key runs on the placeholder: the take-control key's.
+    fn placeholder_command(&self, input: &Routed) -> Option<Command> {
+        let Routed::Key(key) = input else {
+            return None;
+        };
+        let key = keys::decode(key)?;
+        self.keymap.local(Scope::Placeholder, key)
     }
 
     /// The key introduction takes keys only: pastes and mouse reports are
@@ -1106,9 +1164,42 @@ fn draw(
     Ok(())
 }
 
+/// What this interface does for a consumer command.
+type Handler = fn(&mut Interface) -> Option<Ending>;
+
+/// Each consumer command this interface offers ([`keys::offered`]), and
+/// what it does for it.
+const HANDLERS: [(ConsumerCommand, Handler); 7] = [
+    (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
+    (ConsumerCommand::DirectMode, |interface| {
+        interface.switch(KeyMode::Direct);
+        None
+    }),
+    (ConsumerCommand::PrefixedMode, |interface| {
+        interface.switch(KeyMode::Prefixed);
+        None
+    }),
+    (ConsumerCommand::SessionsList, |interface| {
+        interface.session_list();
+        None
+    }),
+    (ConsumerCommand::KeyBindings, |interface| {
+        interface.device.introduction.open();
+        None
+    }),
+    (ConsumerCommand::Links, |interface| {
+        interface.device.links.open();
+        None
+    }),
+    (ConsumerCommand::SendPrefix, |interface| {
+        interface.send_prefix();
+        None
+    }),
+];
+
 #[cfg(test)]
 mod tests {
-    use super::{Mouse, also, inspected, revealed};
+    use super::{Command, ConsumerCommand, Mouse, also, inspected, revealed};
     use climon2_monitor::NO_ATTENTION;
     use std::time::Instant;
 
@@ -1212,7 +1303,7 @@ mod tests {
         assert!(!first.contains(NO_ATTENTION), "{first}");
         // The host has not taken the first frame when prefix+j finds no
         // session needing attention.
-        interface.jump();
+        interface.input(b"\x1dj").unwrap();
         interface.show().unwrap();
         assert!(interface.device.screen.undrawn());
         assert_eq!(interface.device.screen.commit(), None);
@@ -1252,11 +1343,95 @@ mod tests {
         assert_eq!(device.reported(escape.clone()), Some(escape));
     }
 
-    /// DLG-01 (#474, item 1): prefix+l opens the links dialog, which owns
-    /// what is typed while it is open: prefix+s opens no selector under it,
-    /// prefix+? opens help over it, and Escape closes what is on top. A
-    /// selection closes it, the library's link news reaches it, and inside
-    /// a Delete confirmation prefix+l does nothing.
+    /// KEY-06 and the consumer commands (#851): prefix+2 and prefix+1
+    /// switch the key mode at once and save it, the same mode again
+    /// changing nothing; prefix+g, prefix+? and prefix+l open what they
+    /// name; Send prefix sends one prefix; exit ends; a consumer command
+    /// whose element a later ticket builds does nothing. Every consumer
+    /// command this interface offers has a handler, and only those.
+    #[test]
+    fn consumer_commands_switch_modes_and_open_what_they_name() {
+        use super::{HANDLERS, KeyMode, keys};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let saved = |interface: &super::Interface| {
+            interface
+                .device
+                .introduction
+                .preferences()
+                .choices()
+                .key_mode
+        };
+        for (typed, mode) in [
+            (&b"\x1d2"[..], KeyMode::Prefixed),
+            (b"\x1d2", KeyMode::Prefixed),
+            (b"\x1d1", KeyMode::Direct),
+        ] {
+            interface.input(typed).unwrap();
+            assert_eq!((interface.mode, saved(interface)), (mode, Some(mode)));
+        }
+        interface.input(b"\x1dg").unwrap();
+        assert!(interface.device.selector.is_open());
+        interface.input(b"\x1b\x1b[I\x1d?").unwrap();
+        assert!(!interface.device.selector.is_open());
+        assert!(interface.device.introduction.is_open());
+        interface.input(b"\r\x1dl").unwrap();
+        assert!(interface.device.links.is_open());
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.links.is_open());
+        let send = Command::Consumer(ConsumerCommand::SendPrefix);
+        assert_eq!(interface.command(send), None);
+        let palette = Command::Consumer(ConsumerCommand::Palette);
+        assert_eq!(interface.command(palette), None);
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        assert_eq!(interface.command(exit), Some(super::Ending::Exit));
+        for command in Command::all() {
+            let Command::Consumer(consumer) = command else {
+                continue;
+            };
+            let handled = HANDLERS.iter().any(|(each, _)| *each == consumer);
+            assert_eq!(handled, keys::offered(command), "{command:?}");
+        }
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// INP-05 (pure supplement, #851): on the placeholder only the
+    /// take-control key is a command, and only as a key; with no session
+    /// selected it does nothing.
+    #[test]
+    fn only_the_take_control_key_is_a_placeholder_command() {
+        use crate::router::Key;
+        use climon2_monitor::command::LibraryCommand;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let take = super::Routed::Key(Key::Bytes(b"t".to_vec()));
+        let other = super::Routed::Key(Key::Bytes(b"u".to_vec()));
+        let focus = super::Routed::Focus(true);
+        let taking = Command::Library(LibraryCommand::TakeControl);
+        assert_eq!(interface.placeholder_command(&take), Some(taking));
+        assert_eq!(interface.placeholder_command(&other), None);
+        assert_eq!(interface.placeholder_command(&focus), None);
+        interface.modal_input(&other);
+        interface.modal_input(&take);
+        assert_eq!(interface.device.context().modal, None);
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
+    /// dialog, which owns what is typed while it is open: prefix+g opens no
+    /// selector under it and prefix+? no help over it, and Escape closes
+    /// what is on top. A selection closes it, the library's link news
+    /// reaches it, and inside a Delete confirmation prefix+l does nothing.
     #[test]
     fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
         use climon2_monitor::{Event, LinkNews};
@@ -1273,13 +1448,10 @@ mod tests {
             super::Consumer::presence(&interface.device),
             super::Presence::Covered
         );
-        interface.input(b"\x1ds").unwrap();
+        interface.input(b"\x1dg").unwrap();
         assert!(!interface.device.selector.is_open(), "the dialog owns keys");
         interface.input(b"\x1d?").unwrap();
-        assert!(interface.device.introduction.is_open());
-        interface.input(escape).unwrap();
-        assert!(!interface.device.introduction.is_open());
-        assert!(interface.device.links.is_open(), "help closed over it");
+        assert!(!interface.device.introduction.is_open(), "no help over it");
         interface.input(b"p").unwrap();
         interface.input(escape).unwrap();
         assert!(interface.device.links.is_open(), "Escape left the form");
@@ -1303,7 +1475,8 @@ mod tests {
             "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
         );
         interface.device.deleting = Some(super::Confirmation::new(id));
-        assert_eq!(interface.action(super::Action::Links), None);
+        let links = Command::Consumer(ConsumerCommand::Links);
+        assert_eq!(interface.command(links), None);
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
         interface.collected();
