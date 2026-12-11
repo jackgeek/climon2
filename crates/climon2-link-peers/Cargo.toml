@@ -29,7 +29,7 @@ climon2-test-term = { path = "../climon2-test-term" }
 serde_json.workspace = true
 # Only for the hostile relay, which builds a broken link connection's units
 # itself (#516): the link code's own pinned Noise crate and features.
-snow = { version = "=0.10.0", default-features = false, features = [
+snow = { version = "=0.10.3", default-features = false, features = [
     "use-chacha20poly1305",
     "use-curve25519",
     "use-sha2",
