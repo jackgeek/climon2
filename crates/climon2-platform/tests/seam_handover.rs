@@ -47,7 +47,7 @@ fn relay() -> Relay {
         _folder: folder,
         lock_path,
         address,
-        handover: Handover::new(listener, lock),
+        handover: Handover::new(vec![listener], lock),
     }
 }
 
@@ -71,9 +71,25 @@ fn named(command: &Command) -> OsString {
     value.unwrap().to_owned()
 }
 
+/// Every listener's descriptor `value` names, then the lock's.
+fn all_numbers(value: &OsString) -> (Vec<RawFd>, RawFd) {
+    let mut numbers: Vec<RawFd> = value
+        .to_str()
+        .unwrap()
+        .split(',')
+        .map(|number| number.parse().unwrap())
+        .collect();
+    let lock = numbers.pop().unwrap();
+    (numbers, lock)
+}
+
+/// The one listener's descriptor `value` names, then the lock's.
 fn numbers(value: &OsString) -> (RawFd, RawFd) {
-    let (listener, lock) = value.to_str().unwrap().split_once(',').unwrap();
-    (listener.parse().unwrap(), lock.parse().unwrap())
+    let (listeners, lock) = all_numbers(value);
+    let [listener] = listeners[..] else {
+        panic!("one listener: {value:?}");
+    };
+    (listener, lock)
 }
 
 fn closes_on_exec(descriptor: RawFd) -> bool {
@@ -131,9 +147,12 @@ fn a_hand_over_taken_is_the_listener_and_the_lock_that_were_passed() {
     let taken = Handover::take(&value, &relay.lock_path).unwrap();
     assert!(closes_on_exec(listener));
     assert!(closes_on_exec(lock));
-    let (listener, lock) = taken.into_parts();
+    let (listeners, lock) = taken.into_parts();
+    let [listener] = &listeners[..] else {
+        panic!("one listener");
+    };
     assert_eq!(listener.local_address().unwrap(), relay.address);
-    accepts(&listener);
+    accepts(listener);
     drop(early);
     assert!(busy(&relay.lock_path));
     drop(lock);
@@ -144,15 +163,56 @@ fn refused(value: &str, lock: &Path) -> io::Error {
     Handover::take(OsString::from(value).as_os_str(), lock).unwrap_err()
 }
 
-/// A value that is not two descriptors is refused as invalid input.
+/// A value that is not at least one listener's descriptor and the lock's
+/// is refused as invalid input.
 #[test]
-fn a_value_that_names_no_two_descriptors_is_refused() {
+fn a_value_that_names_no_listener_and_lock_is_refused() {
     let error = refused("3", Path::new("/nowhere"));
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(
         error.to_string(),
-        "CLIMON2_RELAY_HANDOVER does not name two descriptors: \"3\""
+        "CLIMON2_RELAY_HANDOVER does not name a listener and a lock: \"3\""
     );
+}
+
+/// A relay that listens on several addresses hands every listener over,
+/// in order, with the lock: each is taken back whole and accepts a dial
+/// made before the hand-over.
+#[test]
+fn every_listener_is_handed_over_with_the_lock() {
+    let _inheriting = INHERITING.lock().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let lock_path = folder.path().join("relay.lock");
+    let lock = held(&lock_path);
+    let listeners: Vec<_> = (0..2)
+        .map(|_| link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap())
+        .collect();
+    let addresses: Vec<_> = listeners
+        .iter()
+        .map(|listener| listener.local_address().unwrap())
+        .collect();
+    let early: Vec<_> = addresses
+        .iter()
+        .map(|address| TcpStream::connect_timeout(address, WAIT).unwrap())
+        .collect();
+    let mut command = Command::new("/bin/true");
+    Handover::new(listeners, lock).pass(&mut command).unwrap();
+    let value = named(&command);
+    let (numbers, lock) = all_numbers(&value);
+    assert_eq!(numbers.len(), 2, "{value:?}");
+
+    let (taken, _lock) = Handover::take(&value, &lock_path).unwrap().into_parts();
+    for descriptor in numbers.iter().chain([&lock]) {
+        assert!(closes_on_exec(*descriptor));
+    }
+    let taken_addresses: Vec<_> = taken
+        .iter()
+        .map(|listener| listener.local_address().unwrap())
+        .collect();
+    assert_eq!(taken_addresses, addresses);
+    taken.iter().for_each(accepts);
+    drop(early);
+    assert!(busy(&lock_path));
 }
 
 /// Descriptors that are not a listener, or not the lock, are refused, and
@@ -179,7 +239,10 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
             format!("descriptor {descriptor} is not a listening TCP socket")
         );
     }
-    for descriptor in [plain.as_raw_fd(), another_open.as_raw_fd(), listener] {
+    // The listener named as the lock too is named twice: no value at all.
+    let error = refused(&format!("{listener},{listener}"), path);
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    for descriptor in [plain.as_raw_fd(), another_open.as_raw_fd()] {
         let error = refused(&format!("{listener},{descriptor}"), path);
         assert_eq!(
             error.to_string(),
@@ -193,8 +256,8 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     plain.metadata().unwrap();
     another_open.metadata().unwrap();
     connected.peer_addr().unwrap();
-    let (listener, _lock) = Handover::take(&value, path).unwrap().into_parts();
-    accepts(&listener);
+    let (listeners, _lock) = Handover::take(&value, path).unwrap().into_parts();
+    listeners.iter().for_each(accepts);
     assert!(busy(path));
 }
 

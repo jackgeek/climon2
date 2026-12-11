@@ -43,25 +43,25 @@ use windows_sys::Win32::{
     },
 };
 
-/// The environment variable that names the handed-over handles: the
-/// listener's, a comma, then the lock's, each in decimal.
+/// The environment variable that names the handed-over handles: each
+/// listener's, then the lock's, each in decimal, a comma between each two.
 pub const VARIABLE: &str = "CLIMON2_RELAY_HANDOVER";
 
-/// A relay's listener and its home's lock, on their way to the relay that
+/// A relay's listeners and its home's lock, on their way to the relay that
 /// takes its place.
 #[derive(Debug)]
 pub struct Handover {
-    listener: LinkListener,
+    listeners: Vec<LinkListener>,
     lock: Held,
 }
 
 impl Handover {
-    pub fn new(listener: LinkListener, lock: Held) -> Self {
-        Self { listener, lock }
+    pub fn new(listeners: Vec<LinkListener>, lock: Held) -> Self {
+        Self { listeners, lock }
     }
 
-    pub fn into_parts(self) -> (LinkListener, Held) {
-        (self.listener, self.lock)
+    pub fn into_parts(self) -> (Vec<LinkListener>, Held) {
+        (self.listeners, self.lock)
     }
 
     /// Starts `command`'s program in this console, with this process's
@@ -74,15 +74,23 @@ impl Handover {
         if let Err(error) = crate::handoff::wait_through_console_events() {
             return error;
         }
-        let socket = self.listener.into_socket();
+        let sockets: Vec<_> = self
+            .listeners
+            .into_iter()
+            .map(LinkListener::into_socket)
+            .collect();
         let lock = self.lock.into_file();
-        let handed = [socket.as_raw_socket() as RawHandle, lock.as_raw_handle()];
-        command.env(VARIABLE, value(handed[0], handed[1]));
+        let handed: Vec<RawHandle> = sockets
+            .iter()
+            .map(|socket| socket.as_raw_socket() as RawHandle)
+            .chain([lock.as_raw_handle()])
+            .collect();
+        command.env(VARIABLE, value(&handed));
         let child = handed
             .iter()
             .try_for_each(|handle| inheritable(*handle, true))
             .and_then(|()| create(&command, &handed));
-        drop((socket, lock));
+        drop((sockets, lock));
         match child {
             Ok(process) => crate::process::exit(waited(&process)),
             Err(error) => error,
@@ -95,44 +103,53 @@ impl Handover {
     /// later. A value that names anything else is an error, and leaves every
     /// handle it named open and untouched.
     pub fn take(value: &OsStr, lock: &Path) -> io::Result<Self> {
-        let (listener, held) = named(value)?;
+        let (listeners, held) = named(value)?;
         // A handed socket is checked through Winsock, which nothing in a new
         // process has started yet.
         started_winsock()?;
-        let (socket, file) = checked(listener, held, lock)?;
-        Self::kept(socket, file)
+        let (sockets, file) = checked(&listeners, held, lock)?;
+        Self::kept(sockets, file)
     }
 
-    /// The hand-over of `socket` and `file`, once both have proved to be
+    /// The hand-over of `sockets` and `file`, once all have proved to be
     /// what they are named as: no program this process starts later gets
-    /// either.
-    fn kept(socket: TcpListener, file: File) -> io::Result<Self> {
-        inheritable(socket.as_raw_socket() as RawHandle, false)?;
+    /// any.
+    fn kept(sockets: Vec<TcpListener>, file: File) -> io::Result<Self> {
         inheritable(file.as_raw_handle(), false)?;
-        Ok(Self {
-            listener: LinkListener::from_handed(socket)?,
-            lock: Held::from_handed(file),
-        })
+        let lock = Held::from_handed(file);
+        let mut listeners = Vec::new();
+        for socket in sockets {
+            inheritable(socket.as_raw_socket() as RawHandle, false)?;
+            listeners.push(LinkListener::from_handed(socket)?);
+        }
+        Ok(Self { listeners, lock })
     }
 }
 
-/// The handed `listener` and `held` handles, owned, once the first has
-/// proved to be a listening socket and the second an open of the lock file
-/// at `lock` while its lock is held. Either refused leaves both open.
-fn checked(listener: RawHandle, held: RawHandle, lock: &Path) -> io::Result<(TcpListener, File)> {
-    // The relay that restarted handed both handles to this process. Each
-    // stays unowned, so open, until both have proved to be what they are
+/// The handed `listeners` and `held` handles, owned, once each of the
+/// first has proved to be a listening socket and the second an open of the
+/// lock file at `lock` while its lock is held. Any refused leaves all open.
+fn checked(
+    listeners: &[RawHandle],
+    held: RawHandle,
+    lock: &Path,
+) -> io::Result<(Vec<TcpListener>, File)> {
+    // The relay that restarted handed every handle to this process. Each
+    // stays unowned, so open, until all have proved to be what they are
     // named as.
-    let (socket, file) = unsafe {
-        (
-            ManuallyDrop::new(TcpListener::from_raw_socket(listener as u64)),
-            ManuallyDrop::new(File::from_raw_handle(held)),
-        )
+    let (sockets, file) = unsafe {
+        let sockets: Vec<_> = listeners
+            .iter()
+            .map(|listener| ManuallyDrop::new(TcpListener::from_raw_socket(*listener as u64)))
+            .collect();
+        (sockets, ManuallyDrop::new(File::from_raw_handle(held)))
     };
-    LinkListener::check_handed(&socket)?;
+    for socket in &sockets {
+        LinkListener::check_handed(socket)?;
+    }
     Held::check_handed(&file, lock)?;
     Ok((
-        ManuallyDrop::into_inner(socket),
+        sockets.into_iter().map(ManuallyDrop::into_inner).collect(),
         ManuallyDrop::into_inner(file),
     ))
 }
@@ -147,10 +164,14 @@ fn started_winsock() -> io::Result<()> {
     }
 }
 
-/// [`VARIABLE`]'s value for the listener's handle `listener` and the lock's
-/// `lock`.
-fn value(listener: RawHandle, lock: RawHandle) -> String {
-    format!("{},{}", listener as usize, lock as usize)
+/// [`VARIABLE`]'s value for `handed`: each listener's handle, then the
+/// lock's.
+fn value(handed: &[RawHandle]) -> String {
+    let numbers: Vec<_> = handed
+        .iter()
+        .map(|handle| (*handle as usize).to_string())
+        .collect();
+    numbers.join(",")
 }
 
 /// Whether a program this process starts with inheritance on gets `handle`.
@@ -160,35 +181,47 @@ fn inheritable(handle: RawHandle, inherit: bool) -> io::Result<()> {
     check(unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flag) })
 }
 
-/// The listener's and the lock's handles `value` names; a value that names
-/// no two is invalid input.
-fn named(value: &OsStr) -> io::Result<(RawHandle, RawHandle)> {
+/// The listeners' and the lock's handles `value` names; a value that names
+/// no listener and lock is invalid input.
+fn named(value: &OsStr) -> io::Result<(Vec<RawHandle>, RawHandle)> {
     handles(value).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{VARIABLE} does not name two handles: {value:?}"),
+            format!("{VARIABLE} does not name a listener and a lock: {value:?}"),
         )
     })
 }
 
-/// The listener's and the lock's handles in `value`: two numbers that are
-/// not zero, a comma between them.
-fn handles(value: &OsStr) -> Option<(RawHandle, RawHandle)> {
-    let (listener, lock) = value.to_str()?.split_once(',')?;
-    let number = |text: &str| {
-        text.parse::<usize>()
-            .ok()
-            .filter(|number| *number != 0)
+/// The listeners' and the lock's handles in `value`: at least two numbers
+/// that are not zero, none twice, a comma between each two, the lock's last.
+fn handles(value: &OsStr) -> Option<(Vec<RawHandle>, RawHandle)> {
+    let number = |text: &str| text.parse::<usize>().ok().filter(|number| *number != 0);
+    let mut numbers = value
+        .to_str()?
+        .split(',')
+        .map(number)
+        .collect::<Option<Vec<_>>>()?;
+    let mut sorted = numbers.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if numbers.len() < 2 || sorted.len() != numbers.len() {
+        return None;
+    }
+    let lock = numbers.pop()? as RawHandle;
+    Some((
+        numbers
+            .into_iter()
             .map(|number| number as RawHandle)
-    };
-    Some((number(listener)?, number(lock)?))
+            .collect(),
+        lock,
+    ))
 }
 
 /// Starts `command`'s program in this console with inheritance limited to
 /// `handed` and the standard handles; the new process, running.
 fn create(
     command: &Command,
-    handed: &[RawHandle; 2],
+    handed: &[RawHandle],
 ) -> io::Result<std::os::windows::io::OwnedHandle> {
     let program = Path::new(command.get_program());
     let mut line = command_line(std::iter::once(program.as_os_str()).chain(command.get_args()));
@@ -229,7 +262,7 @@ fn create(
 
 /// The handles the new program gets: `handed`, then each of `standard`
 /// that is open and not already among them, made inheritable.
-fn inherited(handed: &[RawHandle; 2], standard: [RawHandle; 3]) -> io::Result<Vec<RawHandle>> {
+fn inherited(handed: &[RawHandle], standard: [RawHandle; 3]) -> io::Result<Vec<RawHandle>> {
     let mut inherited: Vec<RawHandle> = handed.to_vec();
     for handle in standard.into_iter().filter(|handle| usable(*handle)) {
         if !inherited.contains(&handle) {
@@ -307,20 +340,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_value_names_two_handles_that_are_not_zero() {
-        let named = |text: &str| handles(OsStr::new(text)).map(|(a, b)| (a as usize, b as usize));
-        assert_eq!(named("4,8"), Some((4, 8)));
-        assert_eq!(named("1180,2724"), Some((1180, 2724)));
+    fn a_value_names_listeners_and_a_lock_that_are_not_zero() {
+        let named = |text: &str| {
+            handles(OsStr::new(text)).map(|(listeners, lock)| {
+                let listeners: Vec<_> = listeners.iter().map(|handle| *handle as usize).collect();
+                (listeners, lock as usize)
+            })
+        };
+        assert_eq!(named("4,8"), Some((vec![4], 8)));
+        assert_eq!(named("1180,2724"), Some((vec![1180], 2724)));
+        assert_eq!(named("4,8,12"), Some((vec![4, 8], 12)));
         for refused in [
-            "", "4", "4,", ",8", "4;8", "0,8", "4,0", "a,8", "4,8,12", "-4,8",
+            "", "4", "4,", ",8", "4;8", "0,8", "4,0", "a,8", "-4,8", "4,4", "4,8,4",
         ] {
             assert_eq!(named(refused), None, "{refused:?}");
         }
     }
 
     #[test]
-    fn a_value_is_the_two_handles_in_decimal() {
-        assert_eq!(value(1180 as RawHandle, 2724 as RawHandle), "1180,2724");
+    fn a_value_is_the_handles_in_decimal() {
+        assert_eq!(value(&[1180 as RawHandle, 2724 as RawHandle]), "1180,2724");
+        assert_eq!(
+            value(&[4 as RawHandle, 1180 as RawHandle, 2724 as RawHandle]),
+            "4,1180,2724"
+        );
         let error = named(OsStr::new("x")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(error.to_string().starts_with(VARIABLE), "{error}");
@@ -385,7 +428,7 @@ mod tests {
         for handle in handles {
             inheritable(handle, true).unwrap();
         }
-        let kept = Handover::kept(socket, file).unwrap();
+        let kept = Handover::kept(vec![socket], file).unwrap();
         for handle in handles {
             assert!(!inherits(handle));
         }

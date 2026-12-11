@@ -43,7 +43,7 @@ on:
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | `r` | `[-f]` |
 
@@ -73,7 +73,7 @@ things to different commands: `-n` is `--nested` for `exec` and `--name` for
 | `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
-| `relay` | `-l, --listen <ip>:<port>` | The address to listen on (default: the last one used, at first 127.0.0.1:7222) |
+| `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 
 ```sh
@@ -95,7 +95,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]
+usage: c2 relay [-f] [-l <ip>:<port>]...
 Run 'c2 relay --help' for more.
 ```
 

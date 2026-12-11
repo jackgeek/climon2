@@ -30,8 +30,8 @@ use std::{fs::File, io, net::SocketAddr};
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct View {
-    /// The address the listener is bound to.
-    pub(crate) address: SocketAddr,
+    /// The address each listener is bound to, in the order given.
+    pub(crate) addresses: Vec<SocketAddr>,
     /// The link invitation, while it is live.
     pub(crate) invitation: Option<Live>,
     /// The relay's links.
@@ -113,7 +113,7 @@ fn idle(view: &View) -> (String, Color, String) {
     let firewall = ["", " · Windows Defender Firewall may block it"][usize::from(view.firewall)];
     let detail = format!(
         " {open}{}{firewall} · {count} hub monitor{plural} remembered",
-        view.address
+        crate::start::listed(&view.addresses)
     );
     (state.to_owned(), colour, detail)
 }
@@ -161,7 +161,10 @@ fn detail(linked: &Hub, wall: u64) -> String {
 /// relay listens on for the hub monitor's redial (RT7).
 fn dropped(lost: &Lost, view: &View) -> String {
     let ago = moments::span(view.wall.saturating_sub(lost.since));
-    format!(" Dropped {ago} ago · {}", view.address)
+    format!(
+        " Dropped {ago} ago · {}",
+        crate::start::listed(&view.addresses)
+    )
 }
 
 /// Draws `view` over the whole of `area`: the status bar on the top row,
@@ -267,7 +270,7 @@ mod tests {
 
     fn view(state: State) -> View {
         View {
-            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+            addresses: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))],
             invitation: None,
             links: Shown {
                 state,
@@ -534,10 +537,27 @@ mod tests {
     #[test]
     fn an_ipv6_address_is_shown_in_brackets_with_its_port() {
         let view = View {
-            address: SocketAddr::from((Ipv6Addr::LOCALHOST, 41000)),
+            addresses: vec![SocketAddr::from((Ipv6Addr::LOCALHOST, 41000))],
             ..view(State::Listening)
         };
         assert!(top(&view)[1].starts_with(" [::1]:41000 · "));
+    }
+
+    /// A relay that listens on several addresses shows each, in order.
+    #[test]
+    fn every_address_listened_on_is_shown() {
+        let view = View {
+            addresses: vec![
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+                SocketAddr::from((Ipv6Addr::LOCALHOST, 7222)),
+            ],
+            ..view(State::Listening)
+        };
+        assert!(
+            top(&view)[1].starts_with(" 127.0.0.1:7222, [::1]:7222 · "),
+            "{:?}",
+            top(&view)
+        );
     }
 
     /// A terminal of one row keeps the status bar; of two, the status bar

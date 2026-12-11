@@ -29,7 +29,7 @@ const COLS: u16 = 60;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 const USAGE: &str = "climon2: error: wrong arguments for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]
+usage: c2 relay [-f] [-l <ip>:<port>]...
 Run 'c2 relay --help' for more.
 ";
 
@@ -530,6 +530,42 @@ fn a_relay_with_no_flag_listens_where_the_last_one_did() {
         return;
     }
     panic!("the first relay's port was taken on each of {PORT_ATTEMPTS} tries");
+}
+
+/// RLY-03 (CM3): `--listen` repeated listens on every address given, an
+/// IPv4 and an IPv6 loopback together: the screen shows each, and each
+/// takes a connection. The IPv6 part is skipped on a host without an IPv6
+/// loopback.
+#[test]
+fn a_relay_listens_on_an_ipv4_and_an_ipv6_address_together() {
+    if TcpListener::bind("[::1]:0").is_err() {
+        eprintln!("skipped: this host has no IPv6 loopback");
+        return;
+    }
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0", "--listen", "[::1]:0"]);
+    let addresses = |screen: &str| -> Option<Vec<SocketAddr>> {
+        let detail = screen.lines().nth(1)?.trim().split(" · ").next()?;
+        detail
+            .split(", ")
+            .map(|address| address.parse().ok())
+            .collect()
+    };
+    let shown = std::cell::RefCell::new(None);
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            *shown.borrow_mut() = addresses(screen).filter(|_| drawn(screen));
+            shown.borrow().is_some()
+        })
+        .unwrap_or_else(|_| panic!("not listening:\n{}", terminal.screen()));
+    let shown = shown.into_inner().unwrap();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[0].is_ipv4() && shown[1].is_ipv6(), "{shown:?}");
+    for address in &shown {
+        TcpStream::connect_timeout(address, TIMEOUT).expect("every address is listened on");
+    }
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
 }
 
 /// RLY-03 (CM3): with no flag and nothing remembered the relay listens on

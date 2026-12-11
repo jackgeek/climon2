@@ -13,7 +13,7 @@
 use climon2_platform::{
     handover::{Handover, VARIABLE},
     home_lock::{self, Held, Taken},
-    link_socket,
+    link_socket::{self, LinkListener},
 };
 use std::{
     env, fs, io,
@@ -58,17 +58,26 @@ fn lock_path(folder: &Path) -> PathBuf {
     folder.join("links").join("relay.lock")
 }
 
-/// The old relay: listens on loopback, takes the lock, writes the address,
-/// and hands both to the new relay, a copy of this binary. Returns only if
-/// the hand-over failed.
+/// The old relay: listens on two loopback addresses, takes the lock,
+/// writes the addresses, and hands all three to the new relay, a copy of
+/// this binary. Returns only if the hand-over failed.
 fn old(name: &str, folder: &Path) {
     climon2_platform::private::private_directory(&folder.join("links")).unwrap();
     let lock = held(&lock_path(folder));
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap();
-    fs::write(folder.join("address"), address.to_string()).unwrap();
-    let error = Handover::new(listener, lock).replace(copy(name, "new", folder));
+    let listeners: Vec<_> = (0..2)
+        .map(|_| link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap())
+        .collect();
+    fs::write(folder.join("address"), addresses(&listeners)).unwrap();
+    let error = Handover::new(listeners, lock).replace(copy(name, "new", folder));
     panic!("the hand-over failed: {error}");
+}
+
+/// Each of `listeners`' addresses, a line each.
+fn addresses(listeners: &[LinkListener]) -> String {
+    listeners
+        .iter()
+        .map(|listener| format!("{}\n", listener.local_address().unwrap()))
+        .collect()
 }
 
 /// The new relay: takes the hand-over, finds the home locked and the port
@@ -76,15 +85,16 @@ fn old(name: &str, folder: &Path) {
 fn new(folder: &Path) -> ! {
     let value = env::var_os(VARIABLE).expect("the hand-over is named");
     let handover = Handover::take(&value, &lock_path(folder)).unwrap();
-    let (listener, _lock) = handover.into_parts();
-    let address = listener.local_address().unwrap();
+    let (listeners, _lock) = handover.into_parts();
     assert_eq!(
         fs::read_to_string(folder.join("address")).unwrap(),
-        address.to_string()
+        addresses(&listeners)
     );
     assert!(busy(&lock_path(folder)), "the home is locked");
-    let _dial = TcpStream::connect(address).unwrap();
-    listener.accept(WAIT).unwrap();
+    for listener in &listeners {
+        let _dial = TcpStream::connect(listener.local_address().unwrap()).unwrap();
+        listener.accept(WAIT).unwrap();
+    }
     fs::write(folder.join("taken"), "taken").unwrap();
     std::process::exit(STATUS as i32)
 }

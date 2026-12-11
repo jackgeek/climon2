@@ -71,7 +71,7 @@ fn pair(live: &Live, view: &View) -> Vec<String> {
     let attempts = ["attempts", "attempt"][usize::from(left == 1)];
     let mut lines = vec![
         format!("PIN {}", live.pin),
-        format!("Address {} (a hint)", view.address),
+        format!("Address {} (a hint)", crate::start::listed(&view.addresses)),
         format!(
             "Expires in {} · {left} {attempts} left",
             moments::left(live.left.as_secs())
@@ -171,7 +171,7 @@ mod tests {
 
     fn view() -> View {
         View {
-            address: (Ipv4Addr::LOCALHOST, 7222).into(),
+            addresses: vec![(Ipv4Addr::LOCALHOST, 7222).into()],
             invitation: None,
             links: Shown {
                 state: State::Listening,

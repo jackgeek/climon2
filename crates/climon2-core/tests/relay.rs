@@ -73,22 +73,28 @@ fn a_host_name_or_a_missing_port_is_no_listen_value() {
 /// CM1: `relay` and its shortcut `r` take nothing, or `--listen` and its
 /// value.
 #[test]
-fn relay_and_r_take_no_arguments_or_one_listen_flag() {
+fn relay_and_r_take_no_arguments_or_listen_flags() {
+    let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, 9000));
     for name in ["relay", "r"] {
         assert_eq!(
             parse(&[name]).unwrap(),
-            CliArgs::Relay(RelayArgs { listen: None })
+            CliArgs::Relay(RelayArgs { listen: vec![] })
         );
         assert_eq!(
             parse(&[name, "--listen", "0.0.0.0:0"]).unwrap(),
             CliArgs::Relay(RelayArgs {
-                listen: Some(v4([0, 0, 0, 0], 0))
+                listen: vec![v4([0, 0, 0, 0], 0)]
             })
         );
         assert_eq!(
             parse(&[name, "--listen", "[::1]:9000"]).unwrap(),
+            CliArgs::Relay(RelayArgs { listen: vec![v6] })
+        );
+        // Repeated, in either form, each address in the order given.
+        assert_eq!(
+            parse(&[name, "-l", "127.0.0.1:7222", "--listen", "[::1]:9000"]).unwrap(),
             CliArgs::Relay(RelayArgs {
-                listen: Some(SocketAddr::from((Ipv6Addr::LOCALHOST, 9000)))
+                listen: vec![v4([127, 0, 0, 1], 7222), v6]
             })
         );
     }
@@ -108,9 +114,11 @@ fn an_unknown_flag_or_a_malformed_listen_is_a_usage_error() {
         &["--listen", ""],
         &["--listen=127.0.0.1:7222"],
         &["--listen", "127.0.0.1:7222", "extra"],
-        &["--listen", "127.0.0.1:7222", "--listen", "127.0.0.1:7223"],
         &["127.0.0.1:7222"],
-        &["-l", "127.0.0.1:7222", "-l", "127.0.0.1:7223"],
+        // One address given twice.
+        &["--listen", "127.0.0.1:7222", "--listen", "127.0.0.1:7222"],
+        &["-l", "[::1]:1", "-l", "127.0.0.1:7223", "-l", "[::1]:1"],
+        &["-l", "127.0.0.1:7222", "-l"],
     ] {
         for name in ["relay", "r"] {
             let args = [&[name][..], tail].concat();
@@ -135,57 +143,75 @@ fn a_listen_value_that_is_not_unicode_is_a_usage_error() {
 /// `arguments` writes, `parse` reads back unchanged.
 #[test]
 fn relay_arguments_round_trip_through_the_relay_executable() {
-    assert_eq!(RelayArgs { listen: None }.arguments(), [] as [OsString; 0]);
+    assert_eq!(
+        RelayArgs { listen: vec![] }.arguments(),
+        [] as [OsString; 0]
+    );
     let listening = RelayArgs {
-        listen: Some(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))),
+        listen: vec![
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+            v4([127, 0, 0, 1], 7222),
+        ],
     };
     assert_eq!(
         listening.arguments(),
-        ["--listen", "[::1]:0"].map(OsString::from)
+        ["--listen", "[::1]:0", "--listen", "127.0.0.1:7222"].map(OsString::from)
     );
-    for args in [RelayArgs { listen: None }, listening] {
+    for args in [RelayArgs { listen: vec![] }, listening] {
         assert_eq!(RelayArgs::parse(args.arguments()).unwrap(), args);
     }
 }
 
-/// CM2, CM3: the flag overrides the address the relay last listened on,
-/// and the default applies only when neither is there.
+/// CM2, CM3: the flags override the addresses the relay last listened on,
+/// and the default applies alone only when neither is there.
 #[test]
-fn the_flag_overrides_the_remembered_address_which_overrides_the_default() {
-    let flag = v4([10, 0, 0, 1], 1);
-    let remembered = v4([10, 0, 0, 2], 2);
-    let given = |listen| RelayArgs { listen };
-    assert_eq!(given(None).listen(None), v4([127, 0, 0, 1], 7222));
-    assert_eq!(given(None).listen(Some(remembered)), remembered);
-    assert_eq!(given(Some(flag)).listen(None), flag);
-    assert_eq!(given(Some(flag)).listen(Some(remembered)), flag);
+fn the_flags_override_the_remembered_addresses_which_override_the_default() {
+    let flags = vec![v4([10, 0, 0, 1], 1), v4([10, 0, 0, 3], 3)];
+    let remembered = vec![
+        v4([10, 0, 0, 2], 2),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 2)),
+    ];
+    let given = |listen: &Vec<SocketAddr>| RelayArgs {
+        listen: listen.clone(),
+    };
+    let none = Vec::new();
+    assert_eq!(given(&none).listen(None), [v4([127, 0, 0, 1], 7222)]);
+    assert_eq!(given(&none).listen(Some(remembered.clone())), remembered);
+    assert_eq!(given(&flags).listen(None), flags);
+    assert_eq!(given(&flags).listen(Some(remembered)), flags);
 }
 
-/// CM3: the remembered address is the flag's form, alone on its line. A
-/// file that holds anything else remembers nothing, so the default applies.
+/// CM3: the remembered addresses are listen values, one to a line, none
+/// twice. A file that holds anything else remembers nothing, so the
+/// default applies.
 #[test]
-fn a_remembered_address_is_read_back_and_anything_else_is_none() {
+fn remembered_addresses_are_read_back_and_anything_else_is_none() {
+    let v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
     assert_eq!(
         relay::remembered_listen(b"192.168.1.20:7300\n"),
-        Some(v4([192, 168, 1, 20], 7300))
+        Some(vec![v4([192, 168, 1, 20], 7300)])
     );
     assert_eq!(
-        relay::remembered_listen(b"[::]:0"),
-        Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)))
+        relay::remembered_listen(b"127.0.0.1:7222\n[::]:0\n"),
+        Some(vec![v4([127, 0, 0, 1], 7222), v6])
     );
     for bad in [
         &b""[..],
+        b"\n",
         b"localhost:7222",
         b"127.0.0.1",
         b"\xff\xfe",
         b"127.0.0.1:7222 127.0.0.1:7223",
+        b"127.0.0.1:7222\nlocalhost:1\n",
+        b"127.0.0.1:7222\n127.0.0.1:7222\n",
+        b"127.0.0.1:7222\n\n[::]:0\n",
     ] {
         assert_eq!(relay::remembered_listen(bad), None, "{bad:?}");
     }
-    let address = v4([0, 0, 0, 0], 7222);
+    let addresses = [v4([0, 0, 0, 0], 7222), v6];
     assert_eq!(
-        relay::remembered_listen(relay::remembered_text(address).as_bytes()),
-        Some(address)
+        relay::remembered_listen(relay::remembered_text(&addresses).as_bytes()),
+        Some(addresses.to_vec())
     );
 }
 
@@ -287,10 +313,17 @@ fn the_links_folder_is_in_the_climon2_home() {
 fn help_shows_relay_and_its_flag() {
     let relay = cli::help(Some("relay"));
     assert!(
-        relay.starts_with("usage: c2 relay [-f] [-l <ip>:<port>]\n"),
+        relay.starts_with("usage: c2 relay [-f] [-l <ip>:<port>]...\n"),
         "{relay}"
     );
     assert!(relay.contains("  -l, --listen <ip>:<port>  "), "{relay}");
+    assert!(relay.contains("(can be repeated)"), "{relay}");
+    // Only a flag that can be repeated says so.
+    let list = cli::help(Some("list"));
+    assert!(
+        !list.contains("repeated") && !list.contains("]..."),
+        "{list}"
+    );
     let monitor = cli::help(Some("m"));
     assert!(
         monitor.starts_with("usage: c2 monitor [-f] [<verb>]\n"),
