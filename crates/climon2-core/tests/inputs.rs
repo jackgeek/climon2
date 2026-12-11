@@ -166,7 +166,7 @@ fn exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal() 
 #[test]
 fn exec_rejects_any_other_flag_before_the_command() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    for exec_name in ["exec", "e"] {
+    for exec_name in ["exec", "x"] {
         for tail in [
             &["--unknown", "make"][..],
             &["--unknown"],
@@ -235,14 +235,15 @@ fn attach_and_kill_accept_short_selectors_but_not_empty_or_extra_arguments() {
     }
 }
 
-/// #74 (INP-01 derived refusal): bare `monitor`, or a prefix of it such as
-/// `m` or `mon`, starts the monitor. #501 (CM6): it gains the verb `pair`,
-/// or `p`, and every other argument after it is a usage error (2).
+/// #74 (INP-01 derived refusal): bare `monitor`, or its shortcut `m`, starts
+/// the monitor. #501 (CM6): it gains the verb `pair`, or `p`, and every other
+/// argument after it is a usage error (2). #287: the old alias `mon` is gone
+/// and is a usage error too.
 ///
 /// CMD-01 (Contract): bare `c2 monitor` starts the monitor.
 #[test]
-fn issue74_monitor_and_its_prefixes_start_the_monitor() {
-    for monitor in ["monitor", "m", "mon"] {
+fn issue74_monitor_and_m_start_the_monitor_and_mon_is_gone() {
+    for monitor in ["monitor", "m"] {
         assert_eq!(
             CliArgs::parse([monitor].map(OsString::from)).unwrap(),
             CliArgs::Monitor(MonitorArgs::Start)
@@ -252,7 +253,7 @@ fn issue74_monitor_and_its_prefixes_start_the_monitor() {
         &["monitor", "extra"][..],
         &["m", ""],
         &["m", "--help", "list"],
-        &["monitors"],
+        &["mon"],
     ] {
         assert_eq!(
             CliArgs::parse(bad.iter().map(OsString::from))
@@ -665,7 +666,7 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     for tail in [
         &["exec", "make", "test"][..],
         &["exec", "--detached", "make"],
-        &["e", "--keep", "--", "--force"],
+        &["x", "--keep", "--", "--force"],
         &["attach", "01234567"],
         &["a", "ABCDE-F0"],
         &["kill", "01234567"],
@@ -712,14 +713,14 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     };
     for (args, start) in [
         (&["exec", "--force", "--nested", "cmd"][..], Start::Ordinary),
-        (&["e", "-n", "--force", "cmd"], Start::Ordinary),
+        (&["x", "-n", "--force", "cmd"], Start::Ordinary),
         (&["exec", "--keep", "--force", "-n", "cmd"], Start::Kept),
         (
-            &["e", "--nested", "--detached", "--force", "--", "cmd"],
+            &["x", "--nested", "--detached", "--force", "--", "cmd"],
             Start::Detached,
         ),
         (
-            &["e", "--force", "--detached", "-n", "--keep", "cmd"],
+            &["x", "--force", "--detached", "-n", "--keep", "cmd"],
             Start::Detached,
         ),
     ] {
@@ -907,7 +908,7 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
 
 /// #287: each command and its single-letter shortcut, as the spec lists them.
 const SHORTCUTS: [(&str, &str); 7] = [
-    ("exec", "e"),
+    ("exec", "x"),
     ("attach", "a"),
     ("kill", "k"),
     ("list", "l"),
@@ -1014,7 +1015,7 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
     };
     let (ordinary, kept, detached) = (Start::Ordinary, Start::Kept, Start::Detached);
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
-    for exec_name in ["exec", "e"] {
+    for exec_name in ["exec", "x"] {
         for (tail, expected) in [
             (
                 &["--nested", "cmd"][..],
@@ -1056,7 +1057,7 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
             assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
         }
     }
-    assert!(cli::help(Some("e")).contains("[-f] [-k] [-d] [-n] [--] <command>"));
+    assert!(cli::help(Some("x")).contains("[-f] [-k] [-d] [-n] [--] <command>"));
 }
 
 /// #139: only a warned nested start shows anything: the warning, and for a

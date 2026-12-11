@@ -1,7 +1,7 @@
 //! Short flags, clusters, per-command help and usage problems, driven from
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
-    cli::{self, CliArgs, CommandArgs, Problem, flags, names},
+    cli::{self, CliArgs, CommandArgs, Problem, flags},
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
@@ -78,16 +78,16 @@ fn a_commands_flags_are_each_written_one_way() {
 fn short_flags_cluster() {
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
     assert_eq!(
-        parse(&["e", "-kd", "cmd"]).unwrap(),
+        parse(&["x", "-kd", "cmd"]).unwrap(),
         exec(Start::Detached, warned, "cmd", &[])
     );
     assert_eq!(
-        parse(&["e", "-kn", "cmd", "-d"]).unwrap(),
+        parse(&["x", "-kn", "cmd", "-d"]).unwrap(),
         exec(Start::Kept, deliberate, "cmd", &["-d"])
     );
     assert_eq!(
-        parse(&["e", "-fk", "cmd"]),
-        parse(&["e", "--force", "--keep", "cmd"])
+        parse(&["x", "-fk", "cmd"]),
+        parse(&["x", "--force", "--keep", "cmd"])
     );
     assert_eq!(
         parse(&["r", "-fl", "1.2.3.4:5"]).unwrap(),
@@ -114,30 +114,30 @@ fn a_repeated_exec_option_is_the_command_in_any_form() {
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
     for (args, expected) in [
         (
-            &["e", "-n", "-n", "cmd"][..],
+            &["x", "-n", "-n", "cmd"][..],
             exec(Start::Ordinary, deliberate, "-n", &["cmd"]),
         ),
         (
-            &["e", "-k", "-kd", "cmd"],
+            &["x", "-k", "-kd", "cmd"],
             exec(Start::Kept, warned, "-kd", &["cmd"]),
         ),
         (
-            &["e", "-nn", "cmd"],
+            &["x", "-nn", "cmd"],
             exec(Start::Ordinary, warned, "-nn", &["cmd"]),
         ),
-        (&["e", "--keep", "-k"], exec(Start::Kept, warned, "-k", &[])),
+        (&["x", "--keep", "-k"], exec(Start::Kept, warned, "-k", &[])),
     ] {
         assert_eq!(parse(args).unwrap(), expected, "{args:?}");
     }
 }
 
 /// `-h` or `--help` alone after a command is that command's help, under its
-/// name or its one-letter form; with anything else it is an unknown option.
+/// name or its shortcut; with anything else it is an unknown option.
 #[test]
 fn help_after_a_command_alone_is_its_help() {
     for command in cli::subcommands() {
         let syntax = command.syntax;
-        for name in [syntax.name, names::letter(syntax.name)] {
+        for name in [syntax.name, syntax.shortcut] {
             for flag in ["-h", "--help"] {
                 assert_eq!(
                     parse(&[name, flag]).unwrap(),
@@ -156,13 +156,13 @@ fn help_after_a_command_alone_is_its_help() {
     }
 }
 
-/// `c2 -h <command>` or `c2 --help <command>`, by its name or first letter, is
+/// `c2 -h <command>` or `c2 --help <command>`, by its name or shortcut, is
 /// that command's help, as `c2 <command> -h` is.
 #[test]
 fn help_before_a_command_is_its_help() {
     for command in cli::subcommands() {
         let syntax = command.syntax;
-        for name in [syntax.name, names::letter(syntax.name)] {
+        for name in [syntax.name, syntax.shortcut] {
             for flag in ["-h", "--help"] {
                 assert_eq!(parse(&[flag, name]), parse(&[name, flag]), "{flag} {name}");
             }
@@ -213,15 +213,15 @@ fn a_usage_error_names_its_problem_and_command() {
             Problem::UnknownCommand("frob".to_owned()),
             None,
         ),
-        (&["-h", "e", "cmd"], Problem::Wrong, Some("exec")),
-        (&["-v", "e"], Problem::UnknownFlag("-v".to_owned()), None),
+        (&["-h", "x", "cmd"], Problem::Wrong, Some("exec")),
+        (&["-v", "x"], Problem::UnknownFlag("-v".to_owned()), None),
         (
-            &["e", "-h", "true"],
+            &["x", "-h", "true"],
             Problem::UnknownFlag("-h".to_owned()),
             Some("exec"),
         ),
         (
-            &["e", "-kh", "true"],
+            &["x", "-kh", "true"],
             Problem::UnknownFlag("-h".to_owned()),
             Some("exec"),
         ),

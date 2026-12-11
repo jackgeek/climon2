@@ -21,8 +21,6 @@ pub struct Usage {
 pub enum Problem {
     NoCommand,
     UnknownCommand(String),
-    /// A prefix of more than one command's name: the word, and the names.
-    AmbiguousCommand(String, Vec<&'static str>),
     /// A flag the command does not take, as written.
     UnknownFlag(String),
     /// A flag that takes a value, given without one.
@@ -45,14 +43,6 @@ impl Usage {
         Self {
             command: command.map(|command| command.syntax.name),
             problem,
-        }
-    }
-
-    /// `word`, a prefix of each of `names`.
-    pub fn ambiguous(word: &str, names: Vec<&'static str>) -> Self {
-        Self {
-            command: None,
-            problem: Problem::AmbiguousCommand(word.to_owned(), names),
         }
     }
 
@@ -82,11 +72,6 @@ impl fmt::Display for Usage {
         match &self.problem {
             Problem::NoCommand => write!(formatter, "no command given"),
             Problem::UnknownCommand(name) => write!(formatter, "unknown command '{name}'"),
-            Problem::AmbiguousCommand(word, names) => write!(
-                formatter,
-                "ambiguous command '{word}': could be {}",
-                names.join(", ")
-            ),
             Problem::UnknownFlag(flag) => write!(formatter, "unknown option '{flag}'{for}"),
             Problem::MissingValue(flag) => write!(
                 formatter,
@@ -160,7 +145,9 @@ fn command_help(command: &Subcommand) -> String {
     let syntax = &command.syntax;
     let mut text = usage_line(Some(command));
     write!(text, "\n\n{}.", syntax.summary).unwrap();
-    write!(text, " Shortcut: c2 {}", super::names::letter(syntax.name)).unwrap();
+    if !syntax.shortcut.is_empty() {
+        write!(text, " Shortcut: c2 {}", syntax.shortcut).unwrap();
+    }
     text += "\n";
     let verbs = command.verbs();
     if !verbs.is_empty() {
