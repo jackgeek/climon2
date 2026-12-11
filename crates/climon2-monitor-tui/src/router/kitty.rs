@@ -355,6 +355,27 @@ mod tests {
         assert_eq!(router.read(b"\x1b[53;5u\x1b[115;5u"), typed(b"\x13"));
     }
 
+    /// KEY-07 (pure input-router supplement, #852): on a kitty host the
+    /// palette's keys, Ctrl+P and the prefix then P, open it as on a
+    /// legacy one, and Send next key passes the next key, a command's key
+    /// or the prefix included, to the session as its legacy bytes.
+    #[test]
+    fn key_07_the_palette_keys_and_send_next_key_work_on_a_kitty_host() {
+        let mut router = kitty("Ctrl+]");
+        let palette = consumer(ConsumerCommand::Palette);
+        assert_eq!(router.read(b"\x1b[112;5u"), std::slice::from_ref(&palette));
+        assert_eq!(router.read(b"\x1b[93;5up"), std::slice::from_ref(&palette));
+        router.send_next();
+        assert_eq!(
+            router.read(b"\x1b[112;5u\x1b[112;5u"),
+            [bytes(b"\x10"), palette]
+        );
+        router.send_next();
+        assert_eq!(router.read(b"\x1b[93;5u"), typed(b"\x1d"));
+        router.send_next();
+        assert_eq!(router.read(b"\x1b[27u"), [Routed::Key(Key::Escape)]);
+    }
+
     /// KEY-03 (pure input-router supplement): with `Ctrl+[` as the prefix
     /// on a kitty host, `Ctrl+[` is the prefix and Escape is Escape, which
     /// closes a modal; the prefix then Escape sends both; the legacy Alt

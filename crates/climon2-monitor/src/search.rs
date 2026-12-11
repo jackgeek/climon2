@@ -29,7 +29,6 @@ pub struct Search {
     typed: Utf8,
     /// The bracketed paste under way, if any.
     pasting: Option<Pasting>,
-    matcher: SkimMatcherV2,
 }
 
 impl Search {
@@ -40,7 +39,6 @@ impl Search {
             limit,
             typed: Utf8::default(),
             pasting: None,
-            matcher: SkimMatcherV2::default(),
         }
     }
 
@@ -136,9 +134,13 @@ impl Search {
     pub fn matches(&self, row: &View) -> bool {
         let machine = row.machine.as_ref().map(|machine| format!("{machine} "));
         let machine = machine.unwrap_or_default();
-        let choice = format!("{} {machine}{}", row.status, row.label).to_lowercase();
-        let pattern = self.text.to_lowercase();
-        self.matcher.fuzzy_match(&choice, &pattern).is_some()
+        let choice = format!("{} {machine}{}", row.status, row.label);
+        matched(&self.text, &choice).is_some()
+    }
+
+    /// The text typed so far.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// The part of the text shown in `cells` display cells, and the
@@ -158,6 +160,29 @@ impl Search {
         }
         (clip(&self.text[start..], cells), used)
     }
+}
+
+/// Where a query matched a text: how well, and the characters it used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Matched {
+    /// Higher is closer: consecutive letters and a word's start count
+    /// most.
+    pub score: i64,
+    /// The indices, in characters, of the text's characters the query's
+    /// letters matched, in order.
+    pub letters: Vec<usize>,
+}
+
+/// Whether `query`'s characters all occur in `text` in order, ignoring
+/// case (both lowercased, so case is ignored beyond ASCII), as
+/// `fuzzy-matcher`'s `SkimMatcherV2` finds them, and how well: the
+/// ordered-subsequence matcher that the session search and the command
+/// palette share (the library's seam "Matching and the drawer search
+/// string"). Spaces count; an empty query matches everything.
+pub fn matched(query: &str, text: &str) -> Option<Matched> {
+    let (score, letters) =
+        SkimMatcherV2::default().fuzzy_indices(&text.to_lowercase(), &query.to_lowercase())?;
+    Some(Matched { score, letters })
 }
 
 /// Bytes decoded as UTF-8, one character at a time.

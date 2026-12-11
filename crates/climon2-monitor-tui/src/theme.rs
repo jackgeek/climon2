@@ -62,6 +62,14 @@ impl Theme {
             .add_modifier(modifier)
     }
 
+    /// The command palette's matched letters, `palette.match`: yellow and
+    /// bold (docs/tui/colours.md, "Theme settings").
+    pub(crate) fn palette_match(self) -> Style {
+        Style::new()
+            .fg(self.colour(Color::Yellow))
+            .add_modifier(Modifier::BOLD)
+    }
+
     /// `text`, the label of `state`, in its style: an inverted label with
     /// one space on each side in the same style.
     pub(crate) fn label(self, state: SessionState, text: &str) -> Span<'static> {
