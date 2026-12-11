@@ -996,6 +996,10 @@ fn cfg01_exec_validates_the_monitor_section_and_attach_ignores_it() {
             "tui.show_key_hints = 1",
             "tui.show_key_hints must be true or false",
         ),
+        (
+            "[[tui.status_bar.items]]\nitem = \"status\"\nwidth = 0",
+            "tui.status_bar.items[1].width must be 1 to 65535 cells or \"1%\" to \"100%\"",
+        ),
     ] {
         match ExecConfig::parse(text.as_bytes()) {
             Err(ConfigError::Invalid(detail)) => assert_eq!(detail, expected),

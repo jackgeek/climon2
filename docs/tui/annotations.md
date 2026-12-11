@@ -61,12 +61,16 @@ no bottom drawer.
   height, then the note scrolls inside it. The cap limits only the note: the
   status row, name, colour and separator always show. On a host under 8 rows
   it takes up to the host's height minus one row, and the note is one line
-  that scrolls. Under 5 rows it does not open: Edit annotations, Rename, Colour
-  and Note are unavailable with the reason `Host too small`.
+  that scrolls; on a 5-row host a message replaces the note line until the
+  next keypress, as there is no row for the message line. Under 5 rows it does
+  not open: Edit annotations, Rename, Colour and Note are unavailable with the
+  reason `Host too small`. A host that shrinks under 5 rows while it is open
+  closes it as Escape does, saving the focused field, and a `Host too small`
+  notice toast says why.
 - With chrome on, inside the status drawer's border, with only the title
   ` annotations: <label> `: the command-palette hint leaves the border while
   the editor is open and returns when it closes. With chrome off, on the tint
-  below the status bar.
+  below the status bar, which hides its command-palette hint the same way.
 - Slides down and fades the cells it covers, as
   [drawers](drawers.md#animation) describes; closing collapses it back to the
   status drawer or bar.

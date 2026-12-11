@@ -5,7 +5,8 @@
 amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
 which moved the editing from a drawer at the bottom of the host into the
-status drawer. It is part of the redesigned monitor interface
+status drawer, and by the owner's answers of 2026-12-11 on that ticket about
+small hosts and chrome off. It is part of the redesigned monitor interface
 whose design record is [`docs/tui/`](../../../tui/README.md).
 [Chrome](chrome.md) defines drawers, the status drawer and the status bar,
 chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
@@ -83,7 +84,8 @@ editor is open, and returns when the editor closes.
 5. The note, 3 lines, or fewer when the cap below leaves less room, but never
    fewer than one. The editor grows with the note up to half the host's
    height; beyond that the note scrolls inside it.
-6. The message line, only while there is a message.
+6. The message line, only while there is a message; on a 5-row host it takes
+   the note line's place, as [a small host](#layout) says below.
 
 The labels are in the default foreground, in a 7-cell column.
 
@@ -92,16 +94,27 @@ and the separator always show, even where they alone take more than half the
 host; the note grows into the space left, up to half the host's height, then
 scrolls.
 
-**With chrome off**, the status bar stays as it is, and the fields sit below
-it on the drawer [tint](chrome.md#chrome-on-and-off), with no frame. Where the
-tint cannot be made, a `─` edge in bright black runs along the bottom of the
-fields.
+**With chrome off**, the status bar stays as it is, but for its
+command-palette hint, and the fields sit below it on the drawer
+[tint](chrome.md#chrome-on-and-off), with no frame. Where the tint cannot be
+made, a `─` edge in bright black runs along the bottom of the fields. The
+status bar hides its command-palette hint while the editor is open, as the
+border does with chrome on, because the palette cannot open from inside the
+modal editor; the hint returns when the editor closes.
 
 **On a small host**, under 8 rows, where the status bar shows even with
 chrome on, the editor opens below the bar as it does with chrome off. It
 takes up to the host's height minus one row, and the note shrinks to one line
-that scrolls inside it. Under 5 rows the editor does not open: its commands
-are unavailable, as [opening](#opening) says.
+that scrolls inside it. On a host of exactly 5 rows the status bar and the
+four field rows fill the host, leaving no row for the message line: a message
+replaces the note line instead, and the note line comes back at the next
+keypress. On larger hosts the message line is as the layout above says.
+
+Under 5 rows the editor does not open: its commands are unavailable, as
+[opening](#opening) says. When the host shrinks under 5 rows while the editor
+is open, the editor closes as Escape closes it, saving the focused field, and
+a `Host too small` [notice toast](toasts.md#toasts-not-about-a-session) says
+why.
 
 ## The colour picker
 
@@ -175,13 +188,14 @@ discards it.
 
 ## Closing
 
-Escape, `exit` and the attention jump close the editor: the status drawer, or
+Escape, `exit` and the attention jump close the editor, and so does the host
+shrinking under 5 rows, as [a small host](#layout) says: the status drawer, or
 the status bar, slides back up to its usual size, uncovering the session, and
-the command-palette hint returns to the drawer's border. Any
+the command-palette hint returns to the drawer's border or the status bar. Any
 acknowledgement the session was waiting for happens once it is ready and
 unobstructed, as when the large sessions drawer closes.
 
 ## Acceptance
 
-ANN-01 to ANN-08 in the
+ANN-01 to ANN-09 in the
 [acceptance matrix](acceptance.md#annotations-editor-redesigned-interface).

@@ -88,8 +88,10 @@ available`, which is information, not a key hint, and so is 4 rows tall.
 ## Toasts not about a session
 
 The first-run toast, the notices shown while every drawer is hidden, the
-`Drawers hidden` toast at start-up, the `Bell on` and `Bell off` toasts and
-the [link toasts](#link-toasts) join the same queue and count towards the
+`Drawers hidden` toast at start-up, the `Bell on` and `Bell off` toasts, the
+`Host too small` notice raised when the host shrinks under 5 rows and closes
+the [annotations editor](annotations.md#layout), and the
+[link toasts](#link-toasts) join the same queue and count towards the
 overflow toast. A notice identical to one shown or queued is not queued again.
 
 ### Link toasts

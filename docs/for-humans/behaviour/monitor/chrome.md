@@ -106,8 +106,9 @@ sliding, until it has 8 rows again. A host under 4 rows or 5
 columns shows only the too-small screen, and the exit screen replaces
 everything during shutdown; neither shows the drawer or the bar. While the
 [annotations editor](annotations.md#layout) is open, the drawer or the bar
-grows downward over the session to hold it; on a host under 5 rows the editor
-cannot open.
+grows downward over the session to hold it, and hides its command-palette
+hint until the editor closes; on a host under 5 rows the editor cannot open,
+and one that shrinks under 5 rows closes it.
 
 ### The status drawer
 
@@ -187,7 +188,10 @@ dialog, unless a modal element is open.
 One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
 the tint cannot be made: the label in the session's colour on the left,
 then the status, control and key-mode slots, the error slot and the links
-slot as in the status drawer, and the palette hint on the right.
+slot as in the status drawer, and the palette hint on the right. While the
+[annotations editor](annotations.md#layout) is open the bar hides the hint,
+because the palette cannot open from inside it; the hint returns when the
+editor closes.
 
 ### Choosing the items
 

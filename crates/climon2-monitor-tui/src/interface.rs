@@ -124,6 +124,7 @@ impl Interface {
         let background = config.tui().theme.drawer.background;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
+        let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
             config: startup.config,
@@ -158,6 +159,7 @@ impl Interface {
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
+        screen.items(items);
         let problem = problem.map(|problem| format!("Saved key bindings: {problem}"));
         interface.started(hints, problem);
         interface.show().map(|()| interface)
