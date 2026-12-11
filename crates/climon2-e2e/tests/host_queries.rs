@@ -50,12 +50,13 @@ fn archive() -> bool {
     std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
 }
 
-/// Saves Don't show again and patient deadlines, and `config`.
+/// Saves Don't show again and chrome off (the status bar, #855), patient
+/// deadlines, and `config`.
 fn configure(package: &Package, config: &str) {
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),
-        "version = 1\nfirst_run_hint_shown = true\n",
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
     )
     .unwrap();
     let deadlines = [
@@ -136,7 +137,7 @@ fn controlling(terminal: &Terminal) {
         let alpha = screen
             .lines()
             .next()
-            .is_some_and(|top| top.starts_with("Alpha") && top.contains("| Controlling "));
+            .is_some_and(|top| top.starts_with("Alpha") && top.contains("   Controlling "));
         let raw = screen
             .lines()
             .nth(1)

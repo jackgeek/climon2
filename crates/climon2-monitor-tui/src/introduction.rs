@@ -252,7 +252,7 @@ mod tests {
     fn help_lists_the_commands_keys_for_the_mode_then_the_take_control_key() {
         let shown = text(&introduction("Ctrl+T").lines(KeyMode::Direct));
         assert_eq!(
-            shown[..9],
+            shown[..10],
             [
                 "Ctrl+5 then 1  Direct keys mode",
                 "Ctrl+5 then 2  Prefixed keys mode",
@@ -261,13 +261,14 @@ mod tests {
                 "Alt+Up, Ctrl+5 then Up  Previous session",
                 "Ctrl+5 then J  Jump to session needing attention",
                 "Ctrl+Y  Copy session clipboard",
+                "Ctrl+5 then H  Hide all drawers",
                 "Ctrl+5 then ?  Key bindings",
                 "Ctrl+5 then L  Monitor links",
             ]
         );
-        assert_eq!(shown[9], "Ctrl+5 then X  Exit the monitor");
-        assert_eq!(shown[10], "Ctrl+T  Take control");
-        assert_eq!(shown[11], "");
+        assert_eq!(shown[10], "Ctrl+5 then X  Exit the monitor");
+        assert_eq!(shown[11], "Ctrl+T  Take control");
+        assert_eq!(shown[12], "");
         let links = shown.iter().position(|line| line == "In the links dialog:");
         let at = links.unwrap();
         assert_eq!(shown[at + 1], "p Pair  d Disconnect  r Reconnect");
@@ -275,7 +276,7 @@ mod tests {
         assert!(shown[at + 2].ends_with("Forget  Esc Close"));
         let prefixed = text(&introduction("t").lines(KeyMode::Prefixed));
         assert_eq!(prefixed[6], "Ctrl+5 then Ctrl+Y  Copy session clipboard");
-        assert_eq!(prefixed[10], "T  Take control");
+        assert_eq!(prefixed[11], "T  Take control");
     }
 
     /// The dialog keeps its last lines on a short terminal by dropping its

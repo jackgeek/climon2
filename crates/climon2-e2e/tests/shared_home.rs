@@ -137,7 +137,7 @@ fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
 fn settled(hub: &Package, listed: &[&[&str]]) -> (Terminal, Pid) {
     let (mut monitor, pid) = start(hub, listed);
     top(&mut monitor, "nothing chosen", |top| {
-        top.contains("| Controlling")
+        top.contains("   Controlling")
     });
     (monitor, pid)
 }
@@ -146,7 +146,7 @@ fn settled(hub: &Package, listed: &[&[&str]]) -> (Terminal, Pid) {
 /// its restoration, saying `live` there.
 fn controls(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) {
     top(monitor, "not controlled", |top| {
-        top.starts_with(title) && top.contains("| Controlling")
+        support::names(top, title) && top.contains("   Controlling")
     });
     past_restoration(&relay.package, monitor, title, live);
 }
@@ -242,7 +242,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
     let mut typed = Vec::new();
 
     take(&relay, &mut first, "Alpha", "LIVE-1");
-    shows(&mut first, "SIZE 29 120");
+    shows(&mut first, "SIZE 29 160");
     types(&relay, &mut first, "Alpha", "one", &mut typed);
 
     // The most recent takeover wins, from either monitor.

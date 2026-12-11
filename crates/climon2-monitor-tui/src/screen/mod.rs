@@ -25,14 +25,23 @@ use unicode_width::UnicodeWidthStr;
 
 mod canvas;
 mod frame;
+mod status;
 mod top;
 
 use canvas::*;
 use frame::*;
+use status::Status;
+pub(crate) use status::{Spot, links};
 use top::*;
 
-/// The permanent top row's height.
-const TOP_ROW: u16 = 1;
+/// The status drawer's height: a top border, one inside row and a bottom
+/// border.
+const DRAWER_ROWS: u16 = 3;
+/// The status bar's height.
+const BAR_ROWS: u16 = 1;
+/// The least host height that shows the status drawer with chrome on;
+/// below it the status bar shows instead.
+const DRAWER_HOST_ROWS: u16 = 8;
 /// The monitor's own host mouse tracking: button events (DEC 1002), as it
 /// entered the host.
 const OWN_TRACKING: u16 = 1002;
@@ -60,15 +69,11 @@ const RECONNECTING: &str = "Reconnecting...";
 /// any host under four rows or five columns is too small.
 const MIN_HOST_ROWS: u16 = 4;
 const MIN_HOST_COLS: u16 = 5;
-/// Between the top row's slots.
-const SEPARATOR: &str = " | ";
 /// The status slot's width: the longest status a row shows, "Awaiting
 /// resources".
 const STATUS_SLOT: u16 = 18;
 /// The control slot's width: the longest control, "Not controlling".
 const CONTROL_SLOT: u16 = 15;
-/// The key-mode slot's width: the longer mode, "Prefixed" (#851).
-const MODE_SLOT: u16 = 8;
 /// The control slot while the canvas is scrolled back into the session's
 /// history (owner decision on #112, 2026-11-16).
 const HISTORY: &str = "History";
@@ -103,6 +108,23 @@ fn overlay(recovery: &Recovery) -> String {
     }
 }
 
+/// How the monitor draws its chrome (chrome.md): `on` draws the status
+/// drawer, off the status bar, and `hidden` hides every drawer, giving the
+/// session the whole host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Chrome {
+    pub(crate) on: bool,
+    pub(crate) hidden: bool,
+}
+
+/// What shows above the session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Top {
+    Drawer,
+    Bar,
+    Hidden,
+}
+
 /// Everything one frame shows.
 pub(crate) struct Scene<'a> {
     /// The command palette, and how it draws its entries (#852).
@@ -134,8 +156,14 @@ pub(crate) struct Scene<'a> {
     pub(crate) session: Option<Session<'a>>,
     /// How the monitor colours its own cells (#848).
     pub(crate) theme: Theme,
-    /// The key mode, which the top row shows (#851).
+    /// The key mode, which the status drawer shows (#851).
     pub(crate) mode: KeyMode,
+    /// The selected session's machine, while it is remote.
+    pub(crate) machine: Option<&'a str>,
+    /// The links slot, while the home remembers a relay.
+    pub(crate) links_slot: Option<String>,
+    /// The drawers' background with chrome off, if it can be made.
+    pub(crate) tint: Option<Color>,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
@@ -166,13 +194,17 @@ pub(crate) struct Screen {
     hints: bool,
     /// The empty state's key hint, unless key hints are off.
     hint: Option<String>,
-    /// The top row's key hint while a session is selected, in Direct and
-    /// in Prefixed mode, unless key hints are off.
-    top_hint: Option<[String; 2]>,
+    /// The command palette's hint, in Direct and in Prefixed mode, unless
+    /// key hints are off.
+    palette_hint: Option<[String; 2]>,
     /// The placeholder's takeover hint, while a take-control key is bound
     /// and key hints are on.
     takeover: Option<String>,
     size: TerminalSize,
+    chrome: Chrome,
+    /// Where the last frame drew the parts of the status drawer or bar
+    /// that a click acts on.
+    spots: Vec<(Spot, Rect)>,
     /// The frame last handed to the host.
     painted: Frame,
     /// The toast, by when it began, whose full title the frame last handed
@@ -203,16 +235,21 @@ struct Coherent {
 
 impl Screen {
     /// The empty state names the exit command's key in its key hint, the
-    /// top row the session list's beside a selected session, spelled for
-    /// the key mode, and the placeholder the take-control key, as `keymap`
-    /// gives them, unless `hints` is off or the command has no key.
+    /// status drawer the command palette's, spelled for the key mode, and
+    /// the placeholder the take-control key, as `keymap` gives them, unless
+    /// `hints` is off or the command has no key.
     pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
         let mut screen = Self {
             hints,
             hint: None,
-            top_hint: None,
+            palette_hint: None,
             takeover: None,
             size,
+            chrome: Chrome {
+                on: true,
+                hidden: false,
+            },
+            spots: Vec::new(),
             painted: Frame::default(),
             titled: None,
             next: None,
@@ -230,11 +267,11 @@ impl Screen {
         let hints = self.hints;
         let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
         let exit = Command::Consumer(ConsumerCommand::Exit);
-        let list = Command::Consumer(ConsumerCommand::SessionsList);
+        let palette = Command::Consumer(ConsumerCommand::Palette);
         let take = Command::Library(LibraryCommand::TakeControl);
         let top = [KeyMode::Direct, KeyMode::Prefixed]
-            .map(|mode| first(list, mode).map(|key| format!("{key}: sessions")));
-        self.top_hint = match top {
+            .map(|mode| first(palette, mode).map(|key| format!("{key}: commands")));
+        self.palette_hint = match top {
             [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
             _ => None,
         };
@@ -253,20 +290,62 @@ impl Screen {
         self.painted = Frame::default();
     }
 
+    /// The next frame draws its chrome as `chrome` says, and is painted
+    /// whole, as after a resize; a canvas held for the old chrome starts at
+    /// another row, so it is dropped.
+    pub(crate) fn chrome(&mut self, chrome: Chrome) {
+        self.chrome = chrome;
+        self.painted = Frame::default();
+        self.coherent = None;
+    }
+
+    /// What shows above the session: nothing while the drawers are hidden,
+    /// the status drawer with chrome on and room for it, otherwise the
+    /// status bar (chrome.md, "Status drawer or status bar").
+    pub(crate) fn top(&self) -> Top {
+        if self.chrome.hidden {
+            Top::Hidden
+        } else if self.chrome.on && self.size.rows >= DRAWER_HOST_ROWS {
+            Top::Drawer
+        } else {
+            Top::Bar
+        }
+    }
+
+    /// The host row the session's area starts at: below the status drawer
+    /// or bar, if either shows.
+    pub(crate) fn origin(&self) -> u16 {
+        match self.top() {
+            Top::Drawer => DRAWER_ROWS,
+            Top::Bar => BAR_ROWS,
+            Top::Hidden => 0,
+        }
+    }
+
+    /// Whether host cell `(column, row)`, from 0, is on the status drawer
+    /// or bar, and the part of it a click there acts on, if any.
+    pub(crate) fn on_status(&self, (column, row): (u16, u16)) -> Option<Option<Spot>> {
+        let spot = self
+            .spots
+            .iter()
+            .find(|(_, area)| area.contains(ratatui::layout::Position::new(column, row)));
+        (row < self.origin()).then(|| spot.map(|(spot, _)| *spot))
+    }
+
     /// The application area a selected controller should have: the host
-    /// width by its height less the top row, or none when the host is too
-    /// small to show a session.
+    /// width by its height less the status drawer or bar, or none when the
+    /// host is too small to show a session.
     pub(crate) fn desire(&self) -> Option<TerminalSize> {
         let TerminalSize { cols, rows } = self.size;
         (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
             cols,
-            rows: rows - TOP_ROW,
+            rows: rows - self.origin(),
         })
     }
 
-    /// Where overlays are drawn: every row below the top row.
+    /// Where overlays are drawn: every row of the session's area.
     pub(crate) fn overlay(&self) -> Rect {
-        let top = TOP_ROW.min(self.size.rows);
+        let top = self.origin().min(self.size.rows);
         Rect::new(0, top, self.size.cols, self.size.rows - top)
     }
 
@@ -452,22 +531,45 @@ mod tests {
         assert_eq!(keypad_mode(false, false), b"");
     }
 
-    fn desire(cols: u16, rows: u16) -> Option<(u16, u16)> {
-        let screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
+    fn desire(cols: u16, rows: u16, chrome: Chrome) -> Option<(u16, u16)> {
+        let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
+        screen.chrome(chrome);
         screen.desire().map(|size| (size.cols, size.rows))
     }
 
-    /// TRM-03 and TRM-04 (pure supplement; owner decision 2026-11-14): the
-    /// desired application area is the host width by its height less the
-    /// top row; a host under four rows or five columns is too small, at
+    const ON: Chrome = Chrome {
+        on: true,
+        hidden: false,
+    };
+    const OFF: Chrome = Chrome {
+        on: false,
+        hidden: false,
+    };
+    const HIDDEN: Chrome = Chrome {
+        on: true,
+        hidden: true,
+    };
+
+    /// TRM-03, TRM-04 and CHR-03 (pure supplement; chrome.md, "The
+    /// session's area"): the session's area is the host less the status
+    /// drawer's 3 rows with chrome on, the status bar's 1 row with chrome
+    /// off or on a host under 8 rows, and nothing while the drawers are
+    /// hidden; a host under four rows or five columns is too small, at
     /// each limit and one below it.
     #[test]
-    fn the_application_area_is_the_host_less_its_top_row_unless_too_small() {
-        assert_eq!(desire(120, 30), Some((120, 29)));
-        assert_eq!(desire(5, 4), Some((5, 3)));
-        assert_eq!(desire(4, 30), None);
-        assert_eq!(desire(120, 3), None);
-        assert_eq!(desire(0, 0), None);
+    fn the_sessions_area_is_the_host_less_the_drawer_or_bar_unless_too_small() {
+        assert_eq!(desire(120, 30, ON), Some((120, 27)));
+        assert_eq!(desire(120, 8, ON), Some((120, 5)));
+        assert_eq!(desire(120, 7, ON), Some((120, 6)));
+        assert_eq!(desire(120, 30, OFF), Some((120, 29)));
+        assert_eq!(desire(120, 30, HIDDEN), Some((120, 30)));
+        assert_eq!(desire(5, 4, ON), Some((5, 3)));
+        assert_eq!(desire(5, 4, HIDDEN), Some((5, 4)));
+        for chrome in [ON, OFF, HIDDEN] {
+            assert_eq!(desire(4, 30, chrome), None);
+            assert_eq!(desire(120, 3, chrome), None);
+            assert_eq!(desire(0, 0, chrome), None);
+        }
     }
 
     pub(super) fn id() -> SessionAt {
@@ -596,7 +698,7 @@ mod tests {
     ) -> (Buffer, Underlines, Option<HostCursor>) {
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
         let mut underlines = Underlines::new();
-        let cursor = super::painted(&model.view(), &mut buffer, &mut underlines);
+        let cursor = super::painted(&model.view(), (&mut buffer, 1), &mut underlines);
         (buffer, underlines, cursor)
     }
 

@@ -62,7 +62,7 @@ fn initially_controls_printf(monitor: &mut Terminal) -> bool {
     let controlled = |screen: &str| {
         let top = screen.lines().next().unwrap_or_default();
         printf.set(top.contains("do printf 'SECRET"));
-        top.starts_with(RELAYED) && top.contains("| Controlling")
+        support::names(top, RELAYED) && top.contains("   Controlling")
     };
     if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());

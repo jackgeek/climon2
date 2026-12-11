@@ -32,17 +32,17 @@ fn shown<'a>(view: &vt::View<'a>) -> Vec<Shown<'a>> {
         .collect()
 }
 
-/// The session's screen directly below the top row, at the model's
-/// geometry, clipped to the host; the cells it leaves stay blank margins.
-/// Returns its cursor if the host shows it.
+/// The session's screen from host row `origin`, directly below the status
+/// drawer or bar, at the model's geometry, clipped to the host; the cells
+/// it leaves stay blank margins. Returns its cursor if the host shows it.
 pub(super) fn painted(
     view: &vt::View<'_>,
-    buffer: &mut Buffer,
+    (buffer, origin): (&mut Buffer, u16),
     underlines: &mut Underlines,
 ) -> Option<HostCursor> {
     let rows = shown(view);
     let height = buffer.area.height;
-    for (y, shown) in (TOP_ROW..height).zip(&rows) {
+    for (y, shown) in (origin..height).zip(&rows) {
         match shown {
             Shown::Row(row) => paint_row(buffer, y, row, underlines),
             Shown::Notice(cols) => {
@@ -50,7 +50,7 @@ pub(super) fn painted(
             }
         }
     }
-    cursor(view, rows.len(), buffer.area)
+    cursor(view, (rows.len(), origin), buffer.area)
 }
 
 /// One row of session cells on host row `y`.
@@ -129,14 +129,14 @@ fn colour(colour: vt::Colour) -> Color {
     }
 }
 
-/// The session's cursor on the host, below the top row, when the
+/// The session's cursor on the host, below the canvas's `origin`, when the
 /// application shows it, the canvas's `rows` show its row (scrolling back
-/// moves it down, and out of view) and the host has the cell; never in the
-/// top row.
-fn cursor(view: &vt::View<'_>, rows: usize, area: Rect) -> Option<HostCursor> {
+/// moves it down, and out of view) and the host has the cell; never above
+/// the canvas.
+fn cursor(view: &vt::View<'_>, (rows, origin): (usize, u16), area: Rect) -> Option<HostCursor> {
     let cursor = view.cursor();
     let below = usize::from(cursor.row) + view.scrolled();
-    let row = u16::try_from(below).ok().filter(|_| below < rows)? + TOP_ROW;
+    let row = u16::try_from(below).ok().filter(|_| below < rows)? + origin;
     let shown = cursor.visible && row < area.height && cursor.column < area.width;
     shown.then(|| HostCursor {
         column: cursor.column,

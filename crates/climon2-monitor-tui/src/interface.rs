@@ -53,12 +53,15 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
+        background: climon2_core::config::tui::Background,
     ) -> Self {
         let keymap = &bindings.keymap().clone();
+        let mut screen = Screen::new(size, keymap, hints);
+        screen.chrome(chrome(&preferences));
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
             bindings,
-            screen: Screen::new(size, keymap, hints),
+            screen,
             palette: command_palette::CommandPalette::new(offered.collect(), search),
             introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
             links: links::LinksDialog::new(prefix),
@@ -66,7 +69,25 @@ impl Device {
             deleting: None,
             host_focused: true,
             colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+            background,
         }
+    }
+}
+
+impl Device {
+    /// The chrome as the preferences now hold it.
+    fn chrome(&self) -> screen::Chrome {
+        chrome(self.introduction.preferences())
+    }
+}
+
+/// The chrome `preferences` saved: on, and the drawers shown, unless they
+/// say otherwise.
+fn chrome(preferences: &preferences::Preferences) -> screen::Chrome {
+    let choices = preferences.choices();
+    screen::Chrome {
+        on: choices.chrome,
+        hidden: choices.drawers_hidden,
     }
 }
 
@@ -96,6 +117,7 @@ impl Interface {
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
+        let background = config.tui().theme.drawer.background;
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
             config: startup.config,
@@ -108,7 +130,12 @@ impl Interface {
         })?;
         let mut interface = Self {
             monitor,
-            device: Device::new((size, prefix, bindings), preferences, (hints, search)),
+            device: Device::new(
+                (size, prefix, bindings),
+                preferences,
+                (hints, search),
+                background,
+            ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,
             prefix: prefix.byte(),
@@ -362,6 +389,9 @@ impl Interface {
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
             mode: self.mode,
+            machine: machine(&rows, self.monitor.selected()),
+            links_slot: screen::links(&relays, self.monitor.store_notice().is_some()),
+            tint: device.colours.tint(device.background),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let events = self.monitor.painted(&self.device);
@@ -410,6 +440,15 @@ impl Interface {
         }
         Ok(())
     }
+}
+
+/// The machine of the selected session, `selected`, as `rows` show it,
+/// while it is remote: a local session's label names no machine.
+fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
+    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
+    row.machine
+        .as_deref()
+        .filter(|machine| *machine != library::LOCAL)
 }
 
 impl Interface {

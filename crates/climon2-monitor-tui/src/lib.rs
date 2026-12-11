@@ -237,6 +237,8 @@ struct Device {
     host_focused: bool,
     /// The host's colours and the theme they make (#848).
     colours: theme::Colours,
+    /// `tui.theme.drawer.background`, the drawers' tint with chrome off.
+    background: climon2_core::config::tui::Background,
 }
 
 impl Device {
