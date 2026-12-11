@@ -60,6 +60,9 @@ Until the relay has received it, the relay changes nothing.
   send. A record longer than the receiver's ceiling is a
   [protocol violation](README.md#protocol-violations), so an honest sender
   never sends one.
+- When either end's ceiling is below 8,494 bytes, the hub monitor does not
+  select `annotations-v1` on a session stream: the [Event](event.md#rules)
+  rules give the allowance.
 - A monitor process fills Monitor instance from the operating system's
   random source once, when it starts. It sends the same value on every
   dial to every relay, so a relay can tell a redial from another monitor

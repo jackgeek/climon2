@@ -13,4 +13,4 @@ A user can now give a [session](../../GLOSSARY.md#sessions) a name, a colour and
 - Annotations last exactly as long as the session's daemon: they survive monitors coming and going, and end with the session.
 - A daemon without `annotations-v1`, or a connection that did not select it, reports annotations unavailable, and a client shows them read-only.
 - When sessions persist across reboots, which is not yet designed, the annotations must be persisted to disk with them. That design decides where, within the limits ADR 0005 sets.
-- Carrying annotations across [monitor links](../../GLOSSARY.md#monitor-links) is a separate decision ([#616](https://github.com/jackgeek/climon2/issues/616)).
+- A [monitor link](../../GLOSSARY.md#monitor-links) carries annotations as ordinary session-stream records of link revision 1: the relay forwards them unchanged, and the hub monitor reads and edits a remote session's annotations as it does a local one's, checking every value again ([#616](https://github.com/jackgeek/climon2/issues/616), [link protocol](../for-humans/protocol/monitor-link/README.md#capabilities)).

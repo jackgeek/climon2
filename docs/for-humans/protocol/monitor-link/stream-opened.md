@@ -30,6 +30,13 @@ The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
 - The [hub monitor](../../../../GLOSSARY.md#monitor-links) chooses required
   and optional [capabilities](../../../../GLOSSARY.md#sessions) from this
   list for its Open [request](request.md), as it does for a local session.
+- When the list holds `annotations-v1`, the hub monitor selects it, under
+  the [event limits](event.md#rules), as it does for a local session. The
+  relay forwards the Open and its selection unchanged. A session whose
+  daemon lacks the family shows its
+  [annotations](../../../../GLOSSARY.md#annotations) read-only with the
+  daemon's reason, as a local one does; there is no separate reason for a
+  relay ([#616](https://github.com/jackgeek/climon2/issues/616)).
 - These are the client library's capabilities for this session. They are
   separate from the [link capabilities](README.md#capabilities) in Hello.
 - Stream opened proves the library loaded and the instance is running. It
@@ -55,3 +62,5 @@ The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
   a [protocol violation](README.md#protocol-violations) that ends the link.
 
 Owned by [#196](https://github.com/jackgeek/climon2/issues/196).
+Selecting `annotations-v1` is owned by
+[#616](https://github.com/jackgeek/climon2/issues/616).

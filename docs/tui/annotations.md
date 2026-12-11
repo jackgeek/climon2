@@ -28,9 +28,15 @@ describe the session and are not input to it. The last save wins. If a field
 being edited changes on another monitor, the draft is kept with the notice
 "Changed on another monitor", and saving overwrites the other change.
 
-A hub monitor reads and edits a relay's sessions' fields the same way. That
-amends the monitor-links specification
-([#488](https://github.com/jackgeek/climon2/issues/488)); local sessions do not
+A hub monitor reads and edits a relay's sessions' fields the same way. The
+link carries `annotations-v1` in link revision 1 as Set annotations `0x4c`
+and Annotations `0x90`, and the relay forwards them unchanged. The hub
+monitor selects the family whenever the relay's Stream opened lists it, and
+checks every relayed value against the limits; a bad record ends that
+session's stream. A relay session whose daemon lacks the family shows the
+daemon's reason, and the relay's own screen shows no annotations
+([#616](https://github.com/jackgeek/climon2/issues/616), amending
+[#488](https://github.com/jackgeek/climon2/issues/488)). Local sessions do not
 wait for it.
 
 When a session ends or its connection is lost, the monitor keeps the last

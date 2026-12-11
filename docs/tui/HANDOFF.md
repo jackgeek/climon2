@@ -70,8 +70,11 @@ the owner, before the code that depends on it:
   for session naming. With the code: move the declarations into
   `client-v1.h`, label the new pages' JSON examples `json` and register them in
   `wire_examples.rs`.
-- **The monitor-links spec**: relay streams carry `annotations-v1` (#488's
-  successor tickets, or a new one).
+- **Done:** the monitor-links spec carries `annotations-v1` (#616): Set
+  annotations `0x4c` and Annotations `0x90` in the
+  [link protocol](../for-humans/protocol/monitor-link/README.md), with
+  STR-08 to STR-10, LOSS-10 and HOS-06 in the
+  [links acceptance](../for-humans/behaviour/monitor-link/acceptance.md).
 - **#476's prefix `C`**: the copy key is `Ctrl+Y` only; drop prefix `C` from
   the clipboard work and its hints.
 - **Done:** the [keys specification](../for-humans/behaviour/monitor/keys.md)
