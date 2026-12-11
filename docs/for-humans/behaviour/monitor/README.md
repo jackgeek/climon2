@@ -22,7 +22,7 @@ of that session.
 | [sessions-drawer.md](sessions-drawer.md) | Planned: the sessions drawer that replaces the selector in the redesigned interface. |
 | [keys.md](keys.md) | Planned: commands, key modes, the command palette and the key bindings screen in the redesigned interface. |
 | [toasts.md](toasts.md) | Planned: where toasts appear, how they look, and the bell toggle in the redesigned interface. |
-| [annotations.md](annotations.md) | Planned: the annotations drawer that edits a session's name, colour and note in the redesigned interface. |
+| [annotations.md](annotations.md) | Planned: the annotations editor, the status drawer grown downward to edit a session's name, colour and note in the redesigned interface. |
 | [saved-files.md](saved-files.md) | Planned: the preferences and saved key bindings files the redesigned monitor writes. |
 | [chrome.md](chrome.md) | Planned: the status drawer, the status bar and hiding drawers in the redesigned interface. |
 | [links-dialog.md](links-dialog.md) | The links dialog, where the user pairs and manages relays; its redesigned look and relay commands are planned. |

@@ -58,7 +58,7 @@ Keys that work only in one place are not commands: see
 | `session.rename` | Rename session | prefix `R` |
 | `session.colour` | Colour session | prefix `C` |
 | `session.note` | Edit session note | prefix `N` |
-| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations editor only |
 | `session.send_prefix` | Send prefix to session | prefix prefix |
 | `session.send_key` | Send next key to session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | prefix `H` |
@@ -89,8 +89,9 @@ session": it acts on the highlighted row while the sessions drawer has focus,
 otherwise on the selected session, and always asks with the existing Delete
 confirmation.
 
-`session.revert_field` has a key only in the annotations drawer, which is modal, so
-`Ctrl+R` there never reaches the session.
+`session.revert_field` has a key only in the annotations editor, which is modal, so
+`Ctrl+R` there never reaches the session. The annotations editor was the annotations
+drawer until the [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574).
 
 The `links.*` relay commands act on the links dialog's highlighted relay and
 are available only while the dialog is open. Their keys act only in the
@@ -130,8 +131,8 @@ listed here so the design has them in one place:
 | | Other typed characters, Tab | Nothing; never sent to the session |
 | | Delete | Runs `session.delete` on the highlighted row |
 | Large sessions drawer | Typed characters | Go to the search, as in today's selector |
-| Annotations drawer | Tab / Shift+Tab | Next or previous field |
-| | Escape | Saves and closes |
+| Annotations editor | Tab / Shift+Tab | Next or previous field |
+| | Escape | Saves and collapses it back to the status drawer |
 | Key bindings screen | Enter / Delete | Change or remove the key |
 | | `R` / `Shift+R` | Reset this command's keys / reset all |
 | | Escape | Closes |
@@ -265,7 +266,7 @@ entry.
 The TUI shows one key hint: how to open the command palette, in the status drawer
 (or the chrome-off status bar). Every other hint goes: the selector footer, the
 placeholder's take-control line, the empty screen's exit line, the toast jump
-hint and the annotations drawer's. `tui.show_key_hints` (formerly `monitor.show_key_hints`) controls only the
+hint and the annotations editor's. `tui.show_key_hints` (formerly `monitor.show_key_hints`) controls only the
 palette hint and the first-run toast.
 
 ## First run

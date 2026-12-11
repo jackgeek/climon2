@@ -4,6 +4,9 @@
 [Specify chrome, the status drawer and hiding drawers](https://github.com/jackgeek/climon2/issues/609),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces today's permanent top row.
+The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) amended it: the status
+drawer or the status bar grows downward to edit annotations, and there is no
+drawer at the bottom.
 
 ## Terms
 
@@ -18,8 +21,10 @@ the status drawer does not fit. **Chrome on** and **chrome off** are the two
 ways the monitor draws its drawers, described below. The **key mode** is Direct or Prefixed: whether
 a command's Ctrl or Alt keys run it directly or only after the
 [client escape prefix](../../../../GLOSSARY.md#attachment-and-control). The
-other drawers, the sessions drawer and the annotations drawer, are specified
-in their own pages.
+other drawer, the sessions drawer, is specified in its own page. So is the
+[annotations editor](annotations.md), which is not a drawer of its own: it is
+the status drawer, or the status bar, grown downward over the session to edit
+a session's name, colour and note.
 
 ## Chrome on and off
 
@@ -28,7 +33,7 @@ selected session's colour, or bright black when it has none, and its title set
 into the top border. The status drawer shows as the three-row drawer.
 
 **Chrome off** draws no drawer borders, for the sessions drawer, the
-annotations drawer and the command palette too, and shows the status bar in
+annotations editor and the command palette too, and shows the status bar in
 place of the status drawer. Each drawer, the status bar included, is set apart
 from the session by its background instead: a **tint** that blends the
 terminal's background 8% toward its foreground, from the colours the monitor
@@ -38,8 +43,8 @@ borders either way. The tint is themed as `tui.theme.drawer.background`:
 [colour](../../../tui/colours.md#other-elements) is used as given. When
 `"auto"` cannot be made, because the terminal did not report its colours or
 colour is off, each side drawer draws a one-cell `│` edge in bright black where
-it meets the session, the annotations drawer a `─` edge along its top, and
-the status bar is drawn in reverse video. The tint
+it meets the session, the annotations editor's fields a `─` edge along their
+bottom, and the status bar is drawn in reverse video. The tint
 is computed once per run: a later change of the terminal's theme leaves it
 stale until the monitor restarts.
 
@@ -89,7 +94,7 @@ too-small screen and the exit screen replace everything, toasts included.
 
 A click or wheel event goes to the topmost element under the pointer. While a
 modal element is open (one that takes every key and click: the large
-sessions drawer, the annotations drawer, a full panel, the palette or a
+sessions drawer, the annotations editor, a full panel, the palette or a
 confirmation), a click below it is ignored, except on a toast, which
 the click dismisses. A click outside a modal element does not close it.
 
@@ -99,7 +104,9 @@ Chrome on shows the status drawer; chrome off shows the status bar. A host
 under 8 rows shows the status bar with chrome on too, at once and without
 sliding, until it has 8 rows again. A host under 4 rows or 5
 columns shows only the too-small screen, and the exit screen replaces
-everything during shutdown; neither shows the drawer or the bar.
+everything during shutdown; neither shows the drawer or the bar. While the
+[annotations editor](annotations.md#layout) is open, the drawer or the bar
+grows downward over the session to hold it.
 
 ### The status drawer
 
@@ -236,16 +243,16 @@ the machine last. Nothing marquees.
 
 The session's area is the host minus the status drawer's 3 rows, or the status
 bar's 1 row, or nothing while drawers are hidden, and minus a small sessions
-drawer's width. Drawers that cover the session, the command palette and toasts
-never change it. Only a change of the host's size, of chrome, or of a drawer
+drawer's width. Drawers that cover the session, the annotations editor, the
+command palette and toasts never change it. Only a change of the host's size, of chrome, or of a drawer
 that shrinks the session resizes the selected controlled session.
 
 ## Hiding every drawer
 
 The command "Hide all drawers" (prefix `H` by default) hides the status drawer
 or status bar and a small sessions drawer, and gives the session the whole
-host. While a modal drawer is open (the large sessions drawer or the
-annotations drawer) the command is unavailable, and the command palette says
+host. While the large sessions drawer or the annotations editor is open the
+command is unavailable, and the command palette says
 why.
 
 Running it again, or any command that opens a drawer, brings every hidden
@@ -266,7 +273,7 @@ appear as usual.
 ## Mouse
 
 A click on the palette hint opens the command palette. A click on the label
-opens the annotations drawer. A click on the links slot opens the links
+opens the annotations editor. A click on the links slot opens the links
 dialog. Any other click or wheel event on the status
 drawer or status bar does nothing and never reaches the session.
 
@@ -277,9 +284,9 @@ on, the status drawer slides down at start-up and when the drawers come back
 from hidden, and slides up when they are hidden. Switching between drawer and
 bar at the 8-row threshold, and exit, never animate.
 
-A drawer that covers the session fades the cells it covers as it reaches
-them, and closing reverses it. When the terminal did not report its colours,
-nothing fades: the cells are simply covered. An animation never blocks input,
+A drawer that covers the session, and the annotations editor, fade the cells
+they cover as they reach them, and closing reverses it. When the terminal did
+not report its colours, nothing fades: the cells are simply covered. An animation never blocks input,
 switching, resize or exit, and input during one acts on its end state at
 once: a key pressed while a drawer opens goes to the drawer. The session is
 resized once per change, never once per frame. With animations off every

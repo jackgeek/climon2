@@ -1,29 +1,35 @@
 # Drawers
 
 How the TUI lays out its chrome around a session. Decided with the owner on
-2026-11-29.
+2026-11-29, and amended by the [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+(2026-12-11), which replaced the bottom drawer with the annotations editor.
 
 ## Drawers and chrome
 
 A **drawer** is a panel that slides in from an edge of the host terminal: top,
-bottom, left or right. **Chrome** is everything the TUI draws that is not the
+left or right. **Chrome** is everything the TUI draws that is not the
 session.
 
-Three drawers have contents:
+Two drawers have contents:
 
 - the **status drawer**, at the top, holds the status;
 - the **sessions drawer**, on the left, lists every session. It
-  replaces today's session menu (the selector);
-- the **annotations drawer**, at the bottom, holds the session's
-  [name, colour and note](annotations.md).
+  replaces today's session menu (the selector).
 
 The right drawer is a reserved name with no contents; there is no right
-drawer yet.
+drawer yet. There is no bottom drawer.
+
+The session's [name, colour and note](annotations.md) are edited in the
+**annotations editor**, which is not a drawer of its own: the status drawer,
+or the status bar, grows downward over the session to hold the fields. See
+[the annotations editor](#the-annotations-editor) below.
 
 The sides stay clear so the user can copy text from the session with the host
 terminal's own selection: nothing is drawn on the left or right unless the user
 opens a side drawer, and a side drawer never opens by itself, not even for
-attention. The sessions drawer never covers the status or annotations drawer.
+attention. The sessions drawer never covers the status drawer or the
+annotations editor: while the editor is open, an open sessions drawer starts
+below it.
 
 ## The status drawer and the status bar
 
@@ -74,6 +80,25 @@ screen appears at once. A host under 8 rows cannot fit the three-row drawer and
 a usable session, so the TUI shows the one-row status bar instead, without
 sliding, until the host is large enough again.
 
+### The annotations editor
+
+Edit annotations (prefix `D`, or a click on the label), Rename (`R`), Colour
+(`C`) and Note (`N`) grow the status drawer downward inside its own border.
+The status row stays at the top, with the Name, Colour, separator, note and
+message rows beneath it, and the title becomes ` annotations: <label> `. The
+expanded part slides down over the session without resizing it; it is modal,
+and the session is not viewed while it is open. Escape, `exit` or the
+attention jump collapse it back to the status drawer. The note grows it up to
+half the host's height, then scrolls.
+
+With chrome off the status bar expands the same way: the fields sit on the
+tint below the bar, with a bright black `─` edge along their bottom where the
+tint cannot be made. On a host under 8 rows, where the status bar shows even
+with chrome on, the editor opens below the bar as with chrome off, takes up
+to the host's height minus one row, and the note scrolls. The
+[annotations specification](../for-humans/behaviour/monitor/annotations.md)
+has the full rules.
+
 ## The sessions drawer
 
 ### States
@@ -103,7 +128,8 @@ the large drawer returns the drawer to the state it came from, small or hidden;
 returning to hidden widens the session again.
 
 The drawer runs from just below the status drawer (or the status bar) to the
-bottom of the host. With chrome on it is framed btop style: a rounded border
+bottom of the host, or from just below the annotations editor while it is
+open. With chrome on it is framed btop style: a rounded border
 (`╭─╮│╰╯`) in the selected session's [colour](annotations.md#colour), or
 bright black when it has none, the title ` sessions ` set into the top border,
 and its right border the edge against the session. With chrome off it has no
@@ -222,8 +248,8 @@ One command, in the command palette and with a key binding, hides every
 drawer, the status drawer included. The session then gets the whole host, with no
 status bar; toasts still appear, and notices the status drawer would have shown
 appear as toasts. Running it again, or any command that opens a drawer,
-restores each drawer to its previous state. It is unavailable while a modal
-drawer is open. The hidden state is saved and survives restarts, with a notice
+restores each drawer to its previous state. It is unavailable while the large
+sessions drawer or the annotations editor is open. The hidden state is saved and survives restarts, with a notice
 toast at start-up saying how to bring the drawers back; see the
 [chrome specification](../for-humans/behaviour/monitor/chrome.md#hiding-every-drawer).
 
@@ -231,7 +257,7 @@ toast at start-up saying how to bring the drawers back; see the
 
 When animations are on (`tui.animations`, see [colours](colours.md#settings)):
 
-- **A drawer that covers** slides in while the cells it will cover fade to the
+- **A drawer that covers**, or the annotations editor as it grows, slides in while the cells it will cover fade to the
   background colour as its edge reaches them. Closing reverses it.
 - **A drawer that shrinks** slides in while the session's canvas slides right
   with it, clipped at the right edge. The session is resized once, when the
