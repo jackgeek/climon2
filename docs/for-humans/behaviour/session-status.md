@@ -740,9 +740,10 @@ alongside a non-empty terminal title. It is one of the session's
 which the session daemon holds for the session's life; the
 [write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md)
 stands ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
-Their wire family, `annotations-v1`, is an
-[agreed specification](../protocol/daemon-client/request-set-annotations.md),
-not implemented ([#607](https://github.com/jackgeek/climon2/issues/607)).
+Their wire family, `annotations-v1`
+([#607](https://github.com/jackgeek/climon2/issues/607)), is
+[implemented](../protocol/daemon-client/request-set-annotations.md) in the
+session daemon and the client library.
 
 Show one [toast](../protocol/TERMS.md#toast) for an unviewed attention episode or a
 confirmed unviewed completion/failure. Acknowledgement and activity-only changes

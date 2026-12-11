@@ -30,12 +30,12 @@ example.data.metadata.title.state = CM1_UNSET;
 return (cm1_call){0};
 ```
 
-`cm1_metadata` has no annotations member, and the planned `annotations-v1`
-family adds none: when it is selected, the
+`cm1_metadata` has no annotations member, and the `annotations-v1`
+family ([#607](https://github.com/jackgeek/climon2/issues/607)) adds none:
+when it is selected, the
 [annotations](../../../../GLOSSARY.md#annotations) record follows this one
 directly and the two form the barrier, as [Annotations](event-annotations.md)
-describes. That family is an agreed specification, not implemented
-([#607](https://github.com/jackgeek/climon2/issues/607)).
+describes.
 
 This example requires selected title support, but no status/progress support.
 Unavailable is never supported-empty, idle, cleared or no-progress. Available

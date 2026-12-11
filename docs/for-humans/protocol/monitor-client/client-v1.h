@@ -70,6 +70,7 @@ extern "C" {
 #define CM1_KILL UINT32_C(9)
 #define CM1_FOCUS UINT32_C(10)
 #define CM1_BREAK UINT32_C(11)
+#define CM1_SET_ANNOTATIONS UINT32_C(12)
 
 #define CM1_RESULT_NONE UINT32_C(0)
 #define CM1_OPENED UINT32_C(1)
@@ -84,6 +85,7 @@ extern "C" {
 #define CM1_FOCUS_RESULT UINT32_C(10)
 #define CM1_KNOWN_FINAL UINT32_C(11)
 #define CM1_BREAK_SENT UINT32_C(12)
+#define CM1_ANNOTATIONS_RESULT UINT32_C(13)
 
 #define CM1_RESPONSE UINT32_C(1)
 #define CM1_INITIAL_METADATA UINT32_C(2)
@@ -100,6 +102,7 @@ extern "C" {
 #define CM1_GEOMETRY UINT32_C(13)
 #define CM1_DIAGNOSTIC UINT32_C(14)
 #define CM1_CLIPBOARD UINT32_C(15)
+#define CM1_ANNOTATIONS UINT32_C(16)
 
 #define CM1_ATTACH UINT32_C(1)
 #define CM1_TAKE_CONTROL UINT32_C(2)
@@ -112,6 +115,24 @@ extern "C" {
 #define CM1_OSC777 UINT32_C(3)
 #define CM1_COPIED UINT32_C(1)
 #define CM1_COPY_TOO_LARGE UINT32_C(2)
+#define CM1_ANNOTATION_NAME UINT32_C(1)
+#define CM1_ANNOTATION_COLOR UINT32_C(2)
+#define CM1_ANNOTATION_NOTE UINT32_C(4)
+#define CM1_COLOR_NONE UINT32_C(0)
+#define CM1_COLOR_RED UINT32_C(1)
+#define CM1_COLOR_GREEN UINT32_C(2)
+#define CM1_COLOR_YELLOW UINT32_C(3)
+#define CM1_COLOR_BLUE UINT32_C(4)
+#define CM1_COLOR_MAGENTA UINT32_C(5)
+#define CM1_COLOR_CYAN UINT32_C(6)
+#define CM1_COLOR_WHITE UINT32_C(7)
+#define CM1_COLOR_BRIGHT_RED UINT32_C(8)
+#define CM1_COLOR_BRIGHT_GREEN UINT32_C(9)
+#define CM1_COLOR_BRIGHT_YELLOW UINT32_C(10)
+#define CM1_COLOR_BRIGHT_BLUE UINT32_C(11)
+#define CM1_COLOR_BRIGHT_MAGENTA UINT32_C(12)
+#define CM1_COLOR_BRIGHT_CYAN UINT32_C(13)
+#define CM1_COLOR_BRIGHT_WHITE UINT32_C(14)
 
 #define CM1_DELIVERY UINT32_C(1)
 #define CM1_EMPTY UINT32_C(2)
@@ -295,6 +316,13 @@ typedef struct {
     uint8_t value;
     uint8_t reserved[7];
 } cm1_flag;
+/* An empty name or note clears it. */
+typedef struct {
+    uint32_t fields;
+    uint32_t color;
+    cm1_bytes name;
+    cm1_bytes note;
+} cm1_set_annotations;
 typedef struct {
     uint32_t tag;
     uint32_t reserved;
@@ -307,6 +335,7 @@ typedef struct {
         cm1_authority authority;
         cm1_flag flag;
         cm1_tokens required;
+        cm1_set_annotations set_annotations;
     } args;
 } cm1_request;
 typedef struct {
@@ -385,6 +414,12 @@ typedef struct {
     cm1_bytes bytes;
 } cm1_clipboard;
 typedef struct {
+    uint32_t color;
+    uint32_t reserved;
+    cm1_optional_text name;
+    cm1_optional_text note;
+} cm1_annotations;
+typedef struct {
     uint32_t tag;
     uint32_t reserved;
     uint64_t generation;
@@ -404,6 +439,7 @@ typedef struct {
         cm1_final final;
         cm1_error diagnostic;
         cm1_clipboard clipboard;
+        cm1_annotations annotations;
     } data;
 } cm1_record;
 typedef struct {

@@ -23,8 +23,8 @@ use climon2_core::{
     protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
     title::default_title,
     wire::{
-        Clipboard, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
-        Status,
+        Annotations, Clipboard, CommandResult, Counter, GrantReason, Notification, Progress,
+        RevocationReason, Status,
     },
 };
 use climon2_platform::{
@@ -92,6 +92,8 @@ struct Session<'a, C> {
     assembler: Assembler,
     /// The retained normalized progress.
     progress: Tracker,
+    /// The session's name, colour and note, held for its life (#607).
+    annotations: Annotations,
 }
 
 pub(crate) fn serve(
@@ -133,6 +135,7 @@ pub(crate) fn serve(
         status,
         assembler: Assembler::new(options.assembly),
         progress: Tracker::default(),
+        annotations: Annotations::default(),
     }
     .run();
     end_pty(pty, result)

@@ -52,7 +52,7 @@ Shared types are in [core wire types](README.md#shared-types).
 | [Leave](request-leave.md) | `kind:"left"`, `attachment_detached:bool`. |
 | [Kill](request-kill.md) | `kind:"termination"`, `command_result:CommandResult`, `cleanup:"complete"`. |
 | [Focus](request-focus.md) (#63 amendment) | `kind:"focus"`, `changed:bool`, `focused:bool`, `accepted_bytes:u32` (0 or 3). |
-| [Set annotations](request-set-annotations.md) (#607 amendment, agreed, not implemented) | `kind:"annotations"`, `changed:bool`. |
+| [Set annotations](request-set-annotations.md) (#607 amendment) | `kind:"annotations"`, `changed:bool`. |
 
 Initial role rejection may carry
 `{"kind":"known_final","command_result":<CommandResult>}`; a rejection

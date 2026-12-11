@@ -342,14 +342,14 @@ fn an_interactive_open_encodes_its_documented_members_in_order() {
 fn requests_are_identified_by_type_and_direction() {
     let leave = br#"{"request_id":"8"}"#;
     assert!(request(LEAVE, leave).is_ok());
-    for code in [0x40, 0x41, 0x44, 0x49, 0x4c, 0x4d, 0x4e] {
+    for code in [0x40, 0x41, 0x44, 0x49, 0x4c, 0x4d, 0x4e, 0x4f] {
         assert_eq!(
             request(code, leave),
             Err(FatalCode::WrongDirection),
             "{code:#x}"
         );
     }
-    for code in [0x00, 0x01, 0x10, 0x2f, 0x3b, 0x3f, 0x4f, 0x7f, 0xff] {
+    for code in [0x00, 0x01, 0x10, 0x2f, 0x3c, 0x3f, 0x50, 0x7f, 0xff] {
         assert_eq!(
             request(code, leave),
             Err(FatalCode::UnknownMessageType),
