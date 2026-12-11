@@ -33,7 +33,9 @@ const COLS: u16 = 120;
 const TITLE: &str = "OUTER-TITLE";
 const BEFORE: &[u8] = b"BEFORE-MONITOR\r\n";
 const DONE: &[u8] = b"OUTER-DONE=";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\r\n";
+const MONITOR_HINT: &str =
+    "usage: c2 monitor [-f] [<verb>]\r\nRun 'c2 monitor --help' for more.\r\n";
+const COMMAND_HINT: &str = "usage: c2 <command> [options]\r\nRun 'c2 --help' for more.\r\n";
 const NO_TERMINAL: &str = "climon2: error: c2 monitor needs a terminal\r\n";
 /// Three bracketed pastes with the default prefix: one holding prefix+x, one
 /// after a typed prefix and followed by a typed x, and one holding the prefix
@@ -142,31 +144,40 @@ fn position(bytes: &[u8], needle: &[u8]) -> usize {
         .unwrap_or_else(|| panic!("{:?} missing", String::from_utf8_lossy(needle)))
 }
 
-/// A refusal before any terminal mode change or OSC output: exactly one
-/// diagnostic line and no escape sequence at all.
+/// A refusal before any terminal mode change or OSC output: one diagnostic
+/// line, and a usage hint's lines after a usage error, and no escape
+/// sequence at all.
 fn refusal(terminal: &mut Terminal) -> String {
     let written = written(terminal);
     assert!(!written.contains('\x1b'), "{written:?}");
-    assert_eq!(written.matches("\r\n").count(), 1, "{written:?}");
+    assert_eq!(
+        written.matches("climon2: error: ").count(),
+        1,
+        "{written:?}"
+    );
     assert!(written.ends_with("\r\n"), "{written:?}");
     written
 }
 
 /// Derived scenario: monitor argument refusal (INP-01 refusals, Monitor layer).
 /// Any argument after `monitor` or its shortcut `m` but a first `--force`
-/// (ADR 0014) exits 2 with the usage line before a monitor starts, and so does
-/// the removed alias `mon` (#287).
+/// (ADR 0014) exits 2 with the problem and the monitor's usage before a
+/// monitor starts, and so does the removed alias `mon` (#287).
 #[test]
 fn installed_monitor_arguments_are_a_usage_error() {
     let package = Package::new();
-    for command in [
-        "c2 monitor extra",
-        "c2 m --help",
-        "c2 m --force --force",
-        "c2 mon",
+    let wrong = format!("climon2: error: wrong arguments for 'monitor'\r\n{MONITOR_HINT}");
+    for (command, expected) in [
+        ("c2 monitor extra", wrong.clone()),
+        ("c2 m --help list", wrong.clone()),
+        ("c2 m --force --force", wrong),
+        (
+            "c2 mon",
+            format!("climon2: error: unknown command 'mon'\r\n{COMMAND_HINT}"),
+        ),
     ] {
         let mut terminal = outer(&package, command);
-        assert_eq!(refusal(&mut terminal), USAGE);
+        assert_eq!(refusal(&mut terminal), expected, "{command}");
         assert_released(&package, &mut terminal, 2);
     }
     package.assert_clean();

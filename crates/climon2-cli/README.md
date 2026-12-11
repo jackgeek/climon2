@@ -346,8 +346,9 @@ The `monitor`/`m` hand-off is proven through the installed launcher, `c2`, by `c
 `installed_monitor_and_m_open_the_same_monitor` (ENT-01),
 `installed_monitor_arguments_are_a_usage_error` (derived argument refusal) and
 `missing_installed_monitor_fails_naming_its_version`.
-`tests/scaffold.rs` checks the exact usage line, and that the removed
-`exec --headless` and `exec -h` are usage errors (#423).
+`tests/scaffold.rs` checks the exact help and version output, each usage
+error's problem line and hint, and that help anywhere but alone after a
+command is an unknown option.
 
 `tests/list.rs` covers discovery, stale cleanup and presentation, including
 `list_shows_version_state_and_clients_only_when_advertised`,

@@ -1,7 +1,10 @@
 //! What `c2 monitor` is told (spec #488, CM6): nothing, which starts the
 //! monitor, or a verb for the hub monitor's links. Pure data: nothing here
 //! opens a socket or reads a PIN.
-use crate::cli::UsageError;
+use crate::cli::{
+    Syntax, UsageError,
+    flags::{ADDRESS as ADDRESS_FLAG, JSON as JSON_FLAG, NAME as NAME_FLAG},
+};
 use std::ffi::OsString;
 
 const PAIR: &str = "pair";
@@ -10,9 +13,9 @@ const EDIT: &str = "edit";
 const DISCONNECT: &str = "disconnect";
 const RECONNECT: &str = "reconnect";
 const FORGET: &str = "forget";
-const NAME: &str = "--name";
-const ADDRESS: &str = "--address";
-const JSON: &str = "--json";
+const NAME: &str = NAME_FLAG.long;
+const ADDRESS: &str = ADDRESS_FLAG.long;
+const JSON: &str = JSON_FLAG.long;
 
 /// The arguments of `c2 monitor`, and of the monitor executable the CLI
 /// hands them to.
@@ -150,22 +153,81 @@ fn flagged<'a>(
 /// What a verb makes of the words after it, if they are what it takes.
 type Make = fn(Words) -> Option<Link>;
 
-/// Each verb: its name, its shortcut, and what it makes of its words.
-const VERBS: [(&str, &str, Make); 6] = [
-    (PAIR, "p", pair),
-    (LIST, "l", list),
-    (EDIT, "e", edit),
-    (DISCONNECT, "d", |words| words.named(Verb::Disconnect)),
-    (RECONNECT, "r", |words| words.named(Verb::Reconnect)),
-    (FORGET, "f", |words| words.named(Verb::Forget)),
+/// Each verb: how it is written, and what it makes of its words.
+static VERBS: [(Syntax, Make); 6] = [
+    (
+        Syntax {
+            name: PAIR,
+            shortcut: "p",
+            operands: "<host:port>|<relay>",
+            summary: "Pair with a relay, or pair again with a remembered one",
+            flags: &[NAME_FLAG],
+        },
+        pair,
+    ),
+    (
+        Syntax {
+            name: LIST,
+            shortcut: "l",
+            operands: "",
+            summary: "List the remembered relays",
+            flags: &[JSON_FLAG],
+        },
+        list,
+    ),
+    (
+        Syntax {
+            name: EDIT,
+            shortcut: "e",
+            operands: "<relay>",
+            summary: "Rename a relay or change its address: give -n, -a or both",
+            flags: &[NAME_FLAG, ADDRESS_FLAG],
+        },
+        edit,
+    ),
+    (
+        Syntax {
+            name: DISCONNECT,
+            shortcut: "d",
+            operands: "<relay>",
+            summary: "Disconnect from a relay",
+            flags: &[],
+        },
+        |words| words.named(Verb::Disconnect),
+    ),
+    (
+        Syntax {
+            name: RECONNECT,
+            shortcut: "r",
+            operands: "<relay>",
+            summary: "Reconnect to a relay",
+            flags: &[],
+        },
+        |words| words.named(Verb::Reconnect),
+    ),
+    (
+        Syntax {
+            name: FORGET,
+            shortcut: "f",
+            operands: "<relay>",
+            summary: "Forget a relay",
+            flags: &[],
+        },
+        |words| words.named(Verb::Forget),
+    ),
 ];
+
+/// How each verb is written, in usage order.
+pub fn verbs() -> Vec<&'static Syntax> {
+    VERBS.iter().map(|(syntax, _)| syntax).collect()
+}
 
 /// What the verb `verb`, by its name or its shortcut, makes of its words.
 fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
     let found = VERBS
         .iter()
-        .find(|(name, shortcut, _)| verb == name || verb == shortcut);
-    found.map(|(_, _, make)| *make).ok_or(UsageError)
+        .find(|(syntax, _)| verb == syntax.name || verb == syntax.shortcut);
+    found.map(|(_, make)| *make).ok_or(UsageError)
 }
 
 /// `pair` takes one relay and may take `--name`.

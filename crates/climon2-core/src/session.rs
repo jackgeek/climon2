@@ -42,12 +42,7 @@ impl SessionEnvironment {
         let depth = NonZeroU32::MIN
             .checked_add(enclosing.unwrap_or(0))
             .ok_or(DepthOverflow)?;
-        let nested_warning = enclosing.map(|value| {
-            format!(
-                "Starting climon2 session nested for the {} time",
-                ordinal(value)
-            )
-        });
+        let nested_warning = nested_warning(inherited);
         let mut values: Vec<_> = inherited
             .iter()
             .filter(|(key, _)| !is_replaced_key(key))
@@ -215,6 +210,18 @@ fn lookup<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a 
 /// The depth of the session that `environment` runs in, or none outside a
 /// session: a nonempty `CLIMON2_SESSION_ID` is a session, at the depth
 /// `CLIMON2_SESSION_DEPTH` gives, otherwise depth 1.
+/// The nesting warning for an environment inside a session, without a
+/// trailing newline: what `exec` shows before a nested start, and bare `c2`
+/// beside its usage error. None at top level.
+pub fn nested_warning(environment: &[(OsString, OsString)]) -> Option<String> {
+    enclosing_depth(environment).map(|value| {
+        format!(
+            "Starting climon2 session nested for the {} time",
+            ordinal(value)
+        )
+    })
+}
+
 pub fn enclosing_depth(environment: &[(OsString, OsString)]) -> Option<u32> {
     let id = lookup(environment, "CLIMON2_SESSION_ID")?;
     if id.is_empty() {

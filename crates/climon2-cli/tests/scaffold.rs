@@ -1,37 +1,84 @@
-/// #17: usage errors do not touch home or logs and stay distinct from own errors.
+/// #17: usage errors do not touch home or logs and stay distinct from own
+/// errors: the problem on one line, then how to use c2 and where to read
+/// more.
 #[test]
 fn missing_command_is_usage_error() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
+        .env_remove("CLIMON2_SESSION_ID")
+        .env_remove("CLIMON2_SESSION_DEPTH")
         .output()
         .expect("run CLI");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert_eq!(
-        output.stderr,
-        b"climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\n"
+        String::from_utf8_lossy(&output.stderr),
+        "climon2: error: no command given\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n"
     );
 }
 
-/// #287: help has only its long flag; a bare `-h` is a usage error.
+/// Bare `c2` inside a session shows exec's nesting warning first, then the
+/// usage error.
 #[test]
-fn dash_h_alone_is_a_usage_error_not_help() {
+fn missing_command_inside_a_session_warns_of_nesting_first() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
-        .arg("-h")
+        .env("CLIMON2_SESSION_ID", "550e8400-e29b-41d4-a716-446655440000")
+        .env("CLIMON2_SESSION_DEPTH", "2")
         .output()
         .expect("run CLI");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert_eq!(
-        output.stderr,
-        b"climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\n"
+        String::from_utf8_lossy(&output.stderr),
+        "Starting climon2 session nested for the 2nd time\nclimon2: error: no command given\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n"
     );
 }
 
-/// #423: `--headless` is gone, with no alias: it and its short form `-h`
-/// are exec's unknown flags, a usage error before any home is touched.
+/// A usage error names its problem and the usage of the command it
+/// concerns; what a user typed is shown escaped, on the problem's one line.
 #[test]
-fn exec_headless_is_an_unknown_flag_usage_error() {
-    for flag in ["--headless", "-h"] {
+fn a_usage_error_names_the_problem_and_the_command_usage() {
+    for (args, expected) in [
+        (
+            &["relay", "-z"][..],
+            "climon2: error: unknown option '-z' for 'relay'\nusage: c2 relay [-f] [-l <ip>:<port>]\nRun 'c2 relay --help' for more.\n",
+        ),
+        (
+            &["r", "--listen"],
+            "climon2: error: option '--listen' needs a value <ip>:<port>\nusage: c2 relay [-f] [-l <ip>:<port>]\nRun 'c2 relay --help' for more.\n",
+        ),
+        (
+            &["list", "extra"],
+            "climon2: error: wrong arguments for 'list'\nusage: c2 list [-f] [-j]\nRun 'c2 list --help' for more.\n",
+        ),
+        (
+            &["frob\nbar"],
+            "climon2: error: unknown command 'frob\\nbar'\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n",
+        ),
+        (
+            &["-V"],
+            "climon2: error: unknown option '-V'\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n",
+        ),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
+            .args(args)
+            .env("CLIMON2_HOME", "relative/home/is/invalid")
+            .output()
+            .expect("run CLI");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected,
+            "{args:?}"
+        );
+    }
+}
+
+/// Help only alone: before exec's command, `-h` or `--help` is an unknown
+/// option, a usage error before any home is touched.
+#[test]
+fn help_before_execs_command_is_an_unknown_option() {
+    for flag in ["-h", "--help"] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
             .args(["exec", flag, "true"])
             .env("CLIMON2_HOME", "relative/home/is/invalid")
@@ -41,33 +88,45 @@ fn exec_headless_is_an_unknown_flag_usage_error() {
         assert!(output.stdout.is_empty(), "{flag}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            format!("climon2: error: {}\n", climon2_core::cli::USAGE),
+            format!(
+                "climon2: error: unknown option '{flag}' for 'exec'\nusage: c2 exec [-f] [-k] [-d] [-n] [--] <command> [args...]\nRun 'c2 exec --help' for more.\n"
+            ),
             "{flag}"
         );
     }
 }
 
-/// #17: help and version are presentation-only: exact stdout, status 0, no home resolution.
+/// #17: help and version are presentation-only: exact stdout, status 0, no
+/// home resolution. Help is the overview, or one command's with `-h` alone
+/// after it.
 #[test]
 fn help_and_version_print_exact_presentation_without_home() {
-    for (flag, expected) in [
-        (
-            "--help",
-            "usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\n"
-                .to_owned(),
-        ),
-        (
-            "--version",
-            format!("climon2 {}\n", env!("CARGO_PKG_VERSION")),
-        ),
+    let version = format!("climon2 {}\n", env!("CARGO_PKG_VERSION"));
+    let overview = climon2_core::cli::help(None) + "\n";
+    let relay = climon2_core::cli::help(Some("relay")) + "\n";
+    for (args, expected) in [
+        (&["--help"][..], &overview),
+        (&["-h"], &overview),
+        (&["relay", "--help"], &relay),
+        (&["r", "-h"], &relay),
+        (&["-h", "r"], &relay),
+        (&["--help", "relay"], &relay),
+        (&["--version"], &version),
+        (&["-v"], &version),
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
-            .arg(flag)
+            .args(args)
             .env("CLIMON2_HOME", "relative/home/is/invalid")
             .output()
             .expect("run CLI");
-        assert_eq!(output.status.code(), Some(0), "{flag}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{flag}");
-        assert!(output.stderr.is_empty(), "{flag}");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            *expected,
+            "{args:?}"
+        );
+        assert!(output.stderr.is_empty(), "{args:?}");
     }
+    assert!(overview.starts_with("usage: c2 <command> [options]\n\nCommands:\n"));
+    assert!(relay.contains("  -l, --listen <ip>:<port>  "), "{relay}");
 }

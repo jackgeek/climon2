@@ -76,7 +76,9 @@ fn other_arguments_are_a_usage_error() {
         let output = run(args, "");
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(
-            stderr(&output).starts_with("climon2: error: usage: c2 "),
+            stderr(&output).starts_with(
+                "climon2: error: wrong arguments for 'monitor'\nusage: c2 monitor [-f] [<verb>]\n"
+            ),
             "{output:?}"
         );
     }

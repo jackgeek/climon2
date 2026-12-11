@@ -5,6 +5,12 @@ use crate::{
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
+pub mod flags;
+mod help;
+
+use flags::{DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
+pub use help::{Problem, Usage, help};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandArgs {
     pub command: OsString,
@@ -36,7 +42,8 @@ pub enum CliArgs {
     /// argument: a home another host owns, or whose owner record cannot be read,
     /// is used anyway, unclaimed (ADR 0014).
     Forced(Box<CliArgs>),
-    Help,
+    /// `--help`, for every command or for the one it names.
+    Help(Option<&'static str>),
     Version,
 }
 
@@ -49,11 +56,9 @@ impl UsageError {
     }
 }
 
-pub const USAGE: &str = "usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]";
-
 impl fmt::Display for UsageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(USAGE)
+        formatter.write_str("wrong arguments")
     }
 }
 
@@ -70,17 +75,19 @@ impl CliArgs {
 
     /// Arguments exclude argv[0]. Once the command is read, no trailing argument
     /// is interpreted by climon2; empty and non-Unicode arguments stay intact.
-    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
+    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, Usage> {
         let mut arguments = arguments.into_iter();
-        let subcommand = arguments.next().ok_or(UsageError)?;
+        let subcommand = arguments
+            .next()
+            .ok_or(Usage::new(None, Problem::NoCommand))?;
         let remaining: Vec<_> = arguments.collect();
         let name = subcommand.to_str();
         match SUBCOMMANDS
             .iter()
             .find(|command| name.is_some_and(|name| command.is_named(name)))
         {
-            Some(command) => command.parse_forcible(remaining),
-            None => parse_flag(name, &remaining),
+            Some(command) => command.parse_all(remaining),
+            None => parse_flag(&subcommand, &remaining),
         }
     }
 }
@@ -90,28 +97,94 @@ impl CliArgs {
 pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
     SUBCOMMANDS
         .iter()
-        .map(|command| (command.name, command.shortcut))
+        .map(|command| (command.syntax.name, command.syntax.shortcut))
+}
+
+/// How a command or a verb is written and what it does: what `--help`, the
+/// usage hints and the guide's tables show of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Syntax {
+    pub name: &'static str,
+    /// Its single-letter synonym, or empty when it has none.
+    pub shortcut: &'static str,
+    /// What follows its flags, such as `<session-id>`.
+    pub operands: &'static str,
+    pub summary: &'static str,
+    pub flags: &'static [Flag],
+}
+
+impl Syntax {
+    /// `name` or `name|shortcut`... as `name, s`.
+    pub fn names(&self) -> String {
+        match self.shortcut {
+            "" => self.name.to_owned(),
+            shortcut => format!("{}, {shortcut}", self.name),
+        }
+    }
+
+    /// Its flags, then its operands: `[-f] [-j]`, `[-n <name>] <relay>`.
+    pub fn synopsis(&self) -> String {
+        let flags = self.flags.iter().map(Flag::synopsis);
+        let operands = Some(self.operands.to_owned()).filter(|text| !text.is_empty());
+        flags.chain(operands).collect::<Vec<_>>().join(" ")
+    }
 }
 
 type Parser = fn(Vec<OsString>) -> Result<CliArgs, UsageError>;
 
-/// A command: its full name, its single-letter shortcut (a pure synonym), its
-/// parser, and whether it takes `--force` first: attach, kill, list, monitor
-/// and relay, which the home owner check can refuse. `exec` takes it among
-/// its own options.
-struct Subcommand {
-    name: &'static str,
-    shortcut: &'static str,
+/// A command: how it is written, its parser, whether it takes `--force`
+/// first (attach, kill, list, monitor and relay, which the home owner check
+/// can refuse; `exec` takes it among its own options), how far its flags
+/// reach, and its verbs, if it takes any.
+pub struct Subcommand {
+    pub syntax: Syntax,
     parse: Parser,
     forcible: bool,
+    reach: Reach,
+    verbs: fn() -> Vec<&'static Syntax>,
 }
 
 impl Subcommand {
+    /// Its verbs, in usage order.
+    pub fn verbs(&self) -> Vec<&'static Syntax> {
+        (self.verbs)()
+    }
+
+    /// Every flag it or its verbs take, `--help` last, each once.
+    pub fn options(&self) -> Vec<Flag> {
+        let verbs = self.verbs();
+        let all = self.syntax.flags.iter();
+        let all = all.chain(verbs.iter().flat_map(|verb| verb.flags));
+        let mut options: Vec<Flag> = Vec::new();
+        for flag in all.chain([&flags::HELP]) {
+            if !options.iter().any(|known| known.long == flag.long) {
+                options.push(*flag);
+            }
+        }
+        options
+    }
+
+    /// `--help` or `-h` alone is its help; otherwise short flags expanded,
+    /// then the command itself. Help anywhere else is an unknown option.
+    fn parse_all(&'static self, arguments: Vec<OsString>) -> Result<CliArgs, Usage> {
+        if let [flag] = arguments.as_slice()
+            && flag.to_str().is_some_and(|text| flags::HELP.is(text))
+        {
+            return Ok(CliArgs::Help(Some(self.syntax.name)));
+        }
+        let mut options = self.options();
+        options.retain(|flag| *flag != flags::HELP);
+        let expanded = flags::expand(&options, &[flags::HELP], self.reach, arguments)
+            .map_err(|error| Usage::new(Some(self), Problem::from(error)))?;
+        self.parse_forcible(expanded)
+            .map_err(|_| Usage::new(Some(self), Problem::Wrong))
+    }
+
     /// `--force` only as the first argument, once: a second is the command's
     /// own, as `exec`'s options are.
     fn parse_forcible(&self, arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
         match arguments.split_first() {
-            Some((first, rest)) if self.forcible && first == "--force" => {
+            Some((first, rest)) if self.forcible && first == FORCE.long => {
                 (self.parse)(rest.to_vec()).map(|command| forced(command, true))
             }
             _ => (self.parse)(arguments),
@@ -119,62 +192,167 @@ impl Subcommand {
     }
 
     fn is_named(&self, name: &str) -> bool {
-        name == self.name || name == self.shortcut
+        name == self.syntax.name || name == self.syntax.shortcut
     }
 }
 
+/// The command named `name`, by its full name or its shortcut.
+pub fn subcommand(name: &str) -> Option<&'static Subcommand> {
+    SUBCOMMANDS.iter().find(|command| command.is_named(name))
+}
+
 /// Every command, in usage order.
-const SUBCOMMANDS: [Subcommand; 7] = [
+pub fn subcommands() -> &'static [Subcommand] {
+    &SUBCOMMANDS
+}
+
+fn no_verbs() -> Vec<&'static Syntax> {
+    Vec::new()
+}
+
+/// Every command, in usage order.
+static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
-        name: "exec",
-        shortcut: "x",
+        syntax: Syntax {
+            name: "exec",
+            shortcut: "x",
+            operands: "[--] <command> [args...]",
+            summary: "Run a command in a new session",
+            flags: &[FORCE, KEEP, DETACHED, NESTED],
+        },
         parse: parse_exec,
         forcible: false,
+        reach: Reach::Leading,
+        verbs: no_verbs,
     },
     Subcommand {
-        name: "attach",
-        shortcut: "a",
+        syntax: Syntax {
+            name: "attach",
+            shortcut: "a",
+            operands: "<session-id>",
+            summary: "Attach to a session",
+            flags: &[FORCE],
+        },
         parse: |arguments| parse_selector(arguments, CliArgs::Attach),
         forcible: true,
+        reach: Reach::BeforeOperand,
+        verbs: no_verbs,
     },
     Subcommand {
-        name: "kill",
-        shortcut: "k",
+        syntax: Syntax {
+            name: "kill",
+            shortcut: "k",
+            operands: "<session-id>",
+            summary: "End a session",
+            flags: &[FORCE],
+        },
         parse: |arguments| parse_selector(arguments, CliArgs::Kill),
         forcible: true,
+        reach: Reach::BeforeOperand,
+        verbs: no_verbs,
     },
     Subcommand {
-        name: "list",
-        shortcut: "l",
+        syntax: Syntax {
+            name: "list",
+            shortcut: "l",
+            operands: "",
+            summary: "List sessions",
+            flags: &[FORCE, JSON],
+        },
         parse: parse_list,
         forcible: true,
+        reach: Reach::Anywhere,
+        verbs: no_verbs,
     },
     Subcommand {
-        name: "monitor",
-        shortcut: "m",
+        syntax: Syntax {
+            name: "monitor",
+            shortcut: "m",
+            operands: "[<verb>]",
+            summary: "Start the monitor, or manage its links to relays",
+            flags: &[FORCE],
+        },
         parse: |arguments| MonitorArgs::parse(arguments).map(CliArgs::Monitor),
         forcible: true,
+        reach: Reach::Anywhere,
+        verbs: crate::monitor::verbs,
     },
     Subcommand {
-        name: "relay",
-        shortcut: "r",
+        syntax: Syntax {
+            name: "relay",
+            shortcut: "r",
+            operands: "",
+            summary: "Run a relay that monitors on other machines can link to",
+            flags: &[FORCE, LISTEN],
+        },
         parse: |arguments| RelayArgs::parse(arguments).map(CliArgs::Relay),
         forcible: true,
+        reach: Reach::Anywhere,
+        verbs: no_verbs,
     },
     Subcommand {
-        name: "home",
-        shortcut: "h",
+        syntax: Syntax {
+            name: "home",
+            shortcut: "h",
+            operands: "[<verb>]",
+            summary: "Show the climon2 home and the host that owns it",
+            flags: &[],
+        },
         parse: parse_home,
         forcible: false,
+        reach: Reach::Anywhere,
+        verbs: || vec![&RELEASE],
     },
 ];
 
-/// Help and version flags accept no further arguments.
-fn parse_flag(name: Option<&str>, remaining: &[OsString]) -> Result<CliArgs, UsageError> {
-    match (name, remaining.is_empty()) {
-        (Some("--help"), true) => Ok(CliArgs::Help),
-        (Some("--version" | "-V"), true) => Ok(CliArgs::Version),
-        _ => Err(UsageError),
+/// `home release`: its `--force` releases a home that holds sessions.
+static RELEASE: Syntax = Syntax {
+    name: "release",
+    shortcut: "",
+    operands: "",
+    summary: "Release this host's ownership of the home",
+    flags: &[RELEASE_FORCE],
+};
+
+const RELEASE_FORCE: Flag = Flag {
+    help: "Release it even while it holds sessions, this host's or another's",
+    ..FORCE
+};
+
+/// Help takes nothing, or one command, by its name or its shortcut, whose
+/// help it is; version takes nothing. Given anything else, version is an
+/// unknown option, as any other flag is.
+fn parse_flag(name: &OsString, remaining: &[OsString]) -> Result<CliArgs, Usage> {
+    let text = name.to_str().unwrap_or_default();
+    let alone = remaining.is_empty();
+    if flags::HELP.is(text) {
+        return help_on(remaining);
+    }
+    if alone && flags::VERSION.is(text) {
+        return Ok(CliArgs::Version);
+    }
+    let written = name.to_string_lossy().into_owned();
+    let problem = if is_flag(name) {
+        Problem::UnknownFlag(written)
+    } else {
+        Problem::UnknownCommand(written)
+    };
+    Err(Usage::new(None, problem))
+}
+
+/// `--help`'s topic: every command, or the one command named.
+fn help_on(remaining: &[OsString]) -> Result<CliArgs, Usage> {
+    let Some((topic, rest)) = remaining.split_first() else {
+        return Ok(CliArgs::Help(None));
+    };
+    let named = topic.to_str().and_then(subcommand);
+    match (named, rest) {
+        (Some(command), []) => Ok(CliArgs::Help(Some(command.syntax.name))),
+        (Some(command), _) => Err(Usage::new(Some(command), Problem::Wrong)),
+        (None, _) => Err(Usage::new(
+            None,
+            Problem::UnknownCommand(topic.to_string_lossy().into_owned()),
+        )),
     }
 }
 
@@ -223,21 +401,21 @@ enum ExecOption {
     Force,
 }
 
-/// Each of exec's options: its long form and its short form. An option with
-/// no short form has its long form stand in for one.
-const EXEC_OPTIONS: [(&str, &str, ExecOption); 4] = [
-    ("--keep", "--keep", ExecOption::Keep),
-    ("--detached", "--detached", ExecOption::Detached),
-    ("--nested", "-n", ExecOption::Nested),
-    ("--force", "--force", ExecOption::Force),
+/// Each of exec's options, by its flag: [`flags::expand`] has already made
+/// every short form long.
+const EXEC_OPTIONS: [(Flag, ExecOption); 4] = [
+    (KEEP, ExecOption::Keep),
+    (DETACHED, ExecOption::Detached),
+    (NESTED, ExecOption::Nested),
+    (FORCE, ExecOption::Force),
 ];
 
 impl ExecOption {
     fn of(arg: &OsString) -> Option<Self> {
         EXEC_OPTIONS
             .iter()
-            .find(|(long, short, _)| arg == long || arg == short)
-            .map(|(_, _, option)| *option)
+            .find(|(flag, _)| arg == flag.long)
+            .map(|(_, option)| *option)
     }
 }
 
@@ -284,7 +462,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<CommandArgs, Usag
 fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     match arguments.as_slice() {
         [] => Ok(CliArgs::List { json: false }),
-        [flag] if flag == "--json" => Ok(CliArgs::List { json: true }),
+        [flag] if flag == JSON.long => Ok(CliArgs::List { json: true }),
         _ => Err(UsageError),
     }
 }
@@ -293,7 +471,7 @@ fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
 fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     match arguments.split_first() {
         None => Ok(CliArgs::Home),
-        Some((action, flags)) if action == "release" => parse_release(flags),
+        Some((action, flags)) if action == RELEASE.name => parse_release(flags),
         Some(_) => Err(UsageError),
     }
 }
@@ -301,7 +479,7 @@ fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
 fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {
     match flags {
         [] => Ok(CliArgs::HomeRelease { force: false }),
-        [flag] if flag == "--force" => Ok(CliArgs::HomeRelease { force: true }),
+        [flag] if flag == FORCE.long => Ok(CliArgs::HomeRelease { force: true }),
         _ => Err(UsageError),
     }
 }

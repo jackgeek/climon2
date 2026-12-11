@@ -12,7 +12,7 @@ use std::{
 /// chooses an address.
 pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7222));
 
-const LISTEN_FLAG: &str = "--listen";
+const LISTEN_FLAG: &str = crate::cli::flags::LISTEN.long;
 
 /// A listen value: an IP literal and a port, such as `127.0.0.1:7222`,
 /// `[::1]:7222` or `0.0.0.0:0`. A host name or a missing port is none, so

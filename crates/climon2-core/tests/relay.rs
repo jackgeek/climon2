@@ -13,7 +13,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
 };
 
-fn parse(args: &[&str]) -> Result<CliArgs, cli::UsageError> {
+fn parse(args: &[&str]) -> Result<CliArgs, cli::Usage> {
     CliArgs::parse(args.iter().map(OsString::from))
 }
 
@@ -101,7 +101,7 @@ fn an_unknown_flag_or_a_malformed_listen_is_a_usage_error() {
         &["--port", "7222"][..],
         &["extra"],
         &[""],
-        &["--help"],
+        &["--help", "extra"],
         &["--listen"],
         &["--listen", "localhost:7222"],
         &["--listen", "127.0.0.1"],
@@ -110,7 +110,7 @@ fn an_unknown_flag_or_a_malformed_listen_is_a_usage_error() {
         &["--listen", "127.0.0.1:7222", "extra"],
         &["--listen", "127.0.0.1:7222", "--listen", "127.0.0.1:7223"],
         &["127.0.0.1:7222"],
-        &["-l", "127.0.0.1:7222"],
+        &["-l", "127.0.0.1:7222", "-l", "127.0.0.1:7223"],
     ] {
         for name in ["relay", "r"] {
             let args = [&[name][..], tail].concat();
@@ -304,19 +304,27 @@ fn the_links_folder_is_in_the_climon2_home() {
     assert_eq!(HomeLayout::at(&home).unwrap().links(), home.join("links"));
 }
 
-/// CM1, CM6: the usage line shows the monitor's pair verb and the relay
-/// command with its one flag, each after the `--force` every command the home
-/// owner check can refuse takes (ADR 0014).
+/// CM1, CM6: help shows the monitor's verbs and the relay command with its
+/// one flag, each after the `--force` every command the home owner check can
+/// refuse takes (ADR 0014).
 #[test]
-fn the_usage_line_shows_relay_and_its_flag() {
+fn help_shows_relay_and_its_flag() {
+    let relay = cli::help(Some("relay"));
     assert!(
-        cli::USAGE.contains(" | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | "),
-        "{}",
-        cli::USAGE
+        relay.starts_with("usage: c2 relay [-f] [-l <ip>:<port>]\n"),
+        "{relay}"
     );
+    assert!(relay.contains("  -l, --listen <ip>:<port>  "), "{relay}");
+    let monitor = cli::help(Some("m"));
     assert!(
-        cli::USAGE.contains(" | relay|r [--force] [--listen <ip>:<port>] | "),
-        "{}",
-        cli::USAGE
+        monitor.starts_with("usage: c2 monitor [-f] [<verb>]\n"),
+        "{monitor}"
     );
+    for line in [
+        "  pair, p        Pair with a relay",
+        "[-n <name>] <host:port>|<relay>",
+        "[-n <name>] [-a <host:port>] <relay>",
+    ] {
+        assert!(monitor.contains(line), "{line}\n{monitor}");
+    }
 }

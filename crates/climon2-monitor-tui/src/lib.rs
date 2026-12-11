@@ -28,6 +28,7 @@ mod selector;
 mod toast;
 
 use climon2_core::{
+    cli::Usage,
     exit::CLIMON2_ERROR,
     monitor::{Link, MonitorArgs, Verb},
     protocol::TerminalSize,
@@ -67,7 +68,7 @@ pub use climon2_monitor::Error;
 /// `forget`. Any other arguments are a usage error.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let arguments =
-        MonitorArgs::parse(arguments).map_err(|usage| Error::new(usage.exit_code(), usage))?;
+        MonitorArgs::parse(arguments).map_err(|_| Error::from(Usage::wrong("monitor")))?;
     match arguments {
         MonitorArgs::Start => start(),
         MonitorArgs::Link(link) => linked(link),
