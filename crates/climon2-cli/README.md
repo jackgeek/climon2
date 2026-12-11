@@ -1,12 +1,14 @@
 # climon2-cli
 
-CLI orchestration for `exec [--force] [--keep] [--detached] [--nested] COMMAND [ARG...]`, `attach SESSION-ID`,
-`kill SESSION-ID`, `list [--json]`, `monitor`, `relay` and `home [release]`. Each command has a
-single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `r`, `h`), `-n` is the short form of
-`--nested` (#139), and help has only `--help` (#287). exec's options come
-before the command, in any order, each at most once. `--force` (ADR 0014) is one of exec's options and the first argument of
-attach, kill, list, monitor and relay. The usage string is
-`usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]`.
+CLI orchestration for `exec`, `attach`, `kill`, `list`, `monitor`, `relay` and
+`home`. Each command, and each verb that has one, also works under its
+one-letter shortcut (`e`, `a`, `k`, `l`, `m`, `r`, `h`); a name is never
+matched by prefix. Every flag has a one-letter short form, and short forms
+cluster (`-kd`). exec's options come before the command, in any order, each
+at most once. `--force` (ADR 0014) is one of exec's options and the first
+argument of attach, kill, list, monitor and relay. Commands, verbs and flags
+are declared once, in `climon2_core::cli`, which also renders `c2 --help`,
+`c2 -h <command>` and the usage hint a usage error prints.
 
 `run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error>`
 excludes argv[0]. `Error` exposes `code`, `message`, and optional absolute `logs`.

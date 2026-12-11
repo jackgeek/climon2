@@ -78,16 +78,16 @@ fn a_commands_flags_are_each_written_one_way() {
 fn short_flags_cluster() {
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
     assert_eq!(
-        parse(&["x", "-kd", "cmd"]).unwrap(),
+        parse(&["e", "-kd", "cmd"]).unwrap(),
         exec(Start::Detached, warned, "cmd", &[])
     );
     assert_eq!(
-        parse(&["x", "-kn", "cmd", "-d"]).unwrap(),
+        parse(&["e", "-kn", "cmd", "-d"]).unwrap(),
         exec(Start::Kept, deliberate, "cmd", &["-d"])
     );
     assert_eq!(
-        parse(&["x", "-fk", "cmd"]),
-        parse(&["x", "--force", "--keep", "cmd"])
+        parse(&["e", "-fk", "cmd"]),
+        parse(&["e", "--force", "--keep", "cmd"])
     );
     assert_eq!(
         parse(&["r", "-fl", "1.2.3.4:5"]).unwrap(),
@@ -114,18 +114,18 @@ fn a_repeated_exec_option_is_the_command_in_any_form() {
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
     for (args, expected) in [
         (
-            &["x", "-n", "-n", "cmd"][..],
+            &["e", "-n", "-n", "cmd"][..],
             exec(Start::Ordinary, deliberate, "-n", &["cmd"]),
         ),
         (
-            &["x", "-k", "-kd", "cmd"],
+            &["e", "-k", "-kd", "cmd"],
             exec(Start::Kept, warned, "-kd", &["cmd"]),
         ),
         (
-            &["x", "-nn", "cmd"],
+            &["e", "-nn", "cmd"],
             exec(Start::Ordinary, warned, "-nn", &["cmd"]),
         ),
-        (&["x", "--keep", "-k"], exec(Start::Kept, warned, "-k", &[])),
+        (&["e", "--keep", "-k"], exec(Start::Kept, warned, "-k", &[])),
     ] {
         assert_eq!(parse(args).unwrap(), expected, "{args:?}");
     }
@@ -213,15 +213,15 @@ fn a_usage_error_names_its_problem_and_command() {
             Problem::UnknownCommand("frob".to_owned()),
             None,
         ),
-        (&["-h", "x", "cmd"], Problem::Wrong, Some("exec")),
-        (&["-v", "x"], Problem::UnknownFlag("-v".to_owned()), None),
+        (&["-h", "e", "cmd"], Problem::Wrong, Some("exec")),
+        (&["-v", "e"], Problem::UnknownFlag("-v".to_owned()), None),
         (
-            &["x", "-h", "true"],
+            &["e", "-h", "true"],
             Problem::UnknownFlag("-h".to_owned()),
             Some("exec"),
         ),
         (
-            &["x", "-kh", "true"],
+            &["e", "-kh", "true"],
             Problem::UnknownFlag("-h".to_owned()),
             Some("exec"),
         ),

@@ -28,7 +28,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
-| `exec` | `x` | `[-f] [-k] [-d] [-n] [--] <command> [args...]` |
+| `exec` | `e` | `[-f] [-k] [-d] [-n] [--] <command> [args...]` |
 | `attach` | `a` | `[-f] <session-id>` |
 | `kill` | `k` | `[-f] <session-id>` |
 | `list` | `l` | `[-f] [-j]` |
@@ -73,8 +73,8 @@ things to different commands: `-n` is `--nested` for `exec` and `--name` for
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 
 ```sh
-c2 x vim
-c2 x -d make test
+c2 e vim
+c2 e -d make test
 c2 a 3f2a9c1e
 c2 l -j
 c2 r -l 0.0.0.0:7222
@@ -82,7 +82,7 @@ c2 m
 ```
 
 For help, run `c2 --help` or `c2 -h`. For one command's help, run
-`c2 -h <command>` or `c2 <command> -h`, such as `c2 -h x` or `c2 relay --help`.
+`c2 -h <command>` or `c2 <command> -h`, such as `c2 -h e` or `c2 relay --help`.
 Help counts only on its own: anywhere else among a command's arguments, `-h`
 is an unknown option. `c2 --version`, or `c2 -v`, prints the version.
 
@@ -200,7 +200,7 @@ waits. `--nested` goes before the command, with the other options in any order:
 
 ```sh
 c2 exec --nested vim
-c2 x -n --detached make test
+c2 e -n --detached make test
 ```
 
 **Detach** by pressing the **escape prefix**, Ctrl+], then `d`. The session

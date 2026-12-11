@@ -103,9 +103,9 @@ You can also use one session at a time, in any terminal:
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `c2 exec <command>` | `c2 x` | Start a session and show it here |
-| `c2 exec --keep <command>` | `c2 x -k` | Start a session that keeps running when you close this terminal, and show it here |
-| `c2 exec --detached <command>` | `c2 x -d` | Start a session in the background and print its ID |
+| `c2 exec <command>` | `c2 e` | Start a session and show it here |
+| `c2 exec --keep <command>` | `c2 e -k` | Start a session that keeps running when you close this terminal, and show it here |
+| `c2 exec --detached <command>` | `c2 e -d` | Start a session in the background and print its ID |
 | `c2 attach <id>` | `c2 a` | Show a running session here |
 | `c2 list` | `c2 l` | List running sessions |
 | `c2 kill <id>` | `c2 k` | End a session |

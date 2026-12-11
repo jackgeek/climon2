@@ -215,7 +215,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
-            shortcut: "x",
+            shortcut: "e",
             operands: "[--] <command> [args...]",
             summary: "Run a command in a new session",
             flags: &[FORCE, KEEP, DETACHED, NESTED],
