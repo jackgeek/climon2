@@ -1,12 +1,12 @@
-//! The selector's search (selector document, "Selector"; #113): one line of
-//! text, always focused, that typing, Backspace and Left, Right, Home and
-//! End edit, and that a bracketed paste fills as one line. It holds at most
+//! The sessions drawer's search (sessions-drawer.md, "Search"; #113, #858):
+//! one line of text that typing, Backspace and Left, Right, Home and End
+//! edit, and that a bracketed paste fills as one line. It holds at most
 //! `ui.search_bytes` UTF-8 bytes: an edit that would exceed them is refused
 //! whole. A row matches when every search character occurs, in order and
-//! ignoring case, in its displayed status, a space, its machine and a
-//! space when there is a machine column, and its label, as
-//! `fuzzy-matcher`'s `SkimMatcherV2` finds them; scores are never used.
-use crate::registry::{View, clip};
+//! ignoring case, in its search [`text`] (`status machine: title`, without
+//! the machine for a local session), as `fuzzy-matcher`'s `SkimMatcherV2`
+//! finds them; scores never reorder the rows.
+use crate::registry::{LOCAL, View, clip};
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 use unicode_width::UnicodeWidthChar;
 
@@ -129,13 +129,9 @@ impl Search {
     }
 
     /// Whether `row` matches: every search character in order, ignoring
-    /// case, in its displayed status, a space, its machine and a space when
-    /// there is a machine column (#199, item 1), then its label.
+    /// case, in its search [`text`].
     pub fn matches(&self, row: &View) -> bool {
-        let machine = row.machine.as_ref().map(|machine| format!("{machine} "));
-        let machine = machine.unwrap_or_default();
-        let choice = format!("{} {machine}{}", row.status, row.label);
-        matched(&self.text, &choice).is_some()
+        matched(&self.text, &text(row)).is_some()
     }
 
     /// The text typed so far.
@@ -160,6 +156,22 @@ impl Search {
         }
         (clip(&self.text[start..], cells), used)
     }
+}
+
+/// The string the sessions drawer's search matches `row` against (the
+/// library's seam "Matching and the drawer search string", #838): its
+/// displayed status, a space, then for a remote session its machine and
+/// `: `, as its label in the status drawer has it, then its label. A local
+/// session's string names no machine.
+pub fn text(row: &View) -> String {
+    let machine = row.machine.as_deref().filter(|machine| *machine != LOCAL);
+    let machine = machine.map(|machine| format!("{machine}: "));
+    format!(
+        "{} {}{}",
+        row.status,
+        machine.unwrap_or_default(),
+        row.label
+    )
 }
 
 /// Where a query matched a text: how well, and the characters it used.
@@ -342,24 +354,27 @@ mod tests {
         }
     }
 
-    /// SEL-04 (pure supplement; #199, item 1): with a machine column, the
-    /// search covers status, a space, the machine, a space, then the
-    /// label, in that order; without one, the machine is not there to
-    /// match.
+    /// SEL-04 and DRW-06 (pure supplement, #838, #858): a row's search
+    /// string is its status, a space, then for a remote session its
+    /// machine and `: `, then its label; a local session's string names
+    /// no machine, so `local` finds nothing, while a relay's name finds
+    /// its sessions.
     #[test]
-    fn sel_04_search_covers_status_machine_and_title() {
+    fn drw_06_the_search_string_is_status_machine_and_title() {
         let on = |machine: &str| View {
             machine: Some(machine.to_owned()),
             ..row("Running", "vim notes")
         };
+        assert_eq!(text(&on("buildbox")), "Running buildbox: vim notes");
+        assert_eq!(text(&on("local")), "Running vim notes");
+        assert_eq!(text(&row("Running", "vim notes")), "Running vim notes");
         let cases = [
             ("buildbox", "buildbox", true),
-            ("local", "local", true),
-            ("local", "buildbox", false),
+            ("box: vim", "buildbox", true),
+            ("local", "local", false),
             ("run build vim", "buildbox", true),
-            ("running local vim", "local", true),
+            ("running vim", "local", true),
             ("vim build", "buildbox", false),
-            ("box vim", "buildbox", true),
         ];
         for (query, machine, expected) in cases {
             assert_eq!(

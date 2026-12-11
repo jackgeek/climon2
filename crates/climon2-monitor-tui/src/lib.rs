@@ -2,8 +2,9 @@
 //! shows every live session the monitor library tracks. It validates its
 //! start before touching the host terminal, then owns the host with one
 //! permanent top row, steps one [`Monitor`] on its one thread, and lists
-//! the sessions in the selector on prefix+s, with a first-run toast
-//! naming the command palette's key when it is due, until prefix+x or a catchable termination signal. It
+//! the sessions in the sessions drawer, small on `Ctrl+S` and large with a
+//! search on `Ctrl+G`, with a first-run toast naming the command palette's
+//! key when it is due, until prefix+x or a catchable termination signal. It
 //! decodes the host's input into the library's actions, paints what the
 //! library offers, and delivers the library's events to the host.
 
@@ -29,7 +30,6 @@ mod preferences;
 mod queries;
 mod router;
 mod screen;
-mod selector;
 mod theme;
 mod toast;
 
@@ -57,7 +57,6 @@ use mouse::{Area, Gestures, Mouse, Wheel};
 use preferences::Preferences;
 use router::{Begin, Key, Pasted, Routed, Router};
 use screen::{Scene, Screen};
-use selector::Selector;
 use std::{
     ffi::OsString,
     io, mem,
@@ -228,8 +227,7 @@ struct Device {
     bindings: bindings::KeyBindings,
     /// The links dialog (#512).
     links: links::LinksDialog,
-    selector: Selector,
-    /// The small sessions drawer (#857).
+    /// The sessions drawer, small (#857) or large (#858).
     drawer: drawer::SessionsDrawer,
     /// The Delete confirmation, while it is open (#117).
     deleting: Option<Confirmation>,
@@ -255,10 +253,9 @@ impl Device {
     }
 
     /// What the library is told of this interface when it asks about a
-    /// command (#851): the modal element open, uppermost first. The
-    /// selector stands for the large sessions drawer until #858 replaces
-    /// it. While the small sessions drawer has the focus, session commands
-    /// act on its highlighted row (KEY-05).
+    /// command (#851): the modal element open, uppermost first. While the
+    /// sessions drawer has the focus, small or large, session commands act
+    /// on its highlighted row (KEY-05).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -267,7 +264,7 @@ impl Device {
         } else {
             self.dialog()
         };
-        let drawer_focused = self.drawer.is_focused();
+        let drawer_focused = self.drawer.is_focused() || self.drawer.is_large();
         Context {
             modal,
             drawer_focused,
@@ -282,7 +279,7 @@ impl Device {
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
         } else {
-            self.selector.is_open().then_some(Modal::SessionsList)
+            self.drawer.is_large().then_some(Modal::SessionsList)
         }
     }
 
@@ -292,21 +289,23 @@ impl Device {
     }
 
     /// The attention jump closes every modal element first (KEY-04),
-    /// cancelling an open confirmation, and moves the focus from the small
-    /// sessions drawer to the session (DRW-10).
+    /// cancelling an open confirmation, closes the large sessions drawer
+    /// back to the state it came from and moves the focus from the small
+    /// one to the session (DRW-10).
     fn close_modals(&mut self) {
+        self.drawer.close_large();
         self.drawer.unfocus();
         self.deleting = None;
         self.palette.close();
         self.bindings.close();
         self.links.close();
-        self.selector.close();
     }
 
-    /// Whether the palette, the selector, the Delete confirmation, the
-    /// links dialog or the key bindings screen covers the canvas.
+    /// Whether the palette, the large sessions drawer, the Delete
+    /// confirmation, the links dialog or the key bindings screen covers
+    /// the canvas.
     fn covered(&self) -> bool {
-        let covering = (&self.selector, &self.links, &self.bindings);
+        let covering = (self.drawer.is_large(), &self.links, &self.bindings);
         let open = self.palette.is_open() || self.deleting.is_some();
         open || screen::covered(covering)
     }
@@ -325,7 +324,7 @@ impl Device {
 
     /// Delivers the library's events that change what the device shows: a
     /// selection closes every modal over it, a link action's outcome goes
-    /// to the links dialog, and a removed row moves the selector's
+    /// to the links dialog, and a removed row moves the sessions drawer's
     /// highlight.
     fn delivered(&mut self, event: library::Event) {
         match event {
@@ -333,11 +332,9 @@ impl Device {
                 self.palette.close();
                 self.bindings.close();
                 self.links.close();
-                self.selector.close();
             }
             library::Event::Link(news) => self.links.heard(&news),
             library::Event::Removed { id, before, after } => {
-                self.selector.dismissed(&id, &before, &after);
                 self.drawer.dismissed(&id, &before, &after);
             }
             library::Event::Attention(_) | library::Event::Bell | library::Event::Clipboard(_) => {}
@@ -346,10 +343,10 @@ impl Device {
 }
 
 impl Consumer for Device {
-    /// The selected session is covered while the palette, the selector,
-    /// the links dialog or the key bindings screen is open; glanced at
-    /// while the small sessions drawer beside it has the focus (#857); and
-    /// viewed otherwise.
+    /// The selected session is covered while the palette, the large
+    /// sessions drawer, the links dialog or the key bindings screen is
+    /// open; glanced at while the small sessions drawer beside it has the
+    /// focus (#857); and viewed otherwise.
     fn presence(&self) -> Presence {
         if self.covered() {
             Presence::Covered
@@ -360,15 +357,12 @@ impl Consumer for Device {
         }
     }
 
-    /// The selector's highlighted row while it is open, else the small
-    /// sessions drawer's while it has the focus.
+    /// The sessions drawer's highlighted row while it is large or has the
+    /// focus.
     fn highlighted(&self, rows: &[View]) -> Option<Option<library::SessionAt>> {
-        let selector = &self.selector;
-        if selector.is_open() {
-            return Some(selector.highlighted(rows));
-        }
         let drawer = &self.drawer;
-        drawer.is_focused().then(|| drawer.highlighted(rows))
+        let focused = drawer.is_large() || drawer.is_focused();
+        focused.then(|| drawer.highlighted(rows))
     }
 
     fn focused(&self) -> bool {
@@ -397,7 +391,8 @@ impl Consumer for Device {
 /// run, so an action the library adds fails this build until the
 /// interface says how its user takes it.
 const _: fn(&library::Action) = |action| match action {
-    // Enter on a selector row, and the next and previous session commands.
+    // Enter on a sessions drawer row, and the next and previous session
+    // commands.
     library::Action::Choose(Choice::Select(_))
     // The attention jump command.
     | library::Action::Choose(Choice::Jump)
@@ -422,7 +417,7 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
-    // Leaving the selector back to the selected session.
+    // Leaving the sessions drawer back to the selected session.
     | library::Action::Look(Look::Acknowledge)
     // Pair, then Enter in its form, in the links dialog.
     | library::Action::Link(library::Linking::Pair { .. })

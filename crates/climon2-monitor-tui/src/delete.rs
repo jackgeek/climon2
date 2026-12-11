@@ -1,5 +1,6 @@
 //! The Delete confirmation (selector document, "Delete: terminate and
-//! remove"; #117): Delete in the selector opens it on the highlighted row,
+//! remove"; #117): Delete in the sessions drawer opens it on the
+//! highlighted row,
 //! whose session ID it keeps however rows reorder. Its box, titled
 //! `Delete session`, shows the row's label and status as they are now and
 //! two buttons, Cancel first with the focus, then Terminate and remove, or
@@ -59,11 +60,13 @@ const KEYS: [(&[u8], Press); 2] = [
     (b"\r", Press::Activate),
 ];
 
-/// The key that opens the confirmation from the selector: forward Delete
-/// (`CSI 3 ~`) alone (owner decision on #117).
-pub(crate) fn requested(input: &Routed) -> bool {
-    *input == Routed::Key(Key::Bytes(b"\x1b[3~".to_vec()))
-}
+/// Forward Delete, as the Delete confirmation's key: on macOS the key
+/// most keyboards send it with (owner decision on #117).
+pub(crate) const DELETE_KEY: &str = if cfg!(target_os = "macos") {
+    "Del (fn+⌫)"
+} else {
+    "Del"
+};
 
 impl Confirmation {
     pub(crate) fn new(target: SessionAt) -> Self {
@@ -245,27 +248,6 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         confirmation.render((row, offer), area, Theme::new(None), &mut buffer);
         drawn(&buffer)
-    }
-
-    /// DEL-01 (pure supplement, #117): only forward Delete opens the
-    /// confirmation, never Backspace, DEL, a paste or another key.
-    #[test]
-    fn only_forward_delete_asks_for_a_confirmation() {
-        assert!(requested(&key(b"\x1b[3~")));
-        for other in [
-            key(b"\x7f"),
-            key(b"\x08"),
-            key(b"\x1b[3;5~"),
-            key(b"\x1b[2~"),
-        ] {
-            assert!(!requested(&other), "{other:?}");
-        }
-        let pasted = Routed::Paste(Pasted {
-            begin: crate::router::Begin::Started,
-            bytes: b"\x1b[3~".to_vec(),
-            ends: true,
-        });
-        assert!(!requested(&pasted));
     }
 
     /// DEL-01 (pure supplement, owner decision on #117): Cancel has the

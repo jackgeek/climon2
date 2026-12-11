@@ -44,6 +44,16 @@ pub(crate) fn offered(command: Command) -> bool {
 
 const ESC: u8 = 0x1b;
 
+/// What chooses in a dialog: Enter, or the prefix twice when Enter is the
+/// prefix.
+pub(crate) fn select_key(prefix: climon2_core::keys::ControlKey) -> String {
+    if prefix.byte() == b'\r' {
+        format!("{prefix} then {prefix}")
+    } else {
+        "Enter".to_owned()
+    }
+}
+
 /// The key `key` is, if the registry can name it. A bare Escape is
 /// `Ctrl+[`, the byte it sends.
 pub(crate) fn decode(key: &router::Key) -> Option<Key> {

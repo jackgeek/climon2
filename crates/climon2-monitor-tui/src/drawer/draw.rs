@@ -4,7 +4,10 @@
 //! selected session; a rounded border titled ` sessions ` with chrome on,
 //! the tint or an edge with it off. Pure.
 use super::{LINES, Place, SessionsDrawer};
-use crate::theme::{self, Theme};
+use crate::{
+    paint::HostCursor,
+    theme::{self, Theme},
+};
 use climon2_monitor::{LOCAL, SessionAt, View, truncate};
 use ratatui::{
     buffer::Buffer,
@@ -15,7 +18,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 /// Bright black, palette index 8 (SGR 90).
-const BRIGHT_BLACK: Color = Color::DarkGray;
+pub(super) const BRIGHT_BLACK: Color = Color::DarkGray;
 /// The selected session's marker.
 const MARKER: &str = "▌";
 /// The marker's colour while sessions have no colour of their own.
@@ -28,11 +31,28 @@ pub(crate) struct Look<'a> {
     pub(crate) theme: Theme,
     pub(crate) tint: Option<Color>,
     pub(crate) selected: Option<&'a SessionAt>,
+    /// A hub monitor's status strip for the large drawer's highlight.
+    pub(crate) strip: Option<&'a str>,
 }
 
 impl SessionsDrawer {
-    /// Draws the open drawer in `place`.
-    pub(crate) fn render(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
+    /// Draws the open drawer in `place`, small or large; returns the large
+    /// drawer's search cursor.
+    pub(crate) fn render(
+        &self,
+        look: &Look<'_>,
+        place: Place,
+        buffer: &mut Buffer,
+    ) -> Option<HostCursor> {
+        if let Some(large) = &self.large {
+            return large.render(look, place, buffer);
+        }
+        self.small(look, place, buffer);
+        None
+    }
+
+    /// Draws the open small drawer in `place`.
+    fn small(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
         let area = place.area;
         if !self.open || area.is_empty() {
             return;
@@ -86,7 +106,7 @@ impl SessionsDrawer {
 
 /// The selected session's `▌` on each of its lines, in the drawer's first
 /// inner column, never reversed.
-fn marker(theme: Theme, lines: Rect, buffer: &mut Buffer) {
+pub(super) fn marker(theme: Theme, lines: Rect, buffer: &mut Buffer) {
     let style = Style::new().fg(theme.colour(MARKER_COLOUR));
     for y in lines.y..lines.bottom() {
         let column = Rect::new(lines.x, y, 1, 1);
@@ -126,7 +146,7 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
 /// The drawer's frame in `place`: with chrome on, a rounded bright black
 /// border with ` sessions ` set into its top; with it off, the tint, or a
 /// bright black `│` edge against the session where there is none.
-fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
+pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     let area = place.area;
     let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
     if place.bordered {

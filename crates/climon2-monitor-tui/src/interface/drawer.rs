@@ -1,6 +1,6 @@
-//! The small sessions drawer's part of the interface (#857): its command,
-//! the keys and mouse reports it takes, and what they ask of the library,
-//! the preferences and the screen.
+//! The sessions drawer's part of the interface, small (#857) and large
+//! (#858): its commands, the keys and mouse reports it takes, and what
+//! they ask of the library, the preferences and the screen.
 use super::*;
 use crate::drawer::{Asked, Place, Stepped, keyed};
 
@@ -24,9 +24,7 @@ impl Interface {
             self.device.resessioned();
             self.ask(library::Action::Drive(Drive::Resize));
         }
-        if let Some(place) = self.drawer_place() {
-            self.device.drawer.reveal(&rows, place);
-        }
+        self.reveal();
         if stepped == Stepped::Closed {
             self.ask(library::Action::Look(Look::Acknowledge));
         }
@@ -45,7 +43,46 @@ impl Interface {
         self.confirm_delete(target);
     }
 
-    /// Where the small sessions drawer is drawn now, while it is.
+    /// Scrolls the drawer to its highlighted row where it is drawn now.
+    pub(super) fn reveal(&mut self) {
+        if let Some(place) = self.drawer_place() {
+            let rows = self.monitor.rows();
+            self.device.drawer.reveal(&rows, place);
+        }
+    }
+
+    /// Changes the device with `change`; when that changes the columns
+    /// the session gives the sessions drawer, the session is resized to
+    /// what is left, once.
+    pub(super) fn resized_by(&mut self, change: impl FnOnce(&mut Device)) {
+        let before = self.device.drawer.committed();
+        change(&mut self.device);
+        if self.device.drawer.committed() != before {
+            self.device.resessioned();
+            self.ask(library::Action::Drive(Drive::Resize));
+        }
+    }
+
+    /// Input for the open large sessions drawer: the Delete confirmation
+    /// takes it while open. Enter or a click switches, and Escape closes,
+    /// the drawer back in the state it came from: back to hidden the
+    /// session gets its columns again, once, and with the focus back in
+    /// the session its attention is acknowledged once viewed.
+    pub(super) fn large_input(&mut self, input: &Routed) {
+        if self.device.deleting.is_some() {
+            return self.confirmation_input(input);
+        }
+        let Some(place) = self.drawer_place() else {
+            return;
+        };
+        let rows = self.monitor.rows();
+        let mut asked = Asked::Nothing;
+        self.resized_by(|device| asked = device.drawer.large_input(input, &rows, place));
+        self.drawer_asked(asked);
+    }
+
+    /// Where the sessions drawer is drawn now, small or large, while it
+    /// is.
     fn drawer_place(&self) -> Option<Place> {
         let shown = self.device.drawer.shown(self.host_cols());
         self.device.screen.drawer(shown)
@@ -144,7 +181,8 @@ impl Interface {
         match asked {
             Asked::Large => self.session_list(),
             Asked::Delete => {
-                let target = self.device.drawer.highlight().cloned();
+                let rows = self.monitor.rows();
+                let target = self.device.drawer.highlighted(&rows);
                 self.confirm_delete(target);
             }
             _ => {}
@@ -270,6 +308,58 @@ mod tests {
         assert!(interface.device.palette.is_open());
         interface.input(b"\x1b\x1b[I\x1dj").unwrap();
         assert_eq!(state(interface), (Some(48), Presence::Viewed, false));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// Whether the large drawer is open, and the session's columns, the
+    /// presence and the saved state.
+    fn large(interface: &Interface) -> (bool, Option<u16>, Presence, Saved) {
+        let (cols, presence, _) = state(interface);
+        let open = interface.device.drawer.is_large();
+        (open, cols, presence, saved(interface).sessions_drawer)
+    }
+
+    /// DRW-01, DRW-03 and DRW-10 (Monitor supplement, #858) on a 60-column
+    /// host: `Ctrl+G` from hidden narrows the session to the small width
+    /// once and covers it; Escape returns it to hidden, widened once, and
+    /// nothing is saved as large. From the focused small drawer `/` opens
+    /// it large without a resize, and Escape returns to the focused small
+    /// drawer; prefix `G` from the small drawer, then the attention jump,
+    /// returns to it with the focus in the session; typed and pasted text
+    /// reaches the search, not the session.
+    #[test]
+    fn ctrl_g_opens_large_over_hidden_or_small_and_closes_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
+        interface.input(b"\x07").unwrap();
+        assert_eq!(large(interface), (true, Some(48), covered, Saved::Hidden));
+        let context = interface.device.context();
+        assert_eq!(
+            context.modal,
+            Some(climon2_monitor::command::Modal::SessionsList)
+        );
+        interface.input(b"ab\x1b[200~cd\x1b[201~").unwrap();
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert_eq!(large(interface), (false, Some(60), viewed, Saved::Hidden));
+        interface.input(b"\x13/").unwrap();
+        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert_eq!(large(interface), (false, Some(48), glanced, Saved::Small));
+        interface.input(b"\x1dg").unwrap();
+        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        interface.input(b"\x1dj").unwrap();
+        assert_eq!(large(interface), (false, Some(48), viewed, Saved::Small));
+        interface.input(b"\x07").unwrap();
+        interface.input(b"\x13").unwrap();
+        assert!(
+            interface.device.drawer.is_large(),
+            "Ctrl+S acts not over it"
+        );
         interface.collected();
         interface.show().unwrap();
     }

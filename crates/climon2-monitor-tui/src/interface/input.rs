@@ -296,7 +296,7 @@ impl Interface {
     /// jump closes every modal element first (KEY-04).
     fn library_command(&mut self, command: LibraryCommand, context: &Context) {
         if command == LibraryCommand::Jump {
-            self.device.close_modals();
+            self.resized_by(Device::close_modals);
         }
         if let Some(action) = self.monitor.command(command, context) {
             self.ask(action);
@@ -348,15 +348,15 @@ impl Interface {
         }
     }
 
-    /// Opens the selector, which stands for the large sessions drawer
-    /// until #858 replaces it, bringing back any hidden drawer first.
+    /// Opens the sessions drawer large over the state it is in, bringing
+    /// back any hidden drawer first; from hidden the session is narrowed
+    /// to the small width first, once (DRW-01).
     pub(super) fn session_list(&mut self) {
         self.unhide();
-        let area = self.device.screen.menu();
         let rows = self.monitor.rows();
-        self.device
-            .selector
-            .open(&rows, self.monitor.selected(), area);
+        let selected = self.monitor.selected().cloned();
+        self.resized_by(|device| device.drawer.enlarge(&rows, selected.as_ref()));
+        self.reveal();
     }
 
     /// Sends one prefix to the selected session.
@@ -415,8 +415,8 @@ impl Interface {
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.links.is_open() {
             self.links_input(input);
-        } else if self.device.selector.is_open() {
-            self.selector_input(input);
+        } else if self.device.drawer.is_large() {
+            self.large_input(input);
         } else {
             return self.below_dialogs(input);
         }
@@ -472,25 +472,6 @@ impl Interface {
         }
     }
 
-    /// Input for the open selector: the Delete confirmation takes it while
-    /// open, and Delete opens it (#117).
-    fn selector_input(&mut self, input: &Routed) {
-        if self.device.deleting.is_some() {
-            return self.confirmation_input(input);
-        }
-        if delete::requested(input) {
-            return self.ask_delete();
-        }
-        self.list_input(input);
-    }
-
-    /// Delete opens the confirmation on the highlighted row.
-    fn ask_delete(&mut self) {
-        let rows = self.monitor.rows();
-        let highlighted = self.device.selector.highlighted(&rows);
-        self.confirm_delete(highlighted);
-    }
-
     /// Opens the Delete confirmation on `target`, unless a Delete of it is
     /// already under way: repeating it sends nothing.
     pub(super) fn confirm_delete(&mut self, target: Option<library::SessionAt>) {
@@ -499,7 +480,7 @@ impl Interface {
     }
 
     /// Input for the open confirmation. Either decision returns to the
-    /// selector; cancelling sends nothing and never acknowledges attention
+    /// sessions drawer or session it was opened over; cancelling sends nothing and never acknowledges attention
     /// (Confirmed 2026-11-08), and confirming asks the library to Delete
     /// the row.
     pub(super) fn confirmation_input(&mut self, input: &Routed) {
@@ -510,21 +491,6 @@ impl Interface {
             if let Decision::Confirm(id) = decision {
                 self.ask(library::Action::Choose(Choice::Delete(id)));
             }
-        }
-    }
-
-    /// Input for the selector's list; Enter acts on the row it chose, and
-    /// cancelling back to the selected session acknowledges its attention
-    /// once viewed (Confirmed 2026-11-08; #114).
-    fn list_input(&mut self, input: &Routed) {
-        let area = self.device.screen.menu();
-        let rows = self.monitor.rows();
-        match self.device.selector.input(input, &rows, area) {
-            Some(id) => self.ask(library::Action::Choose(Choice::Select(id))),
-            None if !self.device.selector.is_open() => {
-                self.ask(library::Action::Look(Look::Acknowledge))
-            }
-            None => {}
         }
     }
 }
@@ -659,9 +625,9 @@ mod tests {
             assert_eq!((interface.mode, saved(interface)), (mode, Some(mode)));
         }
         interface.input(b"\x1dg").unwrap();
-        assert!(interface.device.selector.is_open());
+        assert!(interface.device.drawer.is_large());
         interface.input(b"\x1b\x1b[I\x1d?").unwrap();
-        assert!(!interface.device.selector.is_open());
+        assert!(!interface.device.drawer.is_large());
         assert!(interface.device.bindings.is_open());
         interface.input(b"\x1b\x1b[I\x1dl").unwrap();
         assert!(interface.device.links.is_open());
@@ -749,7 +715,7 @@ mod tests {
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);
         interface.input(b"\x1dg").unwrap();
-        assert!(interface.device.selector.is_open());
+        assert!(interface.device.drawer.is_large());
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);
         assert_eq!(state(interface).0, Top::Bar, "unavailable under a modal");
@@ -863,7 +829,7 @@ mod tests {
 
     /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
     /// dialog, which owns what is typed while it is open: prefix+g opens no
-    /// selector under it and prefix+? no help over it, and Escape closes
+    /// large sessions drawer under it and prefix+? no help over it, and Escape closes
     /// what is on top. A selection closes it, the library's link news
     /// reaches it, and inside a Delete confirmation prefix+l does nothing.
     #[test]
@@ -882,7 +848,7 @@ mod tests {
             super::Presence::Covered
         );
         interface.input(b"\x1dg").unwrap();
-        assert!(!interface.device.selector.is_open(), "the dialog owns keys");
+        assert!(!interface.device.drawer.is_large(), "the dialog owns keys");
         interface.input(b"\x1d?").unwrap();
         assert!(
             !interface.device.bindings.is_open(),

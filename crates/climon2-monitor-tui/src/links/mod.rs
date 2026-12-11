@@ -623,7 +623,7 @@ mod tests {
                 "",
                 &format!(
                     "p Pair  d Disconnect  e Edit  {} Forget  Esc Close",
-                    crate::selector::DELETE_KEY
+                    crate::delete::DELETE_KEY
                 ),
             ]
         );
@@ -641,7 +641,7 @@ mod tests {
         assert!(shown.contains(&"link lost; redialling, next attempt in 3s".to_owned()));
         assert!(shown.contains(&format!(
             "p Pair  d Disconnect  r Reconnect  e Edit  {} Forget  Esc Close",
-            crate::selector::DELETE_KEY
+            crate::delete::DELETE_KEY
         )));
         dialog.input(&DOWN, &listed);
         let (lines, _) = rendered(&dialog, &listed, 110, 20);

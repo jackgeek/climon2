@@ -1956,7 +1956,8 @@ the terminal interface and the planned web monitor use.
 
 Status: the matcher is built (#852) as `search::matched`, which the
 session search and the command palette's `command::ranked` use; the drawer
-search string is not yet built.
+search string is built (#858) as `search::text`, without the name until
+annotations are built (#861).
 
 `Search::matches` (a yes or no over `status machine label`) becomes a scored,
 ordered-subsequence matcher over any string, ignoring case, that both the

@@ -2,7 +2,6 @@
 //! frame into a buffer, and [`crate::paint`] writes it to the host.
 use crate::{
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
-    selector::Selector,
     theme::{self, Colours, Theme},
     toast::{self, Room},
 };
@@ -35,9 +34,6 @@ pub(crate) use status::{Spot, links};
 pub(crate) use top::error;
 use top::*;
 
-/// The rows the selector leaves free below it, where toasts showed before
-/// #859, until the large sessions drawer replaces it (#858).
-const LANE: u16 = 4;
 /// The status drawer's height: a top border, one inside row and a bottom
 /// border.
 const DRAWER_ROWS: u16 = 3;
@@ -140,13 +136,14 @@ pub(crate) struct Scene<'a> {
     pub(crate) links: &'a crate::links::LinksDialog,
     pub(crate) relays: &'a [climon2_monitor::RelayView],
     pub(crate) rows: &'a [View],
-    pub(crate) selector: &'a Selector,
-    /// The small sessions drawer (#857), and the selected session it marks.
+    /// The sessions drawer, small (#857) or large (#858), and the selected
+    /// session it marks.
     pub(crate) drawer: &'a crate::drawer::SessionsDrawer,
     pub(crate) selected: Option<&'a SessionAt>,
-    /// A hub monitor's status strip for the selector's highlight (#511).
+    /// A hub monitor's status strip for the large sessions drawer's
+    /// highlight (#511).
     pub(crate) strip: Option<String>,
-    /// The open Delete confirmation, over the selector (#117).
+    /// The open Delete confirmation, over the sessions drawer (#117).
     pub(crate) asking: Option<crate::delete::Asking<'a>>,
     /// Why the latest discovery pass was incomplete, if it was.
     pub(crate) incomplete: Option<&'a str>,
@@ -174,21 +171,21 @@ pub(crate) struct Scene<'a> {
     pub(crate) tint: Option<Color>,
 }
 
-/// Whether modal or overlaid UI covers the canvas: the selector, the
-/// links dialog or the key bindings screen.
+/// Whether modal or overlaid UI covers the canvas: the large sessions
+/// drawer, the links dialog or the key bindings screen.
 pub(crate) fn covered(
-    (selector, links, bindings): (
-        &Selector,
+    (large, links, bindings): (
+        bool,
         &crate::links::LinksDialog,
         &crate::bindings::KeyBindings,
     ),
 ) -> bool {
-    selector.is_open() || links.is_open() || bindings.is_open()
+    large || links.is_open() || bindings.is_open()
 }
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
-        let covering = (self.selector, self.links, self.bindings);
+        let covering = (self.drawer.is_large(), self.links, self.bindings);
         self.palette.is_open() || covered(covering)
     }
 }
@@ -397,7 +394,7 @@ impl Screen {
         width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
     }
 
-    /// Where the small sessions drawer is drawn `shown` columns wide: from
+    /// Where the sessions drawer is drawn `shown` columns wide: from
     /// below the status drawer or bar to the bottom of the host, with a
     /// border while chrome is on; nowhere while it takes no columns.
     pub(crate) fn drawer(&self, shown: u16) -> Option<crate::drawer::Place> {
@@ -472,16 +469,6 @@ impl Screen {
     pub(crate) fn overlay(&self) -> Rect {
         let top = self.origin().min(self.size.rows);
         Rect::new(0, top, self.size.cols, self.size.rows - top)
-    }
-
-    /// Where the selector is drawn: the overlay rows above the toasts'
-    /// lane (owner decision on #115).
-    pub(crate) fn menu(&self) -> Rect {
-        let overlay = self.overlay();
-        Rect {
-            height: overlay.height.saturating_sub(LANE),
-            ..overlay
-        }
     }
 
     /// Whether a frame shows the selected session's canvas: nothing

@@ -9,10 +9,7 @@ use super::{
     LinksDialog,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
-use crate::{
-    selector::{DELETE_KEY, select_key},
-    theme::Theme,
-};
+use crate::{delete::DELETE_KEY, keys::select_key, theme::Theme};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{RelayView, truncate};
 use ratatui::{
