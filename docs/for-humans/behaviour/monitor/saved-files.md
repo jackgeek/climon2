@@ -116,8 +116,9 @@ key introduction's **Don't show again** (see the
 [selector](selector.md#key-introduction-and-help)) until the first-run toast
 replaces that dialog. It keeps the others without acting on them. It does
 not yet show notice toasts: a problem with the file, or a failed write,
-shows in the key introduction instead. The saved key bindings file is not
-built yet.
+shows in the key introduction instead. The key bindings screen reads and writes the
+saved key bindings file as this page says; until notice toasts are built
+(#859), its problem and a failed write show on that screen instead.
 
 ## Acceptance
 

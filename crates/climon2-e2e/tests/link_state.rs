@@ -312,7 +312,7 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_cho
 }
 
 /// SEL-09 at the Monitor layer (#199, item 6): the selector gains no link
-/// action. Its help names none, past the binding that opens the links
+/// action. The key bindings screen lists the command that opens the links
 /// dialog, and the letters of the links dialog's actions typed in the
 /// selector only search: the relay stays linked and its record unchanged.
 #[test]
@@ -325,26 +325,18 @@ fn sel_09_the_selector_has_no_link_actions() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
-    // Help opens only with no modal element open (KEY-04, #851).
+    // The key bindings screen opens only with no modal element open
+    // (KEY-04, #851), and lists the command that opens the links dialog,
+    // which is not the selector (#512, #853).
     monitor.send("\x1b\x1b[I\x1d?").unwrap();
-    shows(&mut monitor, "In the session list:");
-    let help = monitor.screen().to_lowercase();
-    // Prefix+l opens the links dialog, which is not the selector (#512).
-    assert!(help.contains("ctrl+5 then l  monitor links"), "{help}");
-    // The session list's keys end where the links dialog's keys begin.
-    let help = help.split("in the session list:").nth(1).unwrap();
-    let help = help.split("in the links dialog:").next().unwrap();
-    for action in [
-        "pair",
-        "rename",
-        "disconnect",
-        "reconnect",
-        "forget",
-        "link",
-    ] {
-        assert!(!help.contains(action), "{action}: {help}");
-    }
-    monitor.send("\r\x1dg").unwrap();
+    shows(&mut monitor, " key bindings ");
+    let screen = monitor.screen();
+    let links = screen.lines().find(|line| line.contains("Monitor links"));
+    assert!(
+        links.is_some_and(|line| line.contains("Ctrl+5 then L")),
+        "{screen}"
+    );
+    monitor.send("\x1b\x1b[I\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);

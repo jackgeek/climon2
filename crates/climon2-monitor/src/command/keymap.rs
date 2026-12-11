@@ -3,7 +3,8 @@
 //! are the defaults with the `tui.keys.bindings` setting over them: a
 //! command the setting names has exactly its keys, taking each from any
 //! command whose keys act in the same place, and a default that is the
-//! prefix is dropped.
+//! prefix is dropped; the saved key bindings file's entries (#853) over
+//! those in turn, taking their keys the same way.
 use super::{Command, ConsumerCommand, Key, KeyMode, LibraryCommand, Modal, Scope};
 use climon2_core::{
     config::tui::KeySettings,
@@ -17,6 +18,15 @@ pub enum Source {
     /// The `tui.keys.bindings` setting, or `client.take_control_key` set to
     /// another key than its default.
     Settings,
+    /// The saved key bindings file, `keybindings.toml` (#853).
+    Saved,
+}
+
+impl Source {
+    /// How the key bindings screen names it.
+    pub fn name(self) -> &'static str {
+        ["default", "settings", "saved"][self as usize]
+    }
 }
 
 /// What a key does.
@@ -37,6 +47,9 @@ pub struct Keymap {
     prefix: Key,
     /// Each command's keys, in the table's order.
     keys: Vec<(Command, Vec<(Key, Source)>)>,
+    /// Where each command's keys come from as a whole: the last layer
+    /// that named it.
+    sources: Vec<(Command, Source)>,
 }
 
 /// The take-control key's default (#851).
@@ -47,19 +60,64 @@ impl Keymap {
     /// take-control key and `settings` the `tui.keys` setting, which the
     /// configuration checked as it read it.
     pub fn new(prefix: ControlKey, take_control: TakeControlKey, settings: &KeySettings) -> Self {
+        Self::with_saved(prefix, take_control, settings, &[])
+    }
+
+    /// [`Keymap::new`]'s keys with the saved entries `saved` over them,
+    /// which the saved key bindings file's reader checked: each gives its
+    /// command exactly its keys and takes them from any other command.
+    pub fn with_saved(
+        prefix: ControlKey,
+        take_control: TakeControlKey,
+        settings: &KeySettings,
+        saved: &[(Command, Vec<Key>)],
+    ) -> Self {
         let prefix = Key::from(prefix);
-        let mut keys: Vec<_> = Command::all()
-            .map(|command| (command, defaults(command, prefix)))
-            .collect();
+        let mut keymap = Self {
+            prefix,
+            keys: Command::all()
+                .map(|command| (command, defaults(command, prefix)))
+                .collect(),
+            sources: Vec::new(),
+        };
         for (id, set) in &settings.bindings {
             if let Some(command) = Command::by_id(id).filter(|command| !taking(*command)) {
-                bind(&mut keys, command, set);
+                keymap.bind(command, set, Source::Settings);
             }
         }
         let source =
             [Source::Settings, Source::Default][usize::from(take_control.byte() == TAKE_CONTROL)];
-        bind_as(&mut keys, TAKE, &[take_control.key()], source);
-        Self { prefix, keys }
+        keymap.bind(TAKE, &[take_control.key()], source);
+        for (command, set) in saved {
+            keymap.bind(*command, set, Source::Saved);
+        }
+        keymap
+    }
+
+    /// Gives `command` exactly the keys `set`, from `source`.
+    fn bind(&mut self, command: Command, set: &[Key], source: Source) {
+        bind_as(&mut self.keys, command, set, source);
+        self.sources.retain(|(each, _)| *each != command);
+        self.sources.push((command, source));
+    }
+
+    /// Where `command`'s keys come from: the saved file, the settings, or
+    /// the defaults, even when that leaves it none.
+    pub fn source(&self, command: Command) -> Source {
+        self.sources
+            .iter()
+            .find(|(each, _)| *each == command)
+            .map_or(Source::Default, |(_, source)| *source)
+    }
+
+    /// The command other than `command` whose key `key` is, where the two
+    /// may not share it: the command that would lose it to `command`.
+    pub fn holder(&self, command: Command, key: Key) -> Option<Command> {
+        self.keys
+            .iter()
+            .filter(|(other, _)| *other != command && clash(command, *other, key))
+            .find(|(_, keys)| keys.iter().any(|(each, _)| *each == key))
+            .map(|(other, _)| *other)
     }
 
     /// The escape prefix, as a key.
@@ -112,16 +170,23 @@ impl Keymap {
     /// follows the prefix, a key without Ctrl or Alt comes first, so a hint
     /// that names one key says `Ctrl+5 then G`.
     pub fn spelled(&self, command: Command, mode: KeyMode) -> Vec<String> {
+        let spelled = self.spelled_keys(command, mode).into_iter();
+        spelled.map(|(_, text)| text).collect()
+    }
+
+    /// [`Keymap::spelled`], each with the key it spells; Send prefix's
+    /// doubled prefix is no key a command has.
+    pub fn spelled_keys(&self, command: Command, mode: KeyMode) -> Vec<(Option<Key>, String)> {
         let prefix = self.prefix;
-        let doubled = (command == SEND_PREFIX).then(|| format!("{prefix} then {prefix}"));
+        let doubled = (command == SEND_PREFIX).then(|| (None, format!("{prefix} then {prefix}")));
         let mut keys: Vec<Key> = self.keys(command).iter().map(|(key, _)| *key).collect();
         if mode == KeyMode::Prefixed {
             keys.sort_by_key(|key| modified(*key));
         }
         let local = command.scope() != Scope::Everywhere;
         let keys = keys.into_iter().map(|key| match local || alone(mode, key) {
-            true => key.to_string(),
-            false => format!("{prefix} then {key}"),
+            true => (Some(key), key.to_string()),
+            false => (Some(key), format!("{prefix} then {key}")),
         });
         doubled.into_iter().chain(keys).collect()
     }
@@ -157,11 +222,6 @@ fn defaults(command: Command, prefix: Key) -> Vec<(Key, Source)> {
         .collect()
 }
 
-/// Gives `command` exactly the keys `set`, from the settings.
-fn bind(keys: &mut [(Command, Vec<(Key, Source)>)], command: Command, set: &[Key]) {
-    bind_as(keys, command, set, Source::Settings);
-}
-
 /// Gives `command` exactly the keys `set`, from `source`, taking each from
 /// any command whose keys act where `command`'s do.
 fn bind_as(
@@ -183,7 +243,7 @@ fn bind_as(
 /// one place, or one's act in an element and the other acts over it with
 /// `key` alone, a Ctrl or Alt key. A plain key in an element is no prefix
 /// command, so the links dialog's `P` and the palette's prefix `P` agree.
-fn clash(one: Command, other: Command, key: Key) -> bool {
+pub(super) fn clash(one: Command, other: Command, key: Key) -> bool {
     one.scope() == other.scope() || modified(key) && (over(one, other) || over(other, one))
 }
 

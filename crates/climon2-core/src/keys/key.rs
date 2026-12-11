@@ -80,6 +80,17 @@ impl Key {
             .and_then(Self::bindable)
     }
 
+    /// A key a device decoded, if a command may have it: one the grammar
+    /// has and the terminal or the shell does not keep, as [`Key::parse`]
+    /// would say of its name.
+    pub fn checked(self) -> Result<Self, KeyError> {
+        let plain = matches!(self.code, Code::Char(_)) && self.held() == (false, false, false);
+        if !(plain || self.allowed()) {
+            return Err(KeyError::Invalid);
+        }
+        self.bindable()
+    }
+
     /// This key, unless the terminal or the shell keeps it.
     fn bindable(self) -> Result<Self, KeyError> {
         self.kept()
@@ -409,6 +420,49 @@ mod tests {
             Err(KeyError::Unbindable(key, _)) => assert_eq!(key.to_string(), "Ctrl+Shift+C"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// KEY-09 (pure supplement, #853): a decoded key is checked as its
+    /// name would be: one outside the grammar names no key, a kept one is
+    /// refused with its reason, and any other is itself.
+    #[test]
+    fn a_decoded_key_is_checked_as_its_name_would_be() {
+        let decoded = |code, ctrl, alt, shift| Key::new(code, ctrl, alt, shift).checked();
+        assert_eq!(
+            decoded(Code::Up, false, false, true),
+            Err(KeyError::Invalid)
+        );
+        assert_eq!(
+            decoded(Code::Char('1'), true, false, false),
+            Err(KeyError::Invalid)
+        );
+        let tab = decoded(Code::Char('i'), true, false, false);
+        assert!(
+            matches!(tab, Err(KeyError::Unbindable(_, "Ctrl+I is Tab"))),
+            "{tab:?}"
+        );
+        let altgr = decoded(Code::Char('t'), true, true, false);
+        assert!(
+            matches!(altgr, Err(KeyError::Unbindable(_, ALTGR))),
+            "{altgr:?}"
+        );
+        let shown = |key: Result<Key, KeyError>| key.map(|key| key.to_string());
+        assert_eq!(
+            shown(decoded(Code::Char('T'), false, true, true)),
+            Ok("Alt+Shift+T".to_owned())
+        );
+        assert_eq!(
+            shown(decoded(Code::Down, false, true, false)),
+            Ok("Alt+Down".to_owned())
+        );
+        assert_eq!(
+            shown(decoded(Code::Char('e'), false, false, false)),
+            Ok("E".to_owned())
+        );
+        assert_eq!(
+            shown(decoded(Code::Char('?'), false, false, false)),
+            Ok("?".to_owned())
+        );
     }
 
     #[test]

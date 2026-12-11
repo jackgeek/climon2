@@ -270,3 +270,78 @@ fn key_07_the_palette_finds_and_runs_commands() {
     drop(terminal);
     finished(&package);
 }
+
+/// `c2 monitor` on its own host with no session, once it shows the empty
+/// screen.
+fn empty_monitor(package: &Package) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
+    waits_for(&mut terminal, "No sessions");
+    terminal
+}
+
+fn waits_for(terminal: &mut Terminal, text: &str) {
+    terminal
+        .wait_for_text(text, TIMEOUT)
+        .unwrap_or_else(|_| panic!("never showed {text:?}:\n{}", terminal.screen()));
+}
+
+/// KEY-08 and SET-08 (Monitor, #853): prefix+? opens the key bindings
+/// screen, which names the host's keys and the prefix and shows the saved
+/// file's problem; a key captured there for exit acts at once, is saved to
+/// `keybindings.toml`, and survives a restart, where the bad entry still
+/// falls back with its notice.
+#[test]
+fn key_08_a_rebinding_survives_a_restart() {
+    let package = Package::new();
+    configure(&package);
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    fs::write(
+        &saved,
+        "version = 1\n[bindings]\n\"session.take_control\" = [\"U\"]\n",
+    )
+    .unwrap();
+    let mut terminal = empty_monitor(&package);
+    terminal.send("\x1d?").unwrap();
+    waits_for(&mut terminal, " key bindings ");
+    waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
+    waits_for(
+        &mut terminal,
+        "Saved key bindings: session.take_control: set client.take_control_key instead",
+    );
+    // Exit is the ninth command.
+    for _ in 0..8 {
+        terminal.send("\x1b[B").unwrap();
+    }
+    waits_for(&mut terminal, "Exit the monitor");
+    terminal.send("\r").unwrap();
+    waits_for(
+        &mut terminal,
+        "Press a key for Exit the monitor; Escape cancels",
+    );
+    terminal.send("\x0f").unwrap();
+    climon2_test_term::give_up::wait_for("exit's key saved", || {
+        let text = fs::read_to_string(&saved).unwrap_or_default();
+        text.contains("exit = [\"X\", \"Ctrl+O\"]").then_some(())
+    });
+    waits_for(&mut terminal, "Your terminal sends this as Ctrl+O");
+    terminal.send("\x1b\x1b[I").unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| !screen.contains(" key bindings "))
+        .unwrap_or_else(|_| panic!("the screen stayed:\n{}", terminal.screen()));
+    terminal.send("\x0f").unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    drop(terminal);
+
+    let mut terminal = empty_monitor(&package);
+    terminal.send("\x1d?").unwrap();
+    waits_for(&mut terminal, "Saved key bindings: session.take_control");
+    terminal.send("\x1b\x1b[I").unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| !screen.contains(" key bindings "))
+        .unwrap();
+    terminal.send("\x0f").unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    package.assert_clean();
+}

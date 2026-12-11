@@ -11,11 +11,8 @@ use climon2_core::{
     config::tui::KeyMode,
     layout::{HomeLayout, MONITOR_PREFERENCES},
 };
-use climon2_platform::{private, process};
 use std::{
-    ffi::{OsStr, OsString},
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 use toml_edit::{DocumentMut, Item, Table, Value};
@@ -328,75 +325,16 @@ fn replace(table: &mut Table, field: &str, mut value: Value) {
     }
 }
 
-/// Writes the file with `choice` changed to a private temporary file beside
-/// `path`, then renames it over `path`, so the file is never seen half
-/// written. What interrupted saves left there is removed first, and a
-/// failed save removes what it wrote.
+/// Writes the file with `choice` changed, replacing it by rename.
 fn save(path: &Path, choice: Choice, choices: Choices) -> io::Result<()> {
-    remove_leftovers(path);
     let document = changed(path, choice, choices);
-    let temporary = temporary(path);
-    let saved = write_private(&temporary, document.to_string().as_bytes())
-        .and_then(|()| fs::rename(&temporary, path));
-    if saved.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    saved
-}
-
-/// This process's temporary file for `path`, so two monitors saving in one
-/// home never write the same one.
-fn temporary(path: &Path) -> PathBuf {
-    let mut name = OsString::from(path);
-    name.push(format!(".{}.tmp", std::process::id()));
-    PathBuf::from(name)
-}
-
-/// Removes the temporary files that saves interrupted before their rename
-/// left beside `path`: those of processes no longer running, and this
-/// process's own, which only an earlier process with its pid can have left.
-/// Those of running processes may still be saving, so they stay.
-fn remove_leftovers(path: &Path) {
-    let Some(entries) = path.parent().and_then(|home| fs::read_dir(home).ok()) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let leftover = temporary_pid(&entry.file_name())
-            .is_some_and(|pid| pid == std::process::id() || ended(pid));
-        if leftover {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-/// The pid in `name`, if it names a temporary file of the preferences file.
-fn temporary_pid(name: &OsStr) -> Option<u32> {
-    name.to_str()?
-        .strip_prefix(MONITOR_PREFERENCES)?
-        .strip_prefix('.')?
-        .strip_suffix(".tmp")?
-        .parse()
-        .ok()
-}
-
-/// Whether no process runs as `pid` any more. A failed check, as for another
-/// user's process, is no evidence that it ended.
-fn ended(pid: u32) -> bool {
-    matches!(process::start_time(pid), Ok(None))
-}
-
-/// A new private file: on Unix readable and writable by its owner alone
-/// whatever the umask, on Windows with the private descriptor; an existing
-/// file or link at `path` is refused.
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = private::create_private_file(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    climon2_monitor::saved::replace(path, document.to_string().as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
 
     struct Home {
         _directory: tempfile::TempDir,
