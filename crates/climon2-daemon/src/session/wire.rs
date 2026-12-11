@@ -180,6 +180,12 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         match request {
             Request::SetViewing(viewing) => self.set_viewing(id, viewing),
             Request::Acknowledge(acknowledge) => self.acknowledge(id, acknowledge),
+            other => self.annotations_request(id, other),
+        }
+    }
+
+    fn annotations_request(&mut self, id: u64, request: Request) {
+        match request {
             Request::SetAnnotations(request) => self.set_annotations(id, &request),
             Request::Open(_)
             | Request::Leave(_)
@@ -189,7 +195,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             | Request::Input(_)
             | Request::Resize(_)
             | Request::Focus(_)
-            | Request::Break(_) => unreachable!("dispatched earlier in the chain"),
+            | Request::Break(_)
+            | Request::SetViewing(_)
+            | Request::Acknowledge(_) => unreachable!("dispatched earlier in the chain"),
         }
     }
 
