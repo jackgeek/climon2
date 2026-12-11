@@ -243,8 +243,9 @@ exception to
 daemon-only `climon2-vt` rule: the release baseline, and since #108 each
 session's model and its read-only views, which it re-exports). Its
 third-party dependencies are limited by the architecture guard to
-`fuzzy-matcher`, `time`, `tracing` and `unicode-width`, so it links no
-terminal, HTTP or WebSocket crate.
+`fuzzy-matcher`, `time`, `toml_edit` (to save `keybindings.toml`, #853),
+`tracing` and `unicode-width`, so it links no terminal, HTTP or WebSocket
+crate.
 `climon2-monitor-tui` is the terminal interface and owns the `climon2-monitor`
 binary. It consumes `core`, `platform` and the monitor library, and only its
 tests also consume `vt`, to build the terminal models they show; that `dev`
