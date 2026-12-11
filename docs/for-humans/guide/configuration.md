@@ -201,7 +201,8 @@ session changes size.
 
 The [relay](links.md#run-a-relay) reads one setting of its own,
 `relay.limits`, from the same file. Where it listens is no setting: the
-`--listen` flag chooses it, and the relay remembers it (see
+`--listen` flag chooses each address, such as `0.0.0.0:7222` or
+`[::]:7222`, and the relay remembers them (see
 [run a relay](links.md#run-a-relay)).
 
 `relay.limits` takes the names, defaults and checks of `monitor.limits` where a

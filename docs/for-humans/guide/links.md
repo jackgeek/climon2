@@ -42,15 +42,26 @@ how many hub monitors it remembers. The keys are single letters:
 The first relay in a climon2 home listens on `127.0.0.1:7222`, which only
 that machine can reach. To let other machines connect, choose an address they
 can reach with `--listen <ip>:<port>` (`-l`). The address must be an IP
-address and a port, never a host name. Port 0 picks a free port, and the
-relay's screen shows the one it got.
+address and a port, never a host name; an IPv6 address goes in brackets, such
+as `[::]:7222`. Port 0 picks a free port, and the relay's screen shows the one
+it got.
 
-Once a relay has listened on an address, the home remembers it, and the next
-`c2 relay` without `--listen` listens there again. An address the relay could
-not listen on, such as a port another program holds, is not remembered. With
-port 0 the port the relay got is what is remembered, so after `--listen
-0.0.0.0:0` later relays keep that port, and the monitors paired with it still
-reach them.
+Give `--listen` more than once to listen on several addresses at once, such as
+IPv4 and IPv6 together:
+
+```sh
+c2 relay -l 0.0.0.0:7222 -l [::]:7222
+```
+
+The relay listens on every address given, or on none: if it cannot listen on
+one of them, such as a port another program holds, it does not start, and it
+names that address. Its screen shows every address it listens on.
+
+Once a relay has listened on its addresses, the home remembers them, and the
+next `c2 relay` without `--listen` listens on them all again. A start that
+failed is not remembered. With port 0 the port the relay got is what is
+remembered, so after `--listen 0.0.0.0:0` later relays keep that port, and the
+monitors paired with it still reach them.
 
 The relay checks the climon2 home as the other commands do, so it takes
 `--force` (`-f`) too (see
