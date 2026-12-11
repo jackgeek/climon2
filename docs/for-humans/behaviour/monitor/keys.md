@@ -28,7 +28,11 @@ confirmations and the links dialog.
 Every key that works everywhere runs a command, and every command is in the
 palette: no such key exists without a command. Keys that work only in one
 place, such as a drawer's keys or the key bindings screen's, are not commands.
-The command table is in the [keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
+A few commands have keys that act only inside one modal element: Revert field
+in the annotations drawer, and the
+[links dialog's relay commands](links-dialog.md#relay-commands). They are
+commands all the same, in the palette, and available only while their element
+is open. The command table is in the [keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
 
 ## The same keys in a browser
 
@@ -89,8 +93,15 @@ usual.
 - `exit` works.
 - `attention.jump` closes the modal element first, saving an open annotations
   field and cancelling an open confirmation, then jumps.
+- The element's own commands work: Revert field in the annotations drawer,
+  and the relay commands in the links dialog.
+- Over the links dialog, the palette command opens the palette, so the relay
+  commands can run from it, as it opens over the key bindings screen.
 - Every other command does nothing. Its key is used up and never reaches the
   session, in either mode.
+
+While a pairing runs in the links dialog, only `exit` works
+([forms](links-dialog.md#forms)).
 
 ## What session commands act on
 
@@ -110,7 +121,7 @@ it; no toast is shown. Choosing the mode already in use does nothing.
 ## Command palette
 
 `Ctrl+P` (Direct mode) or prefix `P` (either mode) opens it, unless a modal
-element is open; in Direct mode, prefix then `Ctrl+P` sends `Ctrl+P` to the
+element other than the links dialog is open; in Direct mode, prefix then `Ctrl+P` sends `Ctrl+P` to the
 session. A box just below the
 status drawer or status bar, centred, 60% of the host width, titled
 ` commands `: the query line, then up to 12 entries, scrolling beyond that.
@@ -144,7 +155,9 @@ status drawer, centred, 80% of the host width and up to the host's height
 minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
 `Legacy keys` for this host, and the actual prefix. Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
-from: `default`, `settings` or `saved`, under bold headings. A key that needs the kitty protocol,
+from: `default`, `settings` or `saved`, under bold headings. The relay
+commands are under the heading `Links dialog`; their key acts in the dialog
+without the prefix, so the Direct and Prefixed columns show the same key. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row
 shows the reason in full. There is no search. The source column is 9 cells
 and the command column as wide as the longest name; the Direct and Prefixed
@@ -173,7 +186,10 @@ waits for another key:
 - a key outside the binding vocabulary, such as an F-key:
   `The monitor cannot bind this key`.
 
-A plain character, or `Shift` with a letter, becomes a prefix command. A key
+A plain character, or `Shift` with a letter, becomes a prefix command,
+except for a relay command, where it is the key itself in the links dialog. A
+relay command's key clashes only with another relay command's, and with the
+keys of the commands that act over the dialog. A key
 with `Alt` and a letter is marked: `May not work on macOS unless Option sends
 Alt`. On a legacy host a key the kitty
 protocol would tell apart is named as sent: `Your terminal sends this as
@@ -183,8 +199,9 @@ words it. Saved keys go to `<climon2 home>/keybindings.toml`.
 
 ## Key hints and the first-run toast
 
-The only key hint is the command palette's, in the status drawer or status
-bar, shown while `tui.show_key_hints` is on. The selector footer, the
+The only key hints are the command palette's, in the status drawer or status
+bar, and the links dialog's [key bar](links-dialog.md#the-look), shown while
+`tui.show_key_hints` is on. The selector footer, the
 placeholder's take-control line, the empty screen's exit line and the toast
 jump hint go.
 

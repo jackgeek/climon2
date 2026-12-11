@@ -25,6 +25,7 @@ of that session.
 | [annotations.md](annotations.md) | Planned: the annotations drawer that edits a session's name, colour and note in the redesigned interface. |
 | [saved-files.md](saved-files.md) | Planned: the preferences and saved key bindings files the redesigned monitor writes. |
 | [chrome.md](chrome.md) | Planned: the status drawer, the status bar and hiding drawers in the redesigned interface. |
+| [links-dialog.md](links-dialog.md) | The links dialog, where the user pairs and manages relays; its redesigned look and relay commands are planned. |
 | [lifecycle.md](lifecycle.md) | How the monitor starts, exits and handles failure. |
 | [operational-limits.md](operational-limits.md) | The `monitor.limits` settings: memory, history, queues and admission. |
 | [acceptance.md](acceptance.md) | The scenarios and evidence a release must pass before it is qualified. |

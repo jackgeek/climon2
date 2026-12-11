@@ -114,13 +114,17 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 
 **The top border.** The label is set into it on the left: the session's name,
 ` • ` (U+2022) and its title, in the session's colour. A session with no name
-shows only the title; with no title, the command and arguments, as today. With
+shows only the title; with no title, the command and arguments, as today. A
+remote session's label starts with its machine, the name of the relay it is
+reached through, and `: `, as its toasts' labels do
+(`laptop: web • npm run dev`); a local session's has no machine. No other
+part of the drawer names the machine. With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
 (`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
 mode, for the actual prefix), while key hints are on. When the border cannot fit both, the hint goes first;
-then the title is cut, ending with `…`; the name is cut last. Nothing
-marquees.
+then the title is cut, ending with `…`; then the name; the machine is cut
+last. Nothing marquees.
 
 **The inside row**, left to right, with three spaces between slots:
 
@@ -130,6 +134,31 @@ marquees.
 | Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
 | Key mode | 8 cells | `Direct` or `Prefixed`, always |
 | Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
+| Links | Its content | The [links slot](#the-links-slot), against the right edge, only while a relay is remembered |
+
+### The links slot
+
+While the [climon2 home](../../../../GLOSSARY.md#installation) remembers at
+least one [relay](../../../../GLOSSARY.md#monitor-links), a program that
+offers another machine's sessions to this monitor over a link, the inside row
+ends with the links slot, in the default foreground:
+
+- one mark per relay, in the [links dialog's](links-dialog.md) order: `●`
+  while linked and `○` while not;
+- while any relay's link is down, a space and the first such relay's name,
+  then ` +N` when N more are down. A relay its user disconnected is not down
+  here: it has its `○` and no name;
+- while the [store notice](links-dialog.md#the-store-notice) holds, a space
+  and `changes not followed`.
+
+```text
+│ Running              Controlling       Direct     <error>     ●○● yak +1 │
+```
+
+The error slot takes what the links slot leaves. When the row is too narrow
+for both, the links slot drops the store words and the names first, then its
+marks. A click on the slot opens the links dialog, unless a modal element is
+open.
 
 ### In each monitor state
 
@@ -147,9 +176,10 @@ marquees.
 
 One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
 the tint cannot be made: the label in the session's colour on the left,
-then the status, control and key-mode slots and the error slot as in the
-status drawer, and the palette hint on the right. The label, the hint and the
-title are cut in the status drawer's order.
+then the status, control and key-mode slots, the error slot and the links
+slot as in the status drawer, and the palette hint on the right. The label,
+the hint and the title are cut in the status drawer's order, and the links
+slot as in the status drawer.
 
 ## The session's area
 
@@ -185,7 +215,8 @@ appear as usual.
 ## Mouse
 
 A click on the palette hint opens the command palette. A click on the label
-opens the annotations drawer. Any other click or wheel event on the status
+opens the annotations drawer. A click on the links slot opens the links
+dialog. Any other click or wheel event on the status
 drawer or status bar does nothing and never reaches the session.
 
 ## Animation
@@ -206,5 +237,6 @@ change is immediate.
 ## Acceptance
 
 CHR-01 to CHR-12 in the
-[acceptance matrix](acceptance.md#chrome-redesigned-interface), and STA-09
-for the status labels' colours.
+[acceptance matrix](acceptance.md#chrome-redesigned-interface), STA-09
+for the status labels' colours, and LNK-07 and LNK-09 for the links slot and
+the machine in the label.

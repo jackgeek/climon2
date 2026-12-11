@@ -115,13 +115,20 @@ link-down labels and the Delete labels (owner decision on the
 | ST-16 | `Dialling` | `dialling` | cyan | |
 | ST-17 | `Terminating` | `terminating` | red | |
 | ST-18 | `Removing` | `removing` | bright-black | |
+| ST-19 | `Relay full` | `relay_full` | bright-black | |
+| ST-20 | `Pair again` (links dialog) | `pair_again` | bright-black | |
 
 Green is kept for success, so `Running` cannot be mistaken for `Succeeded`.
 ST-05 and ST-06 share one setting; their text tells them apart. ST-11 and
 ST-15 have one text but separate settings, because they mean different things.
+ST-19 is drawn as `On hold` and ST-20 as `Disconnected`, each with its own
+setting; `Pair again` shows only in the links dialog's STATE column, where
+`Linked` takes the default foreground
+([#838](https://github.com/jackgeek/climon2/issues/838)).
 
 Only the label's own cells take the colour, wherever the label appears: the
-sessions drawer, the status drawer or bar, and the Delete confirmation. An
+sessions drawer, the status drawer or bar, the Delete confirmation and the
+links dialog. An
 inverted label is drawn with one space on each side in the same style
 (` Running `), so a column of labels is two cells wider than its longest
 label. The
@@ -137,7 +144,7 @@ table headings, reasons, the palette's key column) uses the default
 foreground; headings are bold, and an unavailable palette entry is italic.
 
 The state labels left bright black (`Starting`, `Awaiting resources`,
-`Disconnected`, `On hold`, `Removing`) are text. When the TUI knows the RGB
+`Disconnected`, `On hold`, `Relay full`, `Pair again`, `Removing`) are text. When the TUI knows the RGB
 values of bright black and the background, it checks their contrast ratio.
 Below WCAG's 4.5:1 for normal text it draws those labels in the default
 foreground instead. That is still an ANSI resting colour. Without the RGB
@@ -186,6 +193,8 @@ link_disconnected  = { color = "bright-black" }
 dialling           = { color = "cyan" }
 terminating        = { color = "red" }
 removing           = { color = "bright-black" }
+relay_full         = { color = "bright-black" }
+pair_again         = { color = "bright-black" }
 ```
 
 Each state takes `color`, `bold`, `inverted` and `italic`; a missing one takes

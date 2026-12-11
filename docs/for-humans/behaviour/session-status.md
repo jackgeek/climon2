@@ -569,7 +569,7 @@ colour from the terminal's own palette, and may be bold or **inverted**:
 drawn in reverse video, the colour behind the text, with one space on each
 side in the same style (` Running `). Only the label's own cells take them,
 wherever the label appears: the sessions drawer, the status drawer or status
-bar, and the Delete confirmation. A session's own colour never changes its
+bar, the Delete confirmation, and the links dialog's STATE column. A session's own colour never changes its
 status label. Live daemon statuses are inverted, so a live session, and above
 all one that needs attention, stands out.
 
@@ -592,9 +592,15 @@ all one that needs attention, stands out.
 | ST-16 | cyan | | `dialling` |
 | ST-17 | red | | `terminating` |
 | ST-18 | bright black | | `removing` |
+| ST-19 | bright black | | `relay_full` |
+| ST-20 | bright black | | `pair_again` |
 
 Each setting takes `color`, `bold`, `inverted` and `italic`, and a missing
-one keeps the default above. A bright black label is drawn in the default
+one keeps the default above. ST-19 is the `Relay full` link-down label, drawn
+as `On hold` is; ST-20 is `Pair again`, shown only in the
+[links dialog](monitor/links-dialog.md)'s STATE column and drawn as
+`Disconnected` is
+([#838](https://github.com/jackgeek/climon2/issues/838)). A bright black label is drawn in the default
 foreground instead when its contrast with the background is too low, as the
 monitor's [chrome](monitor/chrome.md#colour) describes. Acceptance scenario
 STA-09 covers this table.

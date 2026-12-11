@@ -31,7 +31,7 @@ selector's Enter rules: see [Enter and history](#enter-and-history).
 
 `Ctrl+S` opens the drawer small with the keyboard focus in it; with the small
 drawer already open it moves focus into it; with focus already in it, it closes
-the drawer. `Ctrl+Shift+S`, or prefix `S`, opens it large. Any state can move
+the drawer. `Ctrl+G`, or prefix `G`, opens it large. Any state can move
 to any other. Opening goes to the state last used, or small on first use.
 
 The large drawer keeps the small state's narrowing, so moving between small and
@@ -94,12 +94,14 @@ inside the drawer there is no right half, and the list takes the whole width.
 full width, every line of it in the small layout, except its status label,
 which keeps its state's style. A `▌` bar in the session's colour, or
 magenta without one, marks the selected session's lines, and its title is
-bold. Link-down labels (`Link lost`, `On hold`, `Upgrade`, `Disconnected`,
-`Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
+bold. Link-down labels (`Link lost`, `On hold`, `Relay full`, `Upgrade`,
+`Disconnected`, `Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
 show in the status position in both layouts. The small layout has no links
 status strip: a down relay still shows in its rows' labels, in the status
-drawer's error slot while one of its sessions is selected, and in the large
-drawer.
+drawer's error slot while one of its sessions is selected, in the status
+drawer's [links slot](chrome.md#the-links-slot), and in the large drawer.
+`Relay full` is drawn as `On hold` is, in its own setting (ST-19 in the
+[label colours](../session-status.md#how-the-labels-are-drawn)).
 
 **Chrome on**, the drawer has a rounded border in the selected session's
 colour, or bright black without one, with ` sessions ` set into its top border.

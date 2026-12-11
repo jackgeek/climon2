@@ -294,6 +294,8 @@ link_disconnected  = { color = "bright-black" }
 dialling           = { color = "cyan" }
 terminating        = { color = "red" }
 removing           = { color = "bright-black" }
+relay_full         = { color = "bright-black" }
+pair_again         = { color = "bright-black" }
 
 [tui.theme.toast]
 copy     = { color = "cyan" }
@@ -324,7 +326,7 @@ mode = "direct"            # "direct": commands on their own keys; "prefixed": e
 
 [tui.keys.bindings]        # command ID, in quotes, to a key or a list of up to two keys
 # "clipboard.copy" = "Ctrl+Y"
-# "sessions.large" = ["Ctrl+Shift+S", "S"]
+# "sessions.large" = ["Ctrl+G", "G"]
 # "session.delete" = []
 ```
 
