@@ -197,18 +197,10 @@ fn key_08_a_rebinding_survives_a_restart() {
         "Press a key for Exit the monitor; Escape cancels",
     );
     terminal.send("\x0f").unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !fs::read_to_string(&saved)
-        .unwrap_or_default()
-        .contains("exit = [\"X\", \"Ctrl+O\"]")
-    {
-        assert!(
-            Instant::now() < deadline,
-            "{:?}",
-            fs::read_to_string(&saved)
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    climon2_test_term::give_up::wait_for("exit's key saved", || {
+        let text = fs::read_to_string(&saved).unwrap_or_default();
+        text.contains("exit = [\"X\", \"Ctrl+O\"]").then_some(())
+    });
     waits_for(&mut terminal, "Your terminal sends this as Ctrl+O");
     terminal.send("\x1b\x1b[I").unwrap();
     terminal
