@@ -255,8 +255,8 @@ literal and a port; anything else is a usage error (2). After the common
 general log is opened, it finds `<executable home>/<own version>/climon2-relay`
 the same way and replaces the CLI with it, passing the flag on as it was
 parsed. If that fails it reports `cannot start the climon2 <version> relay: …`
-with 125. The relay reads `relay.listen`, needs a terminal and takes the
-home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
+with 125. The relay falls back to the addresses it last listened on, needs a
+terminal and takes the home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
 Tested by `tests/relay.rs`, with a recording relay in a version folder.
 
 Kill never reads configuration. It selects one live session the same way,
