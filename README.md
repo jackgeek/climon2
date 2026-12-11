@@ -79,9 +79,9 @@ c2 relay                              # on the server: press p for a PIN
 c2 monitor pair buildbox.lan:7222     # here: type the PIN when asked
 ```
 
-By default a relay listens only on its own machine (`127.0.0.1:7222`), so you
+At first a relay listens only on its own machine (`127.0.0.1:7222`), so you
 choose an address the other machine can reach with `c2 relay --listen
-<ip>:<port>`; on Windows the relay warns you when a firewall may block that
+<ip>:<port>`. Later relays listen there again until you choose another; on Windows the relay warns you when a firewall may block that
 address. Each remote session shows in the session list with its machine's
 name in its own column, and you control it as you do a local one. A copy a
 remote session makes is offered through Ctrl+] then `c`, and its toast names

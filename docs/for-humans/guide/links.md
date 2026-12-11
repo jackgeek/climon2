@@ -39,11 +39,17 @@ how many hub monitors it remembers. The keys are single letters:
 | `f` | Forget a hub monitor |
 | `s` | Stop the relay |
 
-By default the relay listens on `127.0.0.1:7222`, which only that machine can
-reach. To let other machines connect, choose an address they can reach, with
-`--listen <ip>:<port>` (`-l`) or the `relay.listen` setting (see
-[configuration](configuration.md#the-relay)). The flag wins. The address must
-be an IP address and a port, never a host name. The relay checks the climon2
+The first relay in a climon2 home listens on `127.0.0.1:7222`, which only
+that machine can reach. To let other machines connect, choose an address they
+can reach with `--listen <ip>:<port>` (`-l`). The address must be an IP
+address and a port, never a host name. Port 0 picks a free port, and the
+relay's screen shows the one it got.
+
+Once a relay has listened on an address, the home remembers it, and the next
+`c2 relay` without `--listen` listens there again. An address the relay could
+not listen on, such as a port another program holds, is not remembered. The
+address asked for is what is remembered, so after `--listen 0.0.0.0:0` each
+relay picks a new free port. The relay checks the climon2
 home as the other commands do, so it takes `--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
