@@ -1,7 +1,6 @@
 //! What the monitor draws on its own alternate screen: Ratatui renders each
 //! frame into a buffer, and [`crate::paint`] writes it to the host.
 use crate::{
-    introduction::KeyIntroduction,
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
     selector::Selector,
     theme::{self, Colours, Theme},
@@ -33,6 +32,7 @@ use canvas::*;
 use frame::*;
 use status::Status;
 pub(crate) use status::{Spot, links};
+pub(crate) use top::error;
 use top::*;
 
 /// The rows the selector leaves free below it, where toasts showed before
@@ -134,7 +134,6 @@ pub(crate) struct Scene<'a> {
     /// The command palette, and how it draws its entries (#852).
     pub(crate) palette: &'a crate::command_palette::CommandPalette,
     pub(crate) palette_look: crate::command_palette::Look<'a>,
-    pub(crate) introduction: &'a KeyIntroduction,
     /// The key bindings screen (#853).
     pub(crate) bindings: &'a crate::bindings::KeyBindings,
     /// The links dialog, and the relays it lists (#512).
@@ -173,22 +172,21 @@ pub(crate) struct Scene<'a> {
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
-/// links dialog, the key bindings screen or the key introduction.
+/// links dialog or the key bindings screen.
 pub(crate) fn covered(
     (selector, links, bindings): (
         &Selector,
         &crate::links::LinksDialog,
         &crate::bindings::KeyBindings,
     ),
-    introduction: &KeyIntroduction,
 ) -> bool {
-    selector.is_open() || links.is_open() || bindings.is_open() || introduction.is_open()
+    selector.is_open() || links.is_open() || bindings.is_open()
 }
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
         let covering = (self.selector, self.links, self.bindings);
-        self.palette.is_open() || covered(covering, self.introduction)
+        self.palette.is_open() || covered(covering)
     }
 }
 

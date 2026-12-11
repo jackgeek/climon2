@@ -2,8 +2,8 @@
 //! shows every live session the monitor library tracks. It validates its
 //! start before touching the host terminal, then owns the host with one
 //! permanent top row, steps one [`Monitor`] on its one thread, and lists
-//! the sessions in the selector on prefix+s, under the key introduction
-//! when it is due, until prefix+x or a catchable termination signal. It
+//! the sessions in the selector on prefix+s, with a first-run toast
+//! naming the command palette's key when it is due, until prefix+x or a catchable termination signal. It
 //! decodes the host's input into the library's actions, paints what the
 //! library offers, and delivers the library's events to the host.
 
@@ -17,7 +17,6 @@ mod failstop;
 mod frames;
 mod host;
 mod interface;
-mod introduction;
 mod keys;
 mod links;
 mod logging;
@@ -53,7 +52,6 @@ use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};
 use interface::Interface;
-use introduction::KeyIntroduction;
 use mouse::{Area, Gestures, Mouse, Wheel};
 use preferences::Preferences;
 use router::{Begin, Key, Pasted, Routed, Router};
@@ -223,7 +221,8 @@ struct Device {
     screen: Screen,
     /// The command palette (#852).
     palette: command_palette::CommandPalette,
-    introduction: KeyIntroduction,
+    /// The saved preferences (#849).
+    preferences: Preferences,
     /// The key bindings screen (#853).
     bindings: bindings::KeyBindings,
     /// The links dialog (#512).
@@ -255,15 +254,13 @@ impl Device {
     /// What the library is told of this interface when it asks about a
     /// command (#851): the modal element open, uppermost first. The
     /// selector stands for the large sessions drawer until #858 replaces
-    /// it, and the key introduction, until the first-run toast replaces it
-    /// (#859), counts as the key bindings screen; no small sessions drawer
-    /// has focus yet (#857).
+    /// it; no small sessions drawer has focus yet (#857).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
         } else if self.palette.is_open() {
             Some(Modal::Palette)
-        } else if self.introduction.is_open() || self.bindings.is_open() {
+        } else if self.bindings.is_open() {
             Some(Modal::KeyBindings)
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
@@ -281,17 +278,16 @@ impl Device {
     fn close_modals(&mut self) {
         self.deleting = None;
         self.palette.close();
-        self.introduction.close();
         self.bindings.close();
         self.links.close();
         self.selector.close();
     }
 
-    /// Whether the palette, the selector, the links dialog, the key
-    /// bindings screen or the key introduction covers the canvas.
+    /// Whether the palette, the selector, the links dialog or the key
+    /// bindings screen covers the canvas.
     fn covered(&self) -> bool {
         let covering = (&self.selector, &self.links, &self.bindings);
-        self.palette.is_open() || screen::covered(covering, &self.introduction)
+        self.palette.is_open() || screen::covered(covering)
     }
 
     /// Learns what the host reports of itself, its focus or a colour, and
@@ -314,7 +310,6 @@ impl Device {
         match event {
             library::Event::Selected => {
                 self.palette.close();
-                self.introduction.close();
                 self.bindings.close();
                 self.links.close();
                 self.selector.close();
@@ -330,7 +325,7 @@ impl Device {
 
 impl Consumer for Device {
     /// The selected session is covered while the palette, the selector,
-    /// the links dialog or the key introduction is open, and viewed otherwise; no
+    /// the links dialog or the key bindings screen is open, and viewed otherwise; no
     /// surface of today's interface glances at it (#847).
     fn presence(&self) -> Presence {
         if self.covered() {

@@ -843,7 +843,7 @@ fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
             .any(|event| matches!(event, Event::Clipboard(_)))
     );
     let shown = monitor.toasts().shown().unwrap();
-    (shown.label.clone(), shown.hint.clone())
+    (shown.label.clone(), shown.detail.clone())
 }
 
 /// STR-02 (C11): a hub monitor asks for `clipboard-v1` over a link, as it
@@ -1005,7 +1005,7 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
         while Instant::now() < deadline {
             events.extend(round(&mut monitor));
             if let Some(toast) = monitor.toasts().shown() {
-                let text = format!("{} {:?}", toast.label, toast.hint);
+                let text = format!("{} {:?}", toast.label, toast.detail);
                 assert!(!text.contains("SECRET"), "{text}");
             }
             thread::sleep(Duration::from_millis(5));

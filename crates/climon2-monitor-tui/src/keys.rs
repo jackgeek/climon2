@@ -23,10 +23,10 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Links
         | ConsumerCommand::SendPrefix
         | ConsumerCommand::Chrome
-        | ConsumerCommand::HideDrawers => true,
+        | ConsumerCommand::HideDrawers
+        | ConsumerCommand::Bell => true,
         // The small sessions drawer and Delete from it (#857), the annotations drawer
-        // (#861), the bell toggle
-        // (#859), and the relay commands from the palette (#863).
+        // (#861), and the relay commands from the palette (#863).
         ConsumerCommand::SessionsDrawer
         | ConsumerCommand::Delete
         | ConsumerCommand::Annotations
@@ -34,7 +34,6 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
         | ConsumerCommand::RevertField
-        | ConsumerCommand::Bell
         | ConsumerCommand::Pair
         | ConsumerCommand::Edit
         | ConsumerCommand::Disconnect

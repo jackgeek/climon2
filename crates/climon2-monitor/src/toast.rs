@@ -278,6 +278,11 @@ impl Toasts {
         rings
     }
 
+    /// The toasts waiting to show, in turn, before any [`MORE`] toast.
+    pub fn waiting(&self) -> impl Iterator<Item = &Toast> {
+        self.waiting.iter().map(|queued| &queued.toast)
+    }
+
     /// The shown toast, if one shows.
     pub fn shown(&self) -> Option<&Toast> {
         self.shown.as_ref().map(|shown| &shown.content)
