@@ -14,10 +14,10 @@ use climon2_core::{
     protocol::TerminalSize,
 };
 use climon2_link::{
-    Advertisement, Carrier, Cause, EndReason, Hello, HubRecord, HubStream, Introduction,
-    Invitations, Link, MonitorInstance, Next, Opening, PublicKey, Randomness, RelayClose, RelayEnd,
-    RelayLink, RelayRecord, RelayStream, Revisions, Session, StaticKey, StreamEnded, StreamOpened,
-    StreamRefused, Time,
+    Advertisement, Carrier, Cause, End, EndReason, Hello, HubRecord, HubStream, Input,
+    Introduction, Invitations, Link, MonitorInstance, Next, Opening, Output, PublicKey, Randomness,
+    RelayClose, RelayEnd, RelayLink, RelayRecord, RelayStream, Revisions, Session, StaticKey,
+    StreamEnded, StreamOpened, StreamRefused, Time,
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
 };
@@ -302,9 +302,106 @@ impl TestRelay {
         })
     }
 
-    /// Whether a hub monitor connects within `wait`.
+    /// Takes the next connection a hub monitor makes and answers nothing
+    /// on it, as a relay that does not answer: the dial stays under way
+    /// for as long as the hub monitor's clock lets it.
+    pub fn unanswered(&self) -> Unanswered {
+        let mut stream = next_dial(&self.listener);
+        let read = Unanswered::read(&mut stream);
+        assert!(read > 0, "the hub monitor sent nothing");
+        Unanswered(stream)
+    }
+
+    /// Whether a hub monitor dials this relay within `wait`. A connection
+    /// whose handshake was meant for another relay's key is not a dial of
+    /// this one: another test's monitor redialling a port this relay was
+    /// given since (#821). Every other connection is, and is dropped once
+    /// that is known, so a hub monitor finds its dial lost.
     pub fn dialled_within(&self, wait: Duration) -> bool {
-        self.listener.accept(wait).is_ok()
+        let deadline = Instant::now() + wait;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(stream) = self.listener.accept(left) else {
+                return false;
+            };
+            if self.meant(stream) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the connection over `stream` was meant for this relay: all
+    /// but one whose handshake fails with this relay's key.
+    fn meant(&self, stream: LinkStream) -> bool {
+        let introduction = Introduction::new(*self.identity.public().as_bytes(), "relay").unwrap();
+        let hello = Hello::new("9.9.9", "relay", LARGEST_RECORD).unwrap();
+        let end = RelayEnd::new(Revisions::published(), Invitations::new(introduction)).linking(
+            self.identity.clone(),
+            Vec::new(),
+            hello,
+        );
+        let mut judged = Judged { end, meant: None };
+        let between = |judged: &mut Judged| match judged.meant {
+            Some(_) => Err(io::Error::other("judged")),
+            None if matches!(judged.end.link(), Link::Ended(_)) => Ok(Next::Stop),
+            None => Ok(Next::Wait),
+        };
+        let _ = drive(
+            &mut judged,
+            &mut Wire(stream, Arc::default()),
+            &mut System,
+            between,
+        );
+        judged.meant.unwrap_or(true)
+    }
+}
+
+/// A relay's end that judges whom the handshake it receives is for: this
+/// relay when it answers it, another when the handshake fails on what
+/// arrived.
+struct Judged {
+    end: RelayEnd,
+    meant: Option<bool>,
+}
+
+impl End for Judged {
+    fn step(&mut self, now: Time, input: Input<'_>, randomness: &mut dyn Randomness) -> Output {
+        let linking = matches!(self.end.opening(), Opening::Opened(_));
+        let arrived = matches!(input, Input::Bytes(_));
+        let output = self.end.step(now, input, randomness);
+        let failed = *self.end.link() == Link::Ended(climon2_link::Ended::Failed);
+        if linking && !output.bytes.is_empty() {
+            self.meant = Some(true);
+        } else if linking && arrived && failed {
+            self.meant = Some(false);
+        }
+        output
+    }
+}
+
+/// A connection a hub monitor made that the relay never answers.
+pub struct Unanswered(LinkStream);
+
+impl Unanswered {
+    /// What the hub monitor sends next: how many bytes, and none once it
+    /// has left the connection.
+    fn read(stream: &mut LinkStream) -> usize {
+        let deadline = Instant::now() + GENEROUS;
+        let mut buffer = [0; 4096];
+        loop {
+            match stream.read(&mut buffer, Duration::from_millis(50)) {
+                Ok(read) => return read,
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    assert!(Instant::now() < deadline, "the hub monitor went quiet");
+                }
+                Err(_) => return 0,
+            }
+        }
+    }
+
+    /// Waits until the hub monitor has left the connection.
+    pub fn left(mut self) {
+        while Self::read(&mut self.0) > 0 {}
     }
 }
 
@@ -653,6 +750,7 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
         last_linked_at: Some(1),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     };
     (relay, own)
 }
@@ -747,28 +845,34 @@ pub fn started(root: &Path) -> Monitor {
     started_with(root, CONFIG)
 }
 
-/// A clock the test moves by hand: it stands still until advanced.
+/// A clock the test moves by hand: it stands still until advanced, its
+/// date with it.
 #[derive(Clone)]
-pub struct Manual(Arc<(Instant, Mutex<Duration>)>);
+pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
 
 impl Manual {
     pub fn new() -> Self {
-        Self(Arc::new((Instant::now(), Mutex::new(Duration::ZERO))))
+        Self::dated(std::time::SystemTime::now())
+    }
+
+    /// A clock whose date reads `wall` until advanced.
+    pub fn dated(wall: std::time::SystemTime) -> Self {
+        Self(Arc::new((Instant::now(), wall, Mutex::new(Duration::ZERO))))
     }
 
     /// Moves the clock on by `by`.
     pub fn advance(&self, by: Duration) {
-        *self.0.1.lock().unwrap() += by;
+        *self.0.2.lock().unwrap() += by;
     }
 }
 
 impl climon2_monitor::Clock for Manual {
     fn now(&self) -> Instant {
-        self.0.0 + *self.0.1.lock().unwrap()
+        self.0.0 + *self.0.2.lock().unwrap()
     }
 
     fn wall(&self) -> std::time::SystemTime {
-        std::time::SystemTime::now()
+        self.0.1 + *self.0.2.lock().unwrap()
     }
 }
 
@@ -794,6 +898,21 @@ pub fn started_logging(
     clock: Arc<dyn climon2_monitor::Clock + Send + Sync>,
     filter: &str,
 ) -> Monitor {
+    started_looking(root, config, (clock, Arc::new(Clock)), filter)
+}
+
+/// [`started_logging`], the monitor's links running on the first of
+/// `clocks` and its looks at the store on the second.
+pub fn started_looking(
+    root: &Path,
+    config: &str,
+    clocks: (
+        Arc<dyn climon2_monitor::Clock + Send + Sync>,
+        Arc<dyn climon2_monitor::Clock + Send + Sync>,
+    ),
+    filter: &str,
+) -> Monitor {
+    let (clock, looks) = clocks;
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -807,6 +926,7 @@ pub fn started_logging(
         filter: filter.to_owned(),
         dispatch: log.dispatch(Some(filter)).unwrap(),
         link_clock: clock,
+        look_clock: looks,
     })
     .unwrap()
 }

@@ -35,7 +35,10 @@
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
 //! recorded as `wait_expired`), `{"pause_ms": n}` (let `n` milliseconds
 //! pass, for the library's deadlines to measure, #99),
-//! `"close"` (recorded as `closed` once the connection is dropped), or
+//! `"close"` (recorded as `closed` once the connection is dropped),
+//! `"reset"` (a close once bytes the library sent wait unread, so the
+//! library's read meets a reset, as a daemon closing on a request it never
+//! read gives it, #292; recorded as `reset_expired` if none arrive), or
 //! `"hold"` (stop answering; keep the connection until the library closes
 //! it).
 
@@ -385,6 +388,12 @@ impl Serving {
     fn act(&mut self, stream: &mut UnixStream, action: &Value) -> Next {
         match action {
             Value::String(word) if word == "close" => Next::Close,
+            Value::String(word) if word == "reset" => {
+                if !unread(stream) {
+                    self.record(json!({ "reset_expired": true }));
+                }
+                Next::Close
+            }
             Value::String(word) if word == "hold" => Next::Hold,
             action => {
                 if let Some(path) = action["wait"].as_str() {
@@ -518,6 +527,17 @@ fn hold(stream: &mut UnixStream, received: &Mutex<Vec<Value>>) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Waits, bounded, until bytes the library sent wait unread: whether they
+/// do.
+fn unread(stream: &UnixStream) -> bool {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
+    let mut ready = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
+    let timeout = PollTimeout::try_from(probe::deadline() - Instant::now())
+        .expect("the probe deadline fits a poll");
+    poll(&mut ready, timeout).is_ok_and(|count| count == 1)
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.

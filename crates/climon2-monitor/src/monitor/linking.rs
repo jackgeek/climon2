@@ -9,7 +9,6 @@ use crate::{
     delete,
     down::{self, Label},
     registry::Recovery,
-    remote::Standing,
     remote::Stored,
 };
 use climon2_link::PublicKey;
@@ -46,50 +45,43 @@ impl Monitor {
         }
     }
 
-    /// Changes a relay's name and address, and names it so in the machine
-    /// column.
+    /// Changes a relay's name and address: the machine column names it
+    /// anew from the look that follows.
     fn edit(
         &mut self,
         relay: &PublicKey,
         name: Option<&str>,
         address: Option<&str>,
     ) -> Result<(), String> {
-        self.remote.edit(relay, name, address)?;
-        self.rename(relay);
-        Ok(())
+        self.remote.edit(relay, name, address)
     }
 
-    /// Reconnects a disconnected relay, and dials it at once; a relay that
-    /// forgot this hub monitor needs pairing again first (CM19).
+    /// Reconnects a relay as `c2 monitor reconnect` does: the store's
+    /// record says so, and every monitor that waits to dial it, this one
+    /// among them, dials at once when its next look reads it (#776, item
+    /// 5). A relay that forgot this hub monitor needs pairing again first
+    /// (CM19).
     fn reconnect(&mut self, relay: &PublicKey) -> Result<(), String> {
         if self.remote.pairs_again(relay) {
             return Err(PAIR_FIRST.to_owned());
         }
-        self.remote.disconnect(relay, false)?;
-        self.remote.reconnect(relay);
-        self.dialling(relay);
-        Ok(())
+        self.remote.disconnect(relay, false)
     }
 
-    /// While a dial of `relay` its user asked for is under way, its rows
-    /// say `Dialling` and recover as it is retried (owner decision on #512,
+    /// While a dial of `relay` is under way, as shown, its rows say
+    /// `Dialling` and recover as it is retried (owner decision on #512,
     /// 2026-11-29).
     pub(super) fn dialling(&mut self, relay: &PublicKey) {
-        if self.remote.standing(relay) != Some(Standing::Dialling) {
-            return;
-        }
         let reason = format!("{}: {}", self.remote.name(relay), down::DIALLING);
         let recovery = Recovery::Retrying(reason);
         let now = SystemTime::now();
         self.registry.down(*relay, &recovery, Label::Dialling, now);
     }
 
-    /// Forgets a relay: its sessions' rows go, and nothing retries them.
-    /// A selected one gives its selection up as a removed row does.
+    /// Forgets a relay: its sessions' rows go with the look that follows,
+    /// and nothing retries them.
     fn forget(&mut self, relay: PublicKey) -> Result<(), String> {
-        self.remote.forget(&relay)?;
-        self.dropped(relay);
-        Ok(())
+        self.remote.forget(&relay)
     }
 
     /// A forgotten relay's sessions' rows go, and nothing retries them. A
@@ -123,29 +115,21 @@ impl Monitor {
 
     fn restored(&mut self, stored: Stored) {
         match stored {
-            Stored::Added(relay) => {
-                self.rename(&relay);
-                self.dialling(&relay);
-            }
-            Stored::Renamed(relay) => self.rename(&relay),
-            Stored::Dialled(relay) => self.dialling(&relay),
+            Stored::Added(relay) | Stored::Renamed(relay) => self.rename(&relay),
             Stored::Forgotten(relay) => self.dropped(relay),
         }
     }
 
     /// The pairing under way, once it ends: a relay paired with is linked
-    /// and named.
+    /// and named from the look its record asks for.
     pub(super) fn pairing(&mut self) {
         let Some(outcome) = self.remote.paired() else {
             return;
         };
-        let news = outcome.and_then(|(paired, record)| {
-            let held = self.remote.hold_paired(&record);
-            held.map_err(|error| format!("paired, but its link cannot be held: {error}"))?;
-            self.rename(&paired.relay);
-            self.dialling(&paired.relay);
-            Ok(paired)
-        });
+        if outcome.is_ok() {
+            self.remote.look();
+        }
+        let news = outcome;
         self.tell(Some(news.map_or_else(LinkNews::Unpaired, LinkNews::Paired)));
     }
 

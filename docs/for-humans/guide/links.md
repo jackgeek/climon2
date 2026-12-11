@@ -89,6 +89,22 @@ relay already has that name, the monitor adds a number, such as `buildbox-2`.
 Pairing the same relay again (for a relay that forgot this monitor, which shows
 `Pair again`) needs only the name or address: `c2 monitor pair buildbox`.
 
+A pairing belongs to your climon2 home, not to the monitor or the command that
+made it. Every monitor of the home links with it, with no PIN: the ones
+running now, and any you start later, even after closing them all. Pairing
+again keeps the relay's name and address, and every running monitor links
+with the new pairing at once.
+
+Pairing again tells the relay nothing about the pairing it replaces. A relay
+that shows `Pair again` has already forgotten your home, so nothing is left
+behind. A relay that still remembers your home keeps the older entry beside
+the new one, and it takes one of the 64 places in the relay's `f` box. To
+avoid that, forget the relay before you pair again, while a monitor of your
+home is linked with it: use Del in the [links dialog](#the-links-dialog) or
+[`c2 monitor forget`](#the-c2-monitor-commands). A forget made while linked
+tells the relay to forget your home too. Otherwise the relay's user can remove
+the older entry afterwards: press `f` on the relay and forget it there.
+
 ## What the monitor shows
 
 Once the hub monitor is running, `c2 monitor` dials every relay it remembers.
@@ -119,7 +135,8 @@ link is down is lost.
 Press the escape prefix then `l` in the monitor to open the links dialog, a box
 titled `Links`, over a session or the session list. It lists every relay the
 monitor remembers, with its name, its state, the release it runs, the address
-the monitor dials, and the day it last linked. Up and Down move the
+the monitor dials, and the day it last linked: the home's last link from any monitor, not this one's.
+It is checked to within a minute and never moves backwards. Up and Down move the
 highlight. A strip under the table shows the highlighted relay's key
 fingerprint and when it was paired and, while its link is down, why.
 
@@ -129,7 +146,7 @@ A key bar lists what applies to the highlighted relay:
 | --- | --- |
 | `p` | Pair with a new relay, asking its address and PIN, or pair again |
 | `d` | Disconnect it: close its link and stop dialling it |
-| `r` | Reconnect a disconnected relay, and dial it now |
+| `r` | Reconnect a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
 | `e` | Edit: change its name and address (this renames it) |
 | Del | Forget it, after asking |
 | Esc | Close the dialog |
@@ -138,10 +155,33 @@ Disconnect and reconnect act at once. Forgetting asks you to confirm, with
 Cancel selected. It closes the relay's link, removes its sessions from the
 list, and means the next link needs a new PIN. Every monitor of the home has
 the whole dialog. A change you make in one reaches the others within a second,
-and each applies it to its own link. If another monitor forgot a relay while
+and each applies it to its own link. A reconnect, from the dialog or the
+command, makes every monitor whose link to the relay is down dial it at once;
+a monitor that is linked carries on. A new address is dialled at once by every
+monitor whose link is down, which gives up a dial to the old address that is
+under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
 remembered`. The escape prefix then `?` lists every monitor key, the dialog's
 too.
+
+### When the monitor cannot read its pairings
+
+Every monitor looks at the home's pairings four times a second, and again at
+once after a change of its own. If a look fails, the monitor keeps what it last
+read: no link ends because of it, and a pairing file that vanishes is acted on
+only when the next look confirms it. A file that is damaged, with contents
+climon2 cannot read, shows a notice at once in the links dialog and the status
+strip. A file that cannot be opened or read, for example because another
+program holds it, shows the notice after five seconds. The notice names the
+file and the error, and goes at the first good look. On Windows climon2
+retries a refused open, read or replace for one second before it gives up.
+While the file cannot be read, every `c2 monitor` command that needs it exits
+125 and names the file, and the relay refuses to start. The notice is not a
+link state: it never appears in `c2 monitor list`.
+
+A link's own record-keeping never costs it the link: if the monitor or the
+relay cannot save the time of a link, it logs that and carries on. A change
+you ask for fails with the error instead.
 
 ## The `c2 monitor` commands
 
@@ -155,19 +195,50 @@ one-letter shortcut.
 | `c2 monitor list [--json]` | `c2 m l` | List remembered relays |
 | `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e` | Rename or move a relay |
 | `c2 monitor disconnect <relay>` | `c2 m d` | Stop linking with a relay |
-| `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again |
+| `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again, and have every monitor waiting to dial it dial now |
 | `c2 monitor forget <relay>` | `c2 m f` | Forget a relay, asking nothing |
 
-A `<relay>` is a name or an address the monitor remembers. `list` prints a
-table of name, state, release, address, last-linked day and key fingerprint,
-or one line of JSON with `--json`. For now the state is only what the home
-remembers, `Disconnected` or `Pair again`: a relay that is connected shows `-`
-for its state and release, whether or not a monitor is linked with it
-([#712](https://github.com/jackgeek/climon2/issues/712) brings the live state
-back). Edit needs at least one of `--name` and
+A `<relay>` is a name or an address the monitor remembers. Edit needs at
+least one of `--name` and
 `--address`. Apart from `pair`, none of them dials: each changes what the
 home remembers, and every running monitor notices within a second. Each prints
 nothing and exits 0 on success, and exits 125 with a reason otherwise.
+
+### What `list` shows
+
+`c2 monitor list` prints a table with the columns NAME, MONITOR, STATE,
+VERSION, ADDRESS, LAST LINKED and FINGERPRINT. Every monitor of the home links
+on its own, so `list` gives one row for each running monitor and each relay,
+and never merges them: when two monitors disagree, you see both. MONITOR is
+the monitor's process ID, which you can take to `ps` or Task Manager. STATE
+is what that monitor's links dialog shows, VERSION the release the relay
+named while linked. Every row repeats the relay's name, address, last-linked
+day and fingerprint. Relays come oldest pairing first, and a relay's rows go
+by process ID.
+
+Some rows have `-` under MONITOR:
+
+- A relay you disconnected, or that forgot this home, has one row, with
+  STATE `Disconnected` or `Pair again`, as the links dialog shows it. A
+  relay that is both shows `Disconnected`.
+- With no monitor running, each relay has one row, with `-` for its state
+  and release.
+- A running monitor whose status file is damaged or unreadable shows `-`
+  for its state too, and the CLI log says which file. If the folder of
+  status files can't be read at all, the CLI log names the folder and each
+  relay has one such row.
+
+A running monitor that has not written its status file for more than 15
+seconds, because it hangs or is suspended, shows `Not responding`. A monitor
+of another climon2 build shows `-` for its state, however long ago it wrote
+its file. `list` only reads: it
+changes and deletes nothing, so it is always safe to run.
+
+With `--json` it prints one line of JSON: a list of relays, each with its
+name, address, last-linked and pairing times in seconds since the Unix epoch,
+fingerprint, the `state` and `why` the home remembers (or `null`), and a
+`monitors` list of `{pid, instance, state, version, why}`. `instance` is the
+monitor's instance ID, which the relay's log names.
 
 ## `--force` and the home owner
 
@@ -188,16 +259,22 @@ and the status strip names the relay, the reason and what happens next:
 | --- | --- | --- |
 | `Link lost` | The connection dropped, the relay stopped or restarted for an upgrade, or a dial failed. | Redials, waiting longer each time |
 | `On hold` | The relay's user cut the link, or a monitor of another climon2 home has the relay. | Tries again every minute |
-| `Relay full` | The relay is already linked with 8 monitors of this climon2 home. | Tries again every minute |
+| `Relay full` | The relay is already linked with 8 monitors of this climon2 home. The reason says to see `c2 monitor list`, which lists them. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
 | `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. | Does not dial it |
-| `Dialling` | You asked for a dial and it is under way. | Dials now |
+| `Dialling` | A dial is under way, or the monitor has not yet tried: it has just started, or you reconnected the relay. | Dials now, and says how it went |
 
 A session keeps running on its own machine when its link is lost. While the
 link is down you can read its history, which is read-only, and the monitor
 connects to the session again when the link returns. Anything you typed while
 the link was down is not sent, and neither is a copy the session made. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
+The first monitor the relay answers with "not paired" marks the relay in the
+home's store. Within a second every monitor of the home shows `Pair again`,
+and none dials the relay, nor does a monitor you start later. A monitor whose
+link is still up keeps that link until the relay closes it, and meanwhile the
+relay's sessions stay listed and usable over it. One new pairing clears the
+mark for all of them.
 
 ## Limits
 
@@ -208,7 +285,10 @@ that no longer remembers your monitor shows `Pair again`: pair with it again.
   and a copy over 64 KiB is not offered.
 - Each machine governs its own resources: neither end tells the other its
   limits. The relay's are in `relay.limits` (see
-  [configuration](configuration.md#the-relay)).
+  [configuration](configuration.md#the-relay)), one budget that every
+  linked monitor of the home shares. A session the relay has no room for
+  shows `Awaiting resources` in the monitor that asked, and its reason says
+  to see `c2 monitor list`, which lists the monitors sharing the budget.
 
 ## Security
 

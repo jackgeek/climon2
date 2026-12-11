@@ -4,18 +4,21 @@
 //! the native request the relay submits. Every value is passed on as the
 //! library or the hub monitor gave it; what a value means is theirs. Text
 //! that is not UTF-8 is carried lossily.
+mod answers;
+mod requests;
+
+use answers::answer;
 use climon2_core::{
     SessionId,
     native::{self, Bytes},
 };
 use climon2_embed::instance::{slice, text};
 use climon2_link::client::{
-    Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
-    Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry,
-    GeometryChange, Granted, Metadata, Notification, Opened, OptionalCommand, OptionalText,
-    Progress, Request, Response, Restoration, Revoked, Status, Termination, Title,
+    AvailableProgress, AvailableStatus, Barrier, Clipboard, CommandResult, Data, Display, Error,
+    Event, Final, Geometry, GeometryChange, Granted, Metadata, Notification, OptionalCommand,
+    OptionalText, Progress, Response, Restoration, Revoked, Status, Title,
 };
-use std::{marker::PhantomData, ptr};
+pub(crate) use requests::submitted;
 
 /// The Event that carries `record`, delivered for `_id`; none for a record
 /// kind or a result the client interface does not define. A client
@@ -286,310 +289,15 @@ unsafe fn response(response: &native::Response) -> Option<Response> {
     })
 }
 
-/// Reads one result; its tag names the active member.
-type AnswerReader = unsafe fn(&native::ResponseResult) -> Answer;
-
-/// Each result the client interface defines, by its result tag.
-// SAFETY (every reader): as for [`DATA`].
-const ANSWERS: [(u32, AnswerReader); 13] = [
-    (native::RESULT_NONE, |_| Answer::None),
-    (native::OPENED, |result| unsafe {
-        Answer::Opened(opened(&result.opened))
-    }),
-    (native::INPUT_ACCEPTED, |result| unsafe {
-        Answer::InputAccepted(result.accepted_bytes)
-    }),
-    (native::RESIZE_ACCEPTED, |_| Answer::ResizeAccepted),
-    (native::ACQUIRED, |result| unsafe {
-        Answer::Acquired(authority_result(result.authority))
-    }),
-    (native::READY_RESULT, |result| unsafe {
-        Answer::Ready(authority_result(result.authority))
-    }),
-    (native::VIEWING_RESULT, |result| unsafe {
-        Answer::Viewing(flag_result(result.flag))
-    }),
-    (native::ACKNOWLEDGEMENT, |result| unsafe {
-        Answer::Acknowledgement(result.changed)
-    }),
-    (native::LEFT, |result| unsafe {
-        Answer::Left(result.attachment_detached)
-    }),
-    (native::TERMINATION, |result| unsafe {
-        Answer::Termination(termination(&result.termination))
-    }),
-    (native::FOCUS_RESULT, |result| unsafe {
-        Answer::Focus(flag_result(result.flag))
-    }),
-    (native::KNOWN_FINAL, |result| unsafe {
-        Answer::KnownFinal(command(result.known_final))
-    }),
-    (native::BREAK_SENT, |_| Answer::BreakSent),
-];
-
-/// The answer `tag` selects, unless it is a tag the interface does not
-/// define.
-///
-/// # Safety
-/// `tag` names `result`'s active member, whose counted data is readable.
-unsafe fn answer(tag: u32, result: &native::ResponseResult) -> Option<Answer> {
-    let (_, read) = ANSWERS.iter().find(|(known, _)| *known == tag)?;
-    // SAFETY: as the caller promises, and `read` is the tag's reader.
-    Some(unsafe { read(result) })
-}
-
-unsafe fn opened(opened: &native::Opened) -> Opened {
-    // SAFETY: as the caller promises.
-    let selected = unsafe { slice(opened.selected.data, opened.selected.count) };
-    Opened {
-        connection_id: opened.connection_id.bytes,
-        // SAFETY: as the caller promises.
-        selected: selected
-            .iter()
-            .map(|token| unsafe { text(*token) })
-            .collect(),
-    }
-}
-
-fn authority_result(result: native::AuthorityResult) -> AuthorityResult {
-    AuthorityResult {
-        changed: result.changed,
-        period: result.period,
-        restoration_id: result.restoration_id,
-    }
-}
-
-fn flag_result(result: native::FlagResult) -> FlagResult {
-    FlagResult {
-        changed: result.changed,
-        value: result.value,
-        accepted_bytes: result.accepted_bytes,
-    }
-}
-
-unsafe fn termination(termination: &native::Termination) -> Termination {
-    Termination {
-        // SAFETY: as the caller promises.
-        command: unsafe { optional_command(termination.command_result) },
-        cleanup: termination.cleanup,
-    }
-}
-
-/// A request the hub monitor sent, as the native request the relay
-/// submits: it points into the hub monitor's request and into the token
-/// lists it holds itself, so it lives no longer than either.
-pub(crate) struct Submitted<'a> {
-    request: native::Request,
-    /// The token lists of an Open (required, then optional) or a Kill.
-    _tokens: [Vec<Bytes>; 2],
-    _borrowed: PhantomData<&'a Request>,
-}
-
-impl Submitted<'_> {
-    /// The native request, which points into what this holds.
-    pub(crate) fn request(&self) -> &native::Request {
-        &self.request
-    }
-}
-
-/// The native request `request` asks for, borrowing its bytes.
-pub(crate) fn submitted(request: &Request) -> Submitted<'_> {
-    let mut tokens = [Vec::new(), Vec::new()];
-    let (tag, args) = arguments(&request.arguments, &mut tokens);
-    Submitted {
-        request: native::Request {
-            tag,
-            reserved: 0,
-            request_id: request.id,
-            args,
-        },
-        _tokens: tokens,
-        _borrowed: PhantomData,
-    }
-}
-
-/// Builds one request kind's tag and arguments, if `arguments` is of its
-/// kind; token lists go into the second argument, which keeps them where
-/// the arguments point.
-type Builder = fn(&Arguments, &mut [Vec<Bytes>; 2]) -> Option<(u32, native::RequestArgs)>;
-
-/// How each request kind becomes its native request.
-const BUILDERS: [Builder; 11] = [
-    |arguments, tokens| {
-        let Arguments::Open(open) = arguments else {
-            return None;
-        };
-        tokens[0] = open
-            .required
-            .iter()
-            .map(|token| counted(token.as_bytes()))
-            .collect();
-        tokens[1] = open
-            .optional
-            .iter()
-            .map(|token| counted(token.as_bytes()))
-            .collect();
-        let open = native::Open {
-            mode: open.mode,
-            reserved: 0,
-            geometry: native_geometry(&open.geometry),
-            required: listed(&tokens[0]),
-            optional: listed(&tokens[1]),
-        };
-        Some((native::OPEN, native::RequestArgs { open }))
-    },
-    |arguments, _| {
-        let Arguments::Input(input) = arguments else {
-            return None;
-        };
-        let input = native::Input {
-            authority: native_authority(&input.authority),
-            bytes: counted(&input.bytes),
-        };
-        Some((native::INPUT, native::RequestArgs { input }))
-    },
-    |arguments, _| {
-        let Arguments::Resize(resize) = arguments else {
-            return None;
-        };
-        let resize = native::Resize {
-            authority: native_authority(&resize.authority),
-            geometry: native_geometry(&resize.geometry),
-        };
-        Some((native::RESIZE, native::RequestArgs { resize }))
-    },
-    |arguments, _| {
-        let Arguments::TakeControl(generation) = arguments else {
-            return None;
-        };
-        let generation = *generation;
-        Some((native::ACQUIRE, native::RequestArgs { generation }))
-    },
-    |arguments, _| {
-        let Arguments::Ready(authority) = arguments else {
-            return None;
-        };
-        Some(authorized(native::READY, authority))
-    },
-    |arguments, _| {
-        let Arguments::Viewing(flag) = arguments else {
-            return None;
-        };
-        Some(flagged(native::VIEWING, flag))
-    },
-    |arguments, _| {
-        let Arguments::Acknowledge(authority) = arguments else {
-            return None;
-        };
-        Some(authorized(native::ACKNOWLEDGE, authority))
-    },
-    |arguments, _| {
-        let Arguments::Leave(generation) = arguments else {
-            return None;
-        };
-        let generation = *generation;
-        Some((native::LEAVE, native::RequestArgs { generation }))
-    },
-    |arguments, tokens| {
-        let Arguments::Kill(required) = arguments else {
-            return None;
-        };
-        tokens[0] = required
-            .iter()
-            .map(|token| counted(token.as_bytes()))
-            .collect();
-        let required = listed(&tokens[0]);
-        Some((native::KILL, native::RequestArgs { required }))
-    },
-    |arguments, _| {
-        let Arguments::Focus(flag) = arguments else {
-            return None;
-        };
-        Some(flagged(native::FOCUS, flag))
-    },
-    |arguments, _| {
-        let Arguments::Break(authority) = arguments else {
-            return None;
-        };
-        Some(authorized(native::BREAK, authority))
-    },
-];
-
-/// The tag and arguments of `arguments`; token lists go into `tokens`,
-/// which keeps them where the arguments point.
-fn arguments(arguments: &Arguments, tokens: &mut [Vec<Bytes>; 2]) -> (u32, native::RequestArgs) {
-    BUILDERS
-        .iter()
-        .find_map(|build| build(arguments, tokens))
-        .expect("every request kind has its builder")
-}
-
-fn authorized(tag: u32, authority: &Authority) -> (u32, native::RequestArgs) {
-    let authority = native_authority(authority);
-    (tag, native::RequestArgs { authority })
-}
-
-fn flagged(tag: u32, flag: &Flag) -> (u32, native::RequestArgs) {
-    let flag = native::Flag {
-        authority: native_authority(&flag.authority),
-        value: flag.value,
-        reserved: [0; 7],
-    };
-    (tag, native::RequestArgs { flag })
-}
-
-fn native_authority(authority: &Authority) -> native::Authority {
-    native::Authority {
-        generation: authority.generation,
-        period: authority.period,
-        restoration_id: authority.restoration_id,
-    }
-}
-
-fn native_geometry(geometry: &Geometry) -> native::Geometry {
-    native::Geometry {
-        cols: geometry.columns,
-        rows: geometry.rows,
-    }
-}
-
-/// Counted bytes as the header requires: empty as a null pointer and zero
-/// length.
-fn counted(bytes: &[u8]) -> Bytes {
-    let data = if bytes.is_empty() {
-        ptr::null()
-    } else {
-        bytes.as_ptr()
-    };
-    Bytes {
-        data,
-        length: bytes.len() as u64,
-    }
-}
-
-/// A token list over `tokens`: none as a null pointer and zero count.
-fn listed(tokens: &[Bytes]) -> native::Tokens {
-    let data = if tokens.is_empty() {
-        ptr::null()
-    } else {
-        tokens.as_ptr()
-    };
-    native::Tokens {
-        data,
-        count: tokens.len() as u64,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Each record kind and each request, with every field a value of its
     //! own, against the record the protocol pages lay out (#480).
     use super::*;
-    use climon2_link::client::Open;
 
     mod content;
 
-    const fn counted_text(text: &'static [u8]) -> Bytes {
+    pub(super) const fn counted_text(text: &'static [u8]) -> Bytes {
         Bytes {
             data: text.as_ptr(),
             length: text.len() as u64,
@@ -610,7 +318,7 @@ mod tests {
     }
 
     /// The Event `record` becomes, if any.
-    fn event(record: &native::Record) -> Option<Data> {
+    pub(super) fn event(record: &native::Record) -> Option<Data> {
         let mut events = read(&id(), record);
         assert!(events.len() <= 1);
         let event = events.pop()?;
@@ -640,7 +348,7 @@ mod tests {
         }
     }
 
-    fn native_command() -> native::CommandResult {
+    pub(super) fn native_command() -> native::CommandResult {
         native::CommandResult {
             kind: native::SIGNAL,
             value: 9,
@@ -652,7 +360,7 @@ mod tests {
         }
     }
 
-    fn link_command() -> CommandResult {
+    pub(super) fn link_command() -> CommandResult {
         CommandResult {
             kind: native::SIGNAL,
             value: 9,
@@ -672,7 +380,7 @@ mod tests {
         }
     }
 
-    fn link_error() -> Error {
+    pub(super) fn link_error() -> Error {
         Error {
             origin: native::ORIGIN_DAEMON,
             code: "timeout".into(),
@@ -988,7 +696,7 @@ mod tests {
         }
     }
 
-    fn response(tag: u32, result: native::ResponseResult) -> native::Record {
+    pub(super) fn response(tag: u32, result: native::ResponseResult) -> native::Record {
         record(
             native::RESPONSE,
             native::RecordData {
@@ -1001,142 +709,6 @@ mod tests {
                 },
             },
         )
-    }
-
-    /// A Response keeps its request ID, outcome and error, and each result
-    /// its tag selects becomes its Answer.
-    #[test]
-    fn each_response_result_becomes_its_answer() {
-        let selected = [counted_text(b"status-v1"), counted_text(b"")];
-        let authority = native::AuthorityResult {
-            changed: 1,
-            reserved: [0; 7],
-            period: 2,
-            restoration_id: 3,
-        };
-        let link_authority = AuthorityResult {
-            changed: 1,
-            period: 2,
-            restoration_id: 3,
-        };
-        let flag = native::FlagResult {
-            changed: 1,
-            value: 0,
-            reserved: [0; 2],
-            accepted_bytes: 99,
-        };
-        let link_flag = FlagResult {
-            changed: 1,
-            value: 0,
-            accepted_bytes: 99,
-        };
-        let cases = [
-            (
-                native::RESULT_NONE,
-                native::ResponseResult { changed: 0 },
-                Answer::None,
-            ),
-            (
-                native::OPENED,
-                native::ResponseResult {
-                    opened: native::Opened {
-                        connection_id: native::Guid { bytes: [7; 16] },
-                        selected: native::Tokens {
-                            data: selected.as_ptr(),
-                            count: 2,
-                        },
-                    },
-                },
-                Answer::Opened(Opened {
-                    connection_id: [7; 16],
-                    selected: vec!["status-v1".into(), String::new()],
-                }),
-            ),
-            (
-                native::INPUT_ACCEPTED,
-                native::ResponseResult { accepted_bytes: 5 },
-                Answer::InputAccepted(5),
-            ),
-            (
-                native::RESIZE_ACCEPTED,
-                native::ResponseResult { changed: 0 },
-                Answer::ResizeAccepted,
-            ),
-            (
-                native::ACQUIRED,
-                native::ResponseResult { authority },
-                Answer::Acquired(link_authority.clone()),
-            ),
-            (
-                native::READY_RESULT,
-                native::ResponseResult { authority },
-                Answer::Ready(link_authority),
-            ),
-            (
-                native::VIEWING_RESULT,
-                native::ResponseResult { flag },
-                Answer::Viewing(link_flag.clone()),
-            ),
-            (
-                native::ACKNOWLEDGEMENT,
-                native::ResponseResult { changed: 1 },
-                Answer::Acknowledgement(1),
-            ),
-            (
-                native::LEFT,
-                native::ResponseResult {
-                    attachment_detached: 1,
-                },
-                Answer::Left(1),
-            ),
-            (
-                native::TERMINATION,
-                native::ResponseResult {
-                    termination: native::Termination {
-                        command_result: native::OptionalCommand {
-                            present: 1,
-                            reserved: 0,
-                            value: native_command(),
-                        },
-                        cleanup: native::CLEANUP_INCOMPLETE,
-                        reserved: 0,
-                    },
-                },
-                Answer::Termination(Termination {
-                    command: OptionalCommand {
-                        present: 1,
-                        command: link_command(),
-                    },
-                    cleanup: native::CLEANUP_INCOMPLETE,
-                }),
-            ),
-            (
-                native::FOCUS_RESULT,
-                native::ResponseResult { flag },
-                Answer::Focus(link_flag),
-            ),
-            (
-                native::KNOWN_FINAL,
-                native::ResponseResult {
-                    known_final: native_command(),
-                },
-                Answer::KnownFinal(link_command()),
-            ),
-            (
-                native::BREAK_SENT,
-                native::ResponseResult { changed: 0 },
-                Answer::BreakSent,
-            ),
-        ];
-        for (tag, result, answer) in cases {
-            let expected = Data::Response(Response {
-                request_id: 17,
-                outcome: native::REJECTED,
-                error: link_error(),
-                answer,
-            });
-            assert_eq!(event(&response(tag, result)), Some(expected), "{tag}");
-        }
     }
 
     /// A record kind or a result the interface does not define carries
@@ -1152,159 +724,5 @@ mod tests {
         assert_eq!(event(&unknown), None);
         let unknown = response(13, native::ResponseResult { changed: 0 });
         assert_eq!(event(&unknown), None);
-    }
-
-    fn copied(bytes: Bytes) -> Vec<u8> {
-        // SAFETY: the request's bytes outlive the read.
-        unsafe { slice(bytes.data, bytes.length) }.to_vec()
-    }
-
-    fn tokens(tokens: native::Tokens) -> Vec<Vec<u8>> {
-        // SAFETY: as above.
-        let tokens = unsafe { slice(tokens.data, tokens.count) };
-        tokens.iter().map(|token| copied(*token)).collect()
-    }
-
-    fn authority() -> Authority {
-        Authority {
-            generation: 4,
-            period: 5,
-            restoration_id: 6,
-        }
-    }
-
-    fn words(authority: native::Authority) -> [u64; 3] {
-        [
-            authority.generation,
-            authority.period,
-            authority.restoration_id,
-        ]
-    }
-
-    fn request(arguments: Arguments) -> Request {
-        Request { id: 9, arguments }
-    }
-
-    /// Each request the hub monitor sends becomes the native request with
-    /// its tag, its ID and its arguments; empty bytes and token lists are
-    /// null.
-    #[test]
-    fn each_request_becomes_its_native_request() {
-        let open = request(Arguments::Open(Open {
-            mode: native::MONITOR,
-            geometry: Geometry {
-                columns: 81,
-                rows: 25,
-            },
-            required: vec!["monitor-v1".into()],
-            optional: vec!["status-v1".into(), "focus-v1".into()],
-        }));
-        let opened = submitted(&open);
-        let native = *opened.request();
-        assert_eq!(
-            (native.tag, native.reserved, native.request_id),
-            (native::OPEN, 0, 9)
-        );
-        // SAFETY (each read below): the tag names the active member.
-        let open = unsafe { native.args.open };
-        assert_eq!((open.mode, open.reserved), (native::MONITOR, 0));
-        assert_eq!((open.geometry.cols, open.geometry.rows), (81, 25));
-        assert_eq!(tokens(open.required), [b"monitor-v1".to_vec()]);
-        assert_eq!(
-            tokens(open.optional),
-            [b"status-v1".to_vec(), b"focus-v1".to_vec()]
-        );
-
-        let input = request(Arguments::Input(climon2_link::client::Input {
-            authority: authority(),
-            bytes: b"ls\r".to_vec(),
-        }));
-        let held = submitted(&input);
-        let native = *held.request();
-        assert_eq!(native.tag, native::INPUT);
-        let input = unsafe { native.args.input };
-        assert_eq!(words(input.authority), [4, 5, 6]);
-        assert_eq!(copied(input.bytes), b"ls\r");
-        let empty = request(Arguments::Input(climon2_link::client::Input {
-            authority: authority(),
-            bytes: Vec::new(),
-        }));
-        let held = submitted(&empty);
-        let empty = unsafe { held.request().args.input }.bytes;
-        assert!(empty.data.is_null() && empty.length == 0);
-
-        let resize = request(Arguments::Resize(climon2_link::client::Resize {
-            authority: authority(),
-            geometry: Geometry {
-                columns: 100,
-                rows: 30,
-            },
-        }));
-        let held = submitted(&resize);
-        let native = *held.request();
-        assert_eq!(native.tag, native::RESIZE);
-        let resize = unsafe { native.args.resize };
-        assert_eq!(words(resize.authority), [4, 5, 6]);
-        assert_eq!((resize.geometry.cols, resize.geometry.rows), (100, 30));
-
-        for (arguments, tag) in [
-            (Arguments::TakeControl(12), native::ACQUIRE),
-            (Arguments::Leave(13), native::LEAVE),
-        ] {
-            let asked = request(arguments);
-            let held = submitted(&asked);
-            let native = *held.request();
-            assert_eq!(native.tag, tag);
-            let generation = unsafe { native.args.generation };
-            assert_eq!(generation, [12, 13][usize::from(tag == native::LEAVE)]);
-        }
-        for (arguments, tag) in [
-            (Arguments::Ready(authority()), native::READY),
-            (Arguments::Acknowledge(authority()), native::ACKNOWLEDGE),
-            (Arguments::Break(authority()), native::BREAK),
-        ] {
-            let asked = request(arguments);
-            let held = submitted(&asked);
-            let native = *held.request();
-            assert_eq!(native.tag, tag);
-            assert_eq!(words(unsafe { native.args.authority }), [4, 5, 6]);
-        }
-        for (arguments, tag) in [
-            (
-                Arguments::Viewing(Flag {
-                    authority: authority(),
-                    value: 1,
-                }),
-                native::VIEWING,
-            ),
-            (
-                Arguments::Focus(Flag {
-                    authority: authority(),
-                    value: 1,
-                }),
-                native::FOCUS,
-            ),
-        ] {
-            let asked = request(arguments);
-            let held = submitted(&asked);
-            let native = *held.request();
-            assert_eq!(native.tag, tag);
-            let flag = unsafe { native.args.flag };
-            assert_eq!(words(flag.authority), [4, 5, 6]);
-            assert_eq!((flag.value, flag.reserved), (1, [0; 7]));
-        }
-
-        let kill = request(Arguments::Kill(vec!["kill-v1".into()]));
-        let held = submitted(&kill);
-        let native = *held.request();
-        assert_eq!(native.tag, native::KILL);
-        assert_eq!(
-            tokens(unsafe { native.args.required }),
-            [b"kill-v1".to_vec()]
-        );
-        let bare = request(Arguments::Kill(Vec::new()));
-        let held = submitted(&bare);
-        let required = unsafe { held.request().args.required };
-        assert!(required.data.is_null() && required.count == 0);
     }
 }

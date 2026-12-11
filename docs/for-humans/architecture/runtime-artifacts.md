@@ -472,9 +472,40 @@ climon2 home dials every relay `links/relays.json` remembers, with the home's
 pairing, and reads that file again every quarter of a second for changes
 that the commands and the other monitors make. `links/monitor.lock` is
 retired: nothing makes, locks or reads it, and one left by an earlier build
-is ignored. No monitor writes `links/links-status.json` either, and `list`
-does not read one left behind: it gives what `links/relays.json` knows, until
-each monitor writes a status file of its own (#712).
+is ignored. Nothing writes or reads `links/links-status.json` either, and
+one left behind is ignored.
+
+**Current (#787 to #791):** each monitor has one store reader. It reads
+`links/relays.json` every 250 milliseconds and at once after its own writes,
+and publishes each look as a whole snapshot that the monitor's link threads
+read, so no link thread reads the store itself. A record has a `reconnects`
+counter, which only a reconnect, by command or by the links dialog, raises
+under the store's lock; a record written before it existed reads as zero. A
+link thread writes a relay's `last_linked_at` only when its snapshot's value
+is over a minute old or absent. A key or pairing file that exists has one of
+three outcomes: read, damaged (opened and found wrong), or unreadable (the
+open or read failed). A failed look keeps the last good snapshot. On Windows
+a failed open, read or replace is retried for one second first.
+
+**Current (#792):** each running monitor writes what each relay's link
+thread last reported to an owner-only file of its own,
+`links/status/<name>.json`, and holds the lock on `links/status/<name>.lock`
+for as long as it runs. `<name>` is all 32 hexadecimal digits of the monitor
+instance ID, so a status file matches the relay's log line for that monitor.
+The `links/status/` folder is owner-only too. The monitor rewrites its file
+on every change and otherwise every 5 seconds, so the file's modification
+time says the monitor still answers. The operating system lets a lock go
+when its holder ends, however it ends, so a file whose lock is free is
+stale: a starting monitor deletes the stale files it finds, and a monitor
+that exits cleanly removes its own file, then its lock. A monitor that
+can't write its file runs on and tries again at every beat.
+
+**Current (#793):** `c2 monitor list` reads `links/relays.json` and every
+status file whose monitor runs, and gives one row per running monitor per
+relay. It tests each lock with a shared try-lock, which no monitor can take
+meanwhile and any number of `list` runs share, so it never takes a
+monitor's lock and two runs never take each other for a monitor. It makes,
+changes and deletes nothing in `links/status/`.
 
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session

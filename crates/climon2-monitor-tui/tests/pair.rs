@@ -138,7 +138,8 @@ const REMEMBERED: &str = concat!(
     r#""relay_public_key":"0101010101010101010101010101010101010101010101010101010101010101","#,
     r#""public_key":"0202020202020202020202020202020202020202020202020202020202020202","#,
     r#""private_key":"0303030303030303030303030303030303030303030303030303030303030303","#,
-    r#""paired_at":1,"last_linked_at":null,"disconnected":false,"forgotten_by_relay":false}]}"#,
+    r#""paired_at":1,"last_linked_at":null,"disconnected":false,"forgotten_by_relay":false,"#,
+    r#""reconnects":0}]}"#,
     "\n"
 );
 
@@ -186,7 +187,9 @@ fn forgetting_a_relay_nobody_names_fails_with_125() {
 
 /// CMD-01, CMD-03 (CM6, CM16-19): `edit`, `disconnect` and `reconnect`, by
 /// full name or shortcut, each change the record, ask nothing, print
-/// nothing and exit 0, also when nothing changes.
+/// nothing and exit 0, also when nothing changes. Each reconnect raises
+/// the record's reconnects counter, even of a relay that was not
+/// disconnected (#790).
 #[test]
 fn cmd_03_edit_disconnect_and_reconnect_change_the_record_silently() {
     let root = tempfile::tempdir().unwrap();
@@ -202,10 +205,14 @@ fn cmd_03_edit_disconnect_and_reconnect_change_the_record_silently() {
         (&["disconnect", "buildbox"], "", ""),
         (
             &["r", "buildbox"],
-            r#""disconnected":true"#,
-            r#""disconnected":false"#,
+            r#""disconnected":true,"forgotten_by_relay":false,"reconnects":0"#,
+            r#""disconnected":false,"forgotten_by_relay":false,"reconnects":1"#,
         ),
-        (&["reconnect", "buildbox"], "", ""),
+        (
+            &["reconnect", "buildbox"],
+            r#""reconnects":1"#,
+            r#""reconnects":2"#,
+        ),
         (
             &["e", "buildbox", "--name", "yak"],
             r#""name":"buildbox""#,
@@ -275,9 +282,9 @@ fn cmd_03_the_link_commands_fail_with_their_reasons() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), forgotten);
 }
 
-/// CMD-04 (CM21, CM23): `list` prints the table and `list --json` one line
-/// of JSON; with no monitor running, a connected relay's state and release
-/// are `-`. A damaged store fails every link command with 125 (CM20).
+/// CMD-04 (CM21, CM23; #793): `list` prints the table and `list --json`
+/// one line of JSON; with no monitor running, a connected relay has one
+/// row, its monitor, state and release `-`. A damaged store fails every link command with 125 (CM20).
 #[test]
 fn cmd_04_list_prints_the_remembered_relays() {
     let root = tempfile::tempdir().unwrap();
@@ -290,15 +297,17 @@ fn cmd_04_list_prints_the_remembered_relays() {
     assert_eq!(
         table,
         format!(
-            "NAME      STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
-             buildbox  -      -        127.0.0.1:9  never        {print}\n"
+            "NAME      MONITOR  STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
+             buildbox  -        -      -        127.0.0.1:9  never        {print}\n"
         )
     );
     let output = run_in(&root_path, &["list", "--json"], "");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let json = String::from_utf8(output.stdout).unwrap();
     assert!(
-        json.contains(r#""paired_at":1"#) && json.contains(r#""why":null"#),
+        json.contains(r#""paired_at":1"#)
+            && json.contains(r#""why":null"#)
+            && json.contains(r#""monitors":[]"#),
         "{json}"
     );
 

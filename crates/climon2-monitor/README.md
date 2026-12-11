@@ -49,7 +49,7 @@ monitor on a home of their own with no terminal.
 
 | Crate | Modules |
 | --- | --- |
-| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows, #513), `holder` (the links lock and the live status file, #513), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
+| `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows: the store and each running monitor's status file, #513, #793), `status` (this monitor's status file and its lock, #792), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
 | [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
@@ -1149,7 +1149,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
 | Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Relay full` (#708), `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
 | Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
 | Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
@@ -1239,17 +1239,42 @@ and 9).
 - **The relay forgot this monitor.** A relay that answers "not paired", on
   a dial or on a live link, has forgotten it. Its link thread marks the
   record `forgotten_by_relay`, unless a new pairing has replaced the record
-  since, and never dials it again. The link state is over, as "the relay
+  since, and never dials it again. A mark the store refuses is logged
+  (`relay's forgetting not recorded`) and costs nothing else: the thread
+  dials again a minute later, is refused again and tries the mark again
+  (#789; resolution #778, item 7). The link state is over, as "the relay
   no longer remembers this monitor", and a monitor started later starts it
   there and does not dial it. The thread waits on the record, so `pair
   <relay>` with a new PIN, which replaces the record without the mark and
   with a fresh keypair, is dialled at once.
+- **Every monitor of the home follows** (#710, #762; spec #705, M3 to M6).
+  A pairing belongs to the home, so each relay's link thread reads its
+  record in the watcher's snapshot while it dials, is linked or waits
+  (`remote/withdrawn.rs`). Once the record carries the mark, every other
+  monitor abandons a dial under way or ends its wait, and dials no more.
+  A linked monitor keeps its link, since only the relay ends a link for a
+  forget, by its reason-4 Close: it shows `Pair again` meanwhile, logs one
+  warning (`relay link kept, though the record says the relay forgot this
+  home`), and once the link ends for any reason it does not dial again
+  (#789; resolution #782). A record with another keypair is a new pairing: a monitor
+  waiting out the relay's "replaced" dials at once with the new key, and a
+  dial under way with the old key is abandoned. A forget and a disconnect
+  abandon a dial under way too; an edited address waits for that dial to
+  end. The connect runs on a thread of its own, which an abandoned dial
+  leaves to end by itself: nothing is sent on what it reaches. When the
+  home last linked (`last_linked_at`) is written by a pairing, and by a
+  link-up only when the value in the watcher's snapshot is more than a
+  minute old (`LINKED_WITHIN`), or absent, so it is the home's to within
+  a minute; it never moves backwards (#786). `tests/forget.rs` proves each
+  on a clock that stands still, so only the store ends a wait or a dial;
+  `tests/last_linked.rs` proves the minute on a clock whose date the test
+  moves.
 - **Forgetting a relay.** `links::forget(home, relay)`, which `c2 monitor
   forget` runs, deletes the record and the keypair for that pairing, and
-  dials nothing. A running monitor notices within a quarter second: a live
-  link closes with "forgotten by the hub monitor", and a relay waiting to
-  be dialled again is not. Either way its link state is over, as
-  "forgotten". A store that cannot be read forgets nothing.
+  dials nothing. A running monitor notices at its next look: a live link
+  closes with "forgotten by the hub monitor", the relay's rows go, and
+  its link thread is told to end. A store that cannot be read forgets
+  nothing.
 - **One writer.** Every change this process makes to `relays.json` goes
   through one lock, so two of its threads never lose each other's change.
 
@@ -1392,11 +1417,13 @@ silence threshold, both fixed by link revision 1, and redials by itself
   never runs again, and a file that is missing or holds neither form
   changes nothing. A scenario uses this form to hold a time bound that a
   slow machine must not break. On such a clock the log says `test hook:
-  link kept at N ms` after a link's step at that reading left the link
-  established, and `test hook: redial wait kept at N ms` when the redial
-  timer was compared with that reading and had not run out, each once for
-  each reading; a scenario reads them to see that a timer was evaluated
-  before its bound. The file's forms are `climon2-platform`'s
+  link kept at N ms, last heard at H ms` after a link's step at that
+  reading left the link established, H being when the link last heard a
+  unit (#807), once for each reading and H, and `test hook: redial wait
+  kept at N ms` when the redial timer was compared with that reading and
+  had not run out, once for each reading; a scenario reads them to see
+  that a timer was evaluated before its bound, and counts the silence from
+  H. The file's forms are `climon2-platform`'s
   `hook_clock.rs`. A contract test gives a clock it moves by hand.
   A dial's opening waits on the same clock, for at most 10 seconds, so a
   scenario moves it only while no dial is under way: moved a minute
@@ -1410,9 +1437,16 @@ silence threshold, both fixed by link revision 1, and redials by itself
   violation, 60 seconds with the same jitter, with no growth. After "not paired" (the
   relay forgot this monitor) and the monitor's own disconnect, never.
 - **Dialling sooner.** A starting monitor dials every relay that is not
-  disconnected at once. `Linking::Relay(relay, Change::Reconnect)` dials a relay
-  that waits at once, and so does an edit of its address in the store,
-  read every quarter second while it waits; neither resets the backoff.
+  disconnected at once. A reconnect, by `c2 monitor reconnect` or
+  `Linking::Relay(relay, Change::Reconnect)`, raises the record's
+  `reconnects` counter in the store, and nothing else (#790; resolution
+  #776). A link thread takes the counter at its first read; one waiting to
+  dial again that reads another value dials at once, and one dialling or
+  linked takes the value as it stands once that dial or link ends, which
+  uses the reconnect up. An edit of the address dials at once too, and
+  abandons a dial under way to the old address, but leaves an established
+  link alone. The snapshot is read every quarter second while the thread
+  waits or dials; neither a reconnect nor an edit resets the backoff.
   Nothing treats sleep specially: a pending redial keeps the wait it had
   left on the links' clock.
 - **What is shown.** `Monitor::link_state` gives each dialled relay's
@@ -1568,40 +1602,126 @@ per home holds its links (the storage resolution of #407, items 13-15).
   it, and one left behind is ignored. Every monitor has the ordinary
   status strip and the full links dialog, with the live state of its own
   links.
-- **Following the store** (`remote/watch.rs`, `remote/hold.rs`). The store
-  is all that tells a monitor of a change, whoever made it: another
-  monitor's dialog, or a command. A watcher thread reads the store every
-  quarter second (`REST`), and what it finds reaches the links dialog's
-  roster (`remote/roster.rs`) on the monitor's thread: a relay paired
-  elsewhere is held and dialled at once, one renamed is named anew, one
-  reconnected or paired again is dialled at once, and one forgotten loses
-  its rows, as the dialog's own changes do. Each relay's link thread reads
-  its record every quarter second too: a disconnect or a forget closes
-  its link, a reconnect dials, and a new address is dialled at once where
-  the link is down. So each monitor follows a change within a rest and a
-  read, well inside the second M8 gives. A dial under way is not
-  interrupted: a change stored during one is applied when it ends, at
-  most 10 seconds later.
+- **One store reader** (`remote/watch.rs`; #788, resolutions #775 items
+  3 to 5 and #778 items 3 to 5). The store is all that tells a monitor of
+  a change, whoever made it: another monitor's dialog, this one's, or a
+  command. The watcher is the monitor's only reader of it. It looks every
+  quarter second (`LOOK`) on a clock of its own (`Inputs::look_clock`,
+  the system's in the terminal interface, so a test can move it), and at
+  once when this monitor writes the store
+  (`Remote::look`), and publishes each good look as a whole snapshot in a
+  latest-value cell (`Snapshots`). The roster (`remote/roster.rs`) follows
+  each new snapshot on the monitor's thread: a relay paired elsewhere is
+  held and dialled at once, one renamed is named anew, and one forgotten
+  loses its rows. The
+  dialog's own changes reach the rows the same way, by the look they ask
+  for. Each relay's link thread reads its record in the snapshot, never
+  in the store: a disconnect or a forget closes its link, a reconnect
+  dials, and a new address is dialled at once where the link is down. A
+  waiting thread has no pace of its own: it wakes for each new look. So
+  each monitor follows a change within a rest of the watcher, well inside
+  the second M8 gives, which
+  `sto_05_a_reconnect_starts_a_waiting_monitors_dial_within_one_second`
+  (`tests/reconnects.rs`) holds on clocks the test moves.
+- **The link thread is the only writer of live link state**
+  (`remote/shown.rs`; #789, resolution #775, items 1, 2 and 6). The
+  roster keeps the last thing each relay's link thread reported, and never
+  sets a state itself. A thread reports not dialling (for a record that is
+  disconnected or marked as forgotten by the relay), Dialling (leaving such
+  a wait, or woken by a reconnect), Linked, or Down with why and when
+  next; a link the store withdrew reports no ending. The status strip, the
+  links dialog, the rows and whether a relay pairs again are one pure
+  function of the record as last read and that report: Disconnected for a
+  disconnected record, `Pair again` for a marked one or after a "not
+  paired" refusal, Dialling before the thread reports or while it does not
+  dial, and otherwise as reported. So a disconnect and a reconnect stored
+  between two looks are seen by nobody: the link stays up and the relay
+  stays Linked (HOME-12's first half). `tests/shown.rs` drives the strip
+  and the dialog through the table on a hand-moved clock.
+- **A store that can't be read is told** (#789; resolution #778, item 6).
+  While looks fail, the status strip and the links dialog say `relay
+  changes not followed:` and the error, which names the file: at once for
+  a damaged store, and once looks have failed for five seconds on the
+  links' clock for an unreadable one. The first good look clears it. It is
+  no link state, and changes no relay's row.
+- **A write a link thread makes costs no link** (STO-09, the hub's half;
+  #789, resolution #778, item 7). A refused write of the last-linked time
+  is logged (`relay's link not recorded`) and the link is kept; a refused
+  mark is logged and the thread carries on, as above.
+- **A store that can't be read costs no link** (STO-08). A failed look,
+  damaged or unreadable alike, publishes nothing, so the last good
+  snapshot stays: linked relays stay linked and waiting ones keep
+  dialling on their last-known record. A monitor started on such a store
+  holds no relay and picks them up at the first good look. A store or
+  `links/` folder that vanishes once the watcher has seen relays counts
+  only when the next look confirms it; a whole, valid file that lacks a
+  relay counts at once. The log has one `relay store unreadable` warning
+  when looks start failing and one `relay store read again` line when
+  they recover.
+- **Link threads** (`remote/roster.rs`, `remote/hold.rs`; #785). The
+  roster alone starts and ends them: a relay gets a thread from the
+  snapshot it appears in, and the thread is told to end, for good, by the
+  snapshot it is absent from. A thread that sees its record gone closes
+  its link and waits for that word; what a thread told to end still
+  reports is dropped, by the number each report carries. A relay that
+  reappears gets a new thread at once, while the old one may still send
+  its Close. One forgotten and paired again within one look keeps its
+  thread, which takes the new keypair as pairing again: it dials at once
+  and starts its backoff afresh. A stopping monitor waits up to two
+  seconds on the links' clock for the watcher and every thread, those
+  ending for a forget included, and never for a dial, which is left to
+  end by itself within 10 seconds.
 - **The store decides** (`links.rs`, `remote/roster.rs`; M1). Every
   change is a read-modify-write of the record as it stands in the store,
   under `links/relays.lock`, in the order the changes arrive. An edit, a
   disconnect or a reconnect of a relay another monitor forgot meanwhile
   is refused with `this relay is no longer remembered`; forgetting it
   again succeeds and says nothing.
-- **`c2 monitor list` has no live state for now** (`listing.rs`). The one
-  status file the holding monitor wrote, `links/links-status.json`, went
-  with the holder: no monitor writes it, and `listing::list` reads
-  neither it nor `links/monitor.lock`. Until each monitor writes a status
-  file of its own (#712; spec #705, S1 to S6), `list` gives what the
-  store knows, with a monitor running as with none: a record that says
-  Disconnected or Pair again gives the state and why, and a connected
-  relay's state and release are unknown.
+- **Each running monitor writes a status file** (`status.rs`,
+  `remote/published.rs`; #792, spec #705 as amended on 2026-12-08,
+  resolution #780). It writes its process ID, its monitor instance ID and
+  each relay's link thread's last report, typed (`climon2_core::monitor_status`;
+  the cause is the `Ending`'s), to an owner-only file of its own,
+  `links/status/<name>.json`, and holds the lock on
+  `links/status/<name>.lock` (`home_lock`) for as long as it runs; `<name>`
+  is its monitor instance ID (`Greeting`), all 32 hexadecimal digits. The
+  folder is owner-only too (`KeyStore`). It rewrites the file on every
+  change and otherwise every 5 seconds on the links' clock (`BEAT`),
+  through the same write. A file whose lock is free is stale: a starting
+  monitor deletes the stale files it finds, and only while it holds their
+  lock itself (`home_lock::Held::remove`). A starting monitor that a sweep
+  came between making its lock file and locking it finds, on Unix, that
+  its path no longer names the file it locked (`Held::names`) and, on
+  Windows, that the file is gone, and makes and locks it again. A monitor
+  that ends cleanly removes its file, then its lock. One that can't start
+  or write its file runs and links as usual, logs one warning (`status
+  file not written`), tries again at every beat and logs `status file
+  written again` once it does. A home with no `links/` folder gets none.
+- **`c2 monitor list`** (#793; resolutions #779, #780 and #781;
+  `listing.rs`, `listing/running.rs`, `remote/derived.rs`). `list` reads
+  the store, then each status file whose lock a monitor holds, testing the
+  lock with `home_lock::shared` so it never takes it and two runs never
+  take each other for a monitor; a file whose lock is free, or that is
+  gone, is ignored. Each relay gets one `Monitored` per running monitor, by
+  process ID: the link thread's last report put through the display
+  function of `remote/shown.rs` (`remote::derived`), `Dialling` with no
+  report yet. A relay the store marks Disconnected or Pair again, as the
+  same function shows it (`remote::marked`), and every relay while no
+  monitor runs, gets none. A file of this version last written more
+  than `ANSWERS_WITHIN` (15 seconds) before `list_at`'s time shows
+  `NOT_RESPONDING`; a file of another version shows no state, however
+  old, with its header's process ID; a damaged or unreadable one, a lock
+  that can't be tried, or a status folder that can't be read, shows
+  neither, with one warning (`a running monitor's status
+  file is not used`, naming the file) in the CLI's general log. `list`
+  deletes nothing, and reads neither a `links/links-status.json` nor a
+  `links/monitor.lock` an earlier build left.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
   CLI's general log (`Startup::read_command`): the store's own record of
   what it changed, as the links dialog's changes have, or the relay named
   and why no single one was. `tests/records.rs` reads them back.
 
-`tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs` and the PAIR-09
+`tests/commands.rs`, `tests/listing.rs`, `tests/holding.rs`, `tests/status.rs` and the PAIR-09
 tests in `tests/pair.rs` drive these through the library. In
 `tests/holding.rs`, the `sto_05_` tests run two monitors of one home
 against one relay made from the link code, and
@@ -1610,9 +1730,28 @@ is HOME-01 at the Monitor layer: each monitor's stream, input and Kill
 cross its own link, told apart by its monitor instance. Which monitor's
 takeover wins is the session daemon's to decide, and is proven at the
 Pair layer. The watcher's `sto_05_` unit tests in `remote/watch.rs` show
-that one look applies every kind of change; the terminal
+that one look applies every kind of change, and its `sto_08_` unit tests
+what a failed or missing look does. `tests/store.rs` is STO-08 (Monitor,
+Fault: `sto_08_a_store_that_cannot_be_read_costs_no_link`,
+`sto_08_a_monitor_started_on_an_unreadable_store_picks_up_its_relays_later`,
+`sto_08_a_store_missing_for_two_looks_ends_its_links`), `tests/reconnects.rs`
+is STO-05's reconnect and address edit (Monitor:
+`sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once`,
+`sto_05_a_monitor_started_after_a_reconnect_does_not_dial_because_of_it`,
+`sto_05_an_address_edit_abandons_a_dial_under_way_and_keeps_a_link`), and HOME-12's
+second half (Monitor:
+`home_12_a_relay_forgotten_and_paired_again_within_one_look_is_dialled_at_once`,
+`home_12_a_relay_paired_again_after_a_forget_is_dialled_by_a_new_thread`),
+each store failure made by the test on a links' clock it moves.
+`tests/status.rs` is the status file at the Monitor layer (#792:
+`a_running_monitors_file_holds_what_each_link_thread_last_reported`,
+`a_starting_monitor_deletes_a_killed_monitors_files_and_no_running_ones`,
+`a_monitor_whose_status_folder_cannot_be_written_runs_on_and_writes_it_later`),
+its beat proven on a links' clock the test moves; the unit tests of
+`status.rs` show the sweep sparing a monitor that is starting. The terminal
 interface's executable tests run each verb, and the Pair layer is in
-`climon2-e2e/tests/commands.rs`.
+`climon2-e2e/tests/commands.rs` and, for STO-05's reconnect and address
+edit, `climon2-e2e/tests/shared_home/reconnects.rs`.
 
 ## The links dialog (#512)
 
@@ -1632,8 +1771,8 @@ change is refused.
   `relay paired`, and `relay not …` with the reason; never a key or a
   PIN. A relay its user disconnected, or that forgot this monitor,
   says so at once, however its record came to; one being dialled says
-  `Dialling` until the dial says how it went. Each link established is
-  recorded in the store as when the relay last linked.
+  `Dialling` until the dial says how it went. The day it last linked is
+  the store's, never a later time of the monitor's own (#786).
 - **Changes** (`Action::Link(Linking::Relay(relay, change))`). `Change::Edit`
   changes a relay's name,
   address or both with no PIN, a name another relay has refused (D9), and

@@ -102,73 +102,70 @@ fn restarted(relay: &mut RelayHome, state: &str) {
 /// old one, which passes its status through.
 #[test]
 fn rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
-    outside(
-        "rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin",
-        || {
-            let Some((mut relay, hub, mut monitor)) = linked_relay() else {
-                return;
-            };
-            let address = relay.listen();
-            let paired = links_file(&hub.home, "relays.json").unwrap();
+    outside(|| {
+        let Some((mut relay, hub, mut monitor)) = linked_relay() else {
+            return;
+        };
+        let address = relay.listen();
+        let paired = links_file(&hub.home, "relays.json").unwrap();
 
-            make_current(&relay.package, SECOND);
-            restarted(&mut relay, RELINKED);
-            lists(&mut monitor, &[&["yak", RELAYED]]);
-            assert_eq!(
-                fs::read_to_string(relay.home.home().join(r"links\relay.lock"))
-                    .unwrap()
-                    .split(", listening on ")
-                    .nth(1),
-                Some(address.to_string().as_str()),
-                "the same port"
-            );
-            let linked =
-                |file: &serde_json::Value| file["relays"][0]["last_linked_at"].as_u64().unwrap();
-            let kept = |mut file: serde_json::Value| {
-                file["relays"][0]["last_linked_at"] = serde_json::Value::Null;
-                file["relays"].clone()
-            };
-            let relinked = links_file(&hub.home, "relays.json").unwrap();
-            assert!(linked(&relinked) >= linked(&paired));
-            assert_eq!(kept(relinked), kept(paired.clone()));
+        make_current(&relay.package, SECOND);
+        restarted(&mut relay, RELINKED);
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        assert_eq!(
+            fs::read_to_string(relay.home.home().join(r"links\relay.lock"))
+                .unwrap()
+                .split(", listening on ")
+                .nth(1),
+            Some(address.to_string().as_str()),
+            "the same port"
+        );
+        let linked =
+            |file: &serde_json::Value| file["relays"][0]["last_linked_at"].as_u64().unwrap();
+        let kept = |mut file: serde_json::Value| {
+            file["relays"][0]["last_linked_at"] = serde_json::Value::Null;
+            file["relays"].clone()
+        };
+        let relinked = links_file(&hub.home, "relays.json").unwrap();
+        assert!(linked(&relinked) >= linked(&paired));
+        assert_eq!(kept(relinked), kept(paired.clone()));
 
-            let second = second_relay(&relay);
-            assert!(
-                second.contains("a relay is already running in this climon2 home"),
-                "{second}"
-            );
+        let second = second_relay(&relay);
+        assert!(
+            second.contains("a relay is already running in this climon2 home"),
+            "{second}"
+        );
 
-            hub.leave(monitor);
-            let log = logged(&relay.home, "relay-");
-            let restarts: Vec<_> = log
-                .lines()
-                .filter(|line| line.contains("relay restarting for an upgrade into="))
-                .collect();
-            assert_eq!(restarts.len(), 1, "{log}");
-            assert!(restarts[0].ends_with(&format!("into={SECOND}")), "{log}");
-            assert!(
-                log.lines().any(|line| line.contains("link to ")
-                    && line.ends_with("ended: relay restarting for an upgrade\"")),
-                "{log}"
-            );
-            assert_eq!(log.matches("relay started").count(), 2, "{log}");
-            let hub_log = logged(&hub.home, "monitor-");
-            assert!(
-                hub_log.contains("why=\"relay restarting for an upgrade\""),
-                "{hub_log}"
-            );
+        hub.leave(monitor);
+        let log = logged(&relay.home, "relay-");
+        let restarts: Vec<_> = log
+            .lines()
+            .filter(|line| line.contains("relay restarting for an upgrade into="))
+            .collect();
+        assert_eq!(restarts.len(), 1, "{log}");
+        assert!(restarts[0].ends_with(&format!("into={SECOND}")), "{log}");
+        assert!(
+            log.lines().any(|line| line.contains("link to ")
+                && line.ends_with("ended: relay restarting for an upgrade\"")),
+            "{log}"
+        );
+        assert_eq!(log.matches("relay started").count(), 2, "{log}");
+        let hub_log = logged(&hub.home, "monitor-");
+        assert!(
+            hub_log.contains("why=\"relay restarting for an upgrade\""),
+            "{hub_log}"
+        );
 
-            relay.press_stop();
-            relay.exited(0);
-            assert!(
-                relay.screen().contains(&restarting_line()),
-                "{}",
-                relay.screen()
-            );
-            assert!(relays_of(&relay, VERSION).is_empty(), "the old relay ended");
-            relay.finish();
-        },
-    );
+        relay.press_stop();
+        relay.exited(0);
+        assert!(
+            relay.screen().contains(&restarting_line()),
+            "{}",
+            relay.screen()
+        );
+        assert!(relays_of(&relay, VERSION).is_empty(), "the old relay ended");
+        relay.finish();
+    });
 }
 
 /// `c2 relay` started in `relay`'s home while it runs: what it says.
@@ -195,38 +192,34 @@ fn second_relay(relay: &RelayHome) -> String {
 /// again without a PIN.
 #[test]
 fn rev_08_w_a_live_invitation_holds_the_restart_until_it_ends() {
-    outside(
-        "rev_08_w_a_live_invitation_holds_the_restart_until_it_ends",
-        || {
-            let Some((mut relay, hub, mut monitor)) = linked_relay() else {
-                return;
-            };
-            let pin = relay.mint();
-            make_current(&relay.package, SECOND);
-            relay.wait_for(&format!(
-                " Restarting into climon2 {SECOND} once the invitation ends"
-            ));
-            thread::sleep(Duration::from_secs(1));
-            assert!(relays_of(&relay, SECOND).is_empty(), "restarted early");
-            assert!(relay.screen().contains(RELINKED));
+    outside(|| {
+        let Some((mut relay, hub, mut monitor)) = linked_relay() else {
+            return;
+        };
+        let pin = relay.mint();
+        make_current(&relay.package, SECOND);
+        relay.wait_for(&format!(
+            " Restarting into climon2 {SECOND} once the invitation ends"
+        ));
+        thread::sleep(Duration::from_secs(1));
+        assert!(relays_of(&relay, SECOND).is_empty(), "restarted early");
+        assert!(relay.screen().contains(RELINKED));
 
-            let stranger = Hub::new(serde_json::json!({})).unwrap();
-            let mut digits: Vec<u8> = pin.bytes().filter(u8::is_ascii_digit).collect();
-            let last = digits.last_mut().unwrap();
-            *last = b'0' + (*last - b'0' + 1) % 10;
-            let wrong = format!("{}\n", String::from_utf8(digits).unwrap());
-            for _ in 0..3 {
-                let refused =
-                    stranger.c2(&["monitor", "pair", &relay.listen().to_string()], &wrong);
-                assert_ne!(refused.status.code(), Some(0), "{refused:?}");
-            }
-            restarted(&mut relay, RELINKED);
-            lists(&mut monitor, &[&["yak", RELAYED]]);
+        let stranger = Hub::new(serde_json::json!({})).unwrap();
+        let mut digits: Vec<u8> = pin.bytes().filter(u8::is_ascii_digit).collect();
+        let last = digits.last_mut().unwrap();
+        *last = b'0' + (*last - b'0' + 1) % 10;
+        let wrong = format!("{}\n", String::from_utf8(digits).unwrap());
+        for _ in 0..3 {
+            let refused = stranger.c2(&["monitor", "pair", &relay.listen().to_string()], &wrong);
+            assert_ne!(refused.status.code(), Some(0), "{refused:?}");
+        }
+        restarted(&mut relay, RELINKED);
+        lists(&mut monitor, &[&["yak", RELAYED]]);
 
-            hub.leave(monitor);
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        relay.stop();
+    });
 }
 
 /// REV-08-W (RT14, U9): a hold survives the upgrade restart. The relay that
@@ -235,7 +228,7 @@ fn rev_08_w_a_live_invitation_holds_the_restart_until_it_ends() {
 /// Once its user accepts links the hub monitor links again without a PIN.
 #[test]
 fn rev_08_w_a_hold_survives_the_restart() {
-    outside("rev_08_w_a_hold_survives_the_restart", || {
+    outside(|| {
         let Some((mut relay, hub, monitor)) = linked_relay() else {
             return;
         };
@@ -273,30 +266,27 @@ fn rev_08_w_a_hold_survives_the_restart() {
 /// falls back to the old version.
 #[test]
 fn rev_08_w_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_back() {
-    outside(
-        "rev_08_w_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_back",
-        || {
-            let Some((mut relay, hub, monitor)) = linked_relay() else {
-                return;
-            };
-            let config = relay.home.home().join("config.jsonc");
-            fs::write(&config, r#"{"relay": {"listen": "localhost:7222"}}"#).unwrap();
+    outside(|| {
+        let Some((mut relay, hub, monitor)) = linked_relay() else {
+            return;
+        };
+        let config = relay.home.home().join("config.jsonc");
+        fs::write(&config, r#"{"relay": {"listen": "localhost:7222"}}"#).unwrap();
 
-            make_current(&relay.package, SECOND);
-            relay.exited(125);
-            let screen = relay.screen();
-            assert!(screen.contains(&restarting_line()), "{screen}");
-            assert!(
-                screen.contains("climon2: error: config.jsonc is invalid: relay.listen must be"),
-                "{screen}"
-            );
-            assert!(relays_of(&relay, VERSION).is_empty(), "nothing fell back");
+        make_current(&relay.package, SECOND);
+        relay.exited(125);
+        let screen = relay.screen();
+        assert!(screen.contains(&restarting_line()), "{screen}");
+        assert!(
+            screen.contains("climon2: error: config.jsonc is invalid: relay.listen must be"),
+            "{screen}"
+        );
+        assert!(relays_of(&relay, VERSION).is_empty(), "nothing fell back");
 
-            fs::remove_file(&config).unwrap();
-            hub.leave(monitor);
-            relay.finish();
-        },
-    );
+        fs::remove_file(&config).unwrap();
+        hub.leave(monitor);
+        relay.finish();
+    });
 }
 
 /// Sends a console event when this binary runs as the interrupter.
@@ -312,25 +302,22 @@ fn climon2_interrupter() {
 /// through, and leaves nothing running.
 #[test]
 fn rev_08_w_a_console_event_stops_the_new_relay_and_the_old_one_passes_it_through() {
-    outside(
-        "rev_08_w_a_console_event_stops_the_new_relay_and_the_old_one_passes_it_through",
-        || {
-            use windows_sys::Win32::System::Console::CTRL_BREAK_EVENT;
-            let Some((mut relay, hub, monitor)) = linked_relay() else {
-                return;
-            };
-            make_current(&relay.package, SECOND);
-            restarted(&mut relay, RELINKED);
-            relay.interrupt(CTRL_BREAK_EVENT);
-            support::pair::says(&relay.home, "relay", "relay stopped status=130 ", 1);
-            support::pair::says(&hub.home, "monitor", "why=\"relay stopping\"", 1);
-            wait_until("both relays end", || {
-                relays_of(&relay, VERSION).is_empty() && relays_of(&relay, SECOND).is_empty()
-            });
-            hub.leave(monitor);
-            relay.finish();
-        },
-    );
+    outside(|| {
+        use windows_sys::Win32::System::Console::CTRL_BREAK_EVENT;
+        let Some((mut relay, hub, monitor)) = linked_relay() else {
+            return;
+        };
+        make_current(&relay.package, SECOND);
+        restarted(&mut relay, RELINKED);
+        relay.interrupt(CTRL_BREAK_EVENT);
+        support::pair::says(&relay.home, "relay", "relay stopped status=130 ", 1);
+        support::pair::says(&hub.home, "monitor", "why=\"relay stopping\"", 1);
+        wait_until("both relays end", || {
+            relays_of(&relay, VERSION).is_empty() && relays_of(&relay, SECOND).is_empty()
+        });
+        hub.leave(monitor);
+        relay.finish();
+    });
 }
 
 /// REV-08-W and lifecycle.md's waiting parents (#551): closing the console
@@ -339,7 +326,7 @@ fn rev_08_w_a_console_event_stops_the_new_relay_and_the_old_one_passes_it_throug
 /// and ends too.
 #[test]
 fn rev_08_w_closing_the_console_ends_both_relays() {
-    outside("rev_08_w_closing_the_console_ends_both_relays", || {
+    outside(|| {
         let Some((mut relay, hub, monitor)) = linked_relay() else {
             return;
         };
@@ -362,46 +349,43 @@ fn rev_08_w_closing_the_console_ends_both_relays() {
 /// with nobody else runs on detached.
 #[test]
 fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
-    outside(
-        "loss_02_the_upgrade_restart_leaves_each_session_to_its_succession",
-        || {
-            use support::remote::*;
-            let Some((mut relay, hub, mut monitor)) = linked_relay() else {
-                return;
-            };
-            let alpha = watched(&relay, "Alpha");
-            let gamma = ordinary(&relay, "Gamma");
-            let mut attached = attach(&relay, &alpha);
-            shows(&mut attached, "SIZE 24 80");
-            monitor.send("\x1ds").unwrap();
-            lists(
-                &mut monitor,
-                &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],
-            );
-            support::hub::escape(&mut monitor);
-            for title in ["Alpha", "Gamma"] {
-                enter(&mut monitor, title);
-                shows(&mut monitor, "SIZE 29 120");
-            }
-            shows(&mut attached, VIEWED_ELSEWHERE);
+    outside(|| {
+        use support::remote::*;
+        let Some((mut relay, hub, mut monitor)) = linked_relay() else {
+            return;
+        };
+        let alpha = watched(&relay, "Alpha");
+        let gamma = ordinary(&relay, "Gamma");
+        let mut attached = attach(&relay, &alpha);
+        shows(&mut attached, "SIZE 24 80");
+        monitor.send("\x1ds").unwrap();
+        lists(
+            &mut monitor,
+            &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],
+        );
+        support::hub::escape(&mut monitor);
+        for title in ["Alpha", "Gamma"] {
+            enter(&mut monitor, title);
+            shows(&mut monitor, "SIZE 29 120");
+        }
+        shows(&mut attached, VIEWED_ELSEWHERE);
 
-            make_current(&relay.package, SECOND);
-            restarted(&mut relay, RELINKED);
-            shows(&mut attached, "SIZE 24 80");
-            let listed = listed(&relay);
-            assert!(
-                listed.contains(&alpha) && listed.contains(&gamma),
-                "{listed:?}"
-            );
-            let hub_log = logged(&hub.home, "monitor-");
-            assert!(
-                hub_log.contains("why=\"relay restarting for an upgrade\""),
-                "{hub_log}"
-            );
+        make_current(&relay.package, SECOND);
+        restarted(&mut relay, RELINKED);
+        shows(&mut attached, "SIZE 24 80");
+        let listed = listed(&relay);
+        assert!(
+            listed.contains(&alpha) && listed.contains(&gamma),
+            "{listed:?}"
+        );
+        let hub_log = logged(&hub.home, "monitor-");
+        assert!(
+            hub_log.contains("why=\"relay restarting for an upgrade\""),
+            "{hub_log}"
+        );
 
-            hub.leave(monitor);
-            drop(attached);
-            relay.stop();
-        },
-    );
+        hub.leave(monitor);
+        drop(attached);
+        relay.stop();
+    });
 }

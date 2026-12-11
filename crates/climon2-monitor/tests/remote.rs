@@ -12,8 +12,10 @@ use common::*;
 use std::time::{Duration, Instant};
 
 /// A redial wait long enough that a dial made without waiting is told
-/// apart from one made after it.
-const SLOW_REDIAL: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000}}}}"#;
+/// apart from one made after it, with no jitter, which would otherwise
+/// shorten it by up to a fifth.
+const SLOW_REDIAL: &str =
+    r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000, "jitter_percent": 0}}}}"#;
 
 /// ADV-05 and SEL-04 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
@@ -214,6 +216,21 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     remember(&root, &[stored]);
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|local|top"]);
+    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    leave(&mut monitor);
+}
+
+/// A dial meant for another relay is not a dial of this one: a test's
+/// monitor redialling a port the system has since given another test's
+/// relay reaches that relay, whose "not dialled" would fail (#821).
+#[test]
+fn a_dial_meant_for_another_relay_is_not_counted() {
+    let (_directory, root) = home();
+    let (relay, elsewhere) = (TestRelay::new(), TestRelay::new());
+    let (mut stored, _) = record(&elsewhere, "elsewhere");
+    stored.address = relay.address.to_string();
+    remember(&root, &[stored]);
+    let mut monitor = started(&root);
     assert!(!relay.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
 }

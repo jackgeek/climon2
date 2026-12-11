@@ -373,6 +373,7 @@ impl Interface {
             filter,
             dispatch,
             link_clock: link_clock(),
+            look_clock: std::sync::Arc::new(System),
         })?;
         let selector = Selector::new(prefix, hints, search);
         let mut interface = Self {
@@ -584,6 +585,7 @@ impl Interface {
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
         let device = &mut self.device;
+        device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
         let strip = self

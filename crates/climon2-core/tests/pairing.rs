@@ -4,11 +4,10 @@
 //! from the code under test. The key files are held in memory: the real
 //! folder is the platform's key storage seam, proven by its own suite.
 use climon2_core::pairing::{
-    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, LINKS_STATUS_FILE, LinkStatus,
-    MAX_PAIRINGS, Pairings, PrivateKey, PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay,
-    RelayPairings, StoreFull,
+    self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, MAX_PAIRINGS, Pairings, PrivateKey,
+    PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings, StoreFull, Unreadable,
 };
-use std::{cell::RefCell, collections::BTreeMap, io};
+use std::{cell::RefCell, collections::BTreeMap, io, path::Path};
 
 /// Key files in memory. `broken` makes every read and write fail, as an
 /// unreadable folder would.
@@ -16,6 +15,7 @@ use std::{cell::RefCell, collections::BTreeMap, io};
 struct Files {
     held: RefCell<BTreeMap<String, Vec<u8>>>,
     broken: bool,
+    unreadable: bool,
 }
 
 impl Files {
@@ -28,6 +28,14 @@ impl Files {
     fn broken() -> Self {
         Self {
             broken: true,
+            ..Self::default()
+        }
+    }
+
+    /// Files whose every read fails as the operating system refused it.
+    fn unreadable() -> Self {
+        Self {
+            unreadable: true,
             ..Self::default()
         }
     }
@@ -60,6 +68,11 @@ impl Files {
 impl KeyFiles for Files {
     fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         self.failure()?;
+        if self.unreadable {
+            let refused = io::Error::from_raw_os_error(13);
+            let file = Path::new("links").join(name);
+            return Err(Unreadable::error(&file, refused));
+        }
         Ok(self.held.borrow().get(name).cloned())
     }
 
@@ -121,6 +134,7 @@ fn relay(number: usize) -> Relay {
         last_linked_at: Some(1_795_000_600),
         disconnected: false,
         forgotten_by_relay: false,
+        reconnects: 0,
     }
 }
 
@@ -146,7 +160,8 @@ fn relay_record(relay_key: &str) -> String {
     format!(
         "{{\"name\":\"build box\",\"address\":\"10.0.0.7:7222\",\"relay_public_key\":\"{relay_key}\",\
          \"public_key\":\"{KEY_B}\",\"private_key\":\"{KEY_C}\",\"paired_at\":1795000000,\
-         \"last_linked_at\":1795000600,\"disconnected\":true,\"forgotten_by_relay\":true}}"
+         \"last_linked_at\":1795000600,\"disconnected\":true,\"forgotten_by_relay\":true,\
+         \"reconnects\":3}}"
     )
 }
 
@@ -186,6 +201,7 @@ fn sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json() {
             last_linked_at: Some(1_795_000_600),
             disconnected: true,
             forgotten_by_relay: true,
+            reconnects: 3,
         })
         .unwrap();
     pairing::save_relays(&files, &relays).unwrap();
@@ -208,6 +224,7 @@ fn sto01_saved_relays_are_read_back() {
             relay_record(KEY_B)
                 .replace("1795000600", "null")
                 .replace("true", "false")
+                .replace(":3}", ":0}")
         )),
     );
     let relays = pairing::load_relays(&files).unwrap();
@@ -222,13 +239,34 @@ fn sto01_saved_relays_are_read_back() {
     assert_eq!(first.paired_at, 1_795_000_000);
     assert_eq!(first.last_linked_at, Some(1_795_000_600));
     assert!(first.disconnected);
+    assert_eq!(first.reconnects, 3);
     assert_eq!(second.relay_public_key.as_bytes(), &bytes_b());
     assert_eq!(second.last_linked_at, None);
     assert!(!second.disconnected);
+    assert_eq!(second.reconnects, 0);
 
     let rewritten = Files::default();
     pairing::save_relays(&rewritten, &relays).unwrap();
     assert_eq!(rewritten.text(RELAYS_FILE), files.text(RELAYS_FILE));
+}
+
+/// #790 (#776, item 8): a record written before the reconnects counter
+/// was added reads with the counter at zero, not as a damaged store; the
+/// next write adds it.
+#[test]
+fn sto01_a_record_without_the_reconnects_counter_reads_as_zero() {
+    let files = Files::holding(
+        RELAYS_FILE,
+        &relays_file(&relay_record(KEY_A).replace(",\"reconnects\":3", "")),
+    );
+    let relays = pairing::load_relays(&files).unwrap();
+    assert_eq!(relays.records()[0].reconnects, 0);
+    let rewritten = Files::default();
+    pairing::save_relays(&rewritten, &relays).unwrap();
+    assert_eq!(
+        rewritten.text(RELAYS_FILE).unwrap(),
+        relays_file(&relay_record(KEY_A).replace(":3}", ":0}"))
+    );
 }
 
 /// STO-01 (Contract): the relay's `hub-monitors.json` holds each remembered
@@ -373,6 +411,8 @@ fn sto02_a_damaged_file_is_an_error_and_never_an_empty_store() {
         relays_file(&relay_record(KEY_A)).replace("\"disconnected\":true", "\"extra\":true"),
         relays_file(&relay_record(KEY_A)).replace(",\"disconnected\":true", ""),
         relays_file(&relay_record(KEY_A)).replace("1795000000", "-1"),
+        relays_file(&relay_record(KEY_A)).replace(":3}", ":-1}"),
+        relays_file(&relay_record(KEY_A)).replace(":3}", ":null}"),
         relays_file(&relay_record(KEY_A)).replace("1795000000", "\"today\""),
         relays_file(&relay_record(&KEY_A[..62])),
         relays_file(&relay_record(&format!("{KEY_A}00"))),
@@ -661,46 +701,40 @@ fn a_forgotten_pairing_is_removed_and_frees_its_place() {
     assert_eq!(kept.name, "build box 2");
 }
 
-/// CM22 (CMD-04): the monitor that holds a home's links writes each relay's
-/// live state to `links-status.json` as the crate README describes it, and
-/// `list` reads it back. A home with no such file has no status.
+/// STO-02 (Contract, #787): an unreadable store is neither damaged nor
+/// empty. Every read fails with an error that names the file and keeps the
+/// operating system's own error, and that a caller can tell from damage.
 #[test]
-fn cmd04_the_links_status_file_holds_each_relays_live_state() {
-    let files = Files::default();
-    assert_eq!(pairing::load_links_status(&files).unwrap(), None);
-    let status = [
-        LinkStatus {
-            relay_public_key: PublicKey::new(bytes_a()),
-            state: "Linked".into(),
-            release: Some("1.2.3".into()),
-            why: None,
-        },
-        LinkStatus {
-            relay_public_key: PublicKey::new(bytes_b()),
-            state: "Link lost".into(),
-            release: None,
-            why: Some("link lost".into()),
-        },
-    ];
-    pairing::save_links_status(&files, &status).unwrap();
-    let expected = format!(
-        concat!(
-            r#"{{"version":1,"relays":["#,
-            r#"{{"relay_public_key":"{a}","state":"Linked","release":"1.2.3","why":null}},"#,
-            r#"{{"relay_public_key":"{b}","state":"Link lost","release":null,"why":"link lost"}}"#,
-            "]}}\n"
+fn sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage() {
+    let files = Files::unreadable();
+    let refused = io::Error::from_raw_os_error(13);
+    let reads: [(&str, io::Error); 3] = [
+        (RELAYS_FILE, pairing::load_relays(&files).unwrap_err()),
+        (
+            HUB_MONITORS_FILE,
+            pairing::load_hub_monitors(&files).unwrap_err(),
         ),
-        a = KEY_A,
-        b = KEY_B
-    );
-    assert_eq!(files.text(LINKS_STATUS_FILE).unwrap(), expected);
-    assert_eq!(
-        pairing::load_links_status(&files).unwrap(),
-        Some(status.to_vec())
-    );
-    let damaged = Files::holding(LINKS_STATUS_FILE, &expected.replace("\"why\":null", ""));
-    assert!(
-        damage(pairing::load_links_status(&damaged))
-            .starts_with("damaged pairing file links-status.json: malformed"),
-    );
+        (
+            RELAY_IDENTITY_FILE,
+            pairing::relay_identity_at_start(&files, no_new_identity).unwrap_err(),
+        ),
+    ];
+    for (name, error) in reads {
+        let file = Path::new("links").join(name);
+        let unreadable = pairing::unreadable(&error).expect(name);
+        assert_eq!(unreadable.file(), file);
+        assert_eq!(unreadable.cause().raw_os_error(), Some(13));
+        assert_eq!(error.kind(), refused.kind());
+        assert_eq!(
+            error.to_string(),
+            format!("cannot read key file {}: {refused}", file.display())
+        );
+    }
+    assert!(files.names().is_empty(), "nothing is written");
+    let damaged = Files::holding(RELAYS_FILE, "{broken");
+    let error = pairing::load_relays(&damaged).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(pairing::unreadable(&error).is_none(), "{error}");
+    let other = io::Error::other("the folder cannot be used");
+    assert!(pairing::unreadable(&other).is_none());
 }

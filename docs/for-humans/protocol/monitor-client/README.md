@@ -817,6 +817,10 @@ this section.
   with no Leave under way ends the stream cleanly: stopped, no error, retry
   none, Leave not required
   ([owner decision on #94](https://github.com/jackgeek/climon2/issues/94)).
+  A connection reset counts as a close here. Linux resets the connection
+  when the daemon closes it with request bytes still unread, after the
+  library has read everything the daemon sent
+  ([#292](https://github.com/jackgeek/climon2/issues/292)).
   A close inside a frame is still `truncated_frame`. Any other close is a
   failure: without final evidence it calls for passive retry, and a close
   that meets an unanswered Leave leaves that Leave indeterminate. Closure

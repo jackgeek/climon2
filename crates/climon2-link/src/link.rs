@@ -311,6 +311,11 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         matches!(self.link, Link::Established(_))
     }
 
+    /// How long the established link had heard nothing at its last step.
+    fn quiet(&self) -> Option<Duration> {
+        self.established().then(|| self.liveness.quiet())
+    }
+
     fn record(&mut self, stream: u32, record: &[u8]) {
         // A record holds at least its tag: no unit that ends one is empty.
         let (tag, body) = (record[0], &record[1..]);
@@ -704,6 +709,13 @@ impl HubRun {
             _ => Vec::new(),
         }
     }
+
+    pub(crate) fn quiet(&self) -> Option<Duration> {
+        match &self.stage {
+            HubStage::Talking(conversation) => conversation.quiet(),
+            _ => None,
+        }
+    }
 }
 
 impl Run for HubRun {
@@ -929,6 +941,13 @@ impl RelayRun {
         match &mut self.stage {
             RelayStage::Talking(conversation) => std::mem::take(&mut conversation.violations),
             _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn quiet(&self) -> Option<Duration> {
+        match &self.stage {
+            RelayStage::Talking(conversation) => conversation.quiet(),
+            _ => None,
         }
     }
 }

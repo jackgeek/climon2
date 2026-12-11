@@ -16,9 +16,17 @@
 //!
 //! No monitor holds a home's links (#709; spec #705, M7): every monitor of
 //! a home dials its own link to each remembered relay with the home's
-//! pairing, and none knows of another. A watcher (`watch.rs`) brings what
-//! other processes write to the store to the roster, so every monitor
-//! applies a change of the store to its own links (M6).
+//! pairing, and none knows of another. One watcher (`watch.rs`) is the
+//! monitor's only reader of the store (#788): it publishes each look as a
+//! whole snapshot, which the roster and every link thread read, so every
+//! monitor applies a change of the store to its own links (M6). The
+//! roster alone starts and ends link threads, from the snapshots (#785):
+//! a thread's life is one unbroken presence of its relay in them. A link
+//! thread reads its relay's record in the snapshot while it dials, is
+//! linked or waits: a record that is gone, disconnected or marked as
+//! forgotten by the relay ends its link and the dial under way, and a new
+//! pairing is dialled at once (#710, #762; M3, M5; `withdrawn.rs`). No
+//! link thread ends because of the store.
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
@@ -42,10 +50,18 @@ use std::{
 };
 
 mod counted;
+mod derived;
+mod notice;
 mod pairing;
+mod published;
 mod roster;
+mod shown;
 mod watch;
+mod withdrawn;
 
+pub(crate) use derived::{Derived, derived, marked};
+pub(crate) use shown::Report;
+use watch::Snapshots;
 pub(crate) use watch::Stored;
 
 /// The clock the relays' links run on.
@@ -54,20 +70,18 @@ pub(crate) type LinkClock = Arc<dyn Clock + Send + Sync>;
 /// What a relay's link tells the monitor. Only macOS and Linux hold links.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
-    /// A link connection to the relay is established at `at`, in seconds
-    /// since the Unix epoch, with the relay naming `release` in its Hello:
-    /// it starts with nothing held, so whatever the previous one advertised
-    /// is gone.
-    Linked {
-        relay: PublicKey,
-        release: String,
-        at: u64,
-    },
+    /// A link connection to the relay is established, with the relay
+    /// naming `release` in its Hello: it starts with nothing held, so
+    /// whatever the previous one advertised is gone. When the home last
+    /// linked is shown only as the store holds it (#786, item 3).
+    Linked { relay: PublicKey, release: String },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
-    /// The relay's link left its wait for a reconnect or a new pairing,
-    /// and dials (#733).
-    Dialling(PublicKey),
+    /// The relay's link reports that it dials, having left its wait for
+    /// a reconnect or a new pairing or been asked for a dial at once
+    /// (#733); or that it does not dial, its record disconnected or
+    /// marked as forgotten by the relay (#789).
+    Reported(PublicKey, Report),
     /// A link connection to the relay ended, or a dial failed, as
     /// `ending` says: it is dialled again at `next` on the links' clock, or
     /// never.
@@ -92,8 +106,9 @@ pub enum LinkState {
     Over(&'static str),
 }
 
-/// Where the hub monitor's link to one relay stands, as last heard, with
-/// how a link that is down ended (#511).
+/// Where the hub monitor's link to one relay stands, as shown, with how a
+/// link that is down ended (#511): the display function of `shown.rs`
+/// gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
     Dialling,
@@ -163,20 +178,27 @@ impl Known {
 
 /// The links to every remembered relay, held until [`Remote::stop`].
 pub(crate) struct Remote {
-    heard: Receiver<Heard>,
+    /// What the link threads report, each report with its thread's number.
+    heard: Receiver<(u64, Heard)>,
     /// Every remembered relay, in the order the store keeps them.
     relays: Vec<Known>,
     /// The session streams of each relay that is dialled.
     streams: Relays,
-    /// Where each remembered relay's link stands, as last heard.
-    states: BTreeMap<PublicKey, Standing>,
+    /// What each remembered relay's link thread last reported: the only
+    /// writer of its live link state (#789).
+    reports: BTreeMap<PublicKey, Report>,
+    /// How each remembered relay's rows last showed it.
+    rows: BTreeMap<PublicKey, Standing>,
     /// The links' clock.
     clock: LinkClock,
-    /// Raised to dial a relay at once.
-    wakes: BTreeMap<PublicKey, Arc<AtomicBool>>,
     stopping: Arc<AtomicBool>,
     /// Each relay's link thread.
-    threads: BTreeMap<PublicKey, std::thread::JoinHandle<()>>,
+    threads: BTreeMap<PublicKey, Thread>,
+    /// The threads of relays no longer remembered, told to end and
+    /// sending their Close.
+    closing: Vec<std::thread::JoinHandle<()>>,
+    /// The number the next link thread is given.
+    numbered: u64,
     /// What a link thread started later shares, and the home it reads.
     shared: Shared,
     home: HomeLayout,
@@ -184,13 +206,26 @@ pub(crate) struct Remote {
     links: Links,
     /// The pairing under way, if one is.
     pairing: Option<Receiver<pairing::Outcome>>,
-    /// What the watcher tells.
-    watched: Receiver<watch::Watched>,
+    /// The watcher's latest good look at the store.
+    snapshots: Arc<Snapshots>,
+    /// The number of the last look the roster followed.
+    looked: u64,
     /// The watcher's thread.
     watcher: Option<std::thread::JoinHandle<()>>,
-    /// Set as this monitor writes the store itself: the watcher then
-    /// tells how the store stands at its next look, changed or not.
-    rewritten: Arc<AtomicBool>,
+    /// Why looks at the store fail, and since when on the links' clock,
+    /// while they do.
+    failing: Option<(notice::Failure, Instant)>,
+    /// This monitor's status file (#792).
+    published: published::Published,
+}
+
+/// One relay's link thread, as the roster keeps it.
+struct Thread {
+    /// Its number: what it reports carries it.
+    number: u64,
+    handle: std::thread::JoinHandle<()>,
+    /// Raised to tell it to end, which can't be taken back.
+    ending: Arc<AtomicBool>,
 }
 
 /// How long a dropped [`Remote`] waits for its links to close, so their
@@ -198,59 +233,58 @@ pub(crate) struct Remote {
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Remote {
-    /// Starts holding the link of each relay remembered in `home`, dialling
-    /// each one not disconnected, on `clock`, each thread logging to
-    /// `dispatch`, whatever other monitors of the home do; then watches
-    /// for the store to change. A store that cannot be read is an error.
-    /// `links` counts every relay held.
+    /// Starts the watcher of `home`'s store, its looks on the second of
+    /// `clocks`, and holds the link of each relay its first look finds,
+    /// dialling each one not disconnected, on the first, each thread
+    /// logging to `dispatch`, whatever other monitors of the home do. A store that cannot be read is no error: the
+    /// monitor holds no relay until a look reads it. `links` counts every
+    /// relay held.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
-        clock: LinkClock,
+        clocks: (LinkClock, LinkClock),
         dispatch: &tracing::Dispatch,
         links: Links,
     ) -> io::Result<Self> {
-        let remembered = remembered(home)?;
+        let (clock, looks) = clocks;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
-        let relays: Vec<_> = remembered.iter().map(Known::of).collect();
-        links.count(remembered.len());
+        let snapshots = Arc::new(Snapshots::default());
         let shared = Shared {
             dialling,
             clock: Arc::clone(&clock),
             dispatch: dispatch.clone(),
             report,
             stopping: Arc::clone(&stopping),
+            snapshots: Arc::clone(&snapshots),
         };
-        let (held, threads) = hold::all(home, &remembered, &shared)?;
-        let states = remembered
-            .iter()
-            .map(|relay| (named(relay).0, first(relay)));
-        let wakes = held
-            .iter()
-            .map(|(key, held)| (*key, Arc::clone(&held.wake)));
-        let streams = held
-            .iter()
-            .map(|(key, held)| (*key, Arc::clone(&held.relayed)));
-        let rewritten = Arc::<AtomicBool>::default();
-        let (watched, watcher) = watching(home, &remembered, &shared, &rewritten)?;
-        Ok(Self {
+        let (folder, stops) = (home.links(), Arc::clone(&stopping));
+        let mut watcher = watch::Watcher::new(folder, Arc::clone(&snapshots), stops, looks);
+        tracing::dispatcher::with_default(dispatch, || watcher.turn());
+        let mut remote = Self {
             heard,
-            relays,
-            states: states.collect(),
+            relays: Vec::new(),
+            reports: BTreeMap::new(),
+            rows: BTreeMap::new(),
             clock,
-            wakes: wakes.collect(),
-            streams: Relays::new(streams.collect()),
+            streams: Relays::default(),
             stopping,
-            threads,
+            threads: BTreeMap::new(),
+            closing: Vec::new(),
+            numbered: u64::default(),
             shared,
             home: home.clone(),
             links,
             pairing: None,
-            watched,
-            watcher,
-            rewritten,
-        })
+            snapshots,
+            looked: 0,
+            watcher: None,
+            failing: None,
+            published: published::Published::default(),
+        };
+        remote.stored();
+        remote.watcher = Some(watcher.spawn(dispatch.clone())?);
+        Ok(remote)
     }
 
     /// Every remembered relay, in the order the store keeps them.
@@ -265,11 +299,19 @@ impl Remote {
     }
 
     /// What the links heard since the last call, which each relay's link
-    /// state follows.
-    /// What a relay no longer remembered still heard is dropped.
+    /// state follows. Only a relay's current link thread is heard: what a
+    /// thread told to end still reports is dropped.
     pub(crate) fn heard(&mut self) -> Vec<Heard> {
-        let mut heard: Vec<_> = self.heard.try_iter().collect();
-        heard.retain(|each| self.known(each.relay()).is_some());
+        let current = |(number, heard): &(u64, Heard)| {
+            let thread = self.threads.get(heard.relay());
+            thread.is_some_and(|thread| thread.number == *number)
+        };
+        let reported: Vec<_> = self.heard.try_iter().collect();
+        let heard: Vec<_> = reported
+            .into_iter()
+            .filter(current)
+            .map(|(_, heard)| heard)
+            .collect();
         for each in &heard {
             self.follow(each);
         }
@@ -278,17 +320,16 @@ impl Remote {
 
     /// Where `heard` moves its relay's link, and what it tells of it.
     fn follow(&mut self, heard: &Heard) {
-        if let Some((relay, state)) = state(heard) {
-            self.states.insert(relay, state);
+        if let Some(report) = report(heard) {
+            self.reports.insert(*heard.relay(), report);
         }
-        let Heard::Linked { relay, release, at } = heard else {
+        let Heard::Linked { relay, release } = heard else {
             return;
         };
         let known = self
             .known_mut(relay)
             .expect("only a remembered relay is heard");
         known.release = Some(crate::registry::literal(release));
-        known.last_linked_at = Some(*at);
     }
 
     /// The remembered relay with key `relay`.
@@ -300,21 +341,29 @@ impl Remote {
         self.relays.iter_mut().find(|known| &known.key == relay)
     }
 
-    /// Where the link to `relay` stands, as last heard.
+    /// Where the link to `relay` stands, as shown: its record as last
+    /// read and its link thread's last report (#789). None for a relay
+    /// not remembered.
     pub(crate) fn standing(&self, relay: &PublicKey) -> Option<Standing> {
-        self.states.get(relay).copied()
+        let known = self.known(relay)?;
+        Some(shown::shown(known, self.reports.get(relay).copied()))
     }
 
     /// Where the link to `relay` stands, while the monitor dials it.
     pub(crate) fn state(&self, relay: &PublicKey) -> Option<LinkState> {
-        self.states.get(relay).copied().map(Standing::state)
+        self.standing(relay).map(Standing::state)
     }
 
     /// The status strip (#199, item 3): over a row of `highlighted`, a
     /// relay whose link is down, its name, why and what happens next;
     /// otherwise one state mark per remembered relay. None while the
     /// monitor remembers no relay.
+    /// While the store cannot be read, the strip gives the notice
+    /// instead (#789).
     pub(crate) fn strip(&self, highlighted: Option<&PublicKey>) -> Option<String> {
+        if let Some(notice) = self.notice() {
+            return Some(notice);
+        }
         if self.relays.is_empty() {
             return None;
         }
@@ -325,18 +374,13 @@ impl Remote {
     /// The strip over a row of `relay`, while its link is down or a dial
     /// of it is under way.
     fn explained(&self, relay: &PublicKey) -> Option<String> {
-        let (ending, next) = match self.states.get(relay)? {
+        let (ending, next) = match self.standing(relay)? {
             Standing::Down { ending, next } => (ending, next),
             Standing::Dialling => return Some(crate::down::dialling(&self.name(relay))),
             Standing::Linked => return None,
         };
         let now = self.clock.now();
-        Some(crate::down::explained(
-            &self.name(relay),
-            *ending,
-            *next,
-            now,
-        ))
+        Some(crate::down::explained(&self.name(relay), ending, next, now))
     }
 
     /// The strip's state mark for every remembered relay.
@@ -357,28 +401,14 @@ impl Remote {
 
     /// Whether a link connection to `relay` is established.
     fn linked(&self, relay: &PublicKey) -> bool {
-        self.states.get(relay) == Some(&Standing::Linked)
-    }
-
-    /// Dials `relay` at once, if it waits to be dialled again or was
-    /// disconnected: it is dialling from now until its link thread says how
-    /// that went. A relay that forgot this hub monitor is not dialled.
-    pub(crate) fn reconnect(&mut self, relay: &PublicKey) {
-        if let Some(wake) = self.wakes.get(relay) {
-            wake.store(true, Ordering::Relaxed);
-        }
-        let Some(standing) = self.states.get_mut(relay) else {
-            return;
-        };
-        if waits_to_be_dialled(*standing) {
-            *standing = Standing::Dialling;
-        }
+        self.standing(relay) == Some(Standing::Linked)
     }
 
     /// Every link closes as "hub monitor stopped", and none is dialled
     /// again.
     pub(crate) fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+        self.snapshots.look_now();
     }
 }
 
@@ -395,50 +425,16 @@ impl Drop for Remote {
                 .as_ref()
                 .is_some_and(|watcher| !watcher.is_finished())
         };
-        let linking = || self.threads.values().any(|link| !link.is_finished());
+        let held = self.threads.values().map(|thread| &thread.handle);
+        let mut links: Vec<_> = held.chain(&self.closing).collect();
+        let mut linking = || {
+            links.retain(|link| !link.is_finished());
+            !links.is_empty()
+        };
         while !left().is_zero() && (watching() || linking()) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-}
-
-/// Starts the watcher of `home`'s links, which has seen `store`: where it
-/// tells what it sees, and its thread.
-fn watching(
-    home: &HomeLayout,
-    store: &[Relay],
-    shared: &Shared,
-    rewritten: &Arc<AtomicBool>,
-) -> io::Result<(
-    Receiver<watch::Watched>,
-    Option<std::thread::JoinHandle<()>>,
-)> {
-    let stopping = Arc::clone(&shared.stopping);
-    let (watcher, watched) = watch::Watcher::new(home.links(), store, stopping);
-    let watcher = watcher.told_again_when(Arc::clone(rewritten));
-    let thread = watcher.spawn(shared.dispatch.clone())?;
-    Ok((watched, Some(thread)))
-}
-
-/// Whether a link standing as `standing` waits to be dialled again, or
-/// was disconnected: a Reconnect dials it at once.
-fn waits_to_be_dialled(standing: Standing) -> bool {
-    match standing {
-        Standing::Down { ending, next } => next.is_some() || ending == crate::redial::DISCONNECTED,
-        _ => false,
-    }
-}
-
-/// Where `relay`'s link stands as the monitor starts: dialled, unless the
-/// relay forgot this hub monitor or its user disconnected it.
-fn first(relay: &Relay) -> Standing {
-    if waits(relay) {
-        return Standing::Down {
-            ending: waited(relay),
-            next: None,
-        };
-    }
-    Standing::Dialling
 }
 
 impl Heard {
@@ -447,29 +443,22 @@ impl Heard {
         match self {
             Self::Linked { relay, .. }
             | Self::Advertised(relay, _)
-            | Self::Dialling(relay)
+            | Self::Reported(relay, _)
             | Self::Down { relay, .. } => relay,
         }
     }
 }
 
-/// Where `heard` moves its relay's link, if it moves one.
-fn state(heard: &Heard) -> Option<(PublicKey, Standing)> {
+/// What `heard` reports of its relay's link, if it reports anything.
+fn report(heard: &Heard) -> Option<Report> {
     match heard {
-        Heard::Linked { relay, .. } => Some((*relay, Standing::Linked)),
+        Heard::Linked { .. } => Some(Report::Linked),
         Heard::Advertised(..) => None,
-        Heard::Dialling(relay) => Some((*relay, Standing::Dialling)),
-        Heard::Down {
-            relay,
-            ending,
-            next,
-        } => Some((
-            *relay,
-            Standing::Down {
-                ending: *ending,
-                next: *next,
-            },
-        )),
+        Heard::Reported(_, report) => Some(*report),
+        Heard::Down { ending, next, .. } => Some(Report::Down {
+            ending: *ending,
+            next: *next,
+        }),
     }
 }
 
@@ -521,26 +510,18 @@ struct Shared {
     clock: LinkClock,
     /// Where each link's thread logs.
     dispatch: tracing::Dispatch,
-    report: mpsc::Sender<Heard>,
+    report: mpsc::Sender<(u64, Heard)>,
     stopping: Arc<AtomicBool>,
+    /// The watcher's latest good look at the store.
+    snapshots: Arc<Snapshots>,
 }
 
 /// What the monitor keeps of one relay's link thread.
 struct Held {
     /// Its session streams.
     relayed: Arc<crate::relayed::Relayed>,
-    /// Raised to dial at once.
-    wake: Arc<AtomicBool>,
-}
-
-/// The relays `home` remembers; none without a `links/` folder.
-fn remembered(home: &HomeLayout) -> io::Result<Vec<Relay>> {
-    if !home.links().exists() {
-        return Ok(Vec::new());
-    }
-    let store = climon2_platform::key_storage::KeyStore::open(&home.links())?;
-    let relays = climon2_core::pairing::load_relays(&store)?;
-    Ok(relays.records().to_vec())
+    /// Raised to tell it to end.
+    ending: Arc<AtomicBool>,
 }
 
 /// Whether `relay` waits, never dialled, for its record to change: the
@@ -548,17 +529,6 @@ fn remembered(home: &HomeLayout) -> io::Result<Vec<Relay>> {
 /// disconnected it and waits for a reconnect.
 fn waits(relay: &Relay) -> bool {
     relay.forgotten_by_relay || relay.disconnected
-}
-
-/// Why a relay whose record waits for it to change, as `relay`'s does, is
-/// not dialled: its relay forgot this hub monitor, or its user
-/// disconnected it.
-fn waited(relay: &Relay) -> Ending {
-    if relay.forgotten_by_relay {
-        crate::redial::NOT_PAIRED
-    } else {
-        crate::redial::DISCONNECTED
-    }
 }
 
 /// Applies `change` to the record in `relays` of the pairing `dialled` was
@@ -596,19 +566,28 @@ mod tests {
     ) -> Remote {
         let (report, heard) = mpsc::channel();
         let clock: LinkClock = Arc::new(crate::monitor::System);
-        let threads = threads
-            .into_iter()
-            .zip(0..)
-            .map(|(thread, key)| (PublicKey::from_bytes([key; 32]), thread));
+        let snapshots = Arc::new(Snapshots::default());
+        let threads = threads.into_iter().zip(0..).map(|(handle, key)| {
+            let ending = Arc::default();
+            let number = u64::from(key);
+            let thread = Thread {
+                number,
+                handle,
+                ending,
+            };
+            (PublicKey::from_bytes([key; 32]), thread)
+        });
         Remote {
             heard,
             relays: Vec::new(),
             streams: Relays::default(),
-            states: BTreeMap::new(),
+            reports: BTreeMap::new(),
+            rows: BTreeMap::new(),
             clock: Arc::clone(&clock),
-            wakes: BTreeMap::new(),
             stopping: Arc::clone(&stopping),
             threads: threads.collect(),
+            closing: Vec::new(),
+            numbered: 100,
             shared: Shared {
                 dialling: Dialling {
                     greeting: Greeting::starting(1024),
@@ -618,25 +597,28 @@ mod tests {
                 dispatch: tracing::Dispatch::none(),
                 report,
                 stopping,
+                snapshots: Arc::clone(&snapshots),
             },
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
             pairing: None,
-            watched: mpsc::channel().1,
+            snapshots,
+            looked: 0,
             watcher: None,
-            rewritten: Arc::default(),
+            failing: None,
+            published: published::Published::default(),
         }
     }
 
     /// The links' clock of a test: it stands still until it is moved.
-    struct Still(std::sync::Mutex<Instant>);
+    pub(super) struct Still(std::sync::Mutex<Instant>);
 
     impl Still {
-        fn new() -> Arc<Self> {
+        pub(super) fn new() -> Arc<Self> {
             Arc::new(Self(std::sync::Mutex::new(Instant::now())))
         }
 
-        fn advance(&self, by: Duration) {
+        pub(super) fn advance(&self, by: Duration) {
             *self.0.lock().unwrap() += by;
         }
     }
@@ -715,6 +697,14 @@ mod tests {
             holding(vec![ended], Arc::new(AtomicBool::new(false))),
         ));
 
+        // #785: a thread told to end for a forget is waited for too.
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (forgotten, closed) = closing(&stopping);
+        let mut remote = on(&Still::new(), holding(Vec::new(), stopping));
+        remote.closing.push(forgotten);
+        drop(remote);
+        assert!(closed.load(Ordering::Relaxed), "a forgotten link was left");
+
         // #513: the store's watcher is waited for as a link thread is.
         let stopping = Arc::new(AtomicBool::new(false));
         let (watcher, closed) = closing(&stopping);
@@ -738,6 +728,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             forgotten_by_relay: false,
+            reconnects: 0,
         }
     }
 
@@ -756,20 +747,6 @@ mod tests {
 
     /// STO-03 (ST8): "not paired" marks the record of the pairing that was
     /// dialled, and only it, where it stands; nothing else of it changes.
-    /// LOSS-08 (#477, item 11): a Reconnect dials a relay waiting to be
-    /// dialled again, or disconnected, and nothing else.
-    #[test]
-    fn a_reconnect_dials_a_waiting_or_disconnected_relay_only() {
-        let down = |ending, next| Standing::Down { ending, next };
-        let soon = Some(Instant::now());
-        assert!(waits_to_be_dialled(down(crate::redial::LOST, soon)));
-        assert!(waits_to_be_dialled(down(crate::redial::DISCONNECTED, None)));
-        assert!(!waits_to_be_dialled(down(crate::redial::NOT_PAIRED, None)));
-        assert!(!waits_to_be_dialled(down(crate::redial::FORGOTTEN, None)));
-        assert!(!waits_to_be_dialled(Standing::Linked));
-        assert!(!waits_to_be_dialled(Standing::Dialling));
-    }
-
     #[test]
     fn not_paired_marks_only_the_pairing_that_was_dialled() {
         let mut kept = relays(&[paired(1, 11), paired(2, 12)]);
@@ -803,23 +780,16 @@ mod tests {
     }
 
     /// A relay waits for its record to change while it is forgotten by
-    /// the relay, disconnected, or both, and is dialled otherwise; one
-    /// forgotten by the relay starts as never dialled, before its user's
-    /// disconnect.
+    /// the relay, disconnected, or both, and is dialled otherwise.
     #[test]
-    fn a_forgotten_or_disconnected_relay_waits_and_starts_over() {
+    fn a_forgotten_or_disconnected_relay_waits() {
         let mut relay = paired(1, 11);
         assert!(!waits(&relay));
-        assert_eq!(first(&relay).state(), LinkState::Dialling);
         relay.disconnected = true;
         assert!(waits(&relay));
-        assert_eq!(first(&relay).state(), LinkState::Over("disconnected"));
         relay.forgotten_by_relay = true;
         assert!(waits(&relay));
-        let not_paired = LinkState::Over("the relay no longer remembers this monitor");
-        assert_eq!(first(&relay).state(), not_paired);
         relay.disconnected = false;
         assert!(waits(&relay));
-        assert_eq!(first(&relay).state(), not_paired);
     }
 }

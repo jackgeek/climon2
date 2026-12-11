@@ -1,81 +1,199 @@
-//! `c2 monitor list` (#513; spec #488, CM21-23, ST7): each remembered relay
-//! with its name, state, release, address, when it last linked, key
-//! fingerprint and pairing date, and why its link is down. The store gives
-//! what it knows: the name, the address, the dates, and whether its user
-//! disconnected it or it forgot this hub monitor.
+//! `c2 monitor list` (#513, #793; spec #705 as amended on 2026-12-08;
+//! resolutions #779, #780 and #781): each remembered relay with its name,
+//! address, when it last linked, key fingerprint and pairing date, and
+//! what each running monitor of the home shows of it.
 //!
-//! No monitor holds a home's links (#709; spec #705, M7), so no monitor
-//! writes the home's one live status file any more, and nothing here
-//! reads `links/monitor.lock` or a `links/links-status.json` left behind:
-//! neither says anything of the monitors that run now. Until each monitor
-//! writes a status file of its own (#712; spec #705, S1-S6), `list` gives
-//! what the store knows whether or not a monitor runs, as it always has
-//! with none running: no live state, and no release.
+//! - The store gives the relay's own fields, and whether its user
+//!   disconnected it or it forgot this home. A relay so marked, and every
+//!   relay while no monitor runs, has no monitors listed.
+//! - Otherwise each running monitor is listed against the relay, by its
+//!   process ID: `list` reads the monitor's status file and puts the link
+//!   thread's last report through the monitors' own display function. A
+//!   monitor with no report yet for the relay shows `Dialling`.
+//! - A monitor whose file was last written more than [`ANSWERS_WITHIN`]
+//!   ago shows [`NOT_RESPONDING`]. A file of another version shows no
+//!   state; a damaged or unreadable one shows neither state nor process ID,
+//!   and the log is told.
+//!
+//! `list` deletes nothing, never takes a monitor's lock and merges no
+//! monitors' states. `links/links-status.json` and `links/monitor.lock`,
+//! left by an earlier build, are not read.
 
-use crate::{down, redial};
+use crate::remote;
 use climon2_core::{
     layout::HomeLayout,
+    monitor_status::{Read, RelayReport, Report, Status},
     pairing::{self, Relay},
 };
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
-use std::io;
+use running::Running;
+use std::{
+    io,
+    time::{Duration, SystemTime},
+};
+
+mod running;
+
+/// How long a running monitor goes without writing its status file before
+/// it is shown as not responding: three of its beats.
+pub const ANSWERS_WITHIN: Duration = Duration::from_secs(15);
+
+/// The state of a running monitor that has not written its status file
+/// for longer than [`ANSWERS_WITHIN`].
+pub const NOT_RESPONDING: &str = "Not responding";
 
 /// One remembered relay, as `list` shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub name: String,
-    /// Its state, as the links dialog names it: none when the store says
-    /// nothing of it.
+    /// Its state as the store says it, `Disconnected` or `Pair again`:
+    /// none when the store says nothing of it.
     pub state: Option<String>,
-    /// The release it stated when it last linked: none until a monitor
-    /// writes its live state (#712).
-    pub version: Option<String>,
     pub address: String,
     /// When it last linked, in seconds since the Unix epoch.
     pub last_linked_at: Option<u64>,
     pub fingerprint: String,
     /// When it was paired, in seconds since the Unix epoch.
     pub paired_at: u64,
+    /// Why the store marks it, while it does.
+    pub why: Option<String>,
+    /// What each running monitor shows of it, by process ID; none while
+    /// the store marks it or no monitor runs.
+    pub monitors: Vec<Monitored>,
+}
+
+/// A relay as one running monitor shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Monitored {
+    /// The monitor's process ID: none when its file could not be used.
+    pub process: Option<u32>,
+    /// Its monitor instance ID: none when its file could not be used.
+    pub instance: Option<String>,
+    /// The relay's state, as the links dialog names it: none when the
+    /// file could not be used, is of another version, or gives a cause
+    /// this release does not know.
+    pub state: Option<String>,
+    /// The release the relay named, while it is linked.
+    pub version: Option<String>,
     /// Why its link is down, while it is.
     pub why: Option<String>,
 }
 
-/// Every relay `home` remembers, oldest pairing first; none, and no
-/// `links/` folder made, in a home that never paired.
+/// Every relay `home` remembers, oldest pairing first, each with what
+/// every monitor running now shows of it; none, and no `links/` folder
+/// made, in a home that never paired.
 pub fn list(home: &HomeLayout) -> io::Result<Vec<Listed>> {
+    list_at(home, SystemTime::now())
+}
+
+/// [`list`], the time being `now`.
+pub fn list_at(home: &HomeLayout, now: SystemTime) -> io::Result<Vec<Listed>> {
     if !home.links().exists() {
         return Ok(Vec::new());
     }
     let store = KeyStore::open(&home.links())?;
     let relays = pairing::load_relays(&store)?;
+    let running = running::running(&home.links());
+    let listed = |relay: &Relay| listed(relay, &running, now);
     Ok(relays.records().iter().map(listed).collect())
 }
 
-/// `relay` as listed: its link standing as its store record says, if it
-/// says anything.
-fn listed(relay: &Relay) -> Listed {
-    let stored = stored(relay);
+/// `relay` as listed with the monitors `running`, at `now`: a relay its
+/// record marks, as the display function shows it, with no monitors.
+fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
+    let marked = remote::marked(relay);
+    let mut monitors: Vec<_> = match marked {
+        Some(_) => Vec::new(),
+        None => running
+            .iter()
+            .map(|running| monitored(relay, running, now))
+            .collect(),
+    };
+    monitors.sort_by_key(|monitored| (monitored.process.is_none(), monitored.process));
+    let marked = marked.unwrap_or_default();
     Listed {
         name: relay.name.clone(),
-        state: stored.map(|(state, _)| state.to_owned()),
-        version: None,
+        state: marked.state.map(str::to_owned),
         address: relay.address.clone(),
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
-        why: stored.map(|(_, why)| why.to_owned()),
+        why: marked.why.map(str::to_owned),
+        monitors,
     }
 }
 
-/// What the store says of `relay`'s link, as its state and why, if it
-/// says anything: it forgot this hub monitor, or its user disconnected it.
-fn stored(relay: &Relay) -> Option<(&'static str, &'static str)> {
-    if relay.forgotten_by_relay {
-        return Some((crate::relays::PAIR_AGAIN, redial::NOT_PAIRED.why));
+/// `relay` as the monitor `running` shows it, at `now`. A file of another
+/// version shows no state, however old it is.
+fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
+    let Running::Read(read, written) = running else {
+        return Monitored::default();
+    };
+    let (header, shown) = match read {
+        Read::Current(status) => (&status.header, current(relay, status, *written, now)),
+        Read::Other(header) => (header, remote::Derived::default()),
+    };
+    Monitored {
+        process: Some(header.process),
+        instance: Some(header.instance.clone()),
+        state: shown.state.map(str::to_owned),
+        version: shown.release,
+        why: shown.why.map(str::to_owned),
     }
-    let disconnected = down::Label::Disconnected.text();
-    relay
-        .disconnected
-        .then_some((disconnected, redial::DISCONNECTED.why))
+}
+
+/// `relay` as a monitor whose current-version file `status` was last
+/// written at `written` shows it at `now`: [`NOT_RESPONDING`] once the
+/// file is too old.
+fn current(
+    relay: &Relay,
+    status: &Status,
+    written: SystemTime,
+    now: SystemTime,
+) -> remote::Derived {
+    if !answers(written, now) {
+        return remote::Derived {
+            state: Some(NOT_RESPONDING),
+            ..remote::Derived::default()
+        };
+    }
+    remote::derived(relay, reported(status, relay))
+}
+
+/// What `status` gives for `relay`, if anything.
+fn reported<'a>(status: &'a Status, relay: &Relay) -> Option<&'a Report> {
+    let mine = |each: &&RelayReport| each.relay_public_key == relay.relay_public_key;
+    status.relays.iter().find(mine).map(|each| &each.report)
+}
+
+/// Whether a monitor whose file was last written at `written` still
+/// answers at `now`: a file written later than `now`, by a clock that
+/// stepped back, does.
+fn answers(written: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(written)
+        .map_or(true, |age| age <= ANSWERS_WITHIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOON: u64 = 20_785 * 86_400 + 12 * 3600;
+
+    fn at(seconds: u64, millis: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds) + Duration::from_millis(millis)
+    }
+
+    /// #780, item 2: a file written 15 seconds ago or less answers; one
+    /// written more than that ago does not; one written after now, by a
+    /// clock that stepped back, does.
+    #[test]
+    fn a_monitor_answers_while_its_file_is_15_seconds_old_or_less() {
+        let written = at(NOON, 0);
+        assert!(answers(written, at(NOON, 0)));
+        assert!(answers(written, at(NOON + 15, 0)));
+        assert!(!answers(written, at(NOON + 15, 1)));
+        assert!(answers(at(NOON + 1, 0), at(NOON, 0)));
+    }
 }

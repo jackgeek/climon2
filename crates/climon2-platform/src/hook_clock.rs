@@ -139,8 +139,8 @@ thread_local! {
     /// How far past its origin the clock stood when this thread last
     /// stepped a link, if it stood still.
     static STEPPED: Cell<Option<Duration>> = const { Cell::new(None) };
-    /// What this thread last said it kept, and at what reading.
-    static KEPT: Cell<Option<(&'static str, Duration)>> = const { Cell::new(None) };
+    /// The line this thread last said of what it kept.
+    static KEPT: Cell<Option<String>> = const { Cell::new(None) };
 }
 
 /// This thread steps a link at a reading that stands `still` past the
@@ -158,20 +158,47 @@ pub fn stepped() -> Option<Duration> {
 /// standing `still` past its origin, and they kept it: the line that says
 /// so, once for each reading, and none for a clock that runs.
 pub fn kept_line(what: &'static str, still: Option<Duration>) -> Option<String> {
-    let still = still?;
-    if KEPT.replace(Some((what, still))) == Some((what, still)) {
-        return None;
-    }
-    let millis = still.as_millis();
-    Some(format!(
+    let millis = still?.as_millis();
+    once(format!(
         "test hook: {what} kept at {millis} ms on a clock standing still"
     ))
+}
+
+/// This thread stepped a link at a reading of a clock standing `still`
+/// past its origin, and the link, established and `quiet` for that long,
+/// was kept: the line that says so and when the link last heard a unit
+/// (#807), past the same origin, or at it when that was before it. It is
+/// said once for each reading and last unit heard, and not for a clock
+/// that runs or a link that is not established.
+pub fn link_kept_line(still: Option<Duration>, quiet: Option<Duration>) -> Option<String> {
+    let (still, quiet) = (still?, quiet?);
+    let (millis, heard) = (still.as_millis(), still.saturating_sub(quiet).as_millis());
+    once(format!(
+        "test hook: link kept at {millis} ms, last heard at {heard} ms, on a clock standing still"
+    ))
+}
+
+/// `line`, unless it is the line this thread said last.
+fn once(line: String) -> Option<String> {
+    let last = KEPT.replace(Some(line.clone()));
+    (last.as_ref() != Some(&line)).then_some(line)
 }
 
 /// Logs [`kept_line`], so that a packaged scenario sees that a timer was
 /// evaluated at the reading it set and had not run out.
 pub fn kept(what: &'static str, still: Option<Duration>) {
-    if let Some(line) = kept_line(what, still) {
+    log(kept_line(what, still));
+}
+
+/// Logs [`link_kept_line`], so that a packaged scenario sees that a link's
+/// silence was checked at the reading it set, and when the link last heard
+/// a unit.
+pub fn link_kept(still: Option<Duration>, quiet: Option<Duration>) {
+    log(link_kept_line(still, quiet));
+}
+
+fn log(line: Option<String>) {
+    if let Some(line) = line {
         tracing::info!("{line}");
     }
 }
@@ -312,5 +339,42 @@ mod tests {
         step(None);
         assert_eq!(kept_line("link", stepped()), None);
         assert_eq!(kept_line("link", Some(SECOND * 15)), None, "still said");
+    }
+
+    /// A link's line says also when the link last heard a unit, past the
+    /// same origin: the reading less how long it had heard nothing, or the
+    /// origin when it heard nothing since before it. It is said again when
+    /// a unit arrives at the same reading (#807), and not at all for a link
+    /// that is not established or a clock that runs.
+    #[test]
+    fn a_kept_link_says_when_it_last_heard_a_unit() {
+        let millis = Duration::from_millis;
+        step(Some(millis(14_999)));
+        let first =
+            "test hook: link kept at 14999 ms, last heard at 0 ms, on a clock standing still";
+        assert_eq!(
+            link_kept_line(stepped(), Some(millis(14_999))).as_deref(),
+            Some(first)
+        );
+        assert_eq!(link_kept_line(stepped(), Some(millis(14_999))), None);
+        link_kept(stepped(), Some(millis(14_999)));
+        let heard =
+            "test hook: link kept at 14999 ms, last heard at 14999 ms, on a clock standing still";
+        assert_eq!(
+            link_kept_line(stepped(), Some(Duration::ZERO)).as_deref(),
+            Some(heard)
+        );
+        let before =
+            "test hook: link kept at 14999 ms, last heard at 0 ms, on a clock standing still";
+        assert_eq!(
+            link_kept_line(stepped(), Some(SECOND * 20)).as_deref(),
+            Some(before)
+        );
+        assert_eq!(link_kept_line(stepped(), None), None, "not established");
+        assert_eq!(
+            link_kept_line(None, Some(Duration::ZERO)),
+            None,
+            "a clock that runs"
+        );
     }
 }

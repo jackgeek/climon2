@@ -16,6 +16,8 @@ pub mod processes;
 pub mod release;
 /// Sessions on a relay's machine that a Pair test steers (#550).
 pub mod remote;
+/// HOS-01's check that the host was asked nothing, naming any sender (#814).
+pub mod requests;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;

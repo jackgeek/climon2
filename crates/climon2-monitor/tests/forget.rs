@@ -6,6 +6,11 @@
 //! relay whose record the hub monitor's own user deletes is never dialled
 //! again, and a live link to it closes as "forgotten by the hub monitor".
 //! Each monitor runs its links on a clock the test moves by hand.
+//!
+//! #710, #762 (spec #705, M3 to M5; HOME-08, HOME-09): a pairing belongs
+//! to the home, so every monitor of it follows what the first learns. A
+//! mark that the relay forgot the home, a forget and a disconnect each end
+//! a link and a dial under way, and a new pairing is dialled at once.
 
 mod common;
 
@@ -277,5 +282,165 @@ fn an_unreadable_store_closes_no_link() {
     }
     remember(&remembering.root, std::slice::from_ref(&remembering.stored));
     served.close(RelayClose::Stopping);
+    remembering.leave();
+}
+
+/// The record `stored` as the store holds it once `change` is made to it.
+fn changed(stored: &Relay, change: impl FnOnce(&mut Relay)) -> Relay {
+    let mut record = stored.clone();
+    change(&mut record);
+    record
+}
+
+/// #762 (spec #705, M5 and M6): a dial under way to a relay that does not
+/// answer is abandoned once the store forgets the relay, disconnects it,
+/// or says the relay forgot the home; the monitor shows why, and dials no
+/// more. The links' clock stands still from the dial on, so the dial
+/// would never give up by itself: only the store ends it.
+#[test]
+fn a_dial_under_way_is_abandoned_on_a_forget_a_disconnect_and_a_mark() {
+    let disconnected = LinkState::Over("disconnected");
+    type Withdraw = fn(&Relay) -> Vec<Relay>;
+    let withdrawals: [(Withdraw, _); 3] = [
+        (|_| Vec::new(), None),
+        (
+            |stored| vec![changed(stored, |record| record.disconnected = true)],
+            Some(disconnected),
+        ),
+        (
+            |stored| vec![changed(stored, |record| record.forgotten_by_relay = true)],
+            Some(NOT_PAIRED),
+        ),
+    ];
+    for (withdraw, shown) in withdrawals {
+        let mut remembering = Remembering::new();
+        let key = remembering.key();
+        let unanswered = remembering.relay.unanswered();
+        remembering.until(LinkState::Dialling);
+
+        remember(&remembering.root, &withdraw(&remembering.stored));
+        unanswered.left();
+        match shown {
+            Some(state) => remembering.until(state),
+            None => forgotten(&mut remembering.monitor, &key),
+        }
+        remembering.clock.advance(HOUR);
+        assert!(!remembering.relay.dialled_within(QUIET), "{shown:?}");
+        // The dial is logged as abandoned, never as failed.
+        let log = monitor_log(&remembering.root);
+        assert!(log.contains("relay dial abandoned"), "{log}");
+        assert!(!log.contains("relay dial failed"), "{log}");
+        remembering.leave();
+    }
+}
+
+/// HOME-09 (spec #705, M5, as amended by #782): the first monitor of a
+/// home answered "not paired" marks the record, and every other monitor
+/// follows it without its clock moving: one waiting out a refusal stops
+/// redialling, one linked keeps its link until the relay's own Close,
+/// and one started later never dials. Each shows that the relay no
+/// longer remembers the home. One new pairing then has every monitor dial
+/// at once.
+#[test]
+fn home_09_every_monitor_follows_the_mark_of_the_first_told_not_paired() {
+    let mut remembering = Remembering::new();
+    let key = remembering.key();
+    let served = remembering.relay.serve(remembering.own);
+    remembering.until(LinkState::Linked);
+    let config = STEADY;
+    let clock = remembering.clock.clone();
+    let mut waiting = started_on(&remembering.root, config, Arc::new(clock.clone()));
+    remembering.relay.refuse(remembering.own, RelayClose::Busy);
+    let next = climon2_monitor::Clock::now(&clock) + Duration::from_secs(60);
+    steps_until(
+        &mut waiting,
+        &key,
+        LinkState::Redialling { why: "busy", next },
+    );
+
+    // A third monitor of the home is the first to be told.
+    let mut told = started_on(&remembering.root, config, Arc::new(clock.clone()));
+    remembering
+        .relay
+        .refuse(remembering.own, RelayClose::NotPaired);
+    steps_until(&mut told, &key, NOT_PAIRED);
+    unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
+    steps_until(&mut waiting, &key, NOT_PAIRED);
+    remembering.until(NOT_PAIRED);
+    // The linked monitor keeps its link: the relay's Close reaches it.
+    served.close(RelayClose::NotPaired);
+
+    let mut later = started_on(&remembering.root, config, Arc::new(clock.clone()));
+    steps_until(&mut later, &key, NOT_PAIRED);
+    clock.advance(HOUR);
+    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+
+    let (again, own) = record(&remembering.relay, "buildbox");
+    remember(&remembering.root, std::slice::from_ref(&again));
+    let links: Vec<_> = (0..4)
+        .map(|_| remembering.relay.serve(own.public()))
+        .collect();
+    for monitor in [&mut waiting, &mut told, &mut later] {
+        steps_until(monitor, &key, LinkState::Linked);
+    }
+    remembering.until(LinkState::Linked);
+    for mut monitor in [waiting, told, later] {
+        leave(&mut monitor);
+    }
+    remembering.leave();
+    drop(links);
+}
+
+/// HOME-08 (spec #705, M3): a relay closes a home's link as replaced when
+/// the home pairs with it again, which otherwise means a redial after 60
+/// seconds. A monitor of the home that sees the new pairing in the store
+/// dials at once with the new key, without its clock moving.
+#[test]
+fn home_08_a_monitor_replaced_by_its_own_homes_new_pairing_redials_at_once() {
+    let mut remembering = Remembering::new();
+    let served = remembering.relay.serve(remembering.own);
+    remembering.until(LinkState::Linked);
+    served.close(RelayClose::Replaced);
+    let next = climon2_monitor::Clock::now(&remembering.clock) + Duration::from_secs(60);
+    let why = "replaced";
+    remembering.until(LinkState::Redialling { why, next });
+
+    let (mut again, own) = record(&remembering.relay, "buildbox");
+    again.last_linked_at = kept(&remembering.root).last_linked_at;
+    remember(&remembering.root, std::slice::from_ref(&again));
+    let served = remembering.relay.serve(own.public());
+    remembering.until(LinkState::Linked);
+    drop(served);
+    remembering.leave();
+}
+
+/// HOME-08 (spec #705, M4): when the home last linked never moves
+/// backwards. A monitor that links writes the time of its link, unless
+/// the record already holds a later one, which it keeps.
+#[test]
+fn home_08_when_the_home_last_linked_never_moves_backwards() {
+    let mut remembering = Remembering::new();
+    let served = remembering.relay.serve(remembering.own);
+    remembering.until(LinkState::Linked);
+    let linked = kept(&remembering.root).last_linked_at.unwrap();
+    assert!(linked > 1, "the link was not recorded: {linked}");
+    served.drop_link();
+    let next = climon2_monitor::Clock::now(&remembering.clock) + Duration::from_secs(1);
+    let why = "link lost";
+    remembering.until(LinkState::Redialling { why, next });
+
+    // Another monitor of the home linked later than this one's clock says.
+    let later = changed(&remembering.stored, |record| {
+        record.last_linked_at = Some(linked + 86_400);
+    });
+    remember(&remembering.root, std::slice::from_ref(&later));
+    remembering.clock.advance(Duration::from_secs(1));
+    let served = remembering.relay.serve(remembering.own);
+    remembering.until(LinkState::Linked);
+    assert_eq!(
+        kept(&remembering.root).last_linked_at,
+        Some(linked + 86_400)
+    );
+    drop(served);
     remembering.leave();
 }

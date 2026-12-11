@@ -1,13 +1,15 @@
 //! The key storage seam's contract suite (ONE-03): every platform's key
 //! storage passes these by itself, with no link code and no second machine.
-//! Key files are owner-only, writes are atomic and a damaged file is an
-//! error. "Owner-only" is a file mode on Unix and the private descriptor on
+//! Key files are owner-only, writes are atomic, a damaged file is an error
+//! and a file that cannot be opened or read is unreadable, never damaged.
+//! "Owner-only" is a file mode on Unix and the private descriptor on
 //! Windows; `support/key_files.rs` sets each up, and every expectation here
 //! is the same on every platform.
 
 #[path = "support/key_files.rs"]
 mod key_files;
 
+use climon2_core::pairing::unreadable;
 use climon2_platform::key_storage::KeyStore;
 use key_files::{
     LOOSE, access, assert_owner_only_file, assert_owner_only_folder, expose_folder, exposures,
@@ -54,6 +56,7 @@ fn names(folder: &Path) -> Vec<String> {
 fn damage(result: io::Result<Option<Vec<u8>>>) -> String {
     let error = result.expect_err("a damaged key file is an error, never contents or absence");
     assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+    assert!(unreadable(&error).is_none(), "damage is not unreadable");
     error.to_string()
 }
 
@@ -305,17 +308,30 @@ fn a_folder_where_a_key_file_belongs_is_damaged() {
     assert!(message.contains("not a regular file"), "{message}");
 }
 
+/// #778, item 1: a file whose open is refused is unreadable. The error
+/// names the file and keeps the operating system's own error; it is not
+/// damage, and the file is not read as absent.
 #[test]
-fn a_file_that_cannot_be_read_is_damaged() {
+fn a_file_that_cannot_be_opened_is_unreadable_never_damaged_or_absent() {
     let (home, store) = links();
     let path = folder(&home).join(IDENTITY);
     owner_only_file(&path, b"secret key");
-    if !make_unreadable(&path) {
+    let Some(_unreadable) = make_unreadable(&path) else {
         // Root reads any file, so no permission makes this one unreadable.
         return;
-    }
+    };
+    let refused = fs::read(&path).expect_err("the system refuses the read");
 
-    damage(store.load(IDENTITY));
+    let error = store.load(IDENTITY).expect_err("an unreadable file");
+
+    let seen = unreadable(&error).expect("unreadable, not damaged");
+    assert_eq!(seen.file(), path);
+    assert_eq!(seen.cause().raw_os_error(), refused.raw_os_error());
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        error.to_string(),
+        format!("cannot read key file {}: {refused}", path.display())
+    );
 }
 
 #[test]

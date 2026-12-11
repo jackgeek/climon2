@@ -361,7 +361,9 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
 /// in the other, a reconnect and a forget each reach both dialogs, and
 /// each monitor applies it to its own link: both dial, both close their
 /// link, both dial again, both let the relay go. No `links/monitor.lock`
-/// is made, and one left behind is ignored.
+/// is made, and one left behind is ignored. Each running monitor keeps a
+/// status file and a lock of its own in `links/status/`, and leaves
+/// neither once it leaves (#792).
 ///
 /// Each wait is for the effect, with no bound on real time: what holds
 /// the change inside a second is the monitor library's quarter-second
@@ -420,6 +422,13 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
         row(monitor, &linked, full);
     }
     says(&relay.package, "relay", "relay link up", 5);
+    let status = links_folder(&hub).join("status");
+    let kept = |extension: &str| {
+        let entries = fs::read_dir(&status).unwrap();
+        let named = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().ends_with(extension);
+        entries.map(Result::unwrap).filter(named).count()
+    };
+    assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
     for monitor in [&mut first, &mut second] {
         close(monitor, " Links ");
         lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
@@ -445,6 +454,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     fs::remove_file(&lock).unwrap();
     leave(first);
     leave(second);
+    assert_eq!(fs::read_dir(&status).unwrap().count(), 0, "both left");
     kill_session(&hub, &session);
     relay.stop();
     hub.assert_clean();
@@ -528,21 +538,85 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     hub.assert_clean();
 }
 
-/// CMD-04 (CM21, CM23; spec #705, M7) and STO-07 (ST7): `list` shows each
-/// relay's name, state, release, address, last link and fingerprint, and
-/// `--json` adds the pairing date and why a link is down. No monitor
-/// holds the links, so none writes the home's one status file: with a
-/// monitor linked as with none, `list` gives what the store knows, a
-/// disconnect included, and STATE and VERSION of a connected relay are
-/// `-`. A `links/links-status.json` and a `links/monitor.lock` left by an
-/// earlier build are ignored. #712 gives `list` each monitor's live state.
+/// Waits until `c2 m l --json` lists the first relay with running
+/// monitors that satisfy `done`, and gives that relay as listed.
+fn monitors_until(hub: &Package, done: impl Fn(&[Value]) -> bool) -> Value {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let first = listed(hub).remove(0);
+        if done(first["monitors"].as_array().unwrap()) {
+            return first;
+        }
+        assert!(Instant::now() < deadline, "listed as {first}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The cells of each row of `table`, `c2 m l`'s table, its header first.
+fn cells(table: &str) -> Vec<Vec<String>> {
+    let row = |line: &str| {
+        let cells = line.split("  ").map(str::trim);
+        cells
+            .filter(|cell| !cell.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    table.lines().map(row).collect()
+}
+
+/// Waits until `c2 m l` prints a table whose rows, each as its cells,
+/// satisfy `done`, and gives that table.
+fn table_until(hub: &Package, done: impl Fn(&[Vec<String>]) -> bool) -> String {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let output = c2(hub, &["m", "l"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let table = String::from_utf8(output.stdout).unwrap();
+        if done(&cells(&table)[1..]) {
+            return table;
+        }
+        assert!(Instant::now() < deadline, "listed as {table}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Sends `signal` to the process `pid`.
+fn signal(pid: i32, signal: nix::sys::signal::Signal) {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal).unwrap();
+}
+
+/// The names of the files in `hub`'s status folder, sorted, but for a
+/// write's temporary file.
+fn status_files(hub: &Package) -> Vec<String> {
+    let entries = fs::read_dir(links_folder(hub).join("status")).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// CMD-04 (#793; spec #705 as amended on 2026-12-08; resolutions #779 and
+/// #780) and STO-07 (ST7): with no monitor running, `list` gives the
+/// store's one row for the relay, with `-` under MONITOR. Two monitors in
+/// different states give two rows, by process ID, each with its own
+/// state, release and why: after the relay restarts, one dials again at
+/// once and links, the other waits out an hour's backoff. Each list is
+/// checked against itself, never against an earlier one. A monitor
+/// killed outright gives no row, and its files stay, `list` deleting
+/// nothing. A relay its user disconnects is the store's one row, whatever
+/// runs. A suspended monitor shows `Not responding` once its file is
+/// more than 15 seconds old, and its state again once it runs. With every
+/// monitor gone the store's row is left. A `links/links-status.json` and a
+/// `links/monitor.lock` left by an earlier build are ignored.
 #[test]
-fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
+fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     let record = records(&hub).remove(0);
-    let unknown = json!({
+    let stored = json!({
         "name": host_name(),
         "state": null,
         "version": null,
@@ -551,8 +625,9 @@ fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
         "fingerprint": support::pair::fingerprint(record["relay_public_key"].as_str().unwrap()),
         "paired_at": record["paired_at"],
         "why": null,
+        "monitors": [],
     });
-    assert_eq!(listed(&hub).remove(0), unknown);
+    assert_eq!(listed(&hub).remove(0), stored);
 
     // What an earlier build's monitor, killed outright, left.
     let stale = json!({"version": 1, "relays": [{
@@ -563,44 +638,139 @@ fn cmd_04_list_gives_what_the_store_knows_and_ignores_leftover_files() {
     let leftover = ["links-status.json", "monitor.lock"].map(|name| links_folder(&hub).join(name));
     left_behind(&leftover[0], &stale.to_string());
     left_behind(&leftover[1], "pid 1");
-    assert_eq!(listed(&hub).remove(0), unknown);
+    assert_eq!(listed(&hub).remove(0), stored);
 
-    let mut monitor = hub_monitor(&hub);
-    lists(&mut monitor, &[&[RELAYED]]);
-    relay.wait_for(LINKED);
-    says(&relay.package, "relay", "relay link up", 2);
-    let linked = listed(&hub).remove(0);
-    assert_eq!(
-        (&linked["state"], &linked["version"], &linked["why"]),
-        (&Value::Null, &Value::Null, &Value::Null)
-    );
-    assert!(linked["last_linked_at"].as_u64() >= record["last_linked_at"].as_u64());
-    let output = c2(&hub, &["m", "l"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let table = String::from_utf8(output.stdout).unwrap();
+    let mut quick = hub_monitor(&hub);
+    lists(&mut quick, &[&[RELAYED]]);
+    let quick_pid = hub.pid_of("climon2-monitor");
+    // It waits an hour to dial again, so no slow machine sees it link
+    // before the test is done with it.
+    let slow = json!({"limits": {"retry":
+        {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
+    let mut patient = hub_monitor_with(&hub, slow);
+    lists(&mut patient, &[&[RELAYED]]);
+    let linked = |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
+    let both = monitors_until(&hub, |monitors| {
+        monitors.len() == 2 && monitors.iter().all(linked)
+    });
+    let pids: Vec<_> = both["monitors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|monitor| monitor["pid"].as_i64().unwrap())
+        .collect();
+    assert!(pids[0] < pids[1], "by process ID: {both}");
+    assert!(pids.contains(&i64::from(quick_pid)), "{both}");
+    let other = pids.iter().find(|pid| **pid != i64::from(quick_pid));
+    let patient_pid = i32::try_from(*other.unwrap()).unwrap();
+    assert_eq!((&both["state"], &both["why"]), (&Value::Null, &Value::Null));
+    for monitor in both["monitors"].as_array().unwrap() {
+        assert_eq!(
+            monitor["instance"].as_str().map(str::len),
+            Some(32),
+            "{both}"
+        );
+        assert_eq!(monitor["why"], Value::Null, "{both}");
+    }
+
+    let before = times(&relay.package, "relay", "relay link up");
+    relay.restart(|_| ());
+    // The quick monitor links again; the patient one waits.
+    says(&relay.package, "relay", "relay link up", before + 1);
+    let mine = |monitors: &[Value], pid: i32| {
+        monitors
+            .iter()
+            .find(|monitor| monitor["pid"] == i64::from(pid))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let apart = monitors_until(&hub, |monitors| {
+        let waiting = mine(monitors, patient_pid);
+        monitors.len() == 2
+            && linked(&mine(monitors, quick_pid))
+            && waiting["state"] == "Link lost"
+            && waiting["version"] == Value::Null
+            && waiting["why"] == "relay stopping"
+    });
+    let order: Vec<_> = apart["monitors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|monitor| monitor["pid"].clone())
+        .collect();
+    assert_eq!(order, pids, "by process ID: {apart}");
+    let host = host_name();
+    let row = |pid: i32, state: &str, version: &str| {
+        [
+            host.clone(),
+            pid.to_string(),
+            state.to_owned(),
+            version.to_owned(),
+        ]
+    };
+    let rows = [
+        row(quick_pid, "Linked", RELEASE),
+        row(patient_pid, "Link lost", "-"),
+    ];
+    let table = table_until(&hub, |cells| {
+        let mut shown: Vec<_> = cells.iter().map(|cells| cells[..4].to_vec()).collect();
+        shown.sort();
+        let mut wanted: Vec<_> = rows.iter().map(|row| row.to_vec()).collect();
+        wanted.sort();
+        shown == wanted
+    });
     let lines: Vec<_> = table.lines().collect();
     assert!(
-        lines[0].starts_with("NAME") && lines[0].ends_with("LAST LINKED  FINGERPRINT"),
+        lines[0].starts_with("NAME") && lines[0].contains("  MONITOR  STATE  "),
         "{table}"
     );
-    assert!(lines[1].starts_with(&host_name()), "{table}");
-    assert!(!lines[1].contains("Linked"), "{table}");
+    let listed_pids: Vec<_> = cells(&table)[1..]
+        .iter()
+        .map(|cells| cells[1].clone())
+        .collect();
+    let pids_text: Vec<_> = pids.iter().map(i64::to_string).collect();
+    assert_eq!(listed_pids, pids_text, "by process ID: {table}");
+    for line in &lines[1..] {
+        assert!(line.contains(&relay.listen().to_string()), "{table}");
+    }
+
+    signal(quick_pid, nix::sys::signal::Signal::SIGKILL);
+    quick.wait_exit(TIMEOUT).unwrap();
+    let kept = status_files(&hub);
+    let one = monitors_until(&hub, |monitors| monitors.len() == 1);
+    assert_eq!(one["monitors"][0]["pid"], i64::from(patient_pid), "{one}");
+    assert_eq!(status_files(&hub), kept, "list deleted a file");
+    assert_eq!(kept.len(), 4, "{kept:?}");
 
     silent(&c2(&hub, &["m", "d", &host_name()]));
-    let down = listed_as(&hub, json!("Disconnected"));
-    assert_eq!(down["why"], "disconnected");
+    let marked = listed_as(&hub, json!("Disconnected"));
+    assert_eq!(marked["why"], "disconnected", "{marked}");
+    assert_eq!(marked["monitors"], json!([]), "{marked}");
     silent(&c2(&hub, &["m", "r", &host_name()]));
-    relay.wait_for(LINKED);
-    assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
+    monitors_until(&hub, |monitors| monitors.len() == 1);
 
-    let pid = hub.pid_of("climon2-monitor");
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(pid),
-        nix::sys::signal::Signal::SIGKILL,
-    )
-    .unwrap();
-    monitor.wait_exit(TIMEOUT).unwrap();
-    assert_eq!(listed(&hub).remove(0)["state"], Value::Null);
+    signal(patient_pid, nix::sys::signal::Signal::SIGSTOP);
+    let silent = monitors_until(&hub, |monitors| {
+        monitors.len() == 1 && monitors[0]["state"] == "Not responding"
+    });
+    assert_eq!(silent["monitors"][0]["version"], Value::Null, "{silent}");
+    assert_eq!(
+        silent["monitors"][0]["pid"],
+        i64::from(patient_pid),
+        "{silent}"
+    );
+    signal(patient_pid, nix::sys::signal::Signal::SIGCONT);
+    monitors_until(&hub, |monitors| {
+        monitors.len() == 1 && monitors[0]["state"] != "Not responding"
+    });
+
+    leave(patient);
+    monitors_until(&hub, <[Value]>::is_empty);
+    let gone = listed(&hub).remove(0);
+    assert_eq!(
+        (&gone["state"], &gone["version"]),
+        (&Value::Null, &Value::Null)
+    );
     assert_eq!(
         fs::read_to_string(&leftover[0]).unwrap(),
         stale.to_string(),
@@ -624,8 +794,10 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
+    // It waits an hour to dial again, so no slow machine sees it link
+    // before the test is done with it.
     let slow = json!({"limits": {"retry":
-        {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}});
+        {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut monitor = hub_monitor_with(&hub, slow);
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);

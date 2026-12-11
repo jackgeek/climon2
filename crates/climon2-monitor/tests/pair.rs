@@ -592,12 +592,23 @@ fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
 /// PAIR-09 (CM14): pairing by address with a relay already remembered
 /// replaces its record and keeps the user's name; the address is the one
 /// that reached it.
+///
+/// HOME-08 (spec #705, M4): when the home last linked never moves
+/// backwards, so a later time the replaced record held is kept.
 #[test]
 fn pair_09_pairing_by_address_with_a_known_relay_keeps_the_users_name() {
     let (_directory, home) = home();
     let mut relay = TestRelay::named("buildbox");
-    paired_with(&home, &mut relay);
+    let first = paired_with(&home, &mut relay);
+    assert_eq!(first.last_linked_at, Some(first.paired_at));
     rename(&home, &["yak"]);
+    let later = first.paired_at + 86_400;
+    let store = KeyStore::open(&home.links()).unwrap();
+    let mut kept = pairing::load_relays(&store).unwrap();
+    let mut linked = kept.records()[0].clone();
+    linked.last_linked_at = Some(later);
+    kept.insert(linked).unwrap();
+    pairing::save_relays(&store, &kept).unwrap();
     let identity = relay.identity.clone();
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);
@@ -610,6 +621,7 @@ fn pair_09_pairing_by_address_with_a_known_relay_keeps_the_users_name() {
         ("yak", typed.as_str())
     );
     assert!(!again.forgotten_by_relay);
+    assert_eq!(again.last_linked_at, Some(later));
 }
 
 /// CM8: an argument that is one relay's name and another's fingerprint
@@ -730,6 +742,37 @@ fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
 }
 
 /// Steps `monitor` until it reports what a link action came to.
+/// Does `work` while stepping `monitor`, as its consumer would: the
+/// monitor follows the store, and starts a relay's link, only as it is
+/// stepped (#788).
+fn stepped<T: Send>(monitor: &mut climon2_monitor::Monitor, work: impl FnOnce() -> T + Send) -> T {
+    thread::scope(|scope| {
+        let working = scope.spawn(work);
+        while !working.is_finished() {
+            monitor.step(&climon2_monitor::System, &common::Fake);
+            thread::sleep(Duration::from_millis(5));
+        }
+        working.join().unwrap()
+    })
+}
+
+/// Steps `monitor` until `done` holds of it.
+fn stepped_until(
+    monitor: &mut climon2_monitor::Monitor,
+    done: impl Fn(&climon2_monitor::Monitor) -> bool,
+) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !done(monitor) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}",
+            monitor.relays()
+        );
+        monitor.step(&climon2_monitor::System, &common::Fake);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn news(monitor: &mut climon2_monitor::Monitor) -> climon2_monitor::LinkNews {
     let deadline = std::time::Instant::now() + WAIT;
     loop {
@@ -780,6 +823,8 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     );
     let seen = relay.seen();
     assert!(matches!(seen.paired, Invitation::Paired(_)));
+    // Listed from the look its record asks for at once (#788).
+    stepped_until(&mut monitor, |monitor| monitor.relays().len() == 2);
     let listed: Vec<_> = monitor
         .relays()
         .into_iter()
@@ -790,10 +835,9 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     assert_eq!(names, ["buildbox", "buildbox-2"]);
     assert_eq!(monitor.relays()[1].address, address);
     // The new relay's link is held at once: its thread dials it.
-    assert!(
-        relay.listener.accept(WAIT).is_ok(),
-        "the new relay is dialled"
-    );
+    let listener = Arc::clone(&relay.listener);
+    let dialled = stepped(&mut monitor, || listener.accept(WAIT).is_ok());
+    assert!(dialled, "the new relay is dialled");
     common::leave(&mut monitor);
 }
 
@@ -822,6 +866,10 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     assert!(paired.known);
     assert_eq!(paired.name, "yak");
     relay.seen();
+    // Followed from the look its record asks for at once (#788).
+    stepped_until(&mut monitor, |monitor| {
+        monitor.relays()[0].state != "Pair again"
+    });
     let listed = monitor.relays();
     let shown: Vec<_> = listed
         .iter()
@@ -832,8 +880,11 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     assert!(!record.forgotten_by_relay);
     // Its one link thread dials it, and holds that dial; no second thread
     // dials beside it.
-    let _dialled = relay.listener.accept(WAIT).unwrap();
-    let second = relay.listener.accept(Duration::from_millis(1500));
+    let listener = Arc::clone(&relay.listener);
+    let _dialled = stepped(&mut monitor, || listener.accept(WAIT).unwrap());
+    let second = stepped(&mut monitor, || {
+        listener.accept(Duration::from_millis(1500))
+    });
     assert!(second.is_err(), "one thread dials the relay");
     common::leave(&mut monitor);
 }

@@ -6,8 +6,11 @@
 //! - [`KeyStore::open`] creates the folder when missing and requires it to
 //!   be private.
 //! - [`KeyStore::store`] replaces a file's whole contents atomically.
-//! - [`KeyStore::load`] reads a file back, and reports a damaged one as an
-//!   error, never as an absent or empty one.
+//! - [`KeyStore::load`] reads a file back. A file that is there has three
+//!   outcomes, told apart by what was observed and never by an error code:
+//!   its contents; damage, when it was opened and found wrong; and
+//!   unreadable, when the open or the read itself failed. Neither failure
+//!   is ever an absent or empty file.
 //!
 //! What the bytes mean is the caller's: contents this seam accepts can
 //! still be malformed for their reader. The rules are here; how a file is
@@ -16,6 +19,7 @@
 //! `key_storage/windows.rs`).
 
 use crate::private::{create_private_file, private_directory};
+use climon2_core::pairing::Unreadable;
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -62,15 +66,20 @@ impl KeyStore {
     }
 
     /// The contents of the key file `name`, or `None` when no such file
-    /// exists. Anything else at that name is damage and an `InvalidData`
-    /// error naming the file: a file that cannot be read, a link, a folder
-    /// or other special file, a file another user owns or can reach, and an
-    /// empty file.
+    /// exists. A file that is there and gives no contents is one of two
+    /// errors, each naming the file:
+    ///
+    /// - **Damaged** (`InvalidData`): it was opened and found wrong: a
+    ///   link, a folder or other special file, a file another user owns or
+    ///   can reach, or an empty file.
+    /// - **Unreadable** ([`Unreadable`]): the open or the read itself
+    ///   failed. The operating system's error is kept.
+    ///
+    /// On Windows a read that a holder of the file refuses is tried again
+    /// for up to a second first (ADR 0013, decision 3).
     pub fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let path = self.path(name)?;
-        open_existing(&path)?
-            .map(|file| read_sound(&path, file))
-            .transpose()
+        native::patiently(|| look(&path)).map_err(|unsound| unsound.error(&path))
     }
 
     /// Where the key file `name` lives. A name is one plain file name: no
@@ -119,28 +128,55 @@ fn refuse_empty(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The key file at `path`, opened for reading and never through a link, or
-/// `None` when nothing is there. Any other failure to open it is damage.
-fn open_existing(path: &Path) -> io::Result<Option<File>> {
-    match native::open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(damaged(path, &error)),
+/// Why a key file that is there gave no contents.
+enum Unsound {
+    /// It was opened and found wrong, or seen to be a link.
+    Damaged(&'static str),
+    /// The open or the read failed with this error.
+    Unreadable(io::Error),
+}
+
+impl Unsound {
+    /// The error [`KeyStore::load`] gives for the key file at `path`.
+    fn error(self, path: &Path) -> io::Error {
+        match self {
+            Self::Damaged(problem) => io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("damaged key file {}: {problem}", path.display()),
+            ),
+            Self::Unreadable(cause) => Unreadable::error(path, cause),
+        }
     }
 }
 
-/// The whole contents of the opened key file at `path`, or the damage that
-/// makes them untrustworthy: the platform's kind, owner and access problems
-/// first, then an empty file.
-fn read_sound(path: &Path, mut file: File) -> io::Result<Vec<u8>> {
-    if let Some(problem) = native::problem(&file).map_err(|error| damaged(path, &error))? {
-        return Err(damaged(path, &problem));
+/// One look at the key file at `path`: its whole contents, or `None` when
+/// nothing is there.
+fn look(path: &Path) -> Result<Option<Vec<u8>>, Unsound> {
+    match native::open(path) {
+        Ok(file) => read_sound(file).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unopened(path, error)),
+    }
+}
+
+/// Why the key file at `path` did not open: damage when the platform sees
+/// that what is there is no key file, and otherwise the open's own `error`.
+fn unopened(path: &Path, error: io::Error) -> Unsound {
+    native::never_opens(path).map_or(Unsound::Unreadable(error), Unsound::Damaged)
+}
+
+/// The whole contents of an opened key file, or what makes them
+/// untrustworthy: the platform's kind, owner and access problems first,
+/// then an empty file. A check or a read that fails makes it unreadable.
+fn read_sound(mut file: File) -> Result<Vec<u8>, Unsound> {
+    if let Some(problem) = native::problem(&file).map_err(Unsound::Unreadable)? {
+        return Err(Unsound::Damaged(problem));
     }
     let mut contents = Vec::new();
     file.read_to_end(&mut contents)
-        .map_err(|error| damaged(path, &error))?;
+        .map_err(Unsound::Unreadable)?;
     if contents.is_empty() {
-        return Err(damaged(path, &"empty"));
+        return Err(Unsound::Damaged("empty"));
     }
     Ok(contents)
 }
@@ -166,13 +202,6 @@ fn write_new(path: &Path, contents: &[u8]) -> io::Result<File> {
     Ok(file)
 }
 
-fn damaged(path: &Path, problem: &dyn std::fmt::Display) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("damaged key file {}: {problem}", path.display()),
-    )
-}
-
 /// A replace that failed, naming the key file it was for.
 fn not_replaced(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(
@@ -180,6 +209,14 @@ fn not_replaced(path: &Path, error: &io::Error) -> io::Error {
         format!("cannot replace key file {}: {error}", path.display()),
     )
 }
+
+#[cfg(feature = "test-hooks")]
+#[path = "key_storage/hook.rs"]
+pub mod hook;
+
+#[cfg(any(windows, test))]
+#[path = "key_storage/retry.rs"]
+mod retry;
 
 #[cfg(unix)]
 #[path = "key_storage/unix.rs"]
