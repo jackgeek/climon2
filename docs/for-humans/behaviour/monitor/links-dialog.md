@@ -131,7 +131,8 @@ the [status drawer's label](chrome.md#the-status-drawer).
 
 A form replaces the table, the detail strip and the key bar inside
 the dialog, keeping its border and its place. Its fields look like the
-[annotations drawer's](annotations.md#layout): a label in the default
+[annotations editor's](annotations.md#layout) (renamed by the
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)): a label in the default
 foreground in a fixed column, then the field, with the terminal's cursor
 shown in the focused field. Tab and Shift+Tab move between fields, Enter
 submits and Escape returns to the table. The message line shows what the

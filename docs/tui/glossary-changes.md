@@ -6,6 +6,10 @@ settled with the owner on 2026-11-30 in
 Apply them, through the `domain-modeling` skill, in the change that specifies
 the redesign; until then the design files use these terms already.
 
+The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+(2026-12-11) retired **Annotations drawer** in favour of **Annotations
+editor**, because annotations are no longer edited in a drawer of their own.
+
 Layout and implementation words stay out of the glossary: viewport, layer,
 z value, chrome, prefix command and "keys in one place".
 
@@ -58,9 +62,9 @@ _Avoid_: Selector (its former name), session list, sidebar, menu, switcher, left
 The row in the sessions drawer that Enter, Delete and the arrow keys act on, which may differ from the selected session.
 _Avoid_: Selected row, cursor, focus
 
-**Annotations drawer**:
-The drawer where a user edits a session's annotations.
-_Avoid_: Bottom drawer, details drawer, properties
+**Annotations editor**:
+The status drawer or status bar grown downward over the selected session, where a user edits a session's annotations.
+_Avoid_: Annotations drawer (its former name), bottom drawer, details drawer, properties
 
 **Command**:
 A named action of a monitor, with a stable ID, reachable from the command palette and by its key bindings, the same in the monitor and the web view.
@@ -118,6 +122,6 @@ The colour a user gives a session, painting its name and title and, while it is 
 _Avoid_: Tag, theme colour
 
 **Session note**:
-A user's free text about a session, edited in the annotations drawer.
+A user's free text about a session, edited in the annotations editor.
 _Avoid_: Description, comment, memo
 ```

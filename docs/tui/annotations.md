@@ -1,9 +1,10 @@
 # Annotations: name, colour and note
 
 A session's **annotations** are its name, colour and note. The annotations
-drawer lets the user name a session, give it a colour and write a note about
+editor lets the user name a session, give it a colour and write a note about
 it, to remember what the session is for. Decided with the owner on
-2026-11-29.
+2026-11-29; where the editor sits was amended by the
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) on 2026-12-11.
 
 ## Where they live
 
@@ -20,7 +21,7 @@ persisted to disk with them.
 This needs a new optional daemon capability, `annotations-v1`, with a Set
 request, a Changed event and a matching native record, published in the
 [daemon wire reference](../for-humans/protocol/daemon-client/README.md). When a session's daemon
-lacks it, the drawer is read-only and says "This session's daemon cannot store
+lacks it, the editor is read-only and says "This session's daemon cannot store
 a name, colour or note."
 
 Any monitor connected to the session may change them, controlling or not: they
@@ -41,26 +42,38 @@ wait for it.
 
 When a session ends or its connection is lost, the monitor keeps the last
 values it received, with the retained history. They are read-only then, and
-the drawer says why: "The session has ended" or "Not connected".
+the editor says why: "The session has ended" or "Not connected".
 
-## The annotations drawer
+## The annotations editor
 
 Published in full in the
-[annotations drawer specification](../for-humans/behaviour/monitor/annotations.md).
+[annotations editor specification](../for-humans/behaviour/monitor/annotations.md).
+It is not a drawer of its own: the status drawer, or the status bar, grows
+downward to hold it ([drawers](drawers.md#the-annotations-editor)). There is
+no bottom drawer.
 
-- **Modal** and **covers** the session, like the large sessions drawer; the
-  session is not viewed while it is open.
-- Spans the full host width. An open sessions drawer ends above it.
-- As tall as the name line, the colour line and the note need, plus its
-  border; it grows with the note up to half the host's height, then the note
-  scrolls inside it.
-- Framed btop style, with the title ` annotations `.
-- Slides up and fades the cells it covers, as [drawers](drawers.md#animation)
-  describes.
+- **Modal** and **covers** the session, like the large sessions drawer, without
+  resizing it; the session is not viewed while it is open.
+- Spans the full host width at the top. The status row stays at the top, with
+  the fields beneath it. An open sessions drawer starts below it.
+- As tall as the status row, the name line, the colour line, the separator and
+  the note need, plus its border; it grows with the note up to half the host's
+  height, then the note scrolls inside it. The cap limits only the note: the
+  status row, name, colour and separator always show. On a host under 8 rows
+  it takes up to the host's height minus one row, and the note is one line
+  that scrolls. Under 5 rows it does not open: Edit annotations, Rename, Colour
+  and Note are unavailable with the reason `Host too small`.
+- With chrome on, inside the status drawer's border, with only the title
+  ` annotations: <label> `: the command-palette hint leaves the border while
+  the editor is open and returns when it closes. With chrome off, on the tint
+  below the status bar.
+- Slides down and fades the cells it covers, as
+  [drawers](drawers.md#animation) describes; closing collapses it back to the
+  status drawer or bar.
 
 Tab and Shift+Tab move between the three fields, and clicking a field focuses
 it. Each field is saved when
-focus leaves it and when the drawer closes. Escape saves and closes. There is
+focus leaves it and when the editor closes. Escape saves and closes. There is
 no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert field"
 restores the field's value from when it was focused.
 
@@ -91,14 +104,15 @@ because they vanish on one theme or another. The colour field is
 a **colour picker**: the arrow keys cycle through none and the fourteen colours
 in this order (owner decision, 2026-11-30); Enter or Tab confirms. It shows
 the fifteen choices as swatches, wraps at both ends, previews the colour on
-the drawer's border while cycling, and sends nothing until the field is
+the editor's border while cycling, and sends nothing until the field is
 saved.
 
 The colour paints:
 
-- every drawer's border (top, left, bottom and the palette) while the session
-  is the selected one. With no session colour the borders are bright black. There
-  is no theme setting for borders: they always follow the session;
+- the borders of the status drawer, the sessions drawer, the annotations
+  editor and the palette while the session is the selected one. With no
+  session colour the borders are bright black. There is no theme setting for
+  borders: they always follow the session;
 - the session's own name and title in the small and large sessions drawers,
   whichever session is selected;
 - the label in the status drawer and the chrome-off status bar;
@@ -112,7 +126,7 @@ It never changes a status label, which keeps its
 
 Free-form text over several lines, up to 4096 bytes of UTF-8. Enter starts a
 new line. A paste goes in as typed text, dropping control characters other
-than newline and tab. The note shows in the annotations drawer and, read-only,
+than newline and tab. The note shows in the annotations editor and, read-only,
 in the right half of the large sessions drawer for the highlighted row
 ([drawers](drawers.md#large-layout)); it is not in the small drawer or the
 status drawer, and its first line is not used as a summary.
@@ -125,9 +139,9 @@ status drawer, and its first line is not used as a summary.
 | `session.rename` | Rename session | prefix `R` |
 | `session.colour` | Colour session | prefix `C` |
 | `session.note` | Edit session note | prefix `N` |
-| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations drawer only |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations editor only |
 
-`session.annotations` opens the drawer; the next three open it with their field
+`session.annotations` opens the editor; the next three open it with their field
 focused.
 
 ## Out of scope

@@ -109,6 +109,13 @@ colour, or bright black without one, with ` sessions ` set into its top border.
 from the session, or, where the tint cannot be made, a bright black `│` edge
 against the session. [Chrome](chrome.md#chrome-on-and-off) defines both.
 
+The drawer runs from just below the status drawer, or the status bar, to the
+bottom of the host. While the [annotations editor](annotations.md#layout) is
+open, it grows the status drawer or bar downward over the session, and an
+open sessions drawer starts below the editor instead, as the
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+set.
+
 ## Keys
 
 Configured prefix handling runs first, as in the selector. These keys act

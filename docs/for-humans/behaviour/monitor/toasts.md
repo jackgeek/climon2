@@ -8,10 +8,13 @@ bell setting of the [selector's toasts](selector.md#toasts-and-bell), and the
 four-row toast lane decided on
 [#115](https://github.com/jackgeek/climon2/issues/115). [Chrome](chrome.md)
 defines the drawers and the status drawer, the
-[sessions drawer](sessions-drawer.md) the small and large drawers, and
-[keys](keys.md) the command palette and modal elements. Today's monitor
-shows every toast here except the link toasts, and does not yet narrow the
-viewport for a small sessions drawer.
+[sessions drawer](sessions-drawer.md) the small and large drawers,
+[keys](keys.md) the command palette and modal elements, and the
+[annotations editor](annotations.md) the status drawer grown downward to edit
+a session's name, colour and note
+([owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)).
+Today's monitor shows every toast here except the link toasts, and does not
+yet narrow the viewport for a small sessions drawer.
 
 ## Terms
 
@@ -20,7 +23,8 @@ else, to report an event. The **viewport** is the part of the
 [host](../../../../GLOSSARY.md#sessions) a toast is placed in: the host minus
 the status drawer's 3 rows or the status bar's 1 row (neither while every
 drawer is hidden), and minus a small sessions drawer's width. Drawers that
-cover the session do not change the viewport; a toast is drawn over them.
+cover the session, and the annotations editor, do not change the viewport; a
+toast is drawn over them.
 
 ## Unchanged
 
@@ -52,7 +56,7 @@ There is no toast lane. A toast never covers:
 - any part of a confirmation box;
 - the command palette's query line;
 - the key bindings screen's capture prompt;
-- the focused field of the annotations drawer.
+- the focused field of the annotations editor.
 
 When its spot would, it moves one row at a time away from its edge: a bottom
 spot moves up, a top spot down, and a centre spot tries down first, then up.
