@@ -55,8 +55,8 @@ chosen in the
 it implements Noise revision 34 and has been released since 2017. The pinned
 release fixes every advisory against it: RUSTSEC-2024-0011, fixed in 0.9.5,
 and the three published on 2026-12-01, GHSA-hxgq-9wwm-g797, fixed in 0.10.2,
-and GHSA-5396-6p4r-5hxg and GHSA-wgf2-rcv2-vhhr, fixed in 0.10.3. The crates beneath it are
-pinned only by `Cargo.lock`. Two known-answer tests catch any replacement or
+and GHSA-5396-6p4r-5hxg and GHSA-wgf2-rcv2-vhhr, fixed in 0.10.3. The crates
+beneath it are pinned only by `Cargo.lock`. Two known-answer tests catch any replacement or
 upgrade that changes the bytes (SEC-08): the published cacophony vector for
 `Noise_IK_25519_ChaChaPoly_SHA256` in `src/noise.rs`, and climon2's frozen
 vector of a whole link connection in `tests/handshake.rs`. An implementation
