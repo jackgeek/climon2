@@ -257,18 +257,25 @@ impl Device {
             Some(Modal::Confirmation)
         } else if self.palette.is_open() {
             Some(Modal::Palette)
-        } else if self.introduction.is_open() || self.bindings.is_open() {
-            Some(Modal::KeyBindings)
-        } else if self.links.is_open() {
-            Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
         } else {
-            self.selector.is_open().then_some(Modal::SessionsList)
+            self.dialog()
         };
         let drawer_focused = self.drawer.is_focused();
         Context {
             modal,
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
+        }
+    }
+
+    /// The dialog open under any palette or confirmation, if any.
+    fn dialog(&self) -> Option<Modal> {
+        if self.introduction.is_open() || self.bindings.is_open() {
+            Some(Modal::KeyBindings)
+        } else if self.links.is_open() {
+            Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
+        } else {
+            self.selector.is_open().then_some(Modal::SessionsList)
         }
     }
 

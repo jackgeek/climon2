@@ -95,7 +95,7 @@ impl Mouse {
     fn inside(self, area: Area) -> Option<Cell> {
         let host = self.row.checked_sub(1)?;
         let row = host.checked_sub(area.top)? + 1;
-        let column = self.column.checked_sub(1)?.checked_sub(area.left)? + 1;
+        let column = self.column.checked_sub(area.left.saturating_add(1))? + 1;
         (column <= area.cols && row <= area.rows).then_some(Cell { column, row })
     }
 

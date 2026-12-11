@@ -417,7 +417,16 @@ impl Interface {
             self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
-        } else if self.device.deleting.is_some() {
+        } else {
+            return self.below_dialogs(input);
+        }
+        None
+    }
+
+    /// Input with no dialog open: for the confirmation, the focused
+    /// sessions drawer, or the placeholder's command.
+    fn below_dialogs(&mut self, input: &Routed) -> Option<Ending> {
+        if self.device.deleting.is_some() {
             self.confirmation_input(input);
         } else if self.device.drawer.is_focused() {
             self.drawer_key(input);

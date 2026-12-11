@@ -174,43 +174,41 @@ impl SessionsDrawer {
 
     /// A key while the drawer has the focus, in `place`.
     pub(crate) fn key(&mut self, key: &Key, rows: &[View], place: Place, cols: u16) -> Asked {
-        let page = place.visible();
-        let last = rows.len().saturating_sub(1);
-        let moved = match key {
-            Key::Cursor(b'A') => Some(Move::By(-1)),
-            Key::Cursor(b'B') => Some(Move::By(1)),
-            Key::Cursor(b'H') => Some(Move::To(0)),
-            Key::Cursor(b'F') => Some(Move::To(last)),
-            Key::Bytes(bytes) => match bytes.as_slice() {
-                b"\x1b[5~" => Some(Move::By(-(page as isize))),
-                b"\x1b[6~" => Some(Move::By(page as isize)),
-                b"\x1b[1~" => Some(Move::To(0)),
-                b"\x1b[4~" => Some(Move::To(last)),
-                bytes => return self.pressed(bytes, rows, cols),
-            },
-            Key::Escape => {
-                self.focused = false;
-                return Asked::Returned;
-            }
+        let action = match key {
+            Key::Cursor(final_byte) => found(&CURSORS, final_byte),
+            Key::Bytes(bytes) => found(&BYTES, &bytes.as_slice()),
+            Key::Escape => Some(Self::escaped as Action),
             _ => None,
         };
-        if let Some(moved) = moved {
-            self.navigate(moved, rows, place);
-        }
+        action.map_or(Asked::Nothing, |action| {
+            action(self, Pressed { rows, place, cols })
+        })
+    }
+
+    /// Escape gives the focus back to the session.
+    fn escaped(&mut self, _: Pressed) -> Asked {
+        self.focused = false;
+        Asked::Returned
+    }
+
+    /// Up, Down, Page Up and Page Down move the highlight `pages` pages,
+    /// or `by` rows, without wrapping.
+    fn moved(&mut self, pressed: Pressed, by: isize, pages: isize) -> Asked {
+        let page = isize::try_from(pressed.place.visible()).unwrap_or(isize::MAX);
+        let moved = Move::By(by.saturating_add(pages.saturating_mul(page)));
+        self.navigate(moved, pressed.rows, pressed.place);
         Asked::Nothing
     }
 
-    /// A key other than navigation: Enter, `/`, Delete, `+` and `-`; any
-    /// other does nothing.
-    fn pressed(&mut self, bytes: &[u8], rows: &[View], cols: u16) -> Asked {
-        match bytes {
-            b"\r" => self.enter(rows),
-            b"/" => Asked::Large,
-            b"\x1b[3~" => Asked::Delete,
-            b"+" => self.widen(cols, 1),
-            b"-" => self.widen(cols, -1),
-            _ => Asked::Nothing,
-        }
+    /// Home and End move the highlight to the first or the last row.
+    fn jumped(&mut self, pressed: Pressed, last: bool) -> Asked {
+        let index = if last {
+            pressed.rows.len().saturating_sub(1)
+        } else {
+            0
+        };
+        self.navigate(Move::To(index), pressed.rows, pressed.place);
+        Asked::Nothing
     }
 
     /// Enter switches to the highlighted row and gives the focus back;
@@ -306,16 +304,19 @@ impl SessionsDrawer {
         if self.dragging.is_some() {
             return self.drag(mouse, cols);
         }
-        let (column, _) = mouse.host_cell();
-        match mouse.gesture() {
-            Gesture::Click if column + 1 == place.area.right() => {
-                self.dragging = Some(place.area.width);
-                Asked::Nothing
-            }
-            Gesture::Click => self.click(mouse, rows, place),
+        if mouse.gesture() == Gesture::Click {
+            return self.click(mouse, rows, place);
+        }
+        self.wheeled(mouse.gesture(), rows, place)
+    }
+
+    /// A wheel notch scrolls the list a row; any other gesture does
+    /// nothing.
+    fn wheeled(&mut self, gesture: Gesture, rows: &[View], place: Place) -> Asked {
+        match gesture {
             Gesture::WheelUp => self.scroll(rows, place, -1),
             Gesture::WheelDown => self.scroll(rows, place, 1),
-            Gesture::Other => Asked::Nothing,
+            _ => Asked::Nothing,
         }
     }
 
@@ -332,9 +333,14 @@ impl SessionsDrawer {
         self.resized(wanted, was)
     }
 
-    /// A click on any line of a row switches to it.
+    /// A click on the drawer's last column starts a drag of its border; a
+    /// click on any line of a row switches to it.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
         let (column, line) = mouse.host_cell();
+        if column + 1 == place.area.right() {
+            self.dragging = Some(place.area.width);
+            return Asked::Nothing;
+        }
         let list = place.list();
         if !list.contains(Position::new(column, line)) {
             return Asked::Nothing;
@@ -365,6 +371,48 @@ impl SessionsDrawer {
 enum Move {
     By(isize),
     To(usize),
+}
+
+/// What a key acts on: the rows listed, where the drawer is and the
+/// host's columns.
+#[derive(Clone, Copy)]
+struct Pressed<'a> {
+    rows: &'a [View],
+    place: Place,
+    cols: u16,
+}
+
+/// What a key does to the focused drawer.
+type Action = fn(&mut SessionsDrawer, Pressed) -> Asked;
+
+/// The arrows and Home and End as cursor keys, by their final byte.
+const CURSORS: [(u8, Action); 4] = [
+    (b'A', |drawer, pressed| drawer.moved(pressed, -1, 0)),
+    (b'B', |drawer, pressed| drawer.moved(pressed, 1, 0)),
+    (b'H', |drawer, pressed| drawer.jumped(pressed, false)),
+    (b'F', |drawer, pressed| drawer.jumped(pressed, true)),
+];
+
+/// Every other key the drawer acts on, by its bytes; any other does
+/// nothing.
+const BYTES: [(&[u8], Action); 9] = [
+    (b"\x1b[5~", |drawer, pressed| drawer.moved(pressed, 0, -1)),
+    (b"\x1b[6~", |drawer, pressed| drawer.moved(pressed, 0, 1)),
+    (b"\x1b[1~", |drawer, pressed| drawer.jumped(pressed, false)),
+    (b"\x1b[4~", |drawer, pressed| drawer.jumped(pressed, true)),
+    (b"\r", |drawer, pressed| drawer.enter(pressed.rows)),
+    (b"/", |_, _| Asked::Large),
+    (b"\x1b[3~", |_, _| Asked::Delete),
+    (b"+", |drawer, pressed| drawer.widen(pressed.cols, 1)),
+    (b"-", |drawer, pressed| drawer.widen(pressed.cols, -1)),
+];
+
+/// The action `table` gives `key`, if any.
+fn found<K: PartialEq>(table: &[(K, Action)], key: &K) -> Option<Action> {
+    table
+        .iter()
+        .find(|(listed, _)| listed == key)
+        .map(|&(_, action)| action)
 }
 
 /// Whether `input` is for the drawer while it has the focus: keys only;

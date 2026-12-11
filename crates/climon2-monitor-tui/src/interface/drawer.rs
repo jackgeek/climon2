@@ -114,24 +114,40 @@ impl Interface {
     /// highlighted row.
     fn drawer_asked(&mut self, asked: Asked) {
         match asked {
-            Asked::Nothing => {}
-            Asked::Switch(id) if self.monitor.selected() != Some(&id) => {
-                self.ask(library::Action::Choose(Choice::Select(id)));
-            }
-            Asked::Switch(_) | Asked::Returned => {
-                self.ask(library::Action::Look(Look::Acknowledge));
-            }
-            Asked::Width(cells) => {
-                let choice = preferences::Choice::SmallWidth(cells);
-                self.device.introduction.choose(choice);
-                self.device.resessioned();
-                self.ask(library::Action::Drive(Drive::Resize));
-            }
+            Asked::Switch(id) => self.switched(id),
+            Asked::Returned => self.ask(library::Action::Look(Look::Acknowledge)),
+            Asked::Width(cells) => self.rewidened(cells),
+            other => self.drawer_opened(other),
+        }
+    }
+
+    /// The drawer switched to `id`: the library selects it, or, already
+    /// selected, the session gets the focus back.
+    fn switched(&mut self, id: climon2_monitor::SessionAt) {
+        if self.monitor.selected() == Some(&id) {
+            self.ask(library::Action::Look(Look::Acknowledge));
+        } else {
+            self.ask(library::Action::Choose(Choice::Select(id)));
+        }
+    }
+
+    /// The drawer is `cells` wide: saved, and the session resized.
+    fn rewidened(&mut self, cells: u16) {
+        let choice = preferences::Choice::SmallWidth(cells);
+        self.device.introduction.choose(choice);
+        self.device.resessioned();
+        self.ask(library::Action::Drive(Drive::Resize));
+    }
+
+    /// The drawer asked for the large drawer or the delete confirmation.
+    fn drawer_opened(&mut self, asked: Asked) {
+        match asked {
             Asked::Large => self.session_list(),
             Asked::Delete => {
                 let target = self.device.drawer.highlight().cloned();
                 self.confirm_delete(target);
             }
+            _ => {}
         }
     }
 }

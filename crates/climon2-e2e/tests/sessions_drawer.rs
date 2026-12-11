@@ -341,6 +341,20 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     shows(&terminal, "the click switched", |screen| {
         labelled(screen, &upper)
     });
+    // DRW-10: Delete session with the focus in the drawer asks about the
+    // highlighted row, not the selected one; Escape cancels it.
+    terminal.send("\x13\x1b[B\x1dk").unwrap();
+    shows(&terminal, "the confirmation for the highlight", |screen| {
+        let mut lines = screen
+            .lines()
+            .skip_while(|row| !row.contains("Delete session"));
+        lines.nth(1).is_some_and(|row| row.contains(&lower))
+    });
+    // A lone Escape is told from a sequence by the focus report after it.
+    terminal.send("\x1b\x1b[I").unwrap();
+    shows(&terminal, "the confirmation cancelled", |screen| {
+        !screen.contains("Delete session") && labelled(screen, &upper)
+    });
     exited(terminal);
     finished(&package);
 }
