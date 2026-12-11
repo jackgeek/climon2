@@ -22,13 +22,9 @@ c2 home release
 c2 home release --force
 ```
 
-You can type any start of a command's name that no other command shares:
-`c2 m`, `c2 mon` and `c2 monitor` all open the monitor. No two commands
-begin with the same letter, so the first letter always works; the table shows
-it as the command's shortcut. `c2 monitor` also takes verbs, and `c2 home`
-takes one; their names shorten the same way, so `c2 m disc <relay>` is
-`c2 monitor disconnect <relay>`. Options come before what the command works
-on:
+Every command has a one-letter shortcut that works exactly like the full name.
+`c2 monitor` also takes verbs, most with a shortcut of their own, and
+`c2 home` takes one. Options come before what the command works on:
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
@@ -45,7 +41,7 @@ on:
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
-| `home release` | `r` | `[-f]` |
+| `home release` | none | `[-f]` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).

@@ -1,13 +1,13 @@
 # climon2-cli
 
 CLI orchestration for `exec`, `attach`, `kill`, `list`, `monitor`, `relay` and
-`home`. A command or verb is matched by any prefix of its name that no other
-shares, so its first letter always works (`e`, `a`, `k`, `l`, `m`, `r`, `h`).
-Every flag has a one-letter short form, and short forms cluster (`-kd`).
-exec's options come before the command, in any order, each at most once.
-`--force` (ADR 0014) is one of exec's options and the first argument of
-attach, kill, list, monitor and relay. Commands, verbs and flags are declared
-once, in `climon2_core::cli`, which also renders `c2 --help`,
+`home`. Each command, and each verb that has one, also works under its
+one-letter shortcut (`e`, `a`, `k`, `l`, `m`, `r`, `h`); a name is never
+matched by prefix. Every flag has a one-letter short form, and short forms
+cluster (`-kd`). exec's options come before the command, in any order, each
+at most once. `--force` (ADR 0014) is one of exec's options and the first
+argument of attach, kill, list, monitor and relay. Commands, verbs and flags
+are declared once, in `climon2_core::cli`, which also renders `c2 --help`,
 `c2 -h <command>` and the usage hint a usage error prints.
 
 `run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error>`

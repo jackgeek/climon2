@@ -235,14 +235,15 @@ fn attach_and_kill_accept_short_selectors_but_not_empty_or_extra_arguments() {
     }
 }
 
-/// #74 (INP-01 derived refusal): bare `monitor`, or a prefix of it such as
-/// `m` or `mon`, starts the monitor. #501 (CM6): it gains the verb `pair`,
-/// or `p`, and every other argument after it is a usage error (2).
+/// #74 (INP-01 derived refusal): bare `monitor`, or its shortcut `m`, starts
+/// the monitor. #501 (CM6): it gains the verb `pair`, or `p`, and every other
+/// argument after it is a usage error (2). #287: the old alias `mon` is gone
+/// and is a usage error too.
 ///
 /// CMD-01 (Contract): bare `c2 monitor` starts the monitor.
 #[test]
-fn issue74_monitor_and_its_prefixes_start_the_monitor() {
-    for monitor in ["monitor", "m", "mon"] {
+fn issue74_monitor_and_m_start_the_monitor_and_mon_is_gone() {
+    for monitor in ["monitor", "m"] {
         assert_eq!(
             CliArgs::parse([monitor].map(OsString::from)).unwrap(),
             CliArgs::Monitor(MonitorArgs::Start)
@@ -252,7 +253,7 @@ fn issue74_monitor_and_its_prefixes_start_the_monitor() {
         &["monitor", "extra"][..],
         &["m", ""],
         &["m", "--help", "list"],
-        &["monitors"],
+        &["mon"],
     ] {
         assert_eq!(
             CliArgs::parse(bad.iter().map(OsString::from))

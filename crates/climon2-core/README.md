@@ -196,11 +196,11 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   or one of its verbs (`monitor::MonitorArgs`: `pair`, `list`, `edit`,
   `disconnect`, `reconnect` and `forget`, each with a one-letter shortcut,
   their flags in any order and each once; `edit` needs `--name`,
-  `--address` or both, as `monitor::Edit`); top-level help (`--help` only)
-  and version take no arguments. Every command also
-  parses under its single-letter shortcut (`x`, `a`, `k`, `l`, `m`), listed
-  by `cli::commands()`; `r` is reserved for `relay` (#287).
-  `UsageError::exit_code` returns 2; `cli::USAGE` is the usage line.
+  `--address` or both, as `monitor::Edit`); `-h <command>` is that command's
+  help, and version takes no arguments. Every command also parses under its
+  one-letter shortcut (`e`, `a`, `k`, `l`, `m`, `r`, `h`), listed by
+  `cli::commands()`; names never match by prefix. `Usage::exit_code` returns
+  2; `cli::help` renders help and `Usage::hint` the usage hint.
 - `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Kept`
   (zero clients allowed until command completion or Kill). `name`/`FromStr`
   spell the daemon's `--lifetime ordinary|kept` startup argument.
@@ -417,8 +417,8 @@ Integration tests call only these public boundaries:
 | #74 monitor executable home and the CLI's own-version monitor | `issue74_monitor_resolves_the_same_layout_as_the_cli` |
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
 | #105 home layout: the monitor preference file at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
-| #74 `monitor` and its prefixes (`m`, `mon`) start the monitor; other arguments are refused (INP-01 derived refusal) | `issue74_monitor_and_its_prefixes_start_the_monitor` |
-| commands and verbs match any unique prefix of their name; first letters are unique | `tests/cli_names.rs` |
+| #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
+| commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
 | #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
 | any other flag before exec's command is a usage error | `exec_rejects_any_other_flag_before_the_command` |
 | every flag has a one-letter short form equal to its long one; short flags cluster; help is help only alone; a usage error names its problem and command; help shows every command, verb and flag | `tests/cli_flags.rs` |

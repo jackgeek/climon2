@@ -1,7 +1,7 @@
 //! Short flags, clusters, per-command help and usage problems, driven from
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
-    cli::{self, CliArgs, CommandArgs, Problem, flags, names},
+    cli::{self, CliArgs, CommandArgs, Problem, flags},
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
@@ -132,12 +132,12 @@ fn a_repeated_exec_option_is_the_command_in_any_form() {
 }
 
 /// `-h` or `--help` alone after a command is that command's help, under its
-/// name or its one-letter form; with anything else it is an unknown option.
+/// name or its shortcut; with anything else it is an unknown option.
 #[test]
 fn help_after_a_command_alone_is_its_help() {
     for command in cli::subcommands() {
         let syntax = command.syntax;
-        for name in [syntax.name, names::letter(syntax.name)] {
+        for name in [syntax.name, syntax.shortcut] {
             for flag in ["-h", "--help"] {
                 assert_eq!(
                     parse(&[name, flag]).unwrap(),
@@ -156,13 +156,13 @@ fn help_after_a_command_alone_is_its_help() {
     }
 }
 
-/// `c2 -h <command>` or `c2 --help <command>`, by its name or first letter, is
+/// `c2 -h <command>` or `c2 --help <command>`, by its name or shortcut, is
 /// that command's help, as `c2 <command> -h` is.
 #[test]
 fn help_before_a_command_is_its_help() {
     for command in cli::subcommands() {
         let syntax = command.syntax;
-        for name in [syntax.name, names::letter(syntax.name)] {
+        for name in [syntax.name, syntax.shortcut] {
             for flag in ["-h", "--help"] {
                 assert_eq!(parse(&[flag, name]), parse(&[name, flag]), "{flag} {name}");
             }

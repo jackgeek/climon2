@@ -7,11 +7,9 @@ use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
 pub mod flags;
 mod help;
-pub mod names;
 
 use flags::{DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
 pub use help::{Problem, Usage, help};
-use names::Miss;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandArgs {
@@ -83,30 +81,32 @@ impl CliArgs {
             .next()
             .ok_or(Usage::new(None, Problem::NoCommand))?;
         let remaining: Vec<_> = arguments.collect();
-        match subcommand.to_str().map(find) {
-            Some(Ok(command)) => command.parse_all(remaining),
-            Some(Err(Miss::Ambiguous(names))) => {
-                Err(Usage::ambiguous(&subcommand.to_string_lossy(), names))
-            }
-            _ => parse_flag(&subcommand, &remaining),
+        let name = subcommand.to_str();
+        match SUBCOMMANDS
+            .iter()
+            .find(|command| name.is_some_and(|name| command.is_named(name)))
+        {
+            Some(command) => command.parse_all(remaining),
+            None => parse_flag(&subcommand, &remaining),
         }
     }
 }
 
-/// Each command's full name and its one-letter form, in usage order.
+/// Each command's full name and its single-letter shortcut, in usage order:
+/// the one list the parser and the usage line's test share.
 pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
     SUBCOMMANDS
         .iter()
-        .map(|command| (command.syntax.name, names::letter(command.syntax.name)))
+        .map(|command| (command.syntax.name, command.syntax.shortcut))
 }
 
 /// How a command or a verb is written and what it does: what `--help`, the
 /// usage hints and the guide's tables show of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Syntax {
-    /// Its name: any prefix of it no other name shares works too, so its
-    /// first letter always does.
     pub name: &'static str,
+    /// Its single-letter synonym, or empty when it has none.
+    pub shortcut: &'static str,
     /// What follows its flags, such as `<session-id>`.
     pub operands: &'static str,
     pub summary: &'static str,
@@ -114,9 +114,12 @@ pub struct Syntax {
 }
 
 impl Syntax {
-    /// Its name and its one-letter form: `exec, e`.
+    /// `name` or `name|shortcut`... as `name, s`.
     pub fn names(&self) -> String {
-        format!("{}, {}", self.name, names::letter(self.name))
+        match self.shortcut {
+            "" => self.name.to_owned(),
+            shortcut => format!("{}, {shortcut}", self.name),
+        }
     }
 
     /// Its flags, then its operands: `[-f] [-j]`, `[-n <name>] <relay>`.
@@ -187,20 +190,15 @@ impl Subcommand {
             _ => (self.parse)(arguments),
         }
     }
+
+    fn is_named(&self, name: &str) -> bool {
+        name == self.syntax.name || name == self.syntax.shortcut
+    }
 }
 
-/// The command `word` names: its name, or a prefix of it no other shares.
-fn find(word: &str) -> Result<&'static Subcommand, Miss> {
-    let name = names::matching(word, SUBCOMMANDS.iter().map(|command| command.syntax.name))?;
-    Ok(SUBCOMMANDS
-        .iter()
-        .find(|command| command.syntax.name == name)
-        .expect("a matched name is a command's"))
-}
-
-/// The command `word` names, as [`CliArgs::parse`] reads it.
-pub fn subcommand(word: &str) -> Option<&'static Subcommand> {
-    find(word).ok()
+/// The command named `name`, by its full name or its shortcut.
+pub fn subcommand(name: &str) -> Option<&'static Subcommand> {
+    SUBCOMMANDS.iter().find(|command| command.is_named(name))
 }
 
 /// Every command, in usage order.
@@ -217,6 +215,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
+            shortcut: "e",
             operands: "[--] <command> [args...]",
             summary: "Run a command in a new session",
             flags: &[FORCE, KEEP, DETACHED, NESTED],
@@ -229,6 +228,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "attach",
+            shortcut: "a",
             operands: "<session-id>",
             summary: "Attach to a session",
             flags: &[FORCE],
@@ -241,6 +241,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "kill",
+            shortcut: "k",
             operands: "<session-id>",
             summary: "End a session",
             flags: &[FORCE],
@@ -253,6 +254,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "list",
+            shortcut: "l",
             operands: "",
             summary: "List sessions",
             flags: &[FORCE, JSON],
@@ -265,6 +267,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "monitor",
+            shortcut: "m",
             operands: "[<verb>]",
             summary: "Start the monitor, or manage its links to relays",
             flags: &[FORCE],
@@ -277,6 +280,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "relay",
+            shortcut: "r",
             operands: "",
             summary: "Run a relay that monitors on other machines can link to",
             flags: &[FORCE, LISTEN],
@@ -289,6 +293,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
     Subcommand {
         syntax: Syntax {
             name: "home",
+            shortcut: "h",
             operands: "[<verb>]",
             summary: "Show the climon2 home and the host that owns it",
             flags: &[],
@@ -303,6 +308,7 @@ static SUBCOMMANDS: [Subcommand; 7] = [
 /// `home release`: its `--force` releases a home that holds sessions.
 static RELEASE: Syntax = Syntax {
     name: "release",
+    shortcut: "",
     operands: "",
     summary: "Release this host's ownership of the home",
     flags: &[RELEASE_FORCE],
@@ -313,7 +319,7 @@ const RELEASE_FORCE: Flag = Flag {
     ..FORCE
 };
 
-/// Help takes nothing, or one command, by its name or a prefix of it, whose
+/// Help takes nothing, or one command, by its name or its shortcut, whose
 /// help it is; version takes nothing. Given anything else, version is an
 /// unknown option, as any other flag is.
 fn parse_flag(name: &OsString, remaining: &[OsString]) -> Result<CliArgs, Usage> {
@@ -339,13 +345,11 @@ fn help_on(remaining: &[OsString]) -> Result<CliArgs, Usage> {
     let Some((topic, rest)) = remaining.split_first() else {
         return Ok(CliArgs::Help(None));
     };
-    match (topic.to_str().map(find), rest) {
-        (Some(Ok(command)), []) => Ok(CliArgs::Help(Some(command.syntax.name))),
-        (Some(Ok(command)), _) => Err(Usage::new(Some(command), Problem::Wrong)),
-        (Some(Err(Miss::Ambiguous(names))), _) => {
-            Err(Usage::ambiguous(&topic.to_string_lossy(), names))
-        }
-        _ => Err(Usage::new(
+    let named = topic.to_str().and_then(subcommand);
+    match (named, rest) {
+        (Some(command), []) => Ok(CliArgs::Help(Some(command.syntax.name))),
+        (Some(command), _) => Err(Usage::new(Some(command), Problem::Wrong)),
+        (None, _) => Err(Usage::new(
             None,
             Problem::UnknownCommand(topic.to_string_lossy().into_owned()),
         )),
@@ -467,15 +471,9 @@ fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
 fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     match arguments.split_first() {
         None => Ok(CliArgs::Home),
-        Some((action, flags)) if is_release(action) => parse_release(flags),
+        Some((action, flags)) if action == RELEASE.name => parse_release(flags),
         Some(_) => Err(UsageError),
     }
-}
-
-/// `release`, or a prefix of it.
-fn is_release(word: &OsString) -> bool {
-    let word = word.to_str().unwrap_or_default();
-    names::matching(word, [RELEASE.name]).is_ok()
 }
 
 fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {
