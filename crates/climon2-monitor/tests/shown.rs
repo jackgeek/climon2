@@ -23,8 +23,8 @@ use std::{
 };
 
 /// No jitter, a first delay of 1 second.
-const STEADY: &str = r#"{"monitor": {"limits": {"retry":
-    {"initial_ms": 1000, "cap_ms": 8000, "jitter_percent": 0}}}}"#;
+const STEADY: &str =
+    "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
 
 /// The relays file of the home at `root`.
 fn relays_file(root: &Path) -> PathBuf {

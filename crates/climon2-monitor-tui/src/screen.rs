@@ -1330,7 +1330,7 @@ mod tests {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let preference = crate::preference::Preference::read(&layout);
+        let preference = crate::preferences::Preferences::read(&layout);
         let mut key_introduction = KeyIntroduction::new(prefix, None, preference, false);
         if introduction {
             key_introduction.open();

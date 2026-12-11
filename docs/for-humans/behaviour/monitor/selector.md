@@ -79,7 +79,7 @@ recovery, exit and selector termination/removal, implemented by
 ## Key introduction and help
 
 On monitor startup, automatically open a modal key introduction only when
-`monitor.show_key_hints` is enabled and the user has not saved **Don't show
+`tui.show_key_hints` is enabled and the user has not saved **Don't show
 again**. Its initial content lists these actions using the actual configured
 prefix:
 
@@ -115,7 +115,7 @@ selected preference separately from the user's configuration, per climon2 home
 across monitor restarts and releases. Closing without checking it keeps automatic
 startup display enabled. Report save failures explicitly; never claim the choice
 was saved when it was not. Reopening the dialog shows the saved choice and lets
-the user reverse it. This preference does not change `monitor.show_key_hints`.
+the user reverse it. This preference does not change `tui.show_key_hints`.
 
 Prefix+? opens this dialog even when key hints are disabled or automatic display
 is suppressed. Repeating it while the dialog is open is a no-op.
@@ -224,7 +224,7 @@ belong to the [links dialog](#links-dialog) and the `c2 monitor` commands
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
-When `monitor.show_key_hints` is enabled, show a key-hint footer at the bottom
+When `tui.show_key_hints` is enabled, show a key-hint footer at the bottom
 inside the selector, below the session list. Keep it visible while the list
 scrolls or search has no matches. Show the available selector actions using
 their actual bindings; configured-prefix actions use the configured prefix.
@@ -374,7 +374,7 @@ Its yellow border draws clockwise from the top-left across top/right/bottom/left
 the title appears after the border completes. Main content is just the session
 label. Width is at most 40% of host width, with one-line display-cell-safe
 ellipsis on overflow. Height is three rows including border, or four rows when
-`monitor.show_key_hints` adds a separate configured-prefix+j hint row.
+`tui.show_key_hints` adds a separate configured-prefix+j hint row.
 The hint describes dynamic newest attention, not the toast's fixed session.
 
 On disappearance, title and optional hint fade to the toast background,
@@ -404,7 +404,7 @@ active session (the selected one, or the selector's highlighted row while
 the selector is open), and `select it and press <prefix> then c` for another
 one. A copy too large to offer toasts `<label>: copy too large to offer
 (over 64 KiB)`, with the row `the previous copy is still available` when the
-session still holds one. `monitor.show_key_hints` false drops the key hints,
+session still holds one. `tui.show_key_hints` false drops the key hints,
 not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
 the top row's error slot, like prefix+j's, not a toast. Every session's
 copies toast this way: there is no setting that lets a copy reach the
@@ -420,7 +420,8 @@ final operational/rendering/queue budgets are specified in
 Too-small screens remain explicit, retain clients/control/models and global
 commands, and never send invalid application geometry or buffer input.
 
-`monitor.bell` is boolean, default true. It controls one
+The saved `bell` preference (default true; see
+[the files the monitor saves](saved-files.md)) controls one
 [host bell](../../protocol/monitor-host/bell.md) when each toast's full title is
 first shown, once that frame has been written to the host, including initial
 and queued presentations, not every frame, resize, hint change, dismissal or

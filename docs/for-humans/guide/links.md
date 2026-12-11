@@ -182,7 +182,7 @@ table, forms and rules and changes how you reach and use them (see the
 - The escape prefix then `?` opens the key bindings screen in place of
   today's help, but not over the dialog. It lists these commands under
   `Links dialog`, and you can change
-  their keys there or in [`tui.keys.bindings`](configuration.md#planned-settings-for-the-redesigned-interface).
+  their keys there or in [`tui.keys.bindings`](configuration.md#the-terminal-interface-tui).
 - A click on a relay's row highlights it. Other clicks do nothing.
 - While pairing runs, every key but exit is ignored.
 - Outside the dialog, the status drawer at the top shows one mark per relay,

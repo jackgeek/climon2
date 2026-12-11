@@ -345,13 +345,9 @@ pub fn attach(relay: &RelayHome, id: &str) -> Terminal {
 /// without its key introduction or key hints, with its selector open.
 pub fn local_monitor(relay: &RelayHome) -> Terminal {
     let home = relay.home.home();
-    let suppressed = "{\"version\":1,\"suppress_key_introduction\":true}\n";
-    fs::write(home.join("monitor-preferences.json"), suppressed).unwrap();
-    fs::write(
-        home.join("config.jsonc"),
-        "{\"monitor\":{\"show_key_hints\":false}}",
-    )
-    .unwrap();
+    let suppressed = "version = 1\nfirst_run_hint_shown = true\n";
+    fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
+    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
     let opened = terminal.wait_for_screen(TIMEOUT, |screen| {
         screen.lines().next().is_some_and(|row| {

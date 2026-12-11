@@ -72,7 +72,7 @@ fn settled_in(hub: &Hub, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal,
 fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     outside(|| {
         let (monitors, relays) = (Still::new(), Still::relay());
-        let Some(mut relay) = RelayHome::start_configured(MODEL, "{}", &relays.hook()) else {
+        let Some(mut relay) = RelayHome::start_configured(MODEL, "", &relays.hook()) else {
             return;
         };
         let hub = linked_with(&mut relay, json!({}));

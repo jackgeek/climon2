@@ -214,11 +214,7 @@ fn assert_client_logs(package: &Package, id: &str, count: usize) {
 
 fn configure(package: &Package, config: &str) {
     fs::create_dir_all(package.isolation.climon2_home()).unwrap();
-    fs::write(
-        package.isolation.climon2_home().join("config.jsonc"),
-        config,
-    )
-    .unwrap();
+    fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
 }
 
 #[test]
@@ -541,7 +537,7 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
         return;
     };
     let package = Package::new();
-    configure(&package, r#"{"client": {"take_control_key": "Ctrl+["}}"#);
+    configure(&package, r#"client.take_control_key = "Ctrl+[""#);
     let mut command = package.command("c2");
     command.arg("exec");
     command.arg(&bash);
@@ -563,8 +559,8 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
     package.assert_clean();
 }
 
-/// Section 6.1.7: a custom escape prefix detaches and a null takeover key
-/// hides the instruction and leaves Ctrl+T as ordinary input.
+/// Section 6.1.7: a custom escape prefix detaches and a custom takeover key
+/// is the one the instruction names, leaving Ctrl+T as ordinary input.
 #[test]
 fn installed_config_rebinds_the_client_keys() {
     let Some(bash) = controlled_bash() else {
@@ -573,7 +569,7 @@ fn installed_config_rebinds_the_client_keys() {
     let package = Package::new();
     configure(
         &package,
-        "{\n  // rebinding\n  \"client\": {\"escape_prefix\": \"Ctrl+A\", \"take_control_key\": null,},\n}\n",
+        "# rebinding\n[client]\nescape_prefix = \"Ctrl+A\"\ntake_control_key = \"Ctrl+G\"\n",
     );
     let mut a = exec_bash(&package, &bash);
     let id = session_id(&package);
@@ -584,7 +580,11 @@ fn installed_config_rebinds_the_client_keys() {
     a.send(TAKE_CONTROL).unwrap();
     b.send("echo B-CONTROLS-$((1+1))\n").unwrap();
     b.wait_for_text("B-CONTROLS-2", TIMEOUT).unwrap();
-    assert!(!a.screen().contains("Press"), "{}", a.screen());
+    assert!(
+        a.screen().contains("Press Ctrl+G to take control"),
+        "{}",
+        a.screen()
+    );
     assert!(a.screen().contains(PLACEHOLDER));
     b.wait_for_input_ready(TIMEOUT).unwrap();
     b.send(DETACH).unwrap();
@@ -636,7 +636,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
     let package = Package::new();
     configure(
         &package,
-        r#"{"scrollback": {"max_rows": 5}, "monitor": {"limits": {"history": {"max_rows": 200}}}}"#,
+        "scrollback.max_rows = 5\nmonitor.limits.history.max_rows = 200\n",
     );
     let mut small = retention_session(&package, &bash);
     let on_screen: Vec<u32> = (40 - (u32::from(ROWS) - 2)..=40).collect();
@@ -654,7 +654,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
 
     configure(
         &package,
-        r#"{"scrollback": {"max_rows": 0}, "monitor": {"limits": {"history": {"max_rows": 100000}}}}"#,
+        "scrollback.max_rows = 0\nmonitor.limits.history.max_rows = 100000\n",
     );
     let mut none = retention_session(&package, &bash);
     assert_eq!(numbered(&none, "row-"), on_screen, "{:?}", lines(&none));
@@ -1078,7 +1078,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
         return;
     };
     let package = Package::new();
-    configure(&package, r#"{"scrollback": {"max_rows": 100000}}"#);
+    configure(&package, "scrollback.max_rows = 100000\n");
     let mut first = exec_bash(&package, &bash);
     prove_readiness(&mut first, "first");
     first

@@ -298,6 +298,6 @@ keys; `Ctrl+Alt` is refused as AltGr on Windows, and `Alt+Shift+O` because it
 looks like the start of another key. On xterm the TUI turns on Alt sending
 Escape ([host queries](terminal-queries.md#alt-sends-escape)). The full vocabulary, the
 layering of defaults, settings and saved keys, and every error message are in
-the [configuration guide](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface);
+the [configuration guide](../for-humans/guide/configuration.md#the-terminal-interface-tui);
 the saved file is in
 [the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md).

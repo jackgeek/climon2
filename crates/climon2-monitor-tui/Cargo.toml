@@ -22,6 +22,7 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 # lock every optional backend.
 ratatui-core = { version = "0.1.2", default-features = false, features = ["underline-color"] }
 serde_json.workspace = true
+toml_edit = "0.25.21"
 tracing = "0.1.44"
 unicode-width = "0.2.3"
 

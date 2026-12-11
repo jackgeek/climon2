@@ -107,8 +107,8 @@ const PATIENT: [&str; 5] = [
 fn configure(package: &Package, client: Value) {
     let home = package.isolation.climon2_home();
     fs::write(
-        home.join("monitor-preferences.json"),
-        "{\"version\":1,\"suppress_key_introduction\":true}\n",
+        home.join("monitor-preferences.toml"),
+        "version = 1\nfirst_run_hint_shown = true\n",
     )
     .unwrap();
     let deadlines: serde_json::Map<String, Value> = PATIENT
@@ -116,7 +116,7 @@ fn configure(package: &Package, client: Value) {
         .map(|name| ((*name).to_owned(), json!(60_000)))
         .collect();
     let config = json!({ "client": client, "monitor": { "limits": { "deadlines": deadlines } } });
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
 /// A kept session titled `title`, holding its status at Running with a

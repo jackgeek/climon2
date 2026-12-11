@@ -42,7 +42,7 @@ planning; this handoff does not restate them.
 The session states are listed with stable `ST-` IDs in
 [session status](../for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them).
 The planned settings are in the user guide's
-[configuration](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface)
+[configuration](../for-humans/guide/configuration.md#the-terminal-interface-tui)
 page.
 
 ## Specifications to amend first
@@ -83,7 +83,7 @@ the owner, before the code that depends on it:
   CFG-01 when the redesign ships; `monitor.bell` is removed for the saved
   "Toggle bell".
 - **Done:** the `tui` settings in the
-  [configuration guide](../for-humans/guide/configuration.md#planned-settings-for-the-redesigned-interface)
+  [configuration guide](../for-humans/guide/configuration.md#the-terminal-interface-tui)
   and [the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md),
   with SET-01 to SET-08: types, ranges and messages, case-insensitive keys
   with `Shift`, `Alt` and `Alt+Shift`, `tui.show_key_hints`, and

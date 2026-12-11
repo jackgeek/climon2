@@ -19,7 +19,7 @@ const ROWS: u16 = 30;
 const COLS: u16 = 120;
 
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 /// A local session program: it reports `working`, titles itself `$Name`,
 /// says `$Name READY`, and runs until `$Dir\finish` exists.
@@ -57,14 +57,14 @@ impl Hub {
     }
 
     /// [`Hub::new`] in the home `home`.
-    pub fn new_in(mut monitor: serde_json::Value, home: Home) -> Option<Self> {
+    pub fn new_in(monitor: serde_json::Value, home: Home) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
         let package = Package::new();
         fs::create_dir_all(home.home()).unwrap();
-        fs::write(home.home().join("monitor-preferences.json"), SUPPRESSED).unwrap();
-        monitor["show_key_hints"] = serde_json::Value::from(false);
-        let config = serde_json::json!({ "monitor": monitor });
-        fs::write(home.home().join("config.jsonc"), config.to_string()).unwrap();
+        fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+        let config = serde_json::json!({ "monitor": monitor, "tui": { "show_key_hints": false } });
+        let config = toml::to_string(&config).unwrap();
+        fs::write(home.home().join("config.toml"), config).unwrap();
         fs::create_dir_all(work(&home)).unwrap();
         fs::write(work(&home).join("local.ps1"), LOCAL).unwrap();
         Some(Self {

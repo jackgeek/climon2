@@ -248,7 +248,7 @@ including its [host queries](../../protocol/terminal-integration.md#ownership-re
 [engine qualification and limitations](../../../adr/0007-daemon-owned-virtual-terminal.md),
 [shared input configuration](https://github.com/jackgeek/climon2/issues/64),
 [keys](keys.md) and the
-[take-control key](../../guide/configuration.md#planned-settings-for-the-redesigned-interface).
+[take-control key](../../guide/configuration.md#the-terminal-interface-tui).
 
 Every terminal scenario runs through the real monitor, including continuous
 output during overlay interaction. Isolated parser/render snapshots are
@@ -415,7 +415,7 @@ implemented. KEY-04 and CHR-06 are
 
 ## Settings and saved files (redesigned interface)
 
-Sources: [configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface),
+Sources: [configuration guide](../../guide/configuration.md#the-terminal-interface-tui),
 [files the monitor saves](saved-files.md). Agreed, not implemented. CFG-01
 is [amended](#retired-and-amended-scenarios) to cover the `tui` section and
 `tui.show_key_hints`.

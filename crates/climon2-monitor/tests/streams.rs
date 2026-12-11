@@ -381,8 +381,8 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 30000, "cap_ms": 30000, "admission_ms": 200}}}}"#;
+    let config =
+        "monitor.limits.retry = { initial_ms = 30000, cap_ms = 30000, admission_ms = 200 }";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
@@ -426,19 +426,21 @@ fn settled(total_bytes: u64) -> Vec<String> {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = serde_json::json!({"monitor": {"limits": {
-        "memory": {
-            "total_bytes": total_bytes,
-            "client_bytes": 36_200_000,
-            "history_bytes_total": 16_777_216,
-            "history_bytes_per_session": 16_777_216,
-            "queue_bytes_total": 33_554_432,
-        },
-        "queues": {"event_bytes": 16_777_216},
-        "resources": {"release_bytes": 1_048_576},
-        "retry": {"admission_ms": 100},
-    }}});
-    let mut monitor = started_with(&root, &config.to_string());
+    let config = format!(
+        "[monitor.limits]
+queues.event_bytes = 16_777_216
+resources.release_bytes = 1_048_576
+retry.admission_ms = 100
+
+[monitor.limits.memory]
+total_bytes = {total_bytes}
+client_bytes = 36_200_000
+history_bytes_total = 16_777_216
+history_bytes_per_session = 16_777_216
+queue_bytes_total = 33_554_432
+"
+    );
+    let mut monitor = started_with(&root, &config);
     served.say(session(1, &"a".repeat(1000)));
     served.say(session(2, &"b".repeat(1000)));
     let statuses = |monitor: &Monitor| -> Vec<String> {
@@ -524,9 +526,10 @@ fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 200, "cap_ms": 200},
-        "deadlines": {"start_ms": 1500}}}}"#;
+    let config = "[monitor.limits]
+retry = { initial_ms = 200, cap_ms = 200 }
+deadlines.start_ms = 1500
+";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     let deadline = Instant::now() + WAIT;
@@ -572,9 +575,10 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 200},
-        "deadlines": {"shutdown_ms": 1500}}}}"#;
+    let config = "[monitor.limits]
+retry.initial_ms = 200
+deadlines.shutdown_ms = 1500
+";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     until(&mut monitor, running);

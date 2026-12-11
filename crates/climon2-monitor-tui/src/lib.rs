@@ -22,7 +22,7 @@ mod mouse;
 mod paint;
 mod pair;
 mod palette;
-mod preference;
+mod preferences;
 mod router;
 mod screen;
 mod selector;
@@ -47,7 +47,7 @@ use host::{Ending, Event, Host, Output};
 use introduction::KeyIntroduction;
 use keys::Action;
 use mouse::{Area, Gestures, Mouse, Wheel};
-use preference::Preference;
+use preferences::Preferences;
 use router::{Begin, Key, Pasted, Routed, Router};
 use screen::{Scene, Screen};
 use selector::Selector;
@@ -101,13 +101,13 @@ fn named(relay: &str, verb: Verb) -> Result<u32, Error> {
 /// never returns: it fail-stops the process with the climon2 error code
 /// (#118). Everything that can refuse it is checked before the host
 /// terminal changes: terminals first, then what the monitor library
-/// checks. The key introduction's preference is read last; it never
-/// refuses the monitor.
+/// checks. The preferences file is read last; it never refuses the
+/// monitor.
 fn start() -> Result<u32, Error> {
     terminal::require_ttys()
         .map_err(|_| Error::new(CLIMON2_ERROR, "c2 monitor needs a terminal"))?;
     let startup = Startup::read()?;
-    let preference = Preference::read(&startup.home);
+    let preferences = Preferences::read(&startup.home);
     let log = startup.log.path().to_owned();
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = startup
@@ -117,7 +117,7 @@ fn start() -> Result<u32, Error> {
     let filter = filter.unwrap_or_else(|| DEFAULT_FILTER.to_owned());
     let started = Started {
         startup,
-        preference,
+        preferences,
         dispatch,
         filter,
     };
@@ -132,11 +132,11 @@ const BEL: &[u8] = b"\x07";
 /// The library log filter when `CLIMON2_LOG` sets none.
 const DEFAULT_FILTER: &str = "info";
 
-/// A validated start, the key introduction's preference, where the
-/// monitor's threads log, and the log filter every client library is given.
+/// A validated start, the saved preferences, where the monitor's threads
+/// log, and the log filter every client library is given.
 struct Started {
     startup: Startup,
-    preference: Preference,
+    preferences: Preferences,
     dispatch: tracing::Dispatch,
     filter: String,
 }
@@ -146,8 +146,8 @@ struct Started {
 fn monitor(started: Started) -> io::Result<u32> {
     tracing::info!(version = %started.startup.version, "monitor started");
     tracing::info!(effective = %started.startup.config, "monitor configuration");
-    if let Some(problem) = started.preference.problem() {
-        tracing::warn!(%problem, "monitor preference unusable");
+    if let Some(problem) = started.preferences.problem() {
+        tracing::warn!(%problem, "monitor preferences unusable");
     }
     let status = owned(started).inspect_err(|error| tracing::error!(%error, "monitor failed"))?;
     tracing::info!(status, "monitor stopped");
@@ -370,14 +370,14 @@ impl Interface {
     fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
         let Started {
             startup,
-            preference,
+            preferences,
             dispatch,
             filter,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
         let take_control = config.take_control_key();
-        let hints = config.settings().show_key_hints;
+        let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
@@ -396,7 +396,7 @@ impl Interface {
             monitor,
             device: Device {
                 screen: Screen::new(size, prefix, take_control, hints),
-                introduction: KeyIntroduction::new(prefix, take_control, preference, hints),
+                introduction: KeyIntroduction::new(prefix, take_control, preferences, hints),
                 links: links::LinksDialog::new(prefix),
                 selector,
                 deleting: None,
@@ -527,9 +527,17 @@ impl Interface {
     fn delivered(&mut self, event: library::Event) {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
-            library::Event::Bell => self.output.queue(BEL),
+            library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
             event => self.device.delivered(event),
+        }
+    }
+
+    /// Rings the host's bell for a toast, unless the saved `bell` choice is
+    /// off (#849).
+    fn ring(&mut self) {
+        if self.device.introduction.preferences().choices().bell {
+            self.output.queue(BEL);
         }
     }
 
@@ -1100,11 +1108,11 @@ mod tests {
             version: "0.1.0".parse().unwrap(),
             home: layout.clone(),
             executable: climon2_core::layout::ExecutableHome::new(directory).unwrap(),
-            config: climon2_core::config::MonitorConfig::parse(b"{}").unwrap(),
+            config: climon2_core::config::MonitorConfig::parse(b"").unwrap(),
         };
         let started = super::Started {
             startup,
-            preference: crate::preference::Preference::read(&layout),
+            preferences: crate::preferences::Preferences::read(&layout),
             dispatch,
             filter: "info".to_owned(),
         };

@@ -26,7 +26,7 @@ use support::{
 };
 
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 /// Replays every recording of `script` to a packaged hub monitor of 120 by
 /// 30 cells showing the session it controls, and holds its terminal to
@@ -73,9 +73,8 @@ fn replay_of(fixture: &Fixture) -> Replay {
 /// introduction or key hints, showing the one session it controls.
 fn watching(hub: &Package) -> Terminal {
     let home = hub.isolation.climon2_home();
-    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
-    let config = r#"{"monitor": {"show_key_hints": false}}"#;
-    fs::write(home.join("config.jsonc"), config).unwrap();
+    fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();

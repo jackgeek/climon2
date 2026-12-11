@@ -167,7 +167,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
 }
 
 /// A retry backoff of a minute, so that a dial at once stands out.
-const SLOW: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 60000, "cap_ms": 60000}}}}"#;
+const SLOW: &str = "monitor.limits.retry = { initial_ms = 60000, cap_ms = 60000 }";
 
 /// DLG-02 and LOSS-08 (#474, items 9 and 11; #477, item 11): an edit
 /// changes the name and the address with no PIN. The machine column takes
@@ -337,7 +337,7 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
     let relay = TestRelay::answering(Streams::Withhold);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
-    let config = r#"{"monitor": {"limits": {"deadlines": {"shutdown_ms": 1500}}}}"#;
+    let config = "monitor.limits.deadlines.shutdown_ms = 1500";
     let mut monitor = started_with(&root, config);
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));

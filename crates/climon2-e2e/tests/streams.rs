@@ -82,7 +82,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
             .package
             .isolation
             .climon2_home()
-            .join("config.jsonc")
+            .join("config.toml")
             .exists()
     );
 

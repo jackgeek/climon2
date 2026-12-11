@@ -143,9 +143,7 @@ mod tests {
     use super::*;
 
     fn with_ceiling(largest: u32) -> MonitorConfig {
-        let text = format!(
-            r#"{{"monitor": {{"limits": {{"payload": {{"wire_frame_bytes": {largest}}}}}}}}}"#
-        );
+        let text = format!("monitor.limits.payload.wire_frame_bytes = {largest}");
         MonitorConfig::parse(text.as_bytes()).unwrap()
     }
 
@@ -156,7 +154,7 @@ mod tests {
         let refused = admissible(with_ceiling(4095)).unwrap_err();
         assert_eq!(
             refused.to_string(),
-            "config.jsonc is invalid: monitor.limits.payload.wire_frame_bytes (4095) \
+            "config.toml is invalid: monitor.limits.payload.wire_frame_bytes (4095) \
              must be at least 4096, the least record ceiling a link allows"
         );
         assert!(admissible(with_ceiling(4096)).is_ok());

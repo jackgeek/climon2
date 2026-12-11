@@ -1,4 +1,5 @@
-//! Plan 1.3: `<home>/config.jsonc` parsing, validation scope and one-shot loading.
+//! Plan 1.3 and #644: `<home>/config.toml` parsing, validation scope and
+//! one-shot loading.
 use climon2_core::{
     config::*,
     keys::{ClientSettings, ControlKey},
@@ -6,15 +7,14 @@ use climon2_core::{
 };
 use std::{fs, path::PathBuf};
 
-const SAMPLE: &str = r#"{
-  "client": {
-    "escape_prefix": "Ctrl+]",     // null disables escape interception
-    "take_control_key": "Ctrl+T"   // null disables keyboard takeover
-  },
-  "scrollback": {
-    "max_rows": 10000
-  },
-}
+const SAMPLE: &str = r#"
+# The defaults.
+[client]
+escape_prefix = "Ctrl+]"      # the prefix
+take_control_key = "Ctrl+T"
+
+[scrollback]
+max_rows = 10000
 "#;
 
 fn key(byte: u8) -> Option<ControlKey> {
@@ -52,203 +52,181 @@ fn invalid(result: Result<impl std::fmt::Debug, ConfigError>) -> String {
 }
 
 #[test]
-fn documented_sample_with_comments_and_trailing_comma_is_the_default() {
+fn documented_sample_with_comments_is_the_default() {
     let config = exec(SAMPLE).unwrap();
     assert_eq!(bindings(config.client), (key(0x1D), key(0x14)));
     assert_eq!(config.scrollback.max_rows.get(), 10_000);
     assert_eq!(attach(SAMPLE).unwrap().client, config.client);
 }
 
+/// #644: neither key can be turned off; leaving one out gives its default.
 #[test]
-fn missing_objects_and_fields_mean_defaults_and_null_disables_a_binding() {
+fn missing_tables_and_fields_mean_defaults() {
     let defaults = ExecConfig::default();
     assert_eq!(bindings(defaults.client), (key(0x1D), key(0x14)));
     assert_eq!(defaults.scrollback.max_rows, MaxRows::default());
     assert_eq!(MaxRows::default().get(), 10_000);
     assert_eq!(AttachConfig::default().client, ClientSettings::default());
     for empty in [
-        "{}",
-        " {\"client\":{},\"scrollback\":{}} ",
-        "{\"client\":{}}",
+        "",
+        "  \n# nothing\n",
+        "[client]\n[scrollback]\n",
+        "client = {}",
     ] {
         assert_eq!(exec(empty).unwrap(), defaults, "{empty}");
         assert_eq!(attach(empty).unwrap(), AttachConfig::default(), "{empty}");
     }
     for (text, expected) in [
-        (r#"{"client":{"escape_prefix":null}}"#, (None, key(0x14))),
-        (r#"{"client":{"take_control_key":null}}"#, (key(0x1D), None)),
         (
-            r#"{"client":{"escape_prefix":null,"take_control_key":null}}"#,
-            (None, None),
-        ),
-        (
-            r#"{"client":{"escape_prefix":"Ctrl+[","take_control_key":"Ctrl+Space"}}"#,
+            "[client]\nescape_prefix = \"Ctrl+[\"\ntake_control_key = \"Ctrl+Space\"",
             (key(0x1B), key(0x00)),
         ),
+        ("client.escape_prefix = 'Ctrl+\\'", (key(0x1C), key(0x14))),
         (
-            r#"{"client":{"escape_prefix":"Ctrl+\\"}}"#,
-            (key(0x1C), key(0x14)),
+            "client = { take_control_key = \"Ctrl+A\" }",
+            (key(0x1D), key(0x01)),
         ),
     ] {
         assert_eq!(bindings(exec(text).unwrap().client), expected, "{text}");
         assert_eq!(bindings(attach(text).unwrap().client), expected, "{text}");
     }
+    for off in ["false", "\"\"", "\"none\"", "[]"] {
+        for field in ["escape_prefix", "take_control_key"] {
+            let text = format!("[client]\n{field} = {off}");
+            let detail = invalid(exec(&text));
+            assert!(
+                detail.starts_with(&format!("client.{field}: ")),
+                "{text}: {detail}"
+            );
+        }
+    }
 }
 
 #[test]
 fn max_rows_accepts_only_integers_from_zero_to_one_hundred_thousand() {
-    assert_eq!(rows(r#"{"scrollback":{"max_rows":0}}"#), 0);
-    assert_eq!(rows(r#"{"scrollback":{"max_rows":1}}"#), 1);
-    assert_eq!(rows(r#"{"scrollback":{"max_rows":100000}}"#), 100_000);
+    assert_eq!(rows("scrollback.max_rows = 0"), 0);
+    assert_eq!(rows("scrollback.max_rows = 1"), 1);
+    assert_eq!(rows("scrollback.max_rows = 100_000"), 100_000);
     assert_eq!(MaxRows::new(100_000).map(MaxRows::get), Some(100_000));
     assert_eq!(MaxRows::new(0).map(MaxRows::get), Some(0));
     assert_eq!(MaxRows::new(100_001), None);
-    let detail = invalid(exec(r#"{"scrollback":{"max_rows":100001}}"#));
-    assert!(
-        detail.starts_with("scrollback.max_rows must be an integer from 0 to 100000"),
-        "{detail}"
+    let detail = invalid(exec("scrollback.max_rows = 100001"));
+    assert_eq!(
+        detail,
+        "scrollback.max_rows must be an integer from 0 to 100000"
     );
-    for bad in [
-        "-1",
-        "1.5",
-        "1e4",
-        "\"10\"",
-        "null",
-        "true",
-        "4294967296",
+    for (bad, expected) in [
+        ("-1", "invalid value: integer `-1`, expected u32"),
+        ("1.5", "invalid type: floating point `1.5`, expected u32"),
+        (
+            "1e4",
+            "invalid type: floating point `10000.0`, expected u32",
+        ),
+        ("\"10\"", "invalid type: string \"10\", expected u32"),
+        ("true", "invalid type: boolean `true`, expected u32"),
+        (
+            "4294967296",
+            "invalid value: integer `4294967296`, expected u32",
+        ),
+        ("{}", "invalid type: map, expected u32"),
+        ("[]", "invalid type: sequence, expected u32"),
+    ] {
+        let detail = invalid(exec(&format!("scrollback.max_rows = {bad}")));
+        assert_eq!(detail, format!("scrollback.max_rows: {expected}"), "{bad}");
+    }
+}
+
+/// #644: malformed TOML, a key given twice included, is reported with its
+/// reason and where it is, counting lines and characters from 1.
+#[test]
+fn malformed_toml_names_its_reason_and_position() {
+    for text in [
+        "[client",
+        "x = ",
+        "x = tr ue",
+        "x = \"unterminated",
+        "x = [1 2]",
+        "x = {",
+        "= 1",
+        "[client]\n[client]",
+        "[client]\nescape_prefix = \"Ctrl+A\"\nescape_prefix = \"Ctrl+B\"",
+        "scrollback.max_rows = 1\nscrollback.max_rows = 1",
+        "x = 18446744073709551615",
+        "x = 9223372036854775808",
         "{}",
-        "[]",
     ] {
-        invalid(exec(&format!(r#"{{"scrollback":{{"max_rows":{bad}}}}}"#)));
+        let detail = malformed(exec(text));
+        assert!(detail.contains(" at line "), "{text}: {detail}");
+        malformed(attach(text));
     }
-}
-
-#[test]
-fn comments_are_whitespace_between_tokens_and_never_inside_strings() {
-    let text = "/*lead*/{/*a*/\"client\"/*b*/:/*c*/{//x\n\"escape_prefix\"//y\n:\"Ctrl+B\"/**/\n,\"take_control_key\":/***/\"Ctrl+C\"/* multi\n line */}}//end";
-    assert_eq!(bindings(exec(text).unwrap().client), (key(0x02), key(0x03)));
-    for preserved in [
-        r#"{"x":"a // b /* c */ d","client":{"escape_prefix":"Ctrl+B"}}"#,
-        r#"{"x":"\"// still a string","client":{"escape_prefix":"Ctrl+B"}}"#,
-        r#"{"x":"\\"//comment after an escaped backslash
-,"client":{"escape_prefix":"Ctrl+B"}}"#,
-        r#"{"x":"/*","client":{"escape_prefix":"Ctrl+B"},"y":"*/"}"#,
-    ] {
-        assert_eq!(
-            bindings(exec(preserved).unwrap().client).0,
-            key(0x02),
-            "{preserved}"
-        );
-    }
-    let detail = invalid(exec(r#"{"client":{"escape_prefix":"Ctrl+// x /* y */"}}"#));
-    assert!(
-        detail.contains(r#"invalid key string "Ctrl+// x /* y */""#),
-        "{detail}"
+    assert_eq!(
+        malformed(exec("[monitor")),
+        "unclosed table, expected `]` at line 1, column 9"
     );
+    let detail = malformed(exec(
+        "[client]\nescape_prefix = \"Ctrl+A\"\nescape_prefix = 1",
+    ));
+    assert!(detail.ends_with(" at line 3, column 1"), "{detail}");
+    let detail = malformed(ExecConfig::parse(b"x = 1\n\xc3\xa9 = \"\xff\""));
+    assert_eq!(detail, "invalid UTF-8 at line 2, column 6");
+    let detail = malformed(exec("x = \"\u{e9}\" y"));
+    assert!(detail.ends_with(" at line 1, column 9"), "{detail}");
+    assert!(!detail.contains('\n'), "{detail}");
 }
 
+/// #644: a field is set once and its table is a table; anything else in a
+/// known table is invalid, named by its full path.
 #[test]
-fn a_comment_never_joins_the_tokens_on_either_side() {
-    for split in [
-        r#"{"scrollback":{"max_rows":1/* c */0000}}"#,
-        r#"{"scrollback":{"max_rows":1//c
-0000}}"#,
-        r#"{"x":tr/* c */ue}"#,
-        r#"{"x":tr// c
-ue}"#,
-        "{\"x\":1}/*",
-        "{}/*/",
-        "{\"x\":1} /* unterminated *",
-        "",
-        "  // only a comment",
-        "{\"client\":",
-        "{\"client\":{}",
-        "{\"x\":\"unterminated}",
-        "{\"x\":1}}",
-        "{\"x\":1} /",
-        "{\"x\":/1}",
-        "{,,}",
-        "{\"x\":[1,,]}",
-        "{\"x\":{\"y\":1,,}}",
-        "{\"x\":[1 2]}",
-    ] {
-        malformed(exec(split));
-        malformed(attach(split));
-    }
-    malformed(ExecConfig::parse(b"{\"x\":\"\xff\"}"));
-}
-
-#[test]
-fn a_trailing_comma_is_one_followed_only_by_whitespace_or_comments_then_a_closer() {
-    for text in [
-        r#"{"client":{"escape_prefix":"Ctrl+B",},}"#,
-        "{\"x\":[1,2,/*c*/],\"client\":{\"escape_prefix\":\"Ctrl+B\"\n,\n// last\n}\n,\n}",
-        "{\"x\":[1,2,\t\r\n],\"client\":{\"escape_prefix\":\"Ctrl+B\",/**///\n}}",
-        r#"{"x":"a,}","client":{"escape_prefix":"Ctrl+B",}}"#,
-        r#"{"x":["a","b"],"y":{"a":"b"},"client":{"escape_prefix":"Ctrl+B"}}"#,
-    ] {
-        assert_eq!(bindings(exec(text).unwrap().client).0, key(0x02), "{text}");
-    }
-    let detail = invalid(exec(r#"{"client":{"escape_prefix":"Ctrl+,]",},}"#));
-    assert!(detail.contains(r#""Ctrl+,]""#), "{detail}");
-}
-
-#[test]
-fn known_objects_reject_duplicates_wrong_types_bad_keys_and_conflicts() {
+fn known_tables_reject_wrong_types_bad_keys_and_conflicts() {
     for (text, expected) in [
-        (r#"{"client":{},"client":{}}"#, "duplicate field `client`"),
         (
-            r#"{"client":{"escape_prefix":"Ctrl+A","escape_prefix":"Ctrl+B"}}"#,
-            "duplicate field `escape_prefix`",
+            "client = []",
+            "client: invalid type: sequence, expected a table",
         ),
         (
-            r#"{"client":{"take_control_key":null,"take_control_key":null}}"#,
-            "duplicate field `take_control_key`",
-        ),
-        (r#"{"client":[]}"#, "expected a JSON object"),
-        (
-            r#"{"client":["Ctrl+B","Ctrl+C"]}"#,
-            "expected a JSON object",
-        ),
-        (r#"{"client":null}"#, "expected a JSON object"),
-        (r#"{"client":"Ctrl+B"}"#, "expected a JSON object"),
-        (r#"{"client":{"escape_prefix":29}}"#, "invalid type"),
-        (r#"{"client":{"escape_prefix":true}}"#, "invalid type"),
-        (
-            r#"{"client":{"take_control_key":"Ctrl+a"}}"#,
-            r#"invalid key string "Ctrl+a""#,
+            "client = [\"Ctrl+B\", \"Ctrl+C\"]",
+            "client: invalid type: sequence, expected a table",
         ),
         (
-            r#"{"client":{"escape_prefix":"Alt+X"}}"#,
-            r#"invalid key string "Alt+X""#,
+            "client = \"Ctrl+B\"",
+            "client: invalid type: string \"Ctrl+B\", expected a table",
         ),
         (
-            r#"{"client":{"take_control_key":"Ctrl+["}}"#,
-            "take_control_key may not be Ctrl+[",
+            "client.escape_prefix = 29",
+            "client.escape_prefix: invalid type: integer `29`, expected a string",
         ),
         (
-            r#"{"client":{"escape_prefix":"Ctrl+T"}}"#,
-            "escape_prefix and take_control_key are the same key",
+            "client.escape_prefix = true",
+            "client.escape_prefix: invalid type: boolean `true`, expected a string",
         ),
         (
-            r#"{"client":{"escape_prefix":"Ctrl+A","take_control_key":"Ctrl+A"}}"#,
-            "escape_prefix and take_control_key are the same key",
+            "client.take_control_key = \"Ctrl+a\"",
+            "client.take_control_key: invalid key string \"Ctrl+a\"",
         ),
-        (r#"[]"#, "expected a JSON object"),
-        (r#"[{},{}]"#, "expected a JSON object"),
-        (r#"null"#, "expected a JSON object"),
-        (r#"7"#, "expected a JSON object"),
+        (
+            "client.escape_prefix = \"Alt+X\"",
+            "client.escape_prefix: invalid key string \"Alt+X\"",
+        ),
+        (
+            "client.take_control_key = \"Ctrl+[\"",
+            "client: take_control_key may not be Ctrl+[",
+        ),
+        (
+            "client.escape_prefix = \"Ctrl+T\"",
+            "client: escape_prefix and take_control_key are the same key",
+        ),
+        (
+            "[client]\nescape_prefix = \"Ctrl+A\"\ntake_control_key = \"Ctrl+A\"",
+            "client: escape_prefix and take_control_key are the same key",
+        ),
     ] {
-        let detail = invalid(exec(text));
-        assert!(detail.contains(expected), "{text}: {detail}");
-        let detail = invalid(attach(text));
-        assert!(detail.contains(expected), "{text}: {detail}");
+        assert_eq!(invalid(exec(text)), expected, "{text}");
+        assert_eq!(invalid(attach(text)), expected, "{text}");
     }
     for text in [
-        r#"{"scrollback":{},"scrollback":{}}"#,
-        r#"{"scrollback":{"max_rows":1,"max_rows":1}}"#,
-        r#"{"scrollback":[1]}"#,
-        r#"{"scrollback":null}"#,
+        "scrollback = [1]",
+        "scrollback = 1",
+        "scrollback.max_rows = \"1\"",
     ] {
         invalid(exec(text));
     }
@@ -257,15 +235,14 @@ fn known_objects_reject_duplicates_wrong_types_bad_keys_and_conflicts() {
 #[test]
 fn attach_ignores_scrollback_and_every_operation_ignores_unknown_fields() {
     for text in [
-        r#"{"scrollback":{"max_rows":100001}}"#,
-        r#"{"scrollback":{"max_rows":"many"},"scrollback":{}}"#,
-        r#"{"scrollback":null}"#,
-        r#"{"scrollback":[1]}"#,
+        "scrollback.max_rows = 100001",
+        "scrollback.max_rows = \"many\"",
+        "scrollback = [1]",
     ] {
         assert_eq!(attach(text).unwrap(), AttachConfig::default(), "{text}");
         invalid(exec(text));
     }
-    let text = r#"{"future":{"x":[1,{"y":null}]},"future":1,"client":{"other":"Ctrl+?","other":2},"scrollback":{"max_bytes":"huge","max_rows":5}}"#;
+    let text = "future = { x = [1, { y = \"z\" }] }\n[client]\nother = \"Ctrl+?\"\n[scrollback]\nmax_bytes = \"huge\"\nmax_rows = 5";
     assert_eq!(rows(text), 5);
     assert_eq!(attach(text).unwrap(), AttachConfig::default());
 }
@@ -274,19 +251,16 @@ fn attach_ignores_scrollback_and_every_operation_ignores_unknown_fields() {
 fn errors_name_their_class_for_the_one_line_diagnostic() {
     assert_eq!(
         ConfigError::Malformed("x".into()).to_string(),
-        "config.jsonc is malformed: x"
+        "config.toml is malformed: x"
     );
     assert_eq!(
         ConfigError::Invalid("y".into()).to_string(),
-        "config.jsonc is invalid: y"
+        "config.toml is invalid: y"
     );
     assert_eq!(
         ConfigError::Unreadable("z".into()).to_string(),
-        "cannot read config.jsonc: z"
+        "cannot read config.toml: z"
     );
-    let detail = malformed(exec("{\"x\":tr/* c */ue}"));
-    assert!(detail.contains("line 1"), "{detail}");
-    assert!(malformed(exec("{} /*")).contains("unterminated comment"));
 }
 
 fn home(name: &str) -> HomeLayout {
@@ -300,14 +274,14 @@ fn home(name: &str) -> HomeLayout {
 #[test]
 fn source_is_read_once_from_the_home_and_missing_means_defaults() {
     let home = home("load");
-    assert_eq!(home.config(), home.root().join("config.jsonc"));
+    assert_eq!(home.config(), home.root().join("config.toml"));
     let missing = ConfigSource::read(&home).unwrap();
     assert_eq!(missing.exec().unwrap(), ExecConfig::default());
     assert_eq!(missing.attach().unwrap(), AttachConfig::default());
 
     fs::write(
         home.config(),
-        r#"{"client":{"escape_prefix":"Ctrl+B"},"scrollback":{"max_rows":7}}"#,
+        "client.escape_prefix = \"Ctrl+B\"\nscrollback.max_rows = 7",
     )
     .unwrap();
     let source = ConfigSource::read(&home).unwrap();
@@ -317,11 +291,11 @@ fn source_is_read_once_from_the_home_and_missing_means_defaults() {
     assert_eq!(config.scrollback.max_rows.get(), 7);
     assert_eq!(source.attach().unwrap().client, config.client);
 
-    fs::write(home.config(), r#"{"scrollback":{"max_rows":-1}}"#).unwrap();
+    fs::write(home.config(), "scrollback.max_rows = -1").unwrap();
     let source = ConfigSource::read(&home).unwrap();
     invalid(source.exec());
     assert_eq!(source.attach().unwrap(), AttachConfig::default());
-    fs::write(home.config(), "{").unwrap();
+    fs::write(home.config(), "[").unwrap();
     malformed(ConfigSource::read(&home).unwrap().attach());
     fs::remove_dir_all(home.root()).unwrap();
 }
@@ -340,16 +314,16 @@ fn an_existing_unreadable_file_is_an_error_not_defaults() {
 /// defaults when absent, and refuses the file when one is out of range.
 #[test]
 fn exec_passes_on_the_daemon_notification_assembly_limits() {
-    let defaults = exec("{}").unwrap().assembly;
+    let defaults = exec("").unwrap().assembly;
     assert_eq!(defaults, Assembly::new(32, 65_536, 5_000).unwrap());
-    let text = r#"{"monitor":{"limits":{"payload":{"assembly_records":2,"assembly_bytes":40},"deadlines":{"assembly_ms":1000}}}}"#;
+    let text = "[monitor.limits.payload]\nassembly_records = 2\nassembly_bytes = 40\n[monitor.limits.deadlines]\nassembly_ms = 1000";
     assert_eq!(
         exec(text).unwrap().assembly,
         Assembly::new(2, 40, 1_000).unwrap()
     );
     for text in [
-        r#"{"monitor":{"limits":{"payload":{"assembly_records":0}}}}"#,
-        r#"{"monitor":{"limits":{"deadlines":{"assembly_ms":3600001}}}}"#,
+        "monitor.limits.payload.assembly_records = 0",
+        "monitor.limits.deadlines.assembly_ms = 3600001",
     ] {
         invalid(exec(text));
     }
@@ -362,8 +336,8 @@ fn exec_passes_on_the_daemon_notification_assembly_limits() {
 #[test]
 fn client_clipboard_is_no_longer_read() {
     let monitor = |text: &str| MonitorConfig::parse(text.as_bytes());
-    for value in ["\"offer\"", "\"passthrough\"", "null", "\"off\"", "1"] {
-        let text = format!(r#"{{"client":{{"clipboard":{value},"escape_prefix":"Ctrl+B"}}}}"#);
+    for value in ["\"offer\"", "\"passthrough\"", "false", "\"off\"", "1"] {
+        let text = format!("[client]\nclipboard = {value}\nescape_prefix = \"Ctrl+B\"");
         assert_eq!(
             bindings(exec(&text).unwrap().client).0,
             key(0x02),

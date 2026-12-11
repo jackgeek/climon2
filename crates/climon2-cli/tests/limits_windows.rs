@@ -47,7 +47,7 @@ fn paired(relay: &mut RelayHome, monitor: Value) -> Hub {
 }
 
 fn relay_limits(limits: Value) -> String {
-    json!({"relay": {"limits": limits}}).to_string()
+    toml::to_string(&json!({"relay": {"limits": limits}})).unwrap()
 }
 
 /// 64 hexadecimal digits as 32 bytes.
@@ -432,7 +432,7 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     outside(|| {
         let hook = [("CLIMON2_RELAY_SESSIONS_MOST", "8")];
-        let Some(mut relay) = RelayHome::start_configured(MODEL, "{}", &hook) else {
+        let Some(mut relay) = RelayHome::start_configured(MODEL, "", &hook) else {
             return;
         };
         for at in 0..9 {

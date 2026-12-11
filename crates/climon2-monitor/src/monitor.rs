@@ -193,8 +193,6 @@ pub struct Monitor {
     toasts: Toasts,
     /// Each session's held clipboard copy and what copies do (#476).
     clipboard: Clipboard,
-    /// Whether a toast rings the bell as it begins (`monitor.bell`).
-    bell: bool,
     /// Client reports waiting to be applied, in fair turns within the work
     /// quanta (#119).
     work: cadence::Work<SessionAt, ClientEvent>,
@@ -252,7 +250,9 @@ impl Monitor {
             look_clock,
         } = inputs;
         let prefix = config.escape_prefix();
-        let hints = config.settings().show_key_hints;
+        // The jump and copy hints go when the command registry builds
+        // every hint (#851); until then they follow `tui.show_key_hints`.
+        let hints = config.tui().show_key_hints;
         let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
         let links = Links::new(admission::link(&limits.library()));
@@ -284,7 +284,6 @@ impl Monitor {
             host_report: HostReport::default(),
             toasts: Toasts::new(jump),
             clipboard: Clipboard::new(&prefix.to_string(), hints),
-            bell: config.settings().bell,
             work: work(limits.cadence()),
             memory: limits.memory(),
             inspected: BTreeMap::new(),
@@ -423,11 +422,12 @@ impl Monitor {
 
     /// Once a frame showing the full title of the toast that began at
     /// `toast` has been written to its consumer's device, at `now`, the
-    /// toast's hold starts and, while `monitor.bell` is on, its one bell
-    /// rings, unless it was dismissed first (owner decision on #115,
-    /// 2026-11-17; docs/for-humans/protocol/monitor-host/bell.md).
+    /// toast's hold starts and its one bell is reported, unless it was
+    /// dismissed first (owner decision on #115, 2026-11-17;
+    /// docs/for-humans/protocol/monitor-host/bell.md). Whether it rings is
+    /// the consumer's saved choice (#618).
     pub fn titled(&mut self, toast: Instant, now: Instant) -> Vec<Event> {
-        if self.toasts.titled(toast, now) && self.bell {
+        if self.toasts.titled(toast, now) {
             self.events.push(Event::Bell);
         }
         self.events()

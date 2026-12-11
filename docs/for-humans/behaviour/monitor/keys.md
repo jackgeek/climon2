@@ -67,7 +67,7 @@ Key names ignore case, and a letter names its key, so `j` and `J` are the
 same binding; an upper-case J after the prefix is `Shift+J`, a different
 binding. The monitor always shows a letter in upper case and modifiers in the
 order Ctrl, Alt, Shift. The spellings are in the
-[configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface).
+[configuration guide](../../guide/configuration.md#the-terminal-interface-tui).
 These rules from today's monitor are kept unchanged:
 
 - A lone prefix waits for the next key, with no timer, however the host splits

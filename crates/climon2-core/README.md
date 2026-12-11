@@ -211,19 +211,31 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   unique prefix or full ID; no match or ambiguity (listing every full ID) is a
   `SelectionError`.
 - `config`: `ConfigSource::read` reads `config.toml` once (absent reads as
-  `{}`, so every setting takes its default; unreadable is an error). `exec()`
+  empty, so every setting takes its default; unreadable is an error). The
+  `toml` crate parses it through serde; `serde_path_to_error` names each
+  invalid setting by its full dotted path, and a parse error gives its line
+  and column (`config.toml is malformed: <reason> at line L, column C`). `exec()`
   validates the whole file into `ExecConfig` (scrollback `MaxRows`, an integer
   0..=100000, default 10000, client settings, and the daemon's notification
   `Assembly` limits read from the validated `monitor` section, #98); `attach()` validates only the `client` section into
-  `AttachConfig`; `monitor()` validates `client` and `monitor` into
-  `MonitorConfig`, ignoring `scrollback`. TOML comments are
-  accepted; unknown fields are ignored; errors name their class.
-  - `MonitorConfig` (spec #73 Configuration model) exists only with an escape
-    prefix (`client.escape_prefix may not be null for c2 monitor`); its
-    take-control key may be null. `escape_prefix()` gives the prefix,
-    `take_control_key()` the optional take-control key, and `settings()`
-    gives `MonitorSettings` with `show_key_hints` (default true), `bell`
-    (default true) and `limits`.
+  `AttachConfig`; `monitor()` validates `client`, `monitor` and `tui` into
+  `MonitorConfig`, ignoring `scrollback`; `exec()` validates `tui` too.
+  Unknown fields are ignored; repeated keys are malformed TOML; errors name
+  their class.
+  - `MonitorConfig` (spec #73 Configuration model): `escape_prefix()` gives
+    the prefix, `take_control_key()` the take-control key (TOML has no null,
+    so neither can be turned off), `settings()` gives `MonitorSettings` with
+    `limits`, and `tui()` the `tui` section.
+  - `config::tui::TuiSettings` (spec #845 SET-01, SET-02, #849): every `tui`
+    setting with its documented default, read by a hand-written walker so
+    each fault gets the message the configuration guide lists:
+    `show_key_hints`, `animations`, `color` (`ColorSetting::colours` applies
+    `NO_COLOR`), the sessions drawer widths, `animation_ms`, `toast`, the
+    status bar items, the `theme` (`theme.rs`: colours, styles merged field
+    by field) and the `keys` mode and bindings (`bindings.rs`: the 29
+    command IDs of `COMMAND_IDS`, each bound to a `keys::Key`, a list of up
+    to two or none; unbindable keys, the prefix and two commands on one key
+    are refused).
     `Display` writes every effective value as JSON in the file's own shape.
   - `config::Limits` holds the eleven `monitor.limits` groups of
     docs/for-humans/behaviour/monitor/operational-limits.md, with its defaults. Each setting is
@@ -261,16 +273,6 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     bytes in the model's share of a client's budget, 36,029,326 in the total
     beside the library's share, at 500x200). `exec` does not apply it.
     Operating-system limits are left to admission (#120).
-- `preferences::MonitorPreferences` (spec #73 Introduction preference): the
-  schema of `monitor-preferences.json` (`FILE_NAME`), which keeps the key
-  introduction's **Don't show again** choice apart from `config.toml`.
-  `to_json` writes version 1, `{"version":1,"suppress_key_introduction":<bool>}`
-  and a newline. The schema is additive, so `parse` reads any version from 1
-  to the largest `u32`, ignoring unknown fields; anything else (broken JSON,
-  another JSON type, a missing or invalid `version`, a missing or
-  non-boolean choice, a known field twice) is `MalformedPreferences`,
-  `monitor-preferences.json is malformed: <reason>`. Reading and writing the
-  file belong to the monitor.
 - `calendar::date(seconds)`: the day in UTC, as `2026-11-28`, that a moment
   in seconds since the Unix epoch falls on, as the relay's screen and the
   hub monitor's links dialog show when a pairing was made or last linked.
@@ -338,7 +340,10 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   (`Read::Current`); a cause it does not know reads as `Cause::Unknown`, and
   fields it does not know are tolerated. Anything else is an `InvalidData`
   error, `damaged status file: malformed at line <l> column <c>`.
-- `keys`: `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary.
+- `keys`: `Key` (`key.rs`) is a device-neutral key with Ctrl, Alt and Shift,
+  parsed from strings such as `Ctrl+G`, `Shift+Tab` or `Ctrl+Up` and shown
+  in one canonical spelling; `KeyError` says why a string is no key or a key
+  cannot be bound. `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary.
   `ClientSettings` holds the escape prefix (default `Ctrl+]`) and take-control
   key (default `Ctrl+T`); either may be disabled, take-control may not be
   `Ctrl+[` (Escape), and enabled bindings may not share a byte.
@@ -415,21 +420,23 @@ Integration tests call only these public boundaries:
 | #155 one failure type for the CLI, client executable and monitor: one-line diagnostic, the first logs named keep it, I/O failures carry the climon2 error code | `issue155_a_failure_reads_as_one_line_without_logs`, `issue155_a_logged_failure_names_its_logs_on_the_same_line`, `issue155_the_first_logs_to_record_a_failure_keep_it`, `issue155_an_io_failure_has_the_climon2_error_code` |
 | #74 monitor executable home and the CLI's own-version monitor | `issue74_monitor_resolves_the_same_layout_as_the_cli` |
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
-| #105 home layout: the monitor preference file at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
+| #105, #849 home layout: `monitor-preferences.toml` at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
 | #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
 | #423 any other flag before exec's command is a usage error: the removed `--headless` and `-h` have no alias | `exec_rejects_any_other_flag_before_the_command` |
-| CFG-01 (Contract): missing file, objects and fields mean every documented default; `show_key_hints` and `bell` are independent booleans; every setting's range at its limit and one past it, overflow of its native type included, a range refusal naming its setting; null, wrong types and duplicates at every level; unknown and unrelated settings, the removed toast limits included, ignored; the client library's share within a client's budget; the cross-field rules at their limit and one past, the daemon's assembly limits in no monitor total; one read of the home's file | `cfg01_missing_objects_and_fields_mean_every_documented_default`, `cfg01_hints_and_bell_are_independent_booleans`, `cfg01_every_setting_accepts_the_lower_limit_of_its_range`, `cfg01_every_setting_accepts_the_upper_limit_of_its_range`, `cfg01_one_past_every_range_is_rejected`, `cfg01_null_is_an_error_for_every_known_setting`, `cfg01_wrong_types_are_errors`, `cfg01_duplicate_known_fields_are_errors`, `cfg01_unknown_and_unrelated_settings_are_ignored`, `cfg01_sub_budgets_fit_their_totals`, `cfg01_reservations_fit_the_total`, `cfg01_other_monitor_byte_budgets_fit_the_total`, `cfg01_the_removed_toast_limits_are_ignored`, `cfg01_daemon_owned_assembly_limits_are_outside_the_total`, `cfg01_client_queues_fit_the_queue_and_client_budgets`, `lim01_the_client_library_share_fits_the_client_budget`, `cfg01_progress_reserves_leave_room_in_their_event_allowances`, `cfg01_the_largest_chunk_fits_usable_capacity`, `cfg01_the_largest_record_fits_usable_capacity`, `cfg01_quanta_and_retry_delays_are_ordered`, `cfg01_the_snapshot_is_one_read_of_the_home_configuration` |
+| CFG-01 (Contract): missing file, tables and fields mean every documented default; `show_key_hints` moved to `tui` and `bell` is not read; every setting's range at its limit and one past it, overflow of its native type included, a range refusal naming its setting; no setting takes a null, wrong types and duplicates at every level; unknown and unrelated settings, the removed toast limits included, ignored; the client library's share within a client's budget; the cross-field rules at their limit and one past, the daemon's assembly limits in no monitor total; one read of the home's file | `cfg01_missing_objects_and_fields_mean_every_documented_default`, `cfg01_hints_moved_to_tui_and_bell_is_not_read`, `cfg01_every_setting_accepts_the_lower_limit_of_its_range`, `cfg01_every_setting_accepts_the_upper_limit_of_its_range`, `cfg01_one_past_every_range_is_rejected`, `cfg01_no_known_setting_takes_a_null`, `cfg01_wrong_types_are_errors`, `cfg01_duplicate_known_fields_are_errors`, `cfg01_unknown_and_unrelated_settings_are_ignored`, `cfg01_sub_budgets_fit_their_totals`, `cfg01_reservations_fit_the_total`, `cfg01_other_monitor_byte_budgets_fit_the_total`, `cfg01_the_removed_toast_limits_are_ignored`, `cfg01_daemon_owned_assembly_limits_are_outside_the_total`, `cfg01_client_queues_fit_the_queue_and_client_budgets`, `lim01_the_client_library_share_fits_the_client_budget`, `cfg01_progress_reserves_leave_room_in_their_event_allowances`, `cfg01_the_largest_chunk_fits_usable_capacity`, `cfg01_the_largest_record_fits_usable_capacity`, `cfg01_quanta_and_retry_delays_are_ordered`, `cfg01_the_snapshot_is_one_read_of_the_home_configuration` |
 | LIM-01 (Monitor, #108, #119, #120): the monitor reads its library, model, discovery, scheduling, UI and admission limits from the snapshot, the library's share of the client budget apart from the model's | `the_monitor_reads_its_library_discovery_and_scheduling_limits` |
-| CFG-01 (Contract, exec and attach cases): exec validates the `monitor` section, attach ignores it, and neither refuses a null escape prefix | `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` |
+| CFG-01 (Contract, exec and attach cases): exec validates the `monitor` and `tui` sections, attach ignores them | `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` |
 | CFG-01 (Contract, mandatory model and recent page, #167, #166): the total holds the monitor's one parser and one 500x200 session's documented current model and recent page together, beside the client library's share, then a client's budget the model, page and library's share, and the history total, then a session's history budget, the page: each accepted at its limit and refused one byte short, each total named before the budgets it contains | `cfg01_the_total_holds_the_parser_and_the_largest_current_model_and_recent_page`, `cfg01_the_client_budget_holds_the_largest_current_model_and_recent_page`, `cfg01_the_history_total_holds_the_largest_recent_page`, `cfg01_the_history_budget_holds_the_largest_recent_page` |
-| HLP-01 (Contract; derived scenario: the preference file's versioning and malformed files): a saved choice is one line of version 1; a version 1 file holds the choice; later versions, up to the largest, are read ignoring unknown fields, one past it malformed; every malformed shape refused with its reason | `hlp01_a_saved_choice_is_one_line_of_version_1_json`, `hlp01_a_version_1_file_holds_the_dont_show_again_choice`, `hlp01_later_versions_are_read_ignoring_unknown_fields`, `hlp01_malformed_files_are_refused_with_their_reason` |
 | STO-01, STO-02 (Contract, #500) and spec #488 user story 38: the three pairing files hold the specified fields as one line of version 1 JSON and are read back; a side that never paired has none; a missing relay identity is made only at a relay's start and never made again or replaced; every damaged shape, another version and unusable key files are errors naming the file, never an empty store, and no error or debug text carries a private key; at most 64 pairings per side, in memory and in a file; a record for the same peer replaces the old one; a forgotten pairing frees its place | `sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json`, `sto01_saved_relays_are_read_back`, `sto01_the_relay_keeps_its_hub_monitors_and_its_hold_in_hub_monitors_json`, `sto01_saved_hub_monitors_are_read_back`, `sto01_a_side_that_never_paired_has_no_pairings`, `sto02_a_missing_relay_identity_is_created_on_the_relays_start`, `sto02_only_a_relays_start_creates_the_identity`, `sto02_an_identity_that_cannot_be_made_is_an_error`, `sto02_a_damaged_file_is_an_error_and_never_an_empty_store`, `sto02_a_file_of_another_version_is_refused`, `sto02_the_error_says_why_the_file_is_damaged`, `sto02_errors_and_debug_text_never_carry_a_private_key`, `sto02_key_files_that_cannot_be_used_are_an_error`, `at_most_64_pairings_are_kept_per_side`, `a_file_holds_at_most_64_pairings`, `a_record_for_the_same_peer_replaces_the_old_one`, `a_forgotten_pairing_is_removed_and_frees_its_place` |
 | STO-02 (Contract, #787; resolution #778, item 1): an unreadable store is neither damaged nor empty: every read fails with `pairing::Unreadable`, which names the file and keeps the operating system's error, and `pairing::unreadable` tells it from damage and from every other error | `sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage` |
 | #792 (Contract; spec #705, S3, as amended): a status file holds its header and each relay's typed report as one line of version 1 JSON and reads back; every cause has its own code; an unknown cause reads as unknown and extra fields are tolerated; the header of another version is read; a damaged file is an error | `tests/monitor_status.rs`: `a_status_file_holds_its_header_and_each_relays_report`, `every_cause_has_its_own_code`, `an_unknown_cause_reads_as_unknown_and_extra_fields_are_tolerated`, `the_header_of_another_version_is_read`, `a_damaged_status_file_is_an_error`, `a_version_1_file_must_have_its_relays` |
 | CMD-01, CMD-02 (Contract, #513): every `c2 monitor` verb parses under its name and its shortcut, bare `monitor` starts the monitor and an unknown verb is a usage error; `edit` needs a name, an address or both; `pair` takes `--name` and `list` `--json`; each flag once, in any order; the monitor reads back what the CLI hands it | `issue513_every_monitor_verb_has_a_one_letter_shortcut`, `issue513_edit_needs_a_name_an_address_or_both`, `issue513_pair_takes_a_name_and_list_takes_json`, `issue513_monitor_arguments_read_back_for_every_verb`, `issue513_an_edit_names_what_it_changes` |
-| INP-01 (Contract): the monitor shares the client bindings and their rules, refuses a null escape prefix and accepts a null take-control key | `inp01_the_monitor_needs_an_escape_prefix_but_not_a_take_control_key` |
+| INP-01 (Contract, amended by #644): the monitor shares the client bindings and their rules, and neither the escape prefix nor the take-control key can be turned off | `inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md) spells out every client and monitor default and keeps the Escape/Alt warning above `escape_prefix` | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |
+| SET-01 (Contract, #849): every `tui` setting at its limits; each listed fault refused with its message, the first error only; bindings take a key, a list or none | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_only_the_first_error_is_reported`, `set01_bindings_take_a_key_a_list_or_none`, `the_status_bar_items_are_read_in_order`, `the_status_bar_items_refuse_bad_entries_by_position` |
+| SET-02 (Contract and Docs, #849): every default is the documented one and the guide's `tui` block spells them out; unknown names are ignored and styles merge field by field; `NO_COLOR` means never but an invalid `color` still fails | `set02_every_default_is_the_documented_one`, `set02_the_guide_documents_every_tui_default`, `set02_unknown_names_are_ignored_and_styles_merge_field_by_field`, `set02_no_color_means_never_but_an_invalid_color_still_fails` |
+| SET-04 (Contract, #849, start-up part): unbindable keys, the prefix, more than two keys, invalid key strings and two commands on one key fail at start-up; an unknown command ID shares no key | `set04_faulty_bindings_fail_at_start_up`, `set04_an_unknown_command_shares_no_key` |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
 | #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
 | Kept sessions (#73/#78, #423): `exec --keep [--]` and `exec --detached [--]`, both meaning `--detached`, literal `exec -- --keep` | `exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal` |
@@ -452,7 +459,8 @@ Integration tests call only these public boundaries:
 `tests/startup_envelope.rs` and `tests/title.rs` specify those modules one rule
 per test. `tests/monitor_config.rs` specifies the monitor's configuration
 snapshot from a hand-written table of every `monitor.limits` setting, its range
-and native type, and the documented defaults.
+and native type, and the documented defaults. `tests/tui_config.rs` specifies
+the `tui` section.
 
 `tests/wire_framing.rs`, `tests/wire_requests.rs`, `tests/wire_server.rs`,
 `tests/wire_binary.rs` and `tests/wire_examples.rs` specify the revision-1

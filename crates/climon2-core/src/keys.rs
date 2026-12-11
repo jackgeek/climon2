@@ -1,6 +1,9 @@
 //! Client key vocabulary and the validated client-settings snapshot (plan 1.3).
 //! The vocabulary is exactly the 32 C0 control bytes, named `Ctrl+Space`,
 //! `Ctrl+A`..`Ctrl+Z`, `Ctrl+[`, `Ctrl+\`, `Ctrl+]`, `Ctrl+^` and `Ctrl+_`.
+mod key;
+
+pub use key::{Code, Key, KeyError};
 use std::fmt;
 
 const ESCAPE: ControlKey = ControlKey(0x1B);

@@ -2,8 +2,16 @@
 //! help"): the configured prefix followed by each prefix action's key, the
 //! selector's own keys (owner decision on #113), the **Don't show again**
 //! checkbox showing the saved choice, and the Continue
-//! action that Enter takes. It opens at startup or on prefix+?.
-use crate::{keys::BINDINGS, links, preference::Preference, router::Key, selector};
+//! action that Enter takes. It opens at startup or on prefix+?. Until the
+//! first-run toast replaces it (#859), **Don't show again** is saved as
+//! `first_run_hint_shown` in the preferences file, which it holds.
+use crate::{
+    keys::BINDINGS,
+    links,
+    preferences::{Choice, Preferences, Switch},
+    router::Key,
+    selector,
+};
 use climon2_core::keys::ControlKey;
 use ratatui::{
     buffer::Buffer,
@@ -16,7 +24,7 @@ use ratatui::{
 pub(crate) struct KeyIntroduction {
     prefix: ControlKey,
     take_control: Option<ControlKey>,
-    preference: Preference,
+    preferences: Preferences,
     open: bool,
 }
 
@@ -26,14 +34,14 @@ impl KeyIntroduction {
     pub(crate) fn new(
         prefix: ControlKey,
         take_control: Option<ControlKey>,
-        preference: Preference,
+        preferences: Preferences,
         hints: bool,
     ) -> Self {
-        let open = hints && !preference.suppressed();
+        let open = hints && !preferences.choices().first_run_hint_shown;
         Self {
             prefix,
             take_control,
-            preference,
+            preferences,
             open,
         }
     }
@@ -61,14 +69,24 @@ impl KeyIntroduction {
         match key {
             Key::Escape => self.open = false,
             Key::Bytes(bytes) if bytes == b"\r" => self.open = false,
-            Key::Bytes(bytes) if bytes == b" " => self.preference.reverse(),
+            Key::Bytes(bytes) if bytes == b" " => {
+                let shown = self.preferences.choices().first_run_hint_shown;
+                self.preferences
+                    .choose(Choice::Switch(Switch::FirstRunHintShown, !shown));
+            }
             _ => {}
         }
     }
 
-    /// Why the saved choice is unknown, or was not saved, if it is.
+    /// Why the saved choices are unknown, or one was not saved, if so.
     pub(crate) fn problem(&self) -> Option<&str> {
-        self.preference.problem()
+        self.preferences.problem()
+    }
+
+    /// The saved preferences, which the key introduction holds until the
+    /// redesign gives them their own home.
+    pub(crate) fn preferences(&self) -> &Preferences {
+        &self.preferences
     }
 
     /// Draws the dialog centred in `area`, over whatever `buffer` holds there,
@@ -109,7 +127,7 @@ impl KeyIntroduction {
         lines.extend(selector::help(prefix).into_iter().map(Line::from));
         lines.push(Line::default());
         lines.extend(links::help(prefix).into_iter().map(Line::from));
-        let mark = if self.preference.suppressed() {
+        let mark = if self.preferences.choices().first_run_hint_shown {
             'x'
         } else {
             ' '
@@ -117,7 +135,7 @@ impl KeyIntroduction {
         lines.push(Line::default());
         lines.push(Line::from(format!("[{mark}] Don't show again (Space)")));
         lines.extend(
-            self.preference
+            self.preferences
                 .problem()
                 .map(|problem| Line::from(problem.to_owned())),
         );
@@ -151,8 +169,42 @@ mod tests {
     fn introduction(take_control: Option<ControlKey>) -> KeyIntroduction {
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let preference = Preference::read(&layout);
-        KeyIntroduction::new(key("Ctrl+]"), take_control, preference, true)
+        let preferences = Preferences::read(&layout);
+        KeyIntroduction::new(key("Ctrl+]"), take_control, preferences, true)
+    }
+
+    /// HLP-01: Enter and a bare Escape close the key introduction, Space
+    /// reverses Don't show again and saves it, and any other key does
+    /// nothing.
+    #[test]
+    fn enter_and_escape_close_and_space_reverses_the_saved_choice() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
+        let mut introduction =
+            KeyIntroduction::new(key("Ctrl+]"), None, Preferences::read(&layout), true);
+        let shown = |introduction: &KeyIntroduction| {
+            introduction.preferences().choices().first_run_hint_shown
+        };
+        for (typed, open, checked) in [
+            (Key::Bytes(b"x".to_vec()), true, false),
+            (Key::Cursor(b'A'), true, false),
+            (Key::Bytes(b" ".to_vec()), true, true),
+            (Key::Bytes(b" ".to_vec()), true, false),
+            (Key::Bytes(b" ".to_vec()), true, true),
+            (Key::Bytes(b"\r".to_vec()), false, true),
+        ] {
+            introduction.key(&typed);
+            assert_eq!(
+                (introduction.is_open(), shown(&introduction)),
+                (open, checked)
+            );
+        }
+        introduction.open();
+        introduction.key(&Key::Escape);
+        assert!(!introduction.is_open());
+        let saved = Preferences::read(&layout);
+        assert!(saved.choices().first_run_hint_shown);
+        assert_eq!(saved.problem(), None);
     }
 
     fn text(lines: &[Line<'_>]) -> Vec<String> {
