@@ -61,7 +61,7 @@ fn without_introduction(package: &Package) {
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),
-        "version = 1\nfirst_run_hint_shown = true\n",
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
     )
     .unwrap();
     let deadlines = json!({

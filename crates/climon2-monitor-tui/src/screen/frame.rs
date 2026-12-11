@@ -518,7 +518,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
-            now: Instant::now(),
+            now: instant(),
             session: Some(Session {
                 id: &id,
                 label: "Paint",
@@ -536,6 +536,12 @@ mod tests {
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
+    }
+
+    /// When the frames below are drawn: no toast shows in them, so any
+    /// instant does.
+    fn instant() -> Instant {
+        Instant::now()
     }
 
     /// A frame of a remote session `Paint` on `laptop` showing `model`,
@@ -573,7 +579,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
-            now: Instant::now(),
+            now: instant(),
             session: Some(Session {
                 id: &id,
                 label: "Paint",

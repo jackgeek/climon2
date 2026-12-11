@@ -254,7 +254,7 @@ fn toml_text(value: &Value) -> String {
 /// The preferences file holding Don't show again, saved as
 /// `first_run_hint_shown` until the first-run toast replaces the key
 /// introduction (#859).
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
 
 fn preferences_file(package: &Package) -> PathBuf {
     package
@@ -629,13 +629,19 @@ fn a_monitor_outside_a_version_folder_refuses_to_start() {
     package.assert_clean();
 }
 
-/// The empty monitor as specified: the permanent top row, then the empty
+/// The status bar with nothing selected, `cols` wide, with the palette's
+/// hint unless key hints are off (#855).
+fn unselected_bar(cols: u16, hint: bool) -> String {
+    let hint = hint.then_some(SESSIONS_HINT);
+    support::status_bar(usize::from(cols), TOP_ROW, ["", "", "Direct"], None, hint)
+}
+
+/// The empty monitor as specified: the status bar, then the empty
 /// state's `lines` centred in the rows below it, an odd spare row above the
 /// text. Each line is centred on the middle column: it starts half the
 /// columns less half its width from the left, both halves rounded down.
 fn empty_monitor(rows: u16, cols: u16, lines: &[&str]) -> String {
-    let top = format!("{TOP_ROW:<width$}", width = usize::from(cols));
-    centred_below(&top, rows, cols, lines)
+    centred_below(&unselected_bar(cols, true), rows, cols, lines)
 }
 
 /// A host `rows` by `cols` showing the top row `top` and below it `lines`
@@ -2703,7 +2709,7 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     // stays Idle with the oldest change time below them on any clock.
     whole_frame_shows(&terminal, "an initial selection", |screen| {
         screen.lines().next().is_some_and(|top| {
-            top.contains(&format!(" | {CONTROLLING:<15} |")) && !top.starts_with("Elsewhere")
+            top.contains(&format!("   {CONTROLLING:<15}   ")) && !top.starts_with("Elsewhere")
         })
     });
     terminal.send("\x1dg").unwrap();
@@ -3287,9 +3293,8 @@ fn enter_pins_the_highlighted_session_while_it_is_lost() {
     whole_frame_shows(&terminal, "Gamma read-only", |screen| {
         screen.lines().next().is_some_and(|top| {
             top.starts_with("Gamma")
-                && top.ends_with(&format!(
-                    " | {NOT_CONTROLLING} | Direct   | {SESSIONS_HINT}"
-                ))
+                && top.contains(&format!("   {:<15}   Direct  ", ""))
+                && top.ends_with(SESSIONS_HINT)
         })
     });
     terminal.send("\x1dg").unwrap();
@@ -3479,7 +3484,7 @@ fn search_text_past_its_byte_limit_is_refused_visibly() {
 
 /// The top row's key hint beside a selected session, with the default
 /// prefix.
-const SESSIONS_HINT: &str = "Ctrl+G: sessions";
+const SESSIONS_HINT: &str = support::PALETTE_HINT;
 /// The status a selected session shows: its daemon's status clock never
 /// advances (#107), and the control the monitor holds once input may go.
 const STATUS: &str = "Idle";
@@ -3498,18 +3503,12 @@ fn working(script: &str) -> String {
 }
 const CONTROLLING: &str = "Controlling";
 
-/// The top row with a session selected, as #108 lays it out (owner
-/// decision, 2026-11-14): the label from the left, then fixed slots at the
-/// right edge, each after ` | `: the status (`fields[0]`) in 18 cells, the
-/// control (`fields[1]`) in 15, the key mode, Direct, in 8 (#851) and any
-/// key hint (`fields[2]`).
+/// The status bar with a session selected (#855; chrome is off in these
+/// tests): the label, the status (`fields[0]`), the control (`fields[1]`)
+/// and the key mode, Direct, and any key hint (`fields[2]`) on the right.
 fn session_top_row(cols: usize, label: &str, fields: &[&str]) -> String {
-    let mut slots = format!(" | {:<18} | {:<15} | Direct  ", fields[0], fields[1]);
-    if let Some(hint) = fields.get(2) {
-        slots.push_str(&format!(" | {hint}"));
-    }
-    let width = cols - slots.chars().count();
-    format!("{label:<width$}{slots}")
+    let slots = [fields[0], fields[1], "Direct"];
+    support::status_bar(cols, label, slots, None, fields.get(2).copied())
 }
 
 /// The top row of `label`'s session, selected and controlled by the
@@ -3974,7 +3973,7 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let ended = session_top_row(
         usize::from(COLS),
         "Done",
-        &["Failed (exit 3)", "Ended", SESSIONS_HINT],
+        &["Failed (exit 3)", "", SESSIONS_HINT],
     );
     top_row_is(&mut terminal, &ended);
     assert_eq!(terminal.row(1).trim_end(), "FINAL OUTPUT");
@@ -4953,8 +4952,15 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             listed_with(&terminal, "Unavailable", &format!("fake {held}"));
             enter_on(&mut terminal, slow_id);
             // With a row selected, the top row's error slot says it.
-            let noted = format!("fake {slow_id} | {late} ");
-            whole_frame_shows(&terminal, &noted, |screen| screen.starts_with(&noted));
+            let noted = format!("   {late}");
+            let label = format!("fake {slow_id}");
+            whole_frame_shows(&terminal, &noted, |screen| {
+                screen.starts_with(&label)
+                    && screen
+                        .lines()
+                        .next()
+                        .is_some_and(|top| top.contains(&noted))
+            });
         }
         fs::write(&go, b"").unwrap();
         if explicit {
@@ -4987,14 +4993,21 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
     }
 }
 
+/// The status bar's slots after the label: `status`, `control` and the key
+/// mode, Direct (#855).
+fn bar_slots(status: &str, control: &str) -> String {
+    let bar = support::status_bar(200, "", [status, control, "Direct"], None, None);
+    bar.trim_end().to_owned() + "  "
+}
+
 /// Waits until a whole frame shows `lines` centred below a top row whose
 /// slots read `status` and `control`.
 fn read_only_shows(terminal: &Terminal, status: &str, control: &str, lines: &[&str]) {
     let expected = centred_below("", ROWS, COLS, lines);
-    let slots = format!(" | {status:<18} | {control:<15} | Direct   | {SESSIONS_HINT}");
+    let slots = bar_slots(status, control);
     whole_frame_shows(terminal, &expected, |screen| {
         let (top, below) = screen.split_once('\n').unwrap();
-        top.ends_with(&slots) && below == &expected[1..]
+        top.contains(&slots) && top.ends_with(SESSIONS_HINT) && below == &expected[1..]
     });
 }
 
@@ -6260,10 +6273,12 @@ fn read_only_frame(
     what: &str,
     rows: impl Fn(&[&str]) -> bool,
 ) {
-    let slots = format!(" | {status:<18} | {control:<15} | Direct   | {SESSIONS_HINT}");
+    let slots = bar_slots(status, control);
     whole_frame_shows(terminal, what, |screen| {
         let lines: Vec<_> = screen.lines().collect();
-        lines.len() == usize::from(ROWS) && lines[0].ends_with(&slots) && rows(&lines)
+        let top = lines.first().copied().unwrap_or_default();
+        let shown = top.contains(&slots) && top.ends_with(SESSIONS_HINT);
+        lines.len() == usize::from(ROWS) && shown && rows(&lines)
     });
 }
 
@@ -8567,7 +8582,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     let ended = session_top_row(
         usize::from(COLS),
         "Done",
-        &["Failed (exit 3)", "Ended", SESSIONS_HINT],
+        &["Failed (exit 3)", "", SESSIONS_HINT],
     );
     top_row_is(&mut terminal, &ended);
     glance(&mut terminal, "Failed (exit 3)", "Done");

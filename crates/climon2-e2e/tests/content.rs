@@ -26,7 +26,7 @@ use support::{
 };
 
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
 
 /// Replays every recording of `script` to a packaged hub monitor of 120 by
 /// 30 cells showing the session it controls, and holds its terminal to

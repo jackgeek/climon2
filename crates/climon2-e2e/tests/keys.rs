@@ -25,7 +25,7 @@ fn configure(package: &Package) {
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),
-        "version = 1\nfirst_run_hint_shown = true\n",
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
     )
     .unwrap();
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
@@ -76,9 +76,8 @@ fn monitor(package: &Package, mode: &str, hint: &str) -> Terminal {
 
 /// Waits until the top row shows Alpha controlled in `mode` with `hint`.
 fn top_row(terminal: &mut Terminal, mode: &str, hint: &str) {
-    let slots = format!(" | Running            | Controlling     | {mode:<8} | {hint}");
-    let width = usize::from(COLS) - slots.chars().count();
-    let expected = format!("{:<width$}{slots}", "Alpha");
+    let fields = ["Running", "Controlling", mode];
+    let expected = support::status_bar(usize::from(COLS), "Alpha", fields, None, Some(hint));
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
             screen.lines().next() == Some(expected.as_str()) && screen.contains("RAW")
@@ -125,9 +124,9 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+G: sessions");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
     terminal.send("\x1d2").unwrap();
-    let prefixed = "Ctrl+5 then G: sessions";
+    let prefixed = "Ctrl+5 then P: commands";
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x07").unwrap();
     received(&package, b"\x07");
@@ -142,7 +141,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     received(&package, b"\x07a");
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x1d1").unwrap();
-    top_row(&mut terminal, "Direct", "Ctrl+G: sessions");
+    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
     terminal.send("\x07").unwrap();
     listed_then_closed(&mut terminal);
     terminal.send("\x1d\x07").unwrap();
@@ -224,7 +223,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+G: sessions");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
     terminal.send("\x10").unwrap();
     let palette = entry("Command palette", "Ctrl+P, Ctrl+5 then P");
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
@@ -239,7 +238,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
     terminal.send("\x1b[B\r").unwrap();
     palette_closed(&mut terminal);
-    let hint = "Ctrl+5 then G: sessions";
+    let hint = "Ctrl+5 then P: commands";
     top_row(&mut terminal, "Prefixed", hint);
 
     terminal.send("\x1dp").unwrap();
@@ -250,7 +249,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
     terminal.send("\x1b[<0;40;6M\x1b[<0;40;6m").unwrap();
     palette_closed(&mut terminal);
-    top_row(&mut terminal, "Direct", "Ctrl+G: sessions");
+    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
 
     terminal.send("\x10send next").unwrap();
     palette_shows(&mut terminal, "send next", &["Send next key to session"]);

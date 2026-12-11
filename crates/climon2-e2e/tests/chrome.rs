@@ -95,7 +95,10 @@ fn rows_are(terminal: &Terminal, expected: &[String]) {
 fn drawer() -> Vec<String> {
     let inner = usize::from(COLS) - 2;
     let title = format!("─ Alpha {} {HINT} ─", "─".repeat(inner - 27));
-    let slots = format!("{:<18}   {:<15}   {:<8}", " Running ", "Controlling", "Direct");
+    let slots = format!(
+        "{:<18}   {:<15}   {:<8}",
+        " Running ", "Controlling", "Direct"
+    );
     vec![
         format!("╭{title}╮"),
         format!("│ {slots:<width$} │", width = inner - 2),
@@ -198,7 +201,10 @@ fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
     sized(&package, &terminal, 5);
     terminal.resize(3, COLS).unwrap();
     give_up::wait_for("the too-small screen", || {
-        terminal.row(0).starts_with("Terminal too small").then_some(())
+        terminal
+            .row(0)
+            .starts_with("Terminal too small")
+            .then_some(())
     });
     exited(terminal);
     assert!(preferences(&package).contains("chrome = true"));

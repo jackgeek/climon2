@@ -25,7 +25,7 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 120;
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {
