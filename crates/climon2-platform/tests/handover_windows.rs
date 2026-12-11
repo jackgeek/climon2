@@ -139,7 +139,8 @@ fn a_value_that_names_no_two_handles_is_refused() {
 }
 
 /// A value that names a file in the listener's place, or a listener in the
-/// lock's, is refused, and each handle stays open.
+/// lock's, is refused, and so is one that names a handle twice, before
+/// either place is checked; each handle stays open.
 #[test]
 fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     use std::os::windows::io::AsRawSocket;
@@ -149,12 +150,14 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let _held = held(&lock);
     let file = fs::File::open(env::current_exe().unwrap()).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let (file_handle, socket) = (
+    let other = fs::File::open(env::current_exe().unwrap()).unwrap();
+    let (file_handle, other_handle, socket) = (
         file.as_raw_handle() as usize,
+        other.as_raw_handle() as usize,
         listener.as_raw_socket() as usize,
     );
 
-    let error = refused(&format!("{file_handle},{file_handle}"), &lock);
+    let error = refused(&format!("{file_handle},{other_handle}"), &lock);
     assert!(
         error.to_string().contains("not a listening TCP socket"),
         "{error}"
@@ -164,9 +167,18 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
         error.to_string().contains("does not hold the lock"),
         "{error}"
     );
+    let error = refused(&format!("{socket},{socket},{file_handle}"), &lock);
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("does not name a listener and a lock"),
+        "{error}"
+    );
 
-    // Both stay open: the file can be read and the listener takes a dial.
+    // All stay open: the files can be read and the listener takes a dial.
     assert!(file.metadata().is_ok());
+    assert!(other.metadata().is_ok());
     let address = listener.local_addr().unwrap();
     let _dial = TcpStream::connect(address).unwrap();
     listener.accept().unwrap();
