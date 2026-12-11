@@ -1,0 +1,515 @@
+//! The test timing rules of `AGENTS.md`, checked on one source file: test
+//! code uses no real clock and no real timer, and give-up code, the one
+//! place that may, is held to a limit that only ends a hung test.
+
+#[path = "timing_limits.rs"]
+mod limits;
+
+use crate::sources::{test_only, tests_path};
+use limits::{Class, Consts, GIVE_UP, Limit, Scope, UNKNOWN, tail};
+use std::path::Path;
+use syn::{BinOp, Expr, spanned::Spanned, visit::Visit};
+
+/// One kind of fault; the baseline counts each kind for each file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rule {
+    /// Test code outside give-up code reads the real clock or sets a real
+    /// timer.
+    RealTime,
+    /// A public function of give-up code takes a time: its caller could
+    /// choose a short limit.
+    GiveUpParameter,
+    /// Give-up code holds real time against a limit, or waits with a
+    /// timeout outside a poll, that is not a constant of its file of at
+    /// least 60 s.
+    GiveUpLimit,
+    /// Give-up code sleeps outside the `loop` or `while` that polls.
+    GiveUpSleep,
+}
+
+impl Rule {
+    pub const ALL: [Rule; 4] = [
+        Rule::RealTime,
+        Rule::GiveUpParameter,
+        Rule::GiveUpLimit,
+        Rule::GiveUpSleep,
+    ];
+
+    /// The rule's name in the baseline.
+    pub fn name(self) -> &'static str {
+        [
+            "real-time",
+            "give-up-parameter",
+            "give-up-limit",
+            "give-up-sleep",
+        ][self as usize]
+    }
+
+    /// The sentence of `AGENTS.md` a fault of this kind breaks, and what
+    /// mends it.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Rule::RealTime => {
+                "\"Tests use no real timers.\" Move a clock the test owns to make time \
+                 pass, and wait for an effect with `wait_for` of a `give_up.rs`."
+            }
+            Rule::GiveUpParameter => {
+                "\"The only real timer is the give-up limit in a `give_up.rs`\": its \
+                 public functions take no `Duration` or `Instant`, so that no test \
+                 chooses a shorter limit."
+            }
+            Rule::GiveUpLimit => {
+                "\"The only real timer is the give-up limit in a `give_up.rs`\": name \
+                 the limit as a constant of that file of at least 60 s, so that a \
+                 starved test is never failed."
+            }
+            Rule::GiveUpSleep => {
+                "\"The only real timer is the give-up limit in a `give_up.rs`\": a sleep \
+                 there is the pause between polls, inside the `loop` or `while`."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Violation {
+    pub path: String,
+    pub line: usize,
+    pub rule: Rule,
+    pub detail: String,
+}
+
+/// A source file by its path in the repository, `/` between its parts.
+pub struct Source<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+    /// Whether its crate exists only for tests, so that all of it is test
+    /// code.
+    pub support: bool,
+}
+
+impl Source<'_> {
+    /// Whether every item of the file is test code.
+    fn all_tests(&self) -> bool {
+        self.support || tests_path(Path::new(self.path))
+    }
+
+    /// Whether the file is give-up code: a `give_up.rs` among test code.
+    fn gives_up(&self) -> bool {
+        let named = Path::new(self.path).file_name();
+        named.is_some_and(|name| name == "give_up.rs") && self.all_tests()
+    }
+}
+
+/// Each fault in the test code of `source`: a file under a `tests` folder
+/// or in a test-support crate is test code throughout, and any other only
+/// inside a `mod tests` or a `cfg(test)` module.
+pub fn violations(source: &Source) -> Vec<Violation> {
+    let file = syn::parse_file(source.text)
+        .unwrap_or_else(|error| panic!("{} is not Rust: {error}", source.path));
+    let mut found = Vec::new();
+    if source.gives_up() {
+        let mut walker = GiveUp {
+            consts: &Consts::of(&file),
+            file: source.path,
+            frame: Frame::default(),
+            found: &mut found,
+        };
+        walker.visit_file(&file);
+    } else {
+        let mut walker = RealTime {
+            file: source.path,
+            found: &mut found,
+        };
+        for item in test_items(source, &file.items) {
+            walker.visit_item(item);
+        }
+    }
+    found.sort_by_key(|fault| (fault.line, fault.rule));
+    found
+}
+
+/// The items of `source` that are test code.
+fn test_items<'a>(source: &Source, items: &'a [syn::Item]) -> Vec<&'a syn::Item> {
+    if source.all_tests() {
+        return items.iter().collect();
+    }
+    let mut found = Vec::new();
+    test_modules(items, &mut found);
+    found
+}
+
+fn test_modules<'a>(items: &'a [syn::Item], found: &mut Vec<&'a syn::Item>) {
+    for item in items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.ident == "tests" || test_only(&module.attrs) {
+            found.push(item);
+        } else if let Some((_, inner)) = &module.content {
+            test_modules(inner, found);
+        }
+    }
+}
+
+/// The calls that read the real clock or set a real timer, whatever they
+/// are called on. `Instant::now` and `SystemTime::now` are found as paths.
+const TIMERS: &[&str] = &[
+    "elapsed",
+    "sleep",
+    "sleep_ms",
+    "sleep_until",
+    "park_timeout",
+    "park_timeout_ms",
+    "recv_timeout",
+    "recv_deadline",
+    "wait_timeout",
+    "wait_timeout_while",
+    "wait_timeout_ms",
+    "set_read_timeout",
+    "set_write_timeout",
+    "connect_timeout",
+    "WaitForSingleObject",
+];
+
+/// The `libc` calls that do.
+const LIBC_TIMERS: &[&str] = &["nanosleep", "alarm", "clock_gettime", "poll"];
+
+/// The calls whose last argument may say that there is no timer, and the
+/// ways it says so.
+const OPTIONAL: &[&str] = &[
+    "set_read_timeout",
+    "set_write_timeout",
+    "poll",
+    "WaitForSingleObject",
+];
+const NO_TIMER: &[&str] = &["None", "0", "-1", "INFINITE"];
+
+/// Whether a call of `name` in `owner` with `args` uses real time.
+fn timed(owner: Option<&str>, name: &str, args: &[&Expr]) -> bool {
+    let timer = TIMERS.contains(&name) || (owner == Some("libc") && LIBC_TIMERS.contains(&name));
+    let untimed = OPTIONAL.contains(&name)
+        && args
+            .last()
+            .is_some_and(|last| NO_TIMER.contains(&text(*last).as_str()));
+    timer && !untimed
+}
+
+/// Whether `path` names a reading of the real clock.
+fn reads_clock(path: &syn::Path) -> bool {
+    matches!(
+        tail(path),
+        (Some(owner), name) if name == "now" && (owner == "Instant" || owner == "SystemTime")
+    )
+}
+
+/// Rule 1: every use of real time in test code.
+struct RealTime<'a> {
+    file: &'a str,
+    found: &'a mut Vec<Violation>,
+}
+
+impl RealTime<'_> {
+    fn called(&mut self, (owner, name): (Option<&str>, &str), args: &[&Expr], line: usize) {
+        if timed(owner, name, args) {
+            self.report(line, format!("`{name}` uses real time"));
+        }
+    }
+
+    fn report(&mut self, line: usize, detail: String) {
+        self.found.push(Violation {
+            path: self.file.to_owned(),
+            line,
+            rule: Rule::RealTime,
+            detail,
+        });
+    }
+}
+
+impl<'ast> Visit<'ast> for RealTime<'_> {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        if reads_clock(path) {
+            let line = path.span().start().line;
+            self.report(line, format!("`{}` reads the real clock", text(path)));
+        }
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(function) = &*call.func {
+            let (owner, name) = tail(&function.path);
+            let args: Vec<&Expr> = call.args.iter().collect();
+            let line = function.span().start().line;
+            self.called((owner.as_deref(), &name), &args, line);
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let args: Vec<&Expr> = call.args.iter().collect();
+        let line = call.method.span().start().line;
+        self.called((None, &call.method.to_string()), &args, line);
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        for argument in arguments(call.tokens.clone()) {
+            self.visit_expr(&argument);
+        }
+    }
+}
+
+/// The waiting calls give-up code may make, each with the place of its
+/// timeout from the end of its arguments.
+const WAITS: &[(&str, usize)] = &[
+    ("recv_timeout", 0),
+    ("recv_deadline", 0),
+    ("wait_timeout", 0),
+    ("wait_timeout_ms", 0),
+    ("wait_timeout_while", 1),
+    ("park_timeout", 0),
+    ("set_read_timeout", 0),
+    ("set_write_timeout", 0),
+    ("connect_timeout", 0),
+];
+
+const SLEEPS: &[&str] = &["sleep", "sleep_ms", "sleep_until"];
+
+/// What is in scope at one point of give-up code.
+#[derive(Default)]
+struct Frame {
+    /// Each `let` and closure parameter in scope, innermost last.
+    env: Vec<(String, Class)>,
+    /// How many `loop` and `while` bodies enclose this point.
+    loops: usize,
+}
+
+/// Rule 2: what give-up code may do with real time.
+struct GiveUp<'a> {
+    consts: &'a Consts,
+    file: &'a str,
+    frame: Frame,
+    found: &'a mut Vec<Violation>,
+}
+
+impl GiveUp<'_> {
+    fn classify(&self, expr: &Expr) -> Class {
+        let scope = Scope {
+            consts: self.consts,
+            env: &self.frame.env,
+            depth: 0,
+        };
+        scope.classify(expr)
+    }
+
+    /// Walks a function's body with none of its caller's locals in scope.
+    fn function(
+        &mut self,
+        (visibility, signature): (&syn::Visibility, &syn::Signature),
+        body: impl FnOnce(&mut Self),
+    ) {
+        let typed = signature.inputs.iter().filter_map(|input| match input {
+            syn::FnArg::Typed(typed) => Some(typed),
+            syn::FnArg::Receiver(_) => None,
+        });
+        for parameter in typed {
+            if !matches!(visibility, syn::Visibility::Inherited) {
+                self.parameter(&signature.ident, parameter);
+            }
+        }
+        let outer = std::mem::take(&mut self.frame);
+        body(self);
+        self.frame = outer;
+    }
+
+    /// A public function's parameter: a time lets the caller choose the
+    /// limit.
+    fn parameter(&mut self, function: &syn::Ident, parameter: &syn::PatType) {
+        let kind = text(&*parameter.ty);
+        let time = ["Duration", "Instant", "SystemTime"];
+        if time.iter().any(|time| kind.contains(time)) {
+            let line = parameter.span().start().line;
+            let detail = format!("public `{function}` takes a `{kind}`");
+            self.report(Rule::GiveUpParameter, line, detail);
+        }
+    }
+
+    /// Holds `limit` to the give-up limit.
+    fn check(&mut self, limit: Limit, line: usize, what: &str) {
+        let detail = match limit {
+            Limit::Span(seconds) if seconds >= GIVE_UP => return,
+            Limit::Span(seconds) => {
+                let seconds = (seconds * 1000.0).round() / 1000.0;
+                format!("{what} is {seconds} s")
+            }
+            Limit::Number(_) | Limit::Unresolved => {
+                format!("{what} is no constant of this file")
+            }
+        };
+        self.report(Rule::GiveUpLimit, line, detail);
+    }
+
+    fn report(&mut self, rule: Rule, line: usize, detail: String) {
+        self.found.push(Violation {
+            path: self.file.to_owned(),
+            line,
+            rule,
+            detail,
+        });
+    }
+
+    /// Real time on one side of a comparison and a limit on the other, in
+    /// either direction: asserted or branched on, it decides when a test
+    /// is given up.
+    fn compare(&mut self, binary: &syn::ExprBinary) {
+        if !orders(&binary.op) {
+            return;
+        }
+        let (limit, bound) = match (self.classify(&binary.left), self.classify(&binary.right)) {
+            (Class::Time, Class::Limit(limit)) => (limit, &binary.right),
+            (Class::Limit(limit), Class::Time) => (limit, &binary.left),
+            _ => return,
+        };
+        let line = binary.span().start().line;
+        self.check(limit, line, &format!("the bound `{}`", text(&**bound)));
+    }
+
+    /// A sleep, or a wait with a timeout: outside a poll the one is a
+    /// fault and the other is held to the give-up limit.
+    fn called(&mut self, name: &str, args: &[&Expr], line: usize) {
+        if self.frame.loops > 0 {
+            return;
+        }
+        if SLEEPS.contains(&name) {
+            let detail = format!("`{name}` outside a polling `loop` or `while`");
+            self.report(Rule::GiveUpSleep, line, detail);
+        }
+        let waits = WAITS.iter().find(|(wait, _)| *wait == name);
+        if let Some(timeout) = waits.and_then(|(_, back)| args.iter().rev().nth(*back)) {
+            let limit = self.classify(timeout).limit();
+            let what = format!("the timeout `{}` of `{name}`", text(*timeout));
+            self.check(limit, line, &what);
+        }
+    }
+
+    fn scoped(&mut self, walk: impl FnOnce(&mut Self)) {
+        let mark = self.frame.env.len();
+        walk(self);
+        self.frame.env.truncate(mark);
+    }
+
+    fn looped(&mut self, body: impl FnOnce(&mut Self)) {
+        self.frame.loops += 1;
+        body(self);
+        self.frame.loops -= 1;
+    }
+}
+
+/// Whether `op` puts its sides in order.
+fn orders(op: &BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_)
+    )
+}
+
+/// What `tokens` are in their file, on one line.
+fn text(tokens: &impl Spanned) -> String {
+    let written = tokens.span().source_text().unwrap_or_default();
+    written.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The name a simple pattern binds.
+fn name(pattern: &syn::Pat) -> Option<String> {
+    match pattern {
+        syn::Pat::Ident(ident) => Some(ident.ident.to_string()),
+        syn::Pat::Type(typed) => name(&typed.pat),
+        _ => None,
+    }
+}
+
+/// The arguments of a macro call that read as expressions: `assert!`,
+/// `format!` and their like hide code from `syn`.
+fn arguments(tokens: proc_macro2::TokenStream) -> Vec<Expr> {
+    let mut parts = vec![proc_macro2::TokenStream::new()];
+    for token in tokens {
+        match &token {
+            proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ',' => {
+                parts.push(proc_macro2::TokenStream::new());
+            }
+            _ => parts.last_mut().expect("a part").extend([token]),
+        }
+    }
+    let parsed = parts.into_iter().map(syn::parse2);
+    parsed.filter_map(Result::ok).collect()
+}
+
+impl<'ast> Visit<'ast> for GiveUp<'_> {
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.function((&item.vis, &item.sig), |walker| {
+            syn::visit::visit_item_fn(walker, item);
+        });
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.function((&item.vis, &item.sig), |walker| {
+            syn::visit::visit_impl_item_fn(walker, item);
+        });
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        self.scoped(|walker| syn::visit::visit_block(walker, block));
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        syn::visit::visit_local(self, local);
+        if let (Some(name), Some(init)) = (name(&local.pat), &local.init) {
+            let class = self.classify(&init.expr);
+            self.frame.env.push((name, class));
+        }
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        self.scoped(|walker| {
+            let hidden = closure.inputs.iter().filter_map(name);
+            walker.frame.env.extend(hidden.map(|name| (name, UNKNOWN)));
+            syn::visit::visit_expr_closure(walker, closure);
+        });
+    }
+
+    fn visit_expr_loop(&mut self, looping: &'ast syn::ExprLoop) {
+        self.looped(|walker| syn::visit::visit_expr_loop(walker, looping));
+    }
+
+    fn visit_expr_while(&mut self, looping: &'ast syn::ExprWhile) {
+        self.visit_expr(&looping.cond);
+        self.looped(|walker| walker.visit_block(&looping.body));
+    }
+
+    fn visit_expr_binary(&mut self, binary: &'ast syn::ExprBinary) {
+        self.compare(binary);
+        syn::visit::visit_expr_binary(self, binary);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(function) = &*call.func {
+            let (_, name) = tail(&function.path);
+            let args: Vec<&Expr> = call.args.iter().collect();
+            self.called(&name, &args, function.span().start().line);
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let args: Vec<&Expr> = call.args.iter().collect();
+        let line = call.method.span().start().line;
+        self.called(&call.method.to_string(), &args, line);
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        for argument in arguments(call.tokens.clone()) {
+            self.visit_expr(&argument);
+        }
+    }
+}
