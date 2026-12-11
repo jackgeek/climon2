@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>Hostile page</title>
+<p>Open as <code>http://localhost:PORT/hostile?target=https://the-tunnel-address</code>. Attacks the target from this other origin.</p>
+<pre id=out></pre>
+<script>
+const target = new URLSearchParams(location.search).get('target'), out = document.getElementById('out');
+const say = (n, d) => out.textContent += n + ': ' + JSON.stringify(d, null, 1) + '\n';
+(async () => {
+  for (const [n, init] of [['get', {}], ['post', { method: 'POST', body: 'x' }], ['get-cred', { credentials: 'include' }]])
+    try { say(n, await (await fetch(target + '/echo', init)).json()); } catch (e) { say(n, String(e)); }
+  const ws = new WebSocket(target.replace(/^http/, 'ws') + '/ws?mode=hostile');
+  ws.onmessage = m => { say('ws', JSON.parse(m.data)); ws.close(); }; ws.onerror = () => say('ws', 'error'); ws.onclose = e => say('ws-close', e.code);
+})();
+</script>

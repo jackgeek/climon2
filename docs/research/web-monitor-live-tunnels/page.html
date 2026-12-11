@@ -1,0 +1,74 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<link rel=manifest href=/manifest.json><meta name=apple-mobile-web-app-capable content=yes>
+<title>Tunnel probe</title>
+<style>body{font:15px system-ui;margin:1em}button{font-size:16px;margin:.3em 0;padding:.6em;display:block;width:100%}pre{white-space:pre-wrap;word-break:break-all;background:#eee;padding:.5em}</style>
+<h3>Tunnel probe</h3>
+<button onclick="run(basics)">1. Basics (headers, UA, same-origin WebSocket)</button>
+<button onclick="run(keyCheck)">2. Stored ECDSA key (press again after reload / next day)</button>
+<button onclick="run(passkeyCreate)">3. Create passkey</button>
+<button onclick="run(passkeyUse)">4. Use passkey</button>
+<button onclick="run(()=>longWs('idle'))">5. Idle WebSocket (leave open)</button>
+<button onclick="run(()=>longWs('busy'))">6. Busy WebSocket, 1 msg / 20 s (leave open)</button>
+<pre id=out></pre>
+<script>
+const out = document.getElementById('out');
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+function say(name, data) {
+  const rec = { name, data };
+  out.textContent = JSON.stringify(rec, null, 1) + "\n" + out.textContent;
+  fetch('/report', { method: 'POST', body: JSON.stringify(rec), keepalive: true }).catch(() => {});
+}
+async function run(f) { try { await f(); } catch (e) { say('error', String(e && e.name) + ': ' + String(e && e.message)); } }
+const wsUrl = q => location.origin.replace(/^http/, 'ws') + '/ws' + q;
+
+async function basics() {
+  const uad = navigator.userAgentData;
+  const high = uad && uad.getHighEntropyValues ? await uad.getHighEntropyValues(['model', 'platform', 'platformVersion', 'fullVersionList']).catch(e => String(e)) : null;
+  say('env', { origin: location.origin, secure: isSecureContext, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    ua: navigator.userAgent, platform: navigator.platform, uaData: high, webauthn: !!window.PublicKeyCredential,
+    uvpa: window.PublicKeyCredential ? await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(e => String(e)) : null,
+    persisted: navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null });
+  say('fetch-get', await (await fetch('/echo')).json());
+  say('fetch-post', await (await fetch('/echo', { method: 'POST', body: 'x' })).json());
+  await new Promise((res, rej) => { const ws = new WebSocket(wsUrl('?mode=basic'));
+    ws.onmessage = m => { say('ws-hello', JSON.parse(m.data)); ws.close(); res(); }; ws.onerror = () => rej(new Error('ws error')); });
+}
+
+const db = () => new Promise((res, rej) => { const r = indexedDB.open('probe', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idb = (mode, f) => db().then(d => new Promise((res, rej) => { const q = f(d.transaction('k', mode).objectStore('k')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+async function keyCheck() {
+  let rec = await idb('readonly', s => s.get('ecdsa'));
+  const fresh = !rec;
+  if (fresh) {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    rec = { kp, created: new Date().toISOString(), pub: b64(await crypto.subtle.exportKey('raw', kp.publicKey)) };
+    await idb('readwrite', s => s.put(rec, 'ecdsa'));
+  }
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, rec.kp.privateKey, new TextEncoder().encode('probe'));
+  let exportable; try { await crypto.subtle.exportKey('pkcs8', rec.kp.privateKey); exportable = true; } catch (e) { exportable = 'refused: ' + e.name; }
+  say('ecdsa-key', { fresh, created: rec.created, pub: rec.pub, signed: sig.byteLength, extractableFlag: rec.kp.privateKey.extractable, exportable,
+    persistGranted: navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : null });
+}
+
+async function passkeyCreate() {
+  const c = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'Tunnel probe', id: location.hostname }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'probe', displayName: 'Probe' },
+    challenge: crypto.getRandomValues(new Uint8Array(32)), pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' } } });
+  localStorage.passkeyId = b64(c.rawId);
+  say('passkey-create', { rpId: location.hostname, id: b64(c.rawId), attachment: c.authenticatorAttachment, transports: c.response.getTransports && c.response.getTransports(),
+    clientData: JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)) });
+}
+async function passkeyUse() {
+  const c = await navigator.credentials.get({ publicKey: { rpId: location.hostname, challenge: crypto.getRandomValues(new Uint8Array(32)), userVerification: 'required' } });
+  say('passkey-use', { id: b64(c.rawId), sameAsCreated: b64(c.rawId) === localStorage.passkeyId, attachment: c.authenticatorAttachment,
+    clientData: JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)) });
+}
+
+function longWs(mode) {
+  const t0 = Date.now(), ws = new WebSocket(wsUrl('?mode=' + mode)); let n = 0, timer;
+  ws.onopen = () => { say('ws-' + mode + '-open', {}); if (mode === 'busy') timer = setInterval(() => ws.send('m' + ++n), 20000); };
+  ws.onclose = e => { clearInterval(timer); say('ws-' + mode + '-close', { seconds: (Date.now() - t0) / 1000, code: e.code, reason: e.reason, clean: e.wasClean, sent: n }); };
+}
+</script>
