@@ -48,8 +48,10 @@ impl Device {
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
     ) -> Self {
+        let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
             screen: Screen::new(size, keymap, hints),
+            palette: command_palette::CommandPalette::new(offered.collect(), search),
             introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
             links: links::LinksDialog::new(prefix),
             selector: Selector::new(prefix, hints, search),
@@ -306,7 +308,17 @@ impl Interface {
             .monitor
             .strip(device.selector.highlighted(&rows).as_ref());
         device.selector.show_strip(strip.is_some());
+        let monitor = &self.monitor;
+        let (keymap, mode) = (&self.keymap, self.mode);
+        let available = |command, context: &Context| monitor.available(command, context);
+        let keys = |command| keymap.spelled(command, mode);
         let scene = Scene {
+            palette: &device.palette,
+            palette_look: command_palette::Look {
+                theme: device.colours.theme(),
+                available: &available,
+                keys: &keys,
+            },
             introduction: &device.introduction,
             links: &device.links,
             relays: &relays,

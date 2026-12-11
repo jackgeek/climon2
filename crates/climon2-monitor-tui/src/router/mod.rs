@@ -103,6 +103,9 @@ pub(crate) struct Router {
     mode: KeyMode,
     /// A lone prefix waits for the key after it.
     pending: bool,
+    /// The next key goes to the session unchanged: Send next key to
+    /// session ran from the palette (#852).
+    sending: bool,
     scan: Scan,
     /// The Escape that began the current sequence already reached the
     /// application.
@@ -196,6 +199,7 @@ impl Router {
             keymap,
             mode,
             pending: false,
+            sending: false,
             scan: Scan::Ground,
             released: false,
         }
@@ -219,6 +223,14 @@ impl Router {
     /// discarded.
     pub(crate) fn retarget(&mut self) {
         self.pending = false;
+        self.sending = false;
+    }
+
+    /// Send next key to session (#852): the next key after this read goes
+    /// to the session unchanged, whatever it is bound to. A target change
+    /// or a paste first discards it, as it does a pending prefix.
+    pub(crate) fn send_next(&mut self) {
+        self.sending = true;
     }
 
     /// After a read whose keys go to an application: a lone Escape it ended
@@ -251,6 +263,7 @@ impl Router {
     /// A paste that begins after a pending prefix discards it: it is
     /// [`Begin::Prefixed`], and no prefix is pending after it.
     fn pasted_after(&mut self, mut pasted: Pasted) -> Pasted {
+        self.sending = false;
         if std::mem::take(&mut self.pending) {
             pasted.begin = Begin::Prefixed(self.prefix);
         }
@@ -258,8 +271,18 @@ impl Router {
     }
 
     /// Applies the prefix and the key mode, as the registry resolves the
-    /// key; a key it cannot name is no command's.
+    /// key; a key it cannot name is no command's. A key Send next key
+    /// awaits goes to the session as it is.
     fn key(&mut self, key: Key) -> Option<Routed> {
+        if std::mem::take(&mut self.sending) {
+            return Some(Routed::Key(key));
+        }
+        self.resolved(key)
+    }
+
+    /// What `key` does as the registry resolves it in the key mode, after
+    /// any pending prefix.
+    fn resolved(&mut self, key: Key) -> Option<Routed> {
         let pending = std::mem::take(&mut self.pending);
         let resolved = decode(&key).map_or(
             [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],
@@ -447,6 +470,29 @@ mod tests {
         );
         prefixed.switch(KeyMode::Direct);
         assert_eq!(prefixed.read(b"\x13"), [drawer]);
+    }
+
+    /// KEY-07 (pure input-router supplement, #852): after Send next key to
+    /// session, the next key reaches the session unchanged, a command's key
+    /// or the prefix included, and only that key; a target change or a
+    /// paste discards it first.
+    #[test]
+    fn send_next_key_passes_one_key_through_unchanged() {
+        let mut direct = router("Ctrl+]");
+        direct.send_next();
+        assert_eq!(
+            direct.read(b"\x10\x10"),
+            [bytes(b"\x10"), consumer(ConsumerCommand::Palette)]
+        );
+        direct.send_next();
+        assert_eq!(direct.read(b"\x1d"), typed(b"\x1d"));
+        assert_eq!(direct.read(b"\x1dx"), [EXIT]);
+        direct.send_next();
+        direct.retarget();
+        assert_eq!(direct.read(b"\x10"), [consumer(ConsumerCommand::Palette)]);
+        direct.send_next();
+        let pasted = direct.read(b"\x1b[200~p\x1b[201~\x10");
+        assert_eq!(pasted[1], consumer(ConsumerCommand::Palette));
     }
 
     /// INP-01 (pure input-router supplement): a doubled prefix is one literal
