@@ -55,7 +55,10 @@ fn received(package: &Package, expected: &[u8]) {
         assert!(
             Instant::now() < deadline,
             "received {:?}",
-            fs::read(&path).unwrap_or_default().escape_ascii().to_string()
+            fs::read(&path)
+                .unwrap_or_default()
+                .escape_ascii()
+                .to_string()
         );
         thread::sleep(Duration::from_millis(20));
     }

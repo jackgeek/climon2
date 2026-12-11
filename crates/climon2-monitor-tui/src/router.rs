@@ -715,13 +715,19 @@ mod tests {
         let drawer = consumer(ConsumerCommand::SessionsDrawer);
         let next = library(LibraryCommand::NextSession);
         let mut direct = router("Ctrl+]");
-        assert_eq!(direct.read(b"\x13\x1b[1;3B"), [drawer.clone(), next.clone()]);
+        assert_eq!(
+            direct.read(b"\x13\x1b[1;3B"),
+            [drawer.clone(), next.clone()]
+        );
         assert_eq!(direct.read(b"\x1d\x13"), typed(b"\x13"));
         assert_eq!(direct.read(b"\x1d\x1b[1;3B"), [bytes(b"\x1b[1;3B")]);
         assert_eq!(direct.read(b"\x1d\x1b[B"), std::slice::from_ref(&next));
         let mut prefixed = moded("Ctrl+]", KeyMode::Prefixed);
         assert_eq!(prefixed.read(b"\x13"), typed(b"\x13"));
-        assert_eq!(prefixed.read(b"\x1d\x13\x1d\x1b[1;3B"), [drawer.clone(), next]);
+        assert_eq!(
+            prefixed.read(b"\x1d\x13\x1d\x1b[1;3B"),
+            [drawer.clone(), next]
+        );
         prefixed.switch(KeyMode::Direct);
         assert_eq!(prefixed.read(b"\x13"), [drawer]);
     }

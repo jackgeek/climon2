@@ -17,8 +17,8 @@ use climon2_monitor::{
     },
 };
 use common::*;
-use std::time::Instant;
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 const DIRECT: KeyMode = KeyMode::Direct;
 const PREFIXED: KeyMode = KeyMode::Prefixed;
@@ -98,7 +98,12 @@ fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
     }
     let keymap = keymap();
     for typed in vocabulary() {
-        for (mode, pending) in [(DIRECT, false), (DIRECT, true), (PREFIXED, false), (PREFIXED, true)] {
+        for (mode, pending) in [
+            (DIRECT, false),
+            (DIRECT, true),
+            (PREFIXED, false),
+            (PREFIXED, true),
+        ] {
             if let Resolved::Run(ran) = keymap.resolve(mode, pending, typed) {
                 assert!(all.contains(&ran), "{typed}");
                 let has = keymap.keys(ran).iter().any(|(each, _)| *each == typed);
@@ -115,8 +120,8 @@ fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
 #[test]
 fn key_11_every_default_key_is_browser_safe() {
     let safe = [
-        "Ctrl+B", "Ctrl+E", "Ctrl+F", "Ctrl+G", "Ctrl+K", "Ctrl+L", "Ctrl+O", "Ctrl+P",
-        "Ctrl+R", "Ctrl+S", "Ctrl+U", "Ctrl+Y", "Ctrl+5", "Ctrl+6", "Ctrl+7",
+        "Ctrl+B", "Ctrl+E", "Ctrl+F", "Ctrl+G", "Ctrl+K", "Ctrl+L", "Ctrl+O", "Ctrl+P", "Ctrl+R",
+        "Ctrl+S", "Ctrl+U", "Ctrl+Y", "Ctrl+5", "Ctrl+6", "Ctrl+7",
     ];
     let arrows = ["Alt+Up", "Alt+Down", "Alt+Left", "Alt+Right"];
     let keymap = keymap();
@@ -211,7 +216,11 @@ fn key_01_each_mode_follows_the_routing_table() {
         (DIRECT, true, "Ctrl+]", Resolved::Send),
         (PREFIXED, true, "Ctrl+]", Resolved::Send),
     ] {
-        let typed = if typed == "Ctrl+]" { prefix } else { key(typed) };
+        let typed = if typed == "Ctrl+]" {
+            prefix
+        } else {
+            key(typed)
+        };
         assert_eq!(
             keymap.resolve(mode, pending, typed),
             expected,
@@ -268,10 +277,7 @@ fn key_02_a_letter_names_its_key_and_shift_is_another_binding() {
 fn a_setting_takes_its_key_from_a_default() {
     let keymap = keymap_with("Ctrl+]", &[("bell.toggle", &["Ctrl+G", "B"])]);
     assert_eq!(shown(&keymap, "bell.toggle"), ["Ctrl+G", "B"]);
-    assert_eq!(
-        keymap.keys(command("bell.toggle"))[0].1,
-        Source::Settings
-    );
+    assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Settings);
     assert_eq!(shown(&keymap, "sessions.large"), ["G"]);
     assert_eq!(
         keymap.resolve(DIRECT, false, key("Ctrl+G")),
@@ -295,9 +301,17 @@ fn an_elements_own_keys_act_only_inside_it() {
         (Scope::AnnotationsDrawer, "Ctrl+R", "session.revert_field"),
         (Scope::Placeholder, "t", "session.take_control"),
     ] {
-        assert_eq!(keymap.local(scope, key(typed)), Some(command(id)), "{typed}");
+        assert_eq!(
+            keymap.local(scope, key(typed)),
+            Some(command(id)),
+            "{typed}"
+        );
         for (mode, pending) in [(DIRECT, false), (DIRECT, true), (PREFIXED, true)] {
-            assert_ne!(keymap.resolve(mode, pending, key(typed)), run(id), "{typed}");
+            assert_ne!(
+                keymap.resolve(mode, pending, key(typed)),
+                run(id),
+                "{typed}"
+            );
         }
     }
     assert_eq!(keymap.local(Scope::LinksDialog, key("x")), None);
@@ -321,13 +335,19 @@ fn an_elements_own_keys_act_only_inside_it() {
 fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
     let keymap = keymap();
     let spelled = |id: &str, mode| keymap.spelled(command(id), mode);
-    assert_eq!(spelled("sessions.large", DIRECT), ["Ctrl+G", "Ctrl+5 then G"]);
+    assert_eq!(
+        spelled("sessions.large", DIRECT),
+        ["Ctrl+G", "Ctrl+5 then G"]
+    );
     assert_eq!(
         spelled("sessions.large", PREFIXED),
         ["Ctrl+5 then G", "Ctrl+5 then Ctrl+G"]
     );
     assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
-    assert_eq!(spelled("session.send_prefix", DIRECT), ["Ctrl+5 then Ctrl+5"]);
+    assert_eq!(
+        spelled("session.send_prefix", DIRECT),
+        ["Ctrl+5 then Ctrl+5"]
+    );
     for (prefix, shown) in [("Ctrl+^", "Ctrl+6"), ("Ctrl+_", "Ctrl+7")] {
         let keymap = keymap_with(prefix, &[]);
         assert_eq!(
@@ -384,10 +404,18 @@ fn next_and_previous_session_select_the_neighbouring_row() {
     let (next, previous) = (LibraryCommand::NextSession, LibraryCommand::PreviousSession);
     assert_eq!(monitor.command(next, &context), select(0));
     assert_eq!(monitor.command(previous, &context), select(1));
-    monitor.act(Action::Choose(Choice::Select(rows[0].clone())), Instant::now(), &Fake);
+    monitor.act(
+        Action::Choose(Choice::Select(rows[0].clone())),
+        Instant::now(),
+        &Fake,
+    );
     assert_eq!(monitor.command(next, &context), select(1));
     assert_eq!(monitor.command(previous, &context), None);
-    monitor.act(Action::Choose(Choice::Select(rows[1].clone())), Instant::now(), &Fake);
+    monitor.act(
+        Action::Choose(Choice::Select(rows[1].clone())),
+        Instant::now(),
+        &Fake,
+    );
     assert_eq!(monitor.command(next, &context), None);
     assert_eq!(monitor.command(previous, &context), select(0));
     assert_eq!(monitor.acted_on(&context), Some(rows[1].clone()));

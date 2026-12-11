@@ -190,7 +190,11 @@ unsafe fn optional_path(log: native::OptionalPath) -> Result<Option<PathBuf>, Fa
 
 fn settings(settings: native::Settings) -> Result<ClientSettings, Failure> {
     let invalid = invalid("settings must hold valid, distinct client keys");
-    let escape = key(settings.escape_enabled, settings.escape_byte, ControlKey::from_byte);
+    let escape = key(
+        settings.escape_enabled,
+        settings.escape_byte,
+        ControlKey::from_byte,
+    );
     let escape = escape.ok_or(invalid)?;
     let take_control = key(
         settings.take_control_enabled,

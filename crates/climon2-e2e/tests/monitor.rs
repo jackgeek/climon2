@@ -3287,7 +3287,9 @@ fn enter_pins_the_highlighted_session_while_it_is_lost() {
     whole_frame_shows(&terminal, "Gamma read-only", |screen| {
         screen.lines().next().is_some_and(|top| {
             top.starts_with("Gamma")
-                && top.ends_with(&format!(" | {NOT_CONTROLLING} | Direct   | {SESSIONS_HINT}"))
+                && top.ends_with(&format!(
+                    " | {NOT_CONTROLLING} | Direct   | {SESSIONS_HINT}"
+                ))
         })
     });
     terminal.send("\x1dg").unwrap();
@@ -8451,11 +8453,9 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
         "pending",
         &[ATTENTION, "Acquiring", SESSIONS_HINT],
     );
-    toast_shown_with(
-        &terminal,
-        &attention_toast("pending"),
-        |screen| screen.lines().next() == Some(top.as_str()),
-    );
+    toast_shown_with(&terminal, &attention_toast("pending"), |screen| {
+        screen.lines().next() == Some(top.as_str())
+    });
     rang(&mut terminal, 1);
     click_toast(&mut terminal, (ROWS, COLS));
     no_toast(&terminal);
@@ -8621,11 +8621,9 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     no_toast(&terminal);
 
     terminal.send("\x1dg").unwrap();
-    toast_shown_with(
-        &terminal,
-        &attention_toast("Alpha 2"),
-        |screen| screen.contains("║Needs attention Alpha 2"),
-    );
+    toast_shown_with(&terminal, &attention_toast("Alpha 2"), |screen| {
+        screen.contains("║Needs attention Alpha 2")
+    });
     terminal.send(ESCAPE).unwrap();
     for name in ["Beta", "Gamma"] {
         emit(&package, name, b"\x1b]9;queued\x07");

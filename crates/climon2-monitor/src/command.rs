@@ -124,34 +124,184 @@ use Scope::{AnnotationsDrawer, Everywhere, LinksDialog, Placeholder};
 /// "Commands and default keys"). A plain key is a prefix command; the
 /// take-control key is `client.take_control_key`'s, not a default.
 const TABLE: [Entry; 29] = [
-    entry(C(K::Palette), "palette", "Command palette", Everywhere, &["Ctrl+P", "P"]),
-    entry(C(K::DirectMode), "mode.direct", "Direct keys mode", Everywhere, &["1"]),
-    entry(C(K::PrefixedMode), "mode.prefixed", "Prefixed keys mode", Everywhere, &["2"]),
-    entry(C(K::SessionsDrawer), "sessions.focus", "Open sessions drawer", Everywhere, &["Ctrl+S"]),
-    entry(C(K::SessionsList), "sessions.large", "Open sessions list", Everywhere, &["Ctrl+G", "G"]),
-    entry(L(A::NextSession), "sessions.next", "Next session", Everywhere, &["Alt+Down", "Down"]),
-    entry(L(A::PreviousSession), "sessions.previous", "Previous session", Everywhere, &["Alt+Up", "Up"]),
-    entry(L(A::Jump), "attention.jump", "Jump to session needing attention", Everywhere, &["J"]),
-    entry(L(A::Copy), "clipboard.copy", "Copy session clipboard", Everywhere, &["Ctrl+Y"]),
-    entry(L(A::TakeControl), "session.take_control", "Take control", Placeholder, &[]),
-    entry(C(K::Delete), "session.delete", "Delete session", Everywhere, &["K"]),
-    entry(C(K::Annotations), "session.annotations", "Edit annotations", Everywhere, &["D"]),
-    entry(C(K::Rename), "session.rename", "Rename session", Everywhere, &["R"]),
-    entry(C(K::Colour), "session.colour", "Colour session", Everywhere, &["C"]),
-    entry(C(K::Note), "session.note", "Edit session note", Everywhere, &["N"]),
-    entry(C(K::RevertField), "session.revert_field", "Revert field", AnnotationsDrawer, &["Ctrl+R"]),
-    entry(C(K::SendPrefix), "session.send_prefix", "Send prefix to session", Everywhere, &[]),
-    entry(C(K::SendKey), "session.send_key", "Send next key to session", Everywhere, &[]),
-    entry(C(K::HideDrawers), "drawers.toggle", "Hide all drawers", Everywhere, &["H"]),
-    entry(C(K::Chrome), "chrome.toggle", "Toggle chrome", Everywhere, &[]),
+    entry(
+        C(K::Palette),
+        "palette",
+        "Command palette",
+        Everywhere,
+        &["Ctrl+P", "P"],
+    ),
+    entry(
+        C(K::DirectMode),
+        "mode.direct",
+        "Direct keys mode",
+        Everywhere,
+        &["1"],
+    ),
+    entry(
+        C(K::PrefixedMode),
+        "mode.prefixed",
+        "Prefixed keys mode",
+        Everywhere,
+        &["2"],
+    ),
+    entry(
+        C(K::SessionsDrawer),
+        "sessions.focus",
+        "Open sessions drawer",
+        Everywhere,
+        &["Ctrl+S"],
+    ),
+    entry(
+        C(K::SessionsList),
+        "sessions.large",
+        "Open sessions list",
+        Everywhere,
+        &["Ctrl+G", "G"],
+    ),
+    entry(
+        L(A::NextSession),
+        "sessions.next",
+        "Next session",
+        Everywhere,
+        &["Alt+Down", "Down"],
+    ),
+    entry(
+        L(A::PreviousSession),
+        "sessions.previous",
+        "Previous session",
+        Everywhere,
+        &["Alt+Up", "Up"],
+    ),
+    entry(
+        L(A::Jump),
+        "attention.jump",
+        "Jump to session needing attention",
+        Everywhere,
+        &["J"],
+    ),
+    entry(
+        L(A::Copy),
+        "clipboard.copy",
+        "Copy session clipboard",
+        Everywhere,
+        &["Ctrl+Y"],
+    ),
+    entry(
+        L(A::TakeControl),
+        "session.take_control",
+        "Take control",
+        Placeholder,
+        &[],
+    ),
+    entry(
+        C(K::Delete),
+        "session.delete",
+        "Delete session",
+        Everywhere,
+        &["K"],
+    ),
+    entry(
+        C(K::Annotations),
+        "session.annotations",
+        "Edit annotations",
+        Everywhere,
+        &["D"],
+    ),
+    entry(
+        C(K::Rename),
+        "session.rename",
+        "Rename session",
+        Everywhere,
+        &["R"],
+    ),
+    entry(
+        C(K::Colour),
+        "session.colour",
+        "Colour session",
+        Everywhere,
+        &["C"],
+    ),
+    entry(
+        C(K::Note),
+        "session.note",
+        "Edit session note",
+        Everywhere,
+        &["N"],
+    ),
+    entry(
+        C(K::RevertField),
+        "session.revert_field",
+        "Revert field",
+        AnnotationsDrawer,
+        &["Ctrl+R"],
+    ),
+    entry(
+        C(K::SendPrefix),
+        "session.send_prefix",
+        "Send prefix to session",
+        Everywhere,
+        &[],
+    ),
+    entry(
+        C(K::SendKey),
+        "session.send_key",
+        "Send next key to session",
+        Everywhere,
+        &[],
+    ),
+    entry(
+        C(K::HideDrawers),
+        "drawers.toggle",
+        "Hide all drawers",
+        Everywhere,
+        &["H"],
+    ),
+    entry(
+        C(K::Chrome),
+        "chrome.toggle",
+        "Toggle chrome",
+        Everywhere,
+        &[],
+    ),
     entry(C(K::Bell), "bell.toggle", "Toggle bell", Everywhere, &[]),
-    entry(C(K::KeyBindings), "keys.list", "Key bindings", Everywhere, &["?"]),
-    entry(C(K::Links), "links.open", "Monitor links", Everywhere, &["L"]),
+    entry(
+        C(K::KeyBindings),
+        "keys.list",
+        "Key bindings",
+        Everywhere,
+        &["?"],
+    ),
+    entry(
+        C(K::Links),
+        "links.open",
+        "Monitor links",
+        Everywhere,
+        &["L"],
+    ),
     entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
     entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
-    entry(C(K::Disconnect), "links.disconnect", "Disconnect relay", LinksDialog, &["D"]),
-    entry(C(K::Reconnect), "links.reconnect", "Reconnect relay", LinksDialog, &["R"]),
-    entry(C(K::Forget), "links.forget", "Forget relay", LinksDialog, &["Delete"]),
+    entry(
+        C(K::Disconnect),
+        "links.disconnect",
+        "Disconnect relay",
+        LinksDialog,
+        &["D"],
+    ),
+    entry(
+        C(K::Reconnect),
+        "links.reconnect",
+        "Reconnect relay",
+        LinksDialog,
+        &["R"],
+    ),
+    entry(
+        C(K::Forget),
+        "links.forget",
+        "Forget relay",
+        LinksDialog,
+        &["Delete"],
+    ),
     entry(C(K::Exit), "exit", "Exit the monitor", Everywhere, &["X"]),
 ];
 
@@ -214,14 +364,17 @@ impl Command {
     /// the element's own commands (keys.md, "Commands while a modal
     /// element is open"); while a pairing runs, only exit.
     fn acts_over(self, modal: Modal) -> bool {
-        match (modal, self) {
-            (_, C(K::Exit)) => true,
-            (Modal::Pairing, _) => false,
-            (_, L(A::Jump)) => true,
-            (Modal::AnnotationsDrawer, C(K::RevertField)) => true,
-            (Modal::LinksDialog, command) => {
-                command == C(K::Palette) || command.scope() == LinksDialog
-            }
+        self == C(K::Exit)
+            || modal != Modal::Pairing && (self == L(A::Jump) || self.owned_by(modal))
+    }
+
+    /// Whether this is one of `modal`'s own commands: Revert field in the
+    /// annotations drawer, the relay commands and the palette in the links
+    /// dialog.
+    fn owned_by(self, modal: Modal) -> bool {
+        match modal {
+            Modal::AnnotationsDrawer => self == C(K::RevertField),
+            Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
             _ => false,
         }
     }
@@ -264,15 +417,18 @@ pub enum Unavailable {
     NoPlaceholder,
 }
 
+/// Each reason's text, in [`Unavailable`]'s order.
+const REASONS: [&str; 5] = [
+    "No session selected",
+    "Not while this is open",
+    "Only in the annotations drawer",
+    "Only in the links dialog",
+    "You already have control",
+];
+
 impl fmt::Display for Unavailable {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::NoSession => "No session selected",
-            Self::Covered => "Not while this is open",
-            Self::InAnnotationsDrawerOnly => "Only in the annotations drawer",
-            Self::InLinksDialogOnly => "Only in the links dialog",
-            Self::NoPlaceholder => "You already have control",
-        })
+        formatter.write_str(REASONS[*self as usize])
     }
 }
 
@@ -306,14 +462,28 @@ pub(crate) fn availability(
         return Err(Unavailable::Covered);
     }
     within(command, context.modal)?;
-    let target = target(context, situation.selected);
-    match target {
-        None if command.on_session() => Err(Unavailable::NoSession),
-        Some(id) if command == L(A::TakeControl) && !(situation.placeholder)(id) => {
-            Err(Unavailable::NoPlaceholder)
-        }
-        _ => Ok(()),
-    }
+    targeted(command, target(context, situation.selected), situation)
+}
+
+/// Whether `command` can act on `target`: a session command needs one,
+/// and take control needs it to show the placeholder.
+fn targeted(
+    command: Command,
+    target: Option<&SessionAt>,
+    situation: &Situation<'_>,
+) -> Result<(), Unavailable> {
+    let Some(id) = target else {
+        return failed(command.on_session(), Unavailable::NoSession);
+    };
+    failed(
+        command == L(A::TakeControl) && !(situation.placeholder)(id),
+        Unavailable::NoPlaceholder,
+    )
+}
+
+/// `reason` when `fails`.
+fn failed(fails: bool, reason: Unavailable) -> Result<(), Unavailable> {
+    if fails { Err(reason) } else { Ok(()) }
 }
 
 /// A command whose keys act only inside one element runs only while it is
@@ -333,10 +503,18 @@ mod tests {
     use super::*;
 
     fn at(last: u8) -> SessionAt {
-        SessionAt::local(format!("00000000-0000-4000-8000-0000000000{last:02x}").parse().unwrap())
+        SessionAt::local(
+            format!("00000000-0000-4000-8000-0000000000{last:02x}")
+                .parse()
+                .unwrap(),
+        )
     }
 
-    fn check(command: Command, context: &Context, selected: Option<&SessionAt>) -> Result<(), Unavailable> {
+    fn check(
+        command: Command,
+        context: &Context,
+        selected: Option<&SessionAt>,
+    ) -> Result<(), Unavailable> {
         let shows = |id: &SessionAt| *id == at(9);
         let situation = Situation {
             selected,
@@ -377,7 +555,11 @@ mod tests {
                 };
                 let acts = command == C(K::Exit)
                     || modal != Modal::Pairing && (command == L(A::Jump) || own);
-                let expected = if acts { Ok(()) } else { Err(Unavailable::Covered) };
+                let expected = if acts {
+                    Ok(())
+                } else {
+                    Err(Unavailable::Covered)
+                };
                 let result = check(command, &open(modal), Some(&selected));
                 assert_eq!(result, expected, "{modal:?} {}", command.id());
             }
@@ -396,7 +578,10 @@ mod tests {
             ..Context::default()
         };
         assert_eq!(target(&focused, Some(&selected)), Some(&highlighted));
-        assert_eq!(target(&Context::default(), Some(&selected)), Some(&selected));
+        assert_eq!(
+            target(&Context::default(), Some(&selected)),
+            Some(&selected)
+        );
         let empty = Context {
             drawer_focused: true,
             ..Context::default()
@@ -423,7 +608,13 @@ mod tests {
     fn an_elements_commands_need_it_open_and_take_control_the_placeholder() {
         let selected = at(1);
         let outside = Context::default();
-        for command in [C(K::Pair), C(K::Edit), C(K::Disconnect), C(K::Reconnect), C(K::Forget)] {
+        for command in [
+            C(K::Pair),
+            C(K::Edit),
+            C(K::Disconnect),
+            C(K::Reconnect),
+            C(K::Forget),
+        ] {
             let refused = check(command, &outside, Some(&selected));
             assert_eq!(refused, Err(Unavailable::InLinksDialogOnly));
             assert_eq!(refused.unwrap_err().to_string(), "Only in the links dialog");
@@ -442,9 +633,6 @@ mod tests {
         assert_eq!(held, Err(Unavailable::NoPlaceholder));
         assert_eq!(held.unwrap_err().to_string(), "You already have control");
         assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
-        assert_eq!(
-            Unavailable::Covered.to_string(),
-            "Not while this is open"
-        );
+        assert_eq!(Unavailable::Covered.to_string(), "Not while this is open");
     }
 }

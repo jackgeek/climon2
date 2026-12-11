@@ -152,11 +152,24 @@ fn the_take_control_key_is_t_by_default_and_any_one_byte_key() {
     ] {
         for name in names {
             let key = take(name).unwrap_or_else(|| panic!("{name}"));
-            assert_eq!((key.byte(), key.to_string()), (byte, shown.into()), "{name}");
+            assert_eq!(
+                (key.byte(), key.to_string()),
+                (byte, shown.into()),
+                "{name}"
+            );
             assert_eq!(TakeControlKey::from_byte(byte), Some(key), "{name}");
         }
     }
-    for refused in ["Alt+T", "Up", "Ctrl+Up", "Ctrl+Shift+T", "é", "", "Space", "F1"] {
+    for refused in [
+        "Alt+T",
+        "Up",
+        "Ctrl+Up",
+        "Ctrl+Shift+T",
+        "é",
+        "",
+        "Space",
+        "F1",
+    ] {
         assert_eq!(take(refused), None, "{refused:?}");
     }
     for byte in [0x20, 0x7f, 0x80, 0xff] {

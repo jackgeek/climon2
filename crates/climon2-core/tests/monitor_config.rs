@@ -1252,8 +1252,5 @@ fn the_monitor_reads_its_library_discovery_and_scheduling_limits() {
         ),
         (12, 3, 9)
     );
-    assert_eq!(
-        config.take_control_key().to_string(),
-        "T"
-    );
+    assert_eq!(config.take_control_key().to_string(), "T");
 }

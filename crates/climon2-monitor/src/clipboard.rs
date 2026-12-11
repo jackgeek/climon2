@@ -71,17 +71,11 @@ pub(crate) struct Clipboard {
 }
 
 impl Clipboard {
-
     /// `id`, labelled `label`, reported `copy`: it holds a copy and says
     /// so, with no key hint (#851), or says a too-large one cannot be
     /// offered. A remote session's copies are held like a local one's: its
     /// relay is never trusted with the user's clipboard (#517).
-    pub(crate) fn offer(
-        &mut self,
-        id: &SessionAt,
-        copy: Copy,
-        label: &str,
-    ) -> Offered {
+    pub(crate) fn offer(&mut self, id: &SessionAt, copy: Copy, label: &str) -> Offered {
         match copy {
             Copy::Text(text) => {
                 tracing::info!(session = %id, bytes = text.len(), "copy offered");

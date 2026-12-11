@@ -53,11 +53,16 @@ pub(crate) fn decode(key: &router::Key) -> Option<Key> {
         router::Key::Escape => Some(ctrl('[')),
         router::Key::Cursor(last) => named(*last).map(|code| Key::new(code, false, false, false)),
         router::Key::Keypad(_) => None,
-        router::Key::Bytes(bytes) => match bytes.as_slice() {
-            [byte] => single(*byte),
-            [ESC, b'[', body @ ..] => sequence(body),
-            _ => None,
-        },
+        router::Key::Bytes(bytes) => sent(bytes),
+    }
+}
+
+/// The key a host sent as `bytes`: one byte, or an `ESC [` sequence.
+fn sent(bytes: &[u8]) -> Option<Key> {
+    match bytes {
+        [byte] => single(*byte),
+        [ESC, b'[', body @ ..] => sequence(body),
+        _ => None,
     }
 }
 
@@ -71,25 +76,44 @@ fn single(byte: u8) -> Option<Key> {
     let character = char::from(byte);
     match byte {
         0x00 => Some(Key::new(Code::Space, true, false, false)),
-        0x01..=0x1a => Some(ctrl(char::from(byte + 0x60))),
-        0x1c..=0x1f => Some(ctrl(char::from(byte + 0x40))),
-        b'A'..=b'Z' => Some(Key::new(Code::Char(character), false, false, true)),
-        0x21..=0x7e => Some(Key::new(Code::Char(character), false, false, false)),
+        0x01..=0x1f => Some(ctrl(control(byte))),
+        0x21..=0x7e => Some(Key::new(
+            Code::Char(character),
+            false,
+            false,
+            character.is_ascii_uppercase(),
+        )),
         _ => None,
     }
 }
 
+/// The character a control byte is `Ctrl` with: a letter for 0x01 to
+/// 0x1a, otherwise `[`, `\`, `]`, `^` or `_`.
+fn control(byte: u8) -> char {
+    char::from(byte + [0x40, 0x60][usize::from(byte <= 0x1a)])
+}
+
+/// The cursor keys by their final byte.
+const NAMED: [(u8, Code); 6] = [
+    (b'A', Code::Up),
+    (b'B', Code::Down),
+    (b'C', Code::Right),
+    (b'D', Code::Left),
+    (b'H', Code::Home),
+    (b'F', Code::End),
+];
+
 /// A cursor key's final byte's key.
 fn named(last: u8) -> Option<Code> {
-    match last {
-        b'A' => Some(Code::Up),
-        b'B' => Some(Code::Down),
-        b'C' => Some(Code::Right),
-        b'D' => Some(Code::Left),
-        b'H' => Some(Code::Home),
-        b'F' => Some(Code::End),
-        _ => None,
-    }
+    lookup(&NAMED, last)
+}
+
+/// The value `table` pairs with `wanted`.
+fn lookup<K: PartialEq + Copy, V: Copy>(table: &[(K, V)], wanted: K) -> Option<V> {
+    table
+        .iter()
+        .find(|(key, _)| *key == wanted)
+        .map(|(_, value)| *value)
 }
 
 /// An `ESC [` key: a cursor key with its xterm modifier parameter
@@ -97,29 +121,41 @@ fn named(last: u8) -> Option<Code> {
 /// PageDown) with one.
 fn sequence(body: &[u8]) -> Option<Key> {
     let (last, parameters) = body.split_last()?;
-    let text = std::str::from_utf8(parameters).ok()?;
-    let mut numbers = text.split(';');
-    let first = numbers.next().unwrap_or_default();
-    let modifiers = numbers.next().map_or(Some(1), |number| number.parse().ok())?;
-    if numbers.next().is_some() {
-        return None;
-    }
-    let code = match last {
-        b'~' => tilde(first)?,
-        last if first.is_empty() || first == "1" => named(*last)?,
-        _ => return None,
+    let (first, modifiers) = parameters_of(parameters)?;
+    let code = if *last == b'~' {
+        tilde(first)
+    } else {
+        cursor(first, *last)
     };
-    modified(code, modifiers)
+    modified(code?, modifiers)
 }
+
+/// A sequence's first parameter and its modifier parameter, 1 when absent;
+/// none when there are more.
+fn parameters_of(parameters: &[u8]) -> Option<(&str, u8)> {
+    let mut numbers = std::str::from_utf8(parameters).ok()?.split(';');
+    let first = numbers.next().unwrap_or_default();
+    let modifiers = numbers
+        .next()
+        .map_or(Some(1), |number| number.parse().ok())?;
+    numbers.next().is_none().then_some((first, modifiers))
+}
+
+/// A cursor key, whose first parameter is empty or 1.
+fn cursor(first: &str, last: u8) -> Option<Code> {
+    matches!(first, "" | "1").then(|| named(last)).flatten()
+}
+
+/// The `~` keys by their first parameter.
+const TILDE: [(&str, Code); 3] = [
+    ("3", Code::Delete),
+    ("5", Code::PageUp),
+    ("6", Code::PageDown),
+];
 
 /// The key a `~` sequence's first parameter names.
 fn tilde(first: &str) -> Option<Code> {
-    match first {
-        "3" => Some(Code::Delete),
-        "5" => Some(Code::PageUp),
-        "6" => Some(Code::PageDown),
-        _ => None,
-    }
+    lookup(&TILDE, first)
 }
 
 /// `code` with the modifiers xterm's parameter `modifiers` gives: one plus

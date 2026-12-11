@@ -68,12 +68,7 @@ impl TakeControlKey {
             return (key.code() == Code::Space && key.ctrl()).then_some(Self(0));
         };
         let byte = u8::try_from(character).ok().filter(u8::is_ascii)?;
-        match (key.ctrl(), key.alt(), key.shift()) {
-            (false, false, false) => Self::from_byte(byte),
-            (false, false, true) => Self::from_byte(byte.to_ascii_uppercase()),
-            (true, false, false) => Self::from_byte(byte.to_ascii_uppercase() ^ 0x40),
-            _ => None,
-        }
+        Self::from_byte(typed(byte, key)?)
     }
 
     pub fn byte(self) -> u8 {
@@ -86,6 +81,19 @@ impl TakeControlKey {
             Some(control) => Key::from(control),
             None => Key::typed(char::from(self.0)),
         }
+    }
+}
+
+/// The byte the ASCII character `byte` sends with `key`'s modifiers: as
+/// it is, upper case with Shift, its control byte with Ctrl; none with Alt
+/// or more than one modifier.
+fn typed(byte: u8, key: Key) -> Option<u8> {
+    let upper = byte.to_ascii_uppercase();
+    match (key.ctrl(), key.alt(), key.shift()) {
+        (false, false, false) => Some(byte),
+        (false, false, true) => Some(upper),
+        (true, false, false) => Some(upper ^ 0x40),
+        _ => None,
     }
 }
 

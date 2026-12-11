@@ -330,6 +330,12 @@ impl Screen {
         Some(bytes)
     }
 
+    /// The top row's key hint in `mode`, unless key hints are off.
+    fn top_hint(&self, mode: KeyMode) -> Option<&str> {
+        let hints = self.top_hint.as_ref()?;
+        Some(hints[usize::from(mode == KeyMode::Prefixed)].as_str())
+    }
+
     /// The permanent top row, and below it the selected session's canvas or
     /// the body, under the selector and then the key introduction while they
     /// are open, and any toast over them all. Too small a host shows only
@@ -343,31 +349,7 @@ impl Screen {
             height: below.y,
             ..area
         };
-        let cursor = match (self.desire(), &scene.session) {
-            (None, _) => {
-                top_row(&mut buffer, top, TOO_SMALL);
-                None
-            }
-            (Some(_), Some(session)) => {
-                let error = error(scene.notice, session.error, scene.late);
-                let hint = self.top_hint.as_ref().map(|hints| {
-                    hints[usize::from(scene.mode == KeyMode::Prefixed)].as_str()
-                });
-                let slots = Slots {
-                    error,
-                    mode: mode_name(scene.mode),
-                    hint,
-                };
-                session_row(&mut buffer, top, (session, scene.theme), slots);
-                let canvas = (&mut buffer, &mut underlines);
-                self.canvas(session.id, &session.canvas, canvas, below)
-            }
-            (Some(_), None) => {
-                top_row(&mut buffer, top, NO_SELECTION);
-                self.body(scene, &mut buffer, below);
-                None
-            }
-        };
+        let cursor = self.upper(scene, (&mut buffer, &mut underlines), (top, below));
         let strip = scene.strip.as_deref();
         let theme = scene.theme;
         let search = scene
@@ -388,6 +370,37 @@ impl Screen {
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
             underlines,
+        }
+    }
+
+    /// The top row and what lies below it, before any modal element: why
+    /// the host is too small, or the selected session's row and canvas, or
+    /// the body with nothing selected. Returns the canvas's cursor, if any.
+    fn upper(
+        &mut self,
+        scene: &Scene<'_>,
+        (buffer, underlines): (&mut Buffer, &mut Underlines),
+        (top, below): (Rect, Rect),
+    ) -> Option<HostCursor> {
+        match (self.desire(), &scene.session) {
+            (None, _) => {
+                top_row(buffer, top, TOO_SMALL);
+                None
+            }
+            (Some(_), Some(session)) => {
+                let slots = Slots {
+                    error: error(scene.notice, session.error, scene.late),
+                    mode: mode_name(scene.mode),
+                    hint: self.top_hint(scene.mode),
+                };
+                session_row(buffer, top, (session, scene.theme), slots);
+                self.canvas(session.id, &session.canvas, (buffer, underlines), below)
+            }
+            (Some(_), None) => {
+                top_row(buffer, top, NO_SELECTION);
+                self.body(scene, buffer, below);
+                None
+            }
         }
     }
 
@@ -882,6 +895,23 @@ mod tests {
         assert_eq!(keypad_mode(true, false), b"\x1b>");
         assert_eq!(keypad_mode(true, true), b"");
         assert_eq!(keypad_mode(false, false), b"");
+    }
+
+    /// KEY-06 (pure supplement, #851): the top row's hint names the
+    /// session list's key for the mode, a plain key after the prefix in
+    /// Prefixed mode; with key hints off there is none.
+    #[test]
+    fn the_top_rows_hint_follows_the_key_mode() {
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let screen = Screen::new(size, &keymap("t"), true);
+        assert_eq!(screen.top_hint(KeyMode::Direct), Some("Ctrl+G: sessions"));
+        assert_eq!(
+            screen.top_hint(KeyMode::Prefixed),
+            Some("Ctrl+5 then G: sessions")
+        );
+        let quiet = Screen::new(size, &keymap("t"), false);
+        assert_eq!(quiet.top_hint(KeyMode::Direct), None);
+        assert_eq!(mode_name(KeyMode::Prefixed), "Prefixed");
     }
 
     fn desire(cols: u16, rows: u16) -> Option<(u16, u16)> {

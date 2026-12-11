@@ -56,9 +56,8 @@ impl Keymap {
                 bind(&mut keys, command, set);
             }
         }
-        let source = [Source::Settings, Source::Default][usize::from(
-            take_control.byte() == TAKE_CONTROL,
-        )];
+        let source =
+            [Source::Settings, Source::Default][usize::from(take_control.byte() == TAKE_CONTROL)];
         bind_as(&mut keys, TAKE, &[take_control.key()], source);
         Self { prefix, keys }
     }
@@ -83,15 +82,12 @@ impl Keymap {
         if key == self.prefix {
             return [Resolved::Await, Resolved::Send][usize::from(pending)];
         }
-        let modified = key.ctrl() || key.alt();
-        match (pending, self.bound(Scope::Everywhere, key)) {
-            (false, Some(command)) if modified && mode == KeyMode::Direct => Resolved::Run(command),
-            (false, _) => Resolved::Send,
-            (true, Some(command)) if !modified || mode == KeyMode::Prefixed => {
-                Resolved::Run(command)
-            }
-            (true, Some(_)) => Resolved::Send,
-            (true, None) => Resolved::SendPrefixed,
+        // A command runs from its key alone or from it after the prefix,
+        // never both.
+        match self.bound(Scope::Everywhere, key) {
+            Some(command) if alone(mode, key) != pending => Resolved::Run(command),
+            Some(_) => Resolved::Send,
+            None => [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],
         }
     }
 
@@ -120,19 +116,26 @@ impl Keymap {
         let doubled = (command == SEND_PREFIX).then(|| format!("{prefix} then {prefix}"));
         let mut keys: Vec<Key> = self.keys(command).iter().map(|(key, _)| *key).collect();
         if mode == KeyMode::Prefixed {
-            keys.sort_by_key(|key| key.ctrl() || key.alt());
+            keys.sort_by_key(|key| modified(*key));
         }
-        let keys = keys.into_iter().map(|key| {
-            let alone = command.scope() != Scope::Everywhere
-                || (key.ctrl() || key.alt()) && mode == KeyMode::Direct;
-            if alone {
-                key.to_string()
-            } else {
-                format!("{prefix} then {key}")
-            }
+        let local = command.scope() != Scope::Everywhere;
+        let keys = keys.into_iter().map(|key| match local || alone(mode, key) {
+            true => key.to_string(),
+            false => format!("{prefix} then {key}"),
         });
         doubled.into_iter().chain(keys).collect()
     }
+}
+
+/// Whether `key` has Ctrl or Alt.
+fn modified(key: Key) -> bool {
+    key.ctrl() || key.alt()
+}
+
+/// Whether `key` runs its command alone, without the prefix: a Ctrl or
+/// Alt key in Direct mode.
+fn alone(mode: KeyMode, key: Key) -> bool {
+    mode == KeyMode::Direct && modified(key)
 }
 
 const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
@@ -181,12 +184,14 @@ fn bind_as(
 /// `key` alone, a Ctrl or Alt key. A plain key in an element is no prefix
 /// command, so the links dialog's `P` and the palette's prefix `P` agree.
 fn clash(one: Command, other: Command, key: Key) -> bool {
-    let over = |local: Command, global: Command| {
-        global.scope() == Scope::Everywhere
-            && (key.ctrl() || key.alt())
-            && modal(local.scope()).is_some_and(|modal| global.acts_over(modal))
-    };
-    one.scope() == other.scope() || over(one, other) || over(other, one)
+    one.scope() == other.scope() || modified(key) && (over(one, other) || over(other, one))
+}
+
+/// Whether `global`'s keys act everywhere and it acts over the element
+/// `local`'s keys act in.
+fn over(local: Command, global: Command) -> bool {
+    global.scope() == Scope::Everywhere
+        && modal(local.scope()).is_some_and(|modal| global.acts_over(modal))
 }
 
 /// The modal element a scope's keys act in, if it is one.
