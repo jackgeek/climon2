@@ -15,9 +15,9 @@ Use the [overview](../README.md), [domain glossary](../../../../GLOSSARY.md),
 and [technical terms](../TERMS.md) alongside each message page.
 
 An encoder and validator for the [framing](../TERMS.md#frame), the shared
-types and all eleven [request](../TERMS.md#request) and fourteen server
-messages of this revision, including the binary [Input](request-input.md)
-and [Display](event-display.md) records, now exists in
+types and all eleven [request](../TERMS.md#request) and fifteen server
+messages of this revision, including the binary [Input](request-input.md),
+[Display](event-display.md) and [Clipboard](event-clipboard.md) records, now exists in
 [`climon2-core`](../../../../crates/climon2-core/README.md). Its tests decode
 every [JSON](../TERMS.md#json) and binary example published on the message
 pages and re-encode it to identical [bytes](../TERMS.md#byte).
@@ -35,7 +35,8 @@ acquire and inherit control
 output-driven status detection from [OSC](../TERMS.md#osc) 7501 program status and OSC 133
 shell markers ([#92](https://github.com/jackgeek/climon2/issues/92)),
 `notification-v1` and `progress-v1` from OSC 9, OSC 99, OSC 777 and OSC 9;4
-([#98](https://github.com/jackgeek/climon2/issues/98)), and
+([#98](https://github.com/jackgeek/climon2/issues/98)), `clipboard-v1` from
+OSC 52 ([#476](https://github.com/jackgeek/climon2/issues/476)), and
 keeps that traffic within its [bounds](#implemented-bounds) with counters
 that never wrap ([#90](https://github.com/jackgeek/climon2/issues/90)): the
 [hello advertisement](hello-reply.md#revision-1-advertisement), framing and
@@ -109,12 +110,13 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are eleven request types and fourteen server types, including Response,
+There are eleven request types and fifteen server types, including Response,
 plus the agreed and unimplemented `annotations-v1` pair: Set annotations and
 Annotations changed ([#607](https://github.com/jackgeek/climon2/issues/607)).
-Requests use types `0x30` to `0x3b` and server messages `0x40` to `0x4e`.
-Input and Display bodies are binary; every other body is a UTF-8 JSON object.
-The hello reply advertises each direction's frame-length ceiling.
+Requests use types `0x30` to `0x3b` and server messages `0x40` to `0x4f`.
+Input, Display and Clipboard bodies are binary; every other body is a UTF-8
+JSON object. The hello reply advertises each direction's frame-length
+ceiling.
 Examples are wire bodies, not native declarations or conformance evidence.
 Session daemons implement every request and server message of this
 revision: Open in both modes, Leave for
@@ -124,8 +126,9 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 ([#91](https://github.com/jackgeek/climon2/issues/91)), Break on Windows
 ([#326](https://github.com/jackgeek/climon2/issues/326)), Response, Initial metadata, Title changed, Status changed,
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
-records, Display, Geometry, Command final with the final status and Fatal
-error; each page states what is implemented. No session daemon implements
+records, Display, Geometry, Command final with the final status, Fatal
+error and Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476));
+each page states what is implemented. No session daemon implements
 Set annotations or Annotations changed yet.
 
 | Code | Message | Direction | Purpose |
@@ -156,7 +159,8 @@ Set annotations or Annotations changed yet.
 | `0x4b` | [Geometry](event-geometry.md) | Daemon -> client | Actual daemon geometry. |
 | `0x4c` | [Command final](event-command-final.md) | Daemon -> client | Authoritative exit/signal and selected terminal status. |
 | `0x4d` | [Fatal error](event-fatal-error.md) | Daemon -> client | Best-effort connection failure diagnostic. |
-| `0x4e` | [Annotations changed](event-annotations-changed.md) | Daemon -> client | Whole current annotations, right after Initial metadata and after each change; agreed, not implemented (#607 amendment). |
+| `0x4e` | [Clipboard](event-clipboard.md) | Daemon -> client | One clipboard copy by value, or too large (#476 amendment). |
+| `0x4f` | [Annotations changed](event-annotations-changed.md) | Daemon -> client | Whole current annotations, right after Initial metadata and after each change; agreed, not implemented (#607 amendment). |
 
 ## Transport and startup
 
@@ -278,6 +282,7 @@ Session daemons keep that distinction
 | `progress-v1` | Retained normalized progress and changes. |
 | `focus-v1` | Optional non-user core [application Focus](request-focus.md), with truthful state/forwarding outcomes; #63 amendment. |
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
+| `clipboard-v1` | Optional [Clipboard](event-clipboard.md) copies reported by value; stands alone; #476 amendment. |
 | `annotations-v1` | Optional core session annotations: [Annotations changed](event-annotations-changed.md) right after Initial metadata and after each change, and [Set annotations](request-set-annotations.md) from any connection that selected it; depends on no other family. #607 amendment, agreed and not implemented. |
 
 Core support is implicit in a revision-1 request; monitor support is implicit
@@ -342,17 +347,17 @@ interactive work; Leave and repeated standalone Kill remain possible.
 This intentionally amends #58's final-attachment assumptions; it does not
 guarantee survival of a native monitor crash.
 
-`c2 exec --headless <command> [args...]` starts a
-[headless session](../../../../GLOSSARY.md#sessions) without an interactive client
+`c2 exec --detached <command> [args...]` starts a
+[kept session](../../../../GLOSSARY.md#sessions) without an interactive client
 and returns success only after daemon-confirmed creation. Zero-client survival
 lasts for that session's lifetime, even after later attachments disappear,
 until command completion or explicit Kill. That CLI spelling and lifetime are
-[implemented](../../behaviour/monitor/lifecycle.md#headless-creation-and-existing-cli-kill):
+[implemented](../../behaviour/monitor/lifecycle.md#kept-session-creation-and-existing-cli-kill):
 creation uses a private same-release daemon startup argument, not a wire
 message, and the frozen [hello reply](hello-reply.md)
-reports a headless session without attachments as `detached`. Existing
-`c2 kill <session>` ends headless sessions. Under this revision,
-succession stays as above for every session. The headless
+reports a kept session without attachments as `detached`. Existing
+`c2 kill <session>` ends kept sessions. Under this revision,
+succession stays as above for every session. The kept
 [lifetime policy](../../../../GLOSSARY.md#sessions) changes only what happens with
 no attachment: from creation on, and after succession leaves no participant,
 the session keeps running. The leave policy of
@@ -665,7 +670,7 @@ The [#63 terminal contract](../terminal-integration.md) owns rendering/applicati
 resize semantics and optional Focus, which the monitor implements
 ([#108](https://github.com/jackgeek/climon2/issues/108), [#109](https://github.com/jackgeek/climon2/issues/109), [#111](https://github.com/jackgeek/climon2/issues/111), [#112](https://github.com/jackgeek/climon2/issues/112)); [operational limits](../../behaviour/monitor/operational-limits.md) supplies numeric limits, deadlines
 and policy; [agreed lifecycle](../../behaviour/monitor/lifecycle.md) recovery, concurrent
-shutdown, cleanup/fail-stop, selector removal and headless lifetime.
+shutdown, cleanup/fail-stop, selector removal and kept lifetime.
 
 Future namespaced/revisioned opaque plugin relay must preserve IDs, truthful
 outcomes, authority/readiness and required records, including while revoked;
@@ -701,7 +706,7 @@ after a session failure, and its partial result after a failed cleanup or
 an unconfirmed termination. For monitors they cover Acquire by a
 registration, of a starting session too and after the Command final,
 succession (hand-back before the newest registration's promotion, leave
-policy only after it, in headless sessions too), Leave, a committed Kill,
+policy only after it, in kept sessions too), Leave, a committed Kill,
 an output queue overflow racing a hand-back, a promotion or a Leave (the lost
 connection departs first and never inherits control), and canonical
 restorations at the effective geometry, with a Restoration begin after every
@@ -720,7 +725,7 @@ and restoration ID. The daemon's lifecycle evidence
 revision too: startup and the hello deadline, exits, the final drain, the
 hang-up grace after every
 unexpected departure, Kill in its harder cases, terminal sizes, restoration,
-retention, PTY write ordering, saturation and the headless lifetime; the
+retention, PTY write ordering, saturation and the kept lifetime; the
 private-protocol tests it replaced were deleted with that protocol
 ([#104](https://github.com/jackgeek/climon2/issues/104)). The monitor's
 tests cover menus, Focus, local toast scope and deduplication over this
@@ -734,8 +739,8 @@ cleanup/fail-stop and passive recovery. The monitor implements this lifecycle
 tests now cover these obligations (EXT-01, EXT-02, REC-01, DEL-01 and DEL-02,
 mapped in the [monitor README](../../../../crates/climon2-monitor/README.md#specification-mapping)),
 and the daemon's tests the Leave/promotion races (CTL-04). They are implementation
-evidence, not conformance/performance claims. Headless creation and existing CLI kill of
-headless sessions already have executed evidence on the current protocol
+evidence, not conformance/performance claims. Kept-session creation and existing CLI kill of
+kept sessions already have executed evidence on the current protocol
 (HDL-01 in the [acceptance matrix](../../behaviour/monitor/acceptance.md)).
 The [acceptance matrix](../../behaviour/monitor/acceptance.md) is agreed in #62;
 native declarations are agreed in #71. Numerical budgets are

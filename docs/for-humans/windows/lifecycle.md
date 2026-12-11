@@ -8,7 +8,7 @@ launcher's hand-off ([#315](https://github.com/jackgeek/climon2/issues/315));
 [identity and liveness](#identity-and-liveness)
 ([#316](https://github.com/jackgeek/climon2/issues/316));
 [starting the daemon](#starting-the-daemon), its session job and
-[the command](#starting-the-command) for `exec --headless`
+[the command](#starting-the-command) for `exec --detached`
 ([#317](https://github.com/jackgeek/climon2/issues/317)); `c2 kill`, which
 hangs the session up through the client and its library
 ([#318](https://github.com/jackgeek/climon2/issues/318)); the CLI's
@@ -184,7 +184,7 @@ When the host closes while a client is attached, the client, the CLI and the
 launcher end with 129 (see [Hand-offs](#hand-offs)). The daemon is not on the
 host's console, so it only loses the client, and the
 [leave policy](../../../GLOSSARY.md) applies as on Unix: an ordinary session
-whose last client is lost hangs up and ends, a headless one keeps running, and
+whose last client is lost hangs up and ends, a kept one keeps running, and
 a session already detached is untouched. An ordinary session that nobody
 attaches to within five seconds of its start ends the same way. After
 `c2 kill`, every attached client exits with the leader's status at its full
@@ -212,8 +212,19 @@ spawn and wait:
 | `c2.exe` (the launcher) | `climon2-cli.exe` |
 | `climon2-cli.exe` for `exec` and `attach` | `climon2-client.exe` |
 | `climon2-cli.exe` for `monitor` | `climon2-monitor.exe` |
+| `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
+| `climon2-relay.exe` restarting for an upgrade | `c2.exe relay` with its original arguments, which runs the new version's relay |
 
 The daemon start above is the fourth, and its parent does not wait.
+
+The relay's upgrade restart ([#551](https://github.com/jackgeek/climon2/issues/551);
+[ADR 0013](../../adr/0013-windows-link-security.md), decision 5) hands the new
+relay its open listening socket and its home's lock through a handle list that
+names only those two and the console's standard handles, and names them in
+`CLIMON2_RELAY_HANDOVER`. The old relay closes its own copies, so the port
+never closes and no second `c2 relay` can start in the home, then waits as
+every parent below does, reading no input and drawing nothing. Each upgrade
+adds one more waiting relay; the owner accepted that chain on 2026-11-28.
 
 Each waiting parent:
 
@@ -284,6 +295,25 @@ on Unix; the CLI waiting for it then exits 130 too.
 The client ends itself with `TerminateProcess` and its full 32-bit status,
 for the reason the launcher does (see [Hand-offs](#hand-offs)).
 
+## Relay console
+
+The relay (#548) owns its console by the client's console rules above,
+through the platform's bridged console, as the monitor does. Its console
+events are its stops:
+
+- closing its console, signing out and shutting down end it with 129;
+- a Ctrl+C or Ctrl+Break console event ends it with 130. In raw mode a typed
+  Ctrl+C is the byte `0x03`, which the relay ignores. The event comes from a
+  host's Ctrl+Break key, or from a program on the console calling
+  `GenerateConsoleCtrlEvent`.
+
+There is no 143. After a close, sign-out or shutdown, Windows gives each
+process on the console 5 seconds, then ends it (#545's close budget). The
+relay's handler routine never returns, so the relay itself closes every
+link with its reason, leaves every session and exits within that time; a
+linked hub monitor hears the Close first. The relay does not yet restart
+itself for an upgrade on Windows (#551).
+
 ## Ctrl+C and Ctrl+Break
 
 Ctrl+C arrives in the client as byte `0x03` and is forwarded as input, as on
@@ -324,6 +354,13 @@ timeout. Only "no such process" (`ERROR_INVALID_PARAMETER`) means the daemon
 is gone; any other error keeps the session. A wait that succeeds at once
 means the process has exited while something still holds a handle to it, as
 a Unix zombie awaits its parent, so that daemon is gone too.
+
+A climon2 home belongs to one machine, which its `owner` file names by the
+`MachineGuid` value under `HKLM\SOFTWARE\Microsoft\Cryptography`, which
+survives reboots ([#133](https://github.com/jackgeek/climon2/issues/133)).
+A home on a network share used from another machine is refused there before
+any session is checked, because the PID means nothing on that machine. A
+daemon also records the `MachineGuid` in its metadata, for diagnostics.
 
 ## Command resolution and arguments
 
@@ -387,6 +424,8 @@ the identity check.
 | 6 | Ctrl+Break reaches the session in Windows Terminal through the attach helper; in VS Code it does nothing. | Automated: the Windows Terminal model scenario. The VS Code gap is documented only |
 | 7 | Sessions end at sign-out and shutdown, with no status promised. | Documented only; it cannot be tested without ending the run |
 | 8 | Windows 11 build 26100 or newer, documented and not checked at run time. | CI runs `windows-2025` |
+| 9 | The relay has no 143: its console events stop it with 129 (close, sign-out, shutdown) or 130 (Ctrl+C, Ctrl+Break), and a closing console gives it 5 seconds to send each link's Close. | Automated: `relay_windows`, both host models |
+| 10 | The relay's upgrade restart starts the new version's relay and waits for it, so each upgrade leaves one more waiting relay in the console, with no limit (owner, 2026-11-28); a console event or a close after the restart is the new relay's, and both end. | Automated: `upgrade_windows` (REV-08-W) and `handover_windows` |
 
 Self-attach refusal, nested sessions, 127 for a missing command, the
 five-second grace and the leave policy keep their Unix behaviour.

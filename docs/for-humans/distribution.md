@@ -4,7 +4,7 @@
 
 | Platform | Release archive | Build host |
 |---|---|---|
-| macOS 15+, Apple Silicon and Intel | `climon2-<version>-macos-universal.tar.gz` | arm64 macOS, with both Darwin Rust targets |
+| macOS 15+, Apple Silicon and Intel | `climon2-<version>-macos-universal.tar.gz` | macOS, Apple Silicon or Intel, with both Darwin Rust targets; published from Apple Silicon |
 | GNU/Linux x86_64, qualified on Ubuntu 24.04 | `climon2-<version>-linux-x86_64-gnu.tar.gz` | x86_64 GNU/Linux |
 
 Published Linux releases are dynamically linked GNU libc executables, built on
@@ -35,7 +35,7 @@ need no shared library beyond glibc's. Outputs go to `target/dist`:
 - `SHA256SUMS`, covering both files.
 
 Each archive contains the installer `install`, launcher `c2`, license,
-README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor}`
+README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay}`
 plus the client library, `libclimon2_client.dylib` on macOS or
 `libclimon2_client.so` on Linux.
 There are no test fixtures or Cargo dependencies inside the archive.
@@ -92,9 +92,10 @@ crate's integration tests) are timed once; each stage timeout is 10 times its
 run, at least 2 s. The full workspace is timed once too, and 10 times that
 bounds each mutant's whole run. When a stage ends, every process its tests
 started is ended, detached daemons included
-([Quality runners](quality-runners.md#timeouts)). After timing one unloaded
-full-workspace run, each round
-runs 8 suites concurrently, each in a private warm-build copy and its own
+([Quality runners](quality-runners.md#timeouts)). The load measurement takes that
+timing as its own (it times an unloaded full-workspace run itself only when
+nothing is mutated, so nothing was timed). Each round
+runs a suite for each mutation worker concurrently (2 on Linux, 8 elsewhere), each in a private warm-build copy and its own
 session. Each suite rehearses a mutant's run on the unchanged workspace: the
 earlier stages in order under their stage timeouts, then the full workspace,
 all within the mutator's timeout (10 times the unloaded full-workspace run).

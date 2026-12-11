@@ -1,8 +1,11 @@
 use alacritty_terminal::vte::{Params, Parser, Perform};
-use climon2_vt::token::{Kind, MAX_BODY, Token, Tokenizer};
+use climon2_vt::token::{CLIPBOARD_BODY, Kind, MAX_BODY, Token, Tokenizer};
 
 fn tokens(reads: &[&[u8]]) -> Vec<(Kind, Vec<u8>)> {
-    let mut tokenizer = Tokenizer::new();
+    tokens_of(Tokenizer::new(), reads)
+}
+
+fn tokens_of(mut tokenizer: Tokenizer, reads: &[&[u8]]) -> Vec<(Kind, Vec<u8>)> {
     reads
         .iter()
         .flat_map(|read| tokenizer.push(read))
@@ -376,7 +379,7 @@ fn dispatches(kind: Kind) -> &'static [&'static str] {
         Kind::Osc => &["execute", "osc"],
         Kind::Dcs => &["execute", "hook", "put", "unhook"],
         Kind::Sos => &["execute"],
-        Kind::Oversized => &[],
+        Kind::Oversized | Kind::ClipboardOverflow => &[],
     }
 }
 
@@ -416,4 +419,133 @@ fn completed_tokens_never_leave_vte_inside_a_sequence() {
             );
         }
     }
+}
+
+/// An OSC 52 write: `introducer`, then `data` base64 characters `A` (or
+/// `fill`), then `tail`, then BEL.
+fn clipboard(introducer: &[u8], fill: u8, data: usize, tail: &[u8]) -> Vec<u8> {
+    let mut bytes = introducer.to_vec();
+    bytes.resize(introducer.len() + data, fill);
+    bytes.extend_from_slice(tail);
+    bytes.push(0x07);
+    bytes
+}
+
+/// The body length of `write`, an OSC 52 write ended by BEL.
+fn body(write: &[u8]) -> usize {
+    write.len() - 3
+}
+
+/// LIM-01 and #476 (clipboard writes need their own bounded assembly): the
+/// session daemon's tokenizer holds an OSC 52 body of up to
+/// [`CLIPBOARD_BODY`] bytes, the base64 of the largest copy with room for its
+/// selection, split across reads like any token. Every other OSC keeps the
+/// usual bound there.
+#[test]
+fn the_daemon_tokenizer_holds_a_clipboard_write_up_to_its_own_bound() {
+    let kept = clipboard(b"\x1b]52;c;", b'A', CLIPBOARD_BODY - 5, b"");
+    assert_eq!(body(&kept), CLIPBOARD_BODY);
+    let (first, rest) = kept.split_at(3_000);
+    let (middle, last) = rest.split_at(60_000);
+    assert_eq!(
+        tokens_of(Tokenizer::clipboard(), &[first, middle, last]),
+        [(Kind::Osc, kept.clone())]
+    );
+    let other = oversized(b"\x1b]7501;", MAX_BODY - 4, b"\x07");
+    assert_eq!(
+        tokens_of(Tokenizer::clipboard(), &[&other, b"a"]),
+        [token(Kind::Oversized, b""), text(b"a")]
+    );
+}
+
+/// #476 (owner decision, 2026-11-29: a write too long to hold is checked as
+/// it streams): one byte past the bound, a write whose data is valid base64
+/// (padding optional, but correct when present, as for OSC 99) is a
+/// clipboard overflow that keeps only its selection, never fed to the
+/// engine. Data that is not, or a selection too long to hold, makes it an
+/// ordinary oversized token, dropped silently.
+#[test]
+fn a_write_past_the_bound_is_an_overflow_only_when_its_data_is_base64() {
+    let overflow = |write: &[u8]| tokens_of(Tokenizer::clipboard(), &[write, b"a"]);
+    // At least one byte past the bound, with 3 base64 characters past the
+    // last whole group, so each tail decides validity on its own.
+    let characters = (CLIPBOARD_BODY - 5) / 4 * 4 + 3;
+    let past = |tail: &[u8]| clipboard(b"\x1b]52;pc;", b'A', characters - tail.len(), tail);
+    for tail in [
+        &b""[..],
+        b"AA=",
+        b"A=",
+        b"AQ=",
+        b"AAA=",
+        b"=",
+        b"Bg",
+        b"BBQ",
+        b"AAE",
+    ] {
+        let write = past(tail);
+        assert!(body(&write) > CLIPBOARD_BODY);
+        assert_eq!(
+            overflow(&write),
+            [token(Kind::ClipboardOverflow, b"pc"), text(b"a")],
+            "{tail:?}"
+        );
+    }
+    let dropped = [token(Kind::Oversized, b""), text(b"a")];
+    let invalid = [
+        &b"!"[..],
+        b" ",
+        b"A=A",
+        b"AA==",
+        b"A===",
+        b"===",
+        b"AB",
+        b"AAB",
+        b"BB",
+        b"Bh",
+        b"BBR",
+    ];
+    for tail in invalid {
+        assert_eq!(overflow(&past(tail)), dropped, "{tail:?}");
+    }
+    let mut early = past(b"");
+    early[100] = b'-';
+    assert_eq!(overflow(&early), dropped);
+    let selection = clipboard(b"\x1b]52;", b'c', CLIPBOARD_BODY - 2, b";AAAA");
+    assert_eq!(overflow(&selection), dropped);
+}
+
+/// #476: an overflow cancelled or interrupted still ends as one, before the
+/// control or escape that ended it; an empty selection is kept as empty.
+#[test]
+fn a_cancelled_or_interrupted_overflow_still_ends_as_one() {
+    let groups = CLIPBOARD_BODY / 4 * 4 + 4;
+    let mut cancelled = clipboard(b"\x1b]52;;", b'A', groups, b"");
+    cancelled.pop();
+    cancelled.push(0x18);
+    assert_eq!(
+        tokens_of(Tokenizer::clipboard(), &[&cancelled]),
+        [token(Kind::ClipboardOverflow, b""), text(b"\x18")]
+    );
+    let mut interrupted = clipboard(b"\x1b]52;c;", b'A', groups, b"");
+    interrupted.pop();
+    interrupted.extend_from_slice(b"\x1b7");
+    assert_eq!(
+        tokens_of(Tokenizer::clipboard(), &[&interrupted]),
+        [
+            token(Kind::ClipboardOverflow, b"c"),
+            token(Kind::Escape, b"\x1b7")
+        ]
+    );
+}
+
+/// ADR 0007 (a monitor model's reserve): only the session daemon's
+/// tokenizer holds a long clipboard write; a monitor model's drops one past
+/// the usual bound like any other control string.
+#[test]
+fn an_ordinary_tokenizer_keeps_the_usual_bound_for_clipboard_writes() {
+    let long = clipboard(b"\x1b]52;c;", b'A', MAX_BODY - 4, b"");
+    assert_eq!(
+        tokens(&[&long, b"a"]),
+        [token(Kind::Oversized, b""), text(b"a")]
+    );
 }

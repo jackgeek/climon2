@@ -561,6 +561,50 @@ do not create a persisted startup archive. Eager all-session client creation
 and its existing bounded newest-first scheduling remain distinct from the
 revised status-based row ordering and initial selection.
 
+### How the labels are drawn
+
+**Agreed for the redesigned monitor interface, not implemented**
+([#619](https://github.com/jackgeek/climon2/issues/619)). Each label has a
+colour from the terminal's own palette, and may be bold or **inverted**:
+drawn in reverse video, the colour behind the text, with one space on each
+side in the same style (` Running `). Only the label's own cells take them,
+wherever the label appears: the sessions drawer, the status drawer or status
+bar, the Delete confirmation, and the links dialog's STATE column. A session's own colour never changes its
+status label. Live daemon statuses are inverted, so a live session, and above
+all one that needs attention, stands out.
+
+| ID | Colour | Style | Setting under `tui.theme.status` |
+|---|---|---|---|
+| ST-01 | yellow | bold, inverted | `needs_attention` |
+| ST-02 | cyan | inverted | `acknowledged` |
+| ST-03 | blue | inverted | `running` |
+| ST-04 | default | inverted | `idle` |
+| ST-05, ST-06 | red | | `failed` |
+| ST-07 | green | | `succeeded` |
+| ST-08 | bright black | | `starting` |
+| ST-09 | bright black | | `awaiting_resources` |
+| ST-10 | red | | `unavailable` |
+| ST-11 | bright black | | `disconnected` |
+| ST-12 | red | | `link_lost` |
+| ST-13 | bright black | | `on_hold` |
+| ST-14 | magenta | | `upgrade` |
+| ST-15 | bright black | | `link_disconnected` |
+| ST-16 | cyan | | `dialling` |
+| ST-17 | red | | `terminating` |
+| ST-18 | bright black | | `removing` |
+| ST-19 | bright black | | `relay_full` |
+| ST-20 | bright black | | `pair_again` |
+
+Each setting takes `color`, `bold`, `inverted` and `italic`, and a missing
+one keeps the default above. ST-19 is the `Relay full` link-down label, drawn
+as `On hold` is; ST-20 is `Pair again`, shown only in the
+[links dialog](monitor/links-dialog.md)'s STATE column and drawn as
+`Disconnected` is
+([#838](https://github.com/jackgeek/climon2/issues/838)). A bright black label is drawn in the default
+foreground instead when its contrast with the background is too low, as the
+monitor's [chrome](monitor/chrome.md#colour) describes. Acceptance scenario
+STA-09 covers this table.
+
 ### Global attention jump and hints
 
 Configured prefix + **lowercase `j`** chooses the most recent **currently
@@ -654,13 +698,13 @@ the newest accepted passive registration, before final-participant
 [leave policy](../../../GLOSSARY.md#attachment-and-control). Registration alone does
 not take over a detached session. Committed termination overrides succession.
 No new native-crash survival guarantee is implied.
-[Headless sessions](../../../GLOSSARY.md#sessions) explicitly survive zero clients for
+[Kept sessions](../../../GLOSSARY.md#sessions) explicitly survive zero clients for
 their entire lifetime, including later attachment loss, until command completion
 or Kill; ordinary sessions retain leave policy.
-`c2 exec --headless <command> [args...]` returns only after daemon-confirmed
+`c2 exec --detached <command> [args...]` returns only after daemon-confirmed
 creation. This CLI spelling and lifetime, specified in
-[lifecycle](monitor/lifecycle.md#headless-creation-and-existing-cli-kill), are
-implemented, and existing CLI kill ends headless sessions. A headless session
+[lifecycle](monitor/lifecycle.md#kept-session-creation-and-existing-cli-kill), are
+implemented, and existing CLI kill ends kept sessions. A kept session
 without attachments reports the `detached` lifecycle.
 
 Keep selection identity through loss/completion/revocation/failed acquisition;
@@ -689,7 +733,7 @@ alongside a non-empty terminal title. It is one of the session's
 [annotations](../../../GLOSSARY.md#annotations), with its colour and note,
 which the session daemon holds for the session's life; the
 [write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md)
-stands ([ADR 0012](../../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+stands ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 Their wire family, `annotations-v1`, is an
 [agreed specification](../protocol/daemon-client/request-set-annotations.md),
 not implemented ([#607](https://github.com/jackgeek/climon2/issues/607)).
@@ -730,7 +774,7 @@ the session daemon (#86 to #92, #98) and the client library (#93 to #96, #98).
 The [lifecycle specification](monitor/lifecycle.md) agrees recovery,
 concurrent shutdown, truthful Leave/closure/outcome/cleanup/join evidence and
 bounded whole-process fail-stop, implemented by the monitor (#116, #118), and
-headless lifetime, which is implemented (#78).
+kept lifetime, which is implemented (#78).
 The [operational specification](monitor/operational-limits.md) agrees
 numerical budgets/rate limits/retry intervals/retention (#69); its status
 says which the monitor enforces (#116, #119, #120) and which it does not yet.

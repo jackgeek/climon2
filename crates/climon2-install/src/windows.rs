@@ -37,6 +37,7 @@ pub fn version_files() -> Vec<String> {
         "climon2-daemon.exe",
         "climon2-client.exe",
         "climon2-monitor.exe",
+        "climon2-relay.exe",
     ]
     .map(str::to_owned)
     .into_iter()
@@ -270,8 +271,9 @@ fn is_program(path: &Path) -> bool {
 }
 
 /// Replaces the installed launcher unless it is identical. Every launcher runs
-/// every version, so this is best effort: Windows refuses to replace a running
-/// program, and a launcher that cannot be replaced is kept.
+/// every version, so this is best effort: NTFS refuses to replace a running
+/// program, a ReFS Dev Drive allows it, and a launcher that cannot be replaced
+/// is kept.
 fn place_launcher(staged: &Path, installed: &Path) -> io::Result<()> {
     if installed.try_exists()? && same_contents(staged, installed)? {
         return Ok(());

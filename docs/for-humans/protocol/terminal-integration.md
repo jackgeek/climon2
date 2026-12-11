@@ -200,7 +200,16 @@ the Alt-sends-Escape mode report request `CSI ? 1036 $ p`, and last
 [primary device attributes](TERMS.md#primary-device-attributes)
 (`CSI c`), sent once per run and never on a session's behalf. The monitor
 recognises their replies at any time and drops them, so a late reply never
-reaches a session or a shortcut. The
+reaches a session or a shortcut. Nothing waits for the replies: the first
+frame paints at once and typed keys are routed at once. The primary device
+attributes reply ends the wait; without it the wait ends after 1 second,
+which is not configurable, and a feature whose reply has not arrived by then
+stays off for the rest of the run. A kitty flag the monitor pushed is popped,
+and a mode 1036 it set is reset, on every exit path: orderly exit, a signal,
+a panic and every screen that hands the terminal back. Ordinary attach sends
+no host query. Acceptance scenarios TRM-02 and TRM-07 to TRM-10 in the
+[monitor acceptance matrix](../behaviour/monitor/acceptance.md#actual-terminal-and-input-integration)
+cover these rules. The
 [design](../../tui/terminal-queries.md) gives the timing and what each reply
 turns on.
 There is no arbitrary terminal-reply injection operation.
@@ -215,7 +224,9 @@ screen mode 1049, not 47/1047. Current restoration omits scroll regions, tab
 stops, character sets, palette changes, keyboard-protocol modes, and hyperlinks;
 the normal saved-cursor exception and moving history restoration still apply.
 Keyboard-protocol negotiation, [OSC](TERMS.md#osc) clipboard and hyperlinks
-remain filtered, not newly supported by choosing a renderer. Invalid
+remain filtered, not newly supported by choosing a renderer: a session's
+clipboard writes reach the host only through the monitor's consent key
+([below](#session-clipboard-copies)). Invalid
 [UTF-8](TERMS.md#unicode-and-utf-8) application bytes alone are not a protocol error.
 
 **Implemented ([#179](https://github.com/jackgeek/climon2/issues/179)):** the
@@ -395,8 +406,26 @@ never place it in chrome.
 
 Native host selection/copy is allowed through the host's mouse-capture bypass
 gesture, for example Shift-drag where supported. It copies visible text only.
-There is no monitor clipboard or multipage selection engine, and no promise that
-every host's default drag or bypass gesture is identical. **The developer's
+There is no multipage selection engine, and no promise that every host's
+default drag or bypass gesture is identical.
+
+### Session clipboard copies
+
+**Amended by [#414](https://github.com/jackgeek/climon2/issues/414),
+implemented ([#476](https://github.com/jackgeek/climon2/issues/476)).** A
+session's [OSC](TERMS.md#osc) 52 clipboard write never reaches the host by
+itself. The [session daemon](../../../GLOSSARY.md#sessions) reports it by
+value as a [Clipboard](daemon-client/event-clipboard.md) record under
+`clipboard-v1`, and the monitor holds each session's last
+[clipboard copy](../../../GLOSSARY.md#status-and-attention) in memory. A
+toast names the session and the copy's size, never its text. Only when the
+user presses the prefix then `c` does the monitor write the active
+session's copy to the host, as one
+[clipboard write](monitor-host/README.md); nothing else ever writes one,
+and the monitor never reads the host's clipboard or asks whether the host
+honours the write. Session clipboard reads stay stripped and unanswered.
+No setting lets a copy through without the key press: every session's
+copies are held and offered this way. **The developer's
 acceptance of these limitations is provisional**, subject to implementation trial;
 honest native-selection coverage may require manual checks.
 

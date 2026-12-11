@@ -26,6 +26,29 @@ the test harness as shell profiles.
 8. Installer default directory and same-version clobber
 9. Exit-status mapping
 10. Process start time (for the stale-metadata PID-reuse check, ADR 0005)
+    and origin (the home owner, ADR 0014)
+11. Monitor link sockets: a TCP listener and dialler that keep connect, accept
+    and read deadlines, the dialler also taking a host name as typed (#501)
+12. Key storage: the owner-only `links/` folder, atomic writes, and a damaged
+    file as an error
+13. Randomness from the operating system's generator
+14. The clock: monotonic time for deadlines and wall time for dates
+15. The home lock: a lock one process at a time holds on a file in a climon2
+    home, released when its holder ends
+16. The host name, which each side of a pairing suggests as its name (#501)
+17. The hand-over: a relay restarting for an upgrade passes its listener and
+    its home's lock to the relay of the new version (#509; on Windows #551,
+    which starts and waits for it, as Windows cannot replace a process)
+
+Seams 11 to 17 serve monitor links
+([#488](https://github.com/jackgeek/climon2/issues/488)). The link code
+reaches none of them: its callers do, and pass time and randomness in. Each
+has one contract suite, `tests/seam_*.rs` in `climon2-platform`, that every
+platform's implementation passes by itself, Windows included.
+[ADR 0013](0013-windows-link-security.md) governs their Windows form (seams
+11, 12, 15, 16 and 17): the private descriptor on `links/`, how a key file is
+replaced, the home lock, the relay's listener and the handle list that hands
+the last two on.
 
 More seams may emerge after the first release. Everything else counts as platform-neutral.
 
@@ -50,8 +73,10 @@ Clients reach daemons over AF_UNIX stream sockets on every OS, Windows 11 includ
   ticks establish daemon identity; epoch start time remains a frozen metadata
   field, not Linux's stale-cleanup authority (ADR 0005).
 - Procfs inspection errors are not evidence of process death. All participants
-  sharing session metadata must share a PID namespace. Cross-namespace shared
-  homes are not supported.
+  sharing session metadata must share a PID namespace. **Superseded in part by
+  [ADR 0014](0014-one-home-one-host.md):** a climon2 home belongs to one host,
+  and climon2 refuses a home that another machine or container owns instead of
+  leaving it unsupported.
 - Hanging up closes the PTY master, as closing a terminal window does. Linux
   wakes terminal readers before it signals the session leader, so a leader
   blocked reading the terminal can end with its own status (an interactive
@@ -217,6 +242,9 @@ Decided in [Define Windows platform support and lifecycle contract](https://gith
   128 + signal on Windows.
 - **Process start time.** `GetProcessTimes` creation time in the frozen
   `daemon_start_time`.
+- **Origin.** The machine's `MachineGuid`, which a climon2 home's owner
+  record holds, so a home on a network share used from another machine is
+  refused there (ADR 0014).
 
 ## Notes for future ports
 

@@ -4,7 +4,10 @@
 //! it and in System32. It is never freed. DLL redirection and `.local` files
 //! can still load another file for that path, so the loaded module's path
 //! must be the one requested. Failures are classified from the loader's own
-//! results, never from message text.
+//! results, never from message text. Windows shows no dialog for a file it
+//! cannot load: the loading thread fails critical errors and open-file errors
+//! itself, so a bad image is a refusal, never a modal box that holds the load
+//! until someone clicks OK.
 use super::{Failure, Refusal};
 use climon2_core::native::{self, Bootstrap};
 use std::{
@@ -16,14 +19,22 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_BAD_EXE_FORMAT, HMODULE},
-    System::LibraryLoader::{
-        GetModuleFileNameW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
-        LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    System::{
+        Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode, THREAD_ERROR_MODE,
+        },
+        LibraryLoader::{
+            GetModuleFileNameW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        },
     },
 };
 
 /// Beside the library, then System32: never the working directory or `PATH`.
 const SEARCH: u32 = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+
+/// No critical-error or open-file dialog: Windows fails the call instead.
+const NO_DIALOGS: THREAD_ERROR_MODE = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
 
 /// The PE machine of every climon2 Windows artifact.
 const X86_64: u16 = 0x8664;
@@ -35,9 +46,11 @@ const LONGEST: usize = 32_768;
 /// freed.
 pub(super) fn bootstrap(path: &Path) -> Result<Bootstrap, Refusal> {
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated path and no file handle; the module is
-    // deliberately never freed.
-    let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), SEARCH) };
+    let module = without_dialogs(|| {
+        // SAFETY: a NUL-terminated path and no file handle; the module is
+        // deliberately never freed.
+        unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), SEARCH) }
+    });
     if module.is_null() {
         return Err(unloadable(path, &io::Error::last_os_error()));
     }
@@ -57,6 +70,21 @@ pub(super) fn bootstrap(path: &Path) -> Result<Bootstrap, Refusal> {
     };
     // SAFETY: the frozen bootstrap symbol has the `Bootstrap` signature.
     Ok(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Bootstrap>(symbol) })
+}
+
+/// What `load` gives, run while this thread lets Windows show no hard-error
+/// or open-file dialog; the thread's own mode is restored after.
+fn without_dialogs<T>(load: impl FnOnce() -> T) -> T {
+    // Overwritten with the thread's mode before it is read; spelled
+    // `default()`, as a literal here would be a mutant no test could tell.
+    let mut before = THREAD_ERROR_MODE::default();
+    // SAFETY: only this thread's error mode changes, and `before` receives
+    // the one it had.
+    unsafe { SetThreadErrorMode(NO_DIALOGS, &mut before) };
+    let loaded = load();
+    // SAFETY: as above, restoring the mode this thread had.
+    unsafe { SetThreadErrorMode(before, std::ptr::null_mut()) };
+    loaded
 }
 
 /// Why Windows could not load `path`, decided from its own result and the
@@ -114,6 +142,20 @@ fn loaded_instead(module: HMODULE, requested: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+
+    /// A load runs with no dialogs, and the thread's own mode is back after
+    /// it.
+    #[test]
+    fn a_load_shows_no_dialog_and_leaves_the_threads_mode_as_it_was() {
+        use windows_sys::Win32::System::Diagnostics::Debug::GetThreadErrorMode;
+        // SAFETY: only this test thread's error mode changes.
+        unsafe { SetThreadErrorMode(0, std::ptr::null_mut()) };
+        // SAFETY: the call only reads this thread's mode.
+        let during = without_dialogs(|| unsafe { GetThreadErrorMode() });
+        assert_eq!(during, SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+        // SAFETY: as above.
+        assert_eq!(unsafe { GetThreadErrorMode() }, 0);
+    }
 
     /// kernel32.dll, which every process has loaded.
     fn kernel32() -> HMODULE {

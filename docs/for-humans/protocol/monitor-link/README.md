@@ -7,10 +7,25 @@ pairing, the pinned-key handshake and the records of
 [link revision](../../../../GLOSSARY.md#monitor-links) 1.
 
 **Status: developer-agreed specification in
-[#480](https://github.com/jackgeek/climon2/issues/480). Nothing here is
-implemented.** No climon2 release contains a relay or speaks any part of this
-protocol. Two details are still open and are marked
-[below](#unresolved-details).
+[#480](https://github.com/jackgeek/climon2/issues/480). The opening exchange,
+pairing, the pinned-key handshake, Hello, Close, the framing of units,
+keepalives, the records of advertisement and session streams, credit, the
+record and queue limits and stream violations are implemented in the
+`climon2-link` crate. The relay and `c2 monitor pair` run pairing and the
+first link over it. A running hub monitor links to each relay it remembers,
+and the relay advertises its sessions over that link (#502). The hub
+monitor opens a session stream for each remote session it starts a client
+for, and the relay runs that session's client for it (#503). The relay
+links one remembered hub home at a time, by up to 8 of its monitors (#708).
+Its user can cut the link and hold, and every deliberate close the relay
+and the hub monitor make carries its reason (#506). Either side can forget the other: the relay closes a
+forgotten hub monitor's live link with "not paired", and the hub monitor
+closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
+relay runs within `relay.limits`, holding at most 8 connections that have
+not authenticated (#514).** No climon2 release
+contains a relay or speaks any part of this protocol. The
+[acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
+automated evidence shows the protocol is met.
 
 **Builds on:** [monitor-client](../monitor-client/README.md). A
 [session stream](../../../../GLOSSARY.md#monitor-links) carries that
@@ -76,7 +91,7 @@ Records on stream 0:
 
 | Record | Tag | Direction | Purpose |
 |---|---|---|---|
-| [Hello](hello.md) | `0x01` | Both | State release, name, capabilities and the largest record accepted. |
+| [Hello](hello.md) | `0x01` | Both | State release, name, capabilities, the largest record accepted and the monitor instance ID. |
 | [Close](close.md) | `0x02` | Both | End or refuse the link with a reason. |
 | [Session](session.md) | `0x10` | Relay -> hub monitor | Advertise one session, new or changed. |
 | [Session withdrawn](session-withdrawn.md) | `0x11` | Relay -> hub monitor | Withdraw a session proven stale. |
@@ -87,14 +102,14 @@ Records on a session stream:
 | Record | Tag | Direction | Purpose |
 |---|---|---|---|
 | [Open stream](stream-open.md) | `0x20` | Hub monitor -> relay | Ask the relay to start a client for one session. |
-| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities. |
+| [Stream opened](stream-opened.md) | `0x21` | Relay -> hub monitor | Report the client started, with its capabilities and whether the session had a controller. |
 | [Stream refused](stream-refused.md) | `0x22` | Relay -> hub monitor | Report the client could not start. |
 | [Close stream](stream-close.md) | `0x23` | Hub monitor -> relay | Ask the relay to stop the client. |
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4b` | Hub monitor -> relay | One client interface request. |
-| [Event](event.md) | `0x81` to `0x8e` | Relay -> hub monitor | One client interface event. |
+| [Request](request.md) | `0x41` to `0x4c` | Hub monitor -> relay | One client interface request. |
+| [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
 
@@ -107,10 +122,18 @@ Records on a session stream:
 4. On a link connection they exchange the two handshake messages. Everything
    after that is units.
 5. The hub monitor sends [Hello](hello.md). The relay answers with its own
-   Hello, or refuses with [Close](close.md) alone.
+   Hello, or refuses with [Close](close.md) alone. A relay links up to 8
+   monitors of one [hub home](../../../../GLOSSARY.md#monitor-links) at
+   once. Each connection is one
+   [linked monitor](../../../../GLOSSARY.md#monitor-links), told from the
+   others by the
+   [monitor instance ID](../../../../GLOSSARY.md#monitor-links) its Hello
+   states. Close gives the
+   [order](close.md#rules) in which the relay decides.
 6. The relay advertises its sessions. The hub monitor opens session streams.
 7. Either end sends Close to end the link deliberately. A connection that
-   ends without Close is a lost link.
+   ends without Close is a lost link. Each connection ends by itself: the
+   relay is linked while at least one connection of the hub home is up.
 
 The relay allows 30 seconds from accepting a connection to the end of a
 pairing run, or to receiving the hub monitor's Hello. A connection that
@@ -126,7 +149,7 @@ revision.
 
 | Job | Choice |
 |---|---|
-| PIN key exchange | [CPace](../TERMS.md#cpace) on ristretto255 with SHA-512 |
+| PIN key exchange | [CPace](../TERMS.md#cpace) on ristretto255 with SHA-512, as [`draft-irtf-cfrg-cpace-21`](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21) specifies it |
 | Pairing key derivation and confirmation | [HKDF](../TERMS.md#hkdf) and [HMAC](../TERMS.md#hmac) with SHA-512 |
 | Pinned-key handshake | [Noise](../TERMS.md#noise) pattern `IK`, named `Noise_IK_25519_ChaChaPoly_SHA256` |
 | Units | Noise transport messages, ChaCha20-Poly1305 [AEAD](../TERMS.md#aead) |
@@ -138,6 +161,46 @@ the key exchange fail and cannot force an older revision.
 
 Neither end sends a public key, a name or a release version before the peer
 is authenticated.
+
+The `climon2-link` crate builds the handshake and the units on the `snow`
+crate, pinned to one exact version. `snow` has had no formal audit; using it
+is an accepted risk, recorded with the known-answer tests that guard it in
+the [crate's README](../../../../crates/climon2-link/README.md#cryptography).
+
+### Key fingerprints
+
+Each end shows its user the other end's static public key as a
+[key fingerprint](../../../../GLOSSARY.md#monitor-links), so that the two
+users can compare their screens. It never crosses the link. A fingerprint is
+the first 16 [bytes](../TERMS.md#byte) of the SHA-256 of the key's 32 bytes,
+written as eight groups of four lowercase hexadecimal digits joined by
+colons. The key whose 32 bytes are `00` to `1f` has the fingerprint
+`630d:cd29:66c4:3366:9112:5448:bbb2:5b4f`. Every release computes it the same
+way, so two releases show the same fingerprint for one key.
+
+## What links do not defend
+
+The threat model ([#192](https://github.com/jackgeek/climon2/issues/192))
+defends an active attacker on the network path, and says what it leaves out.
+An implementation and its users must not read more into the protocol than this:
+
+- **Traffic analysis is not defended.** The link's existence, timing, volume
+  and keystroke timing are visible to the path. The units' sizes and timing
+  are not padded or hidden.
+- **An administrator is outside the threat model.** Administrator or root on
+  either machine is trusted with everything the link carries and the keys that
+  authenticate it.
+- **The cryptographic crates are pinned and unaudited, an accepted risk.** See
+  [Cryptography](#cryptography): `snow` has had no formal audit.
+- **`links/` holds secrets.** Each end keeps its private key and its remembered
+  pairings in the `links/` folder of its climon2 home, in owner-only files with
+  no keychain or passphrase. A key read from it impersonates that end until the
+  peer forgets it.
+- **Copying a home clones its keys.** A copy of a home, or of `links/`, holds
+  the same identity. The protocol authenticates a peer by its key alone, so it
+  cannot tell the copies apart.
+
+The [user guide](../../guide/links.md#security) says the same to users.
 
 ## Integers and byte strings
 
@@ -216,8 +279,17 @@ long, tag included. The relay sends an Event only when the stream holds
 enough credit for all of it, and never buffers more for a stream than the
 credit it holds.
 
-Every other record is small and is always sendable. Stream 0 never waits for
-a session stream.
+The relay also sends an Event only when the link has room for it: when
+nothing it sent before still waits to leave its machine, and then at most
+16 KiB of events at a time, the streams taking turns. Its socket holds at
+most 16 KiB unsent. Every other Event waits on the relay, with its stream.
+So credit bounds what a stream may have on its way, and room bounds what
+the link carries ahead of the next record; the
+[operational limits](../../behaviour/monitor/operational-limits.md) give
+the details.
+
+Every other record is small and is always sendable, so it goes ahead of the
+Events that wait for room. Stream 0 never waits for a session stream.
 
 ## Limits
 
@@ -225,20 +297,31 @@ a session stream.
 |---|---|---|
 | Ciphertext of one unit | 16,384 bytes | Protocol violation. |
 | Hello record | 4,096 bytes | Protocol violation. |
+| Hello ceiling, the least an end may state | 16,384 bytes | Protocol violation. |
 | Any other record | The receiver's Hello ceiling | Protocol violation. |
-| Advertised sessions per relay | 128 | Protocol violation. |
+| First credit of a stream, the least | 16,384 bytes | Protocol violation. |
+| Advertised sessions per link connection | 128 | Protocol violation. |
 | Queued stream-0 records | 1,048,576 bytes and 1,024 records | Protocol violation. |
 | Credit held by one stream | 4,294,967,295 bytes | That stream ends. |
 | Name | 64 bytes | Protocol violation. |
 | Release version | 64 bytes | Protocol violation. |
 | Capability tokens | 64 tokens of at most 64 bytes | Protocol violation. |
+| [Annotations](../../../../GLOSSARY.md#annotations) record | The [annotations limits](../../behaviour/monitor/operational-limits.md#annotations), checked again by the hub monitor | That stream ends. |
+| Hub monitors a relay remembers | 64 | A new pairing is refused with the answer "full" in the relay's [pairing confirmation](pairing-confirmation.md). |
+| Linked monitors of one hub home | 8 | One more is refused with [Close](close.md) reason 10, "relay full". |
 
 The stream-0 queue holds records an end has received and not yet processed.
 An honest relay stays far below its bound, because it keeps at most one
 pending advertisement change for each session.
 
 These are release constants except the Hello ceiling, which each end takes
-from its own configuration. The
+from its own configuration, and a stream's first credit, which the hub
+monitor takes from its event queue. Both least values, 16,384 bytes, leave
+room for the largest [annotations](../../../../GLOSSARY.md#annotations)
+record, 8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). They are part of
+link revision 1, which has not shipped; the frozen opening exchange states
+neither. The
 [operational limits](../../behaviour/monitor/operational-limits.md) own the
 configured values.
 
@@ -275,20 +358,13 @@ way to add a record without a new link revision. Link revision 1 publishes
 none.
 
 Link capabilities are separate from the client library's capabilities, which
-[Stream opened](stream-opened.md) passes through for each session.
-Link revision 1 does not carry the planned `annotations-v1` family, so a hub
-monitor does not select it on a session stream
+[Stream opened](stream-opened.md) passes through for each session. A
+client interface family travels as that interface's own records, so it needs
+no link capability: the planned
+[`annotations-v1`](../monitor-client/event-annotations.md) family joined link
+revision 1 in place, before any release, as the Set annotations
+[request](request.md) `0x4c` and the Annotations [event](event.md) `0x90`
 ([#616](https://github.com/jackgeek/climon2/issues/616)).
-
-## Unresolved details
-
-- **The CPace document.** The exact edition of the CPace specification that
-  link revision 1 follows is fixed when the implementation chooses its crate,
-  and is recorded on the [pairing share](pairing-share.md) page before the
-  revision ships.
-- **Acceptance evidence.** The scenarios, adversarial tests and recorded
-  fixtures for this protocol are decided in
-  [#481](https://github.com/jackgeek/climon2/issues/481).
 
 ## Owning decisions
 
@@ -305,3 +381,4 @@ monitor does not select it on a session stream
 | Limits | [#412](https://github.com/jackgeek/climon2/issues/412) |
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
+| Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |

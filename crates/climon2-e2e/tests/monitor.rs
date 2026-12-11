@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
-    Underline, Width, bin_path,
+    Underline, Width, bin_path, runtime_directory,
 };
 use nix::{
     sys::signal::{Signal, kill},
@@ -33,7 +33,7 @@ const COLS: u16 = 120;
 const TITLE: &str = "OUTER-TITLE";
 const BEFORE: &[u8] = b"BEFORE-MONITOR\r\n";
 const DONE: &[u8] = b"OUTER-DONE=";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--headless|-h] [--nested|-n] <command> [args...] | attach|a <session-id> | kill|k <session-id> | list|l [--json] | monitor|m\r\n";
+const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]\r\n";
 const NO_TERMINAL: &str = "climon2: error: c2 monitor needs a terminal\r\n";
 /// Three bracketed pastes with the default prefix: one holding prefix+x, one
 /// after a typed prefix and followed by a typed x, and one holding the prefix
@@ -153,12 +153,18 @@ fn refusal(terminal: &mut Terminal) -> String {
 }
 
 /// Derived scenario: monitor argument refusal (INP-01 refusals, Monitor layer).
-/// Any argument after `monitor` or its shortcut `m` exits 2 with the usage
-/// line before a monitor starts, and so does the removed alias `mon` (#287).
+/// Any argument after `monitor` or its shortcut `m` but a first `--force`
+/// (ADR 0014) exits 2 with the usage line before a monitor starts, and so does
+/// the removed alias `mon` (#287).
 #[test]
 fn installed_monitor_arguments_are_a_usage_error() {
     let package = Package::new();
-    for command in ["c2 monitor extra", "c2 m --help", "c2 mon"] {
+    for command in [
+        "c2 monitor extra",
+        "c2 m --help",
+        "c2 m --force --force",
+        "c2 mon",
+    ] {
         let mut terminal = outer(&package, command);
         assert_eq!(refusal(&mut terminal), USAGE);
         assert_released(&package, &mut terminal, 2);
@@ -272,7 +278,8 @@ const PATIENT: [(&str, u32); 5] = [
 
 /// The climon2 home holds the choice `suppressed` exactly as a release saves
 /// it, readable and writable only by its owner, and nothing else a save could
-/// have left there.
+/// have left there: beside it only the logs and the home's owner record (ADR
+/// 0014).
 fn assert_saved(package: &Package, suppressed: bool) {
     let path = preferences_file(package);
     assert_eq!(
@@ -283,7 +290,10 @@ fn assert_saved(package: &Package, suppressed: bool) {
         fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
-    assert_eq!(home_entries(package), ["logs", "monitor-preferences.json"]);
+    assert_eq!(
+        home_entries(package),
+        ["logs", "monitor-preferences.json", "owner"]
+    );
 }
 
 /// The names in the test's climon2 home, sorted.
@@ -362,10 +372,11 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
 /// docs/for-humans/behaviour/monitor/operational-limits.md: its 4,850,887-byte current model and
 /// the 12,115,200-byte history chunk that holds its recent page, beside its
 /// client library's 3,407,872-byte default share of the client's budget
-/// (#119), and beside them, in the aggregate budget only, the monitor's one
-/// 2 MiB parser (#166).
-const MODEL_AND_PAGE: u64 = 20_373_959;
-const WITH_PARSER: u64 = 22_471_111;
+/// (#119) and the session's 65,536-byte clipboard copy (#476), and beside
+/// them, in the aggregate budget only, the monitor's one 2 MiB parser
+/// (#166).
+const MODEL_AND_PAGE: u64 = 20_439_495;
+const WITH_PARSER: u64 = 22_536_647;
 const PAGE: u64 = 12_115_200;
 
 /// Memory limits of `total` bytes, `client` bytes per client, `history`
@@ -403,11 +414,11 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
     for (limits, expected) in [
         (
             [WITH_PARSER - 1, MODEL_AND_PAGE, PAGE, PAGE],
-            "the parser and the current model and recent page of a 500x200 session and its client library's share (22471111) may not exceed monitor.limits.memory.total_bytes (22471110)",
+            "the parser and the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (22536647) may not exceed monitor.limits.memory.total_bytes (22536646)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE - 1, PAGE, PAGE],
-            "the current model and recent page of a 500x200 session and its client library's share (20373959) may not exceed monitor.limits.memory.client_bytes (20373958)",
+            "the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (20439495) may not exceed monitor.limits.memory.client_bytes (20439494)",
         ),
         (
             [WITH_PARSER, MODEL_AND_PAGE, PAGE - 1, PAGE - 1],
@@ -498,9 +509,9 @@ const EFFECTIVE: &str = r#"{
     "show_key_hints": true,
     "bell": false,
     "limits": {
-      "memory": {"total_bytes": 603979776, "client_bytes": 67108864, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
+      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
       "history": {"max_rows": 200},
-      "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 8, "descriptors_per_load": 4, "descriptor_headroom": 64, "release_bytes": 67108864},
+      "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 12, "descriptors_per_load": 12, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},
       "transfer": {"chunk_bytes": 65536, "drain_records": 64, "drain_payload_bytes": 65536},
       "payload": {"wire_frame_bytes": 1048576, "metadata_record_bytes": 16384, "title_bytes": 4096, "notification_title_bytes": 4096, "notification_body_bytes": 8192, "assembly_records": 32, "assembly_bytes": 65536},
@@ -626,20 +637,36 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 }
 
 /// The key introduction's dialog as the selector document specifies it: the
-/// configured `prefix` followed by x, s, j (owner decision on #114) and ?,
+/// configured `prefix` followed by x, s, j (owner decision on #114), l
+/// (#474, item 1), c (#476) and ?,
 /// the selector's keys (#113), the
 /// Don't show again checkbox,
 /// any `problem` with the saved choice, and the Continue action that Enter
 /// takes, in a box titled Keys with one column of space inside its border.
 fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<String> {
+    key_introduction_in(ROWS, prefix, checked, problem)
+}
+
+/// [`key_introduction`] on a host `rows` tall: the dialog drops its blank
+/// separator lines when it would not fit with its border, and the default
+/// take-control key (Ctrl+T) is listed after the prefix actions.
+fn key_introduction_in(
+    rows: u16,
+    prefix: &str,
+    checked: bool,
+    problem: Option<&str>,
+) -> Vec<String> {
     let mut lines = vec![
         format!("{prefix} then x  Exit the monitor"),
         format!("{prefix} then s  Open the session list"),
         format!("{prefix} then j  Jump to the session that needs attention"),
+        format!("{prefix} then l  Open the links dialog"),
+        format!("{prefix} then c  Send the session's last copy to your clipboard"),
         format!("{prefix} then ?  Show this dialog"),
+        "Ctrl+T  Take control of the session".to_owned(),
         String::new(),
         "In the session list:".to_owned(),
-        "Type or paste  Search by status and title".to_owned(),
+        "Type or paste  Search by status, machine and title".to_owned(),
         "Left, Right, Home, End, Backspace  Edit the search".to_owned(),
         "Up, Down, PageUp, PageDown  Move the highlight".to_owned(),
     ];
@@ -662,6 +689,17 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
         "Click outside  Cancel".to_owned(),
         "Wheel  Scroll the list".to_owned(),
         String::new(),
+        "In the links dialog:".to_owned(),
+        "p Pair  d Disconnect  r Reconnect".to_owned(),
+        format!(
+            "e Edit  {delete} Forget  {} Close",
+            if prefix == "Ctrl+[" {
+                "Ctrl+[ then Ctrl+["
+            } else {
+                "Esc"
+            }
+        ),
+        String::new(),
         format!(
             "[{}] Don't show again (Space)",
             if checked { 'x' } else { ' ' }
@@ -669,6 +707,9 @@ fn key_introduction(prefix: &str, checked: bool, problem: Option<&str>) -> Vec<S
     ]);
     lines.extend(problem.map(str::to_owned));
     lines.extend([String::new(), "Continue (Enter)".to_owned()]);
+    if lines.len() + 2 > usize::from(rows) - 1 {
+        lines.retain(|line| !line.is_empty());
+    }
     let width = lines.iter().map(|line| line.chars().count()).max().unwrap();
     let mut boxed = vec![format!("┌ Keys {}┐", "─".repeat(width - 4))];
     boxed.extend(lines.iter().map(|line| format!("│ {line:<width$} │")));
@@ -1173,10 +1214,12 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     shows(&mut hidden, &opened);
     let monitor = monitor_process(&package).0;
     read_alone(&mut hidden, monitor, b"\x1d?");
-    // The dialog's 21 rows, with Delete listed (#117), leave one spare.
-    hidden.resize(23, 71).unwrap();
-    let small = empty_monitor(23, 71, &[EMPTY]);
-    let still_open = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    // The dialog's 23 rows, with Delete (#117), prefix+l (#474), prefix+c
+    // (#476), the take-control key and the links dialog's keys listed, leave
+    // one spare below the top row once its blank separators go.
+    hidden.resize(25, 71).unwrap();
+    let small = empty_monitor(25, 71, &[EMPTY]);
+    let still_open = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut hidden, &still_open);
     hidden.send(b"\r").unwrap();
     shows(&mut hidden, &small);
@@ -1274,6 +1317,8 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     elsewhere.send(b"\x1dx").unwrap();
     assert_released(&package, &mut elsewhere, 0);
     assert!(!other.join("monitor-preferences.json").exists());
+    // The isolation removes only its own home's runtime directory.
+    fs::remove_dir(runtime_directory(&other)).unwrap();
     assert_saved(&package, true);
     let logs = monitor_logs(&package);
     for record in [
@@ -1485,7 +1530,10 @@ fn a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing() {
         &key_introduction("Ctrl+]", false, Some(not_replaced)),
     );
     shows(&mut replaced, &reported);
-    assert_eq!(home_entries(&package), ["logs", "monitor-preferences.json"]);
+    assert_eq!(
+        home_entries(&package),
+        ["logs", "monitor-preferences.json", "owner"]
+    );
     replaced.send(b"\x1dx").unwrap();
     assert_released(&package, &mut replaced, 0);
     assert!(preferences_file(&package).is_dir());
@@ -1519,7 +1567,7 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
     read_alone(&mut terminal, monitor, INERT);
     terminal.resize(25, 81).unwrap();
     let small = expected_screen(25, 81, "Ctrl+]");
-    let unchanged = overlaid(&small, &key_introduction("Ctrl+]", false, None));
+    let unchanged = overlaid(&small, &key_introduction_in(25, "Ctrl+]", false, None));
     shows(&mut terminal, &unchanged);
     assert!(!preferences_file(&package).exists());
     terminal.send(b"\r").unwrap();
@@ -1558,7 +1606,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
     terminal.resize(25, 81).unwrap();
     let still_open = overlaid(
         &empty_monitor(25, 81, &[EMPTY]),
-        &key_introduction("Ctrl+[", false, None),
+        &key_introduction_in(25, "Ctrl+[", false, None),
     );
     shows(&mut terminal, &still_open);
     read_alone(&mut terminal, monitor, b"\x1b");
@@ -1596,7 +1644,7 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
     let small = expected_screen(25, 81, "Ctrl+M");
     shows(
         &mut terminal,
-        &overlaid(&small, &key_introduction("Ctrl+M", false, None)),
+        &overlaid(&small, &key_introduction_in(25, "Ctrl+M", false, None)),
     );
     terminal.send(b"\r\r").unwrap();
     shows(&mut terminal, &small);
@@ -1606,13 +1654,14 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
     package.assert_clean();
 }
 
-/// A headless session running `script` in bash: its full session ID. Each
+/// A kept session running `script` in bash: its full session ID. Each
 /// script holds until `$HOME/<finish>` exists, giving up after two minutes,
 /// so a failed test leaves nothing running for long. Its daemon reads the
-/// status clock [`clock`] gives it.
-fn headless(package: &Package, script: &str, finish: &str) -> String {
+/// status clock [`clock`] gives it. A release archive's daemon has no clock
+/// hook, so there it is given none and reads the real clock ([`settled`]).
+fn kept(package: &Package, script: &str, finish: &str) -> String {
     let at = clock(package, None);
-    headless_on(package, script, finish, &at)
+    kept_on(package, script, finish, (!archive()).then_some(&at))
 }
 
 /// The [`T0`] of the daemons' controllable status clock,
@@ -1642,23 +1691,28 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
     path
 }
 
-/// [`headless`], with the daemon reading its status clock from `clock`.
-fn headless_on(package: &Package, script: &str, finish: &str, clock: &Path) -> String {
+/// [`kept`], with the daemon reading its status clock from `clock`,
+/// if one is given.
+fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
     let script = format!(
         "{script}\nuntil [ -e \"$HOME/{finish}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
     );
+    let mut hooks = Vec::new();
+    if let Some(clock) = clock {
+        hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
+    }
     let output = support::scripted_with(
         package,
         "c2",
-        &["exec", "--headless", "/bin/bash", "-c", &script],
+        &["exec", "--detached", "/bin/bash", "-c", &script],
         std::process::Stdio::piped(),
-        &[("CLIMON2_DAEMON_CLOCK", clock)],
+        &hooks,
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Ends every headless session `headless` started, once `finish` exists, and
+/// Ends every kept session `kept` started, once `finish` exists, and
 /// waits until their metadata is gone.
 fn finish_sessions(package: &Package, finish: &str) {
     fs::write(package.isolation.home().join(finish), b"").unwrap();
@@ -1718,7 +1772,7 @@ fn archive() -> bool {
 }
 
 /// The status a real session whose title or screen changed shows once it
-/// has settled. Hooked daemons read the status clock [`headless`] gives
+/// has settled. Hooked daemons read the status clock [`kept`] gives
 /// them, which nothing advances, so it stays Idle. A release archive's
 /// daemon has no such hook: its heuristic sees the change, and ten quiet
 /// seconds later requests attention, which stays without user input.
@@ -1738,7 +1792,7 @@ fn row(others: &[&str], status: &str, title: &str) -> String {
 /// DSC-03 (Monitor, including its selection case), CTL-01 (Monitor),
 /// COM-01 (Monitor), LIB-01 (Monitor) and HDL-01 (Monitor rows), with the
 /// empty-start scenario (confirmed 2026-11-08): a monitor started on an
-/// empty home lists headless sessions as they are created, without being
+/// empty home lists kept sessions as they are created, without being
 /// asked. The first eligible session to appear becomes the one-time
 /// initial selection and is acquired (#266); a later arrival never moves
 /// it and is never acquired. Each session gets one passive client, reused
@@ -1756,11 +1810,11 @@ fn sessions_appear_as_they_are_created_each_with_one_passive_client() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    let titled = headless(&package, "printf '\\033]2;Alpha\\007'", "finish");
+    let titled = kept(&package, "printf '\\033]2;Alpha\\007'", "finish");
     let alpha = controlled("Alpha", settled());
     top_row_is(&mut terminal, &alpha);
     // Its screen and title never change, so it stays Idle on any clock.
-    let untitled = headless(&package, ": untitled", "finish");
+    let untitled = kept(&package, ": untitled", "finish");
     terminal.send("\x1ds").unwrap();
     shows_row(
         &mut terminal,
@@ -2567,7 +2621,7 @@ fn quiet_hold(title: &str) -> String {
 }
 
 /// Bash that sets its session's title to `title`, then holds as
-/// [`headless`]'s scripts do.
+/// [`kept`]'s scripts do.
 fn titled_hold(title: &str) -> String {
     format!(
         "printf '\\033]2;{title}\\007'; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
@@ -2586,7 +2640,7 @@ fn listed(package: &Package, text: &str) -> Value {
 /// Own-session scenario (confirmed 2026-11-08; owner decision on #110,
 /// 2026-11-14: hidden), DSC-06 (Monitor), HDL-01 (Monitor rows) and CTL-01
 /// (Monitor): a monitor running inside a session never lists that session
-/// and starts no client for it, while a nested headless session and a
+/// and starts no client for it, while a nested kept session and a
 /// session controlled elsewhere appear with their titles, wide text
 /// included, in the home they share; labels keep the selector's border
 /// whole however wide or long (TRM-06 label cases, SEL-01 cell-safe
@@ -2598,7 +2652,11 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     let package = Package::new();
     without_introduction(&package);
     let mut elsewhere = package.command("c2");
-    elsewhere.env("CLIMON2_DAEMON_CLOCK", clock(&package, None));
+    // A release archive's daemon has no clock hook.
+    let at = clock(&package, None);
+    if !archive() {
+        elsewhere.env("CLIMON2_DAEMON_CLOCK", at);
+    }
     elsewhere.args(["exec", "/bin/bash", "-c", &quiet_hold("Elsewhere")]);
     let mut elsewhere = Terminal::spawn(elsewhere, ROWS, COLS).unwrap();
     // The controlled session's metadata, not a listing that could race its
@@ -2613,12 +2671,12 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
         thread::sleep(Duration::from_millis(20));
     }
     let nested = format!(
-        "c2 exec --headless /bin/bash -c {}",
+        "c2 exec --detached /bin/bash -c {}",
         quote(Path::new(&working(&titled_hold("Nested 日本"))))
     );
-    headless(&package, &nested, "finish");
+    kept(&package, &nested, "finish");
     let mut terminal = outer(&package, "c2 exec /bin/bash -c 'c2 monitor'");
-    // Initial selection takes one of the headless pair: never the
+    // Initial selection takes one of the kept pair: never the
     // monitor's own session, nor the session controlled elsewhere, which
     // stays Idle with the oldest change time below them on any clock.
     whole_frame_shows(&terminal, "an initial selection", |screen| {
@@ -2628,17 +2686,17 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     });
     terminal.send("\x1ds").unwrap();
     // The host's screen text follows each wide character with its covered cell.
-    // The headless session that started the nested one never reported,
+    // The kept session that started the nested one never reported,
     // so its status is the daemon's own: [`settled`].
     let shown = [RUNNING, "Idle", settled()];
     for (status, title) in [
         (RUNNING, "Nested 日 本 "),
         ("Idle", "Elsewhere"),
-        (settled(), "/bin/bash -c c2 exec --headless"),
+        (settled(), "/bin/bash -c c2 exec --detached"),
     ] {
         shows_row(&mut terminal, &row(&shown, status, title));
     }
-    headless(&package, &working(&titled_hold("Later")), "finish");
+    kept(&package, &working(&titled_hold("Later")), "finish");
     shows_row(&mut terminal, &row(&shown, RUNNING, "Later"));
     // Every pass so far is shown: four rows, and none is the monitor's own.
     let rows: Vec<_> = terminal
@@ -2683,7 +2741,7 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
         .into_iter()
         .find(|session| {
             let args = session["args"].to_string();
-            args.contains("Nested") && !args.contains("--headless")
+            args.contains("Nested") && !args.contains("--detached")
         })
         .unwrap();
     assert_eq!(inner["depth"], 2);
@@ -2777,11 +2835,11 @@ fn the_selector_lists_rows_moves_its_highlight_and_closes_without_resizing() {
     };
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &working(&sized("C3")), "finish");
+    kept(&package, &working(&sized("C3")), "finish");
     let body = centred_below(&controlled("C3", RUNNING), ROWS, COLS, &[]);
     shows(&mut terminal, &body);
     for name in ["B2", "A1"] {
-        headless(&package, &working(&sized(name)), "finish");
+        kept(&package, &working(&sized(name)), "finish");
     }
     terminal.send("\x1ds").unwrap();
     let open = with_selector(&body, &[(RUNNING, "A1"), (RUNNING, "B2"), (RUNNING, "C3")]);
@@ -2945,7 +3003,7 @@ fn the_selector_search_filters_by_status_and_label_in_row_order() {
     let package = Package::new();
     without_introduction(&package);
     for title in ["ÉTÉ 日本", "fox bar", "Build", "Build Replica"] {
-        headless(&package, &working(&titled_hold(title)), "finish");
+        kept(&package, &working(&titled_hold(title)), "finish");
     }
     let mut terminal = outer(&package, "c2 monitor");
     let body = beneath(&controlled("Build Replica", RUNNING));
@@ -3027,7 +3085,7 @@ fn selector_navigation_mouse_and_wheel_on_narrow_and_large_hosts() {
     let mut titles = vec![long.to_owned(), format!("S2 {}", "日".repeat(20))];
     titles.extend((3..=8).map(|index| format!("S{index}")));
     for title in &titles {
-        headless(&package, &working(&titled_hold(title)), "finish");
+        kept(&package, &working(&titled_hold(title)), "finish");
     }
     let mut terminal = support::outer(
         &package,
@@ -3123,9 +3181,9 @@ fn async_updates_clear_the_highlight_and_enter_pins_the_highlighted_session() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
@@ -3177,10 +3235,10 @@ fn enter_pins_the_highlighted_session_while_it_is_lost() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
-    headless(&package, &watched("Alpha"), "finish");
-    let gamma = headless(&package, &watched("Gamma"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
+    let gamma = kept(&package, &watched("Gamma"), "finish");
     terminal.send("\x1ds").unwrap();
     for label in ["Alpha", "Gamma"] {
         listed_with(&terminal, RUNNING, label);
@@ -3238,9 +3296,9 @@ fn cancelling_keeps_the_selection_and_an_escape_prefix_cannot_cancel() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
@@ -3316,9 +3374,9 @@ fn help_over_the_selector_isolates_input_and_restores_search_and_highlight() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("a\x1b[A").unwrap();
@@ -3374,7 +3432,7 @@ fn search_text_past_its_byte_limit_is_refused_visibly() {
     let package = Package::new();
     without_introduction(&package);
     limits_config(&package, serde_json::json!({"ui": {"search_bytes": 6}}));
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
     let refused = Some("Search is limited to 6 bytes");
@@ -3537,7 +3595,7 @@ fn the_initial_selection_is_acquired_and_painted_live() {
     let package = Package::new();
     without_introduction(&package);
     let script = r#"printf '\033]2;Paint\007plain \033[31mred\033[0m \033[1;44mbold\033[0m \xe7\x95\x8ce\xcc\x81\r\n\033[3;5H'; until [ -e "$HOME/more" ] || [ "$SECONDS" -ge 120 ]; do sleep 0.05; done; printf 'MORE'"#;
-    headless(&package, &working(script), "finish");
+    kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     let top = session_top_row(
         usize::from(COLS),
@@ -3592,7 +3650,7 @@ fn the_initial_selection_is_acquired_and_painted_live() {
         .unwrap();
     cursor_at(&terminal, 3, 8);
 
-    headless(&package, &working(&titled_hold("Later")), "finish");
+    kept(&package, &working(&titled_hold("Later")), "finish");
     terminal.send("\x1ds").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Later"));
     // The selector covers the canvas, but control has not changed: the top
@@ -3620,8 +3678,10 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
     without_introduction(&package);
-    let script = r#"printf '\033]2;Queries\007\033[6n'; IFS= read -rs -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
-    headless(&package, &working(script), "finish");
+    // Echo is off before the query: `read -s` turns it off only once it starts, so a quick
+    // reply would otherwise be echoed onto the row first (as continuity.rs does).
+    let script = r#"stty -echo; printf '\033]2;Queries\007\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
+    kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Queries, the only session (#266).
     top_row_is(
@@ -3667,7 +3727,7 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
             "printf '\\033]2;Corner\\007'; until [ \"$(stty size)\" = '{} {}' ] || [ \"$SECONDS\" -ge 60 ]; do sleep 0.05; done; printf '\\033[{};{}HZ'",
             session.0, session.1, session.0, session.1
         );
-        headless(&package, &working(&corner), "finish");
+        kept(&package, &working(&corner), "finish");
         let mut terminal =
             support::outer(&package, Path::new("/bin/bash"), "c2 monitor", rows, cols);
         // Initial selection acquires Corner, the only session (#266).
@@ -3720,9 +3780,9 @@ fn host_resizes_reach_only_the_selected_controller() {
     // their rows stay put: Second, newer, then First.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &working(&sized("First")), "finish");
+    kept(&package, &working(&sized("First")), "finish");
     sized_to(&package, "First", &["24 80", "29 120"]);
-    headless(&package, &working(&sized("Second")), "finish");
+    kept(&package, &working(&sized("Second")), "finish");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, RUNNING, "Second");
     enter_on(&mut terminal, "Second");
@@ -3766,7 +3826,7 @@ fn shows_too_small(terminal: &mut Terminal, rows: u16, cols: u16) {
 fn a_host_too_small_for_a_session_says_so_sends_no_resize_and_recovers() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &working(&sized("Small")), "finish");
+    kept(&package, &working(&sized("Small")), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Small, the only session (#266).
     sized_to(&package, "Small", &["24 80", "29 120"]);
@@ -3819,7 +3879,7 @@ fn without_key_hints_the_top_row_shows_no_hint() {
         r#"{"monitor": {"show_key_hints": false}}"#,
     )
     .unwrap();
-    headless(&package, &working(&titled_hold("Plain")), "finish");
+    kept(&package, &working(&titled_hold("Plain")), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Plain, the only session (#266).
     top_row_is(
@@ -3845,7 +3905,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     let script = "printf '\\033]2;Taken\\007VISIBLE\\r\\n'; \
          until [ -e \"$HOME/change\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; \
          printf '\\033[2J\\033[HCHANGED\\r\\n'";
-    let id = headless(&package, &working(script), "finish");
+    let id = kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Taken, the only session (#266).
     let fields = |control| [RUNNING, control, SESSIONS_HINT];
@@ -3890,7 +3950,7 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let package = Package::new();
     without_introduction(&package);
     let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; exit 3";
-    headless(&package, &working(script), "finish");
+    kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Done, the only session (#266).
     top_row_is(
@@ -4039,7 +4099,7 @@ const FRAGMENTS: [&[u8]; 10] = [
 fn typed_bytes_reach_the_selected_session_exactly_however_reads_split() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &recorder("Keys"), "finish");
+    kept(&package, &recorder("Keys"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     record(&mut terminal, "Keys", COLS);
     terminal.send(TYPED).unwrap();
@@ -4085,7 +4145,7 @@ fn typed_bytes_reach_the_selected_session_exactly_however_reads_split() {
 fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &recorder("Keys"), "finish");
+    kept(&package, &recorder("Keys"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     record(&mut terminal, "Keys", COLS);
     terminal.send("\x1d?").unwrap();
@@ -4144,9 +4204,9 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     // selection; Other comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &recorder("Keys"), "finish");
+    kept(&package, &recorder("Keys"), "finish");
     record(&mut terminal, "Keys", COLS);
-    headless(&package, &working(&titled_hold("Other")), "finish");
+    kept(&package, &working(&titled_hold("Other")), "finish");
     let monitor = monitor_process(&package).0;
     // Once Other's row has its status, reopen the selector on the settled
     // list: Other, the newer, then Keys, the selected row it opens on (#113).
@@ -4258,7 +4318,7 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
             "deadlines": {"operation_ms": 120_000},
         }),
     );
-    headless(&package, &echoing_recorder("Keys"), "finish");
+    kept(&package, &echoing_recorder("Keys"), "finish");
     let daemon = package.metadata().daemon_pid;
     let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     record(&mut terminal, "Keys", WIDE);
@@ -4310,7 +4370,7 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
         &package,
         serde_json::json!({"deadlines": {"operation_ms": 10_000, "shutdown_ms": 12_000}}),
     );
-    let id = headless(&package, &recorder("Keys"), "finish");
+    let id = kept(&package, &recorder("Keys"), "finish");
     let daemon = package.metadata().daemon_pid as i32;
     let mut terminal = outer(&package, "c2 monitor");
     record(&mut terminal, "Keys", COLS);
@@ -4587,9 +4647,9 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     // selection; Beta comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     first_row_starts(&terminal, "RAW");
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
@@ -4706,7 +4766,7 @@ fn with_take_control_key(package: &Package, key: Value) {
 fn taken_over(package: &Package, lines: &[&str]) -> (Terminal, Terminal) {
     let mut terminal = outer(package, "c2 monitor");
     opened(&mut terminal);
-    let alpha = headless(package, &watched("Alpha"), "finish");
+    let alpha = kept(package, &watched("Alpha"), "finish");
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
     first_row_starts(&terminal, "RAW");
     let other = attach(package, &alpha);
@@ -4804,9 +4864,9 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, RUNNING, "Beta");
     enter_on(&mut terminal, "Beta");
@@ -4852,7 +4912,10 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
 /// controlled once eligible. Slow's Open stays unanswered until the test
 /// releases it, so Slow is the late session whatever the host's speed;
 /// Held's client fails at its own start deadline soon after collection
-/// ends, and its row then shows that failure instead.
+/// ends, and its row then shows that failure instead. Its passive retry
+/// (#116) waits beyond the test: a retried start still under way at prefix+x
+/// would fail at its deadline during shutdown and fail the exit, however
+/// slowly the test reaches prefix+x.
 #[test]
 fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible() {
     // Wide enough for the late note beside the held row's label.
@@ -4871,6 +4934,7 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             serde_json::json!({
                 "scheduling": {"starts": 1},
                 "deadlines": {"start_ms": 10_000, "operation_ms": 120_000},
+                "retry": {"initial_ms": 120_000, "cap_ms": 120_000},
             }),
         );
         let go = package.isolation.home().join("slow.go");
@@ -4972,8 +5036,8 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
         &package,
         serde_json::json!({"scheduling": {"starts": 1}, "deadlines": {"start_ms": 120_000}}),
     );
-    headless(&package, &watched("Alpha"), "finish");
-    let paused = headless(&package, &watched("Paused"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
+    let paused = kept(&package, &watched("Paused"), "finish");
     let paused = daemon_of(&package, &paused);
     stop(paused);
     let mut terminal = outer(&package, "c2 monitor");
@@ -5004,7 +5068,7 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     // Reopened, the selector highlights the selected session, Alpha.
     terminal.send(ESCAPE).unwrap();
     selector_closed(&terminal);
-    headless(&package, &watched("Slow"), "finish");
+    kept(&package, &watched("Slow"), "finish");
     terminal.send("\x1ds").unwrap();
     whole_frame_shows(&terminal, "Slow starting", |screen| {
         screen
@@ -5081,9 +5145,9 @@ fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
     // selection; Promoted, attached elsewhere, comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Other"), "finish");
+    kept(&package, &watched("Other"), "finish");
     top_row_is(&mut terminal, &controlled("Other", RUNNING));
-    let promoted = headless(&package, &watched("Promoted"), "finish");
+    let promoted = kept(&package, &watched("Promoted"), "finish");
     let other = attach(&package, &promoted);
     terminal.send("\x1ds").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Promoted"));
@@ -5137,10 +5201,11 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     // selection; Taken, attached elsewhere, comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
-    let taken = headless(&package, &watched("Taken"), "finish");
+    let taken = kept(&package, &watched("Taken"), "finish");
     let mut other = attach(&package, &taken);
+    answered_before_the_stop(&package, &mut other, "Taken");
     first_row_starts(&terminal, "RAW");
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
@@ -5183,12 +5248,27 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     received_by(&package, "Alpha", b"az");
     // What Taken receives from its controller follows anything sent before.
     other.send("t").unwrap();
-    received_by(&package, "Taken", b"t");
+    received_by(&package, "Taken", b"rt");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// Waits until the [`watched`] session `title`'s daemon has sent every
+/// answer its attached client `other` awaits, so stopping the daemon then
+/// leaves none of them due. Once its restoration is shown the client sends
+/// Ready, Set viewing and Acknowledge, each bounded by the operation
+/// deadline; a loaded daemon may not have answered them yet. The key goes
+/// after them on the same connection, and the listing's Hello, read after
+/// the key reached the session, is answered only after the turn that read
+/// the key has sent its answer and theirs.
+fn answered_before_the_stop(package: &Package, other: &mut Terminal, title: &str) {
+    other.send("r").unwrap();
+    received_by(package, title, b"r");
+    let attached = json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
+    listed_as(package, title, &attached);
 }
 
 /// INP-01 (Monitor: takeover on a too-small host; owner decision on #110,
@@ -5202,7 +5282,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
 fn the_take_control_key_acquires_on_a_too_small_host() {
     let package = Package::new();
     without_introduction(&package);
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Alpha, the only session (#266).
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
@@ -5234,15 +5314,15 @@ fn the_take_control_key_acquires_on_a_too_small_host() {
     package.assert_clean();
 }
 
-/// A headless [`watched`] session `title` whose daemon has the
+/// A kept [`watched`] session `title` whose daemon has the
 /// `CLIMON2_DAEMON_HOLD` test hook at `hold`: its full session ID.
-fn held_headless(package: &Package, title: &str, hold: &Path) -> String {
+fn held_kept(package: &Package, title: &str, hold: &Path) -> String {
     let script = watched(title);
     let mut command = package.command("c2");
-    command.args(["exec", "--headless", "/bin/bash", "-c", &script]);
+    command.args(["exec", "--detached", "/bin/bash", "-c", &script]);
     command.env("CLIMON2_DAEMON_HOLD", hold);
     command.env("CLIMON2_DAEMON_CLOCK", clock(package, None));
-    // As small as `headless` creates its sessions.
+    // As small as `kept` creates its sessions.
     let mut created = Terminal::spawn(command, 24, 80).unwrap();
     assert_eq!(created.wait_exit(TIMEOUT).unwrap(), 0);
     created.screen().trim().to_owned()
@@ -5289,9 +5369,9 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     // selection; Held comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    let restoring = held_headless(&package, "Held", &gate);
+    let restoring = held_kept(&package, "Held", &gate);
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
     // Rows, both Running: Held, newer, then Alpha.
@@ -5437,7 +5517,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     ];
     for (name, millis, steps) in sessions {
         let at = clock(&package, Some(millis));
-        headless_on(&package, &stepped(name, steps), "finish", &at);
+        kept_on(&package, &stepped(name, steps), "finish", Some(&at));
         clocks.insert(name, at);
     }
     let mut terminal = outer(&package, "c2 monitor");
@@ -5912,12 +5992,11 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
 
 /// Has the selected [`watched`] session `title` write `modes`, then
 /// `marker`, and waits until a whole frame shows `marker` on its first row:
-/// the monitor's model of the session then has those modes.
+/// the monitor's model of the session then has those modes. The marker
+/// before can show before the session removes its file, so [`emit`] waits
+/// for that removal, which would otherwise take these.
 fn set_modes(package: &Package, terminal: &Terminal, title: &str, modes: &[u8], marker: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{title}.mode.new"));
-    fs::write(&staged, [modes, marker.as_bytes()].concat()).unwrap();
-    fs::rename(&staged, home.join(format!("{title}.mode"))).unwrap();
+    emit(package, title, &[modes, marker.as_bytes()].concat());
     whole_frame_shows(terminal, marker, |screen| {
         screen
             .lines()
@@ -5941,7 +6020,7 @@ fn set_modes(package: &Package, terminal: &Terminal, title: &str, modes: &[u8], 
 fn pastes_reach_the_selected_session_exactly_with_markers_only_when_it_asks() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &watched("Paste"), "finish");
+    kept(&package, &watched("Paste"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Paste", RUNNING, "29 120");
     let monitor = monitor_process(&package).0;
@@ -5996,7 +6075,7 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
         &package,
         serde_json::json!({"transfer": {"chunk_bytes": 8}, "queues": {"operations": 3}}),
     );
-    headless(&package, &watched("Cut"), "finish");
+    kept(&package, &watched("Cut"), "finish");
     let daemon = package.metadata().daemon_pid as i32;
     let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     ready_on(&mut terminal, WIDE, ("Cut", RUNNING), "29 250");
@@ -6064,7 +6143,7 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
 fn a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix() {
     let package = Package::new();
     without_introduction(&package);
-    let id = headless(&package, &watched("Moved"), "finish");
+    let id = kept(&package, &watched("Moved"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Moved", RUNNING, "29 120");
     set_modes(&package, &terminal, "Moved", b"\x1b[?2004h", "B1");
@@ -6134,9 +6213,9 @@ fn a_disconnect_discards_a_pending_prefix() {
     // selection (#266); Other comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    let gone = headless(&package, &watched("Gone"), "finish");
+    let gone = kept(&package, &watched("Gone"), "finish");
     ready_at(&mut terminal, "Gone", RUNNING, "29 120");
-    headless(&package, &watched("Other"), "finish");
+    kept(&package, &watched("Other"), "finish");
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1d");
     kill(Pid::from_raw(daemon_of(&package, &gone)), Signal::SIGKILL).unwrap();
@@ -6366,11 +6445,11 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    let lost = headless(&package, &watched("Lost"), "finish");
+    let lost = kept(&package, &watched("Lost"), "finish");
     ready_at(&mut terminal, "Lost", RUNNING, "29 120");
     emit(&package, "Lost", &numbered(1..=40));
     frame_rows(&terminal, &controlled("Lost", RUNNING), &[(29, "line40")]);
-    let ended = headless(&package, &watched("Ended"), "finish");
+    let ended = kept(&package, &watched("Ended"), "finish");
     terminal.send("\x1ds").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Ended"));
     terminal.send(ESCAPE).unwrap();
@@ -6436,7 +6515,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
             && lines.iter().any(|line| line.trim() == NO_CONTENT)
             && lines.iter().any(|line| line.trim() == "Failed (signal 1)")
     });
-    headless(&package, &watched("Later"), "finish");
+    kept(&package, &watched("Later"), "finish");
     terminal.send("\x1ds").unwrap();
     shows_row(&mut terminal, "Later");
     // Retrying would make another library log at least every 100 ms.
@@ -6490,7 +6569,7 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
         &package,
         json!({"retry": {"initial_ms": 200, "cap_ms": 800, "jitter_percent": 10}}),
     );
-    headless(&package, &watched("Fixed"), "finish");
+    kept(&package, &watched("Fixed"), "finish");
     let library = package
         .executable_home()
         .join(VERSION)
@@ -6518,7 +6597,20 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
     terminal.send(ESCAPE).unwrap();
     selector_closed(&terminal);
     terminal.send("\x1ds").unwrap();
-    enter_on(&mut terminal, REJECTING);
+    // Both rows retry, and each retry moves its row to the top as it enters
+    // its condition again (DSC-01), so the highlight is put on the rejecting
+    // row by searching for it, never by moving it to where the row was.
+    terminal.send(REJECTING).unwrap();
+    whole_frame_shows(&terminal, "the rejecting row alone", |screen| {
+        let listed: Vec<_> = screen
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with(" ║Unavailable"))
+            .collect();
+        matches!(listed[..], [(row, line)] if line.contains(REJECTING)
+            && highlighted_rows(&terminal) == [row])
+    });
+    terminal.send("\r").unwrap();
     let missing = |lines: &[&str]| {
         lines[0].starts_with(&format!("fake {REJECTING} | "))
             && lines.iter().any(|line| line.trim() == NO_CONTENT)
@@ -6590,8 +6682,8 @@ fn a_contained_panic_is_retried_on_its_own_row() {
     }
     let package = Package::new();
     without_introduction(&package);
-    let first = headless(&package, &watched("First"), "finish");
-    let second = headless(&package, &watched("Second"), "finish");
+    let first = kept(&package, &watched("First"), "finish");
+    let second = kept(&package, &watched("Second"), "finish");
     let mut terminal = outer(&package, "CLIMON2_LIBRARY_FAULT=panic:receive c2 monitor");
     terminal.send("\x1ds").unwrap();
     for label in ["First", "Second"] {
@@ -6614,7 +6706,8 @@ fn a_contained_panic_is_retried_on_its_own_row() {
 
 /// The memory limits that admit the largest session at exactly its
 /// mandatory allocation (#167): a session's model may hold 16,966,087
-/// bytes, its client budget less the library's share; quick, unjittered
+/// bytes, its client budget less the library's share and the held copy
+/// (#476); quick, unjittered
 /// retries; and operations the fakes never answer, and deliveries a loaded
 /// host applies slowly, waiting as long as a test may.
 fn tight_model(package: &Package) {
@@ -6888,7 +6981,7 @@ fn host_tracks(terminal: &Terminal, level: u16) {
 fn the_host_mirrors_the_application_mouse_tracking_level() {
     let package = Package::new();
     without_introduction(&package);
-    let id = headless(&package, &watched("Track"), "finish");
+    let id = kept(&package, &watched("Track"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Track", RUNNING, "29 120");
     host_tracks(&terminal, 1002);
@@ -6948,7 +7041,7 @@ fn the_host_mirrors_the_application_mouse_tracking_level() {
 fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &watched("Mouse"), "finish");
+    kept(&package, &watched("Mouse"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Mouse", RUNNING, "29 120");
     set_modes(
@@ -7026,9 +7119,9 @@ fn application_focus_follows_selection_menus_and_host_focus_once_each() {
     // selection (#266); Beta comes after it.
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     set_modes(&package, &terminal, "Alpha", b"\x1b[?1004h", "F1");
     let mut alpha = b"\x1b[I".to_vec();
     received_by(&package, "Alpha", &alpha);
@@ -7085,7 +7178,7 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
         &package,
         serde_json::json!({"deadlines": {"operation_ms": 600_000}}),
     );
-    headless(&package, &watched("Real"), "finish");
+    kept(&package, &watched("Real"), "finish");
     let ear = Ear::default();
     let unfocused = Answer::Unfocused(std::sync::Arc::new(vec![
         opened_selecting(true, false),
@@ -7161,6 +7254,10 @@ fn frame_rows(terminal: &Terminal, top: &str, rows: &[(usize, &str)]) {
 /// A wheel notch up (back) or down over the session's canvas.
 const WHEEL_UP: &str = "\x1b[<64;10;10M";
 const WHEEL_DOWN: &str = "\x1b[<65;10;10M";
+/// Wheel notches that one host read holds whole: within 1,000 bytes, which
+/// the terminal's input queue holds before a write to it waits (1,024 bytes
+/// on macOS, 4,095 on Linux).
+const NOTCHES_PER_READ: usize = 1000 / WHEEL_UP.len();
 /// The glossary's truncation notice.
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
 
@@ -7182,7 +7279,7 @@ fn the_wheel_scrolls_anchored_history_and_typing_returns_live() {
     let package = Package::new();
     without_introduction(&package);
     limits_config(&package, json!({"history": {"max_rows": 200}}));
-    headless(&package, &watched("Hist"), "finish");
+    kept(&package, &watched("Hist"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Hist", RUNNING, "29 120");
     let native = terminal.history();
@@ -7273,7 +7370,8 @@ fn the_wheel_scrolls_anchored_history_and_typing_returns_live() {
 /// bytes), a 120x29 session that writes 8,000 lines, far fewer than
 /// `history.max_rows`, keeps only the newest of them: its live page ends
 /// at the last line, and scrolled to its oldest row the view shows the
-/// truncation notice above a line written after the first thousand.
+/// truncation notice above a line written after the first thousand. The
+/// session receives none of the wheel's bytes.
 #[test]
 fn history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice() {
     let package = Package::new();
@@ -7282,7 +7380,7 @@ fn history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice() {
         &package,
         json!({"memory": {"history_bytes_per_session": 12_115_200}}),
     );
-    headless(&package, &watched("Deep"), "finish");
+    kept(&package, &watched("Deep"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Deep", RUNNING, "29 120");
     let live = controlled("Deep", RUNNING);
@@ -7304,27 +7402,18 @@ fn history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice() {
                 .and_then(|number| number.parse::<u32>().ok())
                 .is_some_and(|number| number > 1000)
     };
-    // Eight batches of a thousand notches reach the oldest row. Each batch
-    // follows a whole frame that scrolled or shows the oldest row kept, and
-    // the test then waits while the view still scrolls: a loaded host is
-    // never asked to work through all the notches within one wait.
-    let shown = std::cell::RefCell::new(String::new());
-    let scrolled = |terminal: &Terminal| {
-        whole_frame_shows(terminal, "the oldest row kept", |screen| {
-            let moved = screen != *shown.borrow();
-            if moved {
-                screen.clone_into(&mut shown.borrow_mut());
-            }
-            moved || oldest_kept(screen)
-        });
-    };
-    for _ in 0..8 {
-        terminal.send(WHEEL_UP.repeat(1000)).unwrap();
-        scrolled(&terminal);
+    // 8,000 notches reach the oldest row, each host read holding whole
+    // reports. A read that ended right after a report's Escape would
+    // release that Escape to the session, which returns the view live (a
+    // known limit of the release, monitor README), and a loaded monitor
+    // that falls behind reads as much as its terminal holds, split anywhere.
+    let monitor = monitor_process(&package).0;
+    let notches = WHEEL_UP.repeat(8000);
+    for read in notches.as_bytes().chunks(WHEEL_UP.len() * NOTCHES_PER_READ) {
+        read_alone(&mut terminal, monitor, read);
     }
-    while !oldest_kept(&shown.borrow()) {
-        scrolled(&terminal);
-    }
+    whole_frame_shows(&terminal, "the oldest row kept", oldest_kept);
+    received_by(&package, "Deep", b"");
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -7416,7 +7505,7 @@ fn labelled(label: &str, cells: usize, status: &str) -> String {
 fn overflowing_titles_are_truncated_statically_with_an_ellipsis() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &watched("Title"), "finish");
+    kept(&package, &watched("Title"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Title", RUNNING, "29 120");
 
@@ -7456,7 +7545,7 @@ fn overflowing_titles_are_truncated_statically_with_an_ellipsis() {
 fn underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_host() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &watched("Fid"), "finish");
+    kept(&package, &watched("Fid"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Fid", RUNNING, "29 120");
     let live = session_top_row(
@@ -7586,7 +7675,7 @@ fn resized_coherently(
 fn resizes_under_continuous_output_show_only_coherent_frames() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &ticking("Tick"), "finish");
+    kept(&package, &ticking("Tick"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     let wide = controlled("Tick", RUNNING);
     whole_frame_shows(&terminal, "the first ticks", |screen| {
@@ -7634,7 +7723,7 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_selector_and_exit_respond()
     let package = Package::new();
     without_introduction(&package);
     limits_config(&package, json!({"ui": {"fps": 5}}));
-    headless(&package, &ticking("Tick"), "finish");
+    kept(&package, &ticking("Tick"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     let top = controlled("Tick", RUNNING);
     whole_frame_shows(&terminal, "the first ticks", |screen| {
@@ -7736,7 +7825,7 @@ fn flooded(terminal: &Terminal, title: &str) {
 fn a_backed_up_host_receives_only_the_newest_frame_once_it_drains() {
     let package = Package::new();
     without_introduction(&package);
-    headless(&package, &flooding("Flood"), "finish");
+    kept(&package, &flooding("Flood"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     flooded(&terminal, "Flood");
     let mark = terminal.received_total();
@@ -7796,8 +7885,8 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
         }}),
     );
     // Flood, the newer, is the initial selection.
-    let beta = headless(&package, &watched("Beta"), "finish");
-    let flood = headless(&package, &flooding("Flood"), "finish");
+    let beta = kept(&package, &watched("Beta"), "finish");
+    let flood = kept(&package, &flooding("Flood"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     flooded(&terminal, "Flood");
     let published = format!("client published session={beta}");
@@ -7821,7 +7910,7 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
         thread::sleep(Duration::from_millis(10));
     }
     report_state(&package, "Beta", "idle");
-    let late = headless(&package, &watched("Late"), "finish");
+    let late = kept(&package, &watched("Late"), "finish");
     let starting = format!("client starting session={late} ");
     let admitted = Instant::now() + TIMEOUT;
     while !monitor_log(&package).contains(&starting) {
@@ -7912,10 +8001,10 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     );
     frame_contains(&terminal, EMPTY);
 
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    let beta = headless(&package, &watched("Beta"), "finish");
-    headless(&package, &watched("Gamma"), "finish");
+    let beta = kept(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Gamma"), "finish");
     terminal.send("\x1ds").unwrap();
     report_state(&package, "Beta", "idle");
     listed_with(&terminal, ATTENTION, "Beta");
@@ -7997,7 +8086,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     set_modes(&package, &terminal, "Alpha", b"\x1b[?1004h", "F1");
     let mut got = b"\x1b[I".to_vec();
@@ -8157,9 +8246,9 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     host_heard(&mut terminal, &[WORKING]);
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     report_state(&package, "Alpha", "idle");
     top_row_is(&mut terminal, &controlled("Alpha", ATTENTION));
     host_heard(&mut terminal, &[WORKING, BLOCKED]);
@@ -8451,9 +8540,9 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     glance(&mut terminal, RUNNING, "Beta");
 
     emitted(
@@ -8487,7 +8576,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
 
     // Running on any clock. Without the report, a release archive's daemon
     // would see the title change and soon request attention (`settled`).
-    headless(&package, &working(&stepped("Done", &["exit 3"])), "finish");
+    kept(&package, &working(&stepped("Done", &["exit 3"])), "finish");
     glance(&mut terminal, RUNNING, "Done");
     terminal.send("\x1dsDone\r").unwrap();
     top_row_is(&mut terminal, &controlled("Done", RUNNING));
@@ -8534,10 +8623,10 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Alpha"), "finish");
+    kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     for name in ["Beta", "Gamma", "Delta"] {
-        headless(&package, &watched(name), "finish");
+        kept(&package, &watched(name), "finish");
     }
     // No selector before Alpha's attention: cancelling one would defer an
     // acknowledgement that could meet it.
@@ -8619,7 +8708,7 @@ fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     shows(&mut terminal, &empty_monitor(ROWS, COLS, &[EMPTY]));
-    let alpha = headless(&package, &watched("Alpha"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
     let plain = |label: &str, status: &str, control: &str| {
         session_top_row(usize::from(COLS), label, &[status, control])
     };
@@ -8630,7 +8719,7 @@ fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
                 .nth(1)
                 .is_some_and(|row| row.starts_with("SIZE 29 120"))
     });
-    headless(&package, &watched("Beta"), "finish");
+    kept(&package, &watched("Beta"), "finish");
     terminal.send("\x1ds").unwrap();
     let rows = [(RUNNING, "Beta"), (RUNNING, "Alpha")];
     boxed_as(
@@ -8704,9 +8793,9 @@ fn representative_status_sequences_show_the_right_row_states() {
     without_introduction(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    headless(&package, &watched("Seq"), "finish");
+    kept(&package, &watched("Seq"), "finish");
     ready_at(&mut terminal, "Seq", RUNNING, "29 120");
-    headless(&package, &watched("Other"), "finish");
+    kept(&package, &watched("Other"), "finish");
     // The host hears that Other needs attention, without the selector,
     // whose cancelling would acknowledge Seq.
     report_state(&package, "Other", "idle");
@@ -9138,10 +9227,10 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 
 /// LIM-04 (Monitor, Fault: operating-system limits; #120): admission keeps
 /// descriptors within the process's soft descriptor limit less
-/// `resources.descriptor_headroom` (64). With the limit at 84, the
-/// release's 4 and two clients' 8 each fill it: two sessions start and a
+/// `resources.descriptor_headroom` (64). With the limit at 100, the
+/// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
-/// limit to exactly 92 admits it, and it shows the not-controlled
+/// limit to exactly 112 admits it, and it shows the not-controlled
 /// placeholder (#400).
 #[cfg(target_os = "linux")]
 #[test]
@@ -9161,7 +9250,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         FakeDaemon::start(&package, one, "2026-01-01T00:00:01.000Z", idle("One"), &ear),
         FakeDaemon::start(&package, two, "2026-01-01T00:00:02.000Z", idle("Two"), &ear),
     ];
-    let mut terminal = outer_sized(&package, "ulimit -Sn 84; c2 monitor", WIDE);
+    let mut terminal = outer_sized(&package, "ulimit -Sn 100; c2 monitor", WIDE);
     top_row_starts(&terminal, "One ");
     terminal.send("\x1ds").unwrap();
     listed_with(&terminal, STATUS, "One");
@@ -9175,7 +9264,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     ));
     listed_with(&terminal, "Awaiting resources", &format!("fake {three}"));
     enter_on(&mut terminal, three);
-    let short = "not enough file descriptors: 8 needed, 0 available";
+    let short = "not enough file descriptors: 12 needed, 0 available";
     top_row_starts(&terminal, &format!("fake {three} | {short}"));
     let (pid, _) = monitor_process(&package);
     let mut limit = libc::rlimit {
@@ -9187,7 +9276,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
         0
     );
-    limit.rlim_cur = 92;
+    limit.rlim_cur = 112;
     // SAFETY: prlimit sets only the monitor's soft limit, keeping its hard one.
     assert_eq!(
         unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
@@ -9307,8 +9396,8 @@ fn not_asking(terminal: &Terminal) {
 fn delete_terminates_or_removes_only_the_confirmed_session() {
     let package = Package::new();
     without_introduction(&package);
-    let alpha = headless(&package, &watched("Alpha"), "finish");
-    let bravo = headless(&package, &watched("Bravo"), "finish");
+    let alpha = kept(&package, &watched("Alpha"), "finish");
+    let bravo = kept(&package, &watched("Bravo"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Bravo", RUNNING, "29 120");
     terminal.send("\x1ds").unwrap();
@@ -9372,7 +9461,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     );
     assert!(sessions.join(format!("{alpha}.pty")).exists());
     for later in ["Charlie", "Delta"] {
-        headless(&package, &watched(later), "finish");
+        kept(&package, &watched(later), "finish");
         terminal.send("\x1ds").unwrap();
         listed_with(&terminal, RUNNING, later);
         terminal.send(ESCAPE).unwrap();
@@ -9405,9 +9494,12 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
 fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     let package = Package::new();
     without_introduction(&package);
+    // A release archive's daemons have no clock hook: there Asking reads
+    // the real clock, on which its attention comes later than Calm's.
     let asking_clock = clock(&package, None);
-    headless_on(&package, &watched("Asking"), "finish", &asking_clock);
-    headless(&package, &watched("Calm"), "finish");
+    let hooked = (!archive()).then_some(asking_clock.as_path());
+    kept_on(&package, &watched("Asking"), "finish", hooked);
+    kept(&package, &watched("Calm"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Calm", RUNNING, "29 120");
     terminal.send("\x1ds").unwrap();
@@ -9427,8 +9519,7 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     not_asking(&terminal);
     listed_with(&terminal, ATTENTION, "Calm");
 
-    // Asking's attention is the newer (a release archive's daemons use the
-    // real clock, on which it is later anyway).
+    // Asking's attention is the newer.
     set_clock(&asking_clock, T0 + 10_000);
     report_state(&package, "Asking", "idle");
     listed_with(&terminal, ATTENTION, "Asking");
@@ -9525,7 +9616,7 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
     ];
     // The real session first, as its daemon wants a private sessions
     // directory.
-    headless(&package, &watched("Other"), "finish");
+    kept(&package, &watched("Other"), "finish");
     let ear = Ear::default();
     let fake = FakeDaemon::start(
         &package,
@@ -9852,7 +9943,7 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
     const PASSIVE: &str = "0d5c0000-0000-4000-8000-0000000000e1";
     let package = Package::new();
     without_introduction(&package);
-    let attached = headless(&package, &recorder("Keys"), "finish");
+    let attached = kept(&package, &recorder("Keys"), "finish");
     let ear = Ear::default();
     let fake = FakeDaemon::start(
         &package,

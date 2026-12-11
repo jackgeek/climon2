@@ -47,7 +47,7 @@ Keys that work only in one place are not commands: see
 | `mode.direct` | Direct keys mode | prefix `1` |
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
-| `sessions.large` | Open sessions list | `Ctrl+Shift+S`, prefix `S` |
+| `sessions.large` | Open sessions list | `Ctrl+G`, prefix `G` |
 | `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
 | `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
 | `attention.jump` | Jump to session needing attention | prefix `J` |
@@ -66,11 +66,19 @@ Keys that work only in one place are not commands: see
 | `bell.toggle` | Toggle bell | none; palette only |
 | `keys.list` | Key bindings | prefix `?` |
 | `links.open` | Monitor links | prefix `L` |
+| `links.pair` | Pair relay | `P`, in the links dialog only |
+| `links.edit` | Edit relay | `E`, in the links dialog only |
+| `links.disconnect` | Disconnect relay | `D`, in the links dialog only |
+| `links.reconnect` | Reconnect relay | `R`, in the links dialog only |
+| `links.forget` | Forget relay | `Delete`, in the links dialog only |
 | `exit` | Exit the monitor | prefix `X` |
 
 `Ctrl+S` opens the sessions drawer small, with focus in it; with the small
 drawer already open it moves focus into it, and with focus already in it, it
-closes the drawer. `Ctrl+Shift+S` (or prefix `S`) opens it large.
+closes the drawer. `Ctrl+G` (or prefix `G`) opens it large. It was
+`Ctrl+Shift+S` and prefix `S`; the owner moved it on 2026-12-11
+([#838](https://github.com/jackgeek/climon2/issues/838)), because
+`Ctrl+Shift+S` needs the kitty protocol and is not on the browser-safe list.
 
 `sessions.next` and `sessions.previous` switch sessions in the sessions
 drawer's order. Browsers keep `Ctrl+PageUp` and `Ctrl+PageDown` for their own
@@ -83,6 +91,13 @@ confirmation.
 
 `session.revert_field` has a key only in the annotations drawer, which is modal, so
 `Ctrl+R` there never reaches the session.
+
+The `links.*` relay commands act on the links dialog's highlighted relay and
+are available only while the dialog is open. Their keys act only in the
+dialog, without the prefix; they are rebindable like any command and listed
+under `Links dialog` on the key bindings screen. The
+[links dialog specification](../for-humans/behaviour/monitor/links-dialog.md)
+has them in full.
 
 `session.send_key` is what prefix + a bound key does in Direct mode. Run from the
 palette, it waits for one key and sends it to the session unchanged.
@@ -124,7 +139,10 @@ listed here so the design has them in one place:
 | | Escape | Cancels |
 | | Tab, Right / Shift+Tab, Left | Next or previous button |
 | Palette | Enter / Escape | Runs the command / closes |
-| Links dialog and forms | Today's keys (key-36 to key-46 in [monitor-ui.md](monitor-ui.md)) | Unchanged |
+| Links dialog | Up / Down, PageUp / PageDown, Home / End | Move the highlight |
+| | Escape | Closes |
+| Links dialog forms | Tab / Shift+Tab | Next or previous field |
+| | Enter / Escape | Submits / returns to the table |
 
 Moving in a list (Up, Down, PageUp, PageDown, Home, End) and editing text
 (typing, Backspace, Left, Right) work as everywhere else.
@@ -142,9 +160,8 @@ and the re-encoding are in [host queries](terminal-queries.md).
 
 To keep the keys intuitive and working everywhere:
 
-1. **Every default works in legacy encoding.** Where an intuitive key needs the
-   kitty protocol, the command also has a key that does not: `sessions.large`
-   has `Ctrl+Shift+S` and prefix `S`, today's session-list key.
+1. **Every default works in legacy encoding.** No default needs the kitty
+   protocol: `sessions.large` is `Ctrl+G` and prefix `G`, not `Ctrl+Shift+S`.
 2. **A command has up to two keys**, so an enhanced key can sit beside a
    legacy one.
 3. **Remapping records what the terminal sends.** The user presses the key
@@ -266,7 +283,7 @@ only the status drawer's hint remains. `first_run_hint_shown` in
 mode = "direct"
 
 [tui.keys.bindings]
-"sessions.large" = ["Ctrl+Shift+S", "S"]
+"sessions.large" = ["Ctrl+G", "G"]
 "clipboard.copy" = "Ctrl+Y"
 "session.delete" = []
 ```

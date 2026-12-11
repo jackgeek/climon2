@@ -68,8 +68,10 @@ xattr -dr com.apple.quarantine climon2-0.1.0-macos-universal
 To install by hand on Linux, use the `linux-x86_64-gnu` archive and
 `sha256sum`. There is no quarantine step. Linux needs procfs, and a file
 system at the install path that can swap two folders with `renameat2`.
-Processes that share a climon2 home must share the same PID namespace. Sharing
-session data across containers or PID namespaces is not supported.
+A climon2 home belongs to one computer, told apart by its machine ID, or by its
+PID namespace on a Linux computer or container without one. climon2 refuses a
+home that another machine or container uses; see
+[one climon2 home, one computer](commands.md#one-climon2-home-one-computer).
 
 ## Windows
 
@@ -113,7 +115,10 @@ entry to add by hand.
 Upgrades keep older version folders, and live sessions keep running on their
 own version. If a `c2` command is running during an upgrade, the installed
 `c2.exe` launcher is kept, which is safe because every launcher runs every
-version, and the next install made while none is running replaces it.
+version, and the next install made while none is running replaces it. On a
+Dev Drive, a Windows volume that uses the ReFS file system, Windows lets the
+installer replace a running `c2.exe`, so the launcher is replaced instead. That
+is equally safe: the running command carries on unharmed.
 
 To install from a browser download instead, unblock the zip before extracting
 it, check it against `SHA256SUMS` and run its installer. `install.exe` takes

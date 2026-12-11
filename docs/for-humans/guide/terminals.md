@@ -52,7 +52,8 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   the current cursor. They usually match, but can differ after a resize while
   that screen was hidden.
 - **Live output is filtered.** climon2 either answers terminal queries or
-  removes them. It removes OSC 52 clipboard access, palette changes, every
+  removes them. It removes OSC 52 clipboard access (see
+  [Clipboard copies](#clipboard-copies)), palette changes, every
   other OSC sequence (such as OSC 7 and shell-integration marks), and DCS,
   APC, PM and SOS strings. Hyperlinks (OSC 8) show as plain text. Control
   characters in titles are percent-encoded. Control strings and CSI sequences
@@ -76,6 +77,29 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
 - **Windows has limitations of its own.** They are listed under
   [Windows limitations](#windows-limitations).
 
+### Clipboard copies
+
+A program copies text by writing OSC 52, an escape sequence asking the
+terminal to set its clipboard. A session's copies never reach your terminal
+by themselves. In the [monitor](monitor.md#copies), each copy shows a toast,
+and the escape prefix then `c` sends it to your clipboard. `c2 exec` and
+`c2 attach` drop every copy: they have no way to ask you first. A program
+asking to read your clipboard gets nothing.
+
+The monitor writes the copy as OSC 52 too, and cannot tell whether your
+terminal accepted it. These need the feature switched on:
+
+- **tmux**: `set -g set-clipboard on` in `~/.tmux.conf`. Its default,
+  `external`, ignores copies from programs inside it.
+- **iTerm2**: turn on **Applications in terminal may access clipboard**
+  (Settings, General, Selection).
+- **xterm**: remove `SetSelection` from the `disallowedWindowOps` resource,
+  which lists it by default, or set `allowWindowOps` to true.
+
+Windows Terminal, kitty, WezTerm, Alacritty, foot and Ghostty accept copies
+with their default settings. GNOME Terminal and other VTE-based terminals,
+macOS Terminal and GNU screen do not support OSC 52 at all.
+
 ### Windows limitations
 
 - **Programs started by the Microsoft Store build of PowerShell 7 can outlive
@@ -95,7 +119,7 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   ends a task terminal's programs on "Reload Window", so the attached client
   is lost and an ordinary session ends with it. A session in a regular
   integrated terminal survives the reload. To keep a task's session, start it
-  headless (`c2 exec --headless`) and attach from the task.
+  kept (`c2 exec --keep`, or `c2 exec --detached` and then `c2 attach`).
 - **Sign-out and shutdown end every session.** Windows ends every process you
   own, and no exit status is promised. The next `c2 list` cleans up what they
   leave behind.

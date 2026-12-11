@@ -5,8 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The hook clock that the monitor's and the relay's test builds read
+# (src/hook_clock.rs); release builds never enable it (ADR 0004).
+test-hooks = []
+
 [dependencies]
 climon2-core = { path = "../climon2-core" }
+getrandom = { version = "0.4.3", features = ["std"] }
 libc = "0.2.191"
 signal-hook = "0.3.18"
 socket2 = "0.6.5"
@@ -17,6 +23,8 @@ tracing = "0.1.44"
 workspace = true
 
 [dev-dependencies]
+# Its own tests build the hook clock, as a package's tests may (#322).
+climon2-platform = { path = ".", features = ["test-hooks"] }
 filetime = "0.2.29"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -39,9 +47,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Environment",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",

@@ -1,6 +1,6 @@
-# Event — `0x81` to `0x8e`
+# Event — `0x81` to `0x90`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517). Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616) and is not implemented.**
 The [relay](../../../../GLOSSARY.md#monitor-links) sends one client interface
 [event](../TERMS.md#event) on a
 [session stream](../../../../GLOSSARY.md#monitor-links), exactly as the
@@ -56,6 +56,8 @@ A union is encoded as its active member alone.
 | `0x8c` | [Session ended](../monitor-client/event-session-ended.md) | Command result, Available status. |
 | `0x8d` | [Geometry](../monitor-client/event-geometry.md) | Period `u64`, Geometry. |
 | `0x8e` | [Diagnostic](../monitor-client/event-diagnostic.md) | `error`. |
+| `0x8f` | [Clipboard copy](../monitor-client/event-clipboard.md) | Kind `u32`, copied `bytes`. |
+| `0x90` | [Annotations](../monitor-client/event-annotations.md) | Colour `u32`, then name and note, each as Optional text. |
 
 ### Response results
 
@@ -71,7 +73,7 @@ states. Each member is encoded as:
 | Accepted bytes | `u32`. |
 | Authority result | Changed `u8`, period `u64`, restoration ID `u64`. |
 | Flag result | Changed `u8`, value `u8`, accepted bytes `u32`. |
-| Changed | `u8`. |
+| Changed | `u8`. Set annotations' result, `CM1_ANNOTATIONS_RESULT`, uses it too. |
 | Attachment detached | `u8`. |
 | Termination | Optional command, cleanup `u32`. |
 | Known final | Command result. |
@@ -98,6 +100,45 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
 - The session's status and notifications arrive only as events on its stream.
   Nothing raised while the link was down is replayed. After a reconnect, the
   new client's Initial metadata carries the current status.
+- A clipboard copy crosses as an ordinary event of the stream, and the hub
+  monitor asks for `clipboard-v1` in its Open as it does for a local
+  session. The relay adds no bound of its own. The hub monitor applies its
+  own 65,536-byte bound to the record, whatever kind the relay states: a
+  copy of more bytes is treated as too large and its content is dropped, an
+  empty copy and an unknown kind are ignored. It offers a copy only through
+  its consent key, as for a local session. A copy made while the link is
+  down is lost, like a notification raised then.
+- Annotations cross as ordinary events of the stream. The
+  [hub monitor](../../../../GLOSSARY.md#monitor-links) asks for
+  `annotations-v1` in its Open whenever [Stream opened](stream-opened.md)
+  lists it, as it does for a local session, and the relay forwards each
+  record unchanged. One record follows Initial metadata directly, then one
+  follows each change; on the stream that sent a Set annotations, its record
+  comes before that request's Response.
+- The hub monitor checks every Annotations record again against the
+  [annotations limits](../../behaviour/monitor/operational-limits.md#annotations):
+  a name of 1 to 64 [Unicode scalar values](../TERMS.md#unicode-scalar-value)
+  with no control character, a note of 1 to 4,096
+  [bytes](../TERMS.md#byte) whose only control characters are line feed and
+  tab, a colour from 0 to 14, a Present of 0 or 1 with an empty value when
+  0, and valid [UTF-8](../TERMS.md#unicode-and-utf-8). A record that breaks
+  any of these, comes before Initial metadata, or arrives on a stream whose
+  Open did not select the family is a
+  [stream violation](README.md#protocol-violations): the hub monitor closes
+  that stream, as a local client's `invalid_record` fails its connection.
+  The value is never truncated, and its notes are shown as inert text.
+- An Annotations record is at most 4,381 bytes by its layout, and a Set
+  annotations [request](request.md) at most 4,377. The least
+  [Hello](hello.md) ceiling and the least first credit of a stream are each
+  16,384 bytes, room for 8,494 bytes, the bound of the
+  [session daemon](../../../../GLOSSARY.md#sessions)'s own Annotations
+  changed body, with its framing. So every link and every stream can carry
+  the family, and the hub monitor selects it with no size condition. A
+  session's annotations are unavailable only when its daemon lacks the
+  family.
+- A relay may lie about its own sessions' annotations, or drop a change,
+  and nothing else. Neither can be detected, and the threat model allows
+  both.
 - The hub monitor treats every byte of every event as hostile, as it treats
   the output of a local session.
 - The client's final run report is not an event. It travels in
@@ -105,4 +146,5 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
 
 Owned by [#195](https://github.com/jackgeek/climon2/issues/195) for what is
 carried and [#480](https://github.com/jackgeek/climon2/issues/480) for the
-encoding.
+encoding. [#616](https://github.com/jackgeek/climon2/issues/616) owns
+Annotations on a link.

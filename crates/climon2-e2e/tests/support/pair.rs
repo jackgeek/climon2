@@ -1,0 +1,695 @@
+//! The Pair layer's harness (spec #488; acceptance, Evidence policy): a
+//! packaged relay and packaged hub monitors on one host, each in its own
+//! climon2 home, joined over loopback TCP, with a real session daemon behind
+//! the relay. Each home is a [`Package`] of the one installed release.
+
+use super::{Package, TIMEOUT, scripted};
+use climon2_test_term::{Terminal, process_command};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    net::SocketAddr,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const ROWS: u16 = 24;
+const COLS: u16 = 120;
+/// The key bar of a relay nobody is linked to.
+const KEYS: &str = " p Pair  f Forget  s Stop";
+/// A hub monitor's terminal.
+pub const HUB_ROWS: u16 = 30;
+pub const HUB_COLS: u16 = 120;
+/// The preference file a release writes once Don't show again is checked.
+const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+
+/// Pairs `hub` with `relay`, as `c2 monitor pair` does.
+pub fn pair(hub: &Package, relay: &mut RelayHome) {
+    let pin = relay.mint();
+    let output = pair_piped(hub, &relay.listen().to_string(), &format!("{pin}\n"), &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// Renames the relays `hub` remembers, in the order they were paired: the
+/// name a hub monitor's user chose for each.
+pub fn rename(hub: &Package, names: &[&str]) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    let relays = file["relays"].as_array_mut().unwrap();
+    assert_eq!(relays.len(), names.len());
+    for (relay, name) in relays.iter_mut().zip(names) {
+        relay["name"] = Value::from(*name);
+    }
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
+/// Marks the relay `hub` remembers at `index`, in the order they were
+/// paired, disconnected or not, as the links dialog and `c2 monitor
+/// disconnect` and `reconnect` will (#512, #513): the store is where that
+/// decision lives, and a running monitor acts on it.
+pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
+    let mut file = links_file(hub, "relays.json").unwrap();
+    file["relays"][index]["disconnected"] = Value::from(disconnected);
+    fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
+/// The packaged hub monitor in a terminal of its own, without its key
+/// introduction or key hints, with its selector open.
+pub fn hub_monitor(hub: &Package) -> Terminal {
+    hub_monitor_with(hub, serde_json::json!({}))
+}
+
+/// [`hub_monitor`] with the `monitor` section `monitor` adds.
+pub fn hub_monitor_with(hub: &Package, monitor: Value) -> Terminal {
+    hub_monitor_in(hub, monitor, &[])
+}
+
+/// How long a hub monitor here lets its clients take to shut down, unless a test
+/// sets `limits.deadlines.shutdown_ms` itself: the default is ten seconds, which a
+/// loaded machine can pass with nothing wrong, and the monitor then exits 125.
+const SHUTDOWN_MS: u32 = 300_000;
+
+/// [`hub_monitor_with`], its process given the environment `env` adds.
+pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
+    let home = hub.isolation.climon2_home();
+    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
+    monitor["show_key_hints"] = Value::from(false);
+    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
+    if shutdown.is_null() {
+        *shutdown = Value::from(SHUTDOWN_MS);
+    }
+    let config = serde_json::json!({ "monitor": monitor });
+    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    let mut command = hub.command("c2");
+    command.arg("monitor");
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let checked = hub.isolation.climon2_home();
+    terminal
+        .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
+    terminal.send("\x1ds").unwrap();
+    terminal.wait_for_text("╟", TIMEOUT).unwrap();
+    terminal
+}
+
+/// The selector's rows on `screen`: what lies between the side borders of
+/// each line below its separator; none while the selector is half drawn.
+pub fn rows(screen: &str) -> Vec<String> {
+    drawn(screen).unwrap_or_default()
+}
+
+/// The selector's rows on `screen` once it is drawn whole: a line between
+/// its separator and its bottom border with one side border only, or no
+/// bottom border yet, is a frame the terminal has only begun to receive.
+/// A hub monitor's status strip (#511) is not a row.
+fn drawn(screen: &str) -> Option<Vec<String>> {
+    let lines = interior(screen)?;
+    Some(
+        lines
+            .into_iter()
+            .filter(|row| !row.is_empty() && !is_strip(row))
+            .collect(),
+    )
+}
+
+/// The status strip of a hub monitor's selector on `screen`, once it is
+/// drawn whole: the line that starts with a relay's state mark (#511).
+pub fn strip(screen: &str) -> Option<String> {
+    interior(screen)?.into_iter().find(|line| is_strip(line))
+}
+
+/// Whether a line inside the selector is its status strip: each starts
+/// with a relay's state mark, which no status does.
+fn is_strip(line: &str) -> bool {
+    line.starts_with(['●', '○'])
+}
+
+/// What lies inside the selector's side borders on each line between its
+/// separator and its bottom border, once it is drawn whole.
+fn interior(screen: &str) -> Option<Vec<String>> {
+    let below = screen
+        .lines()
+        .skip_while(|line| !line.contains('╟'))
+        .skip(1);
+    let mut lines = Vec::new();
+    for line in below {
+        if line.contains('╚') {
+            return Some(lines);
+        }
+        if let Some(row) = inside(line)? {
+            lines.push(row);
+        }
+    }
+    None
+}
+
+/// What lies between `line`'s side borders, if it has any; none once it
+/// has one only.
+fn inside(line: &str) -> Option<Option<String>> {
+    let Some(start) = line.find('║') else {
+        return Some(None);
+    };
+    let start = start + '║'.len_utf8();
+    let end = line[start..].rfind('║')? + start;
+    Some(Some(line[start..end].trim_end().to_owned()))
+}
+
+/// Waits until the selector lists exactly one row with each of `wanted`'s
+/// texts, each row's texts in order, and no other row.
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+    let matches = |row: &str, texts: &[&str]| {
+        let mut rest = row;
+        texts.iter().all(|text| match rest.find(text) {
+            Some(at) => {
+                rest = &rest[at + text.len()..];
+                true
+            }
+            None => false,
+        })
+    };
+    let listed = |screen: &str| {
+        drawn(screen).is_some_and(|rows| {
+            rows.len() == wanted.len()
+                && wanted
+                    .iter()
+                    .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
+        })
+    };
+    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
+    }
+}
+
+/// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
+/// where the monitor printed why it failed (#831).
+pub fn leave(mut terminal: Terminal) {
+    terminal.send("\x1dx").unwrap();
+    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    assert_eq!(status, 0, "{}", terminal.screen());
+}
+
+/// A relay running in a terminal of its own, in a home of its own that has
+/// one live session.
+pub struct RelayHome {
+    pub package: Package,
+    terminal: Terminal,
+    listen: SocketAddr,
+    session: String,
+}
+
+impl RelayHome {
+    /// Starts a kept session, then `c2 relay` on any loopback port, and
+    /// waits until the relay shows the address it listens on.
+    pub fn start() -> Self {
+        Self::started(&["relay", "--listen", "127.0.0.1:0"])
+    }
+
+    /// As [`RelayHome::start`], but the relay runs inside a session of its
+    /// own at depth 1, as `c2 exec c2 relay` starts it.
+    pub fn start_in_session() -> Self {
+        Self::started(&["exec", "c2", "relay", "--listen", "127.0.0.1:0"])
+    }
+
+    /// As [`RelayHome::start`], with `config` as the relay home's
+    /// `config.jsonc`, written before anything runs there.
+    pub fn start_configured(config: &str) -> Self {
+        let package = Package::new();
+        let home = package.isolation.climon2_home();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("config.jsonc"), config).unwrap();
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+    }
+
+    /// As [`RelayHome::start`], in an installation of its own, which the
+    /// test may break without disturbing any other.
+    pub fn start_private() -> Self {
+        Self::start_private_after(|_| ())
+    }
+
+    /// As [`RelayHome::start_private`], once `prepare` has changed the
+    /// installation.
+    pub fn start_private_after(prepare: impl FnOnce(&Package)) -> Self {
+        let package = Package::private();
+        prepare(&package);
+        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+    }
+
+    fn started(args: &[&str]) -> Self {
+        Self::started_in(Package::new(), args)
+    }
+
+    fn started_in(package: Package, args: &[&str]) -> Self {
+        Self::lasting(package, args, 120)
+    }
+
+    fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
+        Self::launched(package, args, seconds, &[])
+    }
+
+    /// As [`RelayHome::start`], with `env` set for the relay, such as a
+    /// test hook it reads.
+    pub fn start_with(env: &[(&str, &str)]) -> Self {
+        let args = ["relay", "--listen", "127.0.0.1:0"];
+        Self::launched(Package::new(), &args, 120, env)
+    }
+
+    fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
+        let session = kept_session(&package, seconds);
+        let mut relay = package.command("c2");
+        relay.args(args);
+        for (name, value) in env {
+            relay.env(name, value);
+        }
+        let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        let listen = listening(&mut terminal);
+        Self {
+            package,
+            terminal,
+            listen,
+            session,
+        }
+    }
+
+    /// The kept session the home started with.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Stops the relay from its menu and starts it again on the address it
+    /// listened on: every link to it drops, and its hub monitors redial.
+    /// `between` runs while it is stopped.
+    pub fn restart(&mut self, between: impl FnOnce(&Package)) {
+        self.quit();
+        between(&self.package);
+        let mut relay = self.package.command("c2");
+        relay.args(["relay", "--listen", &self.listen.to_string()]);
+        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        assert_eq!(listening(&mut self.terminal), self.listen);
+    }
+
+    /// Kills the relay outright, as a crash or a power loss ends it: it
+    /// leaves nothing and closes nothing deliberately.
+    pub fn kill(&mut self) {
+        let relay = self.package.pid_of("climon2-relay");
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(relay),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .unwrap();
+        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 137);
+    }
+
+    /// Starts the relay again on the address it listened on, after it was
+    /// killed.
+    pub fn start_again(&mut self) {
+        let mut relay = self.package.command("c2");
+        relay.args(["relay", "--listen", &self.listen.to_string()]);
+        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        assert_eq!(listening(&mut self.terminal), self.listen);
+    }
+
+    /// The relay's process, by its ID.
+    pub fn pid(&self) -> i32 {
+        self.package.pid_of("climon2-relay")
+    }
+
+    /// The command line the relay's process runs: its program, as it was
+    /// started, and its arguments.
+    pub fn command_line(&self) -> String {
+        command_line(self.pid())
+    }
+
+    /// Waits until `done` holds of the relay's whole screen.
+    pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
+        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+            panic!("the relay's screen is {:?}", self.screen());
+        }
+    }
+
+    /// Waits until the relay's terminal closes, and gives its status and
+    /// what is left on its screen.
+    pub fn exited(&mut self) -> (i32, String) {
+        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        (status, self.terminal.screen())
+    }
+
+    /// Ends the home's session, once the relay has ended, and checks that
+    /// nothing the home ran is left.
+    pub fn finish(self) {
+        self.end_session();
+        self.package.assert_clean();
+    }
+
+    /// Has the home's kept session end by itself: its command goes on until
+    /// this file appears. A kill would hang its terminal up, and the daemon
+    /// then always waits out its five-second hang-up grace.
+    fn end_session(&self) {
+        fs::write(self.package.isolation.home().join(SESSION_DONE), b"").unwrap();
+    }
+
+    /// The address the relay listens on, as its screen shows it.
+    pub fn listen(&self) -> SocketAddr {
+        self.listen
+    }
+
+    /// Presses the pair key and gives the PIN the pair box shows, over
+    /// the listen address as a hint: a new one, as minting again revokes
+    /// the PIN shown before.
+    pub fn mint(&mut self) -> String {
+        let before = pin_shown(&self.screen());
+        self.terminal.send("p").unwrap();
+        let hint = format!("│ Address {} (a hint)", self.listen);
+        let minted = |screen: &str| {
+            screen.contains(&hint)
+                && pin_shown(screen).is_some_and(|pin| Some(&pin) != before.as_ref())
+        };
+        if self.terminal.wait_for_screen(TIMEOUT, minted).is_err() {
+            panic!("no new PIN shown:\n{}", self.screen());
+        }
+        // The screen redraws only the cells that change, so a PIN read
+        // while it is drawn can be half old, half new: it is read until two
+        // reads apart agree.
+        let mut pin = pin_shown(&self.screen());
+        loop {
+            thread::sleep(Duration::from_millis(100));
+            let again = pin_shown(&self.screen());
+            if again == pin {
+                break;
+            }
+            pin = again;
+        }
+        let pin = pin.unwrap();
+        climon2_test_term::blanket::pin(&pin);
+        pin
+    }
+
+    /// Stops the relay from its menu, confirming the stop while a hub
+    /// monitor is linked (RT13), and waits for it to exit cleanly.
+    fn quit(&mut self) {
+        self.press_stop();
+        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    }
+
+    /// Presses the stop key, and confirms the stop if the relay asks,
+    /// as it does while a hub monitor is linked (RT13): waits until the
+    /// relay has either drawn its stop box or left its screen. Whether a
+    /// hub monitor is linked is not read from the screen, which may be
+    /// half drawn: a link established as the key is pressed opens the box.
+    pub fn press_stop(&mut self) {
+        self.terminal.send("s").unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        while self.terminal.modes().alternate_screen {
+            if self.screen().contains("┌ Stop the relay? ") {
+                self.terminal.send("\x1b[C").unwrap();
+                self.wait_for("│   Cancel     [ Stop ]");
+                self.terminal.send("\r").unwrap();
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the relay neither stopped nor asked:\n{}",
+                self.screen()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Row `row` of the relay's screen, without trailing blanks.
+    pub fn row(&self, row: usize) -> String {
+        self.terminal.row(row).trim_end().to_owned()
+    }
+
+    pub fn wait_for(&mut self, text: &str) {
+        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+            panic!("{text:?} never shown:\n{}", self.terminal.screen());
+        }
+    }
+
+    /// Forgets, from the relay's forget box, the hub monitor whose key
+    /// fingerprint starts with `print`: opens the box, moves the highlight
+    /// down to it, chooses it, moves to Forget and confirms.
+    pub fn forget(&mut self, print: &str) {
+        self.press("f");
+        self.wait_for("┌ Forget a hub monitor ");
+        let highlighted = |screen: &str| {
+            let lines: Vec<_> = screen.lines().collect();
+            lines
+                .windows(2)
+                .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
+        };
+        let deadline = Instant::now() + TIMEOUT;
+        while !highlighted(&self.screen()) {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            self.press("\x1b[B");
+            thread::sleep(Duration::from_millis(300));
+        }
+        self.press("\r");
+        self.wait_for("│ Are you sure you want to forget ");
+        self.press("\x1b[C");
+        self.wait_for("│   Cancel     [ Forget ]");
+        self.press("\r");
+        let deadline = Instant::now() + TIMEOUT;
+        while self.screen().contains("Are you sure") {
+            assert!(Instant::now() < deadline, "{}", self.screen());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Types `keys` at the relay's terminal.
+    pub fn press(&mut self, keys: &str) {
+        self.terminal.send(keys).unwrap();
+    }
+
+    /// The last `bytes` bytes the relay wrote to its terminal.
+    pub fn written(&self, bytes: usize) -> Vec<u8> {
+        self.terminal.received_tail(bytes)
+    }
+
+    pub fn screen(&self) -> String {
+        self.terminal.screen()
+    }
+
+    /// Stops the relay from its menu, ends the session and checks that
+    /// nothing the home ran is left.
+    pub fn stop(self) {
+        drop(self.stopped());
+    }
+
+    /// [`RelayHome::stop`], giving back the home to read what it left.
+    pub fn stopped(mut self) -> Package {
+        self.quit();
+        self.end_session();
+        self.package.assert_clean();
+        self.package
+    }
+}
+
+/// The command line process `pid` runs: its program, as it was started,
+/// and its arguments. A relay restarting for an upgrade keeps its pid
+/// while the launcher and the CLI run in it on the way to the new relay.
+pub fn command_line(pid: i32) -> String {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Waits until a relay shows the address it listens on, and gives it.
+fn listening(terminal: &mut Terminal) -> SocketAddr {
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
+        })
+        .unwrap();
+    listen_address(&terminal.row(1))
+}
+
+/// The listen address a relay's detail row starts with.
+pub fn listen_address(detail: &str) -> SocketAddr {
+    let address = detail.trim().split(" · ").next().unwrap_or_default();
+    address
+        .parse()
+        .unwrap_or_else(|_| panic!("no address: {detail:?}"))
+}
+
+/// The PIN the pair box on `screen` shows, if it is open.
+fn pin_shown(screen: &str) -> Option<String> {
+    let at = screen.find("│ PIN ")? + "│ PIN ".len();
+    screen.get(at..at + 9).map(str::to_owned)
+}
+
+/// A kept session that runs for at most `seconds`: a real session
+/// daemon in `package`'s home.
+fn kept_session(package: &Package, seconds: u32) -> String {
+    let script = format!(
+        r#"until [ -e "$HOME/{SESSION_DONE}" ] || [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#
+    );
+    let script = script.as_str();
+    kept(package, &["/bin/bash", "-c", script])
+}
+
+/// The file in a relay home's `HOME` that ends its kept session.
+const SESSION_DONE: &str = "relay-home-session-done";
+
+/// A kept session running `command` in `package`'s home, by its ID.
+pub fn kept(package: &Package, command: &[&str]) -> String {
+    let mut args = vec!["exec", "--detached"];
+    args.extend_from_slice(command);
+    let output = scripted(package, "c2", &args);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+/// `c2 monitor pair <address>` in `hub`'s home with stdin a pipe holding
+/// `stdin`, and `env` set over the isolated environment.
+pub fn pair_piped(hub: &Package, address: &str, stdin: &str, env: &[(&str, &str)]) -> Output {
+    piped(hub, &["monitor", "pair", address], stdin, env)
+}
+
+/// `c2 <args>` in `hub`'s home with stdin a pipe holding `stdin`, and
+/// `env` set over the isolated environment.
+pub fn piped(hub: &Package, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
+    let isolated = hub.command("c2");
+    let mut command = process_command(hub.executable_home().join("c2"));
+    command
+        .args(args)
+        .env_clear()
+        .envs(isolated.iter_full_env_as_str())
+        .envs(env.iter().copied())
+        .current_dir(hub.isolation.home())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    finished(command, stdin)
+}
+
+fn finished(mut command: Command, stdin: &str) -> Output {
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + TIMEOUT * 2;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            panic!("c2 monitor pair was still running after {:?}", TIMEOUT * 2);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// `c2 monitor forget <relay>` in `hub`'s home.
+pub fn forget(hub: &Package, relay: &str) -> Output {
+    scripted(hub, "c2", &["monitor", "forget", relay])
+}
+
+/// `c2 m p <address>` in `hub`'s home, in a terminal of its own.
+pub fn pair_in_terminal(hub: &Package, address: &str) -> Terminal {
+    let mut command = hub.command("c2");
+    command.args(["m", "p", address]);
+    Terminal::spawn(command, ROWS, COLS).unwrap()
+}
+
+/// The contents of every general log `package` wrote whose name starts
+/// with `role`.
+pub fn logged(package: &Package, role: &str) -> String {
+    let logs = package.logs().into_iter().filter(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        name.starts_with(role)
+    });
+    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
+}
+
+/// How many times `package`'s `role` logs say `text`.
+pub fn times(package: &Package, role: &str, text: &str) -> usize {
+    logged(package, role).matches(text).count()
+}
+
+/// Waits until `package`'s `role` logs say `text` `count` times.
+pub fn says(package: &Package, role: &str, text: &str, count: usize) {
+    let deadline = Instant::now() + TIMEOUT;
+    while times(package, role, text) < count {
+        assert!(
+            Instant::now() < deadline,
+            "{text:?} logged {} times, not {count}:\n{}",
+            times(package, role, text),
+            logged(package, role)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The file `name` of `package`'s `links/` folder, parsed, if it exists.
+pub fn links_file(package: &Package, name: &str) -> Option<Value> {
+    let path = links(package).join(name);
+    let text = fs::read(&path).ok()?;
+    Some(serde_json::from_slice(&text).unwrap())
+}
+
+pub fn links(package: &Package) -> PathBuf {
+    package
+        .isolation
+        .climon2_home()
+        .canonicalize()
+        .unwrap()
+        .join("links")
+}
+
+/// The key fingerprint of the key written as 64 hexadecimal digits, as
+/// the pairing resolution's display needs it: the first 16 bytes of its
+/// SHA-256, as colon-joined groups of four lowercase hexadecimal digits.
+pub fn fingerprint(hex: &str) -> String {
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect();
+    let digest = Sha256::digest(&bytes);
+    let hex: String = digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let groups: Vec<_> = hex
+        .as_bytes()
+        .chunks(4)
+        .map(|group| std::str::from_utf8(group).unwrap())
+        .collect();
+    groups.join(":")
+}
+
+/// This machine's host name, which both sides suggest as their name.
+pub fn host_name() -> String {
+    let output = Command::new("uname").arg("-n").output().unwrap();
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+/// The pairing messages in `bytes`: each a big-endian `u16` length and that
+/// many bytes, as the pairing pages lay them out. `bytes` must hold whole
+/// messages only.
+pub fn messages(mut bytes: &[u8]) -> Vec<usize> {
+    let mut lengths = Vec::new();
+    while let [high, low, rest @ ..] = bytes {
+        let length = usize::from(u16::from_be_bytes([*high, *low]));
+        assert!(rest.len() >= length, "a partial message: {bytes:?}");
+        lengths.push(length);
+        bytes = &rest[length..];
+    }
+    assert!(bytes.is_empty(), "a stray byte");
+    lengths
+}

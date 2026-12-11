@@ -19,8 +19,8 @@ job runs those listed as `WINDOWS_SUITE` in `xtask/src/quality.rs`. The
 session suites in `climon2-e2e` and the monitor acceptance matrix's own
 suites do not build there yet, and the Archive job
 runs no end-to-end suite yet. What a [release](#release) needs from Windows is
-built ([#330](https://github.com/jackgeek/climon2/issues/330)), except
-measuring PERF-01 on Windows. Also not built: the Authenticode test and the memory summary under
+built ([#330](https://github.com/jackgeek/climon2/issues/330)), and so is
+measuring PERF-01 on Windows ([#388](https://github.com/jackgeek/climon2/issues/388)). Not built: the Authenticode test and the memory summary under
 [Facts only CI can show](#facts-only-ci-can-show). It was agreed in
 [Define Windows quality and CI qualification](https://github.com/jackgeek/climon2/issues/214)
 and is the specification the Windows port implements.
@@ -38,17 +38,28 @@ matter most:
   compiled only on Windows.
 - A **registered native file** is a source file listed in xtask's native-source
   registry as belonging to one operating system. Today the registry lists
-  `linux.rs` and `macos.rs` files, and twenty-two `windows.rs` files:
+  `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
   `crates/climon2-platform/src/home/windows.rs`, which names the Windows
   homes; `crates/climon2-platform/src/private/windows.rs`, which creates the
   files and folders only their user may open
   ([#339](https://github.com/jackgeek/climon2/issues/339));
+  `crates/climon2-platform/src/key_storage/windows.rs`, how a monitor-link key
+  file is opened, checked and replaced
+  ([#546](https://github.com/jackgeek/climon2/issues/546));
+  `crates/climon2-platform/src/link_socket/windows.rs`,
+  `crates/climon2-platform/src/home_lock/windows.rs` and
+  `crates/climon2-platform/src/host_name/windows.rs`, the monitor-link
+  listener's exclusive port, the home lock and the host name
+  ([#547](https://github.com/jackgeek/climon2/issues/547));
   `crates/climon2-platform/src/runtime/windows.rs`,
   `crates/climon2-platform/src/waiting/windows.rs`,
   `crates/climon2-platform/src/process/windows.rs` and
   `crates/climon2-platform/src/presentation/windows.rs`, the runtime
   directory, sockets, waiting, daemon identity and `list`'s presentation
   ([#316](https://github.com/jackgeek/climon2/issues/316));
+  `crates/climon2-platform/src/origin/windows.rs`, which reads the machine's
+  `MachineGuid` for the home owner and a session's origin
+  ([#133](https://github.com/jackgeek/climon2/issues/133));
   `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
   daemon; `crates/climon2-platform/src/pty/windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
@@ -74,10 +85,15 @@ matter most:
   `crates/climon2-launcher/src/handoff/windows.rs`, the launcher's
   hand-off; `crates/climon2-install/src/windows.rs` and
   `crates/climon2-install/src/user_path/windows.rs`, the installer and its
-  user PATH edit ([#329](https://github.com/jackgeek/climon2/issues/329)); and
+  user PATH edit ([#329](https://github.com/jackgeek/climon2/issues/329));
   `crates/climon2-cli/src/windows.rs`, which runs `list`, `exec`, `attach`
   and `kill` and hands `monitor` to the monitor program
-  ([#327](https://github.com/jackgeek/climon2/issues/327)).
+  ([#327](https://github.com/jackgeek/climon2/issues/327)); and
+  `crates/climon2-relay/src/windows.rs`, the relay's Windows firewall check
+  and its upgrade restart, and
+  `crates/climon2-platform/src/handover/windows.rs`, which hands the relay's
+  listener and home lock to the relay of the new version and waits for it
+  ([#551](https://github.com/jackgeek/climon2/issues/551)).
 - **CRAP** is a score combining a function's complexity with how little of it
   tests cover; climon2 requires 5 or less. **Mutation testing** changes the
   code in small ways (each change is a **mutant**) and reruns the tests: a
@@ -116,6 +132,21 @@ number.
 | Dist | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install` |
 | Archive | Runs the end-to-end tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Neutral (existing) | Its Windows leg stays: `climon2-core`'s tests on Windows |
+
+A pull request into the monitor links feature branch,
+`feature/monitor-links`, or into one of its `monitor-links/*` ticket branches
+runs Test, Dist, Archive and Neutral's Windows leg only when its head is a
+branch of Stack W, the feature's Windows work, whose branches are named
+`monitor-links/win-*`, or when it touches Windows-only code (see
+[The switch](#the-switch)). Then Test and Archive run whatever the switch
+says. Otherwise it runs Linux only. Quality never runs on such a pull request.
+Instead a manual run of `quality.yml` on the top of a stack of Stack W
+branches runs the Linux gate and then, if it passed, the native-only gate on
+the owner's Windows machine, never both at once, each against
+`origin/feature/monitor-links`.
+Every Windows job runs on the pull request that merges the feature branch into
+`main` (see
+[Quality runners](../quality-runners.md#the-monitor-links-features-branches)).
 
 ### The switch
 
@@ -179,8 +210,8 @@ cargo xtask mutate --native-only
 - `CLIMON2_MUTATION_BASE` makes the gate mutate the functions changed since
   `main` in the registered Windows files, as the job does on a pull request.
 - `CLIMON2_NATIVE_MUTATION_WORKERS` caps the workers. Without it the gate uses
-  one per CPU, up to 16, and 16 workers' builds do not fit in the VM's 16 GB.
-  Use 2 when another build or gate is running, and at most 4 otherwise.
+  one per CPU, up to 16. The gate's job uses 8, which left 18 GB of the VM's
+  30 GB free. Use 2 when another build or gate is running.
 - The gate runs the sentinel and the coverage probe first, as on CI. It fails
   if any function in a changed file scores over 5 or any mutant survives.
 
@@ -190,6 +221,28 @@ non-administrator account. The Test job still runs it on every pull request.
 
 The VM runs with UAC off, so the gate runs with a full administrator token,
 as the runner does.
+
+### Running the CLI's Windows tests locally
+
+The CLI's Windows tests start the monitor and the relay that Cargo last built
+into `target/debug`. Its loss tests (`loss_windows.rs`) need those two
+programs built with their test hooks, which this command does:
+
+```sh
+cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run
+```
+
+A plain `cargo build -p climon2-monitor-tui` or `cargo build -p climon2-relay`
+replaces them with programs that have no hooks. The loss tests then fail,
+with a message that says so and names the command above. Run that command
+again before the tests:
+
+```sh
+cargo test --locked -p climon2-cli --test loss_windows
+```
+
+[Monitor link scenarios](qualification.md#monitor-link-scenarios) says what
+these tests cover.
 
 ## Source ownership
 
@@ -243,7 +296,8 @@ process ended by `TerminateProcess` keeps its coverage counters, and fails if
 it does not; the daemon is often ended that way in tests.
 
 **Timeouts.** On Windows a mutant's tests are the `WINDOWS_SUITE` runs, in
-order. Before any mutant runs, the gate times one unloaded run of them, and
+order. Before any mutant runs, the mutator runs them once on the unchanged
+source with nothing else running; that run is timed, and
 each mutant's whole run then has 10 times that. A mutant that outlives it
 counts as killed. When each run ends, whether it passed, failed or timed out,
 `tools/test-mutation.py` ends every process the tests started, so a test that

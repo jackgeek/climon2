@@ -9,6 +9,7 @@
 mod apps;
 mod conpty;
 mod host;
+mod isolation;
 mod job;
 mod keys;
 mod local_app_data;
@@ -19,6 +20,7 @@ mod session;
 pub use apps::App;
 pub use conpty::ConPty;
 pub use host::{HostModel, HostSettings, Terminal};
+pub use isolation::{Isolation, process_command};
 pub use job::JobShape;
 pub use keys::{Key, Modifiers};
 pub use local_app_data::{LocalAppData, SHORT_ROOT, end_process, local_app_data};

@@ -1,7 +1,8 @@
 # Monitor operational limits
 
 **Status: agreed specification, implemented only as follows:
-the monitor and `exec` validate the `monitor.limits` configuration and the
+the relay applies `relay.limits` as [The relay's limits](#the-relays-limits)
+says ([#514](https://github.com/jackgeek/climon2/issues/514)); the monitor and `exec` validate the `monitor.limits` configuration and the
 monitor reports its effective values
 ([#82](https://github.com/jackgeek/climon2/issues/82)). At startup the monitor
 alone also refuses limits that cannot hold one session's mandatory current
@@ -124,15 +125,18 @@ the first 1000-row history chunk, which holds its recent page and is admitted
 at the first scroll (12,115,200 bytes), beside the monitor's one shared vte
 parser (2,097,152 bytes,
 [#166](https://github.com/jackgeek/climon2/issues/166)).
-`memory.client_bytes` is split between the session's client library and its
-terminal model ([#119](https://github.com/jackgeek/climon2/issues/119)): the
+`memory.client_bytes` is split between the session's client library, its
+held clipboard copy and its terminal model
+([#119](https://github.com/jackgeek/climon2/issues/119),
+[#476](https://github.com/jackgeek/climon2/issues/476)): the
 library's `client_bytes` is its request and event queues, one wire frame
-and its 1,048,576-byte instance allocation (3,407,872 bytes by default,
-which must fit `memory.client_bytes`), and the model may hold the rest,
+and its 1,048,576-byte instance allocation (3,407,872 bytes by default),
+the copy takes the 65,536-byte release bound of one copy, both must fit
+`memory.client_bytes`, and the model may hold the rest,
 never a second allowance. `memory.total_bytes` must hold the parser, the
-model and page and the library's share, 22,471,111 bytes by default;
-`memory.client_bytes` the model, page and library share, 20,373,959 bytes
-by default, since the parser is the monitor's, not a client's;
+model and page, the library's share and the copy, 22,536,647 bytes by
+default; `memory.client_bytes` the model, page, library share and copy,
+20,439,495 bytes by default, since the parser is the monitor's, not a client's;
 `memory.history_bytes_total`, then `history_bytes_per_session`, must hold
 the page. Each total is checked before the budgets it contains, so a refusal
 names the limit to raise, with both byte counts. `exec` does not make this
@@ -143,7 +147,7 @@ second model beside the current one, whose first history chunk never yields
 to it, and a restoration carries history, so it admits its own first chunk:
 staging one at 500x200 needs room for both models, at least 33,932,174 bytes
 in the model's share of a client's budget and, with the parser, 36,029,326
-in the total beside the library's share (ADR
+in the total beside the library's share and the copy (ADR
 0007's 32.36 MiB per staged pair), more once the current model's history has
 grown. Limits below that admit the largest session but cannot stage its
 restoration, which follows every monitor-mode geometry change
@@ -180,7 +184,7 @@ An illustrative override is:
     "limits": {
       "memory": {
         "total_bytes": 603979776,
-        "client_bytes": 67108864,
+        "client_bytes": 67174400,
         "history_bytes_per_session": 16777216,
         "history_bytes_total": 268435456,
         "queue_bytes_total": 67108864
@@ -208,15 +212,15 @@ and it does not modify daemon `scrollback.max_rows`.
 | Field | Default |
 |---|---:|
 | `memory.total_bytes` | 603979776 (576 MiB) |
-| `memory.client_bytes` | 67108864 (64 MiB per client/session, including its monitor model) |
+| `memory.client_bytes` | 67174400 (64 MiB per client/session, including its monitor model, plus the 64 KiB held clipboard copy, #476) |
 | `memory.history_bytes_per_session` | 16777216 (16 MiB) |
 | `memory.history_bytes_total` | 268435456 (256 MiB) |
 | `memory.queue_bytes_total` | 67108864 (64 MiB) |
 | `history.max_rows` | 10000 |
 | `resources.stack_bytes` | 2097152 (2 MiB per owner/worker thread) |
 | `resources.max_workers_per_client` | 2 |
-| `resources.descriptors_per_client` | 8 |
-| `resources.descriptors_per_load` | 4 |
+| `resources.descriptors_per_client` | 12 |
+| `resources.descriptors_per_load` | 12 |
 | `resources.descriptor_headroom` | 64 |
 | `resources.release_bytes` | 67108864 (64 MiB per newly opened release) |
 
@@ -538,7 +542,7 @@ thread, free a still-borrowed delivery, unload running code, or claim false deta
 join. A monitor-owned delivery leak/shared allocator failure is monitor-fatal;
 client-local failure stays local only with provably safe cleanup.
 Native abort/fault and uncatchable signals retain their lack of cleanup guarantees.
-An ordinary non-headless session may end under existing leave policy on client
+An ordinary session may end under existing leave policy on client
 loss; this specification adds no universal session-survival promise.
 
 ## Passive retry
@@ -586,10 +590,10 @@ These are measurement targets under declared configuration/hardware, not
 hard real-time operating-system guarantees. Nondefault scheduling configurations
 must disclose their effect on these targets.
 
-Toast state has no unbounded secondary queue: the queue holds three waiting
-toasts, in order (owner decision on #115, 2026-11-16). When another toast
-would join a full queue, one extra toast saying `More events occurred. Check
-sessions list` follows the three in its place, and every later one coalesces
+Toast state has no unbounded secondary queue: the queue holds three toasts,
+the one on screen among them, in order (owner decision on #115, 2026-11-16).
+When another toast would join a full queue, one extra toast saying `More
+events occurred. Check sessions list` follows the three in its place, and every later one coalesces
 into it until it shows; nothing fails a notification stream or connection.
 There is no toast setting.
 The selector's accepted visual timings are 400 ms border drawing, 2000 ms title
@@ -624,6 +628,125 @@ byte or block daemon connection handling during comparison.
 Preserve hardcoded 10,000 ms inactivity, fresh random 500-1500 ms sampling clamped
 to the remaining running deadline, and all other agreed detector timing.
 Budgeting does not invent plugin configuration or alter the detector machines.
+
+## The relay's limits
+
+A [relay](../../../../GLOSSARY.md#monitor-links) is the program `c2 relay`
+runs so that a hub monitor on another machine can reach this machine's
+sessions; the [monitor link behaviour](../monitor-link/README.md) describes
+it. It reads its own `relay.limits` section of the same `config.toml`
+([#514](https://github.com/jackgeek/climon2/issues/514); resolution
+[#412](https://github.com/jackgeek/climon2/issues/412), items 5 to 8). Each
+machine governs its own resources: neither end sends the other a limit, and
+the one number a link states is the largest record each end accepts, its own
+`payload.wire_frame_bytes`.
+
+`relay.limits` uses the field names, defaults and validation of
+`monitor.limits` wherever a field applies, and nothing else:
+
+| Group | Fields | Difference from `monitor.limits` |
+|---|---|---|
+| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). |
+| `resources` | every field | None. |
+| `queues` | every field | None. |
+| `transfer` | every field | None. |
+| `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
+| `scheduling` | every field | None. |
+| `discovery` | every field | None. |
+| `deadlines` | every field | None. |
+
+The least record ceiling, and the least first credit of a session stream,
+are 16,384 bytes, so every link carries the largest annotations record,
+8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). The hub monitor
+credits each stream its whole `queues.event_bytes`, so it also refuses a
+`monitor.limits.queues.event_bytes` below 16384 at start.
+
+The relay has no terminal models, history or interface of the monitor's
+kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,
+`memory.history_bytes_total`, `history`, `retry` and `ui` do not exist for
+it; like any unknown field they are ignored, whatever they hold. A refusal
+names the setting by its `relay.limits` path. The rules between settings are
+the monitor's where both settings exist: the queue total and every other
+byte budget fit `memory.total_bytes`, each client's queues fit
+`memory.queue_bytes_total`, and the rules between queues, transfers and
+payloads hold; the client library's share (its queues, one wire frame and
+its 1,048,576-byte instance allocation) fits `memory.total_bytes`, as the
+relay has no client budget.
+
+The relay reads the section once, at its start, with `relay.listen`, and logs
+the effective values on its "relay started" line. A changed file takes effect
+at the next start; an invalid one refuses that start with status 125.
+
+What the relay does within these limits:
+
+- **Client instances.** Each client instance the relay creates for a session
+  stream takes its startup limits from `relay.limits`, with the library's
+  share as its `client_bytes`.
+- **Admission.** Before a stream's client is made, the relay reserves what it
+  needs as the monitor's admission does: a release's configured
+  `resources.release_bytes` and `resources.descriptors_per_load` before it
+  loads, the greater qualified amount once it has, kept while its handle is
+  open; and for each client its library's share, owner and worker stacks and
+  `resources.descriptors_per_client`, until its owner thread is joined.
+  Memory is reserved within `memory.total_bytes` less each open
+  connection's buffers (one 16,384-byte read and its largest record), and
+  descriptors within the operating system's limit less
+  `resources.descriptor_headroom`, the listener and each connection's
+  socket. A stream the relay cannot admit is refused with "relay out of
+  resources", naming what is short; the hub monitor shows its row
+  `Awaiting resources` and retries at its own `retry.admission_ms`. The
+  relay never waits for room itself, and only open streams consume its
+  admission.
+- **Falling behind.** A stream whose drained events have waited to be sent,
+  for credit or for room on the link, so that its client has not been
+  drained, for three quarters of `deadlines.delivery_stall_ms`, a
+  release-constant fraction, is left deliberately and ends as fallen
+  behind, before the client library's own stall deadline could fail it.
+  The wait starts when the first of them cannot be sent at once, and ends
+  only once all of them have gone. The session keeps running, and the hub
+  monitor's passive retry reopens the stream. The wait is a time, but the
+  session daemon also bounds what it queues for one attachment: 16 MiB of
+  live output. A session that writes that much while the relay waits is
+  dropped by its daemon before the relay leaves, as a local client that falls
+  that far behind is. Its stream then ends with its Leave unconfirmed. The
+  owner accepted this on 2026-11-29;
+  [#519](https://github.com/jackgeek/climon2/issues/519) may revisit it with
+  measurements.
+- **Leaving.** A session daemon that does not accept a Leave is given up on
+  after `deadlines.leave_ms`.
+- **Sending.** A link connection never waits for a hub monitor that reads
+  nothing. What its socket does not take at once waits, at most
+  `memory.queue_bytes_total` bytes, since it is the clients' events on their
+  way out; a connection that would hold more is over. So a stream's fall
+  behind and the link's 15-second silence are still noticed. The relay
+  keeps the link's backlog short, so a slow link delays Stream opened and
+  Stream ended by seconds, not by every stream's credit (the owner's
+  decision of 2026-11-29 on
+  [#488](https://github.com/jackgeek/climon2/issues/488)):
+  - The system keeps at most 16 KiB of what the relay wrote to the socket
+    and has not yet sent (`TCP_NOTSENT_LOWAT`). That limits nothing in
+    flight, so a fast link is not slowed.
+  - The relay gives the link events only while nothing it gave before still
+    waits for the socket, and then at most 16 KiB of them in one pass. The
+    streams take turns: the one that used the last of the room goes last
+    in the next pass. Every other event waits with its stream.
+  - Stream opened, Stream ended, Stream refused, Request refused and every
+    record of stream 0 need no room, so they go ahead of the events that
+    wait. A stream that ends drops the events still waiting with it.
+- **Discovery.** The relay's discovery passes keep `scheduling.probes` and
+  the `discovery` group.
+
+Release constants bound the rest: at most 128 advertised sessions per relay,
+the first 128 a pass finds, with the relay's screen saying how many more are
+not served; at most 64 remembered pairings on each side; at most 8
+connections at once that have not completed pairing or the handshake, each
+closed by the link's 30-second deadline and any further one closed at once;
+and a stream-0 queue of 1,048,576 bytes and 1,024 records, which an honest
+relay stays far below by keeping at most one pending advertisement change
+per session. A session too large for the hub monitor's stated ceiling is not
+advertised. On the hub monitor every advertised session's listing counts in
+`monitor.limits.memory.total_bytes`.
 
 ## Counters and explicit results
 

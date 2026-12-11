@@ -88,6 +88,8 @@ prefix:
 | prefix+x | Exit the monitor |
 | prefix+s | Open the session list |
 | prefix+j | Jump to the session that needs attention |
+| prefix+l | Open the links dialog |
+| prefix+c | Send the session's last copy to your clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)) |
 | prefix+? | Show this dialog |
 
 Below them it lists the selector's own keys under **In the session list**:
@@ -95,7 +97,18 @@ typing or pasting to search, the search's editing keys, Up/Down/PageUp/PageDown,
 the select and cancel keys (as the footer names them), Delete (`Del`, or
 `Del (fn+⌫)` on macOS, owner decision on #117), clicking a row or outside the
 box, and the wheel (owner decision on #113: the footer names only select,
-cancel and help, and help lists everything else).
+cancel and help, and help lists everything else). It lists the search as
+`Type or paste  Search by status, machine and title`, because a search also
+matches machine names (see the machine column [below](#selector)).
+
+Between the prefix actions and the selector's keys, when the take-control key
+is enabled, it lists that key as `<key>  Take control of the session`, which
+is pressed without the prefix. After the selector's keys it lists the links
+dialog's keys under **In the links dialog**: `p Pair  d Disconnect  r
+Reconnect` and `e Edit  Del Forget  Esc Close`, with Delete as the selector
+names it, and the prefix twice for close when Escape is the prefix. On a host
+too short to show the dialog whole, its blank separator lines are dropped
+first.
 
 Provide an initially unchecked **Don't show again** checkbox. Persist the
 selected preference separately from the user's configuration, per climon2 home
@@ -115,6 +128,26 @@ returns to it on close. Showing or closing help does not itself acquire a
 session or acknowledge attention. Existing modal focus/viewing and stale-input
 rules apply.
 
+## Links dialog
+
+**Amended for monitor links** ([#474](https://github.com/jackgeek/climon2/issues/474#issuecomment-7228329441);
+implemented by [#512](https://github.com/jackgeek/climon2/issues/512)).
+The links dialog is specified in [links-dialog.md](links-dialog.md)
+([#838](https://github.com/jackgeek/climon2/issues/838)): its table and
+states, its detail strip, its forms, forgetting, the store notice and how
+every monitor of a home shares it. Today's monitor implements those rules
+with the look described here, which the redesign restyles.
+
+Prefix+l opens it, a modal box titled `Links`, over a session or over the
+selector, with the same input rules as the key introduction; while it is open
+prefix+s does nothing, prefix+? opens help over it, and a jump closes it.
+Escape, or with Escape as the prefix the prefix twice, closes it, back to
+what it covered. Its key bar lists `p` (pair, or `p Pair again`), `d`
+(disconnect), `r` (reconnect), `e` (edit), Del (forget) and Escape, each
+while it applies; these are keys of the dialog, not commands, and the
+[key introduction](#key-introduction-and-help) lists them. The pairing store
+notice shows in the dialog and in the selector's status strip.
+
 ## Selector
 
 The selector overlays the [host](../../../../GLOSSARY.md#sessions) without resizing the
@@ -122,7 +155,72 @@ The selector overlays the [host](../../../../GLOSSARY.md#sessions) without resiz
 without captions. Search occupies the first interior line; a single horizontal
 separator joins the edges with U+255F and U+2562. Below it are two borderless
 columns: effective status on the left and literal title/command fallback on the
-right. There is no details pane/view, working-directory display, control-elsewhere
+right.
+
+**Amended for monitor links** ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 1; implemented by [#502](https://github.com/jackgeek/climon2/issues/502)).
+A [hub monitor](../../../../GLOSSARY.md#monitor-links) lists its
+[remote sessions](../../../../GLOSSARY.md#monitor-links) and its
+[local sessions](../../../../GLOSSARY.md#monitor-links) in this one list, in
+the same order. While the monitor remembers at least one
+[relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
+status and title: `local` for this machine's sessions, otherwise the name the
+monitor knows the relay by. It is as wide as the widest name and shown
+literally. A monitor that remembers no relay has no machine column. A remote
+session's client runs over a session stream of its relay's link
+([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
+status that stream reports, Enter selects and acquires it, and Delete offers
+what it offers a local row, its Kill crossing the stream. A row whose stream
+the relay refuses is `Unavailable`. A relay that refuses the link because the
+two share no [link revision](../../../../GLOSSARY.md#monitor-links) has every row without a final outcome say
+`Upgrade` ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+item 2; implemented by [#508](https://github.com/jackgeek/climon2/issues/508)),
+sorting where Disconnected rows sort, until a link to it is established
+again.
+
+**Amended for link state** ([#199](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159),
+items 2 to 4 and 6; implemented by [#511](https://github.com/jackgeek/climon2/issues/511)).
+While a relay's link is down, each of its rows without a final outcome
+says why in place of its status, sorting where Disconnected rows sort,
+until a link to it is established again. Every way a link ends maps onto
+one of the first five labels, and a dial its user asked for shows the
+sixth until it links or fails:
+
+| Label | The link ended because | What the hub monitor does |
+|---|---|---|
+| `Link lost` | it was lost, or a dial failed; the relay stopped, restarted for an upgrade, or took a newer connection from this monitor; either end broke the protocol | redials it after the backoff (every minute after a protocol violation) |
+| `On hold` | the relay's user cut the link or holds the relay, or another [hub home](../../../../GLOSSARY.md#monitor-links) has it or replaced this one | retries every minute |
+| `Relay full` | the relay already links 8 monitors of this climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)) | retries every minute |
+| `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
+| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+| `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
+
+While the monitor remembers a relay, a **status strip** sits on the row
+above the key-hint footer, or on the box's last row with key hints off. While
+a row whose link is down is highlighted, it names the relay, the reason and
+what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
+while a dial its user asked for is under way, where next is
+redialling or retrying every minute with the next attempt in whole seconds,
+the machine to upgrade, or that the relay is not dialled until it is
+reconnected or paired again. With `Relay full` the reason is followed by
+`(see c2 monitor list)`, the one place that lists the home's monitors holding
+the relay's slots ([#781](https://github.com/jackgeek/climon2/issues/781),
+item 3): `○ buildbox: relay full (see c2 monitor list); retrying every minute,
+next attempt in 60s`. A session stream the relay refuses as out of resources
+says it the same way in its `Awaiting resources` row's reason: `relay out of
+resources (see c2 monitor list)`. Otherwise it shows one state mark per relay, `●`
+while linked and `○` while not. Enter on such a row opens its retained
+history read-only as for any disconnected row
+([below](#confirmed-selection-and-history)): the status slot says the label,
+the error slot `<relay>: <reason>` (`<relay>: dialling` while it is
+dialled), and the overlay is `Reconnecting...` while the relay is redialled
+or dialled, otherwise `Not reconnecting: <relay>: <reason>`. A
+relay's name defaults to the host name it suggests inside the encrypted
+pairing; the name its user chooses never crosses the link. The selector gains
+no link actions: pairing, naming, disconnecting, reconnecting and forgetting
+belong to the [links dialog](#links-dialog) and the `c2 monitor` commands
+(`pair`, `list`, `edit`, `disconnect`, `reconnect` and `forget`, built by
+[#501](https://github.com/jackgeek/climon2/issues/501) and #513). There is no details pane/view, working-directory display, control-elsewhere
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
@@ -152,7 +250,8 @@ Delete opens the termination/removal confirmation below, not search editing.
 
 Search is case-insensitive ordered-subsequence matching against one string:
 displayed status (including failure details), one space, then the displayed
-title/command fallback. Hidden command arguments are not searched separately.
+title/command fallback. With a machine column the string is status, one space,
+machine, one space, then title, so searching a relay's name finds its sessions. Hidden command arguments are not searched separately.
 All query characters must occur in order across that text; nonmatching
 characters are skipped. For example, `bld` matches `Build`, `blr` matches
 `Build Replica`, and `Fo Br` matches `foo bar`. Matches may span the status/title
@@ -290,6 +389,26 @@ No toast announces a final outcome the monitor already knew at startup or at
 its first connection to the session: only one learned after the row was seen
 running (owner decision on #115).
 Animation never blocks session switching, selector input, resize or exit.
+
+### Clipboard copy toasts
+
+**Implemented ([#476](https://github.com/jackgeek/climon2/issues/476), owner
+decisions of 2026-11-29 and 2026-11-30).** Every
+[clipboard copy](../../../../GLOSSARY.md#status-and-attention) a connected
+session reports raises a toast through the same queue, viewed or not, with
+no deduplication. Its title names the session and the size, never the copied
+text: `<label>: copied <size>`, the size in bytes below 1 KiB (`512 B`) and
+otherwise in KiB to one decimal place (`1.2 KiB`, `64 KiB`). Its hint row
+says how to send it: `<prefix> then c sends it to your clipboard` for the
+active session (the selected one, or the selector's highlighted row while
+the selector is open), and `select it and press <prefix> then c` for another
+one. A copy too large to offer toasts `<label>: copy too large to offer
+(over 64 KiB)`, with the row `the previous copy is still available` when the
+session still holds one. `monitor.show_key_hints` false drops the key hints,
+not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
+the top row's error slot, like prefix+j's, not a toast. Every session's
+copies toast this way: there is no setting that lets a copy reach the
+host's clipboard without prefix+c (pass-through was removed on 2026-11-30).
 
 Accepted prototype timings are 400 ms drawing, 2 seconds title hold,
 300 ms text fade, then 400 ms erasure, and the monitor uses them (#115). The

@@ -12,7 +12,7 @@ The [session daemon](../../../../GLOSSARY.md#sessions) supplies a session's
 
 ## Schema and example
 
-`CM1_ANNOTATIONS` (15) uses `data.annotations`, a `cm1_annotations` holding
+`CM1_ANNOTATIONS` (16) uses `data.annotations`, a `cm1_annotations` holding
 the whole current value:
 
 | Field | Meaning |

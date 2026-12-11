@@ -24,7 +24,7 @@ runs it as `exec` does.
 ```text
 climon2-daemon --session-id GUID --home CANONICAL_ABSOLUTE_HOME \
   --socket ABSOLUTE_SOCKET --version SEMVER --cli-pid PID \
-  --lifetime ordinary|headless --readiness-fd FD --rows ROWS --cols COLS \
+  --lifetime ordinary|kept --readiness-fd FD --rows ROWS --cols COLS \
   --scrollback-max-rows ROWS --assembly-records COUNT --assembly-bytes BYTES \
   --assembly-ms MILLISECONDS --cwd ABSOLUTE_CWD \
   [--log FILTER] -- COMMAND [ARG...]
@@ -39,7 +39,7 @@ that `exec` validated, each in its setting's range; they stay fixed for the
 session's lifetime (#98).
 `--lifetime` is the session's startup policy, its
 [lifetime policy](../../GLOSSARY.md#sessions): `ordinary` for `c2 exec`,
-`headless` for `c2 exec --headless` (see the leave policy below). Any other
+`kept` for `c2 exec --keep` and `c2 exec --detached` (see the leave policy below). Any other
 value is an invalid invocation. Core's `lifetime::Lifetime` owns both spellings.
 All tokens after `--` are untouched OS-string command arguments. The CLI
 resolves home/socket/version, computes the session environment, and supplies
@@ -128,7 +128,7 @@ length outside 1 to 1,048,576 bytes, any other type (refused as soon as its
 type byte arrives), malformed JSON, another protocol or the deadline closes
 the connection without a byte. Hello advertises the frozen tokens and
 `state`, then `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-`notification-v1`, `progress-v1` and `focus-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
+`notification-v1`, `progress-v1`, `focus-v1` and `clipboard-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
 frame limits (`core::hello::advertise_revision1`). Every frame after hello is
 [daemon wire revision 1](../../docs/for-humans/protocol/daemon-client/README.md), the
 only protocol after hello since the version-private one was retired (#104):
@@ -156,6 +156,12 @@ selected (unavailable otherwise), the stored effective status when
 once the daemon knows it (null before). `notification-v1` is selected only
 with `status-v1`: optional without it, it is dropped; required without it,
 the Open is rejected with `unsupported_capability`.
+Each OSC 52 clipboard write in the command's output goes as a
+[Clipboard](../../docs/for-humans/protocol/daemon-client/event-clipboard.md)
+record, after the live output read with it, to every connection that
+selected `clipboard-v1`, whatever its control (#476): the decoded bytes up
+to 65,536, or too large. Reads, primary-only, empty and invalid writes
+report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
 Every later change of the application title that the VT reports
 (`Fed::titles`, one per change, by value) goes as a Title changed to each
 registration that selected `title-v1`, whatever the control state; titles are
@@ -401,7 +407,7 @@ attachment's restoration is confirmed, or after the five-second initial attach
 window. However the session then ends, a revision-1 connection that
 opened after the exit, and so learned the result only from its Initial
 metadata, gets that result as Command final as it ends, so each opened
-connection gets exactly one (#259). A headless session has no initial attach window, so its exit is reported
+connection gets exactly one (#259). A kept session has no initial attach window, so its exit is reported
 at once unless an attachment is restoring. Final status comes
 exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
@@ -415,8 +421,8 @@ The leave policy applies after succession: while another attachment remains,
 or a passive registration is promoted, the session continues; after an
 accepted final detach it keeps running with no idle timeout; a final
 unexpected departure, `Kill`, daemon TERM, an authoritative failure or no
-attachment within five seconds of readiness begins shutdown. The headless
-startup policy (`--lifetime headless`) changes only the zero-attachment cases:
+attachment within five seconds of readiness begins shutdown. The kept
+startup policy (`--lifetime kept`) changes only the zero-attachment cases:
 the session advertises `detached` whenever it has no attachment, from readiness
 on (never `starting`), has no initial attach window, and stays `detached` after
 a final unexpected departure. It therefore ends only on command completion,
@@ -483,6 +489,18 @@ tests, which speak no post-hello protocol:
 - `an_unattached_session_ends_after_the_initial_deadline`: a command that
   ends before anything attaches keeps an ordinary session for the five-second
   initial attach window, then it ends.
+- `issue133_a_daemon_records_its_origin`: a real daemon's metadata records
+  `daemon_origin` as `origin::current()` reads it in the test
+  ([#133](https://github.com/jackgeek/climon2/issues/133)). A daemon that
+  cannot read its origin warns `session origin unavailable; the metadata
+  records none` (`errno=`) and records none.
+- `issue133_a_daemon_refuses_a_home_another_host_owns`: before anything
+  else, a daemon checks the home owner (ADR 0014). In a home another machine
+  or container owns it reports `this climon2 home belongs to another machine
+  or container, or cannot be checked` with 125, logs the full refusal, and
+  creates no session files. `issue133_a_forced_daemon_uses_a_home_another_host_owns`:
+  with `--home-owner forced` (from `exec --force`; `forced` is its only value) it
+  starts anyway and leaves the record as it was.
 
 Every other daemon test speaks daemon wire revision 1, in
 `tests/revision1/`. The private-protocol tests, and the
@@ -497,7 +515,7 @@ The lifecycle evidence of
 [#103](https://github.com/jackgeek/climon2/issues/103): each behaviour the
 private-protocol tests proved before #104 deleted them, with the revision-1
 tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
-`terminal.rs`, `headless.rs` and the scenario modules below).
+`terminal.rs`, `kept.rs` and the scenario modules below).
 
 | Behaviour | Revision-1 tests |
 |---|---|
@@ -539,7 +557,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Repeated synchronized-update begins, and an open update's latch | `repeated_sync_begins_do_not_hold_a_grant`, `an_open_synchronized_update_is_not_released_before_its_deadline` |
 | Stalled readers | `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost`, `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds` |
 | Saturation | `saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes` |
-| The headless policy of #78 | the HDL-01 rows of [Monitor acceptance scenarios](#monitor-acceptance-scenarios) |
+| The kept policy of #78 | the HDL-01 rows of [Monitor acceptance scenarios](#monitor-acceptance-scenarios) |
 
 The fixture reports any pixel size with its size, so every size assertion
 also checks that none is reported.
@@ -571,6 +589,8 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | Scenario | Named tests |
 |---|---|
 | COM-01 (Contract): hello advertises revision 1 beside the frozen tokens and `state`, exactly as the published complete reply does; Open selects only supported families; a peer that does not select an optional family receives nothing for it | `hello_advertises_revision1_beside_the_frozen_tokens_and_state`, `monitor_open_selects_supported_families_then_reports_initial_metadata`, `a_monitor_without_title_v1_receives_nothing_for_titles` |
+| CLP-02 (Contract, #476): OSC 52 writes reach every connection that selected `clipboard-v1`, in output order, by value up to 65,536 bytes; larger or unheld ones are too large; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `clipboard_writes_reach_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `clipboard_writes_reach_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
 | COM-02 (Contract): broken framing, non-strict JSON or UTF-8, malformed binary Input headers, server, retired private and unknown types, non-increasing request IDs and truncation are connection-fatal with their exact codes; a frame at the 1,048,576-byte limit is served and one byte more refused from its prefix; fragmented and coalesced frames are each answered in order; a Fatal error replaces a stalled stream's unstarted backlog without splitting a frame; out-of-state requests are rejected, never fatal | `revision1_traffic_that_breaks_the_rules_is_connection_fatal`, `malformed_binary_input_is_connection_fatal`, `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `coalesced_and_fragmented_revision1_frames_are_each_answered_in_order`, `a_fatal_error_replaces_a_backlog_without_splitting_a_frame`, `requests_that_need_an_attachment_are_refused_and_the_stream_goes_on`, `requests_on_an_interactive_attachment_get_their_documented_results` |
@@ -698,18 +718,18 @@ cleanup; logs intentionally survive.
 Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/monitor/acceptance.md),
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
-loop. Each test's doc comment cites its ID and case. A headless session's
+loop. Each test's doc comment cites its ID and case. A kept session's
 fixture ends itself after two minutes (`DAEMON_FIXTURE_LIFE`), so a test killed
 before it ends its session cannot leave that session running forever.
 
 | Scenario | Named test |
 |---|---|
-| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_headless_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the headless session is gone while an ordinary reference session started before it still advertises `starting` | `a_headless_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
+| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting` | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
-| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_headless_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
-| HDL-01 and CTL-04 headless succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_headless_session_promotes_a_monitor_and_outlives_its_loss` |
-| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::tests::a_new_headless_session_is_detached_and_outlives_its_initial_deadline`, `control::tests::a_headless_session_survives_the_departure_of_its_last_attachment` (unit) |
-| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_headless_session_with_zero_clients` |
+| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
+| HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
+| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
+| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
 | HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |

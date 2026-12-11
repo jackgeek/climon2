@@ -54,7 +54,7 @@ See [values](README.md#shared-values) and
 
 `submit` checks the shape: a known tag, `fields` nonzero with only the three
 bits, inactive members zero, nonempty buffers readable, text valid UTF-8 and
-within the limits, colour 0 to 12. Anything else is `CM1_INVALID_ARGUMENT`
+within the limits, colour 0 to 14. Anything else is `CM1_INVALID_ARGUMENT`
 (`invalid_argument`), synchronously, with no
 [request ID](../TERMS.md#request-id) consumed. Like other commands,
 the request then waits for the Initial metadata. The Open must have selected

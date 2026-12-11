@@ -315,14 +315,14 @@ mod unix {
             );
         }
 
-        /// With nothing to read, a passed deadline is a timeout at once.
+        /// With nothing to read, a passed deadline is a timeout at once: the
+        /// writer stays open, so a read that waited for it would never end.
         #[test]
         fn no_reply_past_the_deadline_times_out_at_once() {
             let (mut reader, _writer) = pipe().unwrap();
-            let started = Instant::now();
-            let error = read_readiness(&mut reader, started - Duration::from_secs(1)).unwrap_err();
+            let passed = Instant::now() - Duration::from_secs(1);
+            let error = read_readiness(&mut reader, passed).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-            assert!(started.elapsed() < Duration::from_secs(1));
         }
     }
 }

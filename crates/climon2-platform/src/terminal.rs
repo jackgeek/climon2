@@ -295,6 +295,12 @@ mod unix {
         Ok(())
     }
 
+    /// Nothing changes: SIGINT already ends a waiting prompt's process,
+    /// and its shell reports 130, as Windows' `end_on_interrupt` does.
+    pub fn end_on_interrupt(_status: u32) -> io::Result<()> {
+        Ok(())
+    }
+
     /// A terminal read failing because the terminal was lost (EIO), which,
     /// like EOF, is a hang-up.
     pub fn hung_up(error: &io::Error) -> bool {

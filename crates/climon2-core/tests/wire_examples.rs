@@ -4,9 +4,9 @@
 //! text and the codec cannot drift apart. The same examples seed the member
 //! strictness sweeps (COM-02).
 use climon2_core::wire::{
-    Acknowledge, Acquire, ActualGeometry, Available, Break, CommandFinal, CommandResult,
-    ControlGranted, ControlRecord, ControlRevoked, Display, Error, FatalCode, FatalError, Focus,
-    FocusBytes, Frame, GrantReason, InitialMetadata, Input, Kill, Leave, Mode, Notification,
+    Acknowledge, Acquire, ActualGeometry, Available, Break, Clipboard, CommandFinal, CommandResult,
+    ControlGranted, ControlRecord, ControlRevoked, Copied, Display, Error, FatalCode, FatalError,
+    Focus, FocusBytes, Frame, GrantReason, InitialMetadata, Input, Kill, Leave, Mode, Notification,
     NotificationSource, Open, OperationalCode, Outcome, Progress, ProgressChanged, ProgressState,
     Ready, Rejection, Request, Requested, Resize, Response, RestorationBegin, RestorationComplete,
     RevocationReason, ServerMessage, SetViewing, Status, StatusChanged, StatusState, Success,
@@ -397,6 +397,29 @@ fn published_binary_examples_round_trip_byte_identically() {
     assert_eq!(written(&expected.to_frame()), bytes);
 }
 
+/// DOC-01 and #476: Clipboard `0x4e` publishes a copy of `Hello` and a
+/// too-large report as whole frames; each decodes to its documented record
+/// and re-encodes to the same bytes.
+#[test]
+fn published_clipboard_examples_round_trip_byte_identically() {
+    let expected = [
+        Clipboard::Copy(Copied::new(b"Hello".to_vec()).unwrap()),
+        Clipboard::TooLarge,
+    ];
+    let dumps = page_dumps("event-clipboard.md");
+    assert_eq!(dumps.len(), expected.len());
+    for (bytes, expected) in dumps.into_iter().zip(expected) {
+        let mut reader = bytes.as_slice();
+        let frame = read_frame(&mut reader, limit(1_048_576)).unwrap().unwrap();
+        assert!(reader.is_empty(), "one frame per dump");
+        assert_eq!(
+            ServerMessage::from_frame(&frame),
+            Ok(ServerMessage::Clipboard(expected.clone()))
+        );
+        assert_eq!(written(&expected.to_frame()), bytes);
+    }
+}
+
 fn hello(body: &str) -> (HelloReply, HelloExtensions) {
     let frame = protocol::Frame::new(0x01, body.as_bytes().to_vec()).unwrap();
     let reply = HelloReply::from_frame(&frame).unwrap();
@@ -536,7 +559,11 @@ fn every_revision1_page_example_is_exercised() {
     }
     assert_eq!(
         dumps,
-        BTreeSet::from(["event-display.md".to_owned(), "request-input.md".to_owned()])
+        BTreeSet::from([
+            "event-clipboard.md".to_owned(),
+            "event-display.md".to_owned(),
+            "request-input.md".to_owned()
+        ])
     );
 }
 

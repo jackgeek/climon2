@@ -31,7 +31,7 @@ selector's Enter rules: see [Enter and history](#enter-and-history).
 
 `Ctrl+S` opens the drawer small with the keyboard focus in it; with the small
 drawer already open it moves focus into it; with focus already in it, it closes
-the drawer. `Ctrl+Shift+S`, or prefix `S`, opens it large. Any state can move
+the drawer. `Ctrl+G`, or prefix `G`, opens it large. Any state can move
 to any other. Opening goes to the state last used, or small on first use.
 
 The large drawer keeps the small state's narrowing, so moving between small and
@@ -52,6 +52,17 @@ session, never in the drawer.
 The small drawer's width is saved in the same file when the user changes it,
 with `+`, `-` or by dragging the drawer's right border; the
 [design](../../../tui/drawers.md#widths) gives the width settings and limits.
+
+## Animation
+
+With [animations](chrome.md#animation) on, the small drawer slides in from
+the left while the session's text slides right with it. The session is
+resized once, when the drawer stops. Closing resizes the session to full
+width first, then the drawer slides out. Between small and large the
+drawer's text fades out, the drawer moves, and the new text fades in once it
+stops; when the terminal did not report its colours, the old text is clipped
+as the drawer moves and the new text appears when it stops. Keys pressed
+during a move act on its end state at once.
 
 ## What a row shows
 
@@ -83,12 +94,14 @@ inside the drawer there is no right half, and the list takes the whole width.
 full width, every line of it in the small layout, except its status label,
 which keeps its state's style. A `▌` bar in the session's colour, or
 magenta without one, marks the selected session's lines, and its title is
-bold. Link-down labels (`Link lost`, `On hold`, `Upgrade`, `Disconnected`,
-`Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
+bold. Link-down labels (`Link lost`, `On hold`, `Relay full`, `Upgrade`,
+`Disconnected`, `Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
 show in the status position in both layouts. The small layout has no links
 status strip: a down relay still shows in its rows' labels, in the status
-drawer's error slot while one of its sessions is selected, and in the large
-drawer.
+drawer's error slot while one of its sessions is selected, in the status
+drawer's [links slot](chrome.md#the-links-slot), and in the large drawer.
+`Relay full` is drawn as `On hold` is, in its own setting (ST-19 in the
+[label colours](../session-status.md#how-the-labels-are-drawn)).
 
 **Chrome on**, the drawer has a rounded border in the selected session's
 colour, or bright black without one, with ` sessions ` set into its top border.
@@ -142,7 +155,10 @@ The search matches as the selector's does, with the same matcher and the same
 rules for typing, pasting and the order of rows, against one string: the
 displayed status, a space, then the displayed `name • title`, or the title
 alone for an unnamed session. So `apibld` matches a session named `api` titled
-`Build`.
+`Build`. A [remote session](../../../../GLOSSARY.md#monitor-links)'s string
+puts its machine and `: ` after the status, as its label in the status drawer
+does: `Running laptop: api • Build`. A local session's string has no
+machine.
 
 ## Live updates
 
@@ -216,7 +232,7 @@ Each section of [selector.md](selector.md):
 | Selector: Tab does nothing | Kept in both. |
 | Selector: navigation without wrapping | Kept, with Home and End added in the small drawer. |
 | Selector: a click only highlights | Changed: a click switches. |
-| Selector: search matching | Changed: the label part is `name • title`. |
+| Selector: search matching | Changed: the label part is `name • title`, after `machine: ` for a remote session and with no machine for a local one. |
 | Selector: live updates and highlight clearing | Kept, in both layouts. |
 | Selector: Escape cancels; the `Ctrl+[` limitation | Changed as in [Keys](#keys); the limitation is kept. |
 | Selector: a click outside cancels | Changed: it does nothing. |
@@ -224,4 +240,4 @@ Each section of [selector.md](selector.md):
 | Delete: terminate and remove | Kept; reachable from both layouts and from the command. |
 | Toasts and bell | Placement, look and the bell setting moved to [toasts](toasts.md); acknowledgement on close changes as in [Focus, viewing and attention](#focus-viewing-and-attention). |
 | Monitor-to-host attention | Kept, unchanged. |
-| Automated acceptance obligations | Replaced by DRW-01 to DRW-10 in the [acceptance matrix](acceptance.md#sessions-drawer-redesigned-interface). |
+| Automated acceptance obligations | Replaced by DRW-01 to DRW-11 in the [acceptance matrix](acceptance.md#sessions-drawer-redesigned-interface). |

@@ -304,7 +304,7 @@ enum Open {
     /// An ordinary session awaiting its initial attachment.
     Starting,
     Attached(Attachments),
-    /// No attachments: after an accepted explicit detach or, in a headless
+    /// No attachments: after an accepted explicit detach or, in a kept
     /// session, from startup on and after any departure.
     Detached,
 }
@@ -314,7 +314,7 @@ impl Open {
     fn unattached(lifetime: Lifetime) -> Self {
         match lifetime {
             Lifetime::Ordinary => Self::Starting,
-            Lifetime::Headless => Self::Detached,
+            Lifetime::Kept => Self::Detached,
         }
     }
 
@@ -450,7 +450,7 @@ fn convert(
 
 /// The leave policy, after succession: a hand-back, or else the promotion
 /// of the newest passive monitor connection. Only the unexpected loss of an
-/// ordinary session's last attachment then ends it; a headless session
+/// ordinary session's last attachment then ends it; a kept session
 /// survives with zero clients.
 fn depart(
     lifetime: Lifetime,
@@ -1427,22 +1427,22 @@ mod tests {
         );
     }
 
-    /// HDL-01 (pure decision; developer decision of 2026-11-08): a headless
+    /// HDL-01 (pure decision; developer decision of 2026-11-08): a kept
     /// session is `detached` from startup, and its initial deadline ends nothing.
     #[test]
-    fn a_new_headless_session_is_detached_and_outlives_its_initial_deadline() {
-        let mut control = Control::new(host(), Lifetime::Headless);
+    fn a_new_kept_session_is_detached_and_outlives_its_initial_deadline() {
+        let mut control = Control::new(host(), Lifetime::Kept);
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         assert_eq!(control.initial_deadline(), NONE);
         assert_eq!(control.snapshot(), state(Detached, 0, false));
     }
 
-    /// HDL-01 (pure decision): a headless session stays `detached` after its
+    /// HDL-01 (pure decision): a kept session stays `detached` after its
     /// last attachment detaches and after its last attachment is lost; Kill
     /// still ends it.
     #[test]
-    fn a_headless_session_survives_the_departure_of_its_last_attachment() {
-        let mut control = with_attachments(Control::new(host(), Lifetime::Headless), &[A]);
+    fn a_kept_session_survives_the_departure_of_its_last_attachment() {
+        let mut control = with_attachments(Control::new(host(), Lifetime::Kept), &[A]);
         assert_eq!(
             control.detach(A),
             [

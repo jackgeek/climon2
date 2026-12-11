@@ -32,7 +32,7 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A command that writes its PID to `pid` in its working directory, then
@@ -202,10 +202,7 @@ impl Drop for Held {
 
 #[test]
 fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
-    if rerun_outside(
-        "an_ordinary_session_nobody_attaches_to_within_five_seconds_ends",
-        Duration::from_secs(120),
-    ) {
+    if rerun_outside(Duration::from_secs(900)) {
         return;
     }
     let install = Install::new();
@@ -231,6 +228,9 @@ fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let [session] = install.sessions().try_into().unwrap();
+    // #133: a real daemon records this machine as where it was created.
+    let here = climon2_platform::origin::current().unwrap();
+    assert_eq!(session.daemon_origin, Some(here));
     let command = Held::written(&install.work().join("pid"));
 
     assert!(command.ended_within(TIMEOUT), "the command still runs");

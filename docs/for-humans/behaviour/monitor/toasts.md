@@ -82,9 +82,25 @@ available`, which is information, not a key hint, and so is 4 rows tall.
 ## Toasts not about a session
 
 The first-run toast, the notices shown while every drawer is hidden, the
-`Drawers hidden` toast at start-up and the `Bell on` and `Bell off` toasts join
-the same queue and count towards the overflow toast. A notice identical to one
-shown or queued is not queued again.
+`Drawers hidden` toast at start-up, the `Bell on` and `Bell off` toasts and
+the [link toasts](#link-toasts) join the same queue and count towards the
+overflow toast. A notice identical to one shown or queued is not queued again.
+
+### Link toasts
+
+A [relay](../../../../GLOSSARY.md#monitor-links) offers another machine's
+sessions to this monitor over a link, and the
+[links dialog](links-dialog.md) lists the relays the climon2 home remembers.
+Three events about them raise a notice toast, wherever the user is:
+
+| Event | Toast |
+|---|---|
+| A relay's link that was up goes down, for any reason but its user's disconnect or forget | `<relay>: <label>`, the label its rows now show (`buildbox: Link lost`, `yak: Relay full`) |
+| A relay is marked as no longer remembering this home | `<relay>: Pair again` |
+| The monitor cannot read the home's pairing store | `relay changes not followed: <error>`, when the [store notice](links-dialog.md#the-store-notice) starts |
+
+A failed redial, a link coming back up and a successful pairing raise none.
+Identical notices merge, as every notice does.
 
 ## Border colour
 
@@ -95,7 +111,7 @@ shown or queued is not queued again.
 | A succeeded outcome | `Succeeded`'s colour, green | `theme.status.succeeded` |
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
-| A notice | bright black | `theme.toast.notice` |
+| A notice, link toasts included | bright black | `theme.toast.notice` |
 | The first-run toast | magenta | `theme.toast.hint` |
 
 A border takes only the colour, never the state's bold or inverted style. The
@@ -132,4 +148,5 @@ These are unchanged:
 ## Acceptance
 
 TST-01 to TST-08 in the
-[acceptance matrix](acceptance.md#toasts-redesigned-interface).
+[acceptance matrix](acceptance.md#toasts-redesigned-interface), and LNK-08
+for the link toasts.

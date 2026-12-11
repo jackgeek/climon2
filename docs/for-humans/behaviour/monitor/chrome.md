@@ -48,6 +48,51 @@ switches between them. The choice is saved in
 `<climon2 home>/monitor-preferences.toml`; a home with nothing saved starts
 with chrome on. There is no configuration setting for it.
 
+## Colour
+
+The monitor draws in the terminal's own colours, so it follows the user's
+theme. Its colours and styles are themed under `tui.theme` in the
+[configuration](../../guide/configuration.md#planned-settings-for-the-redesigned-interface):
+each element takes its setting, and a missing field its default. Drawer
+borders and their titles have no setting: they take the selected session's
+colour, or bright black when it has none.
+
+- **No dim.** The monitor never draws text dim (SGR 2), which can make it
+  unreadable.
+- **Bright black is for lines.** Bright black is too dark on many dark themes
+  and too pale on many light ones, so it draws only lines: separators, the
+  borders of a drawer whose session has no colour, the chrome-off edge, and
+  the borders of the overflow and notice toasts. Text the user reads uses the
+  default foreground. The one exception is the status labels whose
+  [state](../session-status.md#how-the-labels-are-drawn) is bright black.
+- **The contrast check.** When the terminal reports the colours of bright
+  black and the background, and their contrast is below 4.5:1 (the WCAG
+  ratio for normal text), the bright black status labels and the
+  `drawer.separator` lines are drawn in the default foreground instead. This
+  applies only where their colour is left at its default. The first frame
+  never waits for the reply, so the screen repaints once when it changes
+  them.
+- **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`
+  environment variable set and not empty, nothing has a colour. Bold and
+  inverted still apply, so live statuses stay inverted.
+
+## What covers what
+
+From the bottom up: the session; the drawers; the full panels, which are the
+key bindings screen and the links dialog; the
+[command palette](keys.md#command-palette); confirmations, such as Delete's;
+toasts. So the palette can
+open over the key bindings screen, a confirmation shows over whatever opened
+it, the palette included, and toasts show over all of them, kept clear of a
+confirmation's buttons as [toasts](toasts.md#keeping-clear) say. The
+too-small screen and the exit screen replace everything, toasts included.
+
+A click or wheel event goes to the topmost element under the pointer. While a
+modal element is open (one that takes every key and click: the large
+sessions drawer, the annotations drawer, a full panel, the palette or a
+confirmation), a click below it is ignored, except on a toast, which
+the click dismisses. A click outside a modal element does not close it.
+
 ## Status drawer or status bar
 
 Chrome on shows the status drawer; chrome off shows the status bar. A host
@@ -69,15 +114,19 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 
 **The top border.** The label is set into it on the left: the session's name,
 ` • ` (U+2022) and its title, in the session's colour. A session with no name
-shows only the title; with no title, the command and arguments, as today. With
+shows only the title; with no title, the command and arguments, as today. A
+remote session's label starts with its machine, the name of the relay it is
+reached through, and `: `, as its toasts' labels do
+(`laptop: web • npm run dev`); a local session's has no machine. No other
+part of the drawer names the machine. With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
 (`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
-mode, for the actual prefix), while key hints are on. When the border cannot fit both, the hint goes first;
-then the title is cut, ending with `…`; the name is cut last. Nothing
-marquees.
+mode, for the actual prefix), while key hints are on. When the border cannot
+fit both, [too narrow](#too-narrow) says what goes.
 
-**The inside row**, left to right, with three spaces between slots:
+**The inside row**, left to right, with three spaces between slots, unless
+the [status bar items](#choosing-the-items) are set:
 
 | Slot | Width | Shows |
 |---|---|---|
@@ -85,6 +134,30 @@ marquees.
 | Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
 | Key mode | 8 cells | `Direct` or `Prefixed`, always |
 | Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
+| Links | Its content | The [links slot](#the-links-slot), against the right edge, only while a relay is remembered |
+
+### The links slot
+
+While the [climon2 home](../../../../GLOSSARY.md#installation) remembers at
+least one [relay](../../../../GLOSSARY.md#monitor-links), a program that
+offers another machine's sessions to this monitor over a link, the inside row
+ends with the links slot, in the default foreground:
+
+- one mark per relay, in the [links dialog's](links-dialog.md) order: `●`
+  while linked and `○` while not;
+- while any relay's link is down, a space and the first such relay's name,
+  then ` +N` when N more are down. A relay its user disconnected is not down
+  here: it has its `○` and no name;
+- while the [store notice](links-dialog.md#the-store-notice) holds, a space
+  and `changes not followed`.
+
+```text
+│ Running              Controlling       Direct     <error>     ●○● yak +1 │
+```
+
+The error slot takes what the links slot leaves. When the row is too narrow,
+[too narrow](#too-narrow) says what goes. A click on the slot opens the links
+dialog, unless a modal element is open.
 
 ### In each monitor state
 
@@ -102,9 +175,62 @@ marquees.
 
 One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
 the tint cannot be made: the label in the session's colour on the left,
-then the status, control and key-mode slots and the error slot as in the
-status drawer, and the palette hint on the right. The label, the hint and the
-title are cut in the status drawer's order.
+then the status, control and key-mode slots, the error slot and the links
+slot as in the status drawer, and the palette hint on the right.
+
+### Choosing the items
+
+The setting `tui.status_bar.items` in the
+[configuration](../../guide/configuration.md#the-status-bar-items) chooses
+what the status drawer's inside row and the status bar show, in what order and
+how wide. One list drives both. Its **items** are:
+
+| Item | Shows |
+|---|---|
+| `status` | The status slot |
+| `control` | The control slot |
+| `key_mode` | The key-mode slot |
+| `error` | The error slot |
+| `links` | The [links slot](#the-links-slot) |
+| `label` | The label: name and title, with any machine |
+| `palette_hint` | The command-palette hint |
+
+**With no setting**, the drawer and the bar are exactly as above: the label
+and the hint in the drawer's top border, the inside row's slots at their
+widths, and the bar's order of label, slots, links and hint. That layout
+counts as two lists for [too narrow](#too-narrow): the top border's `label`,
+`palette_hint`, and the inside row's `status`, `control`, `key_mode`,
+`error`, `links`; the bar's list is `label`, `status`, `control`, `key_mode`,
+`error`, `links`, `palette_hint`.
+
+**With the setting**, the list order is the display order, left to right,
+three spaces apart, and an item left out of the list is hidden. In the status
+drawer, `label` and `palette_hint` stay set into the top border, on the left
+and the right, and the other items fill the inside row in the list's order;
+in the status bar every item is in the one row. An empty list hides every
+item.
+
+**Widths.** An item's `width` is a number of cells, or a percentage such as
+`"20%"` of the row it is in: the inside row, or the whole bar. A set width
+reserves exactly that space: shorter content is padded with spaces, longer
+content is cut with `…` at a cell-safe width. With no width an item takes its
+natural width, the width of what it shows now: so an item without a width
+moves the ones after it as its content changes. A percentage rounds down, and
+is at least 1 cell.
+
+The setting is read once at start-up, as every `tui` setting is; there is no
+command to change it while the monitor runs. An unknown item, an item listed
+twice or a bad width stops start-up with an error naming the entry, as every
+bad `tui` setting does (SET-01, SET-04). It applies to the TUI only: the planned web
+monitor does not read it.
+
+### Too narrow
+
+When a row cannot fit its items, items are dropped from the end of its list
+first, one at a time, until the rest fit, with or without the setting. There
+are no other cut rules. When the first item alone does not fit, it is cut
+with `…`. The label is cut from its end: the title first, then the name, and
+the machine last. Nothing marquees.
 
 ## The session's area
 
@@ -140,11 +266,28 @@ appear as usual.
 ## Mouse
 
 A click on the palette hint opens the command palette. A click on the label
-opens the annotations drawer. Any other click or wheel event on the status
+opens the annotations drawer. A click on the links slot opens the links
+dialog. Any other click or wheel event on the status
 drawer or status bar does nothing and never reaches the session.
 
 ## Animation
 
-With animations on, the status drawer slides down at start-up and when the
-drawers come back from hidden, and slides up when they are hidden. Switching
-between drawer and bar at the 8-row threshold, and exit, never animate.
+`tui.animations` turns animations on (the default) or off. With animations
+on, the status drawer slides down at start-up and when the drawers come back
+from hidden, and slides up when they are hidden. Switching between drawer and
+bar at the 8-row threshold, and exit, never animate.
+
+A drawer that covers the session fades the cells it covers as it reaches
+them, and closing reverses it. When the terminal did not report its colours,
+nothing fades: the cells are simply covered. An animation never blocks input,
+switching, resize or exit, and input during one acts on its end state at
+once: a key pressed while a drawer opens goes to the drawer. The session is
+resized once per change, never once per frame. With animations off every
+change is immediate.
+
+## Acceptance
+
+CHR-01 to CHR-12 in the
+[acceptance matrix](acceptance.md#chrome-redesigned-interface), STA-09
+for the status labels' colours, and LNK-07 and LNK-09 for the links slot and
+the machine in the label, and CHR-13 to CHR-16 for the status bar items.

@@ -1,4 +1,4 @@
-# Annotations changed — `0x4e`
+# Annotations changed — `0x4f`
 
 **Status: agreed specification, not implemented**
 ([#607](https://github.com/jackgeek/climon2/issues/607)), an additive
@@ -27,7 +27,7 @@ or unknown members.
 
 ## Delivery and interpretation
 
-`0x4e` is the next unused server code after `0x4d` Fatal error. It requires
+`0x4f` is the next unused server code after `0x4e` Clipboard. It requires
 selected `annotations-v1`; no unselected-family event may be sent.
 
 The daemon sends Annotations changed at two points:

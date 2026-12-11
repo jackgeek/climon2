@@ -1,6 +1,6 @@
-# Request — `0x41` to `0x4b`
+# Request — `0x41` to `0x4c`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every request and its order; the hub monitor sends a remote session's requests with it and the relay submits each as it arrives (#503); no released program speaks it yet. Set annotations `0x4c` is added by [#616](https://github.com/jackgeek/climon2/issues/616) and is not implemented.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) sends one client
 interface [request](../TERMS.md#request) on a
 [session stream](../../../../GLOSSARY.md#monitor-links). The
@@ -43,6 +43,7 @@ values: columns and rows.
 | `0x49` | [Kill](../monitor-client/request-kill.md) | Required `tokens`. |
 | `0x4a` | [Focus](../monitor-client/request-focus.md) | Authority, value `u8`. |
 | `0x4b` | [Break](../monitor-client/request-break.md) | Authority. |
+| `0x4c` | [Set annotations](../monitor-client/request-set-annotations.md) | Fields `u32`, colour `u32`, name `bytes`, note `bytes`. |
 
 ## Example
 
@@ -54,6 +55,18 @@ Input, request 9, generation 3, control period 2, restoration 1, the three
 03 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
 01 00 00 00 03 6c 73 0d
 ```
+
+A Set annotations that clears the name and sets the colour to cyan (6),
+request 12, so the name and the note are both empty:
+
+```text
+4c 00 00 00 00 00 00 00 0c 00 00 00 03 00 00 00
+06 00 00 00 00 00 00 00 00
+```
+
+The tag `4c`, request ID 12, fields 3 (name and colour), colour 6, then an
+empty name and an empty note. A field left out of the fields still travels,
+as zero or empty.
 
 ## Rules
 
@@ -70,9 +83,18 @@ Input, request 9, generation 3, control period 2, restoration 1, the three
   never queued or replayed.
 - Delete on the hub monitor is a Kill request followed by a dismissal the hub
   monitor keeps for itself. The relay never deletes anything.
-- A tag from `0x41` to `0x4b` with a malformed body is a
+- A tag from `0x41` to `0x4c` with a malformed body is a
   [stream violation](README.md#protocol-violations).
+- Set annotations is sent only on a stream whose Open selected
+  `annotations-v1`, as for a local session. Any connected hub monitor may
+  send it, controlling or not. The relay forwards it unchanged and checks
+  nothing more than its layout: the client library and the
+  [session daemon](../../../../GLOSSARY.md#sessions) check the values. Its
+  Response carries the Changed result. A relay that drops or alters a Set
+  annotations is lying about its own sessions, which the threat model
+  allows ([Event](event.md#rules)).
 
 Owned by [#195](https://github.com/jackgeek/climon2/issues/195) for what is
 carried and [#480](https://github.com/jackgeek/climon2/issues/480) for the
-encoding.
+encoding. [#616](https://github.com/jackgeek/climon2/issues/616) owns Set
+annotations on a link.

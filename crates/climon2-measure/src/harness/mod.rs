@@ -1,28 +1,37 @@
 //! Drives the exact candidate archive through the matrix: for each case, N
 //! sessions of the workload, measured once under one `c2 monitor` and
 //! once under N `c2 attach` clients in N terminals (the owner's
-//! baseline, #121). Every wait is bounded; a probe that outlives its bound
-//! is recorded as a timeout, never retried into a sample.
+//! baseline, #121). A LIM-13 relay flood puts remote sessions, behind a
+//! relay, in place of half the local ones, and runs the monitor alone.
+//! Every wait is bounded; a probe that outlives its bound is recorded as a
+//! timeout, never retried into a sample.
 
 pub mod candidate;
+pub mod forward;
+#[cfg_attr(unix, path = "host/unix.rs")]
+#[cfg_attr(windows, path = "host/windows.rs")]
+mod host;
+pub mod remote;
+mod rows;
 pub mod sampler;
 
 use crate::{
     args,
     evaluate::{Latencies, Probe, Requirement},
-    matrix::{Case, Population, Releases, Scenario, matrix},
+    matrix::{Case, Population, Releases, Scenario, selected},
+    relay::Relayed,
     report::{Environment, Mode, Outcome, Qualification, Record, Report, Run, outcome},
     sample,
 };
 use candidate::{Candidate, Session, User};
 use climon2_platform::library::Loader;
 use climon2_test_term::{HostSignal, Mouse, MouseButton, Options, Terminal};
+use remote::Remote;
 use sampler::{Baseline, Sampler, Streaks, Watched};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs, io,
-    io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Output},
     thread,
@@ -31,8 +40,6 @@ use std::{
 
 /// The default escape prefix, Ctrl+].
 const PREFIX: &str = "\x1d";
-/// Escape, then a focus report that ends its classification at once.
-const ESCAPE: &str = "\x1b\x1b[I";
 /// The host leaving the alternate screen: the monitor releasing it.
 const ALTERNATE_OFF: &[u8] = b"\x1b[?1049l";
 /// The selector's top-left corner.
@@ -79,8 +86,11 @@ pub(crate) fn bounded(mut command: Command, bound: Duration) -> io::Result<Outpu
     while child.try_wait()?.is_none() {
         if Instant::now() >= deadline {
             child.kill()?;
-            child.wait()?;
-            return Err(io::Error::other(format!("{command:?} outlived {bound:?}")));
+            let output = child.wait_with_output()?;
+            return Err(io::Error::other(format!(
+                "{command:?} outlived {bound:?}; it wrote {:?}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -154,29 +164,20 @@ fn bells(signals: &[HostSignal]) -> usize {
         .count()
 }
 
-/// Writes `line` to a workload's FIFO.
+/// Writes `line` to a workload's attention channel.
 fn ask(session: &Session, line: &str) -> io::Result<()> {
-    let fifo = session
-        .fifo
+    session
+        .attention
         .as_ref()
-        .ok_or_else(|| io::Error::other("no FIFO"))?;
-    let mut writer = fs::OpenOptions::new().write(true).open(fifo)?;
-    writer.write_all(format!("{line}\n").as_bytes())
-}
-
-/// Stops or resumes daemons.
-fn signal(daemons: &[i32], signal: libc::c_int) {
-    for &daemon in daemons {
-        // SAFETY: the pids are this run's session daemons.
-        unsafe { libc::kill(daemon, signal) };
-    }
+        .ok_or_else(|| io::Error::other("no attention channel"))?
+        .ask(line)
 }
 
 /// Polls until `expected` of `daemons` hold a client's connection, or none
 /// more for [`SETTLE`]: how many, and when since `start` (the clients'
 /// spawning) the last of them connected.
 fn connected(
-    baseline: Baseline,
+    baseline: &Baseline,
     daemons: &[i32],
     expected: u32,
     start: Instant,
@@ -203,7 +204,7 @@ fn connected(
 }
 
 /// Polls until no client is connected to any of `daemons`.
-fn disconnected(baseline: Baseline, daemons: &[i32]) -> io::Result<()> {
+fn disconnected(baseline: &Baseline, daemons: &[i32]) -> io::Result<()> {
     let deadline = Instant::now() + SETUP;
     while baseline.count(daemons) > 0 {
         if Instant::now() >= deadline {
@@ -228,19 +229,27 @@ struct Fleet {
     baseline: Baseline,
     notes: Vec<String>,
     attended: usize,
+    /// A relay flood's remote sessions, counted as local ones are.
+    remote: Option<Remote>,
 }
 
 impl Fleet {
     fn live(&self) -> Vec<i32> {
-        self.sessions
+        let mut live: Vec<i32> = self
+            .sessions
             .iter()
             .map(|session| session.daemon)
             .filter(|daemon| !self.stalled.contains(daemon))
-            .collect()
+            .collect();
+        live.extend(self.remote.iter().flat_map(Remote::daemons));
+        live
     }
 
     fn daemons(&self) -> Vec<i32> {
-        self.sessions.iter().map(|session| session.daemon).collect()
+        let local = self.sessions.iter().map(|session| session.daemon);
+        local
+            .chain(self.remote.iter().flat_map(Remote::daemons))
+            .collect()
     }
 
     /// The next session with an attention FIFO that has not yet reported
@@ -249,7 +258,7 @@ impl Fleet {
         let session = self
             .sessions
             .iter()
-            .filter(|session| session.fifo.is_some())
+            .filter(|session| session.attention.is_some())
             .nth(self.attended)?
             .clone();
         self.attended += 1;
@@ -288,13 +297,15 @@ impl Bench {
             user,
             sessions: Vec::new(),
             stalled: Vec::new(),
-            baseline: Baseline(0),
+            baseline: Baseline::default(),
             notes: Vec::new(),
             attended: 0,
+            remote: None,
         };
         let rates = case.scenario.rates();
         let offered = case.population.offered();
-        for index in 1..=offered {
+        let local = offered - case.remote();
+        for index in 1..=local {
             let rate = if index == 1 {
                 rates.selected
             } else {
@@ -310,6 +321,26 @@ impl Bench {
             )?;
             fleet.sessions.push(session);
         }
+        if case.remote() > 0 {
+            let titles: Vec<String> = (local + 1..=offered).map(|i| format!("r{i:03}")).collect();
+            let remote = Remote::start(
+                &self.candidate,
+                &self.measure,
+                &fleet.user,
+                &titles,
+                rates.remote,
+            )?;
+            fleet.remote = Some(remote);
+            fleet.notes.push(format!(
+                "LIM-13: {} remote session(s) r{:03}.. write {} B/s each behind a relay at the \
+                 default relay.limits, in a home of its own; the link carries the relay's bytes \
+                 to the hub monitor at {} B/s",
+                titles.len(),
+                local + 1,
+                rates.remote,
+                remote::LINK_RATE
+            ));
+        }
         if case.scenario == Scenario::StalledNewerStarts {
             let stalled = (offered / 10).max(1);
             for index in 1..=stalled {
@@ -321,11 +352,12 @@ impl Bench {
                 fleet.sessions.push(session);
             }
             fleet.notes.push(format!(
-                "{stalled} newer session(s) n001.. are stopped (SIGSTOP) from the start"
+                "{stalled} newer session(s) n001.. are stopped ({}) from the start",
+                host::STOP
             ));
         }
         fleet.baseline = Baseline::of(&fleet.daemons());
-        signal(&fleet.stalled, libc::SIGSTOP);
+        host::stop(&fleet.stalled);
         Ok(fleet)
     }
 
@@ -351,6 +383,11 @@ impl Bench {
                 .admitted
                 .is_some_and(|admitted| admitted < defaults.offered);
             runs.push(defaults);
+            if case.remote() > 0 {
+                // LIM-13 sets no target, and a remote session has no
+                // standalone client to compare.
+                return Ok(());
+            }
             if short && matches!(case.population, Population::Sessions(_)) {
                 runs.push(self.run(&case, Mode::Monitor, Some(sufficient()))?);
             }
@@ -380,7 +417,7 @@ impl Bench {
         eprintln!(
             "climon2-measure: {case} {}: {} sessions started in {:.1} s",
             mode.name(),
-            fleet.sessions.len(),
+            fleet.daemons().len(),
             start.elapsed().as_secs_f64()
         );
         let mut probes = Probes::default();
@@ -411,6 +448,7 @@ impl Bench {
             latencies: probes.0,
             display_bytes: measured.display_bytes,
             backlog_max: Some(measured.sampled.backlog_max),
+            relay: measured.relay,
             notes: measured.notes,
         })
     }
@@ -430,22 +468,31 @@ impl Bench {
         let spawned = Instant::now();
         let mut terminal = self.spawn(case, fleet, &["monitor"])?;
         let live = fleet.live();
-        let (admitted, ready) = connected(fleet.baseline, &live, live.len() as u32, spawned);
+        let (admitted, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
+        let baseline = &fleet.baseline;
+        let remote_admitted = fleet.remote.as_mut().map(|remote| remote.settle(baseline));
+        let remote = fleet.remote.as_ref();
         let mut tokens = Tokens::default();
-        let silent = case.scenario.rates().selected == 0;
-        select(&mut terminal, "s001", silent)?;
+        let (selected, silent) = match remote.and_then(|remote| remote.targets.first()) {
+            // A relay flood controls a remote session, as only the
+            // controller's display crosses the link.
+            Some(session) => (session.title.as_str(), false),
+            None => ("s001", case.scenario.rates().selected == 0),
+        };
+        select(&mut terminal, selected, silent)?;
         if silent {
             // Under sustained output the echo scrolls away between frames.
             ready_for_input(&mut terminal, &mut tokens)?;
         }
         let sampler = Sampler::start(
             Watched {
-                clients: vec![terminal.pid()],
+                clients: vec![host::pid(&terminal)],
                 daemons: fleet.daemons(),
+                relays: remote.iter().map(|remote| remote.pid()).collect(),
                 expected: live.len() as u32,
             },
-            fleet.baseline,
+            fleet.baseline.clone(),
         );
         let mark = terminal.received_total();
         let mut notes = Vec::new();
@@ -472,11 +519,18 @@ impl Bench {
             );
         }
         let display_bytes = terminal.received_total() - mark;
-        let components = sample::components(terminal.pid());
+        let components = sample::components(host::client(&terminal));
+        let remote = fleet.remote.as_ref().zip(remote_admitted);
+        let relay = remote.map(|(remote, admitted)| remote.relayed(admitted));
         probes.record(Probe::ExitStart, exit(&mut terminal));
+        let sampled = sampler.finish();
         Ok(Measured {
             admitted: Some(admitted),
-            sampled: sampler.finish(),
+            relay: relay.map(|relayed| Relayed {
+                usage: sample::usage(&sampled.relays),
+                ..relayed
+            }),
+            sampled,
             components,
             display_bytes,
             notes,
@@ -531,6 +585,11 @@ impl Bench {
                 }
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
             }
+            Scenario::RelayFlood => {
+                if let Some(remote) = &fleet.remote {
+                    remote::step(remote, terminal, probes, second);
+                }
+            }
             Scenario::StalledNewerStarts => {
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
                 if second % 5 == 1 {
@@ -555,17 +614,18 @@ impl Bench {
             terminals.push(self.spawn(case, fleet, &["attach", &session.id])?);
         }
         let live = fleet.live();
-        let (_, ready) = connected(fleet.baseline, &live, live.len() as u32, spawned);
+        let (_, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
         let mut tokens = Tokens::default();
         ready_for_input(&mut terminals[0], &mut tokens)?;
         let sampler = Sampler::start(
             Watched {
-                clients: terminals.iter().map(Terminal::pid).collect(),
+                clients: terminals.iter().map(host::pid).collect(),
                 daemons: fleet.daemons(),
+                relays: Vec::new(),
                 expected: live.len() as u32,
             },
-            fleet.baseline,
+            fleet.baseline.clone(),
         );
         let marks: u64 = terminals.iter().map(Terminal::received_total).sum();
         let start = Instant::now();
@@ -587,9 +647,9 @@ impl Bench {
                         let start = Instant::now();
                         let session = new_arrival(self, fleet, &sampler, second)?;
                         let terminal = self.spawn(case, fleet, &["attach", &session.id])?;
-                        sampler.add_client(terminal.pid());
+                        sampler.add_client(host::pid(&terminal));
                         terminals.push(terminal);
-                        probes.record(Probe::Arrival, arrival(fleet.baseline, &session, start));
+                        probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
                     }
                     probes.record(
                         Probe::Input,
@@ -609,6 +669,7 @@ impl Bench {
         }
         Ok(Measured {
             admitted: None,
+            relay: None,
             sampled: sampler.finish(),
             components: None,
             display_bytes,
@@ -631,9 +692,10 @@ impl Bench {
             Watched {
                 clients: Vec::new(),
                 daemons: fleet.daemons(),
+                relays: Vec::new(),
                 expected: live.len() as u32,
             },
-            fleet.baseline,
+            fleet.baseline.clone(),
         );
         let (mut admitted, mut display_bytes, mut components) = (0, 0, None);
         let mut readiness = Vec::new();
@@ -641,18 +703,19 @@ impl Bench {
         while readiness.len() < 2 || start.elapsed() < self.window {
             let spawned = Instant::now();
             let mut terminal = self.spawn(case, fleet, &["monitor"])?;
-            sampler.add_client(terminal.pid());
-            let (count, ready) = connected(fleet.baseline, &live, live.len() as u32, spawned);
+            sampler.add_client(host::pid(&terminal));
+            let (count, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
             admitted = count;
             readiness.push(ready);
             probes.record(Probe::Readiness, Some(ready));
-            components = sample::components(terminal.pid()).or(components);
+            components = sample::components(host::client(&terminal)).or(components);
             probes.record(Probe::ExitStart, exit(&mut terminal));
             display_bytes += terminal.received_total();
-            disconnected(fleet.baseline, &live)?;
+            disconnected(&fleet.baseline, &live)?;
         }
         Ok(Measured {
             admitted: Some(admitted),
+            relay: None,
             sampled: sampler.finish(),
             components,
             display_bytes,
@@ -677,9 +740,10 @@ impl Bench {
             Watched {
                 clients: Vec::new(),
                 daemons: fleet.daemons(),
+                relays: Vec::new(),
                 expected: live.len() as u32,
             },
-            fleet.baseline,
+            fleet.baseline.clone(),
         );
         let mut display_bytes = 0;
         let mut readiness = Vec::new();
@@ -689,14 +753,14 @@ impl Bench {
             let mut terminals = Vec::new();
             for session in &fleet.sessions {
                 let terminal = self.spawn(case, fleet, &["attach", &session.id])?;
-                sampler.add_client(terminal.pid());
+                sampler.add_client(host::pid(&terminal));
                 terminals.push(terminal);
             }
-            let (_, ready) = connected(fleet.baseline, &live, live.len() as u32, spawned);
+            let (_, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
             readiness.push(ready);
             probes.record(Probe::Readiness, Some(ready));
-            for terminal in &mut terminals {
-                let _ = terminal.wait_for_input_ready(PROBE);
+            for (terminal, session) in terminals.iter_mut().zip(&fleet.sessions) {
+                let _ = host::input_ready(terminal, &session.title, PROBE);
                 let _ = terminal.send(format!("{PREFIX}d"));
             }
             for terminal in &mut terminals {
@@ -704,10 +768,11 @@ impl Bench {
                 display_bytes += terminal.received_total();
             }
             drop(terminals);
-            disconnected(fleet.baseline, &live)?;
+            disconnected(&fleet.baseline, &live)?;
         }
         Ok(Measured {
             admitted: None,
+            relay: None,
             sampled: sampler.finish(),
             components: None,
             display_bytes,
@@ -723,19 +788,27 @@ impl Bench {
     /// and threads with no session, one and eleven, each once every session
     /// is connected and a second has passed.
     pub fn qualify(&self, case: &Case) -> io::Result<Qualification> {
-        // A session no client ever sees, in a home of its own, gives the
+        // Sessions no client ever sees, in a home of their own, give the
         // descriptors a daemon holds without a client.
         let unseen = Fleet {
             user: User::new(&self.candidate, None)?,
             sessions: Vec::new(),
             stalled: Vec::new(),
-            baseline: Baseline(0),
+            baseline: Baseline::default(),
             notes: Vec::new(),
             attended: 0,
+            remote: None,
         };
-        let session = unseen.user.start(&self.measure, "b001", 0, false, false)?;
-        let baseline = Baseline::of(&[session.daemon]);
-        unseen.user.end(&[session]);
+        // Two: on Windows the first daemon in a home holds more handles
+        // than those after it, and the fleet's daemons all come after the
+        // monitor; the mode's tie goes to the fewer (#388).
+        let sessions =
+            ["b001", "b002"].map(|title| unseen.user.start(&self.measure, title, 0, false, false));
+        let sessions: Vec<Session> = sessions.into_iter().collect::<io::Result<_>>()?;
+        let daemons: Vec<i32> = sessions.iter().map(|session| session.daemon).collect();
+        let mode = Baseline::of(&daemons).mode;
+        let baseline = Baseline::from_counts(&[(0, mode)], false);
+        unseen.user.end(&sessions);
         let mut fleet = Fleet {
             user: User::new(&self.candidate, None)?,
             sessions: Vec::new(),
@@ -743,6 +816,7 @@ impl Bench {
             baseline,
             notes: Vec::new(),
             attended: 0,
+            remote: None,
         };
         let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
         terminal.wait_for_text("No sessions to show.", SETUP)?;
@@ -754,14 +828,14 @@ impl Bench {
                 fleet.sessions.push(session);
             }
             let daemons = fleet.daemons();
-            let (count, _) = connected(fleet.baseline, &daemons, target as u32, Instant::now());
+            let (count, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
             if count < target as u32 {
                 return Err(io::Error::other(format!(
                     "{count} of {target} sessions connected"
                 )));
             }
             thread::sleep(Duration::from_secs(1));
-            let own = sample::sample(terminal.pid())
+            let own = sample::sample(host::client(&terminal))
                 .ok_or_else(|| io::Error::other("the monitor is gone"))?;
             counts.push((own.descriptors, own.threads));
         }
@@ -821,6 +895,7 @@ impl Bench {
 /// What a mode's window measured beside its probes.
 struct Measured {
     admitted: Option<u32>,
+    relay: Option<Relayed>,
     sampled: sampler::Sampled,
     components: Option<sample::Components>,
     display_bytes: u64,
@@ -832,7 +907,7 @@ struct Measured {
 fn selector(terminal: &mut Terminal, probes: &mut Probes) {
     probes.record(Probe::Selector, open_selector(terminal));
     let start = Instant::now();
-    let closed = terminal.send(ESCAPE).is_ok()
+    let closed = host::escape(terminal).is_ok()
         && terminal
             .wait_for_screen(PROBE, |screen| !screen.contains('║'))
             .is_ok();
@@ -869,11 +944,9 @@ fn switch(
     probes.record(Probe::Selector, open_selector(terminal));
     terminal.send(title).ok()?;
     terminal
-        .wait_for_screen(PROBE, |screen| {
-            screen.contains(&format!("║{title} ")) && listed(screen, title).is_some()
-        })
+        .wait_for_screen(PROBE, |screen| screen.contains(&format!("║{title} ")))
         .ok()?;
-    let (row, column) = listed(&terminal.screen(), title)?;
+    let (row, column) = rows::find(terminal, title)?;
     for action in [
         Mouse::Press(MouseButton::Left),
         Mouse::Release(MouseButton::Left),
@@ -890,17 +963,6 @@ fn switch(
     Some(start.elapsed())
 }
 
-/// The host cell (row, column) of the selector's list row whose label is
-/// `title`, to click: its first cell inside the border.
-fn listed(screen: &str, title: &str) -> Option<(usize, usize)> {
-    screen.split('\n').enumerate().find_map(|(row, line)| {
-        let (margin, rest) = line.split_once('║')?;
-        let (inside, _) = rest.rsplit_once('║')?;
-        let (_, label) = inside.trim_end().rsplit_once(' ')?;
-        (label == title).then(|| (row, margin.chars().count() + 1))
-    })
-}
-
 fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::Result<()> {
     let deadline = Instant::now() + SETUP;
     let mut ignored = Probes::default();
@@ -911,7 +973,7 @@ fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::Result<()> 
                 terminal.screen()
             )));
         }
-        let _ = terminal.send(ESCAPE);
+        let _ = host::escape(terminal);
     }
     Ok(())
 }
@@ -1000,12 +1062,12 @@ fn storm_or_input(
     }
     let daemons = fleet.daemons();
     let resume = Instant::now() + STORM;
-    signal(&daemons, libc::SIGSTOP);
+    host::stop(&daemons);
     if monitor {
         selector(terminal, probes);
     }
     until(resume);
-    signal(&daemons, libc::SIGCONT);
+    host::resume(&daemons);
     probes.record(Probe::Recovery, input(terminal, &tokens.next(), SETUP));
 }
 
@@ -1025,7 +1087,7 @@ fn new_arrival(
 }
 
 /// From `start` until a client is connected to `session`.
-fn arrival(baseline: Baseline, session: &Session, start: Instant) -> Option<Duration> {
+fn arrival(baseline: &Baseline, session: &Session, start: Instant) -> Option<Duration> {
     let (count, began) = connected(baseline, &[session.daemon], 1, start);
     (count == 1).then_some(began)
 }
@@ -1039,43 +1101,12 @@ fn arrive(
 ) -> io::Result<()> {
     let start = Instant::now();
     let session = new_arrival(bench, fleet, sampler, second)?;
-    probes.record(Probe::Arrival, arrival(fleet.baseline, &session, start));
+    probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
     Ok(())
 }
 
 /// The declared environment.
 fn environment(candidate: &Candidate, window: Duration) -> Environment {
-    let command = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .output()
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .unwrap_or_default()
-    };
-    let hardware = if cfg!(target_os = "macos") {
-        format!(
-            "{}; {} bytes of memory",
-            command("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"]),
-            command("/usr/sbin/sysctl", &["-n", "hw.memsize"])
-        )
-    } else {
-        let cpu = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-        let memory = fs::read_to_string("/proc/meminfo").unwrap_or_default();
-        format!(
-            "{}; {}",
-            cpu.lines()
-                .find(|line| line.starts_with("model name"))
-                .unwrap_or(""),
-            memory.lines().next().unwrap_or("")
-        )
-    };
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: `limit` is a valid, writable rlimit.
-    unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
     let window = if window == args::WINDOW {
         "60 s per scenario (the owner's decision)".to_owned()
     } else {
@@ -1089,9 +1120,9 @@ fn environment(candidate: &Candidate, window: Duration) -> Environment {
         .join(" ");
     Environment {
         entries: vec![
-            ("os", command("uname", &["-srv"])),
+            ("os", host::os()),
             ("architecture", std::env::consts::ARCH.to_owned()),
-            ("hardware", hardware),
+            ("hardware", host::hardware()),
             (
                 "processors",
                 thread::available_parallelism()
@@ -1107,27 +1138,29 @@ fn environment(candidate: &Candidate, window: Duration) -> Environment {
             (
                 "configuration",
                 format!(
-                    "monitor defaults; a repeat with {} is disclosed per run; descriptor limit {} (hard {})",
+                    "monitor defaults; a repeat with {} is disclosed per run; {}",
                     sufficient(),
-                    limit.rlim_cur,
-                    limit.rlim_max
+                    host::descriptor_limit()
                 ),
             ),
             (
                 "workload",
                 "sessions of climon2-measure's workload: background output 720 B/s per \
                  unselected session, selected sustained output 262144 B/s, otherwise silent; \
-                 all report OSC 7501 working except the heuristic h001 (STA-02)"
+                 all report OSC 7501 working except the heuristic h001 (STA-02); LIM-13 puts \
+                 remote sessions behind a relay in place of half the local ones, each writing \
+                 262144 B/s, with the link carrying the relay's bytes at 65536 B/s"
                     .to_owned(),
             ),
             ("duration", window),
             (
                 "sampling",
                 format!(
-                    "every {} ms: procfs stat and fd (Linux) or proc_pidinfo (macOS) of the \
-                     client process trees and the daemons; a session counts as connected while \
-                     its daemon holds more descriptors than with no client",
-                    sampler::INTERVAL.as_millis()
+                    "every {} ms: {} of the client process trees and the daemons; a session \
+                     counts as connected while its daemon holds more descriptors (handles on \
+                     Windows) than with no client",
+                    sampler::INTERVAL.as_millis(),
+                    host::SAMPLING
                 ),
             ),
             (
@@ -1141,38 +1174,26 @@ fn environment(candidate: &Candidate, window: Duration) -> Environment {
     }
 }
 
-/// Raises the soft descriptor limit to the hard one, for a hundred
-/// clients and their terminals; disclosed in the environment.
-fn raise_descriptor_limit() {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: `limit` is a valid, writable rlimit.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
-        limit.rlim_cur = limit.rlim_max.min(65_536);
-        // SAFETY: as above.
-        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
-    }
+/// Whether this process was started as the relay that runs the harness
+/// outside every job (Windows): then it has relayed and does nothing else.
+pub fn relayed() -> bool {
+    host::relayed()
 }
 
 /// Measures every selected case and writes `report.json` and `report.md`
 /// to the output directory. Whether every case ran without a harness error.
 pub fn measure(options: &args::Run) -> io::Result<bool> {
-    raise_descriptor_limit();
+    host::prepare();
+    if let Some(clean) = host::outside_every_job()? {
+        return Ok(clean);
+    }
+    host::raise_descriptor_limit();
     let measure = std::env::current_exe()?;
     let candidate = Candidate::install(&options.archive)?;
     let environment = environment(&candidate, options.window);
     let bench = Bench::new(candidate, measure, options.window);
-    let cases: Vec<Case> = matrix(&options.geometries)
-        .into_iter()
-        .filter(|case| {
-            options
-                .only
-                .as_ref()
-                .is_none_or(|only| case.to_string().contains(only))
-        })
-        .collect();
+    let only = options.only.as_deref();
+    let cases = selected(&options.geometries, only, host::RELAY_FLOOD);
     let mut clean = true;
     let qualification = match cases.first() {
         Some(case) => bench.qualify(case).unwrap_or_else(|error| {
@@ -1210,32 +1231,4 @@ fn write(out: &Path, report: &Report) -> io::Result<()> {
         serde_json::to_string_pretty(&report.to_json()).map_err(io::Error::other)?,
     )?;
     fs::write(out.join("report.md"), report.to_markdown())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The selector of a stalled-newer-starts run in which the stalled
-    /// session n001 is selected: its label is its command line, which
-    /// fuzzily matches the search `s001` too, so the search keeps n001
-    /// highlighted. Only s001's own row (host row 5) is where to click.
-    #[test]
-    fn the_row_to_click_is_the_one_labelled_with_the_title() {
-        let screen = [
-            "/home/u/dev… | Unavailable        | Not controlling | Ctrl+] then s: sessions",
-            "",
-            " ╔══════════════════════════════════════════╗ ",
-            " ║s001                                      ║ ",
-            " ╟──────────────────────────────────────────╢ ",
-            " ║Running     s001                          ║ ",
-            " ║Unavailable /home/u/climon2-measure worklo…║ ",
-            " ║Enter: select  Esc: cancel                ║ ",
-            " ╚══════════════════════════════════════════╝ ",
-        ]
-        .join("\n");
-        assert_eq!(listed(&screen, "s001"), Some((5, 2)));
-        assert_eq!(listed(&screen, "s00"), None);
-        assert_eq!(listed(&screen, "s002"), None);
-    }
 }

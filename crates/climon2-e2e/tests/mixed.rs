@@ -8,7 +8,7 @@
 //! daemon is the `climon2-daemon` library behind that package's thin main,
 //! which has the release compiled in and gives its session's command
 //! `CLIMON2_SECOND_RELEASE_DAEMON`, a private behaviour a session's title
-//! makes visible over revision 1. Each release's CLI starts headless
+//! makes visible over revision 1. Each release's CLI starts kept
 //! sessions served by its own folder's daemon. One `climon2-library-host`
 //! process loads both releases' libraries through the shared loader and
 //! drives instances of each at the same time. Expected values come from the
@@ -23,9 +23,8 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_fixtures::second_release::{self, VERSION as SECOND};
-use climon2_install::{Payload, install};
-use climon2_test_term::{bin_path, copy_executable};
+use climon2_fixtures::second_release::VERSION as SECOND;
+use climon2_test_term::copy_executable;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -33,62 +32,13 @@ use std::{
 };
 use support::{
     LIBRARY, Package,
-    library::{VERSION, archive, home, library},
+    library::{
+        VERSION, archive, home, install_release, install_second_release, library,
+        second_release_artifacts,
+    },
     passive::*,
     scripted,
 };
-
-/// What every test-hooks build contains, and the second-release fixture's
-/// library must not.
-const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
-
-/// Packages a release as a release archive lays it out, the launcher and a
-/// version folder of the installed release's executables with `daemon` and
-/// `library` instead of its own, and installs it as `version` with the real
-/// installer, which keeps the installed release and points `current` at the
-/// new one.
-fn install_release(package: &Package, version: &str, daemon: &Path, library: &Path) {
-    let installed = package.executable_home();
-    let staged = package.isolation.home().join(format!("release {version}"));
-    let folder = staged.join(version);
-    fs::create_dir_all(&folder).unwrap();
-    copy_executable(&installed.join("c2"), &staged.join("c2"));
-    for name in climon2_install::version_files() {
-        let source = match name.as_str() {
-            LIBRARY => library.to_owned(),
-            "climon2-daemon" => daemon.to_owned(),
-            _ => installed.join(VERSION).join(&name),
-        };
-        copy_executable(&source, &folder.join(&name));
-    }
-    let payload = Payload::from_directory(&staged, version).unwrap();
-    install(&payload, &installed).unwrap();
-}
-
-/// The second-release fixture's daemon and library, as Cargo built them.
-fn second_release_artifacts() -> (PathBuf, PathBuf) {
-    let daemon = bin_path(second_release::DAEMON);
-    (
-        daemon.clone(),
-        second_release::library(daemon.parent().unwrap()),
-    )
-}
-
-/// Installs the second-release fixture as release 0.0.97, after checking
-/// that its library carries no test-hook marker: its missing fault points
-/// are the private behaviour the Fault case relies on.
-fn install_second_release(package: &Package) {
-    let (daemon, library) = second_release_artifacts();
-    let bytes = fs::read(&library).unwrap();
-    assert!(
-        !bytes
-            .windows(HOOK_MARKER.len())
-            .any(|window| window == HOOK_MARKER),
-        "{} carries the test-hook marker",
-        library.display()
-    );
-    install_release(package, SECOND, &daemon, &library);
-}
 
 /// The title a session's command sets once `go` exists: its daemon's
 /// `CLIMON2_SECOND_RELEASE_DAEMON`, or `none`.
@@ -97,7 +47,7 @@ fn daemon_title(release: &str) -> String {
     format!("daemon:{daemon}")
 }
 
-/// A headless session of `release`, created by that release's CLI and
+/// A kept session of `release`, created by that release's CLI and
 /// served by that release's daemon. Its command waits for `go`, then sets
 /// its title from `CLIMON2_SECOND_RELEASE_DAEMON` (see [`daemon_title`]),
 /// and waits until it is killed (two minutes at most).
@@ -119,7 +69,7 @@ until [ "$SECONDS" -ge 120 ]; do sleep 0.05; done"#;
         let go_text = go.to_str().unwrap();
         let args = [
             "exec",
-            "--headless",
+            "--detached",
             "/bin/bash",
             "-c",
             command,
@@ -325,7 +275,7 @@ fn assert_loaded(report: &Value, release: &str, library: &Path) {
 /// loader, from a working directory and with `LD_LIBRARY_PATH` and
 /// `DYLD_FALLBACK_LIBRARY_PATH` holding the *other* release's library under
 /// the library's file name, and `current` naming the other release. Two
-/// instances of each release run at the same time, each against a headless
+/// instances of each release run at the same time, each against a kept
 /// session of its own release: every one opens its passive connection,
 /// relays the title only its own release's daemon produces, and departs
 /// with a confirmed Leave. Each release's bootstrap and description are in
@@ -401,7 +351,7 @@ fn second_release_daemon_serves_only_its_compiled_in_release() {
     let output = scripted(
         &package,
         "0.0.98/climon2-cli",
-        &["exec", "--headless", "/bin/bash", "-c", wait],
+        &["exec", "--detached", "/bin/bash", "-c", wait],
     );
     assert_ne!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");

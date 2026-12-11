@@ -14,12 +14,13 @@ reached `main`. Its layout is the one this design builds on.
 2. **Ask the owner where the work lands.** `AGENTS.md` allows a feature branch
    for a large feature with the owner's permission; this is one. Propose
    `feature/monitor-ui-redo` and wait for the answer.
-3. **Rebase this folder's facts onto `main`.** [monitor-ui.md](monitor-ui.md)
-   was written against `main` at `83d662f8` and the links branch at `b21a9a99`.
-   Re-check its "Status" values and source paths against current `main`,
-   especially the items marked `links` and `planned #N`, and correct it first.
-   Its last part, "Integrating a new design", is your map of the crates, seams,
-   rules, tests and pitfalls.
+3. **Rebase this folder's facts onto `main`.** Done on 2026-12-10
+   ([#617](https://github.com/jackgeek/climon2/issues/617)):
+   [monitor-ui.md](monitor-ui.md) was re-checked against `main` at `6520459e`,
+   and its "What changed in the 2026-12-10 refresh" section lists what moved.
+   If `main` has moved much since, check the items it names again. Its last
+   part, "Integrating a new design", is your map of the crates, seams, rules,
+   tests and pitfalls.
 
 ## What to read
 
@@ -62,15 +63,18 @@ the owner, before the code that depends on it:
   state and hidden state. `selector.md` carries a banner; retire it when the
   redesign ships.
 - **Done:** the daemon wire's `annotations-v1` family (Set annotations `0x3b`,
-  Annotations changed `0x4e`, the native `CM1_ANNOTATIONS` record and
+  Annotations changed `0x4f`, the native `CM1_ANNOTATIONS` record and
   `CM1_SET_ANNOTATIONS` request, declared in `client-v1-planned.h` until they
   ship), its limits, and
-  [ADR 0012](../adr/0012-session-annotations-live-in-the-session-daemon.md)
+  [ADR 0015](../adr/0015-session-annotations-live-in-the-session-daemon.md)
   for session naming. With the code: move the declarations into
   `client-v1.h`, label the new pages' JSON examples `json` and register them in
   `wire_examples.rs`.
-- **The monitor-links spec**: relay streams carry `annotations-v1` (#488's
-  successor tickets, or a new one).
+- **Done:** the monitor-links spec carries `annotations-v1` (#616): Set
+  annotations `0x4c` and Annotations `0x90` in the
+  [link protocol](../for-humans/protocol/monitor-link/README.md), with
+  STR-08 to STR-10, LOSS-10 and HOS-06 in the
+  [links acceptance](../for-humans/behaviour/monitor-link/acceptance.md).
 - **#476's prefix `C`**: the copy key is `Ctrl+Y` only; drop prefix `C` from
   the clipboard work and its hints.
 - **Done:** the [keys specification](../for-humans/behaviour/monitor/keys.md)

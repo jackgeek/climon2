@@ -85,6 +85,47 @@ home, then both CLIs list both versions and both clients deliver command exit
 statuses. With no prior archive, the first-release gate explicitly reports that
 no compatibility evidence was fabricated.
 
+### Test hooks in archive mode
+
+A test that sets a test hook must also say what it does against an archive,
+whose binaries ignore every hook. `cargo test -p xtask --test test_hooks`
+enforces this. It treats as a hook every `CLIMON2_*` name that crate code
+under `crates/*/src` holds only behind the `test-hooks` feature. It then fails
+on every test here that sets a hook (directly, or through a helper, constant
+or shell line), unless the test or a helper on that route calls `archive()`
+or reads `CLIMON2_E2E_ARCHIVE` itself. A helper that sets a hook only inside
+`if let Some(..) = parameter` sets it only for callers that pass something
+other than `None`. A test passes the guard by returning early or expecting
+the archive's behaviour (LOSS-07, 5ce07dcc), or by getting the effect in a
+way that works in both modes (PAIR-08 and AUTH-03 restart the hub monitor
+instead of moving its clock, ef4a51d5). A helper whose hook only steadies a
+value its callers do not depend on gives the hook only outside archive mode.
+
+## Waiting on effects
+
+Wait on the effect a step's assertion reads. Never wait on an earlier log
+line, or on part of a frame that is still being drawn. A process logs a line
+when it reaches a point, and may still write the store, the file or the rest
+of the frame after that. A test that reads as soon as the line appears races
+the writer and loses on a slow or loaded runner. Each of these cost a CI
+failure:
+
+- #572 (STO-03, `forget.rs`): the hub monitor logs how a "not paired" dial
+  ended before it marks `forgotten_by_relay` in `relays.json`. The scenarios
+  waited for that line, then read the mark as false. They now also wait for
+  "not dialled again", which is logged once the mark is written.
+- #576 (AUTH-03, `support/pair.rs`): the relay draws its key bar last in a
+  frame. `press_stop` pressed `s` once the new link's detail row was drawn,
+  read a key bar still being redrawn, and never confirmed Stop. It now waits
+  for the stop box itself, or for the relay to leave its screen.
+- #578 (LOSS-07, `loss.rs`): the test moved the links' clock as soon as the
+  proxy accepted a dial, while that dial's opening, timed on the same clock,
+  was still running. It now moves the clock only once the strip shows the
+  monitor waiting ("next attempt in 55–60s").
+
+Where the effect has no line of its own, poll the store or file itself until
+it holds the value, within `TIMEOUT`.
+
 ## Library layer
 
 `tests/library.rs` loads the installed client library,
@@ -173,12 +214,32 @@ test hooks. The daemon is the daemon library behind a thin main that serves
 only 0.0.97 and gives its session's command `CLIMON2_SECOND_RELEASE_DAEMON`;
 each test session turns that into its title, so a library relays over
 `title-v1` which release's daemon it is connected to. Each release's CLI
-starts headless sessions served by its own folder's daemon. The host loads
+starts kept sessions served by its own folder's daemon. The host loads
 both releases' libraries through the shared loader (`script` input
 `releases`; each `create` step names its `release`) and runs instances of
 both at the same time. Releases ship no private dependencies, so
 release-relative private-dependency resolution (LIB-01) is not exercised.
 The Fault case returns early in archive mode.
+
+## Content fixtures
+
+`examples/capture_content` is the capture command for the monitor link's
+[content fixtures](../../GLOSSARY.md#testing) (#518). After `cargo build
+--workspace`, `cargo run -p climon2-e2e --example capture_content` records,
+for each script this operating system has no file for, a real session (the
+generic terminal fixture, whose `print-hex` action writes bytes that are not
+UTF-8, or the TUI fixture) behind a packaged relay, driven by a link peer
+stand-in hub monitor that sends what a packaged hub monitor of 120 by 30
+cells sends. It writes `crates/climon2-link/tests/content/<platform>/` and
+never rewrites a file. It is an example, not a test, so no test run records
+anything.
+
+`tests/content.rs` replays every recording to a packaged hub monitor through
+a link peer stand-in relay (`tests/support/replay.rs`) and checks its
+terminal against expectations written by hand from each script. The
+stand-in answers each request the recording holds next with what followed it
+in the recording, under the hub monitor's own request ID, and any other
+request with the plain answer of its kind.
 
 ## Session continuity scenarios
 
@@ -200,8 +261,8 @@ retirement case for `list`, `attach` and `kill`.
 ## Specification mapping
 
 Each test also has a specification doc comment in `tests/packaged.rs`, for
-session continuity (plan section 6.1) in `tests/continuity.rs`, or for headless
-sessions in `tests/headless.rs`.
+session continuity (plan section 6.1) in `tests/continuity.rs`, or for kept
+sessions in `tests/kept.rs`.
 
 | Requirement | Named packaged test |
 |---|---|
@@ -223,6 +284,7 @@ sessions in `tests/headless.rs`.
 | ADRs 0001/0002/0005/#26/#39 actual previous/current archive compatibility, no fabricated previous release | `actual_previous_release_remains_live_across_current_archive_install` |
 | #19/#25 client panic after exec, diagnostic/log suffix, actual daemon leave policy | `debug_hook_client_panic_after_exec_logs_and_uses_daemon_leave_policy` |
 | #25/#39 actual release default INFO-or-above | smoke's `assert_archive_default_levels` in archive mode |
+| Test support: a private package installed while another test thread forks still runs at once; only `cp` writes its executable home (ETXTBSY) | `a_fork_during_a_private_installation_leaves_its_executables_runnable` |
 
 ### Library layer (`tests/library.rs`, #75, #84)
 
@@ -330,7 +392,7 @@ before it.
 | COM-03 Kill, DEL-02 and REC-01 Library: on an opened role, a Kill whose hello a stopped daemon never answers is rejected `timeout` within `kill_ms`, unsent, with no diagnostic; the role stays open and its Leave is confirmed after the daemon resumes; the session is never terminated | `installed_library_keeps_a_real_role_when_its_kill_cannot_reach_the_daemon` (`termination.rs`) |
 | REC-01 Library: transport loss (the real daemon killed) fails the role with `io_error`, retry passive; startup naming another session than its real metadata is `invalid_configuration`, permanent; a contained panic (`panic:receive`, hooked library only) is `internal_error`, retry passive | `installed_library_classifies_real_failures_for_retry` (`termination.rs`) |
 | REC-01 Library: a stopped daemon fails an Open with `timeout`, retry passive; destroy busy while handles are held; a fresh instance and generation open only after destroy and join | `installed_library_recovers_only_through_a_fresh_instance_after_join` (`termination.rs`) |
-| COM-06 and REC-01 Fault (beside #94's Command final cases in `control_faults.rs`): exit 0 and exit 143 as Command final records of their raw values, then a clean stop; a contradictory second Command final `invalid_record` (retry none); a close without final evidence (failed, passive) or meeting the caller's Leave (indeterminate) | `installed_library_relays_each_command_final_once_and_closure_invents_nothing` (`termination_faults.rs`) |
+| COM-06 and REC-01 Fault (beside #94's Command final cases in `control_faults.rs`): exit 0 and exit 143 as Command final records of their raw values, then a clean stop; a contradictory second Command final `invalid_record` (retry none); a close without final evidence (failed, passive) or meeting the caller's Leave (indeterminate); a reset (the daemon closing on a request it never read, #292) after a Command final a clean stop, before one a failure (passive) | `installed_library_relays_each_command_final_once_and_closure_invents_nothing` (`termination_faults.rs`) |
 | COM-03 Kill, DEL-02, COM-06 and REC-01 Fault: a Kill-only instance's Kill sent once (wire ID 1, revision 1), `monitor-v1` not needed; confirmed, known-final, partial (known and unknown result), revisionless, lost, late (`kill_ms`), mismatched, uncorrelated, non-answer and Fatal answers with their retry; refused unsent for an unadvertised family, an oversized frame, a lost or silent hello; a second pending Kill `invalid_state`; `cancelled` before execution or after a hello shutdown overtook; a Kill under way answered after shutdown; never replayed, nothing counted once run returns | `installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it` (`termination_faults.rs`) |
 | COM-06 and COM-03 Fault: a partial termination on a failed Open, Leave or Acquire `invalid_record`, the request unanswered (the Leave indeterminate, retry none; the others retry passive) | `installed_library_refuses_a_partial_termination_on_any_other_request` (`termination_faults.rs`) |
 | COM-03 Kill, DEL-02, COM-06 and REC-01 Fault, Kill on an opened role (the fake daemon's second connection): lost (`io_error`) and late (`timeout`) answers indeterminate, a partial termination (failed) and a known final result (rejected) carried, an unadvertised family and a lost hello rejected unsent, a second pending Kill `invalid_state`; never a diagnostic, the role reading on to its own Command final and clean stop, or to a close without final evidence (retry passive, or none once the partial termination knew the result); the auxiliary connection carries one Kill at most | `installed_library_keeps_an_opened_role_through_each_kill_failure` (`termination_faults.rs`) |
@@ -353,6 +415,26 @@ before it.
 | STA-06 Library (a real daemon's OSC 9, OSC 99 and OSC 777 notifications as `CM1_NOTIFICATION` with source, identifier, title, body and episode, after the needs_attention Status; OSC 9;4 progress as `CM1_PROGRESS`, normal, indeterminate, then paused with the cached percentage, never requesting attention; progress in Initial metadata, none at first and retained for a later instance) and CTL-03 Library (notification and progress cases: the same records in the same order reach a passive registration, an attachment revoked by takeover and a background controller) | `installed_library_relays_notifications_and_progress_to_every_role` |
 | STA-06 Library: exact native mapping, notification text exactly at `notification_title_bytes` and `notification_body_bytes` with multi-byte characters, a body alone, no episode; progress states and percentages, an unknown percentage absent; a queued notification charged its record and text, progress its record alone | `installed_library_maps_notifications_and_progress_exactly_at_their_bounds` |
 | STA-06 Fault and LIM-01 Library: notification title or body one byte past its bound `resource_limit`, never truncated; a notification with neither title nor body, a notification or progress before the Initial metadata, progress without `progress-v1`, Initial metadata progress against the selection `invalid_record` | `installed_library_fails_the_connection_on_notification_and_progress_faults` |
+
+### Library layer: clipboard copies (`tests/clipboard_library.rs`, #476)
+
+| Scenario | Named test |
+|---|---|
+| CLP-02 Library: exact native mapping of wire Clipboard to `CM1_CLIPBOARD`, text, bytes that are not UTF-8, too large and the 65,536-byte copy, each charged its record and bytes | `installed_library_maps_clipboard_copies_exactly` |
+| CLP-02 Fault: unselected, early, empty, unknown-kind and trailing records `invalid_record`; a copy past 65,536 bytes `resource_limit` | `installed_library_fails_the_connection_on_clipboard_faults` |
+| CLP-02 Library: `clipboard-v1` requested with the default `drain_payload_bytes`, withheld with one byte less | `installed_library_offers_copies_only_when_a_delivery_holds_one` |
+
+### Clipboard copies (`tests/clipboard.rs`, #476)
+
+Packaged, against real daemons, with no test hook, so each runs in a test
+build and against a release archive. The host is the test terminal, which
+records every clipboard store it is asked for.
+
+| Scenario | Named packaged test |
+|---|---|
+| CLP-01 Monitor: toasts name the session and size, never the text; nothing stored before prefix+c, nothing with no copy held; prefix+c over the session list stores the highlighted session's copy and says so; newer copies replace older ones per session; too large keeps the copy; two presses store twice | `the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c` |
+| CLP-02 Monitor, item 10: `c2 exec` and `c2 attach` strip every write, a long one included | `direct_attach_strips_every_clipboard_write` |
+| CLP-03 Monitor: a config file still holding the removed `client.clipboard` `"passthrough"` is accepted; `c2 exec` strips every write, and the monitor holds and toasts the session on screen's copy and another's, writing one only on prefix+c | `a_retired_passthrough_setting_leaves_direct_attach_stripping_copies`, `a_retired_passthrough_setting_still_offers_the_session_on_screen` |
 
 ### Library layer: limits and accounting (`tests/limits.rs`, #99)
 
@@ -495,27 +577,31 @@ and the ambiguous selector (random GUIDs; CLI
 `a_selector_must_match_exactly_one_live_session`). Daemon raw-socket (6.2) and
 client bridge (6.3) scenarios are mapped in those crates' test doc comments.
 
-### Headless sessions (spec #73, acceptance matrix HDL-01)
+### Kept sessions (spec #73, acceptance matrix HDL-01)
 
 Monitor-layer evidence through the packaged CLI on macOS and Linux, in
-`tests/headless.rs` unless noted. The Contract-layer cases are mapped in the
+`tests/kept.rs` unless noted. The Contract-layer cases are mapped in the
 daemon README. Scripted runs have stdin from `/dev/null` and pipes for
 output, so no terminal is involved; a CLI still running at its deadline is
 killed and reaped and its test fails. Every run goes through `c2`, the installed launcher. Every
-headless session command ends itself after two minutes, so even a test
+kept session command ends itself after two minutes, so even a test
 killed before cleaning up cannot leave a session running forever.
 
 | Scenario | Named packaged test |
 |---|---|
-| Confirmed scenario: from a script with no terminal, exactly the full lowercase GUID and a newline, status 0 only once the session is listed `detached` with no client, 80x24 start; HDL-01 command completion with zero clients | `installed_headless_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24` |
-| Confirmed scenario: a terminal on stdin sets the initial size, with stdout captured as in `id=$(c2 exec --headless …)`; HDL-01 existing `c2 kill` ends a headless session | `installed_headless_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it` |
-| HDL-01 failed creation: 127, 126 and 125 with exec's diagnostics, nothing on stdout, nothing left | `installed_headless_creation_failures_keep_exec_statuses_and_diagnostics` |
-| HDL-01 failed creation and CFG-01 (exec case): an invalid `monitor` section, a wrong type or an out-of-range limit, refused with 125 before any session side effect: nothing on stdout, only the general log written, nothing left | `installed_headless_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect` |
-| HDL-01 creation with an unwritable stdout (owner decision of 2026-11-13): status 0, nothing on stderr, the session keeps running, listed `detached`, until its command completes | `installed_headless_exec_that_cannot_print_the_guid_leaves_the_session_running` |
-| HDL-01 zero clients past the initial attach window (ordered, not slept: the next step follows the Kill of a reference session whose command ignores hang-up, which is confirmed only after the five-second hang-up grace), after a killed client and after a deliberate detach, then Kill | `installed_headless_session_survives_zero_clients_a_killed_client_and_a_detach` |
+| Confirmed scenario: from a script with no terminal, exactly the full lowercase GUID and a newline, status 0 only once the session is listed `detached` with no client, 80x24 start; HDL-01 command completion with zero clients | `installed_detached_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24` |
+| Confirmed scenario: a terminal on stdin sets the initial size, with stdout captured as in `id=$(c2 exec --detached …)`; HDL-01 existing `c2 kill` ends a kept session | `installed_detached_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it` |
+| HDL-01 failed creation: 127, 126 and 125 with exec's diagnostics, nothing on stdout, nothing left | `installed_detached_creation_failures_keep_exec_statuses_and_diagnostics` |
+| HDL-01 failed creation and CFG-01 (exec case): an invalid `monitor` section, a wrong type or an out-of-range limit, refused with 125 before any session side effect: nothing on stdout, only the general log written, nothing left | `installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session_side_effect` |
+| HDL-01 creation with an unwritable stdout (owner decision of 2026-11-13): status 0, nothing on stderr, the session keeps running, listed `detached`, until its command completes | `installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running` |
+| HDL-01 zero clients past the initial attach window (ordered, not slept: the next step follows the Kill of a reference session whose command ignores hang-up, which is confirmed only after the five-second hang-up grace), after a killed client and after a deliberate detach, then Kill | `installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach` |
 | HDL-01 ordinary leave policy unchanged | `killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing` (`tests/packaged.rs`) |
+| #423 `--keep`: attaches at once with no ID printed; once that client is killed the session runs on, `detached`, and a later client attaches; then Kill | `installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client` |
+| #423 `--keep` needs a terminal (125, nothing created) unless `--detached` is given too, in either order, which is `--detached` alone | `installed_keep_exec_needs_a_terminal_unless_detached_too` |
+| #423 nested `--keep` warns and waits as ordinary exec does; Ctrl+C leaves no session | `installed_nested_keep_exec_asks_before_it_starts` |
+| #423 failed attach: the client cannot run, so `--keep` exits 125 with the error, `session <id> is still running; attach with: c2 attach <id>` on one line; the session runs on, `detached`, and attaches once the client can run | `installed_keep_exec_whose_attach_fails_reports_the_session_still_running` |
 
-The HDL-01 cases that need a monitor discovering sessions wait for it: headless
+The HDL-01 cases that need a monitor discovering sessions wait for it: kept-session
 rows appearing in the selector ([#106](https://github.com/jackgeek/climon2/issues/106))
 and `c2 kill` leaving an independently running monitor's row in place
 ([#116](https://github.com/jackgeek/climon2/issues/116)).

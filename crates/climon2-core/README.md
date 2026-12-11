@@ -39,7 +39,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   the frozen tokens or state.
 - `wire`: the platform-neutral, stateless daemon wire revision 1 codec shared
   by the daemon and the client library: framing, shared types and all ten
-  request and fourteen server messages. Roles, ordering, authority,
+  request and fifteen server messages. Roles, ordering, authority,
   request-ID sequencing and whether a Response's result belongs to its
   request's operation belong to the connection owners: a stateless codec
   does not know which request an ID names.
@@ -57,7 +57,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     the same rules as `read_frame`, so a nonblocking reader knows how many
     bytes a frame still needs without parsing frames itself. `defines(type)`:
     whether revision 1 defines a frame type in either direction (`0x30`–`0x39`
-    and `0x40`–`0x4d`).
+    and `0x40`–`0x4e`).
   - `Request::from_frame` (daemon side: Open `0x30`, Input `0x31`, Resize
     `0x32`, Acquire `0x33`, Ready `0x34`, Set viewing `0x35`, Acknowledge
     `0x36`, Leave `0x37`, Kill `0x38`, Focus `0x39`) and
@@ -66,7 +66,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     Notification `0x44`, Progress changed `0x45`, Control granted `0x46`,
     Control revoked `0x47`, Restoration begin `0x48`, Display `0x49`,
     Restoration complete `0x4a`, Geometry `0x4b`, Command final `0x4c`,
-    Fatal error `0x4d`) return a `FatalCode`: `wrong_direction` for a type
+    Fatal error `0x4d`, Clipboard `0x4e`) return a `FatalCode`: `wrong_direction` for a type
     documented for the other direction, `unknown_message_type` otherwise,
     `invalid_json` for broken JSON or UTF-8, `invalid_request_id` for a
     malformed `request_id` (the message type decides: every request and the
@@ -137,6 +137,18 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   The optional Linux `daemon_linux_identity` (`LinuxProcessIdentity`) is
   additive; `from_json` refuses a record whose `boot_id` fails the
   canonical-GUID rule that `SessionId` and `Guid` share.
+  The optional `daemon_origin` (`SessionOrigin`, #133) records where the
+  daemon was created, for diagnostics: an optional `MachineId` (non-empty
+  ASCII letters, digits and hyphens) and, on Linux, an optional PID namespace
+  inode.
+- `owner` is the home owner record of ADR 0014: `from_json` and `to_json`
+  for `<home>/owner` (a `SessionOrigin` naming at least one member; unknown
+  members ignored), and `Refusal`, whose messages a command that refuses a home
+  prints: `Foreign` (naming the owner, that climon2 does not work across
+  machines yet, and `c2 home release`), `Unchecked` and `Unreadable` (naming
+  the record, `c2 home release` and deleting it). `SessionOrigin::is_same_place`
+  decides whether two origins are one host: their stable machine IDs when both
+  have one, otherwise their PID namespaces.
   `metadata_session_id` filters candidate filenames.
   `metadata::MetadataPath` accepts absolute Unix, drive-rooted Windows and UNC
   display paths independently of the reader OS.
@@ -169,21 +181,31 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   canonicalization, UID, ownership/mode checks and socket operations.
 - `cli::CliArgs::parse`: arguments **exclude** argv[0]. Exec retains
   `CommandArgs { command: OsString, args: Vec<OsString> }`, including empty
-  trailing arguments and option-looking tokens, a `lifetime`: `--headless`
-  or its short form `-h` selects `Headless`, otherwise `Ordinary`; and a
+  trailing arguments and option-looking tokens, a `lifetime::Start`:
+  `--detached` selects `Detached`, else `--keep` selects `Kept`, otherwise
+  `Ordinary` (#423); and a
   `nested` start: `--nested` or `-n` selects `session::NestedStart::Deliberate`,
-  otherwise `Warned` (#139). exec's options come first, in either order, each
-  at most once; a repeated one is the command. An
-  optional `--` then separates exec from a command, so `exec -- --headless`
-  runs a command named `--headless`. Attach and kill take exactly one
-  `selector::Selector`. List permits only `--json`; `monitor` and top-level
-  help (`--help` only) and version take no arguments. Every command also
+  otherwise `Warned` (#139). exec's options (`--keep`, `--detached`,
+  `--nested`, `--force`) come first, in any order, each at most once; a
+  repeated one is the command, and any other argument starting with `-`
+  there, `--headless` and `-h` included, is a usage error. An
+  optional `--` then separates exec from a command, so `exec -- --detached`
+  runs a command named `--detached`. Attach and kill take exactly one
+  `selector::Selector`. List permits only `--json`; `monitor` takes nothing
+  or one of its verbs (`monitor::MonitorArgs`: `pair`, `list`, `edit`,
+  `disconnect`, `reconnect` and `forget`, each with a one-letter shortcut,
+  their flags in any order and each once; `edit` needs `--name`,
+  `--address` or both, as `monitor::Edit`); top-level help (`--help` only)
+  and version take no arguments. Every command also
   parses under its single-letter shortcut (`x`, `a`, `k`, `l`, `m`), listed
   by `cli::commands()`; `r` is reserved for `relay` (#287).
   `UsageError::exit_code` returns 2; `cli::USAGE` is the usage line.
-- `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Headless`
+- `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Kept`
   (zero clients allowed until command completion or Kill). `name`/`FromStr`
-  spell the daemon's `--lifetime ordinary|headless` startup argument.
+  spell the daemon's `--lifetime ordinary|kept` startup argument.
+  `lifetime::Start` is how `exec` starts a session: `Ordinary`, `Kept`
+  (`--keep`) or `Detached` (`--detached`); `lifetime()` gives its policy and
+  `attaches()` whether exec attaches to it at once.
 - `selector::Selector`: 1 to 32 hex digits after removing hyphens and folding
   case; anything else is a `UsageError`. `select` picks exactly one candidate by
   unique prefix or full ID; no match or ambiguity (listing every full ID) is a
@@ -249,6 +271,73 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   non-boolean choice, a known field twice) is `MalformedPreferences`,
   `monitor-preferences.json is malformed: <reason>`. Reading and writing the
   file belong to the monitor.
+- `calendar::date(seconds)`: the day in UTC, as `2026-11-28`, that a moment
+  in seconds since the Unix epoch falls on, as the relay's screen and the
+  hub monitor's links dialog show when a pairing was made or last linked.
+- `pairing` (spec #488 Storage, #500): the pairing store each side of a
+  monitor link keeps in the `links/` folder of a climon2 home. It does no
+  I/O: files are read and replaced through the `KeyFiles` trait, which the
+  platform's key storage seam implements. Each file is one line of JSON and a
+  newline, with exactly these fields in this order:
+  - `relay-identity.json` (`RELAY_IDENTITY_FILE`), the relay's identity:
+    `{"version":1,"public_key":<key>,"private_key":<key>}`.
+  - `hub-monitors.json` (`HUB_MONITORS_FILE`), what a relay remembers:
+    `{"version":1,"hold":<bool>,"hub_monitors":[...]}`, each hub monitor
+    `{"public_key":<key>,"name":<string>,"paired_at":<seconds>,"last_linked_at":<seconds or null>}`.
+  - `relays.json` (`RELAYS_FILE`), a hub monitor's record per relay:
+    `{"version":1,"relays":[...]}`, each relay
+    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>,"reconnects":<count>}`.
+    `public_key` and `private_key` are the home's keypair for that
+    pairing, which every monitor of the home dials with (#710).
+    `forgotten_by_relay` is true once the relay answered any monitor of the
+    home "not paired": every monitor shows the relay as `Pair again` and
+    none dials it until a new pairing replaces the record (#507, #710).
+    `reconnects` counts the reconnects the home's users asked for: each one
+    raises it, so that every monitor waiting to dial the relay again dials
+    at once, and a record without it reads as zero (#790).
+    `last_linked_at` is when any monitor of the home last linked with the
+    relay, to within a minute: a monitor writes it on link-up only when the
+    stored value is more than a minute old, or absent, and it never moves
+    backwards (#786).
+
+  A key is 64 lowercase hexadecimal digits (32 bytes). A time is whole
+  seconds since the Unix epoch, and `last_linked_at` is `null` until the first
+  link. `load_relays` and `load_hub_monitors` read a missing file as no
+  pairings (and no hold). Anything else that is not a whole valid file is an
+  `InvalidData` error, `damaged pairing file <name>: <reason>`, never an empty
+  store: broken JSON, another JSON type, a missing, unknown or mistyped
+  field, a key in another form (`malformed at line <l> column <c>`), a
+  `version` other than 1 (`version <n> is not one this release reads`), more
+  than 64 records, and two records for one peer. No error and no debug text
+  carries a value from a file: `PrivateKey` prints as `PrivateKey(withheld)`
+  and gives its bytes only through `expose`.
+  `Pairings<T>` is one side's records: at most `MAX_PAIRINGS` (64), known by
+  the other side's public key (`Pairing::peer`). `insert` replaces the record
+  for the same peer where it stands and refuses a new peer as `StoreFull`
+  once 64 are kept; `remove` forgets one and returns it. `RelayPairings` adds
+  the relay's `hold`. `save_relays` and `save_hub_monitors` replace their
+  file. `relay_identity_at_start` returns the stored identity, or makes one
+  with the caller's function and stores it when the file is missing. It is
+  the only function that creates an identity, and only a relay's start calls
+  it; a damaged identity is an error and is never replaced.
+- `monitor_status` (#792; spec #705 as amended on 2026-12-08, resolutions
+  #780 and #769): a running hub monitor's status file, which the monitor
+  library keeps in `links/status/` (`FOLDER`) under its monitor instance ID
+  for `c2 monitor list`. It does no I/O: `encode` gives one line of JSON and
+  a newline, `{"version":1,"process":<pid>,"instance":<32 hex digits>,"relays":[...]}`,
+  each relay `{"relay_public_key":<key>,"link":<report>,...}`: `"idle"`,
+  `"dialling"`, `"linked"` with `"release":<string>`, or `"down"` with
+  `"cause":<code>`, `"retry":"backoff"|"slow"|"never"` and, for an
+  incompatible relay, `"behind":"relay"|"monitor"`. The causes are
+  `link_lost`, `relay_stopping`, `relay_restarting`, `cut`, `not_paired`,
+  `on_hold`, `busy`, `replaced`, `protocol_violation`, `relay_full`,
+  `incompatible`, `disconnected`, `forgotten` and `stopped`. A relay with no
+  report yet is absent. The file holds no label, reason text or store fact.
+  `decode` reads the header, `process` and `instance`, whatever the
+  `version` (`Read::Other`), and the whole file at version 1
+  (`Read::Current`); a cause it does not know reads as `Cause::Unknown`, and
+  fields it does not know are tolerated. Anything else is an `InvalidData`
+  error, `damaged status file: malformed at line <l> column <c>`.
 - `keys`: `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary.
   `ClientSettings` holds the escape prefix (default `Ctrl+]`) and take-control
   key (default `Ctrl+T`); either may be disabled, take-control may not be
@@ -269,10 +358,10 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   means nested; malformed enclosing
   depth means 1. `depth` is nonzero; an increment beyond u32 returns
   `DepthOverflow`. `nested_warning` contains exact stderr text without newline.
-  `ordinal` handles English teen/century exceptions. `notice(lifetime,
+  `ordinal` handles English teen/century exceptions. `notice(start,
   nested)` is what exec shows before it starts the session (#139): `Quiet` at
-  top level or for a `Deliberate` start, else `Warn` for a headless session
-  and `Ask` (the warning, then `PROMPT`) for an ordinary one.
+  top level or for a `Deliberate` start, else `Warn` for a session started
+  detached and `Ask` (the warning, then `PROMPT`) for one exec attaches to.
   `Answer::read` takes `Input`s (one key, `Gone`, or `Ended(status)`) from
   a closure until Enter (CR or LF, `Start`) or Ctrl+C (`Cancel`), ignoring
   other keys and taking nothing after the answer; `Gone` and `Ended` answer
@@ -315,6 +404,12 @@ Integration tests call only these public boundaries:
 | ADR 0005 GUID/SemVer/time validation | `adr0005_guid_and_version_are_validated_without_normalizing_untrusted_paths`, `adr0005_created_at_requires_real_utc_calendar_time_with_exact_milliseconds` |
 | ADR 0005 / #26 frozen fields, future999 and one-way display | `adr0005_append_only_goldens_include_future999_and_unknown_fields`, `adr0005_frozen_fields_reject_missing_wrong_types_invalid_values_and_filename_mismatch`, `adr0005_metadata_requires_a_json_object_not_a_positional_array`, `adr0005_metadata_paths_are_absolute_cross_os_display_strings_not_native_paths`, `adr0005_display_is_lossy_only_and_never_used_as_runtime_argv` |
 | ADR 0005 optional Linux process identity is additive; #157 its `boot_id` accepts exactly the canonical GUIDs that session IDs and wire GUIDs accept (case, length, hyphen positions, hex digits, whitespace and the other GUID spellings) | `linux_process_identity_is_additive_and_rejects_malformed_boot_ids`, `adr0005_linux_boot_ids_accept_exactly_the_canonical_guids_session_ids_accept` |
+| ADR 0005 / #133 optional session origin (machine ID and Linux PID namespace) is additive, with its own goldens, and a malformed one makes the record unreadable | `adr0005_session_origin_is_additive_and_records_machine_and_pid_namespace`, `adr0005_session_origin_rejects_malformed_machine_ids_and_namespaces` |
+| ADR 0014 / #133 the machine ID decides whether two origins are one host, and the PID namespace only without one on either side | `issue133_the_machine_id_decides_and_the_pid_namespace_only_without_one` |
+| ADR 0014 `--force`, once, among exec's options and first on attach, kill, list and monitor (`CliArgs::Forced`, `unforced`) | `issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse` |
+| ADR 0014 `owner::forgive` skips only a foreign or unreadable record under `--force`, and `forced_warning` names it | `issue133_force_skips_only_a_foreign_or_unreadable_record` |
+| ADR 0014 / #403 `home` and `h` take nothing, or `release` and optionally `--force` | `issue133_home_takes_nothing_or_release` |
+| ADR 0014 / #133 the owner record names a machine or a PID namespace, and refusals name the owner, `c2 relay` and `c2 home release` | `issue133_an_owner_record_names_a_machine_or_a_pid_namespace`, `issue133_refusals_name_the_owner_and_the_way_forward` |
 | #17/#18/#28 home, layout, hash and frozen invocation | `issue17_home_defaults_only_when_unset_and_never_accepts_empty_or_relative`, `adr0001_version_matched_client_has_exact_frozen_invocation`, `issue18_runtime_hash_is_sha256_of_exact_canonical_home_and_socket_is_bounded` |
 | #155 a resolved climon2 home is its own layout | `issue155_a_resolved_climon2_home_is_its_own_layout` |
 | #155 one failure type for the CLI, client executable and monitor: one-line diagnostic, the first logs named keep it, I/O failures carry the climon2 error code | `issue155_a_failure_reads_as_one_line_without_logs`, `issue155_a_logged_failure_names_its_logs_on_the_same_line`, `issue155_the_first_logs_to_record_a_failure_keep_it`, `issue155_an_io_failure_has_the_climon2_error_code` |
@@ -322,17 +417,23 @@ Integration tests call only these public boundaries:
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
 | #105 home layout: the monitor preference file at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
-| #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` is `--headless`; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `exec_dash_h_is_headless_only_as_the_first_argument`, `issue29_help_and_version_flags_take_no_arguments` |
+| #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
+| #423 any other flag before exec's command is a usage error: the removed `--headless` and `-h` have no alias | `exec_rejects_any_other_flag_before_the_command` |
 | CFG-01 (Contract): missing file, objects and fields mean every documented default; `show_key_hints` and `bell` are independent booleans; every setting's range at its limit and one past it, overflow of its native type included, a range refusal naming its setting; null, wrong types and duplicates at every level; unknown and unrelated settings, the removed toast limits included, ignored; the client library's share within a client's budget; the cross-field rules at their limit and one past, the daemon's assembly limits in no monitor total; one read of the home's file | `cfg01_missing_objects_and_fields_mean_every_documented_default`, `cfg01_hints_and_bell_are_independent_booleans`, `cfg01_every_setting_accepts_the_lower_limit_of_its_range`, `cfg01_every_setting_accepts_the_upper_limit_of_its_range`, `cfg01_one_past_every_range_is_rejected`, `cfg01_null_is_an_error_for_every_known_setting`, `cfg01_wrong_types_are_errors`, `cfg01_duplicate_known_fields_are_errors`, `cfg01_unknown_and_unrelated_settings_are_ignored`, `cfg01_sub_budgets_fit_their_totals`, `cfg01_reservations_fit_the_total`, `cfg01_other_monitor_byte_budgets_fit_the_total`, `cfg01_the_removed_toast_limits_are_ignored`, `cfg01_daemon_owned_assembly_limits_are_outside_the_total`, `cfg01_client_queues_fit_the_queue_and_client_budgets`, `lim01_the_client_library_share_fits_the_client_budget`, `cfg01_progress_reserves_leave_room_in_their_event_allowances`, `cfg01_the_largest_chunk_fits_usable_capacity`, `cfg01_the_largest_record_fits_usable_capacity`, `cfg01_quanta_and_retry_delays_are_ordered`, `cfg01_the_snapshot_is_one_read_of_the_home_configuration` |
 | LIM-01 (Monitor, #108, #119, #120): the monitor reads its library, model, discovery, scheduling, UI and admission limits from the snapshot, the library's share of the client budget apart from the model's | `the_monitor_reads_its_library_discovery_and_scheduling_limits` |
 | CFG-01 (Contract, exec and attach cases): exec validates the `monitor` section, attach ignores it, and neither refuses a null escape prefix | `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` |
 | CFG-01 (Contract, mandatory model and recent page, #167, #166): the total holds the monitor's one parser and one 500x200 session's documented current model and recent page together, beside the client library's share, then a client's budget the model, page and library's share, and the history total, then a session's history budget, the page: each accepted at its limit and refused one byte short, each total named before the budgets it contains | `cfg01_the_total_holds_the_parser_and_the_largest_current_model_and_recent_page`, `cfg01_the_client_budget_holds_the_largest_current_model_and_recent_page`, `cfg01_the_history_total_holds_the_largest_recent_page`, `cfg01_the_history_budget_holds_the_largest_recent_page` |
 | HLP-01 (Contract; derived scenario: the preference file's versioning and malformed files): a saved choice is one line of version 1; a version 1 file holds the choice; later versions, up to the largest, are read ignoring unknown fields, one past it malformed; every malformed shape refused with its reason | `hlp01_a_saved_choice_is_one_line_of_version_1_json`, `hlp01_a_version_1_file_holds_the_dont_show_again_choice`, `hlp01_later_versions_are_read_ignoring_unknown_fields`, `hlp01_malformed_files_are_refused_with_their_reason` |
+| STO-01, STO-02 (Contract, #500) and spec #488 user story 38: the three pairing files hold the specified fields as one line of version 1 JSON and are read back; a side that never paired has none; a missing relay identity is made only at a relay's start and never made again or replaced; every damaged shape, another version and unusable key files are errors naming the file, never an empty store, and no error or debug text carries a private key; at most 64 pairings per side, in memory and in a file; a record for the same peer replaces the old one; a forgotten pairing frees its place | `sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json`, `sto01_saved_relays_are_read_back`, `sto01_the_relay_keeps_its_hub_monitors_and_its_hold_in_hub_monitors_json`, `sto01_saved_hub_monitors_are_read_back`, `sto01_a_side_that_never_paired_has_no_pairings`, `sto02_a_missing_relay_identity_is_created_on_the_relays_start`, `sto02_only_a_relays_start_creates_the_identity`, `sto02_an_identity_that_cannot_be_made_is_an_error`, `sto02_a_damaged_file_is_an_error_and_never_an_empty_store`, `sto02_a_file_of_another_version_is_refused`, `sto02_the_error_says_why_the_file_is_damaged`, `sto02_errors_and_debug_text_never_carry_a_private_key`, `sto02_key_files_that_cannot_be_used_are_an_error`, `at_most_64_pairings_are_kept_per_side`, `a_file_holds_at_most_64_pairings`, `a_record_for_the_same_peer_replaces_the_old_one`, `a_forgotten_pairing_is_removed_and_frees_its_place` |
+| STO-02 (Contract, #787; resolution #778, item 1): an unreadable store is neither damaged nor empty: every read fails with `pairing::Unreadable`, which names the file and keeps the operating system's error, and `pairing::unreadable` tells it from damage and from every other error | `sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage` |
+| #792 (Contract; spec #705, S3, as amended): a status file holds its header and each relay's typed report as one line of version 1 JSON and reads back; every cause has its own code; an unknown cause reads as unknown and extra fields are tolerated; the header of another version is read; a damaged file is an error | `tests/monitor_status.rs`: `a_status_file_holds_its_header_and_each_relays_report`, `every_cause_has_its_own_code`, `an_unknown_cause_reads_as_unknown_and_extra_fields_are_tolerated`, `the_header_of_another_version_is_read`, `a_damaged_status_file_is_an_error`, `a_version_1_file_must_have_its_relays` |
+| CMD-01, CMD-02 (Contract, #513): every `c2 monitor` verb parses under its name and its shortcut, bare `monitor` starts the monitor and an unknown verb is a usage error; `edit` needs a name, an address or both; `pair` takes `--name` and `list` `--json`; each flag once, in any order; the monitor reads back what the CLI hands it | `issue513_every_monitor_verb_has_a_one_letter_shortcut`, `issue513_edit_needs_a_name_an_address_or_both`, `issue513_pair_takes_a_name_and_list_takes_json`, `issue513_monitor_arguments_read_back_for_every_verb`, `issue513_an_edit_names_what_it_changes` |
 | INP-01 (Contract): the monitor shares the client bindings and their rules, refuses a null escape prefix and accepts a null take-control key | `inp01_the_monitor_needs_an_escape_prefix_but_not_a_take_control_key` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md) spells out every client and monitor default and keeps the Escape/Alt warning above `escape_prefix` | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
-| #139 `--nested`/`-n` beside `--headless`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_headless`, `only_a_warned_nested_start_warns_and_only_an_ordinary_one_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
-| Confirmed headless scenario (#73/#78): `exec --headless [--]`, literal `exec -- --headless` | `exec_headless_selects_the_headless_lifetime_and_double_dash_keeps_it_literal` |
+| #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
+| Kept sessions (#73/#78, #423): `exec --keep [--]` and `exec --detached [--]`, both meaning `--detached`, literal `exec -- --keep` | `exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal` |
+| #423 a start's lifetime policy and whether exec attaches; the daemon's `--lifetime` spellings | `lifetime::tests::a_start_gives_the_lifetime_policy_and_whether_exec_attaches`, `lifetime::tests::each_lifetime_parses_from_its_name_and_nothing_else_does` (unit) |
 | #17 / #20 exit mapping | `issue17_failures_remain_distinct_from_command_status_and_signal_mapping` |
 | DOC-01 (Contract case for the daemon wire pages and the hello reply): every published example decodes to its documented values and re-encodes byte-identically, except the hello reply without revision 1, which climon2 no longer encodes and only decodes | `published_request_examples_round_trip_byte_identically`, `published_control_request_examples_round_trip_byte_identically`, `published_focus_examples_round_trip_byte_identically`, `published_response_and_fatal_error_examples_round_trip_byte_identically`, `published_core_metadata_examples_round_trip_byte_identically`, `published_control_and_restoration_examples_round_trip_byte_identically`, `published_binary_examples_round_trip_byte_identically`, `every_revision1_page_example_is_exercised`, `published_hello_reply_examples_decode_and_the_encoded_ones_round_trip` |
 | COM-01 (codec case): revision 1 needs its token and valid frame limits, otherwise unavailable; known families; unique, disjoint capability arrays; the daemon's reply leads with exactly the frozen tokens and keeps the state beside its revision-1 advertisement; the published hello examples carry these advertisements | `a_revision1_advertisement_needs_its_token_and_valid_frame_limits`, `advertised_families_are_the_known_revision1_tokens`, `revision1_support_is_advertised_beside_the_frozen_tokens_and_state`, `capability_arrays_are_unique_case_sensitive_and_disjoint`, `the_daemon_reply_leads_with_the_frozen_tokens_and_a_state_beside_the_mandatory_reply`, `published_hello_reply_examples_decode_and_the_encoded_ones_round_trip` |
