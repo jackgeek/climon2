@@ -252,13 +252,16 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     label_drawn(&terminal, "lost", |status| status == "Disconnected");
     assert!(nothing_dim(&terminal), "{}", terminal.screen());
 
-    // The top row: the selected session's status, in its slot.
+    // The status bar: the selected session's status, in its slot.
     let top = |terminal: &Terminal| {
         let line = terminal.screen().lines().next()?.to_owned();
-        let at = line.find(" | ")? + 3;
-        let status = line[at..].split(" | ").next()?.trim_end().to_owned();
-        let column = line[..at].chars().count();
-        labelled(terminal, (0, column), &status, (drawn(&status), false)).then_some(status)
+        // After the label and its gap; an inverted label has a cell of
+        // its style each side (#855).
+        let at = line.find("   ")? + 3;
+        let slot = line[at..].split("   ").next()?;
+        let status = slot.trim().to_owned();
+        let column = line[..at].chars().count() + slot.len() - slot.trim_start().len();
+        labelled(terminal, (0, column), &status, (drawn(&status), true)).then_some(status)
     };
     until(&terminal, "the top row's label", |terminal| {
         top(terminal).is_some()

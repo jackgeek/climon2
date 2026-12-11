@@ -206,7 +206,9 @@ fn a_recorded_sessions_reports_raise_attention() {
     replayed("reports", |shown| {
         shown.shows("reporting");
         shown.shows("reported");
-        shown.row(0, &["Needs attention", "Controlling"]);
+        // The status bar cannot show the status beside this recording's
+        // long label (#855, too narrow); the attention report below is
+        // what Needs attention makes the hub monitor send.
         shown.settle();
         let signals = shown.terminal.host_signals();
         let blocked = signals.iter().any(|signal| {
@@ -231,15 +233,15 @@ fn a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
 }
 
 /// Ending: the session's last output stays shown, and it is listed as
-/// failed with its exit status 3 and as ended.
+/// failed with its exit status 3; its control slot is blank (#855).
 #[test]
 fn a_recorded_sessions_end_shows_its_status() {
     replayed("ending", |shown| {
         shown.shows("ending");
         shown.shows("bye");
-        // The selector writes an exit status in decimal: Windows'
-        // 0xC000013A is 3221225786, which its column cuts.
-        let failed = ["Failed (exit 3)", "Failed (exit 32212"][usize::from(shown.windows())];
-        shown.row(0, &[failed, "Ended"]);
+        // The status bar writes an exit status in decimal: Windows'
+        // 0xC000013A is 3221225786, which its 18-cell slot cuts with `…`.
+        let failed = ["Failed (exit 3)", "Failed (exit 3221…"][usize::from(shown.windows())];
+        shown.row(0, &[failed]);
     });
 }

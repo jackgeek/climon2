@@ -43,6 +43,17 @@ pub const TIMEOUT: Duration = Duration::from_secs(300);
 /// The escape prefix, Ctrl+], then `d`.
 #[allow(dead_code)]
 pub const DETACH: &[u8] = b"\x1dd";
+/// Whether the status bar or drawer title `top` starts with the session
+/// label `label`, after the `machine: ` a remote session's label takes
+/// (#855).
+#[allow(dead_code)]
+pub fn names(top: &str, label: &str) -> bool {
+    let remote = top
+        .split_once(": ")
+        .is_some_and(|(machine, rest)| !machine.contains(' ') && rest.starts_with(label));
+    top.starts_with(label) || remote
+}
+
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
 pub const PALETTE_HINT: &str = "Ctrl+P: commands";
