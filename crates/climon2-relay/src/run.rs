@@ -10,7 +10,11 @@ use crate::{
     links, screen, start,
     upgrade::{Restart, Upgrade},
 };
-use climon2_core::{cli::UsageError, pairing::HubMonitor, relay::RelayArgs};
+use climon2_core::{
+    cli::{Usage, UsageError},
+    pairing::HubMonitor,
+    relay::RelayArgs,
+};
 use climon2_link::{PublicKey, Revisions};
 use climon2_platform::{clock, home, logging::LogFile};
 use std::{ffi::OsString, io, net::SocketAddr, path::Path};
@@ -30,8 +34,9 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
     logged(&log, || relay(arguments, &home, &move || writer.capped()))
 }
 
-fn usage(error: UsageError) -> Error {
-    Error::new(error.exit_code(), error)
+/// What `c2 relay` reports for the same arguments.
+fn usage(_: UsageError) -> Error {
+    Usage::wrong("relay").into()
 }
 
 /// Runs `work` with `log` as the subscriber of every thread, with the

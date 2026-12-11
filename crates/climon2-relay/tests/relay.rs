@@ -28,7 +28,9 @@ const ROWS: u16 = 10;
 const COLS: u16 = 60;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]
+const USAGE: &str = "climon2: error: wrong arguments for 'relay'
+usage: c2 relay [-f] [-l <ip>:<port>]
+Run 'c2 relay --help' for more.
 ";
 
 /// The relay in a terminal of its own, in `home`'s climon2 home.
@@ -393,7 +395,7 @@ fn a_usage_error_is_2_and_touches_no_home() {
     // In a terminal too: the screen is never entered.
     let mut terminal = start(&home, &["--nope"]);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 2);
-    assert!(terminal.screen().contains("usage: c2 exec|x"));
+    assert!(terminal.screen().contains("usage: c2 relay [-f]"));
     assert!(!terminal.screen().contains("Listening"));
 }
 
