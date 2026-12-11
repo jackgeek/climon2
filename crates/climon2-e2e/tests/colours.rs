@@ -60,8 +60,8 @@ fn style(cell: &Cell) -> (Color, bool, bool) {
 fn without_introduction(package: &Package) {
     let home = package.isolation.climon2_home();
     fs::write(
-        home.join("monitor-preferences.json"),
-        "{\"version\":1,\"suppress_key_introduction\":true}\n",
+        home.join("monitor-preferences.toml"),
+        "version = 1\nfirst_run_hint_shown = true\n",
     )
     .unwrap();
     let deadlines = json!({
@@ -69,7 +69,7 @@ fn without_introduction(package: &Package) {
         "restoration_stall_ms": 60_000, "delivery_stall_ms": 60_000,
     });
     let config = json!({"monitor": {"limits": {"deadlines": deadlines}}});
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
 /// A detached session titled `name` that runs `then` once `$HOME/<name>.1`
