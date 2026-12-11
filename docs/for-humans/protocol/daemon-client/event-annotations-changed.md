@@ -17,7 +17,7 @@ current `Annotations` value of the [shared types](README.md#shared-types):
 (unset). The daemon never sends an empty string. A session with no
 annotations is all null.
 
-```
+```json
 {"name":"api server","color":"cyan","note":"Deploys from main.\nAsk Sam before killing it."}
 ```
 

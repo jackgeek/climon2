@@ -500,7 +500,7 @@ fn published_hello_reply_examples_decode_and_the_encoded_ones_round_trip() {
 fn decode(code: u8, body: &str) -> Result<(), FatalCode> {
     let frame = Frame::new(code, body.as_bytes().to_vec());
     match code {
-        0x30..=0x3a => Request::from_frame(&frame).map(drop),
+        0x30..=0x3b => Request::from_frame(&frame).map(drop),
         _ => ServerMessage::from_frame(&frame).map(drop),
     }
 }
@@ -511,7 +511,7 @@ fn ok(result: &str) -> String {
 
 /// Every daemon wire page that publishes JSON examples, with the type of each
 /// example in page order. The frozen hello pages have their own tests.
-const JSON_PAGES: [(&str, &[u8]); 23] = [
+const JSON_PAGES: [(&str, &[u8]); 25] = [
     ("request-open.md", &[0x30]),
     ("request-resize.md", &[0x32]),
     ("request-acquire.md", &[0x33]),
@@ -522,6 +522,7 @@ const JSON_PAGES: [(&str, &[u8]); 23] = [
     ("request-kill.md", &[0x38]),
     ("request-focus.md", &[0x39, 0x40, 0x40]),
     ("request-break.md", &[0x3a, 0x40, 0x40]),
+    ("request-set-annotations.md", &[0x3b, 0x3b, 0x40, 0x40]),
     ("response.md", &[0x40]),
     ("event-initial-metadata.md", &[0x41]),
     ("event-title-changed.md", &[0x42]),
@@ -535,6 +536,7 @@ const JSON_PAGES: [(&str, &[u8]); 23] = [
     ("event-geometry.md", &[0x4b]),
     ("event-command-final.md", &[0x4c]),
     ("event-fatal-error.md", &[0x4d]),
+    ("event-annotations-changed.md", &[0x4f]),
 ];
 
 /// DOC-01: every example on every revision-1 page is exercised: its JSON
@@ -679,9 +681,16 @@ fn repeated(record: &Value, pointer: &str, key: &str) -> String {
     .replace(r#""\u0001""#, &format!(r#""{key}""#))
 }
 
+/// Set annotations' `name`, `color` and `note`: the only optional members
+/// of revision 1 (#607).
+fn optional(code: u8, pointer: &str, key: &str) -> bool {
+    code == 0x3b && pointer.is_empty() && ["name", "color", "note"].contains(&key)
+}
+
 /// COM-02 (codec case): every member of every JSON record, at every depth,
 /// is required even when null, appears once and is documented. Removing or
 /// repeating any member, or adding one to any object, is `invalid_record`.
+/// Removing one of Set annotations' optional members leaves a valid record.
 #[test]
 fn every_member_of_every_json_record_is_required_unique_and_documented() {
     for (code, body) in records() {
@@ -698,9 +707,14 @@ fn every_member_of_every_json_record_is_required_unique_and_documented() {
                 .unwrap()
                 .keys();
             for key in keys {
-                variants.push(edited(&record, &pointer, |object| {
+                let removed = edited(&record, &pointer, |object| {
                     object.remove(key);
-                }));
+                });
+                if optional(code, &pointer, key) {
+                    assert_eq!(decode(code, &removed), Ok(()), "{removed}");
+                } else {
+                    variants.push(removed);
+                }
                 variants.push(repeated(&record, &pointer, key));
             }
             for variant in variants {
@@ -747,9 +761,10 @@ fn string_members_accept_only_json_strings() {
 
 /// Every documented `kind`: the success results, a rejection's known final
 /// result, a Kill's partial termination and the command results.
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 15] = [
     "acknowledgement",
     "acquired",
+    "annotations",
     "break_sent",
     "exit",
     "focus",
@@ -855,7 +870,7 @@ fn only_requests_and_responses_carry_request_ids() {
     assert_eq!(
         correlated,
         BTreeSet::from([
-            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x40
+            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x40
         ]),
         "every JSON request and the Response"
     );

@@ -1,0 +1,353 @@
+//! Daemon wire revision 1, `annotations-v1` (#607): Set annotations `0x3b`
+//! and Annotations changed `0x4f`, a session's name, colour and note.
+//! Expected values come from the wire reference's Set annotations page and
+//! the operational limits.
+mod support;
+
+use climon2_core::wire::{
+    Annotations, AnnotationsChanged, Change, Color, ControlRecord, FatalCode, Frame, Invalid, Name,
+    Note, Request, ServerMessage, SetAnnotations,
+};
+use support::counter;
+
+const SET: u8 = 0x3b;
+const CHANGED: u8 = 0x4f;
+
+fn set(body: &str) -> Result<SetAnnotations, FatalCode> {
+    match Request::from_frame(&Frame::new(SET, body.as_bytes().to_vec()))? {
+        Request::SetAnnotations(request) => Ok(request),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn changed(body: &str) -> Result<Annotations, FatalCode> {
+    match ServerMessage::from_frame(&Frame::new(CHANGED, body.as_bytes().to_vec()))? {
+        ServerMessage::AnnotationsChanged(AnnotationsChanged(annotations)) => Ok(annotations),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::new(text.to_owned()).unwrap()
+}
+
+fn note(text: &str) -> Note {
+    Note::new(text.to_owned()).unwrap()
+}
+
+/// #607 (codec case): a name is 1 to 64 Unicode scalar values, counted as
+/// scalars, not bytes, so 64 four-byte scalars (256 bytes) fit; none may
+/// be a C0 control, DEL or a C1 control, tab and line feed included.
+#[test]
+fn a_name_is_one_to_64_scalars_without_control_characters() {
+    for text in [
+        "a",
+        "api server",
+        &"x".repeat(64),
+        &"😀".repeat(64),
+        "é\u{a0}",
+    ] {
+        assert_eq!(Name::new(text.to_owned()).unwrap().as_str(), text);
+    }
+    assert_eq!("😀".repeat(64).len(), 256);
+    for text in [
+        String::new(),
+        "x".repeat(65),
+        "😀".repeat(65),
+        "a\tb".into(),
+        "a\nb".into(),
+        "\u{0}".into(),
+        "\u{1f}".into(),
+        "\u{7f}".into(),
+        "\u{80}".into(),
+        "\u{85}".into(),
+        "\u{9f}".into(),
+    ] {
+        assert_eq!(Name::new(text.clone()), None, "{text:?}");
+    }
+}
+
+/// #607 (codec case): a note is 1 to 4,096 UTF-8 bytes, counted as bytes;
+/// line feed and tab are its only allowed control characters.
+#[test]
+fn a_note_is_one_to_4096_bytes_with_only_line_feed_and_tab() {
+    let full = "x".repeat(4_096);
+    for text in [
+        "a",
+        "Deploys from main.\nAsk Sam\tbefore killing it.",
+        &full,
+    ] {
+        assert_eq!(Note::new(text.to_owned()).unwrap().as_str(), text);
+    }
+    for text in [
+        String::new(),
+        "x".repeat(4_097),
+        "😀".repeat(1_025),
+        "a\r\nb".into(),
+        "\r".into(),
+        "\u{0}".into(),
+        "\u{1b}[31m".into(),
+        "\u{7f}".into(),
+        "\u{85}".into(),
+    ] {
+        assert_eq!(Note::new(text.clone()), None, "{text:?}");
+    }
+}
+
+/// #607 (codec case): the fourteen colour tokens, case-sensitive, in the
+/// native order 1 to 14; 0 and 15 are no colour number.
+#[test]
+fn the_fourteen_colours_have_their_tokens_and_native_numbers() {
+    let tokens = [
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "bright-red",
+        "bright-green",
+        "bright-yellow",
+        "bright-blue",
+        "bright-magenta",
+        "bright-cyan",
+        "bright-white",
+    ];
+    for (index, token) in tokens.iter().enumerate() {
+        let color = Color::from_token(token).unwrap();
+        assert_eq!(color.token(), *token);
+        assert_eq!(color.number(), index as u32 + 1);
+        assert_eq!(Color::from_number(index as u32 + 1), Some(color));
+    }
+    assert_eq!(Color::from_number(1), Some(Color::Red));
+    assert_eq!(Color::from_number(14), Some(Color::BrightWhite));
+    for number in [0, 15, u32::MAX] {
+        assert_eq!(Color::from_number(number), None);
+    }
+    for token in ["", "Red", "RED", "bright red", "black", "brightred"] {
+        assert_eq!(Color::from_token(token), None, "{token:?}");
+    }
+}
+
+/// #607 (DOC-01): the published Set annotations requests round trip: the
+/// first names and colours the session and leaves the note; the second
+/// clears the colour and writes a two-line note, leaving the name.
+#[test]
+fn published_requests_ask_for_their_partial_changes() {
+    let body = r#"{"request_id":"12","name":"api server","color":"cyan"}"#;
+    let request = set(body).unwrap();
+    let change = request.change().unwrap();
+    assert_eq!(change.name(), Some(Some(&name("api server"))));
+    assert_eq!(change.color(), Some(Some(Color::Cyan)));
+    assert_eq!(change.note(), None);
+    assert_eq!(request.to_frame().body(), body.as_bytes());
+    assert_eq!(SetAnnotations::new(counter(12), &change), request);
+
+    let body = r#"{"request_id":"13","color":null,"note":"Deploys from main.\nAsk Sam before killing it."}"#;
+    let request = set(body).unwrap();
+    let change = request.change().unwrap();
+    assert_eq!(change.name(), None);
+    assert_eq!(change.color(), Some(None));
+    assert_eq!(
+        change.note(),
+        Some(Some(&note(
+            "Deploys from main.\nAsk Sam before killing it."
+        )))
+    );
+    assert_eq!(request.to_frame().body(), body.as_bytes());
+    assert_eq!(SetAnnotations::new(counter(13), &change), request);
+}
+
+/// #607 (codec case): null clears a field, and so does an empty name or
+/// note, so a field has one unset form; an empty colour is no token.
+/// Clearing writes null.
+#[test]
+fn null_and_empty_text_clear_a_field_but_an_empty_colour_is_invalid() {
+    let request = set(r#"{"request_id":"1","name":"","color":null,"note":""}"#).unwrap();
+    let change = request.change().unwrap();
+    assert_eq!(
+        (change.name(), change.color(), change.note()),
+        (Some(None), Some(None), Some(None))
+    );
+    assert_eq!(
+        SetAnnotations::new(counter(1), &change).to_frame().body(),
+        br#"{"request_id":"1","name":null,"color":null,"note":null}"#
+    );
+    let request = set(r#"{"request_id":"1","color":""}"#).unwrap();
+    assert_eq!(request.change(), Err(Invalid::Color));
+}
+
+/// #607 (codec case): a well-formed request that names no field, or a value
+/// out of bounds, decodes, for the daemon to reject with `invalid_argument`
+/// naming the first invalid field, in the order name, colour, note; its
+/// message never carries the value.
+#[test]
+fn invalid_values_decode_and_name_their_field() {
+    let long_name = "x".repeat(65);
+    let long_note = "x".repeat(4_097);
+    let cases = [
+        (r#"{"request_id":"1"}"#.to_owned(), Invalid::NoField),
+        (
+            format!(r#"{{"request_id":"1","name":"{long_name}"}}"#),
+            Invalid::Name,
+        ),
+        (
+            r#"{"request_id":"1","name":"a\u0007"}"#.into(),
+            Invalid::Name,
+        ),
+        (
+            r#"{"request_id":"1","color":"Cyan"}"#.into(),
+            Invalid::Color,
+        ),
+        (
+            format!(r#"{{"request_id":"1","note":"{long_note}"}}"#),
+            Invalid::Note,
+        ),
+        (
+            r#"{"request_id":"1","note":"a\r\nb"}"#.into(),
+            Invalid::Note,
+        ),
+        (
+            r#"{"request_id":"1","name":"a\n","color":"nope","note":"\r"}"#.into(),
+            Invalid::Name,
+        ),
+        (
+            r#"{"request_id":"1","name":"ok","color":"nope","note":"\r"}"#.into(),
+            Invalid::Color,
+        ),
+        (
+            r#"{"request_id":"1","name":"ok","color":"red","note":"\r"}"#.into(),
+            Invalid::Note,
+        ),
+    ];
+    for (body, invalid) in cases {
+        assert_eq!(set(&body).unwrap().change(), Err(invalid), "{body}");
+    }
+    assert_eq!(
+        Invalid::Color.message(),
+        "color is not a colour token",
+        "the published rejection"
+    );
+    for invalid in [
+        Invalid::NoField,
+        Invalid::Name,
+        Invalid::Color,
+        Invalid::Note,
+    ] {
+        assert!(!invalid.message().contains('"'), "{invalid:?}");
+    }
+}
+
+/// #607 (codec case): a member of the wrong JSON type, an unknown or
+/// repeated member, or a body that is not an object is `invalid_record`.
+#[test]
+fn a_malformed_set_annotations_is_invalid_record() {
+    for body in [
+        r#"{"request_id":"1","name":5}"#,
+        r#"{"request_id":"1","color":true}"#,
+        r#"{"request_id":"1","note":["a"]}"#,
+        r#"{"request_id":"1","note":{"a":null}}"#,
+        r#"{"request_id":"1","title":"x"}"#,
+        r#"{"request_id":"1","name":"a","name":"b"}"#,
+        r#"["1"]"#,
+    ] {
+        assert_eq!(set(body), Err(FatalCode::InvalidRecord), "{body}");
+    }
+    assert_eq!(set(r#"{"name":"a"}"#), Err(FatalCode::InvalidRecord));
+    assert_eq!(
+        set(r#"{"request_id":"01","name":"a"}"#),
+        Err(FatalCode::InvalidRequestId)
+    );
+}
+
+/// #607 (DOC-01): the published Annotations changed carries the whole
+/// value; all null is a session with no annotations.
+#[test]
+fn annotations_changed_carries_the_whole_value() {
+    let body = r#"{"name":"api server","color":"cyan","note":"Deploys from main.\nAsk Sam before killing it."}"#;
+    let expected = Annotations {
+        name: Some(name("api server")),
+        color: Some(Color::Cyan),
+        note: Some(note("Deploys from main.\nAsk Sam before killing it.")),
+    };
+    assert_eq!(changed(body), Ok(expected.clone()));
+    assert_eq!(
+        AnnotationsChanged(expected).to_frame().body(),
+        body.as_bytes()
+    );
+    let none = r#"{"name":null,"color":null,"note":null}"#;
+    assert_eq!(changed(none), Ok(Annotations::default()));
+    assert_eq!(
+        AnnotationsChanged::default().to_frame().body(),
+        none.as_bytes()
+    );
+}
+
+/// #607 (codec case): an Annotations changed with an empty or out-of-bounds
+/// value, an unknown colour, a missing, repeated or unknown member, or a
+/// wrong type is `invalid_record`, never truncated.
+#[test]
+fn a_malformed_annotations_changed_is_invalid_record() {
+    let long_name = "x".repeat(65);
+    let long_note = "x".repeat(4_097);
+    for body in [
+        r#"{"name":"","color":null,"note":null}"#.to_owned(),
+        r#"{"name":null,"color":null,"note":""}"#.into(),
+        r#"{"name":null,"color":"","note":null}"#.into(),
+        r#"{"name":null,"color":"black","note":null}"#.into(),
+        format!(r#"{{"name":"{long_name}","color":null,"note":null}}"#),
+        format!(r#"{{"name":null,"color":null,"note":"{long_note}"}}"#),
+        r#"{"name":"a\tb","color":null,"note":null}"#.into(),
+        r#"{"name":null,"color":null,"note":"\r"}"#.into(),
+        r#"{"name":null,"color":null}"#.into(),
+        r#"{"name":null,"color":null,"note":null,"title":null}"#.into(),
+        r#"{"name":null,"name":null,"color":null,"note":null}"#.into(),
+        r#"{"name":1,"color":null,"note":null}"#.into(),
+        r#"[null,null,null]"#.into(),
+    ] {
+        assert_eq!(changed(&body), Err(FatalCode::InvalidRecord), "{body}");
+    }
+}
+
+/// #607 (operational limits): the largest Annotations changed body is 8,494
+/// bytes: a full name of four-byte scalars, the longest colour token, and a
+/// full note of quotes, each escaped to two bytes.
+#[test]
+fn the_largest_annotations_changed_body_is_8494_bytes() {
+    let largest = Annotations {
+        name: Some(name(&"😀".repeat(64))),
+        color: Some(Color::BrightMagenta),
+        note: Some(note(&"\"".repeat(4_096))),
+    };
+    assert_eq!(AnnotationsChanged(largest).to_frame().body().len(), 8_494);
+}
+
+/// #607 (codec case): a change replaces each field it names and leaves the
+/// others; it reports a change only when a stored value differs, so
+/// setting the stored value again changes nothing. The later of two
+/// changes to one field wins.
+#[test]
+fn a_change_replaces_the_fields_it_names_by_value() {
+    let mut annotations = Annotations::default();
+    let named = Change::new(Some(Some(name("api"))), Some(Some(Color::Red)), None).unwrap();
+    assert!(annotations.apply(&named));
+    assert!(!annotations.apply(&named));
+    let noted = Change::new(None, None, Some(Some(note("hi")))).unwrap();
+    assert!(annotations.apply(&noted));
+    let renamed = Change::new(Some(Some(name("web"))), Some(None), None).unwrap();
+    assert!(annotations.apply(&renamed));
+    assert_eq!(
+        annotations,
+        Annotations {
+            name: Some(name("web")),
+            color: None,
+            note: Some(note("hi")),
+        }
+    );
+    let cleared = Change::new(Some(None), Some(None), Some(None)).unwrap();
+    assert!(annotations.apply(&cleared));
+    assert_eq!(annotations, Annotations::default());
+    assert!(!annotations.apply(&cleared));
+    assert_eq!(Change::new(None, None, None), None);
+}

@@ -1,6 +1,6 @@
-//! Requests: client to session daemon, types `0x30` through `0x3a`.
+//! Requests: client to session daemon, types `0x30` through `0x3b`.
 use super::{
-    AuthorityIds, Counter, Families, FatalCode, Frame, Geometry, Input, Requested,
+    AuthorityIds, Counter, Families, FatalCode, Frame, Geometry, Input, Requested, SetAnnotations,
     record::{self, ControlRecord, Decoder, by_name, flat_authority, nullable},
 };
 use crate::ContractError;
@@ -322,9 +322,10 @@ pub enum Request {
     Kill(Kill),
     Focus(Focus),
     Break(Break),
+    SetAnnotations(SetAnnotations),
 }
 
-const DECODERS: [(u8, Decoder<Request>); 11] = [
+const DECODERS: [(u8, Decoder<Request>); 12] = [
     (Open::CODE, |body| record::decode(body).map(Request::Open)),
     (Input::CODE, |body| Input::decode(body).map(Request::Input)),
     (Resize::CODE, |body| {
@@ -344,6 +345,9 @@ const DECODERS: [(u8, Decoder<Request>); 11] = [
     (Kill::CODE, |body| record::decode(body).map(Request::Kill)),
     (Focus::CODE, |body| record::decode(body).map(Request::Focus)),
     (Break::CODE, |body| record::decode(body).map(Request::Break)),
+    (SetAnnotations::CODE, |body| {
+        record::decode(body).map(Request::SetAnnotations)
+    }),
 ];
 
 impl Request {
@@ -365,7 +369,8 @@ impl Request {
         | Self::Leave(Leave { request_id })
         | Self::Kill(Kill { request_id, .. })
         | Self::Focus(Focus { request_id, .. })
-        | Self::Break(Break { request_id, .. })) = self;
+        | Self::Break(Break { request_id, .. })
+        | Self::SetAnnotations(SetAnnotations { request_id, .. })) = self;
         *request_id
     }
 }

@@ -35,14 +35,14 @@ untouched. Null clears the field. An empty `name` or `note` clears it too: the
 daemon stores and reports it as null, so each field has exactly one unset
 form. An empty `color` is not a token and is rejected.
 
-```
+```json
 {"request_id":"12","name":"api server","color":"cyan"}
 ```
 
 This names the session and colours it, and leaves its note alone. The next
 request clears the colour and writes a two-line note:
 
-```
+```json
 {"request_id":"13","color":null,"note":"Deploys from main.\nAsk Sam before killing it."}
 ```
 
@@ -108,7 +108,7 @@ Success [Response](response.md) result is
 field's stored value changed. Changes are by value: a request that sets every
 field it names to the value already stored is a success with `changed:false`.
 
-```
+```json
 {"request_id":"12","outcome":"ok","result":{"kind":"annotations","changed":true},"error":null}
 ```
 
@@ -123,7 +123,7 @@ rejection sends no event.
 
 An invalid value is rejected, never stored:
 
-```
+```json
 {"request_id":"14","outcome":"rejected","result":null,"error":{"code":"invalid_argument","message":"color is not a colour token"}}
 ```
 
