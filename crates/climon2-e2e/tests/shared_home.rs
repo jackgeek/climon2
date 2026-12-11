@@ -44,8 +44,9 @@ use support::{
     Package, TIMEOUT,
     library::{archive, install_second_release},
     pair::{
-        RelayHome, command_line, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave,
-        links_file, lists, pair, piped, rename, rows, says, times,
+        RelayHome, command_line, fingerprint, framed_monitor, framed_monitor_in,
+        framed_monitor_with, hub_monitor_in, leave, links_file, lists, pair, piped, rename, rows,
+        says, times,
     },
     remote::{
         enter, finish, logged, past_restoration, received_by, sessions_until, shows, watched,
@@ -113,9 +114,22 @@ fn start(hub: &Package, listed: &[&[&str]]) -> (Terminal, Pid) {
 }
 
 /// [`start`], the monitor's process given the environment `env` adds.
+/// Its chrome is on, so its links dialog has the frame [`dialog_says`]
+/// reads.
 fn start_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal, Pid) {
+    started(hub, listed, || framed_monitor_in(hub, json!({}), env))
+}
+
+/// [`start_in`] with chrome off, so the monitor's top row is the one
+/// [`top`] reads.
+fn plain_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal, Pid) {
+    started(hub, listed, || hub_monitor_in(hub, json!({}), env))
+}
+
+/// The monitor `spawn` starts, once it lists `listed`, and its process.
+fn started(hub: &Package, listed: &[&[&str]], spawn: impl FnOnce() -> Terminal) -> (Terminal, Pid) {
     let before = monitor_pids(hub);
-    let mut monitor = hub_monitor_in(hub, json!({}), env);
+    let mut monitor = spawn();
     lists(&mut monitor, listed);
     let new = |pid: &i32| !before.contains(pid);
     let pid = monitor_pids(hub).into_iter().find(new);
@@ -135,7 +149,7 @@ fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
 /// session: a monitor that starts takes control of the first row it may,
 /// from whichever monitor had it, and only then leaves control alone.
 fn settled(hub: &Package, listed: &[&[&str]]) -> (Terminal, Pid) {
-    let (mut monitor, pid) = start(hub, listed);
+    let (mut monitor, pid) = plain_in(hub, listed, &[]);
     top(&mut monitor, "nothing chosen", |top| {
         top.contains("   Controlling")
     });
@@ -188,13 +202,13 @@ fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
             let text = line.split('│').nth(1).unwrap_or_default().trim().to_owned();
             text.starts_with(&row) || text.starts_with(offered)
         };
-        screen.contains("┌ Links ") && screen.lines().filter(|line| inside(line)).count() == 2
+        screen.contains("╭─ links ") && screen.lines().filter(|line| inside(line)).count() == 2
     };
     if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
         panic!("{row:?} and {offered:?} never shown:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
@@ -337,12 +351,12 @@ fn home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only() {
     let mut relay = RelayHome::start_configured(&config);
     let hub = linked_with(&mut relay);
     let admission = json!({"limits": {"retry": {"admission_ms": 100}}});
-    let mut first = hub_monitor_with(&hub, admission.clone());
+    let mut first = framed_monitor_with(&hub, admission.clone());
     lists(&mut first, &[&["yak", RELAYED]]);
     awaits(&mut first, 1, 0);
     says(&relay.package, "relay", "session stream opened", 1);
 
-    let mut second = hub_monitor_with(&hub, admission);
+    let mut second = framed_monitor_with(&hub, admission);
     awaits(&mut second, 1, 1);
     says(&relay.package, "relay", "relay link up", 3);
     // The first monitor is told nothing of it.
@@ -378,12 +392,12 @@ fn home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home() {
     let logs = |reason: &str| times(&home, "monitor", &why(reason));
 
     // Another hub home is busy while one connection is up.
-    let outsider = hub_monitor(&other);
+    let outsider = framed_monitor(&other);
     says(&other, "monitor", &why("busy"), 1);
     leave(first);
     says(&relay.package, "relay", "ended: hub monitor stopped", 1);
     leave(outsider);
-    let outsider = hub_monitor(&other);
+    let outsider = framed_monitor(&other);
     says(&other, "monitor", &why("busy"), 2);
     leave(outsider);
     let (first, _) = start(&home, &listed);
@@ -396,8 +410,8 @@ fn home_06_a_cut_a_hold_and_a_stop_reach_every_monitor_of_the_home() {
     // A starting monitor dials at once: both are refused.
     leave(first);
     leave(second);
-    let first = hub_monitor(&home);
-    let second = hub_monitor(&home);
+    let first = framed_monitor(&home);
+    let second = framed_monitor(&home);
     says(&home, "monitor", &why("on hold"), 2);
 
     let linked = times(&relay.package, "relay", "relay link up");
@@ -441,7 +455,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&hub, "monitor", &not_paired, 4);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-        dialog_says(monitor, "yak", "Pair again", "p Pair again  e Edit");
+        dialog_says(monitor, "yak", "Pair again", "P Pair again  E Edit");
     }
     let kept = record(&hub);
     assert_eq!(kept["forgotten_by_relay"], true);
@@ -458,7 +472,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&relay.package, "relay", "relay link up", linked + 3);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     leave(first);
     leave(second);
@@ -525,7 +539,7 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     assert_eq!(record(&hub)["public_key"], paired);
     leave(first);
@@ -616,7 +630,7 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
     }
     let day = linked(&monitor.screen()).unwrap();
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
@@ -653,7 +667,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
     says(&relay.package, "relay", "relay link up", 4);
     relay.wait_for(LINKED);
     for monitor in [&mut second, &mut third] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     assert!(last_linked(&hub) >= once);
     let shown = [
@@ -703,7 +717,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     let paired = record(&hub);
     assert_ne!(paired["public_key"], before["public_key"]);
@@ -744,17 +758,17 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hub_monitors"], json!([]));
     let not_paired = why("the relay no longer remembers this monitor");
-    let mut told = hub_monitor_in(&hub, json!({}), &still.hook());
+    let mut told = framed_monitor_in(&hub, json!({}), &still.hook());
     // The refusal, and that the relay is not dialled again.
     says(&hub, "monitor", &not_paired, 2);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
-    let asks = "p Pair again  e Edit";
+    let asks = "P Pair again  E Edit";
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
         dialog_says(monitor, "yak", "Pair again", asks);
     }
     dialog_says(&mut told, "yak", "Pair again", asks);
-    let mut later = hub_monitor_in(&hub, json!({}), &still.hook());
+    let mut later = framed_monitor_in(&hub, json!({}), &still.hook());
     dialog_says(&mut later, "yak", "Pair again", asks);
     if !archive() {
         // On clocks that stand still only the monitor started first
@@ -773,7 +787,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     assert_eq!(record(&hub)["forgotten_by_relay"], false);
     for monitor in [&mut first, &mut second, &mut told, &mut later] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     for monitor in [first, second, told, later] {
         leave(monitor);
@@ -860,19 +874,19 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
         &hub,
         &["monitor", "edit", "yak", "--address", &silent.address()],
     );
-    let mut monitor = hub_monitor_in(&hub, json!({}), &still.hook());
+    let mut monitor = framed_monitor_in(&hub, json!({}), &still.hook());
 
     let dial = silent.dialled();
     c2(&hub, &["monitor", "disconnect", "yak"]);
     left(dial);
-    dialog_says(&mut monitor, "yak", "Disconnected", "p Pair  r Reconnect");
+    dialog_says(&mut monitor, "yak", "Disconnected", "P Pair  R Reconnect");
 
     c2(&hub, &["monitor", "reconnect", "yak"]);
     let dial = silent.dialled();
     c2(&hub, &["monitor", "forget", "yak"]);
     left(dial);
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
+    let none = |screen: &str| screen.contains("╭─ links ") && !screen.contains("yak");
     if monitor.wait_for_screen(TIMEOUT, none).is_err() {
         panic!("still listed:\n{}", monitor.screen());
     }

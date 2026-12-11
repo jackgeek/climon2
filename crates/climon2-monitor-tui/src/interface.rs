@@ -5,6 +5,7 @@ use super::*;
 mod drawer;
 mod input;
 mod notices;
+mod relays;
 
 use input::asking;
 
@@ -38,6 +39,9 @@ pub(super) struct Interface {
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
+    /// The relays and the store notice as the link toasts last heard them
+    /// (LNK-08).
+    watch: links::Watch,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -73,7 +77,7 @@ impl Device {
             screen,
             palette: command_palette::CommandPalette::new(offered.collect(), search),
             preferences,
-            links: links::LinksDialog::new(prefix),
+            links: links::LinksDialog::new(prefix, keymap, hints),
             selector: Selector::new(prefix, hints, search),
             drawer,
             deleting: None,
@@ -179,6 +183,7 @@ impl Interface {
             query_clock,
             asked,
             said: None,
+            watch: links::Watch::default(),
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
@@ -275,6 +280,7 @@ impl Interface {
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
+        self.link_toasts();
         self.retarget();
         self.settle(Instant::now());
         self.frame(read)?;

@@ -267,8 +267,18 @@ impl Interface {
     /// library says it can run now; then its library action, or what this
     /// interface does for it.
     pub(super) fn command(&mut self, command: Command) -> Option<Ending> {
-        let context = self.device.context();
+        let context = self.now();
         self.run(command, &context)
+    }
+
+    /// What the library is told of this interface now: the device's
+    /// context, and the links dialog's highlighted relay.
+    pub(super) fn now(&self) -> Context {
+        let relay = self.device.links.relay(&self.monitor.relays());
+        Context {
+            relay,
+            ..self.device.context()
+        }
     }
 
     /// Runs `command` in `context`, the interface's now or what the palette
@@ -282,7 +292,7 @@ impl Interface {
                 self.library_command(command, context);
                 None
             }
-            Command::Consumer(command) => self.consumer_command(command),
+            Command::Consumer(command) => self.consumer_command(command, context),
         }
     }
 
@@ -307,9 +317,9 @@ impl Interface {
     /// [`HANDLERS`]; one it does not offer yet ([`keys::offered`], which
     /// names every consumer command, so one the library adds fails this
     /// build until it is placed) does nothing.
-    fn consumer_command(&mut self, command: ConsumerCommand) -> Option<Ending> {
+    fn consumer_command(&mut self, command: ConsumerCommand, context: &Context) -> Option<Ending> {
         let (_, handler) = HANDLERS.iter().find(|(each, _)| *each == command)?;
-        handler(self)
+        handler(self, context)
     }
 
     /// Switches the key mode at once and saves it (KEY-06); the mode in
@@ -415,7 +425,7 @@ impl Interface {
     /// Input for what is open below the key bindings screen, if anything.
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.links.is_open() {
-            self.links_input(input);
+            return self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
         } else {
@@ -461,16 +471,8 @@ impl Interface {
         let keymap = self.device.bindings.keymap().clone();
         self.router.rebind(keymap.clone());
         self.device.screen.rehint(&keymap);
+        self.device.links.rehint(&keymap);
         self.keymap = keymap;
-    }
-
-    /// Input for the open links dialog: what it asks for, the library does,
-    /// and the dialog hears what that came to.
-    fn links_input(&mut self, input: &Routed) {
-        let relays = self.monitor.relays();
-        if let Some(linking) = self.device.links.input(input, &relays) {
-            self.ask(library::Action::Link(linking));
-        }
     }
 
     /// Input for the open selector: the Delete confirmation takes it while
@@ -570,63 +572,83 @@ fn inspected(mouse: Mouse, view: &vt::View<'_>) -> Option<isize> {
 }
 
 /// What this interface does for a consumer command.
-type Handler = fn(&mut Interface) -> Option<Ending>;
+type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 14] = [
-    (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
-    (ConsumerCommand::Palette, |interface| {
-        let over = interface.device.context();
+const HANDLERS: [(ConsumerCommand, Handler); 19] = [
+    (ConsumerCommand::Exit, |_, _| Some(Ending::Exit)),
+    (ConsumerCommand::Palette, |interface, _| {
+        let over = interface.now();
         interface.device.palette.open(over);
         None
     }),
-    (ConsumerCommand::SendKey, |interface| {
+    (ConsumerCommand::SendKey, |interface, _| {
         interface.router.send_next();
         None
     }),
-    (ConsumerCommand::DirectMode, |interface| {
+    (ConsumerCommand::DirectMode, |interface, _| {
         interface.switch(KeyMode::Direct);
         None
     }),
-    (ConsumerCommand::PrefixedMode, |interface| {
+    (ConsumerCommand::PrefixedMode, |interface, _| {
         interface.switch(KeyMode::Prefixed);
         None
     }),
-    (ConsumerCommand::SessionsList, |interface| {
+    (ConsumerCommand::SessionsList, |interface, _| {
         interface.session_list();
         None
     }),
-    (ConsumerCommand::SessionsDrawer, |interface| {
+    (ConsumerCommand::SessionsDrawer, |interface, _| {
         interface.sessions_drawer();
         None
     }),
-    (ConsumerCommand::Delete, |interface| {
+    (ConsumerCommand::Delete, |interface, _| {
         interface.delete_command();
         None
     }),
-    (ConsumerCommand::KeyBindings, |interface| {
+    (ConsumerCommand::KeyBindings, |interface, _| {
         interface.device.bindings.open();
         None
     }),
-    (ConsumerCommand::Links, |interface| {
+    (ConsumerCommand::Links, |interface, _| {
         interface.device.links.open();
         None
     }),
-    (ConsumerCommand::SendPrefix, |interface| {
+    (ConsumerCommand::SendPrefix, |interface, _| {
         interface.send_prefix();
         None
     }),
-    (ConsumerCommand::Chrome, |interface| {
+    (ConsumerCommand::Chrome, |interface, _| {
         interface.toggle(preferences::Switch::Chrome);
         None
     }),
-    (ConsumerCommand::HideDrawers, |interface| {
+    (ConsumerCommand::HideDrawers, |interface, _| {
         interface.toggle(preferences::Switch::DrawersHidden);
         None
     }),
-    (ConsumerCommand::Bell, |interface| {
+    (ConsumerCommand::Bell, |interface, _| {
         interface.toggle_bell();
+        None
+    }),
+    (ConsumerCommand::Pair, |interface, context| {
+        interface.relay(ConsumerCommand::Pair, context);
+        None
+    }),
+    (ConsumerCommand::Edit, |interface, context| {
+        interface.relay(ConsumerCommand::Edit, context);
+        None
+    }),
+    (ConsumerCommand::Disconnect, |interface, context| {
+        interface.relay(ConsumerCommand::Disconnect, context);
+        None
+    }),
+    (ConsumerCommand::Reconnect, |interface, context| {
+        interface.relay(ConsumerCommand::Reconnect, context);
+        None
+    }),
+    (ConsumerCommand::Forget, |interface, context| {
+        interface.relay(ConsumerCommand::Forget, context);
         None
     }),
 ];

@@ -31,11 +31,14 @@ impl Screen {
         if let Some(asking) = &scene.asking {
             clear.push(asking.render(below, theme, &mut buffer));
         }
-        clear.extend(
-            scene
-                .links
-                .render((scene.relays, theme), below, &mut buffer),
-        );
+        let look = crate::links::Look {
+            relays: scene.relays,
+            theme,
+            chrome: self.chrome.on,
+            tint: scene.tint,
+        };
+        let links = scene.links.render(look, below, &mut buffer);
+        clear.extend(links.confirmation);
         clear.extend(scene.bindings.render(below, &mut buffer));
         let query = scene
             .palette
@@ -49,7 +52,7 @@ impl Screen {
             cursor: shown_cursor(
                 scene,
                 cursor.filter(|_| self.desire().is_some()),
-                query.or(search),
+                query.or(links.cursor).or(search),
             ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
@@ -255,16 +258,18 @@ impl Screen {
     }
 }
 
-/// The host cursor: the palette query's while it is open, the search's
-/// while the selector is open, otherwise the selected session's while the
-/// host has room for it; none while the key bindings screen or the Delete
+/// The host cursor: the palette query's while it is open, a links dialog
+/// form's focused field's while one is open, the search's while the
+/// selector is open, otherwise the selected session's while the host has
+/// room for it; none while the key bindings screen or the Delete
 /// confirmation covers them.
 fn shown_cursor(
     scene: &Scene<'_>,
     session: Option<HostCursor>,
     search: Option<HostCursor>,
 ) -> Option<HostCursor> {
-    let cursor = if scene.selector.is_open() || scene.palette.is_open() {
+    let modal = scene.selector.is_open() || scene.palette.is_open() || scene.links.is_open();
+    let cursor = if modal {
         search
     } else {
         session.filter(|_| !scene.drawer.is_focused())
@@ -568,7 +573,7 @@ pub(super) mod tests {
         let id = id();
         let toasts = Toasts::default();
         let colours = crate::theme::Colours::new(None);
-        let links = crate::links::LinksDialog::new(prefix);
+        let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let mut bindings = crate::bindings::tests::closed(&layout);
         if screen_open {
             bindings.open();
@@ -663,7 +668,7 @@ pub(super) mod tests {
         let id = id();
         let toasts = Toasts::default();
         let colours = crate::theme::Colours::new(None);
-        let links = crate::links::LinksDialog::new(prefix);
+        let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
         let scene = Scene {

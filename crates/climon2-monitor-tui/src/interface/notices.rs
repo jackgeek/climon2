@@ -3,7 +3,8 @@
 //! palette's key, `Drawers hidden` at start-up, a problem with a saved
 //! file, `Bell on` and `Bell off`, `Chrome on` and `Chrome off` while the
 //! drawers are hidden, and, while they are, each notice the status
-//! drawer's error slot would have shown (CHR-05). Each goes through the
+//! drawer's error slot would have shown (CHR-05), and the link toasts
+//! (LNK-08). Each goes through the
 //! library's queue, which merges identical ones.
 use super::*;
 use library::toast::Kind;
@@ -87,6 +88,18 @@ impl Interface {
             let said = ["Chrome off", "Chrome on"][usize::from(chrome.on)];
             self.notice(Kind::Notice, said.to_owned());
         }
+    }
+
+    /// A notice for each relay whose link went down, or that marked this
+    /// home as no longer remembered, and for the store notice when it
+    /// starts (toasts.md, "Link toasts").
+    pub(super) fn link_toasts(&mut self) {
+        let relays = self.monitor.relays();
+        let notice = self.monitor.store_notice();
+        let toasts = self.watch.heard(&relays, notice.as_deref());
+        toasts
+            .into_iter()
+            .for_each(|toast| self.notice(Kind::Notice, toast));
     }
 
     /// While the drawers are hidden, a notice the error slot would show,
