@@ -1,17 +1,14 @@
 //! The commands guide documents every command, verb and flag the parser
 //! takes, in rows generated from the command table: a command or flag added
 //! to the table fails here until the guide shows it.
-use climon2_core::cli::{self, Syntax, flags};
+use climon2_core::cli::{self, Syntax, flags, names};
 
 const GUIDE: &str = include_str!("../../../docs/for-humans/guide/commands.md");
 
-/// The guide's row for a command or verb: its name, shortcut and synopsis,
-/// a `|` in it escaped for the table.
+/// The guide's row for a command or verb: its name, one-letter form and
+/// synopsis, a `|` in it escaped for the table.
 fn command_row(path: &str, syntax: &Syntax) -> String {
-    let shortcut = match syntax.shortcut {
-        "" => "none".to_owned(),
-        shortcut => format!("`{shortcut}`"),
-    };
+    let shortcut = format!("`{}`", names::letter(syntax.name));
     let synopsis = syntax.synopsis().replace('|', "\\|");
     format!("| `{path}` | {shortcut} | `{synopsis}` |")
 }

@@ -4,6 +4,7 @@
 use crate::cli::{
     Syntax, UsageError,
     flags::{ADDRESS as ADDRESS_FLAG, JSON as JSON_FLAG, NAME as NAME_FLAG},
+    names,
 };
 use std::ffi::OsString;
 
@@ -102,7 +103,7 @@ impl Edit {
 }
 
 impl MonitorArgs {
-    /// Nothing, or a verb by its name or its one-letter shortcut, and what
+    /// Nothing, or a verb by its name or a prefix of it, and what
     /// that verb takes. Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
@@ -158,7 +159,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: PAIR,
-            shortcut: "p",
             operands: "<host:port>|<relay>",
             summary: "Pair with a relay, or pair again with a remembered one",
             flags: &[NAME_FLAG],
@@ -168,7 +168,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: LIST,
-            shortcut: "l",
             operands: "",
             summary: "List the remembered relays",
             flags: &[JSON_FLAG],
@@ -178,7 +177,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: EDIT,
-            shortcut: "e",
             operands: "<relay>",
             summary: "Rename a relay or change its address: give -n, -a or both",
             flags: &[NAME_FLAG, ADDRESS_FLAG],
@@ -188,7 +186,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: DISCONNECT,
-            shortcut: "d",
             operands: "<relay>",
             summary: "Disconnect from a relay",
             flags: &[],
@@ -198,7 +195,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: RECONNECT,
-            shortcut: "r",
             operands: "<relay>",
             summary: "Reconnect to a relay",
             flags: &[],
@@ -208,7 +204,6 @@ static VERBS: [(Syntax, Make); 6] = [
     (
         Syntax {
             name: FORGET,
-            shortcut: "f",
             operands: "<relay>",
             summary: "Forget a relay",
             flags: &[],
@@ -222,11 +217,13 @@ pub fn verbs() -> Vec<&'static Syntax> {
     VERBS.iter().map(|(syntax, _)| syntax).collect()
 }
 
-/// What the verb `verb`, by its name or its shortcut, makes of its words.
+/// What the verb `verb`, by its name or a prefix of it no other verb
+/// shares, makes of its words.
 fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
-    let found = VERBS
-        .iter()
-        .find(|(syntax, _)| verb == syntax.name || verb == syntax.shortcut);
+    let word = verb.to_str().ok_or(UsageError)?;
+    let name = names::matching(word, VERBS.iter().map(|(syntax, _)| syntax.name))
+        .map_err(|_| UsageError)?;
+    let found = VERBS.iter().find(|(syntax, _)| syntax.name == name);
     found.map(|(_, make)| *make).ok_or(UsageError)
 }
 
