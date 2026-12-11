@@ -26,7 +26,7 @@ Ranked:
    and `rand` to the tree.
 3. **`fips203` 0.5.0** (IntegrityChain). Pure safe Rust with no allocation and the fewest new
    crates, but one maintainer, a second `rand_core` (0.6) in the tree, and a decapsulation
-   rounding fault that stood in the released 0.4.x for 20 months.
+   rounding fault that stood in the released 0.4.x line until October 2026.
 
 Every other crate found is rejected: see [Searched and rejected](#searched-and-rejected).
 If a C library were ever wanted, `mlkem-native` comes closest; see
