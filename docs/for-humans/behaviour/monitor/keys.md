@@ -8,7 +8,9 @@ and binding vocabulary are in its [keyboard design](../../../tui/keyboard.md).
 It replaces the [selector's key introduction](selector.md#key-introduction-and-help)
 and amends INP-01. [Chrome](chrome.md) defines the status drawer, the key mode
 and modal drawers; the [sessions drawer](sessions-drawer.md) defines the
-highlighted row.
+highlighted row. The
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+renamed the annotations drawer the [annotations editor](annotations.md).
 
 ## Terms
 
@@ -20,7 +22,7 @@ one whose key is a plain character, so it runs only after the prefix. The
 **command palette** lists every command and runs the one chosen. The **key
 bindings screen** lists every command's keys and lets the user change them.
 A **modal** element takes every key and click while it is open: the palette,
-the large sessions drawer, the annotations drawer, the key bindings screen,
+the large sessions drawer, the annotations editor, the key bindings screen,
 confirmations and the links dialog.
 
 ## Every key that works everywhere is a command
@@ -29,7 +31,7 @@ Every key that works everywhere runs a command, and every command is in the
 palette: no such key exists without a command. Keys that work only in one
 place, such as a drawer's keys or the key bindings screen's, are not commands.
 A few commands have keys that act only inside one modal element: Revert field
-in the annotations drawer, and the
+in the annotations editor, and the
 [links dialog's relay commands](links-dialog.md#relay-commands). They are
 commands all the same, in the palette, and available only while their element
 is open. The command table is in the [keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
@@ -93,7 +95,7 @@ usual.
 - `exit` works.
 - `attention.jump` closes the modal element first, saving an open annotations
   field and cancelling an open confirmation, then jumps.
-- The element's own commands work: Revert field in the annotations drawer,
+- The element's own commands work: Revert field in the annotations editor,
   and the relay commands in the links dialog.
 - Over the links dialog, the palette command opens the palette, so the relay
   commands can run from it, as it opens over the key bindings screen.
@@ -201,7 +203,8 @@ words it. Saved keys go to `<climon2 home>/keybindings.toml`.
 
 The only key hints are the command palette's, in the status drawer or status
 bar, and the links dialog's [key bar](links-dialog.md#the-look), shown while
-`tui.show_key_hints` is on. The selector footer, the
+`tui.show_key_hints` is on. The status drawer drops its hint while the
+[annotations editor](annotations.md#layout) is open. The selector footer, the
 placeholder's take-control line, the empty screen's exit line and the toast
 jump hint go.
 

@@ -13,7 +13,8 @@ from today's monitor (`toast-01` to `toast-10` in
 
 The spot is measured in the session's **viewport**: the host minus the top
 drawer and minus a small sessions drawer, which shrinks the session. Drawers
-that cover the session (the large sessions drawer and the annotations drawer), the
+that cover the session (the large sessions drawer, and the annotations editor
+grown from the status drawer, per the [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)), the
 palette and panels do not move it: the toast is drawn over them at z 3000
 ([layers](layers.md)), so a position always means the same spot over the
 session.
