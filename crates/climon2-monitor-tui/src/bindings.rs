@@ -664,7 +664,10 @@ pub(crate) mod tests {
         // General, Send next key last under Sessions.
         let at = |name: &str| {
             let row = format!("│ {name} ");
-            trimmed.iter().position(|line| line.starts_with(&row)).unwrap()
+            trimmed
+                .iter()
+                .position(|line| line.starts_with(&row))
+                .unwrap()
         };
         assert!(at("General") < at("Command palette"));
         assert!(at("Command palette") < at("Sessions"));
