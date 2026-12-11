@@ -91,7 +91,7 @@ the owner, before the code that depends on it:
   The config file itself becomes `config.toml`
   ([its own issue](https://github.com/jackgeek/climon2/issues/644)).
 - **Done:** the [annotations editor specification](../for-humans/behaviour/monitor/annotations.md)
-  with ANN-01 to ANN-09. The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+  with ANN-01 to ANN-10. The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
   moved it from a bottom drawer into the status drawer, which grows downward
   to hold it; there is no bottom drawer.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single

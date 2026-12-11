@@ -106,7 +106,8 @@ note line until the next keypress. Under 5 rows Edit annotations, Rename,
 Colour and Note are unavailable, and the palette gives the reason
 `Host too small`; a host that shrinks under 5 rows while the editor is open
 closes it as Escape does, saving the focused field, with a `Host too small`
-notice toast. The
+notice toast, unless it holds a draft whose save failed, which keeps it open
+with the draft and holds the toast back. The
 [annotations specification](../for-humans/behaviour/monitor/annotations.md)
 has the full rules.
 

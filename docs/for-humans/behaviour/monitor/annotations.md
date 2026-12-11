@@ -6,7 +6,8 @@ amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
 which moved the editing from a drawer at the bottom of the host into the
 status drawer, and by the owner's answers of 2026-12-11 on that ticket about
-small hosts and chrome off. It is part of the redesigned monitor interface
+small hosts, chrome off and a host that shrinks while a draft is unsaved. It
+is part of the redesigned monitor interface
 whose design record is [`docs/tui/`](../../../tui/README.md).
 [Chrome](chrome.md) defines drawers, the status drawer and the status bar,
 chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
@@ -116,6 +117,20 @@ is open, the editor closes as Escape closes it, saving the focused field, and
 a `Host too small` [notice toast](toasts.md#toasts-not-about-a-session) says
 why.
 
+**A failed save's draft is never lost to a shrinking host.** When the host
+shrinks under 5 rows while the editor holds a draft whose save failed, the
+state in which the first Escape only warns (see
+[a failed save](#saving)), the editor does not close: it stays
+open, modal, with the draft, the focus and the message. The `Host too small`
+toast is held back while that draft is pending. Under 4 rows the
+[too-small screen](chrome.md#status-drawer-or-status-bar) covers everything, the editor included, as
+usual; when the host grows back, the editor shows again with the draft. Only
+the user's own choice discards the text: the second Escape closes the editor
+and discards the draft, as always, with no `Host too small` toast. If the
+draft stops pending while the host is still under 5 rows, because a later
+save succeeds, the editor then closes with the toast as above. Without a
+failed save's draft, a shrinking host closes the editor as above.
+
 ## The colour picker
 
 The picker shows the 15 choices as swatches in order: none (`∅`), red, green,
@@ -164,7 +179,8 @@ between fields.
 **A failed save** keeps the draft and the focus on that field, and the message
 line shows the error, naming the field, never its value. Escape then shows
 `Not saved. Esc again discards it`; a second Escape closes the editor and
-discards the draft.
+discards the draft. A host that shrinks under 5 rows never closes the editor
+while such a draft is pending, as [a small host](#layout) says.
 
 **A change from elsewhere.** When the focused field changes on another
 monitor, its draft stays and the message line says
@@ -189,7 +205,8 @@ discards it.
 ## Closing
 
 Escape, `exit` and the attention jump close the editor, and so does the host
-shrinking under 5 rows, as [a small host](#layout) says: the status drawer, or
+shrinking under 5 rows, unless a failed save's draft is pending, as
+[a small host](#layout) says: the status drawer, or
 the status bar, slides back up to its usual size, uncovering the session, and
 the command-palette hint returns to the drawer's border or the status bar. Any
 acknowledgement the session was waiting for happens once it is ready and
@@ -197,5 +214,5 @@ unobstructed, as when the large sessions drawer closes.
 
 ## Acceptance
 
-ANN-01 to ANN-09 in the
+ANN-01 to ANN-10 in the
 [acceptance matrix](acceptance.md#annotations-editor-redesigned-interface).

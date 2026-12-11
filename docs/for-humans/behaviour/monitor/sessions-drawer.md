@@ -138,6 +138,10 @@ while the drawer has focus:
 The highlight never wraps, and the list scrolls to keep it in view. Moving the
 highlight never switches sessions: only Enter or a click does.
 
+While the small drawer has focus, Send prefix to session and Send next key to
+session stay available and act on the selected session, not the highlighted
+row, as [keys](keys.md#what-session-commands-act-on) says.
+
 When the prefix is `Ctrl+[`, a bare Escape is taken by the prefix and cannot
 return focus or close the drawer; this limitation, accepted for the selector,
 stays. Prefix `X` still exits and prefix `J` still jumps (see
