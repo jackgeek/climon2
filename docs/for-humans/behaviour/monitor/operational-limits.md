@@ -650,10 +650,17 @@ the one number a link states is the largest record each end accepts, its own
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
-| `payload` | every field | `wire_frame_bytes` must be at least 4096, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
+| `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
 | `scheduling` | every field | None. |
 | `discovery` | every field | None. |
 | `deadlines` | every field | None. |
+
+The least record ceiling, and the least first credit of a session stream,
+are 16,384 bytes, so every link carries the largest annotations record,
+8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). The hub monitor
+credits each stream its whole `queues.event_bytes`, so it also refuses a
+`monitor.limits.queues.event_bytes` below 16384 at start.
 
 The relay has no terminal models, history or interface of the monitor's
 kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,

@@ -128,13 +128,14 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
   that stream, as a local client's `invalid_record` fails its connection.
   The value is never truncated, and its notes are shown as inert text.
 - An Annotations record is at most 4,381 bytes by its layout, and a Set
-  annotations [request](request.md) at most 4,377. The hub monitor selects
-  `annotations-v1` on a stream only when its own Hello ceiling, the relay's
-  Hello ceiling and the stream's credit can each hold a record of 8,494
-  bytes, the bound of the [session daemon](../../../../GLOSSARY.md#sessions)'s
-  own Annotations changed body. The default ceiling, 1,048,576 bytes,
-  always can. Otherwise the session's annotations are unavailable, as when
-  the daemon lacks the family.
+  annotations [request](request.md) at most 4,377. The least
+  [Hello](hello.md) ceiling and the least first credit of a stream are each
+  16,384 bytes, room for 8,494 bytes, the bound of the
+  [session daemon](../../../../GLOSSARY.md#sessions)'s own Annotations
+  changed body, with its framing. So every link and every stream can carry
+  the family, and the hub monitor selects it with no size condition. A
+  session's annotations are unavailable only when its daemon lacks the
+  family.
 - A relay may lie about its own sessions' annotations, or drop a change,
   and nothing else. Neither can be detected, and the threat model allows
   both.
