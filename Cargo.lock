@@ -444,6 +444,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+ "toml_edit",
  "tracing",
  "unicode-width",
  "windows-sys 0.61.2",
