@@ -2,7 +2,9 @@
 //! queues is its own copy, never a caller buffer. Only the active argument
 //! member is read; inactive storage is ignored. Authority and geometry are
 //! parsed into core's wire types here, once (#94), as are Set viewing and
-//! Acknowledge (#95), and Break (#326).
+//! Acknowledge (#95), Break (#326) and Set annotations (#607).
+
+mod annotations;
 
 use super::{
     failure::{
@@ -13,7 +15,7 @@ use super::{
 };
 use climon2_core::{
     native::{self, Bytes, Tokens},
-    wire::{AuthorityIds, Counter, Families, Geometry, Mode, Requested},
+    wire::{AuthorityIds, Change, Counter, Families, Geometry, Mode, Requested},
 };
 use std::{mem, num::NonZeroU32, slice};
 
@@ -55,6 +57,9 @@ pub(super) enum Operation {
     /// Kill, with the families its auxiliary connection requires (#96):
     /// unique, each relayed.
     Kill(Families),
+    /// Set annotations (#607): a change on the open role, whatever its
+    /// generation or control.
+    Annotate(Change),
 }
 
 /// An Open's mode and families, parsed once: unique, required and optional
@@ -79,6 +84,8 @@ pub(super) struct Command {
 pub(super) enum Act {
     Acquire,
     Held(AuthorityIds, Held),
+    /// Set annotations, which names no authority (#607).
+    Annotate(Change),
 }
 
 /// An act under a named authority. Input owns its exact bytes.
@@ -171,7 +178,7 @@ fn header(request: &native::Request) -> Result<(u64, Parser), Failure> {
 type Parser = unsafe fn(&native::Request, Capacity) -> Result<(Operation, u64), Failure>;
 
 /// Every request this release performs, by tag.
-const PARSERS: [(u32, Parser); 11] = [
+const PARSERS: [(u32, Parser); 12] = [
     (native::OPEN, open_request),
     (native::LEAVE, leave),
     (native::KILL, kill),
@@ -183,6 +190,7 @@ const PARSERS: [(u32, Parser); 11] = [
     (native::ACKNOWLEDGE, acknowledge),
     (native::FOCUS, focus),
     (native::BREAK, break_request),
+    (native::SET_ANNOTATIONS, annotations::set_annotations),
 ];
 
 fn nonzero(generation: u64) -> Result<u64, Failure> {

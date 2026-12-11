@@ -17,6 +17,7 @@ use climon2_core::{
 use clipboard::clipboard;
 use std::mem;
 
+mod annotations;
 mod clipboard;
 
 /// Bytes every record is charged before its variable data: a delivered
@@ -101,6 +102,12 @@ pub(super) enum Metadata {
     /// know it (#94), and its final status when `status-v1` is selected
     /// (#95).
     Final(Command, Option<Status>),
+    /// The session's whole current annotations (#607): the initial record,
+    /// right after the Initial metadata, or a change.
+    Annotations {
+        initial: bool,
+        value: wire::Annotations,
+    },
 }
 
 /// What the session reports about its status, notifications and progress.
@@ -332,6 +339,8 @@ pub(super) enum Changed {
     },
     /// Acknowledge's (#95): whether pending attention became acknowledged.
     Acknowledged(bool),
+    /// Set annotations' (#607): whether a stored value changed.
+    Annotations(bool),
 }
 
 /// An effective status, its stored change time, exact, and the episode
@@ -577,8 +586,9 @@ impl Event {
     }
 
     /// Whether it is ordinary work, which may not use the progress reserve
-    /// (#99): a Display, Title changed, Notification, Progress changed or
-    /// Geometry. Every other record is protected progress.
+    /// (#99): a Display, Title changed, Notification, Progress changed,
+    /// Clipboard, Geometry or an annotations change (#607). Every other
+    /// record is protected progress.
     pub(super) fn ordinary(&self) -> bool {
         matches!(
             self,
@@ -587,6 +597,7 @@ impl Event {
                     | Metadata::Report(
                         Report::Notification(_) | Report::Progress(_) | Report::Clipboard(_)
                     )
+                    | Metadata::Annotations { initial: false, .. }
             ) | Self::Presentation(Presentation::Screen(
                 Screen::Display(..) | Screen::Geometry(..)
             ))
@@ -622,6 +633,7 @@ impl Metadata {
             Self::Title(title) => title.bytes(),
             Self::Report(report) => report.bytes(),
             Self::Final(command, _) => command.bytes(),
+            Self::Annotations { value, .. } => annotations::bytes(value),
         }
     }
 
@@ -648,6 +660,12 @@ impl Metadata {
                         command_result: command.native(),
                         status: available(*status),
                     },
+                },
+            ),
+            Self::Annotations { value, .. } => (
+                native::ANNOTATIONS,
+                native::RecordData {
+                    annotations: annotations::annotations(value),
                 },
             ),
         }
@@ -948,6 +966,10 @@ impl Changed {
             }
             Self::Acknowledged(changed) => {
                 response.result_tag = native::ACKNOWLEDGEMENT;
+                response.result.changed = u8::from(changed);
+            }
+            Self::Annotations(changed) => {
+                response.result_tag = native::ANNOTATIONS_RESULT;
                 response.result.changed = u8::from(changed);
             }
         }

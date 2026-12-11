@@ -180,6 +180,13 @@ fn viewing_off(success: Success) -> Option<Done> {
     viewed(success, false)
 }
 
+fn annotated(success: Success) -> Option<Done> {
+    match success {
+        Success::Annotations { changed } => Some(Done::Changed(Changed::Annotations(changed))),
+        _ => None,
+    }
+}
+
 fn acknowledged(success: Success) -> Option<Done> {
     match success {
         Success::Acknowledgement { changed } => Some(Done::Changed(Changed::Acknowledged(changed))),
@@ -196,6 +203,10 @@ impl Act {
                 input: None,
             },
             Self::Held(_, held) => held.expects(),
+            Self::Annotate(_) => Expects {
+                result: annotated,
+                input: None,
+            },
         }
     }
 
@@ -204,6 +215,7 @@ impl Act {
         match self {
             Self::Acquire => None,
             Self::Held(_, held) => held.family(),
+            Self::Annotate(_) => Some(Family::AnnotationsV1),
         }
     }
 
@@ -212,6 +224,7 @@ impl Act {
         match self {
             Self::Acquire => wire::Acquire { request_id }.to_frame(),
             Self::Held(authority, held) => held.frame(request_id, authority),
+            Self::Annotate(change) => wire::SetAnnotations::new(request_id, &change).to_frame(),
         }
     }
 }
@@ -465,8 +478,12 @@ pub(super) struct Stream {
     pending: Vec<Pending>,
     /// After the Open's success: what it selected.
     selected: Option<Selection>,
-    /// Whether the Initial metadata arrived.
+    /// Whether the initial barrier arrived: the Initial metadata and, with
+    /// `annotations-v1` selected, the Annotations changed right after it.
     synchronized: bool,
+    /// Between the Initial metadata and the initial annotations that must
+    /// follow it directly (#607).
+    awaiting_annotations: bool,
     /// Whether the command's final result is known, from the Initial
     /// metadata or a Command final.
     known: bool,
@@ -491,6 +508,7 @@ impl Stream {
             pending: Vec::new(),
             selected: None,
             synchronized: false,
+            awaiting_annotations: false,
             known: false,
             held: None,
         }
@@ -626,7 +644,7 @@ impl Stream {
         self.known
     }
 
-    /// Whether the Initial metadata arrived.
+    /// Whether the initial barrier arrived.
     pub(super) fn synchronized(&self) -> bool {
         self.synchronized
     }
@@ -634,9 +652,32 @@ impl Stream {
     /// One frame from the daemon; a connection-fatal error it reports
     /// fails the connection with the daemon's error.
     pub(super) fn receive(&mut self, frame: &Frame) -> Result<Effect, Fault> {
-        match ServerMessage::from_frame(frame).map_err(fatal)? {
+        let message = ServerMessage::from_frame(frame).map_err(fatal)?;
+        if self.awaiting_annotations {
+            return self.barrier(message);
+        }
+        match message {
             ServerMessage::Response(response) => self.respond(response),
             other => self.other(other),
+        }
+    }
+
+    /// The record right after the Initial metadata with `annotations-v1`
+    /// selected: the initial annotations, which complete the barrier, or
+    /// a daemon's fatal error; nothing else may come between (#607).
+    fn barrier(&mut self, message: ServerMessage) -> Result<Effect, Fault> {
+        match message {
+            ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value)) => {
+                self.awaiting_annotations = false;
+                self.synchronized = true;
+                let initial = Metadata::Annotations {
+                    initial: true,
+                    value,
+                };
+                Ok(Effect::Record(Event::Metadata(initial)))
+            }
+            ServerMessage::FatalError(wire::FatalError(error)) => Err(Fault::daemon(&error)),
+            _ => Err(UNEXPECTED),
         }
     }
 
@@ -655,6 +696,15 @@ impl Stream {
             ServerMessage::InitialMetadata(metadata) => self.initial(&metadata),
             ServerMessage::TitleChanged(changed) => self.changed(changed.title.as_deref()),
             ServerMessage::StatusChanged(changed) => self.status_changed(&changed),
+            ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value))
+                if self.reports(Family::AnnotationsV1) =>
+            {
+                let changed = Metadata::Annotations {
+                    initial: false,
+                    value,
+                };
+                Ok(Event::Metadata(changed))
+            }
             message => self.notice(message),
         }
     }
@@ -806,7 +856,7 @@ impl Stream {
     }
 
     fn awaiting_metadata(&self) -> bool {
-        self.selected.is_some() && !self.synchronized
+        self.selected.is_some() && !self.synchronized && !self.awaiting_annotations
     }
 
     /// A request's answer. It stays unanswered when its answer breaks the
@@ -889,7 +939,8 @@ impl Stream {
     fn initial(&mut self, metadata: &wire::InitialMetadata) -> Result<Event, Fault> {
         require(self.awaiting_metadata(), UNEXPECTED)?;
         let event = self.metadata(metadata)?;
-        self.synchronized = true;
+        self.awaiting_annotations = self.selects(Family::AnnotationsV1);
+        self.synchronized = !self.awaiting_annotations;
         self.known = metadata.command_result().is_some();
         Ok(event)
     }
