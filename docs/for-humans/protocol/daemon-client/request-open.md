@@ -42,8 +42,8 @@ This #63 amendment adds no frozen-hello field or plugin negotiation.
 Optional `annotations-v1` selects
 [Set annotations](request-set-annotations.md) and
 [Annotations changed](event-annotations-changed.md), which then follows
-Initial metadata directly with the current annotations; this #607 amendment
-is agreed, not implemented. Without it the session's
+Initial metadata directly with the current annotations (#607 amendment).
+Without it the session's
 [annotations](../../../../GLOSSARY.md#annotations) are unavailable and
 read-only.
 

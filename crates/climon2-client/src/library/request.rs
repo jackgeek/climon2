@@ -2,7 +2,9 @@
 //! queues is its own copy, never a caller buffer. Only the active argument
 //! member is read; inactive storage is ignored. Authority and geometry are
 //! parsed into core's wire types here, once (#94), as are Set viewing and
-//! Acknowledge (#95), and Break (#326).
+//! Acknowledge (#95), Break (#326) and Set annotations (#607).
+
+mod annotations;
 
 use super::{
     failure::{
@@ -13,7 +15,7 @@ use super::{
 };
 use climon2_core::{
     native::{self, Bytes, Tokens},
-    wire::{AuthorityIds, Counter, Families, Geometry, Mode, Requested},
+    wire::{AuthorityIds, Change, Counter, Families, Geometry, Mode, Requested},
 };
 use std::{mem, num::NonZeroU32, slice};
 
@@ -50,7 +52,7 @@ pub(super) enum Operation {
     Open(Open),
     /// Leave, naming the connection generation it leaves.
     Leave(u64),
-    /// A request on the opened role (#94), naming its generation.
+    /// A request on the opened role (#94).
     Command(Command),
     /// Kill, with the families its auxiliary connection requires (#96):
     /// unique, each relayed.
@@ -66,10 +68,12 @@ pub(super) struct Open {
     pub(super) requested: Requested,
 }
 
-/// A request on the opened role: the generation it names, and what it asks.
+/// A request on the opened role: the generation it names, none for Set
+/// annotations, which goes to the open role whatever its generation or
+/// control (#607), and what it asks.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Command {
-    pub(super) generation: u64,
+    pub(super) generation: Option<u64>,
     pub(super) act: Act,
 }
 
@@ -79,6 +83,8 @@ pub(super) struct Command {
 pub(super) enum Act {
     Acquire,
     Held(AuthorityIds, Held),
+    /// Set annotations, which names no authority (#607).
+    Annotate(Change),
 }
 
 /// An act under a named authority. Input owns its exact bytes.
@@ -171,7 +177,7 @@ fn header(request: &native::Request) -> Result<(u64, Parser), Failure> {
 type Parser = unsafe fn(&native::Request, Capacity) -> Result<(Operation, u64), Failure>;
 
 /// Every request this release performs, by tag.
-const PARSERS: [(u32, Parser); 11] = [
+const PARSERS: [(u32, Parser); 12] = [
     (native::OPEN, open_request),
     (native::LEAVE, leave),
     (native::KILL, kill),
@@ -183,6 +189,7 @@ const PARSERS: [(u32, Parser); 11] = [
     (native::ACKNOWLEDGE, acknowledge),
     (native::FOCUS, focus),
     (native::BREAK, break_request),
+    (native::SET_ANNOTATIONS, annotations::set_annotations),
 ];
 
 fn nonzero(generation: u64) -> Result<u64, Failure> {
@@ -193,6 +200,7 @@ fn nonzero(generation: u64) -> Result<u64, Failure> {
 
 /// A command on the role, charged `bytes`.
 fn command(generation: u64, act: Act, bytes: u64) -> (Operation, u64) {
+    let generation = Some(generation);
     (Operation::Command(Command { generation, act }), bytes)
 }
 

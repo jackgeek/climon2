@@ -19,7 +19,10 @@ windows_after_linux=false
 # main. Neither is gated on a push: one manual run gates a whole stack of
 # ticket branches from its top (owner decisions, 2026-11-27). A Stack W ticket
 # branch, monitor-links/win-*, adds the Windows gate, which runs only once the
-# Linux gate has passed, never at once (owner decisions, 2026-11-28).
+# Linux gate has passed, never at once (owner decisions, 2026-11-28). The TUI
+# redo feature (#845) lands the same way, on feature/monitor-ui-redo through
+# ticket branches named monitor-ui-redo/*, with no Windows exception (owner
+# decision, 2026-12-11).
 case "$REF" in
   refs/heads/monitor-links/win-*)
     gates=linux,windows
@@ -30,9 +33,14 @@ case "$REF" in
     gates=linux
     against=origin/feature/monitor-links
     ;;
+  refs/heads/monitor-ui-redo/*)
+    gates=linux
+    against=origin/feature/monitor-ui-redo
+    ;;
 esac
 case "$REF" in
-  refs/heads/monitor-links/* | refs/heads/feature/monitor-links)
+  refs/heads/monitor-links/* | refs/heads/feature/monitor-links \
+    | refs/heads/monitor-ui-redo/* | refs/heads/feature/monitor-ui-redo)
     if [[ "$EVENT" != workflow_dispatch ]]; then gates=; fi
     ;;
 esac

@@ -1,9 +1,9 @@
 # Set annotations
 
-**Status: agreed specification, not implemented
-([#607](https://github.com/jackgeek/climon2/issues/607)). Its declarations
-are in the [planned header](client-v1-planned.h), not yet in the shipped
-[header](client-v1.h); no client library accepts the tag yet.**
+**Status: implemented
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)). Its declarations
+are in the [header](client-v1.h).**
 The [monitor](../../../../GLOSSARY.md#sessions) changes a session's
 [annotations](../../../../GLOSSARY.md#annotations) through its
 [client](../../../../GLOSSARY.md#sessions). Use the [overview](../README.md),
@@ -30,9 +30,7 @@ without control characters, and a note of 1 to 4,096
 tab. The caller converts each carriage return and line feed pair to a line
 feed first.
 
-Until the planned members join `cm1_request`, the example copies the
-arguments into the argument union's storage, where `args.set_annotations`
-will name them:
+The example names the session and colours it:
 
 ```c
 static const uint8_t name[] = "api server";
@@ -43,7 +41,7 @@ set.name = (cm1_bytes){name, sizeof name - 1};
 cm1_request request = {0};
 request.tag = CM1_SET_ANNOTATIONS;
 request.request_id = 12;
-memcpy(&request.args, &set, sizeof set);
+request.args.set_annotations = set;
 return api->submit(communication, &request);
 ```
 

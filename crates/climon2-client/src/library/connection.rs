@@ -205,7 +205,9 @@ impl<'a> Driver<'a> {
         match request.operation {
             Operation::Open(open) => self.first(request.id, &open),
             Operation::Leave(generation) => self.leave(request.id, generation),
-            Operation::Command(command) => self.command(request.id, command),
+            Operation::Command(Command { generation, act }) => {
+                self.command(request.id, generation, act);
+            }
             Operation::Kill(required) => self.kill(request.id, required),
         }
     }
@@ -268,11 +270,13 @@ impl<'a> Driver<'a> {
         }
     }
 
-    /// Why a request naming `generation` cannot go on this role, if it
-    /// cannot: another generation, no role, or a Leave under way.
-    fn refusal(&self, generation: u64) -> Option<Fault> {
+    /// Why a request naming `generation`, if it names one, cannot go on
+    /// this role, if it cannot: another generation, no role, or a Leave
+    /// under way.
+    fn refusal(&self, generation: Option<u64>) -> Option<Fault> {
+        let stale = generation.is_some_and(|generation| generation != self.shared.generation());
         let refused = [
-            (generation != self.shared.generation(), STALE_GENERATION),
+            (stale, STALE_GENERATION),
             (
                 self.connection.is_none() || self.stream.leaving(),
                 INVALID_STATE,
@@ -284,15 +288,16 @@ impl<'a> Driver<'a> {
     }
 
     /// A command goes on the role unless refused; Focus needs `focus-v1`,
-    /// Set viewing and Acknowledge `status-v1` (#95).
-    fn command(&mut self, id: u64, command: Command) {
-        let unselected = !self.stream.supports(&command.act);
+    /// Set viewing and Acknowledge `status-v1` (#95), Set annotations,
+    /// which names no generation, `annotations-v1` (#607).
+    fn command(&mut self, id: u64, generation: Option<u64>, act: Act) {
+        let unselected = !self.stream.supports(&act);
         let refusal = self
-            .refusal(command.generation)
+            .refusal(generation)
             .or(unselected.then_some(UNSELECTED));
         match refusal {
             Some(fault) => self.reject(id, fault),
-            None => self.send_command(id, command.act),
+            None => self.send_command(id, act),
         }
     }
 
@@ -313,7 +318,7 @@ impl<'a> Driver<'a> {
     }
 
     fn leave(&mut self, id: u64, generation: u64) {
-        match self.refusal(generation) {
+        match self.refusal(Some(generation)) {
             Some(fault) => self.reject(id, fault),
             None => self.send_leave(Some(id)),
         }

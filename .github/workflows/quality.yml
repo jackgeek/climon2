@@ -13,8 +13,8 @@ name: Quality
 # GitHub shows each result on the pull request whose head is that commit.
 #
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
-# of the monitor links feature's branches has none; a manual run there gates a
-# stack of ticket branches from its top (#488). On a Stack W top that is the
+# of the monitor links or TUI redo feature's branches has none; a manual run
+# there gates a stack of ticket branches from its top (#488, #845). On a Stack W top that is the
 # Linux gate and then the Windows gate, which the windows-after-linux job runs
 # once the Linux gate has passed, never at once (#544).
 #

@@ -27,9 +27,11 @@ pub enum Family {
     BreakV1,
     /// Clipboard copies reported by value (#476).
     ClipboardV1,
+    /// A session's name, colour and note (#607).
+    AnnotationsV1,
 }
 
-const FAMILIES: [(Family, &str); 9] = [
+const FAMILIES: [(Family, &str); 10] = [
     (Family::DaemonWireV1, "daemon-wire-v1"),
     (Family::MonitorV1, "monitor-v1"),
     (Family::TitleV1, "title-v1"),
@@ -39,6 +41,7 @@ const FAMILIES: [(Family, &str); 9] = [
     (Family::FocusV1, "focus-v1"),
     (Family::BreakV1, "break-v1"),
     (Family::ClipboardV1, "clipboard-v1"),
+    (Family::AnnotationsV1, "annotations-v1"),
 ];
 
 impl Family {

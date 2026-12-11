@@ -44,8 +44,7 @@ unsupported families. This record has no member for the session's
 [annotations](../../../../GLOSSARY.md#annotations): with `annotations-v1`
 selected, an [Annotations changed](event-annotations-changed.md) follows this
 record directly, nothing between them, and the two form the initial barrier.
-Without it, annotations are unavailable and a client shows them read-only.
-That family is agreed, not implemented
+Without it, annotations are unavailable and a client shows them read-only
 ([#607](https://github.com/jackgeek/climon2/issues/607)).
 
 The report works while passive, background or revoked, without
