@@ -600,7 +600,7 @@ mod tests {
         let saved = crate::preferences::Preferences::read(
             &climon2_core::layout::HomeLayout::at(&home).unwrap(),
         );
-        assert_eq!(saved.choices().chrome, false);
+        assert!(!saved.choices().chrome);
         interface.collected();
         interface.show().unwrap();
     }
