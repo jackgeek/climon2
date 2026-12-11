@@ -1,6 +1,6 @@
 # Monitor toasts: placement, look and bell
 
-**Agreed specification, not implemented**, from
+**Agreed specification, mostly implemented**, from
 [Specify toast placement and colours](https://github.com/jackgeek/climon2/issues/612),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces the placement, shape and
@@ -13,6 +13,8 @@ defines the drawers and the status drawer, the
 [annotations editor](annotations.md) the status drawer grown downward to edit
 a session's name, colour and note
 ([owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)).
+Today's monitor shows every toast here except the link toasts, and does not
+yet narrow the viewport for a small sessions drawer.
 
 ## Terms
 

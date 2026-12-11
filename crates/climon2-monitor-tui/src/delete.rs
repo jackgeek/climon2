@@ -99,14 +99,15 @@ impl Confirmation {
 
     /// Draws the confirmation for `row` with `offer`, centred in `area`
     /// over whatever `buffer` holds there, its status label in its state's
-    /// style as `theme` draws it (#848).
+    /// style as `theme` draws it (#848). Returns where it drew it, which a
+    /// toast keeps clear of (#859).
     pub(crate) fn render(
         &self,
         (row, offer): (&View, Offer),
         area: Rect,
         theme: Theme,
         buffer: &mut Buffer,
-    ) {
+    ) -> Rect {
         // Each side has a border and a column of space.
         let room = usize::from(area.width.saturating_sub(4));
         let status = theme.label(row.state, &row.status);
@@ -127,6 +128,7 @@ impl Confirmation {
                     .padding(Padding::horizontal(1)),
             )
             .render(dialog, buffer);
+        dialog
     }
 
     /// Cancel, then the offer, the focused one reversed.
@@ -169,9 +171,9 @@ pub(crate) struct Asking<'a> {
 }
 
 impl Asking<'_> {
-    pub(crate) fn render(&self, area: Rect, theme: Theme, buffer: &mut Buffer) {
+    pub(crate) fn render(&self, area: Rect, theme: Theme, buffer: &mut Buffer) -> Rect {
         let asked = (self.row, self.offer);
-        self.confirmation.render(asked, area, theme, buffer);
+        self.confirmation.render(asked, area, theme, buffer)
     }
 }
 

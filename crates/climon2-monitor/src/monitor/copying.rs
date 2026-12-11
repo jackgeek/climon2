@@ -17,7 +17,7 @@ impl Monitor {
         let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
         let label = clipboard::named(&label, machine.as_deref());
         let Offered { label, hint } = self.clipboard.offer(id, copy, &label);
-        self.toasts.copied(label, hint);
+        self.toasts.copied(id, label, hint);
     }
 
     /// The session prefix+c copies from: the session list's highlighted

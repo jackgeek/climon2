@@ -3,6 +3,7 @@
 use super::*;
 
 mod input;
+mod notices;
 
 use input::asking;
 
@@ -33,6 +34,9 @@ pub(super) struct Interface {
     /// sent.
     query_clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
     asked: Instant,
+    /// The error slot's notice last raised as a toast while the drawers
+    /// are hidden (CHR-05).
+    said: Option<String>,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -46,9 +50,8 @@ type InputContext = (
 
 impl Device {
     /// The device a terminal `size` with the escape `prefix` and the key
-    /// bindings screen over `bindings` starts with, the saved `preferences`
-    /// in its key introduction, key hints on or off and a search of at most
-    /// `search` bytes.
+    /// bindings screen over `bindings` starts with, the saved `preferences`,
+    /// key hints on or off and a search of at most `search` bytes.
     fn new(
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
@@ -63,13 +66,14 @@ impl Device {
             bindings,
             screen,
             palette: command_palette::CommandPalette::new(offered.collect(), search),
-            introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
+            preferences,
             links: links::LinksDialog::new(prefix),
             selector: Selector::new(prefix, hints, search),
             deleting: None,
             host_focused: true,
             colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
             background,
+            machines: Vec::new(),
         }
     }
 }
@@ -77,7 +81,7 @@ impl Device {
 impl Device {
     /// The chrome as the preferences now hold it.
     fn chrome(&self) -> screen::Chrome {
-        chrome(self.introduction.preferences())
+        chrome(&self.preferences)
     }
 }
 
@@ -111,13 +115,15 @@ impl Interface {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
         let keymap = bindings.keymap().clone();
-        let bindings = KeyBindings::new(bindings, problem);
+        let bindings = KeyBindings::new(bindings, problem.clone());
         let mode = preferences.choices().key_mode.unwrap_or(keys.mode);
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
+        let timings = timings(config.tui());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -128,6 +134,7 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
+            toasts: timings,
         })?;
         let mut interface = Self {
             monitor,
@@ -148,8 +155,13 @@ impl Interface {
             queries: queries::Queries::default(),
             query_clock,
             asked,
+            said: None,
         };
-        interface.device.screen.items(items);
+        let screen = &mut interface.device.screen;
+        screen.toasts(toast_settings, toast_colours);
+        screen.items(items);
+        let problem = problem.map(|problem| format!("Saved key bindings: {problem}"));
+        interface.started(hints, problem);
         interface.show().map(|()| interface)
     }
 
@@ -253,7 +265,15 @@ impl Interface {
             .deleting
             .take()
             .filter(|confirmation| monitor.listed(confirmation.target()));
-        self.device.selector.update(&self.monitor.rows());
+        let rows = self.monitor.rows();
+        self.device.machines = rows
+            .iter()
+            .filter_map(|row| {
+                let machine = row.machine.as_deref()?;
+                (machine != library::LOCAL).then(|| (row.id.clone(), machine.to_owned()))
+            })
+            .collect();
+        self.device.selector.update(&rows);
         let hub = self.monitor.strip(None).is_some();
         self.device.selector.keep_strip(hub);
     }
@@ -280,7 +300,7 @@ impl Interface {
     /// Rings the host's bell for a toast, unless the saved `bell` choice is
     /// off (#849).
     fn ring(&mut self) {
-        if self.device.introduction.preferences().choices().bell {
+        if self.device.preferences.choices().bell {
             self.output.queue(BEL);
         }
     }
@@ -355,6 +375,7 @@ impl Interface {
         let titling = self.monitor.titling(now, &self.device);
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
+        let slot = self.slot(now, &rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
@@ -373,8 +394,8 @@ impl Interface {
                 theme: device.colours.theme(),
                 available: &available,
                 keys: &keys,
+                bell: device.preferences.choices().bell,
             },
-            introduction: &device.introduction,
             bindings: &device.bindings,
             links: &device.links,
             relays: &relays,
@@ -387,6 +408,7 @@ impl Interface {
             late: self.monitor.late(),
             notice: self.monitor.notice(now),
             toasts: self.monitor.toasts(),
+            colours: &device.colours,
             now,
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
@@ -396,6 +418,12 @@ impl Interface {
             tint: device.colours.tint(device.background),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
+        if self.device.screen.unplaced() {
+            self.ask(library::Action::Look(library::Look::Toast(
+                library::Toasting::Requeue,
+            )));
+        }
+        self.slot_notice(slot);
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())
@@ -427,6 +455,7 @@ impl Interface {
         if let Some(toast) = self.device.screen.written() {
             let events = self.monitor.titled(toast, Instant::now());
             self.deliver(events);
+            self.hinted();
         }
         if let Some(bytes) = self.device.screen.commit() {
             self.output.queue(&bytes);
@@ -441,6 +470,28 @@ impl Interface {
             return self.show();
         }
         Ok(())
+    }
+}
+
+impl Interface {
+    /// What the status drawer's error slot would show at `now` of the
+    /// selected session among `rows` (chrome.md, "In each monitor state").
+    fn slot(&self, now: Instant, rows: &[View]) -> Option<String> {
+        let session = self.monitor.session(rows)?;
+        let notice = self.monitor.notice(now);
+        screen::error(notice, session.error, self.monitor.late()).map(str::to_owned)
+    }
+}
+
+/// The toast timings `tui` sets (`tui.animation_ms`): with animations off
+/// a toast's border and fade are immediate, and only its hold lasts.
+fn timings(tui: &climon2_core::config::tui::TuiSettings) -> library::toast::Timings {
+    let ms = |ms: u16| Duration::from_millis(u64::from(ms) * u64::from(tui.animations));
+    let animation = &tui.animation_ms;
+    library::toast::Timings {
+        border: ms(animation.toast_border),
+        hold: Duration::from_millis(animation.toast_hold.into()),
+        fade: ms(animation.toast_fade),
     }
 }
 
@@ -509,6 +560,11 @@ mod tests {
     /// A terminal interface on an empty home in `directory`, as `c2
     /// monitor` starts it at 60x12, without a host.
     pub(super) fn started(directory: &std::path::Path) -> super::Interface {
+        started_with(directory, b"")
+    }
+
+    /// An interface started on `directory` with the settings `config`.
+    pub(super) fn started_with(directory: &std::path::Path, config: &[u8]) -> super::Interface {
         let layout = climon2_core::layout::HomeLayout::at(directory).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
@@ -517,7 +573,7 @@ mod tests {
             version: "0.1.0".parse().unwrap(),
             home: layout.clone(),
             executable: climon2_core::layout::ExecutableHome::new(directory).unwrap(),
-            config: climon2_core::config::MonitorConfig::parse(b"").unwrap(),
+            config: climon2_core::config::MonitorConfig::parse(config).unwrap(),
         };
         let started = super::Started {
             startup,
@@ -596,10 +652,8 @@ mod tests {
         let path = runtime.path.clone();
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        // The host takes the first attention report, and the key
-        // introduction closes.
+        // The host takes the first attention report.
         interface.output = super::Output::default();
-        interface.device.introduction.close();
         interface.show().unwrap();
         assert!(interface.hand_on().unwrap(), "the first frame");
         let first = String::from_utf8_lossy(interface.output.pending()).into_owned();

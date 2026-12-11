@@ -158,9 +158,10 @@ impl Interface {
     /// Whether the shown toast takes `mouse`, outside any gesture; a click
     /// it takes dismisses it.
     fn toasted(&mut self, mouse: Mouse) -> bool {
-        let (idle, area) = (self.gestures.idle(), self.device.screen.overlay());
-        let shown = self.monitor.toasts().shown();
-        let taken = toast::take(shown, mouse, idle, area);
+        let idle = self.gestures.idle();
+        let shown = self.monitor.toasts().shown().is_some();
+        let drawn = self.device.screen.toasted().filter(|_| shown);
+        let taken = toast::take(drawn, mouse, idle);
         if let Some(look) = taken.asks() {
             self.ask(library::Action::Look(look));
         }
@@ -252,7 +253,7 @@ impl Interface {
     /// A command a key ran (#851): nothing, its key used up, unless the
     /// library says it can run now; then its library action, or what this
     /// interface does for it.
-    fn command(&mut self, command: Command) -> Option<Ending> {
+    pub(super) fn command(&mut self, command: Command) -> Option<Ending> {
         let context = self.device.context();
         self.run(command, &context)
     }
@@ -306,23 +307,24 @@ impl Interface {
         }
         self.mode = mode;
         self.router.switch(mode);
-        let choice = preferences::Choice::KeyMode(mode);
-        self.device.introduction.choose(choice);
+        self.choose(preferences::Choice::KeyMode(mode));
     }
 
     /// Turns chrome or hidden drawers on or off, saves it, and resizes the
-    /// selected session to the area that leaves it (CHR-03, CHR-04).
+    /// selected session to the area that leaves it (CHR-03, CHR-04);
+    /// chrome toggled while the drawers are hidden says so (#859).
     fn toggle(&mut self, switch: preferences::Switch) {
         let chrome = self.device.chrome();
         let on = match switch {
             preferences::Switch::Chrome => !chrome.on,
             _ => !chrome.hidden,
         };
-        self.device
-            .introduction
-            .choose(preferences::Choice::Switch(switch, on));
+        self.choose(preferences::Choice::Switch(switch, on));
         self.device.screen.chrome(self.device.chrome());
         self.ask(library::Action::Drive(Drive::Resize));
+        if switch == preferences::Switch::Chrome {
+            self.chrome_toggled();
+        }
     }
 
     /// A command that opens a drawer first brings back every hidden one
@@ -384,8 +386,8 @@ impl Interface {
         self.run(ran.command, &ran.over)
     }
 
-    /// Input no application takes goes to the key introduction while it is
-    /// open, otherwise to the open selector; outside them the take-control
+    /// Input no application takes goes to the open key bindings screen,
+    /// links dialog or selector; outside them the take-control
     /// key takes control, and anything else is discarded, never kept for
     /// later. Inside a modal the take-control key does nothing.
     fn under_palette(&mut self, input: &Routed) -> Option<Ending> {
@@ -398,9 +400,7 @@ impl Interface {
 
     /// Input for what is open below the key bindings screen, if anything.
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
-        if self.device.introduction.is_open() {
-            self.introduction_input(input);
-        } else if self.device.links.is_open() {
+        if self.device.links.is_open() {
             self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
@@ -434,16 +434,7 @@ impl Interface {
         let keymap = self.device.bindings.keymap().clone();
         self.router.rebind(keymap.clone());
         self.device.screen.rehint(&keymap);
-        self.device.introduction.rebind(keymap.clone());
         self.keymap = keymap;
-    }
-
-    /// The key introduction takes keys only: pastes and mouse reports are
-    /// discarded while it is open.
-    fn introduction_input(&mut self, input: &Routed) {
-        if let Routed::Key(key) = input {
-            self.device.introduction.key(key);
-        }
     }
 
     /// Input for the open links dialog: what it asks for, the library does,
@@ -551,7 +542,7 @@ type Handler = fn(&mut Interface) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 11] = [
+const HANDLERS: [(ConsumerCommand, Handler); 12] = [
     (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
     (ConsumerCommand::Palette, |interface| {
         let over = interface.device.context();
@@ -594,6 +585,10 @@ const HANDLERS: [(ConsumerCommand, Handler); 11] = [
         interface.toggle(preferences::Switch::DrawersHidden);
         None
     }),
+    (ConsumerCommand::Bell, |interface| {
+        interface.toggle_bell();
+        None
+    }),
 ];
 
 #[cfg(test)]
@@ -615,15 +610,7 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
-        let saved = |interface: &super::Interface| {
-            interface
-                .device
-                .introduction
-                .preferences()
-                .choices()
-                .key_mode
-        };
+        let saved = |interface: &super::Interface| interface.device.preferences.choices().key_mode;
         for (typed, mode) in [
             (&b"\x1d2"[..], KeyMode::Prefixed),
             (b"\x1d2", KeyMode::Prefixed),
@@ -670,7 +657,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         interface.show().unwrap();
         let screen = &interface.device.screen;
         let cols = screen.desire().unwrap().cols;
@@ -703,11 +689,10 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         let chrome = Command::Consumer(ConsumerCommand::Chrome);
         let hide = Command::Consumer(ConsumerCommand::HideDrawers);
         let state = |interface: &super::Interface| {
-            let choices = interface.device.introduction.preferences().choices();
+            let choices = interface.device.preferences.choices();
             let screen = &interface.device.screen;
             let rows = screen.desire().map(|size| size.rows);
             (screen.top(), rows, choices.chrome, choices.drawers_hidden)
@@ -748,7 +733,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         interface.input(b"\x1d?").unwrap();
         assert!(interface.device.bindings.is_open());
         assert_eq!(
@@ -789,7 +773,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         let modal = |interface: &super::Interface| interface.device.context().modal;
         interface.input(b"\x10").unwrap();
         assert_eq!(modal(interface), Some(Modal::Palette));
@@ -825,7 +808,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         let take = super::Routed::Key(Key::Bytes(b"t".to_vec()));
         let other = super::Routed::Key(Key::Bytes(b"u".to_vec()));
         let focus = super::Routed::Focus(true);
@@ -853,7 +835,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         let escape = b"\x1b\x1b[I";
         interface.input(b"\x1dl").unwrap();
         assert!(interface.device.links.is_open());
@@ -864,7 +845,10 @@ mod tests {
         interface.input(b"\x1dg").unwrap();
         assert!(!interface.device.selector.is_open(), "the dialog owns keys");
         interface.input(b"\x1d?").unwrap();
-        assert!(!interface.device.introduction.is_open(), "no help over it");
+        assert!(
+            !interface.device.bindings.is_open(),
+            "no key bindings over it"
+        );
         interface.input(b"p").unwrap();
         interface.input(escape).unwrap();
         assert!(interface.device.links.is_open(), "Escape left the form");

@@ -378,8 +378,8 @@ Sources: [keys](keys.md). Agreed, not implemented. These replace the
 
 ## Toasts (redesigned interface)
 
-Sources: [toasts](toasts.md). Agreed, not implemented. NOT-02 and CFG-01 are
-[amended](#retired-and-amended-scenarios) to match.
+Sources: [toasts](toasts.md). Agreed; implemented apart from the link toasts.
+NOT-02 and CFG-01 are [amended](#retired-and-amended-scenarios) to match.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|

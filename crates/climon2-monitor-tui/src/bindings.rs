@@ -263,9 +263,11 @@ impl KeyBindings {
     }
 
     /// Draws the screen in `area`, below the top row, while it is open.
-    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer) {
+    /// Returns where it drew the capture prompt and any confirmation, which
+    /// a toast keeps clear of (#859).
+    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer) -> Vec<Rect> {
         if !self.open {
-            return;
+            return Vec::new();
         }
         let width = u16::try_from(u32::from(area.width) * 4 / 5).unwrap_or(area.width);
         let room = usize::from(area.height.saturating_sub(3).max(1));
@@ -304,7 +306,17 @@ impl KeyBindings {
                     .padding(Padding::horizontal(1)),
             )
             .render(boxed, buffer);
-        self.confirmation(area, buffer);
+        let capturing = matches!(self.state, State::Capturing(_));
+        let prompt = Rect {
+            y: boxed.bottom().saturating_sub(2),
+            height: 1,
+            ..boxed
+        };
+        let prompt = capturing.then_some(prompt.intersection(boxed));
+        prompt
+            .into_iter()
+            .chain(self.confirmation(area, buffer))
+            .collect()
     }
 
     /// `Enhanced keys` or `Legacy keys`, and the prefix.
@@ -402,8 +414,8 @@ impl KeyBindings {
         cut.then(|| format!("Direct: {direct}  Prefixed: {prefixed}"))
     }
 
-    /// The open confirmation, centred over the screen.
-    fn confirmation(&self, area: Rect, buffer: &mut Buffer) {
+    /// The open confirmation, centred over the screen: where it drew it.
+    fn confirmation(&self, area: Rect, buffer: &mut Buffer) -> Option<Rect> {
         let (title, question, confirm, focused) = match &self.state {
             State::Replacing(capture, replace) => (
                 " Replace key ",
@@ -417,7 +429,7 @@ impl KeyBindings {
                 "[ Reset all ]",
                 *reset,
             ),
-            _ => return,
+            _ => return None,
         };
         let width = area.width.saturating_sub(4).min(60);
         let text_width = usize::from(width.saturating_sub(4)).max(1);
@@ -442,6 +454,7 @@ impl KeyBindings {
                     .padding(Padding::horizontal(1)),
             )
             .render(dialog, buffer);
+        Some(dialog)
     }
 }
 

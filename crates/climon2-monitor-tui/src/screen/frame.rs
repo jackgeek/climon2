@@ -10,7 +10,7 @@ impl Screen {
     }
 
     /// The status drawer or bar, then the selected session's canvas or the
-    /// body below it, under the selector and then the key introduction while
+    /// body below it, under the selector and the other modal elements while
     /// they are open, and any toast over them all. Too small a host shows
     /// only why, in its top row.
     pub(super) fn frame(&mut self, scene: &Scene<'_>) -> Frame {
@@ -24,18 +24,22 @@ impl Screen {
         let search = scene
             .selector
             .render((scene.rows, theme), strip, self.menu(), &mut buffer);
+        let mut clear = Vec::new();
         if let Some(asking) = &scene.asking {
-            asking.render(below, theme, &mut buffer);
+            clear.push(asking.render(below, theme, &mut buffer));
         }
-        scene
-            .links
-            .render((scene.relays, theme), below, &mut buffer);
-        scene.bindings.render(below, &mut buffer);
-        scene.introduction.render(below, &mut buffer, scene.mode);
+        clear.extend(
+            scene
+                .links
+                .render((scene.relays, theme), below, &mut buffer),
+        );
+        clear.extend(scene.bindings.render(below, &mut buffer));
         let query = scene
             .palette
             .render(&scene.palette_look, below, &mut buffer);
-        toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
+        clear.extend(scene.palette.query_line(below));
+        self.clear = clear;
+        self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
         Frame {
             buffer,
@@ -131,10 +135,9 @@ impl Screen {
 
     /// The body with nothing selected, centred: its [`state`], then any
     /// [`incomplete`] discovery under it, so a list is never presented as
-    /// complete. With key hints off, it names any problem with the saved
-    /// choice where its hint would be: a diagnostic, not a hint.
+    /// complete. A problem with the saved choices is a notice toast (#859).
     fn body(&self, scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
-        let note = self.hint.as_deref().or(scene.introduction.problem());
+        let note = self.hint.as_deref();
         let incomplete = incomplete(scene.incomplete, scene.late);
         let state = state(scene.notice, scene.progress.as_deref(), scene.rows);
         let lines: Vec<_> = std::iter::once(state)
@@ -188,9 +191,33 @@ impl Screen {
     }
 }
 
+impl Screen {
+    /// Draws the shown toast where it sits now, if it has room and a clear
+    /// spot (toasts.md, "Placement"), and says where; a toast with neither
+    /// is left out and noted, to go back to the queue (TST-04).
+    fn toast(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) -> Option<Rect> {
+        let showing = scene.toasts.showing(scene.now);
+        self.unplaced = false;
+        let showing = showing?;
+        let machine = showing.toast.session.as_ref().and_then(|id| {
+            let row = scene.rows.iter().find(|row| row.id == *id)?;
+            row.machine
+                .as_deref()
+                .filter(|machine| *machine != climon2_monitor::LOCAL)
+        });
+        let lines = toast::lines(showing.toast, machine);
+        let rect = self.place(&lines);
+        self.unplaced = rect.is_none();
+        let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
+        let rect = rect?;
+        toast::render((&showing, &lines), rect, (colour, scene.colours), buffer);
+        Some(rect)
+    }
+}
+
 /// The host cursor: the palette query's while it is open, the search's
 /// while the selector is open, otherwise the selected session's while the
-/// host has room for it; none while the key introduction or the Delete
+/// host has room for it; none while the key bindings screen or the Delete
 /// confirmation covers them.
 fn shown_cursor(
     scene: &Scene<'_>,
@@ -202,7 +229,7 @@ fn shown_cursor(
     } else {
         session
     };
-    let modal = scene.introduction.is_open() || scene.bindings.is_open();
+    let modal = scene.bindings.is_open();
     cursor.filter(|_| !modal && scene.asking.is_none())
 }
 
@@ -478,30 +505,29 @@ mod tests {
 
     /// What a host `cols` by 4 receives of `model`'s session in one frame:
     /// whether its keypad is in application mode, and the cursor, under the
-    /// selector or the key introduction when they are open.
+    /// selector or the key bindings screen when they are open.
     fn received(
         cols: u16,
         model: &Model,
         selector: bool,
-        introduction: bool,
+        screen_open: bool,
     ) -> (bool, Option<HostCursor>) {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let preference = crate::preferences::Preferences::read(&layout);
-        let mut key_introduction = KeyIntroduction::new(prefix, keymap("t"), preference, false);
-        if introduction {
-            key_introduction.open();
-        }
         let mut screen = Screen::new(TerminalSize { cols, rows: 4 }, &keymap("t"), false);
         let mut list = Selector::new(prefix, false, 4096);
         if selector {
             list.open(&[], None, screen.overlay());
         }
         let id = id();
-        let toasts = Toasts::new();
+        let toasts = Toasts::default();
+        let colours = crate::theme::Colours::new(None);
         let links = crate::links::LinksDialog::new(prefix);
-        let bindings = crate::bindings::tests::closed(&layout);
+        let mut bindings = crate::bindings::tests::closed(&layout);
+        if screen_open {
+            bindings.open();
+        }
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
         let scene = Scene {
             palette: &palette,
@@ -509,8 +535,8 @@ mod tests {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
+                bell: true,
             },
-            introduction: &key_introduction,
             bindings: &bindings,
             links: &links,
             relays: &[],
@@ -523,6 +549,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
+            colours: &colours,
             now: instant(),
             session: Some(Session {
                 id: &id,
@@ -555,14 +582,12 @@ mod tests {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let preference = crate::preferences::Preferences::read(&layout);
-        let mut introduction = KeyIntroduction::new(prefix, keymap("t"), preference, true);
-        introduction.close();
         let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
         screen.chrome(chrome);
         let list = Selector::new(prefix, false, 4096);
         let id = id();
-        let toasts = Toasts::new();
+        let toasts = Toasts::default();
+        let colours = crate::theme::Colours::new(None);
         let links = crate::links::LinksDialog::new(prefix);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -573,8 +598,8 @@ mod tests {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
+                bell: true,
             },
-            introduction: &introduction,
             links: &links,
             relays: &[],
             rows: &[],
@@ -586,6 +611,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
+            colours: &colours,
             now: instant(),
             session: Some(Session {
                 id: &id,
