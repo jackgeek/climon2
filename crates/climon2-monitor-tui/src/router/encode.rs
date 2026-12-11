@@ -44,7 +44,9 @@ impl Routed {
             | Self::Paste(_)
             | Self::Mouse(_)
             | Self::Focus(_)
-            | Self::Colour(_) => {}
+            | Self::Colour(_)
+            | Self::Answer(_)
+            | Self::Captured(..) => {}
             Self::Key(key) => key.encode(modes, out),
             Self::Unknown(prefix, key) => {
                 out.push(*prefix);

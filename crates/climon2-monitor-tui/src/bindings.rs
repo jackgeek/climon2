@@ -97,6 +97,17 @@ fn commands() -> Vec<Command> {
     commands
 }
 
+/// The key `input` is, as the host sent it, and the key it names: decoded
+/// by the router for a captured key, which on a kitty host tells apart
+/// keys legacy bytes cannot (#854).
+fn named(input: &Routed) -> Option<(&HostKey, Option<Key>)> {
+    match input {
+        Routed::Key(key) => Some((key, keys::decode(key))),
+        Routed::Captured(key, named) => Some((key, *named)),
+        _ => None,
+    }
+}
+
 impl KeyBindings {
     /// The screen over `bindings`, closed, with the saved file's `problem`
     /// to show when it first opens.
@@ -117,7 +128,6 @@ impl KeyBindings {
     }
 
     /// Whether the host's keys are enhanced: the kitty keyboard protocol.
-    #[allow(dead_code)] // The host queries (#854) tell it.
     pub(crate) fn enhance(&mut self, enhanced: bool) {
         self.enhanced = enhanced;
     }
@@ -145,13 +155,13 @@ impl KeyBindings {
     /// Input while it is open; pastes and mouse reports do nothing, and a
     /// paste is never captured. Returns whether the keys changed.
     pub(crate) fn input(&mut self, input: &Routed) -> bool {
-        let Routed::Key(key) = input else {
+        let Some((key, named)) = named(input) else {
             return false;
         };
         let message = self.message.take();
         match std::mem::replace(&mut self.state, State::Browsing) {
             State::Browsing => self.browse(key, message),
-            State::Capturing(_) => self.capture(key),
+            State::Capturing(_) => self.capture(key, named),
             State::Replacing(capture, replace) => self.replacing(key, capture, replace),
             State::ResettingAll(reset) => self.resetting(key, reset),
         }
@@ -196,15 +206,12 @@ impl KeyBindings {
 
     /// A key to capture: Escape cancels, a refused key says why and
     /// capture goes on, a key another command has asks first.
-    fn capture(&mut self, key: &HostKey) -> bool {
+    fn capture(&mut self, key: &HostKey, named: Option<Key>) -> bool {
         if *key == HostKey::Escape {
             return false;
         }
         let command = self.highlighted();
-        match self
-            .bindings
-            .check(command, keys::decode(key), self.enhanced)
-        {
+        match self.bindings.check(command, named, self.enhanced) {
             Err(refusal) => {
                 self.state = State::Capturing(Some(refusal.to_string()));
                 false
@@ -813,6 +820,31 @@ pub(crate) mod tests {
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
         let palette = Command::by_id("palette").unwrap();
         assert_eq!(screen.keymap().keys(palette).len(), 2);
+    }
+
+    /// KEY-09 (pure supplement, #854): on a kitty host the screen binds the
+    /// key the router decoded, not what its legacy bytes would name.
+    #[test]
+    fn key_09_a_kitty_host_captures_the_key_it_names() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.enhance(true);
+        screen.open();
+        highlight(&mut screen, "attention.jump");
+        screen.input(&bytes(ENTER));
+        let named = Key::parse("Ctrl+Shift+S").unwrap();
+        assert!(screen.input(&Routed::Captured(
+            HostKey::Bytes(b"\x13".to_vec()),
+            Some(named)
+        )));
+        let jump = Command::by_id("attention.jump").unwrap();
+        let shown: Vec<String> = screen
+            .keymap()
+            .keys(jump)
+            .iter()
+            .map(|(key, _)| key.to_string())
+            .collect();
+        assert_eq!(shown, ["J", "Ctrl+Shift+S"]);
     }
 
     /// KEY-09: Enter captures a key: refused keys say why and capture

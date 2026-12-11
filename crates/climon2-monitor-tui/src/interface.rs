@@ -27,6 +27,12 @@ pub(super) struct Interface {
     frames: Frames,
     /// What the host has been handed and not yet taken (#285).
     output: Output,
+    /// What the answers to the monitor's own host queries turned on (#854).
+    queries: queries::Queries,
+    /// The clock the wait for those answers runs on, and when they were
+    /// sent.
+    query_clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    asked: Instant,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -87,6 +93,9 @@ fn chrome(preferences: &preferences::Preferences) -> screen::Chrome {
 
 impl Interface {
     pub(super) fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
+        // The queries went as the host was entered, just before.
+        let query_clock = query_clock();
+        let asked = query_clock.now();
         let Started {
             startup,
             preferences,
@@ -135,6 +144,9 @@ impl Interface {
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
+            queries: queries::Queries::default(),
+            query_clock,
+            asked,
         };
         interface.show().map(|()| interface)
     }
@@ -202,11 +214,14 @@ impl Interface {
 
     /// Handles the next host event, then, unless it ends the monitor, what
     /// the library collected meanwhile, and writes what the host takes of
-    /// the frame.
+    /// the frame. Every release undoes what the answers turned on so far,
+    /// even after a failure (#854).
     fn step(&mut self, host: &mut Host) -> io::Result<Option<Ending>> {
         let event = host.next(&self.output)?;
         let read = matches!(event, Event::Input(_));
-        let ending = self.handle(event)?;
+        let ending = self.handle(event);
+        host.restores(self.queries.restore());
+        let ending = ending?;
         if ending.is_none() {
             self.turn(host, read)?;
         }
@@ -217,6 +232,7 @@ impl Interface {
     /// library, the frame, if one is due or `read` asks for it at once, and
     /// what the host takes of it.
     fn turn(&mut self, host: &mut Host, read: bool) -> io::Result<()> {
+        self.expire();
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
@@ -329,6 +345,8 @@ impl Interface {
     /// macOS terminal does, would wait for a whole frame to be drawn for
     /// each write (#419). Once it is painted, the library learns that too.
     fn show(&mut self) -> io::Result<()> {
+        #[cfg(feature = "test-hooks")]
+        self.enhanced_faults()?;
         let now = Instant::now();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
@@ -431,6 +449,29 @@ fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Optio
     row.machine
         .as_deref()
         .filter(|machine| *machine != library::LOCAL)
+}
+
+impl Interface {
+    /// Once the kitty flag's push has reached the host, the
+    /// `kitty-panic` and `kitty-draw` faults panic or fail a draw, so the
+    /// packaged monitor shows that both pop the flag (TRM-08).
+    #[cfg(feature = "test-hooks")]
+    fn enhanced_faults(&self) -> io::Result<()> {
+        if self.queries.enhanced() && self.output.idle() {
+            library::hooks::panic("kitty-panic");
+            library::hooks::fail("kitty-draw")?;
+        }
+        Ok(())
+    }
+}
+
+/// The clock the wait for the host's answers runs on: the system's, or in
+/// a test build the one a packaged scenario moves on (#854).
+fn query_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::query_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
 }
 
 /// The clock the relays' links run on: the system's, or in a test build

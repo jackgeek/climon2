@@ -9,7 +9,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{AnsiColor, Cell, Color, Terminal};
+use climon2_test_term::{AnsiColor, Cell, Color, Options, Terminal, give_up};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -31,8 +31,6 @@ const COLS: u16 = 120;
 const ESCAPE: &str = "\x1b\x1b[I";
 /// A low-contrast host: bright black `#303030` on a black background.
 const UNREADABLE: &str = "\x1b]4;8;rgb:3030/3030/3030\x1b\\\x1b]11;rgb:0000/0000/0000\x07";
-/// A host whose bright black, `#909090`, reads on black.
-const READABLE: &str = "\x1b]4;8;rgb:9090/9090/9090\x07";
 
 /// How the state table draws each label: its colour, bold and inverted
 /// (docs/tui/colours.md, "Session state colours").
@@ -289,62 +287,80 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     leave(&package, &mut terminal);
 }
 
-/// CHR-09 (Monitor, #848): the first frame paints at once in bright black
-/// without any reply; a readable bright black reply changes nothing; a
-/// reply showing bright black unreadable on the background, however late,
-/// draws the bright black label in the default foreground, leaving other
-/// labels alone, and a readable reply after it brings bright black back.
-/// No cell is ever dim.
-#[test]
-fn chr_09_an_unreadable_bright_black_label_takes_the_default_foreground() {
+/// The monitor's general log so far.
+fn monitor_log(package: &Package) -> String {
+    let logs = package.logs().into_iter().filter(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        name.starts_with("monitor-")
+    });
+    logs.map(|path| fs::read_to_string(path).unwrap()).collect()
+}
+
+/// A host whose bright black, `#303030`, is unreadable on its black
+/// background, and one whose bright black, `#909090`, reads on it.
+const UNREADABLE_HOST: &[(usize, [u8; 3])] = &[(8, [0x30; 3]), (257, [0; 3])];
+const READABLE_HOST: &[(usize, [u8; 3])] = &[(8, [0x90; 3]), (257, [0; 3])];
+
+/// A monitor on a host answering its colour queries with `colours`,
+/// listing a live session and a lost one; once the host's answers are in,
+/// `late` arrives, then a search for the lost one. Its `Disconnected`
+/// label is then drawn in `wanted`, and the live one in its own colour,
+/// with nothing dim.
+fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], late: &str, wanted: Color) {
     let package = Package::new();
     without_introduction(&package);
     let working = "printf '\\033]7501;state=working\\033\\\\'";
     kept(&package, "alive", working, ":");
     let lost = kept(&package, "lost", ":", ":");
-    let mut terminal = monitor(&package, "");
+    let options = Options {
+        colours,
+        ..Options::default()
+    };
+    let bash = Path::new("/bin/bash");
+    let mut terminal = support::outer_with(&package, bash, "c2 monitor", (ROWS, COLS), options);
     terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    give_up::wait_for("the host's answers", || {
+        monitor_log(&package)
+            .contains("host queries answered")
+            .then_some(())
+    });
     terminal.send("\x1dg").unwrap();
     until(&terminal, "lost", |terminal| {
         row_of(terminal, "lost").is_some()
     });
     lose(&package, &lost);
     let alive = label_drawn(&terminal, "alive", live);
-    label_drawn(&terminal, "lost", |status| status == "Disconnected");
-    let lost_drawn = |terminal: &Terminal, colour: Color| {
-        row_of(terminal, "lost").is_some_and(|(row, column, status)| {
-            let wanted = ((colour, false, false), false);
-            status == "Disconnected" && labelled(terminal, (row, column), &status, wanted)
-        })
-    };
-    let gray = Color::Ansi(AnsiColor::BrightBlack);
-
-    // Readable: nothing changes, as a search typed after the replies
-    // then shows.
-    terminal
-        .send(format!("{READABLE}\x1b]11;rgb:0/0/0\x07lost"))
-        .unwrap();
-    until(&terminal, "the search", |terminal| {
+    until(&terminal, "lost disconnected", |terminal| {
+        row_of(terminal, "lost").is_some_and(|(_, _, status)| status == "Disconnected")
+    });
+    terminal.send(format!("{late}lost")).unwrap();
+    until(&terminal, "lost alone", |terminal| {
         row_of(terminal, "alive").is_none() && row_of(terminal, "lost").is_some()
     });
-    assert!(lost_drawn(&terminal, gray), "{}", terminal.screen());
-    terminal.send("\x7f".repeat(4)).unwrap();
-    until(&terminal, "alive", |terminal| {
-        row_of(terminal, "alive").is_some()
+    until(&terminal, &format!("lost in {wanted:?}"), |terminal| {
+        row_of(terminal, "lost").is_some_and(|(row, column, status)| {
+            let drawn = ((wanted, false, false), false);
+            status == "Disconnected" && labelled(terminal, (row, column), &status, drawn)
+        })
     });
-
-    terminal.send(UNREADABLE).unwrap();
-    until(&terminal, "lost in the default foreground", |terminal| {
-        lost_drawn(terminal, Color::Default)
-    });
-    label_drawn(&terminal, "alive", |status| status == alive || live(status));
     assert!(nothing_dim(&terminal), "{}", terminal.screen());
-
-    terminal.send(READABLE).unwrap();
-    until(&terminal, "lost in bright black again", |terminal| {
-        lost_drawn(terminal, gray)
-    });
+    terminal.send("\x7f".repeat(4)).unwrap();
+    label_drawn(&terminal, "alive", |status| status == alive || live(status));
     leave(&package, &mut terminal);
+}
+
+/// CHR-09 and TRM-07 (Monitor, #848, #854): the first frame paints at once
+/// in bright black; a host whose answers show bright black unreadable on
+/// its background has the bright black label drawn in the default
+/// foreground, leaving other labels alone; a readable answer, no answer,
+/// and an unreadable one after the wait for the answers ended, which turns
+/// nothing on, leave it bright black. No cell is ever dim.
+#[test]
+fn chr_09_an_unreadable_bright_black_label_takes_the_default_foreground() {
+    let gray = Color::Ansi(AnsiColor::BrightBlack);
+    lost_label_drawn(UNREADABLE_HOST, "", Color::Default);
+    lost_label_drawn(READABLE_HOST, "", gray);
+    lost_label_drawn(&[], UNREADABLE, gray);
 }
 
 /// CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a

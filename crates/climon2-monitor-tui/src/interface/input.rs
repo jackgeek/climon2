@@ -35,9 +35,12 @@ impl Interface {
         Ok(ending)
     }
 
-    /// Pastes, mouse reports and host focus reports bypass keys.
+    /// Pastes, mouse reports, host focus reports and the answers to the
+    /// monitor's own queries bypass keys. A colour answer after the wait
+    /// for them is dropped, as any late answer is (#854).
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
-        let Some(routed) = self.device.reported(routed) else {
+        let routed = self.unanswered(routed);
+        let Some(routed) = routed.and_then(|routed| self.device.reported(routed)) else {
             return Ok(None);
         };
         match routed {
@@ -45,6 +48,49 @@ impl Interface {
             Routed::Mouse(mouse) => self.mouse(mouse, typed),
             keyed => self.keyed(keyed, typed),
         }
+    }
+
+    /// Takes an answer to the monitor's own queries, and drops a colour
+    /// answer after the wait; gives back anything else.
+    fn unanswered(&mut self, routed: Routed) -> Option<Routed> {
+        match routed {
+            Routed::Answer(answer) => {
+                self.answered(answer);
+                None
+            }
+            Routed::Colour(_) if !self.queries.waiting() => None,
+            routed => Some(routed),
+        }
+    }
+
+    /// Turns on what `answer` reports during the wait, and logs the wait's
+    /// end: the kitty flag's push, the router reading kitty keys after it
+    /// and the key bindings screen saying so, or Alt-sends-Escape.
+    fn answered(&mut self, answer: queries::Answer) {
+        let waiting = self.queries.waiting();
+        self.output.queue(self.queries.heard(answer));
+        let enhanced = self.queries.enhanced();
+        self.device.bindings.enhance(enhanced);
+        if enhanced {
+            self.router.enhance();
+        }
+        if waiting && !self.queries.waiting() {
+            self.queries_ended("host queries answered");
+        }
+    }
+
+    /// Ends the wait for the answers once it has lasted 1 second.
+    pub(super) fn expire(&mut self) {
+        let waited = self.query_clock.now().saturating_duration_since(self.asked);
+        if self.queries.expire(waited) {
+            self.queries_ended("host queries unanswered after 1 s");
+        }
+    }
+
+    /// Logs what the answers turned on for the rest of the run.
+    fn queries_ended(&self, why: &str) {
+        let (kitty, alt) = (self.queries.enhanced(), self.queries.alt_sends_escape());
+        tracing::info!(kitty, alt_sends_escape = alt, "{why}");
     }
 
     /// A paste is data for the target that took input when it began, which

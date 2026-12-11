@@ -161,7 +161,11 @@ fn a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
         shown.settle();
         let title = shown.terminal.title().unwrap_or_default();
         assert!(!title.contains("tle-"), "{}: titled {title:?}", shown.name);
-        assert!(shown.terminal.host_requests().is_empty(), "{}", shown.name);
+        assert!(
+            support::others_requests(&shown.terminal).is_empty(),
+            "{}",
+            shown.name
+        );
     });
 }
 
@@ -227,7 +231,7 @@ fn a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
         shown.shows("copying");
         shown.shows("copied");
         shown.settle();
-        let requests = shown.terminal.host_requests();
+        let requests = support::others_requests(&shown.terminal);
         assert!(requests.is_empty(), "{}: {requests:?}", shown.name);
     });
 }
