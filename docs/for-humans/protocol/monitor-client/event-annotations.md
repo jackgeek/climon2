@@ -1,9 +1,9 @@
 # Annotations
 
-**Status: agreed specification, not implemented
-([#607](https://github.com/jackgeek/climon2/issues/607)). Its declarations
-are in the [planned header](client-v1-planned.h), not yet in the shipped
-[header](client-v1.h); no client library delivers the record yet.**
+**Status: implemented
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)). Its declarations
+are in the [header](client-v1.h).**
 The [session daemon](../../../../GLOSSARY.md#sessions) supplies a session's
 [annotations](../../../../GLOSSARY.md#annotations) through its
 [client](../../../../GLOSSARY.md#sessions) to the
@@ -27,9 +27,8 @@ unset. Values obey the
 [wire limits](../daemon-client/request-set-annotations.md#values). See
 [values](README.md#shared-values) and [mapping](README.md#events-and-ordering).
 
-Until the planned member joins `cm1_record`, the example builds the value and
-copies it into the data union's storage, where `data.annotations` will name
-it:
+The example builds the record of a session named and coloured, without a
+note:
 
 ```c
 static const uint8_t name[] = "api server";
@@ -39,7 +38,7 @@ annotations.name = (cm1_optional_text){1, 0, {name, sizeof name - 1}};
 cm1_record example = {0};
 example.tag = CM1_ANNOTATIONS;
 example.generation = 1;
-memcpy(&example.data, &annotations, sizeof annotations);
+example.data.annotations = annotations;
 (void)example;
 return (cm1_call){0};
 ```

@@ -1,9 +1,11 @@
 # Set annotations — `0x3b`
 
-**Status: agreed specification, not implemented**
-([#607](https://github.com/jackgeek/climon2/issues/607)), an additive
+**Status: implemented**
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)), an additive
 amendment to wire revision 1 like [Focus](request-focus.md) and
-[Break](request-break.md). No session daemon or client library speaks it yet.
+[Break](request-break.md). Every session daemon serves it, and the client
+library sends it.
 The [client](../../../../GLOSSARY.md#sessions) asks the
 [session daemon](../../../../GLOSSARY.md#sessions) to change the session's
 [annotations](../../../../GLOSSARY.md#annotations): its name, colour and note.

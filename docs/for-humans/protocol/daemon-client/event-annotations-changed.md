@@ -1,8 +1,10 @@
 # Annotations changed — `0x4f`
 
-**Status: agreed specification, not implemented**
-([#607](https://github.com/jackgeek/climon2/issues/607)), an additive
-amendment to wire revision 1. No session daemon or client library speaks it yet.
+**Status: implemented**
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)), an additive
+amendment to wire revision 1. Every session daemon sends it, and the client
+library relays it.
 The [session daemon](../../../../GLOSSARY.md#sessions) sends a session's
 current [annotations](../../../../GLOSSARY.md#annotations) to a subscribed
 [client](../../../../GLOSSARY.md#sessions) right after Initial metadata and after each change.
