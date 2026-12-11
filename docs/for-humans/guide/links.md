@@ -185,8 +185,9 @@ you ask for fails with the error instead.
 
 ## The `c2 monitor` commands
 
-The same actions are commands, for when no monitor is running. Each verb has a
-one-letter shortcut.
+The same actions are commands, for when no monitor is running. Each verb also
+works under any start of its name that no other verb shares, such as
+`c2 m disc` for `c2 monitor disconnect`; the table shows the shortest.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |

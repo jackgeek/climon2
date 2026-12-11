@@ -103,18 +103,20 @@ You can also use one session at a time, in any terminal:
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `c2 exec <command>` | `c2 x` | Start a session and show it here |
-| `c2 exec --keep <command>` | `c2 x -k` | Start a session that keeps running when you close this terminal, and show it here |
-| `c2 exec --detached <command>` | `c2 x -d` | Start a session in the background and print its ID |
+| `c2 exec <command>` | `c2 e` | Start a session and show it here |
+| `c2 exec --keep <command>` | `c2 e -k` | Start a session that keeps running when you close this terminal, and show it here |
+| `c2 exec --detached <command>` | `c2 e -d` | Start a session in the background and print its ID |
 | `c2 attach <id>` | `c2 a` | Show a running session here |
 | `c2 list` | `c2 l` | List running sessions |
 | `c2 kill <id>` | `c2 k` | End a session |
 | `c2 monitor` | `c2 m` | Open the monitor |
 | `c2 relay [--listen <ip>:<port>]` | `c2 r -l` | Offer this machine's sessions to a monitor on another machine |
 | `c2 home` | `c2 h` | Show the climon2 home and the computer that owns it |
-| `c2 home release [--force]` | `c2 h release -f` | Let another computer claim the climon2 home |
+| `c2 home release [--force]` | `c2 h r -f` | Let another computer claim the climon2 home |
 
-Every option has a one-letter short form, such as `-k` for `--keep`. Run
+A command also works under any start of its name that no other command
+shares, such as `c2 mon` for `c2 monitor`. Every option has a one-letter
+short form, such as `-k` for `--keep`. Run
 `c2 -h` for the full list, or `c2 -h <command>` for one command's.
 
 Press Ctrl+] then `d` to step away from a session (detach); it keeps running.
