@@ -99,8 +99,14 @@ tint below the bar, with a bright black `─` edge along their bottom where the
 tint cannot be made. On a host under 8 rows, where the status bar shows even
 with chrome on, the editor opens below the bar as with chrome off, takes up
 to the host's height minus one row, and the note shrinks to one line that
-scrolls. Under 5 rows Edit annotations, Rename, Colour and Note are
-unavailable, and the palette gives the reason `Host too small`. The
+scrolls. With chrome off, and on those small hosts, the status bar hides its
+command-palette hint while the editor is open, as the border does. On a
+5-row host there is no row for the message line, so a message replaces the
+note line until the next keypress. Under 5 rows Edit annotations, Rename,
+Colour and Note are unavailable, and the palette gives the reason
+`Host too small`; a host that shrinks under 5 rows while the editor is open
+closes it as Escape does, saving the focused field, with a `Host too small`
+notice toast. The
 [annotations specification](../for-humans/behaviour/monitor/annotations.md)
 has the full rules.
 
