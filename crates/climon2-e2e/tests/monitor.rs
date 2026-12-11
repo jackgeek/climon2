@@ -1339,8 +1339,8 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     assert_saved(&package, true);
     let logs = monitor_logs(&package);
     for record in [
-        "monitor preference saved choice=FirstRunHintShown(true)",
-        "monitor preference saved choice=FirstRunHintShown(false)",
+        "monitor preference saved field=first_run_hint_shown value=true",
+        "monitor preference saved field=first_run_hint_shown value=false",
     ] {
         assert!(logs.contains(record), "{logs}");
     }

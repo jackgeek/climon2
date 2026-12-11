@@ -8,7 +8,7 @@
 use crate::{
     keys::BINDINGS,
     links,
-    preferences::{Choice, Preferences},
+    preferences::{Choice, Preferences, Switch},
     router::Key,
     selector,
 };
@@ -71,7 +71,8 @@ impl KeyIntroduction {
             Key::Bytes(bytes) if bytes == b"\r" => self.open = false,
             Key::Bytes(bytes) if bytes == b" " => {
                 let shown = self.preferences.choices().first_run_hint_shown;
-                self.preferences.choose(Choice::FirstRunHintShown(!shown));
+                self.preferences
+                    .choose(Choice::Switch(Switch::FirstRunHintShown, !shown));
             }
             _ => {}
         }
@@ -170,6 +171,40 @@ mod tests {
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let preferences = Preferences::read(&layout);
         KeyIntroduction::new(key("Ctrl+]"), take_control, preferences, true)
+    }
+
+    /// HLP-01: Enter and a bare Escape close the key introduction, Space
+    /// reverses Don't show again and saves it, and any other key does
+    /// nothing.
+    #[test]
+    fn enter_and_escape_close_and_space_reverses_the_saved_choice() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
+        let mut introduction =
+            KeyIntroduction::new(key("Ctrl+]"), None, Preferences::read(&layout), true);
+        let shown = |introduction: &KeyIntroduction| {
+            introduction.preferences().choices().first_run_hint_shown
+        };
+        for (typed, open, checked) in [
+            (Key::Bytes(b"x".to_vec()), true, false),
+            (Key::Cursor(b'A'), true, false),
+            (Key::Bytes(b" ".to_vec()), true, true),
+            (Key::Bytes(b" ".to_vec()), true, false),
+            (Key::Bytes(b" ".to_vec()), true, true),
+            (Key::Bytes(b"\r".to_vec()), false, true),
+        ] {
+            introduction.key(&typed);
+            assert_eq!(
+                (introduction.is_open(), shown(&introduction)),
+                (open, checked)
+            );
+        }
+        introduction.open();
+        introduction.key(&Key::Escape);
+        assert!(!introduction.is_open());
+        let saved = Preferences::read(&layout);
+        assert!(saved.choices().first_run_hint_shown);
+        assert_eq!(saved.problem(), None);
     }
 
     fn text(lines: &[Line<'_>]) -> Vec<String> {

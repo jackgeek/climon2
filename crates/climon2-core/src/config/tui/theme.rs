@@ -2,7 +2,7 @@
 //! and `italic` for each session status and each element, a border colour
 //! for each toast kind, and the drawers' background with chrome off. A
 //! missing field takes its default, field by field.
-use super::Section;
+use super::{Section, built};
 use toml::Value;
 
 /// A colour the theme can name.
@@ -26,23 +26,15 @@ const ANSI: [&str; 8] = [
 impl Color {
     /// The colour `text` names, if it names one.
     fn named(text: &str) -> Option<Self> {
-        if text == "default" {
-            return Some(Self::Default);
+        match text {
+            "default" => Some(Self::Default),
+            _ => text
+                .strip_prefix("color(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .map(|index| decimal(index).map(Self::Indexed))
+                .or_else(|| text.strip_prefix('#').map(rgb))
+                .unwrap_or_else(|| ansi(text)),
         }
-        if let Some(index) = text
-            .strip_prefix("color(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            return decimal(index).map(Self::Indexed);
-        }
-        if let Some(hex) = text.strip_prefix('#') {
-            return rgb(hex);
-        }
-        let (bright, name) = text
-            .strip_prefix("bright-")
-            .map_or((0, text), |name| (8, name));
-        let index = ANSI.iter().position(|ansi| *ansi == name)?;
-        Some(Self::Ansi(bright + u8::try_from(index).ok()?))
     }
 
     /// The colour at `name` in `section`, `default` when it is missing.
@@ -67,13 +59,28 @@ fn decimal(text: &str) -> Option<u8> {
     text.parse().ok().filter(|_| canonical)
 }
 
+/// One of the 16 ANSI colours by name, `bright-` adding 8.
+fn ansi(text: &str) -> Option<Color> {
+    let (bright, name) = text
+        .strip_prefix("bright-")
+        .map_or((0, text), |name| (8, name));
+    ANSI.iter()
+        .position(|ansi| *ansi == name)
+        .and_then(|index| u8::try_from(index).ok())
+        .map(|index| Color::Ansi(bright + index))
+}
+
 /// Six hex digits, in either case.
 fn rgb(hex: &str) -> Option<Color> {
     let digits = hex.len() == 6 && hex.bytes().all(|digit| digit.is_ascii_hexdigit());
-    let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
-    digits
-        .then(|| Some(Color::Rgb(byte(0)?, byte(2)?, byte(4)?)))
-        .flatten()
+    let byte = |at: usize| {
+        hex.get(at..at + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+    };
+    match (digits, byte(0), byte(2), byte(4)) {
+        (true, Some(red), Some(green), Some(blue)) => Some(Color::Rgb(red, green, blue)),
+        _ => None,
+    }
 }
 
 /// A colour and the true-or-false styles.
@@ -104,12 +111,18 @@ impl Style {
 
     /// The style at `name` in `section`, each missing field from `default`.
     fn read(section: &Section<'_>, name: &str, default: Self) -> Result<Self, String> {
-        let style = section.section(name)?;
-        Ok(Self {
-            color: Color::read(&style, "color", default.color)?,
-            bold: style.boolean("bold", default.bold)?,
-            inverted: style.boolean("inverted", default.inverted)?,
-            italic: style.boolean("italic", default.italic)?,
+        section.within(name, |style| {
+            let flag =
+                |name, field: &mut bool| style.boolean(name, *field).map(|value| *field = value);
+            built(
+                default,
+                &[
+                    &|s| Color::read(style, "color", s.color).map(|color| s.color = color),
+                    &|s| flag("bold", &mut s.bold),
+                    &|s| flag("inverted", &mut s.inverted),
+                    &|s| flag("italic", &mut s.italic),
+                ],
+            )
         })
     }
 }
@@ -230,14 +243,19 @@ impl Default for ToastColors {
 
 impl ToastColors {
     fn read(toast: &Section<'_>) -> Result<Self, String> {
-        let defaults = Self::default();
-        let border = |name, default| Color::read(&toast.section(name)?, "color", default);
-        Ok(Self {
-            copy: border("copy", defaults.copy)?,
-            overflow: border("overflow", defaults.overflow)?,
-            notice: border("notice", defaults.notice)?,
-            hint: border("hint", defaults.hint)?,
-        })
+        let border = |name, field: &mut Color| {
+            let color = toast.within(name, |kind| Color::read(kind, "color", *field));
+            color.map(|color| *field = color)
+        };
+        built(
+            Self::default(),
+            &[
+                &|s| border("copy", &mut s.copy),
+                &|s| border("overflow", &mut s.overflow),
+                &|s| border("notice", &mut s.notice),
+                &|s| border("hint", &mut s.hint),
+            ],
+        )
     }
 }
 
@@ -280,17 +298,36 @@ pub struct Theme {
 
 impl Theme {
     pub(super) fn read(theme: &Section<'_>) -> Result<Self, String> {
-        let drawer = theme.section("drawer")?;
-        Ok(Self {
-            status: StatusStyles::read(&theme.section("status")?)?,
-            toast: ToastColors::read(&theme.section("toast")?)?,
-            drawer: DrawerTheme {
-                styles: DrawerStyles::read(&drawer)?,
-                background: Background::read(&drawer)?,
-            },
-            palette: PaletteTheme::read(&theme.section("palette")?)?,
-            bar: BarTheme::read(&theme.section("bar")?)?,
-        })
+        built(
+            Self::default(),
+            &[
+                &|s| {
+                    theme
+                        .within("status", StatusStyles::read)
+                        .map(|v| s.status = v)
+                },
+                &|s| {
+                    theme
+                        .within("toast", ToastColors::read)
+                        .map(|v| s.toast = v)
+                },
+                &|s| {
+                    theme
+                        .within("drawer", DrawerStyles::read)
+                        .map(|v| s.drawer.styles = v)
+                },
+                &|s| {
+                    let background = theme.within("drawer", Background::read);
+                    background.map(|background| s.drawer.background = background)
+                },
+                &|s| {
+                    theme
+                        .within("palette", PaletteTheme::read)
+                        .map(|v| s.palette = v)
+                },
+                &|s| theme.within("bar", BarTheme::read).map(|v| s.bar = v),
+            ],
+        )
     }
 }
 

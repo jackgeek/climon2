@@ -65,18 +65,23 @@ const ESCAPE: &str = "Ctrl+[ is Escape";
 const QUIT: &str = "Ctrl+\\ is quit";
 const ALTGR: &str = "Ctrl+Alt is AltGr on Windows";
 const ALT_SHIFT_O: &str = "Alt+Shift+O looks like the start of another key";
+/// Ctrl held, and neither Alt nor Shift.
+const CTRL_ALONE: (bool, bool, bool) = (true, false, false);
 
 impl Key {
     /// The key `text` names, if a command may have it.
     pub fn parse(text: &str) -> Result<Self, KeyError> {
-        let key = match single(text) {
-            Some(character) => Self::plain(character),
-            None => Self::modified(text).ok_or(KeyError::Invalid)?,
-        };
-        match key.kept() {
-            Some(reason) => Err(KeyError::Unbindable(key, reason)),
-            None => Ok(key),
-        }
+        single(text)
+            .map(Self::plain)
+            .or_else(|| Self::modified(text))
+            .ok_or(KeyError::Invalid)
+            .and_then(Self::bindable)
+    }
+
+    /// This key, unless the terminal or the shell keeps it.
+    fn bindable(self) -> Result<Self, KeyError> {
+        self.kept()
+            .map_or(Ok(self), |reason| Err(KeyError::Unbindable(self, reason)))
     }
 
     /// One printable character other than a space, a letter naming its key.
@@ -97,50 +102,65 @@ impl Key {
     /// combination is one the grammar has.
     fn modified(text: &str) -> Option<Self> {
         let (modifiers, name) = text.rsplit_once('+').unwrap_or(("", text));
-        let mut key = Self::bare(Code::Space);
-        for modifier in modifiers.split('+').filter(|_| !modifiers.is_empty()) {
-            let flag = match modifier.to_ascii_lowercase().as_str() {
-                "ctrl" => &mut key.ctrl,
-                "alt" => &mut key.alt,
-                "shift" => &mut key.shift,
-                _ => return None,
-            };
-            if std::mem::replace(flag, true) {
-                return None;
-            }
-        }
-        key.code = code(name, key.ctrl)?;
+        let held = modifiers
+            .split('+')
+            .filter(|_| !modifiers.is_empty())
+            .try_fold(Self::bare(Code::Space), Self::holding)?;
+        let key = Self {
+            code: code(name, held.ctrl)?,
+            ..held
+        };
         key.allowed().then_some(key)
+    }
+
+    /// This key with `modifier` held too, unless it names none or is
+    /// already held.
+    fn holding(mut self, modifier: &str) -> Option<Self> {
+        let flag = match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" => &mut self.ctrl,
+            "alt" => &mut self.alt,
+            "shift" => &mut self.shift,
+            _ => return None,
+        };
+        (!std::mem::replace(flag, true)).then_some(self)
+    }
+
+    /// Ctrl, Alt and Shift, whether each is held.
+    fn held(self) -> (bool, bool, bool) {
+        (self.ctrl, self.alt, self.shift)
     }
 
     /// Whether the grammar has this combination of modifiers and key.
     fn allowed(self) -> bool {
-        let Self {
-            code,
-            ctrl,
-            alt,
-            shift,
-        } = self;
-        match code {
-            Code::Char(letter) if letter.is_ascii_lowercase() => ctrl || alt || shift,
-            Code::Char(']' | '^' | '_' | '[' | '\\') | Code::Space => ctrl && !alt && !shift,
-            Code::Char(_) => false,
-            _ => ctrl != alt && !shift || !(ctrl || alt || shift),
+        match self.code {
+            Code::Char(character) => self.allowed_with(character),
+            Code::Space => self.held() == CTRL_ALONE,
+            _ => self.one_or_no_modifier(),
+        }
+    }
+
+    /// Whether at most one of Ctrl and Alt is held, and not Shift, as a
+    /// named key takes.
+    fn one_or_no_modifier(self) -> bool {
+        !(self.shift || self.ctrl && self.alt)
+    }
+
+    /// Whether the grammar has these modifiers with `character`: a letter
+    /// takes any, the five punctuation keys only Ctrl.
+    fn allowed_with(self, character: char) -> bool {
+        match character {
+            'a'..='z' => self.held() != (false, false, false),
+            ']' | '^' | '_' | '[' | '\\' => self.held() == CTRL_ALONE,
+            _ => false,
         }
     }
 
     /// Why the terminal or the shell keeps this key, if it does.
     fn kept(self) -> Option<&'static str> {
-        let Self {
-            code,
-            ctrl,
-            alt,
-            shift,
-        } = self;
-        match code {
-            Code::Char(letter) if letter.is_ascii_lowercase() && ctrl && alt => Some(ALTGR),
-            Code::Char('o') if alt && shift => Some(ALT_SHIFT_O),
-            Code::Char(letter) if ctrl => kept_letter(letter),
+        match (self.code, self.held()) {
+            (Code::Char('a'..='z'), (true, true, _)) => Some(ALTGR),
+            (Code::Char('o'), (_, true, true)) => Some(ALT_SHIFT_O),
+            (Code::Char(letter), (true, _, _)) => kept_letter(letter),
             _ => None,
         }
     }
@@ -184,22 +204,34 @@ fn single(text: &str) -> Option<char> {
 /// The key `name` names, ignoring case; with Ctrl, `5`, `6` and `7` are
 /// `]`, `^` and `_`.
 fn code(name: &str, ctrl: bool) -> Option<Code> {
-    if let Some((_, code)) = NAMED
+    NAMED
         .iter()
         .find(|(named, _)| named.eq_ignore_ascii_case(name))
-    {
-        return Some(*code);
+        .map(|(_, code)| *code)
+        .or_else(|| name.eq_ignore_ascii_case("Space").then_some(Code::Space))
+        .or_else(|| single(name).map(|character| Code::Char(typed(character, ctrl))))
+}
+
+/// The character a key `character` stands for: with Ctrl, `5`, `6` and `7`
+/// are `]`, `^` and `_`.
+fn typed(character: char, ctrl: bool) -> char {
+    match (character, ctrl) {
+        ('5', true) => ']',
+        ('6', true) => '^',
+        ('7', true) => '_',
+        (other, _) => other.to_ascii_lowercase(),
     }
-    if name.eq_ignore_ascii_case("Space") {
-        return Some(Code::Space);
+}
+
+/// How `character` is shown: with Ctrl, `]`, `^` and `_` are `5`, `6` and
+/// `7`; letters are upper case.
+fn shown(character: char, ctrl: bool) -> char {
+    match (character, ctrl) {
+        (']', true) => '5',
+        ('^', true) => '6',
+        ('_', true) => '7',
+        (other, _) => other.to_ascii_uppercase(),
     }
-    let character = single(name)?;
-    Some(Code::Char(match character {
-        '5' if ctrl => ']',
-        '6' if ctrl => '^',
-        '7' if ctrl => '_',
-        other => other.to_ascii_lowercase(),
-    }))
 }
 
 /// The prefix and the client keys, as keys a command could have.
@@ -221,20 +253,17 @@ impl From<ControlKey> for Key {
 /// The one way a key is shown: `Ctrl+Alt+Shift+K`, letters in upper case.
 impl fmt::Display for Key {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (held, name) in [
+        let modifiers = [
             (self.ctrl, "Ctrl+"),
             (self.alt, "Alt+"),
             (self.shift, "Shift+"),
-        ] {
-            if held {
-                formatter.write_str(name)?;
-            }
-        }
+        ];
+        modifiers
+            .iter()
+            .filter(|(held, _)| *held)
+            .try_for_each(|(_, name)| formatter.write_str(name))?;
         match self.code {
-            Code::Char(']') if self.ctrl => formatter.write_str("5"),
-            Code::Char('^') if self.ctrl => formatter.write_str("6"),
-            Code::Char('_') if self.ctrl => formatter.write_str("7"),
-            Code::Char(character) => write!(formatter, "{}", character.to_ascii_uppercase()),
+            Code::Char(character) => write!(formatter, "{}", shown(character, self.ctrl)),
             Code::Space => formatter.write_str("Space"),
             named => {
                 let name = NAMED.iter().find(|(_, code)| *code == named);

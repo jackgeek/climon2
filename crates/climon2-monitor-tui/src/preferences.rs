@@ -31,6 +31,22 @@ pub(crate) enum SessionsDrawer {
     Small,
 }
 
+/// A choice that is on or off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Switch {
+    Chrome,
+    DrawersHidden,
+    Bell,
+    FirstRunHintShown,
+}
+
+const SWITCHES: [(&str, Switch); 4] = [
+    ("chrome", Switch::Chrome),
+    ("drawers_hidden", Switch::DrawersHidden),
+    ("bell", Switch::Bell),
+    ("first_run_hint_shown", Switch::FirstRunHintShown),
+];
+
 /// One saved choice.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Choice {
@@ -38,10 +54,7 @@ pub(crate) enum Choice {
     SessionsDrawer(SessionsDrawer),
     /// The small sessions drawer's width in cells, 8 to 65535.
     SmallWidth(u16),
-    Chrome(bool),
-    DrawersHidden(bool),
-    Bell(bool),
-    FirstRunHintShown(bool),
+    Switch(Switch, bool),
 }
 
 /// Every choice as this monitor knows it; `None` where the file holds none
@@ -77,22 +90,28 @@ impl Choices {
             Choice::KeyMode(mode) => self.key_mode = Some(mode),
             Choice::SessionsDrawer(drawer) => self.sessions_drawer = drawer,
             Choice::SmallWidth(cells) => self.small_width = Some(cells),
-            Choice::Chrome(on) => self.chrome = on,
-            Choice::DrawersHidden(hidden) => self.drawers_hidden = hidden,
-            Choice::Bell(on) => self.bell = on,
-            Choice::FirstRunHintShown(shown) => self.first_run_hint_shown = shown,
+            Choice::Switch(switch, on) => *self.switch(switch) = on,
         }
         self
+    }
+
+    fn switch(&mut self, switch: Switch) -> &mut bool {
+        match switch {
+            Switch::Chrome => &mut self.chrome,
+            Switch::DrawersHidden => &mut self.drawers_hidden,
+            Switch::Bell => &mut self.bell,
+            Switch::FirstRunHintShown => &mut self.first_run_hint_shown,
+        }
     }
 
     /// Every choice this monitor knows, for a new file.
     fn all(self) -> Vec<Choice> {
         let mut all = vec![
             Choice::SessionsDrawer(self.sessions_drawer),
-            Choice::Chrome(self.chrome),
-            Choice::DrawersHidden(self.drawers_hidden),
-            Choice::Bell(self.bell),
-            Choice::FirstRunHintShown(self.first_run_hint_shown),
+            Choice::Switch(Switch::Chrome, self.chrome),
+            Choice::Switch(Switch::DrawersHidden, self.drawers_hidden),
+            Choice::Switch(Switch::Bell, self.bell),
+            Choice::Switch(Switch::FirstRunHintShown, self.first_run_hint_shown),
         ];
         all.extend(self.key_mode.map(Choice::KeyMode));
         all.extend(self.small_width.map(Choice::SmallWidth));
@@ -116,10 +135,7 @@ impl Choice {
             Self::KeyMode(_) => "key_mode",
             Self::SessionsDrawer(_) => "sessions_drawer",
             Self::SmallWidth(_) => "small_width",
-            Self::Chrome(_) => "chrome",
-            Self::DrawersHidden(_) => "drawers_hidden",
-            Self::Bell(_) => "bell",
-            Self::FirstRunHintShown(_) => "first_run_hint_shown",
+            Self::Switch(switch, _) => named(&SWITCHES, switch),
         }
     }
 
@@ -128,10 +144,7 @@ impl Choice {
             Self::KeyMode(mode) => named(&KEY_MODES, mode).into(),
             Self::SessionsDrawer(drawer) => named(&DRAWERS, drawer).into(),
             Self::SmallWidth(cells) => i64::from(cells).into(),
-            Self::Chrome(on)
-            | Self::DrawersHidden(on)
-            | Self::Bell(on)
-            | Self::FirstRunHintShown(on) => on.into(),
+            Self::Switch(_, on) => on.into(),
         }
     }
 }
@@ -189,7 +202,8 @@ impl Preferences {
         self.choices = self.choices.with(choice);
         match save(&self.path, choice, self.choices) {
             Ok(()) => {
-                tracing::info!(?choice, "monitor preference saved");
+                let value = choice.value();
+                tracing::info!(field = %choice.field(), %value, "monitor preference saved");
                 self.problem = None;
             }
             Err(error) => {
@@ -225,42 +239,53 @@ fn document(bytes: &[u8]) -> Result<DocumentMut, String> {
 }
 
 /// A preference's name, what it must be, and how its value reads.
-type Field = (&'static str, &'static str, fn(&Value) -> Option<Choice>);
+type Field = (
+    &'static str,
+    &'static str,
+    Box<dyn Fn(&Value) -> Option<Choice>>,
+);
+
+/// Every preference this release knows, in the order a new file lists them.
+fn fields() -> Vec<Field> {
+    let mut fields: Vec<Field> = vec![
+        (
+            "key_mode",
+            "\"direct\" or \"prefixed\"",
+            Box::new(|value| choice(&KEY_MODES, value).map(Choice::KeyMode)),
+        ),
+        (
+            "sessions_drawer",
+            "\"hidden\" or \"small\"",
+            Box::new(|value| choice(&DRAWERS, value).map(Choice::SessionsDrawer)),
+        ),
+        (
+            "small_width",
+            "a whole number from 8 to 65535",
+            Box::new(small_width),
+        ),
+    ];
+    fields.extend(SWITCHES.map(|(field, switch)| -> Field {
+        let parse = move |value: &Value| value.as_bool().map(|on| Choice::Switch(switch, on));
+        (field, "true or false", Box::new(parse))
+    }));
+    fields
+}
+
+fn small_width(value: &Value) -> Option<Choice> {
+    let cells = value.as_integer().filter(|cells| *cells >= LEAST_WIDTH)?;
+    u16::try_from(cells).ok().map(Choice::SmallWidth)
+}
 
 /// Each field `document` holds, its default where it is wrong, with the
 /// first wrong field's problem.
 fn read(document: &DocumentMut) -> (Choices, Option<String>) {
     let mut choices = Choices::default();
     let mut problem = None;
-    let fields: [Field; 7] = [
-        ("key_mode", "\"direct\" or \"prefixed\"", |value| {
-            choice(&KEY_MODES, value).map(Choice::KeyMode)
-        }),
-        ("sessions_drawer", "\"hidden\" or \"small\"", |value| {
-            choice(&DRAWERS, value).map(Choice::SessionsDrawer)
-        }),
-        ("small_width", "a whole number from 8 to 65535", |value| {
-            let cells = value.as_integer().filter(|cells| *cells >= LEAST_WIDTH)?;
-            u16::try_from(cells).ok().map(Choice::SmallWidth)
-        }),
-        ("chrome", "true or false", |value| {
-            value.as_bool().map(Choice::Chrome)
-        }),
-        ("drawers_hidden", "true or false", |value| {
-            value.as_bool().map(Choice::DrawersHidden)
-        }),
-        ("bell", "true or false", |value| {
-            value.as_bool().map(Choice::Bell)
-        }),
-        ("first_run_hint_shown", "true or false", |value| {
-            value.as_bool().map(Choice::FirstRunHintShown)
-        }),
-    ];
-    for (field, expected, parse) in fields {
+    for (field, expected, parse) in fields() {
         let Some(item) = document.get(field) else {
             continue;
         };
-        match item.as_value().and_then(parse) {
+        match item.as_value().and_then(&*parse) {
             Some(read) => choices = choices.with(read),
             None => {
                 problem.get_or_insert_with(|| format!("{field} must be {expected}"));
@@ -405,10 +430,10 @@ mod tests {
         Choice::KeyMode(KeyMode::Prefixed),
         Choice::SessionsDrawer(SessionsDrawer::Small),
         Choice::SmallWidth(40),
-        Choice::Chrome(false),
-        Choice::DrawersHidden(true),
-        Choice::Bell(false),
-        Choice::FirstRunHintShown(true),
+        Choice::Switch(Switch::Chrome, false),
+        Choice::Switch(Switch::DrawersHidden, true),
+        Choice::Switch(Switch::Bell, false),
+        Choice::Switch(Switch::FirstRunHintShown, true),
     ];
 
     const CHANGED: Choices = Choices {
@@ -449,10 +474,10 @@ mod tests {
             Choice::KeyMode(KeyMode::Direct),
             Choice::SessionsDrawer(SessionsDrawer::Hidden),
             Choice::SmallWidth(8),
-            Choice::Chrome(true),
-            Choice::DrawersHidden(false),
-            Choice::Bell(true),
-            Choice::FirstRunHintShown(false),
+            Choice::Switch(Switch::Chrome, true),
+            Choice::Switch(Switch::DrawersHidden, false),
+            Choice::Switch(Switch::Bell, true),
+            Choice::Switch(Switch::FirstRunHintShown, false),
         ] {
             back.choose(choice);
         }
@@ -469,7 +494,7 @@ mod tests {
     fn set06_a_new_file_holds_every_current_value() {
         let home = home();
         let mut preferences = home.read();
-        preferences.choose(Choice::Bell(false));
+        preferences.choose(Choice::Switch(Switch::Bell, false));
         assert_eq!(
             home.text(),
             "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = false\nfirst_run_hint_shown = false\n"
@@ -501,7 +526,7 @@ mod tests {
                 "{text}: {shown}"
             );
             assert!(shown.ends_with("; using defaults"), "{shown}");
-            preferences.choose(Choice::Chrome(false));
+            preferences.choose(Choice::Switch(Switch::Chrome, false));
             assert!(home.text().starts_with("version = 1\n"), "{text}");
             assert_eq!(home.read().problem(), None, "{text}");
         }
@@ -646,13 +671,13 @@ mod tests {
         let edited = "# Mine.\nversion = 3   # three\nbell   =   true # ring\nfuture = \"kept\"\n\n[later]\nx = 1\n";
         home.write(edited);
         let mut preferences = home.read();
-        preferences.choose(Choice::Bell(false));
+        preferences.choose(Choice::Switch(Switch::Bell, false));
         assert_eq!(
             home.text(),
             "# Mine.\nversion = 1   # three\nbell   =   false # ring\nfuture = \"kept\"\n\n[later]\nx = 1\n"
         );
         home.write(text);
-        home.read().choose(Choice::Chrome(false));
+        home.read().choose(Choice::Switch(Switch::Chrome, false));
         assert_eq!(
             home.text(),
             "# Mine.\nversion = 1   # three\nchrome = false\n\n[later]\nx = 1\n"
@@ -666,8 +691,8 @@ mod tests {
         let home = home();
         let mut first = home.read();
         let mut second = home.read();
-        first.choose(Choice::Bell(false));
-        second.choose(Choice::Chrome(false));
+        first.choose(Choice::Switch(Switch::Bell, false));
+        second.choose(Choice::Switch(Switch::Chrome, false));
         assert!(first.choices().chrome);
         let saved = home.read().choices();
         assert_eq!((saved.bell, saved.chrome), (false, false));
@@ -680,7 +705,7 @@ mod tests {
     fn set07_files_are_private_and_a_failed_write_keeps_the_choice() {
         let home = home();
         let mut preferences = home.read();
-        preferences.choose(Choice::Bell(false));
+        preferences.choose(Choice::Switch(Switch::Bell, false));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -697,14 +722,14 @@ mod tests {
         assert_eq!(names, [OsString::from(MONITOR_PREFERENCES)]);
         let missing = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
         let mut unwritable = Preferences::read(&missing);
-        unwritable.choose(Choice::Bell(false));
+        unwritable.choose(Choice::Switch(Switch::Bell, false));
         assert!(!unwritable.choices().bell);
         let problem = unwritable.problem().unwrap();
         assert!(
             problem.starts_with("Could not save preferences: "),
             "{problem}"
         );
-        unwritable.choose(Choice::Chrome(false));
+        unwritable.choose(Choice::Switch(Switch::Chrome, false));
         assert_eq!(
             (unwritable.choices().bell, unwritable.choices().chrome),
             (false, false)
@@ -726,7 +751,8 @@ mod tests {
     }
 
     /// Leftovers of interrupted saves by ended processes, and this
-    /// process's own, are removed; others stay.
+    /// process's own, are removed; those of running processes, which may
+    /// still be saving, and other files stay.
     #[test]
     fn interrupted_saves_are_cleaned_up() {
         let home = home();
@@ -734,11 +760,14 @@ mod tests {
         let ended = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", i32::MAX));
         let own = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", std::process::id()));
         let other = root.join(format!("{MONITOR_PREFERENCES}.saved.tmp"));
-        for path in [&ended, &own, &other] {
+        // The test runner's parent, which runs as long as this test does.
+        let running = std::os::unix::process::parent_id();
+        let saving = root.join(format!("{MONITOR_PREFERENCES}.{running}.tmp"));
+        for path in [&ended, &own, &other, &saving] {
             fs::write(path, "x").unwrap();
         }
-        home.read().choose(Choice::Bell(false));
+        home.read().choose(Choice::Switch(Switch::Bell, false));
         assert!(!ended.exists() && !own.exists());
-        assert!(other.exists());
+        assert!(other.exists() && saving.exists());
     }
 }

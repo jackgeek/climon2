@@ -510,13 +510,17 @@ impl Interface {
     fn delivered(&mut self, event: library::Event) {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
-            library::Event::Bell => {
-                if self.device.introduction.preferences().choices().bell {
-                    self.output.queue(BEL);
-                }
-            }
+            library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
             event => self.device.delivered(event),
+        }
+    }
+
+    /// Rings the host's bell for a toast, unless the saved `bell` choice is
+    /// off (#849).
+    fn ring(&mut self) {
+        if self.device.introduction.preferences().choices().bell {
+            self.output.queue(BEL);
         }
     }
 

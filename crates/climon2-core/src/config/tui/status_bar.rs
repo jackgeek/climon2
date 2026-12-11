@@ -36,31 +36,42 @@ pub struct StatusItem {
 
 /// The entries `status_bar` lists, or `None` when it lists none.
 pub(super) fn read(status_bar: &Section<'_>) -> Result<Option<Vec<StatusItem>>, String> {
-    let Some(items) = status_bar.get("items") else {
-        return Ok(None);
-    };
-    let path = status_bar.path("items");
-    let Value::Array(entries) = items else {
-        return Err(format!("{path} must be a list of tables"));
-    };
+    let items = status_bar.get("items");
+    items
+        .map(|items| list(&status_bar.path("items"), items))
+        .transpose()
+}
+
+/// The items `items` at `path` lists.
+fn list(path: &str, items: &Value) -> Result<Vec<StatusItem>, String> {
+    let entries = items
+        .as_array()
+        .ok_or_else(|| format!("{path} must be a list of tables"))?;
     let mut read: Vec<StatusItem> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let entry = Section::root(&format!("{path}[{}]", index + 1), Some(entry))?;
-        let item = kind(&entry)?;
-        if read.iter().any(|earlier| earlier.item == item) {
-            let name = entry
-                .get("item")
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            return Err(format!("{}: {name} is listed twice", entry.path("item")));
-        }
-        let width = match entry.get("width") {
-            Some(_) => Some(Width::read(&entry, "width", 1, Width::Cells(1))?),
-            None => None,
-        };
-        read.push(StatusItem { item, width });
+        read.push(listed(&entry, &read)?);
     }
-    Ok(Some(read))
+    Ok(read)
+}
+
+/// The item `entry` lists, after the `earlier` ones.
+fn listed(entry: &Section<'_>, earlier: &[StatusItem]) -> Result<StatusItem, String> {
+    let item = kind(entry)?;
+    if earlier.iter().any(|listed| listed.item == item) {
+        let name = entry
+            .get("item")
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        return Err(format!("{}: {name} is listed twice", entry.path("item")));
+    }
+    let width = entry
+        .get("width")
+        .map(|_| Width::read(entry, "width", 1, Width::Cells(1)));
+    Ok(StatusItem {
+        item,
+        width: width.transpose()?,
+    })
 }
 
 fn kind(entry: &Section<'_>) -> Result<StatusItemKind, String> {

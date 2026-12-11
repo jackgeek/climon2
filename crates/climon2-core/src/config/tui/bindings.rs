@@ -70,14 +70,7 @@ impl KeySettings {
         let refusal = "must be \"direct\" or \"prefixed\"";
         let mode = keys.choice("mode", &modes, KeyMode::Direct, refusal)?;
         let bindings = keys.section("bindings")?;
-        let mut read = BTreeMap::new();
-        let mut ids = COMMAND_IDS;
-        ids.sort_unstable();
-        for id in ids {
-            if let Some(value) = bindings.get(id) {
-                read.insert(id, entry(&bindings.path(id), value, prefix)?);
-            }
-        }
+        let read = configured(&bindings, prefix)?;
         shared(&bindings, &read)?;
         Ok(Self {
             mode,
@@ -86,37 +79,75 @@ impl KeySettings {
     }
 }
 
+/// The keys each command that `bindings` sets is given, in ID order.
+fn configured(
+    bindings: &Section<'_>,
+    prefix: ControlKey,
+) -> Result<BTreeMap<&'static str, Vec<Key>>, String> {
+    let mut ids = COMMAND_IDS;
+    ids.sort_unstable();
+    ids.into_iter()
+        .filter_map(|id| {
+            let value = bindings.get(id)?;
+            Some(entry(&bindings.path(id), value, prefix).map(|keys| (id, keys)))
+        })
+        .collect()
+}
+
 /// The keys one command's setting at `path` gives it.
 fn entry(path: &str, value: &Value, prefix: ControlKey) -> Result<Vec<Key>, String> {
     if path.ends_with(TAKE_CONTROL) {
         return Err(format!("{path}: set client.take_control_key instead"));
     }
+    texts(path, value)
+        .and_then(|texts| {
+            let keys = texts.into_iter().map(|text| bound(path, text, prefix));
+            keys.collect::<Result<Vec<_>, _>>()
+        })
+        .map(distinct)
+}
+
+/// The key strings the setting at `path` holds: one, or a list of up to
+/// two.
+fn texts<'v>(path: &str, value: &'v Value) -> Result<Vec<&'v str>, String> {
     let shape = || format!("{path} must be a key or a list of up to two keys");
     let texts = match value {
-        Value::String(text) => vec![text.as_str()],
+        Value::String(text) => Ok(vec![text.as_str()]),
         Value::Array(list) => list
             .iter()
             .map(|item| item.as_str().ok_or_else(shape))
-            .collect::<Result<_, _>>()?,
-        _ => return Err(shape()),
+            .collect(),
+        _ => Err(shape()),
     };
-    if texts.len() > 2 {
-        return Err(format!("{path} has more than two keys"));
-    }
-    let mut keys = Vec::new();
-    for text in texts {
-        let key = Key::parse(text).map_err(|error| match error {
-            KeyError::Invalid => format!("{path}: invalid key string \"{text}\""),
-            KeyError::Unbindable(key, why) => format!("{path}: {key} cannot be bound: {why}"),
-        })?;
-        if key == Key::from(prefix) {
-            return Err(format!("{path}: {prefix} is the prefix"));
+    texts.and_then(|texts| {
+        (texts.len() <= 2)
+            .then_some(texts)
+            .ok_or_else(|| format!("{path} has more than two keys"))
+    })
+}
+
+/// The key `text` names at `path`, if a command may have it.
+fn bound(path: &str, text: &str, prefix: ControlKey) -> Result<Key, String> {
+    let key = Key::parse(text).map_err(|error| match error {
+        KeyError::Invalid => format!("{path}: invalid key string \"{text}\""),
+        KeyError::Unbindable(key, why) => format!("{path}: {key} cannot be bound: {why}"),
+    });
+    key.and_then(|key| {
+        (key != Key::from(prefix))
+            .then_some(key)
+            .ok_or_else(|| format!("{path}: {prefix} is the prefix"))
+    })
+}
+
+/// `keys` without repeats, in order.
+fn distinct(keys: Vec<Key>) -> Vec<Key> {
+    let mut kept = Vec::new();
+    for key in keys {
+        if !kept.contains(&key) {
+            kept.push(key);
         }
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
     }
-    Ok(keys)
+    kept
 }
 
 /// Refuses a key two commands' settings both give.

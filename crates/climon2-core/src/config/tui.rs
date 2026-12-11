@@ -66,20 +66,59 @@ impl TuiSettings {
     }
 
     fn read(tui: &Section<'_>, prefix: ControlKey) -> Result<Self, String> {
-        let defaults = Self::default();
-        let dimensions = tui.section("chrome_dimensions")?;
-        Ok(Self {
-            show_key_hints: tui.boolean("show_key_hints", defaults.show_key_hints)?,
-            animations: tui.boolean("animations", defaults.animations)?,
-            color: ColorSetting::read(tui)?,
-            session_drawer: DrawerWidths::read(&dimensions.section("session_drawer")?)?,
-            animation_ms: AnimationMs::read(&tui.section("animation_ms")?)?,
-            toast: ToastSettings::read(&tui.section("toast")?)?,
-            status_bar: status_bar::read(&tui.section("status_bar")?)?,
-            theme: Theme::read(&tui.section("theme")?)?,
-            keys: KeySettings::read(&tui.section("keys")?, prefix)?,
-        })
+        built(
+            Self::default(),
+            &[
+                &|s| {
+                    let shown = tui.boolean("show_key_hints", s.show_key_hints);
+                    shown.map(|shown| s.show_key_hints = shown)
+                },
+                &|s| {
+                    tui.boolean("animations", s.animations)
+                        .map(|on| s.animations = on)
+                },
+                &|s| ColorSetting::read(tui).map(|color| s.color = color),
+                &|s| {
+                    let drawer = tui.within("chrome_dimensions", |dimensions| {
+                        dimensions.within("session_drawer", DrawerWidths::read)
+                    });
+                    drawer.map(|drawer| s.session_drawer = drawer)
+                },
+                &|s| {
+                    tui.within("animation_ms", AnimationMs::read)
+                        .map(|ms| s.animation_ms = ms)
+                },
+                &|s| {
+                    tui.within("toast", ToastSettings::read)
+                        .map(|toast| s.toast = toast)
+                },
+                &|s| {
+                    tui.within("status_bar", status_bar::read)
+                        .map(|items| s.status_bar = items)
+                },
+                &|s| {
+                    tui.within("theme", Theme::read)
+                        .map(|theme| s.theme = theme)
+                },
+                &|s| {
+                    let keys = tui.within("keys", |keys| KeySettings::read(keys, prefix));
+                    keys.map(|keys| s.keys = keys)
+                },
+            ],
+        )
     }
+}
+
+/// Reading one setting into the value being built: it sets its field, or
+/// says what is wrong.
+type Step<'s, T> = &'s dyn Fn(&mut T) -> Result<(), String>;
+
+/// `start` with each of `steps` applied in order; the first error stops it.
+fn built<T>(mut start: T, steps: &[Step<'_, T>]) -> Result<T, String> {
+    steps
+        .iter()
+        .try_for_each(|step| step(&mut start))
+        .map(|()| start)
 }
 
 /// `tui.color`.
@@ -168,13 +207,18 @@ const DRAWER_CELLS: u16 = 8;
 
 impl DrawerWidths {
     fn read(drawer: &Section<'_>) -> Result<Self, String> {
-        let defaults = Self::default();
-        let small = drawer.section("small")?;
-        let large = drawer.section("large")?;
-        Ok(Self {
-            small: Width::read(&small, "width", DRAWER_CELLS, defaults.small)?,
-            large: Width::read(&large, "width", DRAWER_CELLS, defaults.large)?,
-        })
+        let width = |name, default| {
+            drawer.within(name, |size| {
+                Width::read(size, "width", DRAWER_CELLS, default)
+            })
+        };
+        built(
+            Self::default(),
+            &[
+                &|s| width("small", s.small).map(|small| s.small = small),
+                &|s| width("large", s.large).map(|large| s.large = large),
+            ],
+        )
     }
 }
 
@@ -207,16 +251,22 @@ const MOST_MS: u16 = 5000;
 
 impl AnimationMs {
     fn read(section: &Section<'_>) -> Result<Self, String> {
-        let d = Self::default();
-        let ms = |name, default| section.integer(name, default, MOST_MS);
-        Ok(Self {
-            drawer_slide: ms("drawer_slide", d.drawer_slide)?,
-            drawer_text_fade_out: ms("drawer_text_fade_out", d.drawer_text_fade_out)?,
-            drawer_text_fade_in: ms("drawer_text_fade_in", d.drawer_text_fade_in)?,
-            toast_border: ms("toast_border", d.toast_border)?,
-            toast_hold: ms("toast_hold", d.toast_hold)?,
-            toast_fade: ms("toast_fade", d.toast_fade)?,
-        })
+        let ms = |name, field: &mut u16| {
+            section
+                .integer(name, *field, MOST_MS)
+                .map(|value| *field = value)
+        };
+        built(
+            Self::default(),
+            &[
+                &|s| ms("drawer_slide", &mut s.drawer_slide),
+                &|s| ms("drawer_text_fade_out", &mut s.drawer_text_fade_out),
+                &|s| ms("drawer_text_fade_in", &mut s.drawer_text_fade_in),
+                &|s| ms("toast_border", &mut s.toast_border),
+                &|s| ms("toast_hold", &mut s.toast_hold),
+                &|s| ms("toast_fade", &mut s.toast_fade),
+            ],
+        )
     }
 }
 
@@ -271,16 +321,25 @@ const MOST_MARGIN: u16 = 10;
 
 impl ToastSettings {
     fn read(toast: &Section<'_>) -> Result<Self, String> {
-        let defaults = Self::default();
         let names: Vec<&str> = POSITIONS.iter().map(|(name, _)| *name).collect();
         let refusal = format!("must be one of {}", names.join(", "));
-        let position = toast.choice("position", &POSITIONS, defaults.position, &refusal)?;
-        let margin = toast.section("margin")?;
-        Ok(Self {
-            position,
-            margin_rows: margin.integer("rows", defaults.margin_rows, MOST_MARGIN)?,
-            margin_columns: margin.integer("columns", defaults.margin_columns, MOST_MARGIN)?,
-        })
+        let margin = |name, field: &mut u16| {
+            toast.within("margin", |margin| {
+                let value = margin.integer(name, *field, MOST_MARGIN);
+                value.map(|value| *field = value)
+            })
+        };
+        built(
+            Self::default(),
+            &[
+                &|s| {
+                    let position = toast.choice("position", &POSITIONS, s.position, &refusal);
+                    position.map(|position| s.position = position)
+                },
+                &|s| margin("rows", &mut s.margin_rows),
+                &|s| margin("columns", &mut s.margin_columns),
+            ],
+        )
     }
 }
 
@@ -317,6 +376,15 @@ impl<'a> Section<'a> {
 
     fn section(&self, name: &str) -> Result<Self, String> {
         Self::root(&self.path(name), self.get(name))
+    }
+
+    /// What `read` makes of the table at `name`.
+    fn within<T>(
+        &self,
+        name: &str,
+        read: impl FnOnce(&Section<'a>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.section(name).and_then(|section| read(&section))
     }
 
     fn boolean(&self, name: &str, default: bool) -> Result<bool, String> {
