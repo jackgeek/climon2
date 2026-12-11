@@ -95,17 +95,16 @@ impl Mouse {
     fn inside(self, area: Area) -> Option<Cell> {
         let host = self.row.checked_sub(1)?;
         let row = host.checked_sub(area.top)? + 1;
-        (self.column <= area.cols && row <= area.rows).then_some(Cell {
-            column: self.column,
-            row,
-        })
+        let column = self.column.checked_sub(area.left.saturating_add(1))? + 1;
+        (column <= area.cols && row <= area.rows).then_some(Cell { column, row })
     }
 
     /// The application cell nearest the report, for a gesture the
     /// application owns that strays outside its area.
     fn clamped(self, area: Area) -> Cell {
         Cell {
-            column: self.column.clamp(1, area.cols),
+            column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1)
+                .clamp(1, area.cols),
             row: (self.row.saturating_sub(1).saturating_sub(area.top) + 1).clamp(1, area.rows),
         }
     }
@@ -148,6 +147,9 @@ pub(crate) struct Area {
     /// The host row, from 0, the application's first row is drawn on:
     /// below the status drawer or bar, if either shows.
     pub(crate) top: u16,
+    /// The host column, from 0, its first column is drawn in: right of the
+    /// small sessions drawer, while it is open.
+    pub(crate) left: u16,
 }
 
 /// An application cell, from 1.
@@ -387,6 +389,7 @@ mod tests {
         cols: 10,
         rows: 5,
         top: 1,
+        left: 0,
     };
 
     fn modes(reporting: MouseReporting, encoding: MouseEncoding) -> Modes {
@@ -471,6 +474,25 @@ mod tests {
         let hidden = Some((&1, Area { top: 0, ..AREA }));
         assert_eq!(gestures.route(press(1, 1), hidden), cell(1, 1));
         assert_eq!(gestures.route(release(1, 5), hidden), cell(1, 5));
+    }
+
+    /// DRW-04 and INP-05 (pure supplement, #857): right of the small
+    /// sessions drawer the application's first column is the host's column
+    /// after the drawer; a press on the drawer stays the monitor's, and a
+    /// drag onto it reaches the nearest column.
+    #[test]
+    fn the_applications_cells_start_right_of_the_sessions_drawer() {
+        let beside = Area { left: 24, ..AREA };
+        let mut gestures = Gestures::default();
+        let target = Some((&1, beside));
+        assert_eq!(gestures.route(press(24, 2), target), None);
+        gestures.route(release(24, 2), target);
+        assert_eq!(gestures.route(press(25, 2), target), cell(1, 1));
+        assert_eq!(gestures.route(drag(3, 2), target), cell(1, 1));
+        assert_eq!(gestures.route(release(40, 2), target), cell(10, 1));
+        assert_eq!(gestures.route(press(34, 6), target), cell(10, 5));
+        gestures.route(release(34, 6), target);
+        assert_eq!(gestures.route(press(35, 2), target), None);
     }
 
     /// INP-05 (pure supplement): a gesture belongs to the target its press

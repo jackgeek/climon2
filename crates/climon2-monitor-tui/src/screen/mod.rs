@@ -141,6 +141,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) relays: &'a [climon2_monitor::RelayView],
     pub(crate) rows: &'a [View],
     pub(crate) selector: &'a Selector,
+    /// The small sessions drawer (#857), and the selected session it marks.
+    pub(crate) drawer: &'a crate::drawer::SessionsDrawer,
+    pub(crate) selected: Option<&'a SessionAt>,
     /// A hub monitor's status strip for the selector's highlight (#511).
     pub(crate) strip: Option<String>,
     /// The open Delete confirmation, over the selector (#117).
@@ -206,6 +209,9 @@ pub(crate) struct Screen {
     takeover: Option<String>,
     size: TerminalSize,
     chrome: Chrome,
+    /// The small sessions drawer's width while it is open (#857): the
+    /// session gives it its columns.
+    sessions: Option<climon2_core::config::tui::Width>,
     /// `tui.status_bar.items`, or `None` for the default layout.
     items: Option<Vec<climon2_core::config::tui::StatusItem>>,
     /// Where the last frame drew the parts of the status drawer or bar
@@ -268,6 +274,7 @@ impl Screen {
                 on: true,
                 hidden: false,
             },
+            sessions: None,
             items: None,
             spots: Vec::new(),
             painted: Frame::default(),
@@ -338,6 +345,18 @@ impl Screen {
             .map(|key| format!("Press {key} to take control"));
     }
 
+    /// The next frame is painted whole, as if the host showed nothing: its
+    /// keypad and mouse tracking modes are kept, as the host still has
+    /// them, so a change of either is still written.
+    fn repaint(&mut self) {
+        let (keypad, tracking) = (self.painted.keypad, self.painted.tracking);
+        self.painted = Frame {
+            keypad,
+            tracking,
+            ..Frame::default()
+        };
+    }
+
     /// The status drawer and bar show `items`, as `tui.status_bar.items`
     /// sets them, or the default layout for `None` (#856).
     pub(crate) fn items(&mut self, items: Option<Vec<climon2_core::config::tui::StatusItem>>) {
@@ -348,7 +367,7 @@ impl Screen {
     /// the host's screen may no longer hold the frame last painted.
     pub(crate) fn resize(&mut self, size: TerminalSize) {
         self.size = size;
-        self.painted = Frame::default();
+        self.repaint();
     }
 
     /// The next frame draws its chrome as `chrome` says, and is painted
@@ -356,8 +375,52 @@ impl Screen {
     /// another row, so it is dropped.
     pub(crate) fn chrome(&mut self, chrome: Chrome) {
         self.chrome = chrome;
-        self.painted = Frame::default();
+        self.repaint();
         self.coherent = None;
+    }
+
+    /// The next frame gives the small sessions drawer the columns `width`
+    /// takes while it is open, and none while it is hidden; a change is
+    /// painted whole, and a canvas held for other columns is dropped.
+    pub(crate) fn sessions(&mut self, width: Option<climon2_core::config::tui::Width>) {
+        if width != self.sessions {
+            self.sessions = width;
+            self.repaint();
+            self.coherent = None;
+        }
+    }
+
+    /// The host columns the small sessions drawer takes from the session:
+    /// none while it or every drawer is hidden.
+    pub(crate) fn left(&self) -> u16 {
+        let width = self.sessions.filter(|_| self.top() != Top::Hidden);
+        width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
+    }
+
+    /// Where the small sessions drawer is drawn `shown` columns wide: from
+    /// below the status drawer or bar to the bottom of the host, with a
+    /// border while chrome is on; nowhere while it takes no columns.
+    pub(crate) fn drawer(&self, shown: u16) -> Option<crate::drawer::Place> {
+        let below = self.overlay();
+        (self.left() > 0 && self.desire().is_some()).then_some(crate::drawer::Place {
+            area: Rect {
+                width: shown.min(below.width),
+                ..below
+            },
+            bordered: self.chrome.on,
+        })
+    }
+
+    /// The session's area: the overlay less the small sessions drawer's
+    /// columns.
+    pub(crate) fn session_area(&self) -> Rect {
+        let overlay = self.overlay();
+        let left = self.left().min(overlay.width);
+        Rect {
+            x: left,
+            width: overlay.width - left,
+            ..overlay
+        }
     }
 
     /// What shows above the session: nothing while the drawers are hidden,
@@ -394,12 +457,13 @@ impl Screen {
     }
 
     /// The application area a selected controller should have: the host
-    /// width by its height less the status drawer or bar, or none when the
+    /// width less the small sessions drawer by its height less the status
+    /// drawer or bar, or none when the
     /// host is too small to show a session.
     pub(crate) fn desire(&self) -> Option<TerminalSize> {
         let TerminalSize { cols, rows } = self.size;
         (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
-            cols,
+            cols: cols - self.left(),
             rows: rows - self.origin(),
         })
     }
@@ -583,6 +647,30 @@ mod tests {
         );
     }
 
+    /// DRW-04 (pure supplement, #857): a frame painted whole after the
+    /// small sessions drawer opens, a resize or a chrome change still
+    /// writes a change of the host's mouse tracking and keypad modes, which
+    /// the host kept.
+    #[test]
+    fn a_frame_painted_whole_still_writes_a_changed_mode() {
+        let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
+        let mirrored = Frame {
+            tracking: Some(1000),
+            keypad: true,
+            ..Frame::default()
+        };
+        screen.present(mirrored, None).unwrap();
+        screen.commit().unwrap();
+        screen.sessions(Some(climon2_core::config::tui::Width::Cells(12)));
+        screen.resize(TerminalSize { cols: 40, rows: 9 });
+        screen.present(screen.exit_frame(1), None).unwrap();
+        let painted = painted_text(&screen.commit().unwrap());
+        assert!(
+            painted.starts_with("\x1b>\x1b[?1000l\x1b[?1002h"),
+            "{painted:?}"
+        );
+    }
+
     /// INP-02 (pure supplement): the host keypad's mode is written only when
     /// it changes.
     #[test]
@@ -760,7 +848,7 @@ mod tests {
     ) -> (Buffer, Underlines, Option<HostCursor>) {
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
         let mut underlines = Underlines::new();
-        let cursor = super::painted(&model.view(), (&mut buffer, 1), &mut underlines);
+        let cursor = super::painted(&model.view(), (&mut buffer, (0, 1)), &mut underlines);
         (buffer, underlines, cursor)
     }
 
