@@ -109,8 +109,9 @@ crates/climon2-link-peers/src/stand_in.rs real-time 10
 crates/climon2-link/tests/harness.rs real-time 1
 crates/climon2-measure/src/harness/forward.rs real-time 2
 crates/climon2-monitor-tui/src/frames.rs real-time 2
-crates/climon2-monitor-tui/src/lib.rs real-time 2
-crates/climon2-monitor-tui/src/screen.rs real-time 2
+crates/climon2-monitor-tui/src/interface.rs real-time 2
+crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
+crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor-tui/src/toast.rs real-time 4
 crates/climon2-monitor/src/attention.rs real-time 1
 crates/climon2-monitor/src/cadence.rs real-time 2

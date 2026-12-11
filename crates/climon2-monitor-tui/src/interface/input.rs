@@ -1,0 +1,632 @@
+//! Host input for the terminal interface: keys, pastes and mouse reports,
+//! the commands they run and the modal elements they reach.
+use super::*;
+
+impl Interface {
+    /// Routes one host read; a lone Escape that ends it then goes at once
+    /// to a session taking input, while a modal waits for the next byte.
+    pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
+        let routed = self.router.read(bytes);
+        let ending = self.route(routed)?;
+        if ending.is_none() && self.accepting().is_some() {
+            let released = self.router.release();
+            self.route(released.into_iter().collect())?;
+        }
+        self.context = self.context();
+        Ok(ending)
+    }
+
+    /// Acts on each routed input in turn until one ends the monitor, each
+    /// against the state the ones before it left. Application bytes are
+    /// gathered and submitted together, before anything else acts, so
+    /// nothing typed after an action can reach the target before it, and
+    /// nothing after prefix+x reaches any.
+    fn route(&mut self, routed: Vec<Routed>) -> io::Result<Option<Ending>> {
+        let mut typed = Vec::new();
+        let mut ending = None;
+        for routed in routed {
+            ending = self.routed(routed, &mut typed)?;
+            if ending.is_some() {
+                break;
+            }
+        }
+        self.submit(&mut typed);
+        Ok(ending)
+    }
+
+    /// Pastes, mouse reports and host focus reports bypass keys.
+    fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        let Some(routed) = self.device.reported(routed) else {
+            return Ok(None);
+        };
+        match routed {
+            Routed::Paste(pasted) => self.paste(pasted, typed).map(|()| None),
+            Routed::Mouse(mouse) => self.mouse(mouse, typed).map(|()| None),
+            keyed => self.keyed(keyed, typed),
+        }
+    }
+
+    /// A paste is data for the target that took input when it began, which
+    /// the library sends with that target's markers while it still takes
+    /// input (spec #73, "Paste rules", "Target changes"). A modal owns a
+    /// paste: the selector's search takes it (#113), the key introduction
+    /// discards it; a paste a modal covers part-way is cut, and the search
+    /// ignores the rest of it, which it never saw begin. A prefix the paste
+    /// discarded reaches its target as one literal prefix first.
+    fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<()> {
+        let starts = pasted.begin != Begin::Continued;
+        if self.device.covered() {
+            let part = library::Paste {
+                starts,
+                bytes: pasted.bytes.clone(),
+                ends: pasted.ends,
+            };
+            self.ask(library::Action::Drive(Drive::Paste(part)));
+            return self.modal(&Routed::Paste(pasted));
+        }
+        if starts {
+            typed.extend(pasted.begin.prefix());
+        }
+        self.submit(typed);
+        let part = library::Paste {
+            starts,
+            bytes: pasted.bytes,
+            ends: pasted.ends,
+        };
+        self.ask(library::Action::Drive(Drive::Paste(part)));
+        Ok(())
+    }
+
+    /// A mouse report goes to its gesture's owner (`mouse.rs`): to the
+    /// target taking input, at its cell below the top row, as its modes ask,
+    /// or nowhere; chrome and overlays keep theirs, and an open modal
+    /// takes them (#113); with none open, a wheel notch scrolls a selected
+    /// read-only session's history (#116). Over an application that does
+    /// not report the mouse, a wheel notch scrolls its history a row, or on
+    /// its alternate screen is a cursor key with alternate scroll on (#112).
+    fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<()> {
+        let taking = self.monitor.taking(&self.device);
+        let toasted = self.toasted(mouse);
+        let target = taking.as_ref().map(|taking| {
+            let area = Area {
+                cols: taking.cols,
+                rows: taking.rows,
+            };
+            (&taking.target, area)
+        });
+        let cell = self.gestures.route(mouse, target.filter(|_| !toasted));
+        let Some((cell, taking)) = cell.zip(taking) else {
+            return self.local(mouse, toasted);
+        };
+        match mouse::wheel(mouse, &taking.modes, taking.alternate) {
+            Some(Wheel::History(rows)) => self.ask(library::Action::Look(Look::Scroll(rows))),
+            Some(Wheel::Key(key)) => Key::Cursor(key).encode(&taking.modes, typed),
+            Some(Wheel::Nothing) => {}
+            None => mouse::encode(mouse, cell, &taking.modes, typed),
+        }
+        Ok(())
+    }
+
+    /// Whether the shown toast takes `mouse`, outside any gesture; a click
+    /// it takes dismisses it.
+    fn toasted(&mut self, mouse: Mouse) -> bool {
+        let (idle, area) = (self.gestures.idle(), self.device.screen.overlay());
+        let shown = self.monitor.toasts().shown();
+        let taken = toast::take(shown, mouse, idle, area);
+        if let Some(look) = taken.asks() {
+            self.ask(library::Action::Look(look));
+        }
+        taken.taken()
+    }
+
+    /// A mouse report the interface keeps: one the shown toast took is its
+    /// own, never selecting, acquiring or acknowledging; any other scrolls
+    /// a selected read-only history with no modal open (#116), or goes to
+    /// the open modal.
+    fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<()> {
+        if toasted {
+            return Ok(());
+        }
+        self.inspect(mouse);
+        self.modal(&Routed::Mouse(mouse))
+    }
+
+    /// A vertical wheel notch, with no modal open, scrolls the selected
+    /// session's read-only history a row (#116), as it does a live one.
+    fn inspect(&mut self, mouse: Mouse) {
+        let history = self.monitor.history(&self.device);
+        if let Some(rows) = history.and_then(|view| inspected(mouse, &view)) {
+            self.ask(library::Action::Look(Look::Scroll(rows)));
+        }
+    }
+
+    fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        match self.application(&routed) {
+            Some(modes) => {
+                routed.encode(&modes, typed);
+                Ok(None)
+            }
+            None => {
+                self.submit(typed);
+                self.unencoded(routed)
+            }
+        }
+    }
+
+    /// Runs a command, or gives other input to the open modal element;
+    /// keys nothing claims do nothing.
+    fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
+        match routed {
+            Routed::Command(command) => Ok(self.command(command)),
+            Routed::Unknown(..) | Routed::Rest(_) => Ok(None),
+            input => self.modal(&input).map(|()| None),
+        }
+    }
+
+    /// The modes `routed` is encoded in for the selected session, while it
+    /// accepts application input and `routed` runs no command.
+    fn application(&self, routed: &Routed) -> Option<Modes> {
+        let command = matches!(routed, Routed::Command(_));
+        self.accepting().filter(|_| !command)
+    }
+
+    /// The selected session's terminal modes while it accepts application
+    /// input: no modal is open, the host has room for it, and its control
+    /// period's restoration is applied, ready and painted.
+    fn accepting(&self) -> Option<Modes> {
+        let taking = self.monitor.taking(&self.device);
+        taking.map(|taking| taking.modes)
+    }
+
+    /// Submits the application bytes gathered so far to the target they
+    /// were encoded for, under its current authority.
+    fn submit(&mut self, typed: &mut Vec<u8>) {
+        if typed.is_empty() {
+            return;
+        }
+        self.ask(library::Action::Drive(Drive::Input(mem::take(typed))));
+    }
+
+    /// A command a key ran (#851): nothing, its key used up, unless the
+    /// library says it can run now; then its library action, or what this
+    /// interface does for it.
+    fn command(&mut self, command: Command) -> Option<Ending> {
+        let context = self.device.context();
+        if !self.runnable(command, &context) {
+            return None;
+        }
+        match command {
+            Command::Library(command) => {
+                self.library_command(command, &context);
+                None
+            }
+            Command::Consumer(command) => self.consumer_command(command),
+        }
+    }
+
+    /// Whether `command` runs now: this interface offers it and the library
+    /// says it is available in `context`.
+    fn runnable(&self, command: Command, context: &Context) -> bool {
+        keys::offered(command) && self.monitor.available(command, context).is_ok()
+    }
+
+    /// A library command asks the library for its action; the attention
+    /// jump closes every modal element first (KEY-04).
+    fn library_command(&mut self, command: LibraryCommand, context: &Context) {
+        if command == LibraryCommand::Jump {
+            self.device.close_modals();
+        }
+        if let Some(action) = self.monitor.command(command, context) {
+            self.ask(action);
+        }
+    }
+
+    /// The consumer command `command` as this interface carries it out, by
+    /// [`HANDLERS`]; one it does not offer yet ([`keys::offered`], which
+    /// names every consumer command, so one the library adds fails this
+    /// build until it is placed) does nothing.
+    fn consumer_command(&mut self, command: ConsumerCommand) -> Option<Ending> {
+        let (_, handler) = HANDLERS.iter().find(|(each, _)| *each == command)?;
+        handler(self)
+    }
+
+    /// Switches the key mode at once and saves it (KEY-06); the mode in
+    /// use already does nothing.
+    fn switch(&mut self, mode: KeyMode) {
+        if mode == self.mode {
+            return;
+        }
+        self.mode = mode;
+        self.router.switch(mode);
+        let choice = preferences::Choice::KeyMode(mode);
+        self.device.introduction.choose(choice);
+    }
+
+    /// Opens the selector, which stands for the large sessions drawer
+    /// until #858 replaces it.
+    fn session_list(&mut self) {
+        let area = self.device.screen.menu();
+        let rows = self.monitor.rows();
+        self.device
+            .selector
+            .open(&rows, self.monitor.selected(), area);
+    }
+
+    /// Sends one prefix to the selected session.
+    fn send_prefix(&mut self) {
+        self.submit(&mut vec![self.prefix]);
+    }
+
+    /// Input no application takes goes to [`Interface::modal_input`]. When
+    /// it closes the last modal, the uncovered session is painted at once,
+    /// so the rest of the same read meets the screen now in force and a key
+    /// typed straight after Escape reaches the session (owner decision on
+    /// #109). That frame's state is in force at once; on a backed-up host
+    /// its draw waits until the host has room (owner decision on #420,
+    /// option A). Nothing is kept beyond the read.
+    fn modal(&mut self, input: &Routed) -> io::Result<()> {
+        let covered = self.device.covered();
+        self.modal_input(input);
+        if revealed(covered, self.device.covered()) {
+            return self.show();
+        }
+        Ok(())
+    }
+
+    /// Input no application takes goes to the key introduction while it is
+    /// open, otherwise to the open selector; outside them the take-control
+    /// key takes control, and anything else is discarded, never kept for
+    /// later. Inside a modal the take-control key does nothing.
+    fn modal_input(&mut self, input: &Routed) {
+        if self.device.introduction.is_open() {
+            self.introduction_input(input);
+        } else if self.device.links.is_open() {
+            self.links_input(input);
+        } else if self.device.selector.is_open() {
+            self.selector_input(input);
+        } else if let Some(command) = self.placeholder_command(input) {
+            self.command(command);
+        }
+    }
+
+    /// The command a key runs on the placeholder: the take-control key's.
+    fn placeholder_command(&self, input: &Routed) -> Option<Command> {
+        let Routed::Key(key) = input else {
+            return None;
+        };
+        let key = keys::decode(key)?;
+        self.keymap.local(Scope::Placeholder, key)
+    }
+
+    /// The key introduction takes keys only: pastes and mouse reports are
+    /// discarded while it is open.
+    fn introduction_input(&mut self, input: &Routed) {
+        if let Routed::Key(key) = input {
+            self.device.introduction.key(key);
+        }
+    }
+
+    /// Input for the open links dialog: what it asks for, the library does,
+    /// and the dialog hears what that came to.
+    fn links_input(&mut self, input: &Routed) {
+        let relays = self.monitor.relays();
+        if let Some(linking) = self.device.links.input(input, &relays) {
+            self.ask(library::Action::Link(linking));
+        }
+    }
+
+    /// Input for the open selector: the Delete confirmation takes it while
+    /// open, and Delete opens it (#117).
+    fn selector_input(&mut self, input: &Routed) {
+        if self.device.deleting.is_some() {
+            return self.confirmation_input(input);
+        }
+        if delete::requested(input) {
+            return self.ask_delete();
+        }
+        self.list_input(input);
+    }
+
+    /// Delete opens the confirmation on the highlighted row, unless a
+    /// Delete of it is already under way: repeating it sends nothing.
+    fn ask_delete(&mut self) {
+        let rows = self.monitor.rows();
+        let highlighted = self.device.selector.highlighted(&rows);
+        let offered = highlighted.filter(|id| self.monitor.offer(id).is_some());
+        self.device.deleting = offered.map(Confirmation::new);
+    }
+
+    /// Input for the open confirmation. Either decision returns to the
+    /// selector; cancelling sends nothing and never acknowledges attention
+    /// (Confirmed 2026-11-08), and confirming asks the library to Delete
+    /// the row.
+    fn confirmation_input(&mut self, input: &Routed) {
+        let deleting = self.device.deleting.as_mut();
+        let decision = deleting.and_then(|asked| asked.input(input));
+        if let Some(decision) = decision {
+            self.device.deleting = None;
+            if let Decision::Confirm(id) = decision {
+                self.ask(library::Action::Choose(Choice::Delete(id)));
+            }
+        }
+    }
+
+    /// Input for the selector's list; Enter acts on the row it chose, and
+    /// cancelling back to the selected session acknowledges its attention
+    /// once viewed (Confirmed 2026-11-08; #114).
+    fn list_input(&mut self, input: &Routed) {
+        let area = self.device.screen.menu();
+        let rows = self.monitor.rows();
+        match self.device.selector.input(input, &rows, area) {
+            Some(id) => self.ask(library::Action::Choose(Choice::Select(id))),
+            None if !self.device.selector.is_open() => {
+                self.ask(library::Action::Look(Look::Acknowledge))
+            }
+            None => {}
+        }
+    }
+}
+
+/// The open Delete confirmation, its row as `rows` show it now and what
+/// `monitor` offers for it now.
+pub(super) fn asking<'a>(
+    confirmation: Option<&'a Confirmation>,
+    monitor: &Monitor,
+    rows: &'a [View],
+) -> Option<Asking<'a>> {
+    let confirmation = confirmation?;
+    let row = rows.iter().find(|row| &row.id == confirmation.target())?;
+    let offer = monitor.offer(&row.id)?;
+    Some(Asking {
+        confirmation,
+        row,
+        offer,
+    })
+}
+
+/// Whether a key uncovered the canvas: a modal was open before it and none
+/// is after it.
+fn revealed(covered_before: bool, covered_after: bool) -> bool {
+    covered_before && !covered_after
+}
+
+/// The rows a mouse report scrolls read-only history `view` by: a vertical
+/// wheel notch over its normal screen, as over a live one whose
+/// application does not report the mouse; nothing on its alternate screen,
+/// as nothing reaches the application.
+fn inspected(mouse: Mouse, view: &vt::View<'_>) -> Option<isize> {
+    let modes = Modes {
+        mouse_reporting: MouseReporting::Off,
+        ..view.modes()
+    };
+    let alternate = matches!(view.screen(), vt::Screen::Alternate { .. });
+    match mouse::wheel(mouse, &modes, alternate)? {
+        Wheel::History(rows) => Some(rows),
+        Wheel::Key(_) | Wheel::Nothing => None,
+    }
+}
+
+/// What this interface does for a consumer command.
+type Handler = fn(&mut Interface) -> Option<Ending>;
+
+/// Each consumer command this interface offers ([`keys::offered`]), and
+/// what it does for it.
+const HANDLERS: [(ConsumerCommand, Handler); 7] = [
+    (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
+    (ConsumerCommand::DirectMode, |interface| {
+        interface.switch(KeyMode::Direct);
+        None
+    }),
+    (ConsumerCommand::PrefixedMode, |interface| {
+        interface.switch(KeyMode::Prefixed);
+        None
+    }),
+    (ConsumerCommand::SessionsList, |interface| {
+        interface.session_list();
+        None
+    }),
+    (ConsumerCommand::KeyBindings, |interface| {
+        interface.device.introduction.open();
+        None
+    }),
+    (ConsumerCommand::Links, |interface| {
+        interface.device.links.open();
+        None
+    }),
+    (ConsumerCommand::SendPrefix, |interface| {
+        interface.send_prefix();
+        None
+    }),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Runtime, Stopping, started};
+    use super::{Command, ConsumerCommand, Mouse, inspected, revealed};
+
+    /// KEY-06 and the consumer commands (#851): prefix+2 and prefix+1
+    /// switch the key mode at once and save it, the same mode again
+    /// changing nothing; prefix+g, prefix+? and prefix+l open what they
+    /// name; Send prefix sends one prefix; exit ends; a consumer command
+    /// whose element a later ticket builds does nothing. Every consumer
+    /// command this interface offers has a handler, and only those.
+    #[test]
+    fn consumer_commands_switch_modes_and_open_what_they_name() {
+        use super::{HANDLERS, KeyMode, keys};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let saved = |interface: &super::Interface| {
+            interface
+                .device
+                .introduction
+                .preferences()
+                .choices()
+                .key_mode
+        };
+        for (typed, mode) in [
+            (&b"\x1d2"[..], KeyMode::Prefixed),
+            (b"\x1d2", KeyMode::Prefixed),
+            (b"\x1d1", KeyMode::Direct),
+        ] {
+            interface.input(typed).unwrap();
+            assert_eq!((interface.mode, saved(interface)), (mode, Some(mode)));
+        }
+        interface.input(b"\x1dg").unwrap();
+        assert!(interface.device.selector.is_open());
+        interface.input(b"\x1b\x1b[I\x1d?").unwrap();
+        assert!(!interface.device.selector.is_open());
+        assert!(interface.device.introduction.is_open());
+        interface.input(b"\r\x1dl").unwrap();
+        assert!(interface.device.links.is_open());
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.links.is_open());
+        let send = Command::Consumer(ConsumerCommand::SendPrefix);
+        assert_eq!(interface.command(send), None);
+        let palette = Command::Consumer(ConsumerCommand::Palette);
+        assert_eq!(interface.command(palette), None);
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        assert_eq!(interface.command(exit), Some(super::Ending::Exit));
+        for command in Command::all() {
+            let Command::Consumer(consumer) = command else {
+                continue;
+            };
+            let handled = HANDLERS.iter().any(|(each, _)| *each == consumer);
+            assert_eq!(handled, keys::offered(command), "{command:?}");
+        }
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// INP-05 (pure supplement, #851): on the placeholder only the
+    /// take-control key is a command, and only as a key; with no session
+    /// selected it does nothing.
+    #[test]
+    fn only_the_take_control_key_is_a_placeholder_command() {
+        use crate::router::Key;
+        use climon2_monitor::command::LibraryCommand;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let take = super::Routed::Key(Key::Bytes(b"t".to_vec()));
+        let other = super::Routed::Key(Key::Bytes(b"u".to_vec()));
+        let focus = super::Routed::Focus(true);
+        let taking = Command::Library(LibraryCommand::TakeControl);
+        assert_eq!(interface.placeholder_command(&take), Some(taking));
+        assert_eq!(interface.placeholder_command(&other), None);
+        assert_eq!(interface.placeholder_command(&focus), None);
+        interface.modal_input(&other);
+        interface.modal_input(&take);
+        assert_eq!(interface.device.context().modal, None);
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
+    /// dialog, which owns what is typed while it is open: prefix+g opens no
+    /// selector under it and prefix+? no help over it, and Escape closes
+    /// what is on top. A selection closes it, the library's link news
+    /// reaches it, and inside a Delete confirmation prefix+l does nothing.
+    #[test]
+    fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
+        use climon2_monitor::{Event, LinkNews};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let escape = b"\x1b\x1b[I";
+        interface.input(b"\x1dl").unwrap();
+        assert!(interface.device.links.is_open());
+        assert_eq!(
+            super::Consumer::presence(&interface.device),
+            super::Presence::Covered
+        );
+        interface.input(b"\x1dg").unwrap();
+        assert!(!interface.device.selector.is_open(), "the dialog owns keys");
+        interface.input(b"\x1d?").unwrap();
+        assert!(!interface.device.introduction.is_open(), "no help over it");
+        interface.input(b"p").unwrap();
+        interface.input(escape).unwrap();
+        assert!(interface.device.links.is_open(), "Escape left the form");
+        interface.input(escape).unwrap();
+        assert!(!interface.device.links.is_open());
+        assert_eq!(
+            super::Consumer::presence(&interface.device),
+            super::Presence::Viewed
+        );
+
+        interface.input(b"\x1dl").unwrap();
+        let refused = LinkNews::Refused("refused".to_owned());
+        interface.deliver(vec![Event::Link(refused), Event::Bell]);
+        assert!(interface.output.pending().ends_with(super::BEL));
+        interface.device.delivered(Event::Bell);
+        assert!(interface.device.links.is_open());
+        interface.deliver(vec![Event::Selected]);
+        assert!(!interface.device.links.is_open(), "a selection closes it");
+
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
+        );
+        interface.device.deleting = Some(super::Confirmation::new(id));
+        let links = Command::Consumer(ConsumerCommand::Links);
+        assert_eq!(interface.command(links), None);
+        assert!(!interface.device.links.is_open());
+        interface.device.deleting = None;
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// Owner decision on #109 (pure supplement): only a key that closes the
+    /// last modal uncovers the canvas and paints before the rest of the read;
+    /// one that opens a modal, or leaves the canvas as it was, does not.
+    #[test]
+    fn only_closing_the_last_modal_reveals_the_canvas() {
+        assert!(revealed(true, false));
+        assert!(!revealed(true, true));
+        assert!(!revealed(false, true));
+        assert!(!revealed(false, false));
+    }
+
+    /// REC-02 and TRM-05 (pure supplement, #116): a vertical wheel notch
+    /// scrolls read-only history a row, up going back, on its normal screen
+    /// whatever mouse reporting its application left on; nothing on its
+    /// alternate screen, even with alternate scroll; any other report
+    /// nothing.
+    #[test]
+    fn the_wheel_scrolls_read_only_history_only_on_its_normal_screen() {
+        let model = |bytes: &[u8]| {
+            let mut model = climon2_vt::Model::new(
+                climon2_vt::Geometry::for_host(10, 3).unwrap(),
+                climon2_vt::Limits {
+                    bytes: 64 << 20,
+                    history_rows: 200,
+                },
+            )
+            .unwrap();
+            model.feed(&mut climon2_vt::Parser::new(), bytes).unwrap();
+            model
+        };
+        let report = |code| Mouse {
+            code,
+            column: 1,
+            row: 2,
+            released: false,
+        };
+        let reporting = model(b"\x1b[?1000h");
+        assert_eq!(inspected(report(64), &reporting.view()), Some(1));
+        assert_eq!(inspected(report(65), &reporting.view()), Some(-1));
+        assert_eq!(inspected(report(0), &reporting.view()), None);
+        let alternate = model(b"\x1b[?1049h\x1b[?1007h");
+        assert_eq!(inspected(report(64), &alternate.view()), None);
+        let alternate = model(b"\x1b[?1049h");
+        assert_eq!(inspected(report(64), &alternate.view()), None);
+    }
+}
