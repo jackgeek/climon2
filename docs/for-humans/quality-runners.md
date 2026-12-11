@@ -19,9 +19,10 @@ Each platform's gate runs on its own machine, so the three run at once.
 
 Every gate mutates only the source a push changes. On `main` that means the
 push itself, and on any other branch it means the branch's difference from
-`main`. A gate with nothing to mutate passes in a minute. One feature's
+`main`. A gate with nothing to mutate passes in a minute. Two features'
 branches are gated differently: see
-[The monitor links feature's branches](#the-monitor-links-features-branches).
+[The monitor links feature's branches](#the-monitor-links-features-branches)
+and [The TUI redo feature's branches](#the-tui-redo-features-branches).
 
 ## What a gate mutates
 
@@ -159,6 +160,36 @@ The Windows Quality job never runs on these pull requests: the manual runs
 above gate them. Every platform runs on the pull request that merges
 `feature/monitor-links` into `main`. The script `tools/check-platforms.sh`
 holds these rules, and the workflow's first job runs it.
+
+## The TUI redo feature's branches
+
+The TUI redo ([#845](https://github.com/jackgeek/climon2/issues/845)), the
+rework of the monitor's terminal interface, lands the same way as monitor
+links: on the feature branch `feature/monitor-ui-redo`, through ticket
+branches named `monitor-ui-redo/<ticket>-<slug>`, for example
+`monitor-ui-redo/850-annotations-daemon`. Its pull requests are tested on
+Linux alone, and the pull request that merges the feature branch into `main`
+is tested on every platform (owner decision, 2026-12-11). It has no Stack W:
+a `win-` in a ticket branch's name changes nothing.
+
+The gates on the owner's machines run as follows:
+
+| Branch | On a push | On a manual run |
+| --- | --- | --- |
+| `monitor-ui-redo/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-ui-redo` |
+| `feature/monitor-ui-redo` | No gate | Every gate. Each mutates the branch's difference from `main` |
+
+As for monitor links, one manual run on the top branch of a stack gates every
+ticket branch beneath it, and a manual run on `feature/monitor-ui-redo` is the
+full check before the feature merges into `main`.
+
+In `.github/workflows/check.yml`, a pull request whose base is
+`feature/monitor-ui-redo` or a `monitor-ui-redo/*` branch runs no macOS job
+and no Windows job, whatever the repository variables say and whatever it
+changes, Windows-only code included. Every platform runs on the pull request
+that merges `feature/monitor-ui-redo` into `main`. The scripts
+`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules
+alongside the monitor links ones.
 
 ## Skipping a squash-merge's gates on main
 
