@@ -27,7 +27,7 @@ chacha20poly1305 = { version = "=0.11.0", default-features = false, features = [
 # accepted risk (README.md). No default features: only X25519,
 # ChaCha20-Poly1305 and SHA-256 are built, and the crate's own source of
 # randomness is not.
-snow = { version = "=0.10.0", default-features = false, features = [
+snow = { version = "=0.10.3", default-features = false, features = [
     "use-chacha20poly1305",
     "use-curve25519",
     "use-sha2",

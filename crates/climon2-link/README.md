@@ -43,7 +43,7 @@ test, where a reviewer sees it.
 ## Cryptography
 
 The [Noise](../../docs/for-humans/protocol/TERMS.md#noise) handshake and the
-units use the `snow` crate, pinned to exactly 0.10.0 in `Cargo.toml`. It is
+units use the `snow` crate, pinned to exactly 0.10.3 in `Cargo.toml`. It is
 built without default features: only X25519, ChaCha20-Poly1305 and SHA-256,
 from the pure-Rust RustCrypto and `curve25519-dalek` crates, and none of
 `snow`'s own randomness. Each ephemeral key is drawn from the caller's
@@ -52,8 +52,10 @@ from the pure-Rust RustCrypto and `curve25519-dalek` crates, and none of
 `snow` has had no formal audit, and says so. Using it is an accepted risk,
 chosen in the
 [cryptography survey](https://github.com/jackgeek/climon2/blob/research/monitor-link-pake/docs/research/monitor-link-pake.md):
-it implements Noise revision 34, has been released since 2017, and its one
-advisory, RUSTSEC-2024-0011, was fixed in 0.9.5. The crates beneath it are
+it implements Noise revision 34 and has been released since 2017. The pinned
+release fixes every advisory against it: RUSTSEC-2024-0011, fixed in 0.9.5,
+and the three published on 2026-12-01, GHSA-hxgq-9wwm-g797, fixed in 0.10.2,
+and GHSA-5396-6p4r-5hxg and GHSA-wgf2-rcv2-vhhr, fixed in 0.10.3. The crates beneath it are
 pinned only by `Cargo.lock`. Two known-answer tests catch any replacement or
 upgrade that changes the bytes (SEC-08): the published cacophony vector for
 `Noise_IK_25519_ChaChaPoly_SHA256` in `src/noise.rs`, and climon2's frozen
