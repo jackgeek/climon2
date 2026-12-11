@@ -1,5 +1,5 @@
 //! #499 (spec #488, RLY-03, Contract layer): `c2 relay`'s arguments, the
-//! `relay.listen` setting and which of them names the address a relay binds.
+//! address it last listened on and which of them names the address it binds.
 //! Every expectation is written here from the command-surface resolution
 //! (#478, items 1 to 5), never taken from the code under test.
 use climon2_core::{
@@ -148,79 +148,61 @@ fn relay_arguments_round_trip_through_the_relay_executable() {
     }
 }
 
-/// CM2, CM3: the flag overrides the setting, and the default applies only
-/// when neither is given.
+/// CM2, CM3: the flag overrides the address the relay last listened on,
+/// and the default applies only when neither is there.
 #[test]
-fn the_flag_overrides_the_setting_which_overrides_the_default() {
+fn the_flag_overrides_the_remembered_address_which_overrides_the_default() {
     let flag = v4([10, 0, 0, 1], 1);
-    let setting = v4([10, 0, 0, 2], 2);
+    let remembered = v4([10, 0, 0, 2], 2);
     let given = |listen| RelayArgs { listen };
-    let configured = |listen| RelayConfig {
-        listen,
-        ..RelayConfig::default()
-    };
-    assert_eq!(
-        given(None).listen(&configured(None)),
-        v4([127, 0, 0, 1], 7222)
-    );
-    assert_eq!(given(None).listen(&configured(Some(setting))), setting);
-    assert_eq!(given(Some(flag)).listen(&configured(None)), flag);
-    assert_eq!(given(Some(flag)).listen(&configured(Some(setting))), flag);
+    assert_eq!(given(None).listen(None), v4([127, 0, 0, 1], 7222));
+    assert_eq!(given(None).listen(Some(remembered)), remembered);
+    assert_eq!(given(Some(flag)).listen(None), flag);
+    assert_eq!(given(Some(flag)).listen(Some(remembered)), flag);
 }
 
-/// CM2: `relay.listen` has the flag's form. A missing file, a missing
-/// section and a missing setting all leave it unset.
+/// CM3: the remembered address is the flag's form, alone on its line. A
+/// file that holds anything else remembers nothing, so the default applies.
 #[test]
-fn relay_listen_is_read_from_the_relay_section() {
-    for text in ["{}", r#"{"relay": {}}"#, r#"{"monitor": {"bell": false}}"#] {
+fn a_remembered_address_is_read_back_and_anything_else_is_none() {
+    assert_eq!(
+        relay::remembered_listen(b"192.168.1.20:7300\n"),
+        Some(v4([192, 168, 1, 20], 7300))
+    );
+    assert_eq!(
+        relay::remembered_listen(b"[::]:0"),
+        Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)))
+    );
+    for bad in [
+        &b""[..],
+        b"localhost:7222",
+        b"127.0.0.1",
+        b"\xff\xfe",
+        b"127.0.0.1:7222 127.0.0.1:7223",
+    ] {
+        assert_eq!(relay::remembered_listen(bad), None, "{bad:?}");
+    }
+    let address = v4([0, 0, 0, 0], 7222);
+    assert_eq!(
+        relay::remembered_listen(relay::remembered_text(address).as_bytes()),
+        Some(address)
+    );
+}
+
+/// CM2 is gone: `relay.listen` is no setting, so a file that still has one
+/// changes nothing, as any key the relay does not know.
+#[test]
+fn relay_listen_is_no_longer_a_setting() {
+    for text in [
+        "{}",
+        r#"{"relay": {}}"#,
+        r#"{"relay": {"listen": "192.168.1.20:7300"}}"#,
+        r#"{"relay": {"listen": "localhost"}}"#,
+    ] {
         assert_eq!(
             RelayConfig::parse(text.as_bytes()).unwrap(),
             RelayConfig::default(),
             "{text}"
-        );
-    }
-    let text = br#"{
-        // open to the LAN
-        "relay": {"listen": "192.168.1.20:7300",},
-    }"#;
-    assert_eq!(
-        RelayConfig::parse(text).unwrap(),
-        RelayConfig {
-            listen: Some(v4([192, 168, 1, 20], 7300)),
-            ..RelayConfig::default()
-        }
-    );
-    assert_eq!(
-        RelayConfig::parse(br#"{"relay": {"listen": "[::]:0"}}"#).unwrap(),
-        RelayConfig {
-            listen: Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))),
-            ..RelayConfig::default()
-        }
-    );
-}
-
-/// CM4, CM5: a `relay.listen` that is no listen value is bad configuration,
-/// and the refusal names the setting.
-#[test]
-fn a_malformed_relay_listen_is_invalid_configuration() {
-    for value in [
-        r#""localhost:7222""#,
-        r#""127.0.0.1""#,
-        r#""""#,
-        "7222",
-        "null",
-        "true",
-        r#"["127.0.0.1:7222"]"#,
-    ] {
-        let text = format!(r#"{{"relay": {{"listen": {value}}}}}"#);
-        let Err(ConfigError::Invalid(detail)) = RelayConfig::parse(text.as_bytes()) else {
-            panic!("{text} was not refused as invalid");
-        };
-        assert!(
-            detail.contains(
-                "relay.listen must be an IP address and a port, such as \"127.0.0.1:7222\""
-            ),
-            "{text}: {detail}"
         );
     }
     for text in [r#"{"relay": []}"#, r#"{"relay": "127.0.0.1:7222"}"#] {
@@ -232,45 +214,39 @@ fn a_malformed_relay_listen_is_invalid_configuration() {
             "{text}"
         );
     }
-    assert!(matches!(
-        RelayConfig::parse(br#"{"relay": {"listen": "127.0.0.1:1"}"#),
-        Err(ConfigError::Malformed(_))
-    ));
 }
 
 /// The relay reads only its own section: a `monitor` or `client` section it
 /// would refuse elsewhere does not stop it.
 #[test]
 fn the_relay_validates_only_its_own_section() {
-    let text =
-        br#"{"client": {"escape_prefix": 7}, "monitor": [], "relay": {"listen": "127.0.0.1:1"}}"#;
-    assert_eq!(
-        RelayConfig::parse(text).unwrap(),
-        RelayConfig {
-            listen: Some(v4([127, 0, 0, 1], 1)),
-            ..RelayConfig::default()
-        }
-    );
+    let text = br#"{"client": {"escape_prefix": 7}, "monitor": [], "relay": {}}"#;
+    assert_eq!(RelayConfig::parse(text).unwrap(), RelayConfig::default());
 }
 
-/// CM2: the setting comes from the home's `config.jsonc`, and a missing file
-/// sets nothing.
+/// The relay's section comes from the home's `config.jsonc`, and a missing
+/// file sets nothing.
 #[test]
-fn the_relay_setting_is_read_from_the_home_configuration_file() {
+fn the_relay_section_is_read_from_the_home_configuration_file() {
     let home = std::env::temp_dir().join(format!("climon2-relay-config-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let layout = HomeLayout::at(&home).unwrap();
     let missing = ConfigSource::read(&layout).unwrap().relay().unwrap();
     assert_eq!(missing, RelayConfig::default());
-    std::fs::write(layout.config(), br#"{"relay": {"listen": "0.0.0.0:7222"}}"#).unwrap();
-    let read = ConfigSource::read(&layout).unwrap().relay().unwrap();
+    std::fs::write(layout.config(), br#"{"relay": []}"#).unwrap();
+    let read = ConfigSource::read(&layout).unwrap().relay();
     std::fs::remove_dir_all(&home).unwrap();
+    assert!(matches!(read, Err(ConfigError::Invalid(_))), "{read:?}");
+}
+
+/// The address a relay last listened on is kept beside its lock, in the
+/// home's owner-only links folder.
+#[test]
+fn the_remembered_address_lives_in_the_links_folder() {
+    let home = std::env::current_dir().unwrap().join("home");
     assert_eq!(
-        read,
-        RelayConfig {
-            listen: Some(v4([0, 0, 0, 0], 7222)),
-            ..RelayConfig::default()
-        }
+        HomeLayout::at(&home).unwrap().relay_listen(),
+        home.join("links").join("relay.listen")
     );
 }
 

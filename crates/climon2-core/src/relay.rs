@@ -1,14 +1,14 @@
 //! What `c2 relay` is told: its one flag, the address a relay listens on and
 //! where that address comes from (spec #488). Pure data: nothing here opens
-//! a socket.
-use crate::{cli::UsageError, config::RelayConfig};
+//! a socket or reads a file.
+use crate::cli::UsageError;
 use std::{
     ffi::OsString,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
 };
 
-/// Where a relay listens when neither the flag nor the setting says:
-/// loopback, so nothing is reachable from the network until its user
+/// Where a relay listens when neither the flag nor a remembered address
+/// says: loopback, so nothing is reachable from the network until its user
 /// chooses an address.
 pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7222));
 
@@ -54,9 +54,25 @@ impl RelayArgs {
         }
     }
 
-    /// The address to listen on: the flag, else the `relay.listen` setting,
-    /// else [`DEFAULT_LISTEN`].
-    pub fn listen(&self, configured: &RelayConfig) -> SocketAddr {
-        self.listen.or(configured.listen).unwrap_or(DEFAULT_LISTEN)
+    /// The address to listen on: the flag, else the address the relay last
+    /// listened on, `remembered`, else [`DEFAULT_LISTEN`].
+    pub fn listen(&self, remembered: Option<SocketAddr>) -> SocketAddr {
+        self.listen.or(remembered).unwrap_or(DEFAULT_LISTEN)
     }
+}
+
+/// The address a relay's remembered-address file holds, if it holds one:
+/// a listen value alone, with surrounding white space. Anything else is
+/// none, so a damaged file falls back to the default rather than stopping
+/// the relay.
+pub fn remembered_listen(bytes: &[u8]) -> Option<SocketAddr> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .map(str::trim)
+        .and_then(listen_address)
+}
+
+/// What the remembered-address file holds for `address`.
+pub fn remembered_text(address: SocketAddr) -> String {
+    format!("{address}\n")
 }

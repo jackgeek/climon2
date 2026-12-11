@@ -61,7 +61,7 @@ pub const LISTEN: Flag = Flag {
     long: "--listen",
     short: 'l',
     value: Some("<ip>:<port>"),
-    help: "The address to listen on (default 127.0.0.1:7222)",
+    help: "The address to listen on (default: the last one used, at first 127.0.0.1:7222)",
 };
 pub const HELP: Flag = Flag {
     long: "--help",

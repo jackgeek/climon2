@@ -495,48 +495,44 @@ fn configure(home: &Isolation, text: &str) {
     fs::write(home.climon2_home().join("config.jsonc"), text).unwrap();
 }
 
-/// RLY-03 (CM2): `relay.listen` names the address when no flag does, and the
-/// flag overrides it.
+/// RLY-03 (CM3): with no flag, a relay listens where the last relay in its
+/// home did.
 #[test]
-fn relay_listen_is_used_and_the_flag_overrides_it() {
+fn a_relay_with_no_flag_listens_where_the_last_one_did() {
     let home = Isolation::new();
     for _ in 0..PORT_ATTEMPTS {
-        let (mut terminal, configured) = start_on_free_port(&[], |port| {
-            configure(
-                &home,
-                &format!(r#"{{"relay": {{"listen": "127.0.0.1:{port}"}}}}"#),
-            );
-            start(&home, &[])
-        });
-        assert_eq!(
-            listening(&mut terminal),
-            SocketAddr::from(([127, 0, 0, 1], configured))
-        );
-        terminal.send("s").unwrap();
-        assert_stopped(&mut terminal, 0);
-
-        // The setting's port is held while the flag runs: a relay that took
-        // it instead of the flag's address could not start. When another
-        // process took it meanwhile, nothing can be shown: start over.
-        let Ok(setting) = TcpListener::bind(("127.0.0.1", configured)) else {
-            continue;
-        };
-        let (mut terminal, flagged) = start_on_free_port(&[configured], |port| {
+        let (mut terminal, port) = start_on_free_port(&[], |port| {
             start(&home, &["--listen", &format!("127.0.0.1:{port}")])
         });
-        assert_eq!(
-            listening(&mut terminal),
-            SocketAddr::from(([127, 0, 0, 1], flagged))
-        );
+        let first = listening(&mut terminal);
+        assert_eq!(first, SocketAddr::from(([127, 0, 0, 1], port)));
         terminal.send("s").unwrap();
         assert_stopped(&mut terminal, 0);
-        drop(setting);
+
+        // Another process may take the port between the two relays: then
+        // the second start names it as refused, and the test starts over.
+        let mut terminal = start(&home, &[]);
+        let refused = format!("cannot listen on {first}: ");
+        let listened = std::cell::Cell::new(false);
+        terminal
+            .wait_for_screen(TIMEOUT, |screen| {
+                listened.set(drawn(screen));
+                listened.get() || screen.replace('\n', "").contains(&refused)
+            })
+            .unwrap();
+        if !listened.get() {
+            assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+            continue;
+        }
+        assert_eq!(listening(&mut terminal), first);
+        terminal.send("s").unwrap();
+        assert_stopped(&mut terminal, 0);
         return;
     }
-    panic!("the setting's port was taken on each of {PORT_ATTEMPTS} tries");
+    panic!("the first relay's port was taken on each of {PORT_ATTEMPTS} tries");
 }
 
-/// RLY-03 (CM3): with no flag and no setting the relay listens on
+/// RLY-03 (CM3): with no flag and nothing remembered the relay listens on
 /// 127.0.0.1:7222. Another relay, or another run of this test, may hold that
 /// port on this machine: then the start failure names the same address.
 #[test]
@@ -590,14 +586,12 @@ fn an_ipv6_literal_is_listened_on() {
 #[test]
 fn bad_configuration_is_a_start_failure() {
     let home = Isolation::new();
-    configure(&home, r#"{"relay": {"listen": "localhost:7222"}}"#);
+    configure(&home, r#"{"relay": []}"#);
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     assert!(
-        screen.contains(
-            "climon2: error: config.jsonc is invalid: relay.listen must be an IP address and a port"
-        ),
+        screen.contains("climon2: error: config.jsonc is invalid: "),
         "{}",
         terminal.screen()
     );

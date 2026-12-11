@@ -9,6 +9,7 @@ use crate::{
     admit::Admitting,
     discover::Discovery,
     links::{Links, Remembered, Sessions},
+    remembered,
     streams::Embedding,
 };
 use climon2_core::{
@@ -101,7 +102,7 @@ impl Startup {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
-        let address = arguments.listen(&config);
+        let address = arguments.listen(remembered::read(&home));
         let start = Start {
             arguments,
             own,
@@ -132,7 +133,15 @@ impl Start {
         handed: Option<&OsString>,
     ) -> io::Result<Startup> {
         match handed {
-            None => self.locked(lock(&home)?, home, || listen(address)),
+            None => {
+                let lock = lock(&home)?;
+                let startup = self.locked(lock, home.clone(), || listen(address))?;
+                // Only now, bound, is the address worth remembering. The
+                // relay is up either way: an address it could not
+                // remember only means the next start uses the old one.
+                let _ = remembered::write(&home, address);
+                Ok(startup)
+            }
             Some(value) => self.taken_over(value, home),
         }
     }
@@ -398,6 +407,7 @@ fn listen(address: SocketAddr) -> io::Result<(LinkListener, SocketAddr)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::relay;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::{
@@ -486,41 +496,95 @@ mod tests {
         Startup::in_home(any_port(), home.path(), &[]).expect("the failed start left no lock");
     }
 
+    /// A port nothing listens on, free when asked.
+    fn free() -> SocketAddr {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.local_addr().unwrap()
+    }
+
+    fn started(home: &Path, listen: Option<SocketAddr>) -> io::Result<Startup> {
+        Startup::in_home(RelayArgs { listen }, home, &[])
+    }
+
+    /// CM3: with no flag, a relay listens where the last one in its home
+    /// did; a flag overrides that and becomes the address remembered.
     #[test]
-    fn the_setting_names_the_address_and_the_flag_overrides_it() {
+    fn the_last_address_listened_on_is_the_default_and_the_flag_overrides_it() {
         let home = home();
-        let free = |()| {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            listener.local_addr().unwrap()
-        };
-        let configured = free(());
-        fs::write(
-            home.path().join("config.jsonc"),
-            format!(r#"{{"relay": {{"listen": "{configured}"}}}}"#),
-        )
-        .unwrap();
-        let startup = Startup::in_home(RelayArgs { listen: None }, home.path(), &[]).unwrap();
-        assert_eq!(startup.address(), configured);
-        drop(startup);
-        let flagged = free(());
-        let listen = Some(flagged);
-        let startup = Startup::in_home(RelayArgs { listen }, home.path(), &[]).unwrap();
-        assert_eq!(startup.address(), flagged);
+        let first = free();
+        drop(started(home.path(), Some(first)).unwrap());
+        let again = started(home.path(), None).unwrap();
+        assert_eq!(again.address(), first);
+        drop(again);
+        let second = free();
+        drop(started(home.path(), Some(second)).unwrap());
+        assert_eq!(started(home.path(), None).unwrap().address(), second);
+    }
+
+    /// CM3: an address is remembered only once a relay listened on it, so
+    /// a port in use never becomes the default.
+    #[test]
+    fn an_address_that_could_not_be_listened_on_is_not_remembered() {
+        let home = home();
+        let first = free();
+        drop(started(home.path(), Some(first)).unwrap());
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let busy = taken.local_addr().unwrap();
+        assert!(started(home.path(), Some(busy)).is_err());
+        drop(taken);
+        assert_eq!(started(home.path(), None).unwrap().address(), first);
+    }
+
+    /// CM3: an address asked for with port 0 is remembered as asked for, so
+    /// the next relay again takes whatever port the system picks.
+    #[test]
+    fn port_zero_is_remembered_as_asked_for() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        assert_eq!(
+            fs::read_to_string(home.path().join("links/relay.listen")).unwrap(),
+            "127.0.0.1:0\n"
+        );
+    }
+
+    /// CM3: a damaged remembered address is no address: the relay falls
+    /// back to the default rather than refusing to start over it.
+    #[test]
+    fn a_damaged_remembered_address_falls_back_to_the_default() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        fs::write(home.path().join("links/relay.listen"), "localhost:1\n").unwrap();
+        // The default port may be taken on this machine: either outcome
+        // shows the relay tried the default.
+        match started(home.path(), None) {
+            Ok(startup) => assert_eq!(startup.address(), relay::DEFAULT_LISTEN),
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("cannot listen on {}: ", relay::DEFAULT_LISTEN)),
+                "{error}"
+            ),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_remembered_address_is_an_owner_only_file() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let mode = fs::metadata(home.path().join("links/relay.listen"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o600);
     }
 
     #[test]
     fn bad_configuration_refuses_the_start_before_anything_is_locked_or_bound() {
         let home = home();
-        fs::write(
-            home.path().join("config.jsonc"),
-            r#"{"relay": {"listen": "localhost:7222"}}"#,
-        )
-        .unwrap();
+        fs::write(home.path().join("config.jsonc"), r#"{"relay": []}"#).unwrap();
         let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
-        assert!(
-            text.starts_with("config.jsonc is invalid: relay.listen must be"),
-            "{text}"
-        );
+        assert!(text.starts_with("config.jsonc is invalid: "), "{text}");
         assert!(!home.path().join("links").exists());
     }
 

@@ -35,6 +35,7 @@ mod native;
 mod native;
 mod panes;
 mod records;
+mod remembered;
 mod repeats;
 mod run;
 mod screen;
