@@ -1567,11 +1567,11 @@ fn a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing() {
 }
 
 /// Keys, reports and a paste that the open key introduction owns and that
-/// change nothing: Ctrl+C, plain x, s, j and ?, Tab and Backspace, prefix+s,
-/// prefix+j, prefix+d, prefix+Space, prefix+Enter, a doubled (literal)
+/// change nothing: Ctrl+C, plain x, s, j and ?, Tab and Backspace, prefix+g,
+/// prefix+d, prefix+Space, prefix+Enter, a doubled (literal)
 /// prefix, a focus report, an SGR mouse click, and a paste holding Space,
 /// Enter, prefix+x and prefix+?.
-const INERT: &[u8] = b"\x03xsj?\t\x7f\x1dg\x1dj\x1dd\x1d \x1d\r\x1d\x1d\x1b[I\x1b[<0;6;6M\x1b[<0;6;6m\x1b[200~ \r\x1dx\x1d?\x1b[201~";
+const INERT: &[u8] = b"\x03xsj?\t\x7f\x1dg\x1dd\x1d \x1d\r\x1d\x1d\x1b[I\x1b[<0;6;6M\x1b[<0;6;6m\x1b[200~ \r\x1dx\x1d?\x1b[201~";
 
 /// HLP-02 (Monitor, over the empty monitor): the open key introduction owns
 /// every typed key and paste, and only its own actions and prefix+x act. Once
@@ -8542,7 +8542,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     toast_shown(&terminal, &attention_toast("Beta 2"));
     rang(&mut terminal, 1);
     terminal.resize(25, 80).unwrap();
-    let narrow = toast(32, "Beta 2", Some("Ctrl+] then j: jump to atte…"));
+    let narrow = attention_toast("Beta 2");
     toast_shown(&terminal, &narrow);
     terminal.resize(ROWS, COLS).unwrap();
     emitted(
@@ -8653,10 +8653,10 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     received_by(&package, "Alpha", &expected);
     emit(&package, "Delta", b"\x1b]9;covering\x07");
     toast_shown(&terminal, &attention_toast("Delta"));
-    terminal.send("k\x1b[<32;100;28M\x1b[<0;100;28m").unwrap();
-    expected.extend(b"k\x1b[<32;100;27M\x1b[<0;100;27m");
+    terminal.send("k\x1b[<32;115;28M\x1b[<0;115;28m").unwrap();
+    expected.extend(b"k\x1b[<32;115;27M\x1b[<0;115;27m");
     received_by(&package, "Alpha", &expected);
-    terminal.send("\x1b[<0;100;28M\x1b[<0;100;28m").unwrap();
+    terminal.send("\x1b[<0;115;28M\x1b[<0;115;28m").unwrap();
     no_toast(&terminal);
     terminal.send("m").unwrap();
     expected.extend(b"m");

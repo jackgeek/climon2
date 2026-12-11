@@ -334,11 +334,9 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         " Links ",
         &[&print(0), "link lost; redialling, next attempt "],
     );
+    // The dialog opened with the selector closed (KEY-04, #851), so
+    // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
-    // Escape closes the selector too, back to the local session; the
-    // dialog opens over it.
-    monitor.send(ESCAPE).unwrap();
     let uncovered = |screen: &str| !screen.contains('╟');
     monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
     open(&mut monitor);
