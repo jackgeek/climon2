@@ -235,6 +235,22 @@ fn a_starting_monitor_deletes_a_killed_monitors_files_and_no_running_ones() {
     leave(&mut monitor);
 }
 
+/// Moves `clock` on by a beat, then has the relay `served` advertise a
+/// session ending in `last` and steps `monitor` until it shows `last`
+/// rows: the link hears its relay after each beat, so the 15 seconds of
+/// silence that lose a link never pass on the clock the test moves, and
+/// the link's report stays as it was (#846).
+fn beat_heard(monitor: &mut Monitor, clock: &Manual, served: &Served, last: u8) {
+    clock.advance(BEAT);
+    served.say(session(last, "vim"));
+    let deadline = Instant::now() + GENEROUS;
+    while monitor.rows().len() < usize::from(last) {
+        assert!(Instant::now() < deadline, "{} rows", monitor.rows().len());
+        monitor.step(&Clock, &Fake);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// #792: a monitor whose status folder can't be written runs and links as
 /// usual, logs one warning, and writes its file at the first beat after
 /// the folder is writable, logging one line.
@@ -250,9 +266,8 @@ fn a_monitor_whose_status_folder_cannot_be_written_runs_on_and_writes_it_later()
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
-    for _ in 0..3 {
-        clock.advance(BEAT);
-        monitor.step(&Clock, &Fake);
+    for last in 2..=4 {
+        beat_heard(&mut monitor, &clock, &served, last);
     }
     assert!(folder(&root).is_file());
 
@@ -261,7 +276,7 @@ fn a_monitor_whose_status_folder_cannot_be_written_runs_on_and_writes_it_later()
         monitor.step(&Clock, &Fake);
     }
     assert!(!folder(&root).exists(), "only at the next beat");
-    clock.advance(BEAT);
+    beat_heard(&mut monitor, &clock, &served, 5);
     let linked = Report::Linked {
         release: "9.9.9".to_owned(),
     };
