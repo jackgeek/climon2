@@ -208,6 +208,8 @@ pub(crate) struct Screen {
     /// The small sessions drawer's width while it is open (#857): the
     /// session gives it its columns.
     sessions: Option<climon2_core::config::tui::Width>,
+    /// `tui.status_bar.items`, or `None` for the default layout.
+    items: Option<Vec<climon2_core::config::tui::StatusItem>>,
     /// Where the last frame drew the parts of the status drawer or bar
     /// that a click acts on.
     spots: Vec<(Spot, Rect)>,
@@ -256,6 +258,7 @@ impl Screen {
                 hidden: false,
             },
             sessions: None,
+            items: None,
             spots: Vec::new(),
             painted: Frame::default(),
             titled: None,
@@ -300,6 +303,12 @@ impl Screen {
             tracking,
             ..Frame::default()
         };
+    }
+
+    /// The status drawer and bar show `items`, as `tui.status_bar.items`
+    /// sets them, or the default layout for `None` (#856).
+    pub(crate) fn items(&mut self, items: Option<Vec<climon2_core::config::tui::StatusItem>>) {
+        self.items = items;
     }
 
     /// The next frame is drawn at `size`, and painted whole: after a resize

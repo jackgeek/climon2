@@ -203,8 +203,8 @@ words it. Saved keys go to `<climon2 home>/keybindings.toml`.
 
 The only key hints are the command palette's, in the status drawer or status
 bar, and the links dialog's [key bar](links-dialog.md#the-look), shown while
-`tui.show_key_hints` is on. The status drawer drops its hint while the
-[annotations editor](annotations.md#layout) is open. The selector footer, the
+`tui.show_key_hints` is on. The status drawer and the status bar drop their
+hint while the [annotations editor](annotations.md#layout) is open. The selector footer, the
 placeholder's take-control line, the empty screen's exit line and the toast
 jump hint go.
 

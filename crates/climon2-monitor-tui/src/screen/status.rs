@@ -2,6 +2,7 @@
 //! session's label, status, control, key mode, error and links, and the
 //! command palette's hint, in their default layout. Pure.
 use super::*;
+use climon2_core::config::tui::{StatusItem, StatusItemKind, Width as SetWidth};
 use climon2_monitor::{RelayView, SessionState};
 
 /// Between two items of a row: three spaces.
@@ -28,6 +29,9 @@ pub(super) struct Status<'a> {
     pub(super) links: Option<String>,
     /// The command palette's hint, while key hints are on.
     pub(super) hint: Option<&'a str>,
+    /// `tui.status_bar.items`: what shows, in what order and how wide, or
+    /// `None` for the default layout.
+    pub(super) items: Option<&'a [StatusItem]>,
 }
 
 /// How an item takes its row's cells.
@@ -115,11 +119,7 @@ fn cells(text: &str) -> u16 {
 /// right edge, and the `Rest` item takes what lies between, unless that is
 /// nothing.
 fn fit(items: &[Item], width: u16) -> Vec<(usize, u16, u16)> {
-    let kept = (1..=items.len())
-        .rev()
-        .find(|kept| needs(&items[..*kept]) <= width)
-        .unwrap_or(items.len().min(1));
-    let items = &items[..kept];
+    let items = &items[..kept(items, width)];
     let rest = items.iter().position(|item| item.width == Width::Rest);
     let (left, right) = items.split_at(rest.unwrap_or(items.len()));
     let mut placed = Vec::new();
@@ -146,6 +146,16 @@ fn fit(items: &[Item], width: u16) -> Vec<(usize, u16, u16)> {
     }
     placed.extend(after.into_iter().rev());
     placed
+}
+
+/// How many of `items`, from the first, a row `width` cells wide keeps:
+/// items go from the end, one at a time, until the rest fit, and the
+/// first stays even alone.
+fn kept(items: &[Item], width: u16) -> usize {
+    (1..=items.len())
+        .rev()
+        .find(|kept| needs(&items[..*kept]) <= width)
+        .unwrap_or(items.len().min(1))
 }
 
 /// The cells `items` need, three spaces apart: a `Rest` item needs none,
@@ -196,21 +206,73 @@ fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
 }
 
 impl Status<'_> {
-    /// The slots both the drawer's inside row and the bar show, in order:
-    /// status, control, key mode, error and links.
-    fn slots(&self, theme: Theme) -> Vec<Item> {
-        let status = self.status.map_or_else(
-            || Item::new("", Width::Cells(STATUS_SLOT)),
+    /// The status slot, `width` wide: the status label in its state's
+    /// style, or blank.
+    fn status(&self, theme: Theme, width: Width) -> Item {
+        self.status.map_or_else(
+            || Item::new("", width),
             |(text, state)| {
                 let span = theme.label(state, text);
                 Item {
                     style: span.style,
-                    ..Item::new(span.content, Width::Cells(STATUS_SLOT))
+                    ..Item::new(span.content, width)
                 }
             },
-        );
+        )
+    }
+
+    /// What `kind` shows now, at its content's width, unless it shows
+    /// nothing: the links without a relay, the hint with key hints off.
+    fn item(&self, kind: StatusItemKind, theme: Theme) -> Option<Item> {
+        let natural = |text: &str| Item::new(text, Width::Natural);
+        let items = [
+            (
+                StatusItemKind::Status,
+                Some(self.status(theme, Width::Natural)),
+            ),
+            (StatusItemKind::Control, Some(natural(self.control))),
+            (StatusItemKind::KeyMode, Some(natural(self.mode))),
+            (
+                StatusItemKind::Error,
+                Some(natural(self.error.unwrap_or_default())),
+            ),
+            (
+                StatusItemKind::Links,
+                self.links
+                    .as_deref()
+                    .map(|links| natural(links).spot(Spot::Links)),
+            ),
+            (
+                StatusItemKind::Label,
+                Some(natural(&self.label).spot(Spot::Label)),
+            ),
+            (
+                StatusItemKind::PaletteHint,
+                self.hint.map(|hint| natural(hint).spot(Spot::Hint)),
+            ),
+        ];
+        let shown = items.into_iter().find(|(listed, _)| *listed == kind);
+        shown.and_then(|(_, item)| item)
+    }
+
+    /// The items `listed` names, in its order, on a row `row` cells wide:
+    /// each at its set width, or its content's.
+    fn listed(&self, listed: &[StatusItem], row: u16, theme: Theme) -> Vec<Item> {
+        let shown = |entry: &StatusItem| {
+            let item = self.item(entry.item, theme)?;
+            let width = entry
+                .width
+                .map_or(Width::Natural, |width| Width::Cells(reserved(width, row)));
+            Some(Item { width, ..item })
+        };
+        listed.iter().filter_map(shown).collect()
+    }
+
+    /// The slots both the drawer's inside row and the bar show, in order:
+    /// status, control, key mode, error and links.
+    fn slots(&self, theme: Theme) -> Vec<Item> {
         let mut slots = vec![
-            status,
+            self.status(theme, Width::Cells(STATUS_SLOT)),
             Item::new(self.control, Width::Cells(CONTROL_SLOT)),
             Item::new(self.mode, Width::Cells(MODE_SLOT)),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
@@ -231,6 +293,10 @@ impl Status<'_> {
     ) -> Vec<(Spot, Rect)> {
         let base = tint.map_or_else(|| Style::new().reversed(), |tint| Style::new().bg(tint));
         buffer.set_style(area, base);
+        if let Some(listed) = self.items {
+            let items = self.listed(listed, area.width, theme);
+            return draw(buffer, area, &items, tint.is_none());
+        }
         let label = Item::new(self.label.as_str(), Width::Natural).spot(Spot::Label);
         let mut items = vec![label];
         items.extend(self.slots(theme));
@@ -280,26 +346,97 @@ impl Status<'_> {
             buffer.set_stringn(area.x, y, text, width.into(), line);
         }
         let titles = Rect::new(area.x + 2, top, width.saturating_sub(4), 1);
-        let titled = |text: &str, spot| Item::new(format!(" {text} "), Width::Natural).spot(spot);
-        let mut items = vec![titled(&self.label, Spot::Label), Item::new("", Width::Rest)];
-        items.extend(self.hint.map(|hint| titled(hint, Spot::Hint)));
-        let texts = [self.label.as_str(), "", self.hint.unwrap_or_default()];
-        let mut spots = Vec::new();
-        let placed = fit(&items, titles.width).into_iter();
-        for (index, x, cells) in placed.filter(|(index, ..)| *index != 1) {
-            // Each title has a space either side, and is cut within them.
-            let text = truncate(texts[index], cells.saturating_sub(2).into());
-            let x = titles.x + x;
-            buffer.set_stringn(x, top, format!(" {text} "), cells.into(), Style::reset());
-            spots.extend(
-                items[index]
-                    .spot
-                    .map(|spot| (spot, Rect::new(x, top, cells, 1))),
-            );
-        }
+        let mut spots = self.titles(buffer, titles, theme);
         let inside = Rect::new(area.x + 2, middle, width.saturating_sub(4), 1);
-        spots.extend(draw(buffer, inside, &self.slots(theme), false));
+        let slots = match self.items {
+            Some(listed) => self.listed(&within(listed, false), inside.width, theme),
+            None => self.slots(theme),
+        };
+        spots.extend(draw(buffer, inside, &slots, false));
         spots
+    }
+
+    /// Sets the label on the left and the hint on the right into the top
+    /// border's row `area`, each with a space either side and cut or padded
+    /// within them, keeping them as the setting's list, or the default's,
+    /// orders them. Returns where they were drawn.
+    fn titles(&self, buffer: &mut Buffer, area: Rect, theme: Theme) -> Vec<(Spot, Rect)> {
+        let listed = self
+            .items
+            .map_or_else(|| BORDER_ITEMS.to_vec(), |listed| within(listed, true));
+        let spaced = |item: Item| Item {
+            width: Width::Cells(item.needs().saturating_add(2)),
+            ..item
+        };
+        let mut items: Vec<Item> = self
+            .listed(&listed, area.width, theme)
+            .into_iter()
+            .map(spaced)
+            .collect();
+        items.truncate(kept(&items, area.width));
+        let (left, right): (Vec<Item>, Vec<Item>) = items
+            .into_iter()
+            .partition(|item| item.spot == Some(Spot::Label));
+        let row: Vec<Item> = left
+            .into_iter()
+            .chain([Item::new("", Width::Rest)])
+            .chain(right)
+            .collect();
+        let mut spots = Vec::new();
+        for (index, x, cells) in fit(&row, area.width) {
+            let item = &row[index];
+            let Some(spot) = item.spot else { continue };
+            let inner = usize::from(cells.saturating_sub(2));
+            let text = truncate(&item.text, inner);
+            let pad = " ".repeat(inner.saturating_sub(text.width()));
+            let x = area.x + x;
+            buffer.set_stringn(
+                x,
+                area.y,
+                format!(" {text}{pad} "),
+                cells.into(),
+                Style::reset(),
+            );
+            spots.push((spot, Rect::new(x, area.y, cells, 1)));
+        }
+        spots
+    }
+}
+
+/// The top border's items without the setting: the label, then the hint.
+const BORDER_ITEMS: [StatusItem; 2] = [
+    StatusItem {
+        item: StatusItemKind::Label,
+        width: None,
+    },
+    StatusItem {
+        item: StatusItemKind::PaletteHint,
+        width: None,
+    },
+];
+
+/// The entries of `listed` the drawer sets into its top border, the label
+/// and the hint, when `border`, and otherwise those of its inside row, in
+/// the list's order.
+fn within(listed: &[StatusItem], border: bool) -> Vec<StatusItem> {
+    let bordered = |entry: &&StatusItem| {
+        matches!(
+            entry.item,
+            StatusItemKind::Label | StatusItemKind::PaletteHint
+        ) == border
+    };
+    listed.iter().filter(bordered).copied().collect()
+}
+
+/// The cells a set `width` reserves on a row `row` cells wide: a
+/// percentage rounds down, and is at least 1 cell.
+fn reserved(width: SetWidth, row: u16) -> u16 {
+    match width {
+        SetWidth::Cells(cells) => cells,
+        SetWidth::Percent(percent) => {
+            let cells = u32::from(row) * u32::from(percent) / 100;
+            u16::try_from(cells).unwrap_or(row).max(1)
+        }
     }
 }
 
@@ -357,6 +494,7 @@ mod tests {
             error: None,
             links: None,
             hint: Some("Ctrl+P: commands"),
+            items: None,
         }
     }
 
@@ -586,6 +724,148 @@ mod tests {
         let narrow = Rect::new(0, 0, 10, 1);
         let spots = status.bar(&mut Buffer::empty(narrow), narrow, (Theme::new(None), None));
         assert_eq!(spots, [(Spot::Label, Rect::new(0, 0, 3, 1))]);
+    }
+
+    /// The setting's entry for `item`, with `width` if set.
+    fn entry(item: StatusItemKind, width: Option<SetWidth>) -> StatusItem {
+        StatusItem { item, width }
+    }
+
+    /// CHR-14 (pure supplement; chrome.md, "Choosing the items"): with the
+    /// setting the bar shows the items listed, in list order, three spaces
+    /// apart, each at its content's width; an item left out is hidden.
+    #[test]
+    fn the_bar_shows_the_items_listed_in_their_order() {
+        let items = [
+            entry(StatusItemKind::KeyMode, None),
+            entry(StatusItemKind::Label, None),
+            entry(StatusItemKind::PaletteHint, None),
+            entry(StatusItemKind::Error, None),
+        ];
+        let status = Status {
+            label: "vim".to_owned(),
+            error: Some("refused"),
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(
+            bar(&status, 50),
+            "Direct   vim   Ctrl+P: commands   refused         "
+        );
+    }
+
+    /// CHR-14 (pure supplement; chrome.md, "Widths"): a set width is
+    /// exactly its cells, shorter content padded and longer cut with `…`;
+    /// a percentage is of the whole bar, rounded down and at least 1 cell.
+    #[test]
+    fn a_set_width_pads_or_cuts_its_item_to_exactly_its_cells() {
+        let items = [
+            entry(StatusItemKind::Label, Some(SetWidth::Cells(6))),
+            entry(StatusItemKind::Control, Some(SetWidth::Cells(5))),
+            entry(StatusItemKind::Error, Some(SetWidth::Percent(25))),
+            entry(StatusItemKind::KeyMode, Some(SetWidth::Percent(1))),
+            entry(StatusItemKind::PaletteHint, None),
+        ];
+        let status = Status {
+            label: "vim".to_owned(),
+            error: Some("connection refused"),
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(
+            bar(&status, 50),
+            "vim      Cont…   connection …   …                 "
+        );
+        assert_eq!(
+            bar(&status, 79),
+            format!(
+                "vim      Cont…   connection refused    …   Ctrl+P: commands{}",
+                " ".repeat(20)
+            )
+        );
+    }
+
+    /// CHR-15 (pure supplement; chrome.md, "Too narrow"): with the setting,
+    /// items go from the end of the list first, one at a time, until the
+    /// rest fit; the first alone is cut with `…`.
+    #[test]
+    fn too_narrow_a_set_bar_drops_items_from_the_end() {
+        let items = [
+            entry(StatusItemKind::Label, None),
+            entry(StatusItemKind::KeyMode, Some(SetWidth::Cells(8))),
+            entry(StatusItemKind::PaletteHint, None),
+        ];
+        let status = Status {
+            label: "api • vim".to_owned(),
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(bar(&status, 39), "api • vim   Direct     Ctrl+P: commands");
+        assert_eq!(bar(&status, 38), "api • vim   Direct                    ");
+        assert_eq!(bar(&status, 20), "api • vim   Direct  ");
+        assert_eq!(bar(&status, 19), "api • vim          ");
+        assert_eq!(bar(&status, 5), "api …");
+        assert_eq!(
+            bar(
+                &Status {
+                    items: Some(&[]),
+                    ..status
+                },
+                5
+            ),
+            "     "
+        );
+    }
+
+    /// CHR-14 (pure supplement; chrome.md, "Choosing the items"): in the
+    /// status drawer the label and the hint stay set into the top border,
+    /// on the left and the right, at any set width, and the other items
+    /// fill the inside row in the list's order.
+    #[test]
+    fn the_drawer_sets_the_label_and_hint_in_its_border_and_the_rest_inside() {
+        let items = [
+            entry(StatusItemKind::Error, Some(SetWidth::Cells(10))),
+            entry(StatusItemKind::PaletteHint, None),
+            entry(StatusItemKind::Status, None),
+            entry(StatusItemKind::Label, Some(SetWidth::Cells(5))),
+        ];
+        let status = Status {
+            error: Some("connection refused"),
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(
+            drawer(&status, 40),
+            [
+                "╭─ api … ─────────── Ctrl+P: commands ─╮",
+                "│ connectio…    Running                │",
+                "╰──────────────────────────────────────╯",
+            ]
+        );
+        let wide = [entry(StatusItemKind::Label, Some(SetWidth::Percent(50)))];
+        let status = Status {
+            label: "vim".to_owned(),
+            items: Some(&wide),
+            ..running()
+        };
+        assert_eq!(drawer(&status, 24)[0], "╭─ vim        ─────────╮");
+    }
+
+    /// CHR-15 (pure supplement): the top border loses its items from the
+    /// end of the list first, the hint keeping its place on the right.
+    #[test]
+    fn too_narrow_a_set_border_drops_the_items_listed_last() {
+        let items = [
+            entry(StatusItemKind::PaletteHint, None),
+            entry(StatusItemKind::Label, None),
+        ];
+        let status = Status {
+            label: "vim".to_owned(),
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: commands ─╮");
+        assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: commands ─╮");
     }
 
     fn relay(name: &str, linked: bool, down: bool) -> RelayView {

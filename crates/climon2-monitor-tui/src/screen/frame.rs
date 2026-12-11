@@ -117,6 +117,7 @@ impl Screen {
             mode: mode_name(scene.mode),
             links: scene.links_slot.clone(),
             hint: self.hint(scene.mode),
+            items: self.items.as_deref(),
             ..Status::default()
         };
         let Some(session) = &scene.session else {

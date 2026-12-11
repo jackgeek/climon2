@@ -140,6 +140,7 @@ impl Interface {
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
         let small = config.tui().session_drawer.small;
+        let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
             config: startup.config,
@@ -170,6 +171,7 @@ impl Interface {
             query_clock,
             asked,
         };
+        interface.device.screen.items(items);
         interface.show().map(|()| interface)
     }
 
