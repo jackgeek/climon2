@@ -35,9 +35,12 @@ permissions:
 # branches runs no macOS job, whatever the switches below say. It runs every
 # Windows job, the neutral job's Windows leg, Windows Scope (forced to test),
 # Test, Dist and Archive but not Windows Quality, when its head is a Stack W
-# ticket branch or when it changes Windows-only code, and none otherwise. The
-# platforms job asks tools/check-platforms.sh, which names the branches
-# (docs/for-humans/quality-runners.md, "The monitor links feature's branches").
+# ticket branch or when it changes Windows-only code, and none otherwise. A
+# pull request into the TUI redo feature branch or one of its ticket branches
+# runs no macOS and no Windows job, whatever it changes. The platforms job asks
+# tools/check-platforms.sh, which names the branches
+# (docs/for-humans/quality-runners.md, "The monitor links feature's branches"
+# and "The TUI redo feature's branches").
 #
 # The Windows Test, Quality and Archive jobs run unless the repository variable
 # CLIMON2_WINDOWS_TESTS is "off" (docs/for-humans/windows/quality.md). Off, they still run
@@ -60,8 +63,8 @@ concurrency:
 jobs:
   # Whether this run's macOS and Windows jobs run: `switch` leaves it to the
   # repository variables, `on` (Windows only) runs every Windows job, `off`
-  # none. Only a pull request into the monitor links feature's branches gets
-  # anything but `switch` (#488, #544). Every job with a macOS or Windows leg
+  # none. Only a pull request into the monitor links or TUI redo feature's
+  # branches gets anything but `switch` (#488, #544, #845). Every job with a macOS or Windows leg
   # asks this job, so the rule is written once.
   platforms:
     name: Platforms
@@ -329,8 +332,9 @@ jobs:
     needs: [platforms, windows-scope]
     # As the macOS job: a draft feature/* -> main integration PR waits until ready.
     # Off by default during development (see the top of this file); release
-    # qualification (mutate_all) and tags always run it. A monitor links pull
-    # request never does: the owner's machines gate its stack (quality.yml).
+    # qualification (mutate_all) and tags always run it. A monitor links or TUI
+    # redo pull request never does: the owner's machines gate its stack
+    # (quality.yml).
     if: >-
       needs.platforms.outputs.windows == 'switch'
       && needs.windows-scope.outputs.test == 'true'
