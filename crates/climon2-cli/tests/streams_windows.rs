@@ -94,7 +94,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
             .cloned()
             .collect();
         assert_eq!(sessions(&relay), left, "no session started");
-        assert!(!relay.home.home().join("config.jsonc").exists());
+        assert!(!relay.home.home().join("config.toml").exists());
 
         hub.leave(monitor);
         relay.press_stop();

@@ -1,11 +1,13 @@
-//! `<home>/config.jsonc` (plan 1.3). A lexical normaliser turns JSONC into JSON
-//! (comments become whitespace, trailing commas are dropped), then serde reads
-//! operation-specific structs, so attach never validates scrollback it ignores.
+//! `<home>/config.toml` (plan 1.3; TOML since #644). The `toml` crate reads
+//! the whole file into a table first, so bad TOML and repeated keys are
+//! malformed wherever they are; then serde reads operation-specific structs
+//! from it, so attach never validates scrollback it ignores. An invalid
+//! setting is reported by its full dotted path.
 mod limits;
+pub mod tui;
 
 use crate::{
-    json::{self, Field, Object},
-    keys::{ClientSettings, ControlKey, SettingsError},
+    keys::{ClientSettings, ControlKey},
     layout::HomeLayout,
 };
 pub use limits::{
@@ -14,27 +16,27 @@ pub use limits::{
 };
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{DeserializeOwned, Error as _},
+    de::{DeserializeOwned, Error as _, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use serde_json::error::Category;
-use std::{fmt, io, net::SocketAddr};
+use std::{fmt, io, marker::PhantomData, net::SocketAddr};
+use tui::TuiSettings;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     /// The file exists but cannot be read.
     Unreadable(String),
-    /// Not JSONC, including tokens split by a comment.
+    /// Not TOML, including a key given twice.
     Malformed(String),
-    /// Duplicate known fields, wrong types, bad keys, conflicts or ranges.
+    /// Wrong types, bad keys, conflicts or ranges.
     Invalid(String),
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreadable(detail) => write!(formatter, "cannot read config.jsonc: {detail}"),
-            Self::Malformed(detail) => write!(formatter, "config.jsonc is malformed: {detail}"),
-            Self::Invalid(detail) => write!(formatter, "config.jsonc is invalid: {detail}"),
+            Self::Unreadable(detail) => write!(formatter, "cannot read config.toml: {detail}"),
+            Self::Malformed(detail) => write!(formatter, "config.toml is malformed: {detail}"),
+            Self::Invalid(detail) => write!(formatter, "config.toml is invalid: {detail}"),
         }
     }
 }
@@ -107,7 +109,8 @@ pub struct ScrollbackSettings {
 
 /// Everything `exec` validates before starting the daemon, and what it
 /// passes on: the client bindings, the daemon's retained history and its
-/// notification assembly limits.
+/// notification assembly limits. It checks the `tui` section too, so a
+/// mistake there shows at the first command that starts a session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
@@ -123,8 +126,10 @@ pub struct AttachConfig {
 
 impl ExecConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
-        parse::<ExecFile>(text).map(|file| Self {
-            client: file.client,
+        let file = parse::<ExecFile>(text)?;
+        TuiSettings::parse(file.tui.as_ref(), file.client.prefix())?;
+        Ok(Self {
+            client: file.client.settings(),
             scrollback: file.scrollback,
             assembly: file.monitor.limits.assembly(),
         })
@@ -134,68 +139,52 @@ impl ExecConfig {
 impl AttachConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<AttachFile>(text).map(|file| Self {
-            client: file.client,
+            client: file.client.settings(),
         })
     }
 }
 
 /// The `monitor` section, which `exec` validates too.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct MonitorSettings {
-    /// Whether implicit key hints show; bindings never change.
-    pub show_key_hints: bool,
-    /// Whether a toast rings the host bell as it first draws (#115).
-    pub bell: bool,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     pub limits: Limits,
 }
 
-impl Default for MonitorSettings {
-    fn default() -> Self {
-        Self {
-            show_key_hints: true,
-            bell: true,
-            limits: Limits::default(),
-        }
-    }
-}
-
-const NULL_PREFIX: &str = "client.escape_prefix may not be null for c2 monitor";
-
 /// Everything the monitor validates before it changes the host terminal (spec
-/// #73): the client bindings, with the escape prefix it needs to reach its
-/// actions, and the `monitor` section. It is read once; nothing reloads it.
-/// `Display` writes the effective values as JSON in the file's own shape.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+/// #73): the client bindings, the `monitor` section and the `tui` section.
+/// It is read once; nothing reloads it. `Display` writes the effective
+/// `client` and `monitor` values as JSON in the file's own shape.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MonitorConfig {
     client: MonitorKeys,
     monitor: MonitorSettings,
+    #[serde(skip)]
+    tui: TuiSettings,
 }
 
-/// The client bindings as the monitor reports them; it acts only on the
-/// escape prefix so far.
+/// The client bindings as the monitor reports them. Neither can be turned
+/// off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 struct MonitorKeys {
     #[serde(serialize_with = "key_name")]
     escape_prefix: ControlKey,
-    #[serde(serialize_with = "optional_key_name")]
-    take_control_key: Option<ControlKey>,
+    #[serde(serialize_with = "key_name")]
+    take_control_key: ControlKey,
 }
 
 impl MonitorConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         let file = parse::<MonitorFile>(text)?;
-        let escape_prefix = file
-            .client
-            .escape_prefix()
-            .ok_or_else(|| ConfigError::Invalid(NULL_PREFIX.into()))?;
+        let tui = TuiSettings::parse(file.tui.as_ref(), file.client.prefix())?;
         Ok(Self {
             client: MonitorKeys {
-                escape_prefix,
-                take_control_key: file.client.take_control_key(),
+                escape_prefix: file.client.escape_prefix,
+                take_control_key: file.client.take_control_key,
             },
             monitor: file.monitor,
+            tui,
         })
     }
 
@@ -203,13 +192,18 @@ impl MonitorConfig {
         self.client.escape_prefix
     }
 
-    /// The take-control key every library instance receives, if enabled.
+    /// The take-control key every library instance receives.
     pub fn take_control_key(&self) -> Option<ControlKey> {
-        self.client.take_control_key
+        Some(self.client.take_control_key)
     }
 
     pub fn settings(&self) -> &MonitorSettings {
         &self.monitor
+    }
+
+    /// The `tui` section: only the terminal interface reads it.
+    pub fn tui(&self) -> &TuiSettings {
+        &self.tui
     }
 }
 
@@ -222,13 +216,6 @@ impl fmt::Display for MonitorConfig {
 
 fn key_name<S: Serializer>(key: &ControlKey, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(key)
-}
-
-fn optional_key_name<S: Serializer>(
-    key: &Option<ControlKey>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    key.map(|key| key.to_string()).serialize(serializer)
 }
 
 /// Everything the relay validates before it starts (spec #488): the `relay`
@@ -279,45 +266,49 @@ impl ConfigSource {
         self.parse(RelayConfig::parse)
     }
 
-    /// A missing file reads as an empty object: every setting its default.
+    /// A missing file reads as an empty one: every setting its default.
     fn parse<T>(&self, parse: fn(&[u8]) -> Result<T, ConfigError>) -> Result<T, ConfigError> {
-        parse(self.0.as_deref().unwrap_or(b"{}"))
+        parse(self.0.as_deref().unwrap_or_default())
     }
 }
 
-/// Exec validates the `monitor` section and passes on only the daemon's
-/// notification assembly limits.
+/// Exec validates the `monitor` and `tui` sections and passes on only the
+/// daemon's notification assembly limits.
 #[derive(Deserialize)]
 struct ExecFile {
-    #[serde(default, deserialize_with = "client")]
-    client: ClientSettings,
-    #[serde(default, deserialize_with = "object")]
+    #[serde(default, deserialize_with = "table")]
+    client: RawClient,
+    #[serde(default, deserialize_with = "table")]
     scrollback: ScrollbackSettings,
-    #[serde(default, deserialize_with = "object")]
+    #[serde(default, deserialize_with = "table")]
     monitor: MonitorSettings,
+    #[serde(default)]
+    tui: Option<toml::Value>,
 }
 
-/// Unnamed `scrollback` and `monitor` are unknown here, so serde ignores them
-/// entirely.
+/// Unnamed `scrollback`, `monitor` and `tui` are unknown here, so serde
+/// ignores them entirely.
 #[derive(Deserialize)]
 struct AttachFile {
-    #[serde(default, deserialize_with = "client")]
-    client: ClientSettings,
+    #[serde(default, deserialize_with = "table")]
+    client: RawClient,
 }
 
 /// Unnamed `scrollback` is unknown here: the monitor never changes it.
 #[derive(Deserialize)]
 struct MonitorFile {
-    #[serde(default, deserialize_with = "client")]
-    client: ClientSettings,
-    #[serde(default, deserialize_with = "object")]
+    #[serde(default, deserialize_with = "table")]
+    client: RawClient,
+    #[serde(default, deserialize_with = "table")]
     monitor: MonitorSettings,
+    #[serde(default)]
+    tui: Option<toml::Value>,
 }
 
 /// Every other section is unknown here, so serde ignores it entirely.
 #[derive(Deserialize)]
 struct RelayFile {
-    #[serde(default, deserialize_with = "object")]
+    #[serde(default, deserialize_with = "table")]
     relay: RelaySettings,
 }
 
@@ -325,43 +316,70 @@ struct RelayFile {
 struct RelaySettings {
     #[serde(default, deserialize_with = "listen")]
     listen: Option<SocketAddr>,
-    #[serde(default, deserialize_with = "object")]
+    #[serde(default, deserialize_with = "table")]
     limits: RelayLimits,
 }
 
 const LISTEN: &str = "relay.listen must be an IP address and a port, such as \"127.0.0.1:7222\"";
 
-/// A listen value in the form `--listen` takes; anything else, `null`
-/// included, is refused by the setting's name.
+/// A listen value in the form `--listen` takes; anything else is refused by
+/// the setting's name.
 fn listen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocketAddr>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
+    let value = toml::Value::deserialize(deserializer)?;
     let address = value.as_str().and_then(crate::relay::listen_address);
     address.map(Some).ok_or_else(|| D::Error::custom(LISTEN))
 }
 
-#[derive(Deserialize)]
+/// The `client` section: both keys, checked against each other once read.
+/// A key left out takes its default; neither can be turned off.
+#[derive(Clone, Copy)]
 struct RawClient {
-    #[serde(default)]
-    escape_prefix: Field<KeyName>,
-    #[serde(default)]
-    take_control_key: Field<KeyName>,
+    escape_prefix: ControlKey,
+    take_control_key: ControlKey,
 }
 
-impl RawClient {
-    fn settings(self) -> Result<ClientSettings, SettingsError> {
+impl Default for RawClient {
+    fn default() -> Self {
         let defaults = ClientSettings::default();
-        ClientSettings::new(
-            binding(self.escape_prefix, defaults.escape_prefix()),
-            binding(self.take_control_key, defaults.take_control_key()),
-        )
+        Self {
+            escape_prefix: defaults.escape_prefix().expect("the default escape prefix"),
+            take_control_key: defaults
+                .take_control_key()
+                .expect("the default take-control key"),
+        }
     }
 }
 
-fn binding(field: Field<KeyName>, default: Option<ControlKey>) -> Option<ControlKey> {
-    match field {
-        Field::Missing => default,
-        Field::Null => None,
-        Field::Value(KeyName(key)) => Some(key),
+impl RawClient {
+    fn prefix(&self) -> ControlKey {
+        self.escape_prefix
+    }
+
+    fn settings(self) -> ClientSettings {
+        ClientSettings::new(Some(self.escape_prefix), Some(self.take_control_key))
+            .expect("keys checked as they were read")
+    }
+}
+
+impl<'de> Deserialize<'de> for RawClient {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            escape_prefix: Option<KeyName>,
+            take_control_key: Option<KeyName>,
+        }
+        let fields = Fields::deserialize(deserializer)?;
+        let defaults = Self::default();
+        let escape_prefix = fields.escape_prefix.map_or(defaults.escape_prefix, |k| k.0);
+        let take_control_key = fields
+            .take_control_key
+            .map_or(defaults.take_control_key, |k| k.0);
+        ClientSettings::new(Some(escape_prefix), Some(take_control_key))
+            .map_err(D::Error::custom)?;
+        Ok(Self {
+            escape_prefix,
+            take_control_key,
+        })
     }
 }
 
@@ -376,112 +394,73 @@ impl<'de> Deserialize<'de> for KeyName {
     }
 }
 
-fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<T, D::Error> {
-    Object::deserialize(deserializer).map(|Object(value)| value)
+/// A known section accepted only as a table. Derived structs would also
+/// accept a positional array, which is the wrong type for a named section.
+fn table<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<T, D::Error> {
+    deserializer.deserialize_map(TableVisitor(PhantomData))
 }
 
-fn client<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ClientSettings, D::Error> {
-    let raw: RawClient = object(deserializer)?;
-    raw.settings().map_err(D::Error::custom)
+struct TableVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for TableVisitor<T> {
+    type Value = T;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a table")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map))
+    }
 }
 
+/// Reads the whole file as TOML, then `T` from it, naming any setting serde
+/// refuses by its full path.
 fn parse<T: DeserializeOwned>(text: &[u8]) -> Result<T, ConfigError> {
-    let json = normalise(text)?;
-    json::strict_object(&json).map_err(classify)
+    let document = document(text)?;
+    serde_path_to_error::deserialize(toml::Value::Table(document)).map_err(|error| {
+        let path = error.path().to_string();
+        ConfigError::Invalid(named(&path, error.inner().message()))
+    })
 }
 
-fn classify(error: serde_json::Error) -> ConfigError {
-    match error.classify() {
-        Category::Data => ConfigError::Invalid(error.to_string()),
-        _ => ConfigError::Malformed(error.to_string()),
-    }
+/// The file as one TOML table, or why it is not TOML, with where.
+fn document(text: &[u8]) -> Result<toml::Table, ConfigError> {
+    let text = std::str::from_utf8(text).map_err(|error| {
+        let valid = &text[..error.valid_up_to()];
+        malformed(
+            "invalid UTF-8",
+            std::str::from_utf8(valid).unwrap_or_default(),
+        )
+    })?;
+    text.parse::<toml::Table>().map_err(|error| {
+        let at = error.span().map_or(text.len(), |span| span.start);
+        malformed(error.message(), &text[..at])
+    })
 }
 
-/// Rewrites JSONC to JSON of the same length. Comment bytes become spaces
-/// (newlines stay, so serde positions still match the file) and a trailing
-/// comma becomes a space; strings, including their escapes, are untouched.
-fn normalise(text: &[u8]) -> Result<Vec<u8>, ConfigError> {
-    let mut lexer = Lexer {
-        bytes: text.to_vec(),
-        at: 0,
-        comma: None,
-    };
-    while lexer.at < lexer.bytes.len() {
-        lexer.step()?;
-    }
-    Ok(lexer.bytes)
+/// `reason` at the position just after `before`, counting lines and
+/// characters from 1.
+fn malformed(reason: &str, before: &str) -> ConfigError {
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    let reason = reason.trim_end().replace('\n', "; ");
+    ConfigError::Malformed(format!("{reason} at line {line}, column {column}"))
 }
 
-struct Lexer {
-    bytes: Vec<u8>,
-    at: usize,
-    /// A comma outside strings with only whitespace or comments after it.
-    comma: Option<usize>,
-}
-
-impl Lexer {
-    fn step(&mut self) -> Result<(), ConfigError> {
-        match &self.bytes[self.at..] {
-            [b'/', b'/', ..] => self.line_comment(),
-            [b'/', b'*', ..] => self.block_comment(),
-            [b'"', ..] => self.string(),
-            _ => self.code(),
-        }
-    }
-
-    fn line_comment(&mut self) -> Result<(), ConfigError> {
-        let rest = &self.bytes[self.at..];
-        let length = rest
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .unwrap_or(rest.len());
-        self.blank(self.at + length);
-        Ok(())
-    }
-
-    fn block_comment(&mut self) -> Result<(), ConfigError> {
-        let body = self.at + 2;
-        let length = self.bytes[body..]
-            .windows(2)
-            .position(|pair| pair == b"*/")
-            .ok_or_else(|| ConfigError::Malformed("unterminated comment".into()))?;
-        self.blank(body + length + 2);
-        Ok(())
-    }
-
-    fn blank(&mut self, end: usize) {
-        for byte in &mut self.bytes[self.at..end] {
-            if *byte != b'\n' {
-                *byte = b' ';
-            }
-        }
-        self.at = end;
-    }
-
-    fn string(&mut self) -> Result<(), ConfigError> {
-        self.comma = None;
-        let mut at = self.at + 1;
-        while at < self.bytes.len() && self.bytes[at] != b'"' {
-            at += if self.bytes[at] == b'\\' { 2 } else { 1 };
-        }
-        self.at = at + 1;
-        Ok(())
-    }
-
-    fn code(&mut self) -> Result<(), ConfigError> {
-        match self.bytes[self.at] {
-            b',' => self.comma = Some(self.at),
-            b'}' | b']' => self.close(),
-            b' ' | b'\t' | b'\n' | b'\r' => {}
-            _ => self.comma = None,
-        }
-        self.at += 1;
-        Ok(())
-    }
-
-    fn close(&mut self) {
-        if let Some(comma) = self.comma.take() {
-            self.bytes[comma] = b' ';
-        }
+/// `message` naming the setting at `path`: as it is when it already names
+/// one of the path's section, after the path otherwise.
+fn named(path: &str, message: &str) -> String {
+    let section = path.split(['.', '[']).next().unwrap_or_default();
+    if message.contains(&format!("{section}.")) {
+        message.to_owned()
+    } else {
+        format!("{path}: {message}")
     }
 }

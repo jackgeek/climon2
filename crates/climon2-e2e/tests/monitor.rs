@@ -217,20 +217,20 @@ fn installed_monitor_refuses_a_non_terminal_stdin_or_stdout() {
     package.assert_clean();
 }
 
-/// INP-01 (Monitor layer): a null `client.escape_prefix`, like any invalid
-/// client setting, is refused with one diagnostic line and the climon2 error
-/// code before any terminal change.
+/// INP-01 (Monitor layer, amended by #644): an escape prefix turned off,
+/// like any invalid client setting, is refused with one diagnostic line and
+/// the climon2 error code before any terminal change.
 #[test]
-fn installed_monitor_refuses_a_null_escape_prefix_and_invalid_keys() {
+fn installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys() {
     let package = Package::new();
     for (config, expected) in [
         (
-            r#"{"client": {"escape_prefix": null}}"#,
-            "climon2: error: config.jsonc is invalid: client.escape_prefix may not be null for c2 monitor (logs: ",
+            "client.escape_prefix = false",
+            "climon2: error: config.toml is invalid: client.escape_prefix: invalid type: boolean `false`, expected a string (logs: ",
         ),
         (
-            r#"{"client": {"take_control_key": "Ctrl+\n"}}"#,
-            r#"climon2: error: config.jsonc is invalid: invalid key string "Ctrl+\n""#,
+            r#"client.take_control_key = "Ctrl+\n""#,
+            r#"climon2: error: config.toml is invalid: client.take_control_key: invalid key string "Ctrl+\n""#,
         ),
     ] {
         fs::write(config_file(&package), config).unwrap();
@@ -243,17 +243,24 @@ fn installed_monitor_refuses_a_null_escape_prefix_and_invalid_keys() {
 }
 
 fn config_file(package: &Package) -> PathBuf {
-    package.isolation.climon2_home().join("config.jsonc")
+    package.isolation.climon2_home().join("config.toml")
 }
 
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+/// `value`, a table built in JSON for brevity, written as TOML.
+fn toml_text(value: &Value) -> String {
+    toml::to_string(value).unwrap()
+}
+
+/// The preferences file holding Don't show again, saved as
+/// `first_run_hint_shown` until the first-run toast replaces the key
+/// introduction (#859).
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 fn preferences_file(package: &Package) -> PathBuf {
     package
         .isolation
         .climon2_home()
-        .join("monitor-preferences.json")
+        .join("monitor-preferences.toml")
 }
 
 /// Saves Don't show again in the test's climon2 home, as an earlier run
@@ -277,22 +284,33 @@ const PATIENT: [(&str, u32); 5] = [
 ];
 
 /// The climon2 home holds the choice `suppressed` exactly as a release saves
-/// it, readable and writable only by its owner, and nothing else a save could
-/// have left there: beside it only the logs and the home's owner record (ADR
-/// 0014).
+/// it in a new file, readable and writable only by its owner, and nothing
+/// else a save could have left there: beside it only the logs and the home's
+/// owner record (ADR 0014).
 fn assert_saved(package: &Package, suppressed: bool) {
+    assert_saved_as(package, &saved(suppressed));
+}
+
+/// The new preferences file a release writes when Don't show again is
+/// `suppressed`: the version and every current value.
+fn saved(suppressed: bool) -> String {
+    format!(
+        "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
+    )
+}
+
+/// The climon2 home holds the preferences file `expected`, private, and
+/// nothing else a save could have left there.
+fn assert_saved_as(package: &Package, expected: &str) {
     let path = preferences_file(package);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        format!("{{\"version\":1,\"suppress_key_introduction\":{suppressed}}}\n")
-    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
     assert_eq!(
         home_entries(package),
-        ["logs", "monitor-preferences.json", "owner"]
+        ["logs", "monitor-preferences.toml", "owner"]
     );
 }
 
@@ -307,10 +325,10 @@ fn home_entries(package: &Package) -> Vec<String> {
 }
 
 /// CFG-01 (Monitor): every invalid configuration, unreadable and malformed
-/// JSONC included, prints one explicit diagnostic and exits with the climon2
-/// error code before any terminal change: a null, a wrong type, a duplicate
-/// known field, an overflowing count, an out-of-range value and inconsistent
-/// limits.
+/// TOML included, prints one explicit diagnostic and exits with the climon2
+/// error code before any terminal change: a wrong type, a duplicate key, an
+/// overflowing count, an out-of-range value, inconsistent limits and a bad
+/// `tui` setting (SET-01).
 #[test]
 fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes() {
     let package = Package::new();
@@ -319,7 +337,7 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
     let mut terminal = outer(&package, "c2 monitor");
     let diagnostic = refusal(&mut terminal);
     assert!(
-        diagnostic.starts_with("climon2: error: cannot read config.jsonc: "),
+        diagnostic.starts_with("climon2: error: cannot read config.toml: "),
         "{diagnostic:?}"
     );
     assert!(diagnostic.contains(" (logs: "), "{diagnostic:?}");
@@ -327,32 +345,36 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
     fs::remove_dir(&config).unwrap();
     for (text, expected) in [
         (
-            "{\"monitor\":",
-            "config.jsonc is malformed: EOF while parsing a value at line 1 column 11",
+            "[monitor",
+            "config.toml is malformed: unclosed table, expected `]` at line 1, column 9",
         ),
         (
-            r#"{"monitor": {"bell": null}}"#,
-            "config.jsonc is invalid: invalid type: null, expected a boolean",
+            "tui.show_key_hints = \"no\"",
+            "config.toml is invalid: tui.show_key_hints must be true or false",
         ),
         (
-            r#"{"monitor": {"show_key_hints": "no"}}"#,
-            r#"config.jsonc is invalid: invalid type: string "no", expected a boolean"#,
+            "[monitor.limits]\n[monitor.limits]",
+            "config.toml is malformed: ",
         ),
         (
-            r#"{"monitor": {"limits": {}, "limits": {}}}"#,
-            "config.jsonc is invalid: duplicate field `limits`",
+            "monitor.limits.queues.deliveries = 4294967296",
+            "config.toml is invalid: monitor.limits.queues.deliveries: invalid value: integer `4294967296`, expected u32",
         ),
         (
-            r#"{"monitor": {"limits": {"queues": {"deliveries": 4294967296}}}}"#,
-            "config.jsonc is invalid: invalid value: integer `4294967296`, expected u32",
+            "monitor.limits.ui.fps = 121",
+            "config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120",
         ),
         (
-            r#"{"monitor": {"limits": {"ui": {"fps": 121}}}}"#,
-            "config.jsonc is invalid: monitor.limits.ui.fps must be an integer from 1 to 120",
+            "monitor.limits.retry.initial_ms = 30001",
+            "config.toml is invalid: monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
         ),
         (
-            r#"{"monitor": {"limits": {"retry": {"initial_ms": 30001}}}}"#,
-            "config.jsonc is invalid: monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
+            "tui.toast.position = \"bottom\"",
+            "config.toml is invalid: tui.toast.position must be one of top-left, top-middle, top-right, center-left, center-middle, center-right, bottom-left, bottom-middle, bottom-right",
+        ),
+        (
+            "tui.keys.bindings.palette = \"Ctrl+]\"",
+            "config.toml is invalid: tui.keys.bindings.palette: Ctrl+] is the prefix",
         ),
     ] {
         fs::write(&config, text).unwrap();
@@ -365,6 +387,16 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
         assert!(diagnostic.contains(" (logs: "), "{diagnostic:?}");
         assert_released(&package, &mut terminal, 125);
     }
+    // SET-01: exec checks `tui` too, before it starts a session.
+    let mut exec = outer(&package, "c2 exec true");
+    let diagnostic = refusal(&mut exec);
+    assert!(
+        diagnostic.starts_with(
+            "climon2: error: config.toml is invalid: tui.keys.bindings.palette: Ctrl+] is the prefix"
+        ),
+        "{diagnostic:?}"
+    );
+    support::assert_released(&package, &mut exec, 125);
     package.assert_clean();
 }
 
@@ -383,7 +415,7 @@ const PAGE: u64 = 12_115_200;
 /// bytes of history in all and `per_session` bytes of each session's, with
 /// every other budget the total contains small enough to fit it.
 fn memory([total, client, history, per_session]: [u64; 4]) -> String {
-    json!({"monitor": {"limits": {
+    toml_text(&json!({"monitor": {"limits": {
         "memory": {
             "total_bytes": total,
             "client_bytes": client,
@@ -392,8 +424,7 @@ fn memory([total, client, history, per_session]: [u64; 4]) -> String {
             "queue_bytes_total": 1_048_576
         },
         "resources": {"release_bytes": 1_048_576}
-    }}})
-    .to_string()
+    }}}))
 }
 
 /// CFG-01 (Monitor), LIM-01 (Monitor: the client budget split, #119):
@@ -435,7 +466,7 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
         let diagnostic = refusal(&mut terminal);
         assert!(
             diagnostic.starts_with(&format!(
-                "climon2: error: config.jsonc is invalid: {expected} (logs: "
+                "climon2: error: config.toml is invalid: {expected} (logs: "
             )),
             "{text}: {diagnostic:?}"
         );
@@ -449,15 +480,16 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
     package.assert_clean();
 }
 
-/// CFG-01 (Monitor): `monitor.show_key_hints: false` removes the empty state's
+/// CFG-01 (Monitor): `tui.show_key_hints = false` removes the empty state's
 /// hint but no binding, so prefix+x still exits 0. Unknown and unrelated
-/// settings, an invalid `scrollback` among them, are ignored.
+/// settings, an invalid `scrollback` and the removed `monitor.bell` and
+/// `monitor.show_key_hints` among them, are ignored.
 #[test]
 fn installed_monitor_without_key_hints_shows_none_and_still_exits() {
     let package = Package::new();
     fs::write(
         config_file(&package),
-        r#"{"monitor": {"show_key_hints": false, "future": null}, "scrollback": {"max_rows": "many"}, "future": []}"#,
+        "future = []\nscrollback.max_rows = \"many\"\n[tui]\nshow_key_hints = false\n[monitor]\nfuture = 1\nbell = \"no\"\nshow_key_hints = true",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -478,7 +510,7 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
     let config = config_file(&package);
     fs::write(
         &config,
-        r#"{"client": {"escape_prefix": "Ctrl+B"}, "monitor": {"show_key_hints": false}}"#,
+        "client.escape_prefix = \"Ctrl+B\"\ntui.show_key_hints = false",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -486,7 +518,7 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
     assert_eq!(terminal.screen(), empty_monitor(ROWS, COLS, &[EMPTY]));
     fs::write(
         &config,
-        r#"{"client": {"escape_prefix": "Ctrl+A"}, "monitor": {"show_key_hints": true}}"#,
+        "client.escape_prefix = \"Ctrl+A\"\ntui.show_key_hints = true",
     )
     .unwrap();
     terminal.resize(12, 50).unwrap();
@@ -501,13 +533,11 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
 }
 
 /// The effective configuration expected from the file in
-/// [`installed_monitor_logs_its_effective_configuration`]: its four settings
+/// [`installed_monitor_logs_its_effective_configuration`]: its three settings
 /// and every other default, written out from the operational limits document.
 const EFFECTIVE: &str = r#"{
-  "client": {"escape_prefix": "Ctrl+]", "take_control_key": null},
+  "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+A"},
   "monitor": {
-    "show_key_hints": true,
-    "bell": false,
     "limits": {
       "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
       "history": {"max_rows": 200},
@@ -561,7 +591,7 @@ fn installed_monitor_logs_its_effective_configuration() {
     without_introduction(&package);
     fs::write(
         config_file(&package),
-        r#"{"client": {"take_control_key": null}, "monitor": {"bell": false, "limits": {"history": {"max_rows": 200}, "retry": {"cap_ms": 40000}}}}"#,
+        "client.take_control_key = \"Ctrl+A\"\nmonitor.bell = false\n[monitor.limits]\nhistory.max_rows = 200\nretry.cap_ms = 40000",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -877,19 +907,14 @@ fn installed_monitor_and_m_open_the_same_monitor() {
 }
 
 /// INP-01 (Monitor layer): the monitor reuses the configured client escape
-/// prefix: the empty state's hint names it and prefix+x exits 0. A null
-/// take-control key is accepted. Ctrl+C, the default prefix and its x are not
+/// prefix: the empty state's hint names it and prefix+x exits 0. Ctrl+C, the default prefix and its x are not
 /// exits: a monitor that has read them still runs, and leaves on SIGTERM with
 /// that signal's status, not prefix+x's.
 #[test]
 fn installed_monitor_hints_and_exits_with_the_configured_prefix() {
     let package = Package::new();
     without_introduction(&package);
-    fs::write(
-        config_file(&package),
-        r#"{"client": {"escape_prefix": "Ctrl+B", "take_control_key": null}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+B\"").unwrap();
     let mut ignoring = outer(&package, "c2 monitor");
     opened(&mut ignoring);
     assert_eq!(ignoring.screen(), expected_screen(ROWS, COLS, "Ctrl+B"));
@@ -1169,11 +1194,7 @@ fn installed_monitor_logs_content_free_records_to_its_general_log() {
 #[test]
 fn the_key_introduction_opens_at_every_start_until_dont_show_again_is_saved() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"client": {"escape_prefix": "Ctrl+B"}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+B\"").unwrap();
     let empty = expected_screen(ROWS, COLS, "Ctrl+B");
     let introduction = overlaid(&empty, &key_introduction("Ctrl+B", false, None));
     let mut first = outer(&package, "c2 monitor");
@@ -1201,11 +1222,7 @@ fn the_key_introduction_opens_at_every_start_until_dont_show_again_is_saved() {
 #[test]
 fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_saved_choice_say() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"monitor": {"show_key_hints": false}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
     let mut hidden = outer(&package, "c2 monitor");
     let quiet = empty_monitor(ROWS, COLS, &[EMPTY]);
     opened_on(&mut hidden, &quiet);
@@ -1228,7 +1245,7 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     assert!(!preferences_file(&package).exists());
 
     fs::remove_file(config_file(&package)).unwrap();
-    let later = r#"{"version":2,"suppress_key_introduction":true,"tips":{"seen":["x"]}}"#;
+    let later = "version = 2\nfirst_run_hint_shown = true\n\n[tips]\nseen = [\"x\"]\n";
     fs::write(preferences_file(&package), later).unwrap();
     let mut suppressed = outer(&package, "c2 monitor");
     let empty = expected_screen(ROWS, COLS, "Ctrl+]");
@@ -1246,13 +1263,13 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
 }
 
 /// The monitor's temporary file for its preference file
-/// (`monitor-preferences.json.<pid>.tmp`), which it renames over that file.
+/// (`monitor-preferences.toml.<pid>.tmp`), which it renames over that file.
 fn temporary_file(package: &Package) -> PathBuf {
     let monitor = monitor_process(package).0;
     package
         .isolation
         .climon2_home()
-        .join(format!("monitor-preferences.json.{monitor}.tmp"))
+        .join(format!("monitor-preferences.toml.{monitor}.tmp"))
 }
 
 /// HLP-01 (Monitor): Space checks Don't show again and saves it in the
@@ -1296,7 +1313,7 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     second.send(b" ").unwrap();
     shows(&mut second, &introduction);
     assert_saved(&package, false);
-    assert_eq!(fs::read_to_string(&old).unwrap(), SUPPRESSED);
+    assert_eq!(fs::read_to_string(&old).unwrap(), saved(true));
     second.send(b"\x1dx").unwrap();
     assert_released(&package, &mut second, 0);
 
@@ -1316,14 +1333,14 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     opened_on(&mut elsewhere, &introduction);
     elsewhere.send(b"\x1dx").unwrap();
     assert_released(&package, &mut elsewhere, 0);
-    assert!(!other.join("monitor-preferences.json").exists());
+    assert!(!other.join("monitor-preferences.toml").exists());
     // The isolation removes only its own home's runtime directory.
     fs::remove_dir(runtime_directory(&other)).unwrap();
     assert_saved(&package, true);
     let logs = monitor_logs(&package);
     for record in [
-        "monitor preference saved suppressed=true",
-        "monitor preference saved suppressed=false",
+        "monitor preference saved choice=FirstRunHintShown(true)",
+        "monitor preference saved choice=FirstRunHintShown(false)",
     ] {
         assert!(logs.contains(record), "{logs}");
     }
@@ -1341,12 +1358,12 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
 fn saving_removes_temporary_files_that_ended_processes_left_behind() {
     let package = Package::new();
     let home = package.isolation.climon2_home();
-    let ended = home.join(format!("monitor-preferences.json.{}.tmp", i32::MAX));
+    let ended = home.join(format!("monitor-preferences.toml.{}.tmp", i32::MAX));
     let running = home.join(format!(
-        "monitor-preferences.json.{}.tmp",
+        "monitor-preferences.toml.{}.tmp",
         std::process::id()
     ));
-    let other = home.join("monitor-preferences.json.saved.tmp");
+    let other = home.join("monitor-preferences.toml.saved.tmp");
     for path in [&ended, &running, &other] {
         fs::write(path, "left by a save interrupted before its rename\n").unwrap();
     }
@@ -1371,23 +1388,24 @@ fn saving_removes_temporary_files_that_ended_processes_left_behind() {
     package.assert_clean();
 }
 
-/// HLP-01 (Monitor; derived scenario: an unreadable or malformed preference
-/// file): such a file means not suppressed, so the introduction opens with
-/// the reason under its unchecked box, and the general log records it. The
-/// monitor never rewrites the file implicitly: Enter and prefix+x leave it
-/// as it was. A directory in place of the file is unreadable.
+/// HLP-01 and SET-06 (Monitor; derived scenario: an unreadable or broken
+/// preferences file): a file without a valid version counts as missing, and
+/// a bad field takes its default, so the introduction opens with the notice
+/// under its unchecked box, and the general log records it. The monitor
+/// never rewrites the file implicitly: Enter and prefix+x leave it as it
+/// was. A directory in place of the file is unreadable.
 #[test]
 fn an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction() {
     let package = Package::new();
     let empty = expected_screen(ROWS, COLS, "Ctrl+]");
     for (text, reason) in [
         (
-            r#"{"suppress_key_introduction":true}"#,
-            "monitor-preferences.json is malformed: missing field `version` at line 1 column 34",
+            "first_run_hint_shown = true\n",
+            "Monitor preferences: version is missing or not a whole number of at least 1; using defaults",
         ),
         (
-            r#"{"version":1,"suppress_key_introduction":"yes"}"#,
-            "monitor-preferences.json is malformed: invalid type: string \"yes\", expected a boolean at line 1 column 46",
+            "version = 1\nfirst_run_hint_shown = \"yes\"\n",
+            "Monitor preferences: first_run_hint_shown must be true or false; using defaults",
         ),
     ] {
         fs::write(preferences_file(&package), text).unwrap();
@@ -1406,7 +1424,7 @@ fn an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction(
         );
         assert!(
             monitor_logs(&package)
-                .contains(&format!("monitor preference unusable problem={reason}")),
+                .contains(&format!("monitor preferences unusable problem={reason}")),
             "{}",
             monitor_logs(&package)
         );
@@ -1414,7 +1432,7 @@ fn an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction(
     fs::remove_file(preferences_file(&package)).unwrap();
     fs::create_dir(preferences_file(&package)).unwrap();
     let mut terminal = outer(&package, "c2 monitor");
-    let unreadable = "cannot read monitor-preferences.json: Is a directory (os error 21)";
+    let unreadable = "Monitor preferences: cannot read monitor-preferences.toml: Is a directory (os error 21); using defaults";
     opened_on(
         &mut terminal,
         &overlaid(&empty, &key_introduction("Ctrl+]", false, Some(unreadable))),
@@ -1425,27 +1443,19 @@ fn an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction(
     package.assert_clean();
 }
 
-/// HLP-01 (Monitor, Fault; derived scenario: an unreadable or malformed
-/// preference file, with key hints off): the key introduction stays closed,
-/// and the empty state shows why the saved choice is unknown where its key
-/// hint would be: a visible diagnostic, not a hint. Prefix+? shows the reason
+/// HLP-01 and SET-07 (Monitor, Fault; derived scenario: a broken preferences
+/// file, with key hints off): the key introduction stays closed, and the
+/// empty state shows why the saved choice is unknown where its key hint
+/// would be: a visible diagnostic, not a hint. Prefix+? shows the notice
 /// under the box too. A save that fails replaces it with the failure in both
-/// places, and once a save succeeds over the file no problem is shown.
+/// places and keeps the choice for the run; once a save succeeds the broken
+/// file is replaced by a new one and no problem is shown.
 #[test]
 fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"monitor": {"show_key_hints": false}}"#,
-    )
-    .unwrap();
-    fs::write(
-        preferences_file(&package),
-        r#"{"suppress_key_introduction":true}"#,
-    )
-    .unwrap();
-    let reason =
-        "monitor-preferences.json is malformed: missing field `version` at line 1 column 34";
+    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
+    fs::write(preferences_file(&package), "first_run_hint_shown = true\n").unwrap();
+    let reason = "Monitor preferences: version is missing or not a whole number of at least 1; using defaults";
     let diagnosed = empty_monitor(ROWS, COLS, &[EMPTY, reason]);
     let mut terminal = outer(&package, "c2 monitor");
     opened_on(&mut terminal, &diagnosed);
@@ -1457,16 +1467,18 @@ fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     let temporary = temporary_file(&package);
     fs::create_dir(&temporary).unwrap();
     terminal.send(b" ").unwrap();
-    let exists = "cannot save monitor-preferences.json: File exists (os error 17)";
+    let exists = "Could not save preferences: File exists (os error 17)";
     let unsaved = empty_monitor(ROWS, COLS, &[EMPTY, exists]);
     shows(
         &mut terminal,
-        &overlaid(&unsaved, &key_introduction("Ctrl+]", false, Some(exists))),
+        &overlaid(&unsaved, &key_introduction("Ctrl+]", true, Some(exists))),
     );
     terminal.send(b"\r").unwrap();
     shows(&mut terminal, &unsaved);
     fs::remove_dir(&temporary).unwrap();
-    terminal.send(b"\x1d? ").unwrap();
+    // The choice held for the run, so Space clears it, saved, and checks it
+    // again, saved.
+    terminal.send(b"\x1d?  ").unwrap();
     let quiet = empty_monitor(ROWS, COLS, &[EMPTY]);
     shows(
         &mut terminal,
@@ -1478,16 +1490,15 @@ fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     assert_released(&package, &mut terminal, 0);
     assert_eq!(
         fs::read_to_string(preferences_file(&package)).unwrap(),
-        SUPPRESSED
+        saved(true)
     );
     package.assert_clean();
 }
 
-/// HLP-01 (Fault: a temporary file or a preference file that cannot be
-/// written): a save that fails is reported in the key introduction, never
-/// claimed: the
-/// box stays as saved, nothing is left behind, and the next start still opens
-/// the introduction. First a directory occupies the monitor's temporary file,
+/// HLP-01 and SET-07 (Fault: a temporary file or a preferences file that
+/// cannot be written): a save that fails is reported in the key
+/// introduction; the choice holds for the run but nothing is left behind,
+/// and the next start still opens the introduction. First a directory occupies the monitor's temporary file,
 /// so the save cannot create it; then a directory in place of the preference
 /// file, which is unreadable and cannot be replaced, so the temporary file the
 /// save wrote is removed again.
@@ -1501,14 +1512,15 @@ fn a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing() {
     let temporary = temporary_file(&package);
     fs::create_dir(&temporary).unwrap();
     blocked.send(b" ").unwrap();
-    let exists = "cannot save monitor-preferences.json: File exists (os error 17)";
-    let not_created = overlaid(&empty, &key_introduction("Ctrl+]", false, Some(exists)));
+    let exists = "Could not save preferences: File exists (os error 17)";
+    let not_created = overlaid(&empty, &key_introduction("Ctrl+]", true, Some(exists)));
     shows(&mut blocked, &not_created);
     blocked.send(b"\x1dx").unwrap();
     assert_released(&package, &mut blocked, 0);
     assert!(!preferences_file(&package).exists());
     assert!(
-        monitor_logs(&package).contains(&format!("monitor preference not saved problem={exists}"))
+        monitor_logs(&package)
+            .contains("monitor preference not saved error=File exists (os error 17)")
     );
     fs::remove_dir(&temporary).unwrap();
     let mut again = outer(&package, "c2 monitor");
@@ -1518,21 +1530,21 @@ fn a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing() {
 
     fs::create_dir(preferences_file(&package)).unwrap();
     let mut replaced = outer(&package, "c2 monitor");
-    let unreadable = "cannot read monitor-preferences.json: Is a directory (os error 21)";
+    let unreadable = "Monitor preferences: cannot read monitor-preferences.toml: Is a directory (os error 21); using defaults";
     opened_on(
         &mut replaced,
         &overlaid(&empty, &key_introduction("Ctrl+]", false, Some(unreadable))),
     );
     replaced.send(b" ").unwrap();
-    let not_replaced = "cannot save monitor-preferences.json: Is a directory (os error 21)";
+    let not_replaced = "Could not save preferences: Is a directory (os error 21)";
     let reported = overlaid(
         &empty,
-        &key_introduction("Ctrl+]", false, Some(not_replaced)),
+        &key_introduction("Ctrl+]", true, Some(not_replaced)),
     );
     shows(&mut replaced, &reported);
     assert_eq!(
         home_entries(&package),
-        ["logs", "monitor-preferences.json", "owner"]
+        ["logs", "monitor-preferences.toml", "owner"]
     );
     replaced.send(b"\x1dx").unwrap();
     assert_released(&package, &mut replaced, 0);
@@ -1590,7 +1602,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
     let package = Package::new();
     fs::write(
         config_file(&package),
-        r#"{"client": {"escape_prefix": "Ctrl+["}, "monitor": {"show_key_hints": false}}"#,
+        "client.escape_prefix = \"Ctrl+[\"\ntui.show_key_hints = false",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -1625,11 +1637,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
 #[test]
 fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"client": {"escape_prefix": "Ctrl+M"}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+M\"").unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     opened_on(
         &mut terminal,
@@ -2312,7 +2320,7 @@ impl Drop for FakeDaemon {
     }
 }
 
-/// Writes `config.jsonc` with these `monitor.limits` values, and the
+/// Writes `config.toml` with these `monitor.limits` values, and the
 /// [`PATIENT`] deadlines that `limits` does not set.
 fn limits_config(package: &Package, mut limits: serde_json::Value) {
     let deadlines = limits
@@ -2327,7 +2335,7 @@ fn limits_config(package: &Package, mut limits: serde_json::Value) {
     }
     fs::write(
         config_file(package),
-        serde_json::json!({"monitor": {"limits": limits}}).to_string(),
+        toml_text(&json!({"monitor": {"limits": limits}})),
     )
     .unwrap();
 }
@@ -3321,11 +3329,7 @@ fn cancelling_keeps_the_selection_and_an_escape_prefix_cannot_cancel() {
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
 
-    fs::write(
-        config_file(&package),
-        r#"{"client": {"escape_prefix": "Ctrl+["}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+[\"").unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     // Whichever session the initial selection takes, its top row must not
     // change while the selector is open.
@@ -3868,17 +3872,13 @@ fn a_host_too_small_for_a_session_says_so_sends_no_resize_and_recovers() {
     package.assert_clean();
 }
 
-/// Top-row key hints (#108): with `monitor.show_key_hints` false, the top
+/// Top-row key hints (#108): with `tui.show_key_hints` false, the top
 /// row beside a selected session shows its label, status and control and
 /// no hint.
 #[test]
 fn without_key_hints_the_top_row_shows_no_hint() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"monitor": {"show_key_hints": false}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
     kept(&package, &working(&titled_hold("Plain")), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Plain, the only session (#266).
@@ -4750,13 +4750,19 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
 }
 
 /// Without the key introduction, with `client.take_control_key` set to
-/// `key`, as JSON.
+/// `key`.
 fn with_take_control_key(package: &Package, key: Value) {
     without_introduction(package);
     let path = config_file(package);
-    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut config: Value = serde_json::to_value(
+        fs::read_to_string(&path)
+            .unwrap()
+            .parse::<toml::Table>()
+            .unwrap(),
+    )
+    .unwrap();
     config["client"] = json!({ "take_control_key": key });
-    fs::write(path, config.to_string()).unwrap();
+    fs::write(path, toml_text(&config)).unwrap();
 }
 
 /// Starts the monitor and Alpha, its initial selection, then attaches
@@ -4806,41 +4812,6 @@ fn the_placeholder_names_the_configured_take_control_key() {
     terminal.send("\x02").unwrap();
     other.wait_for_text(VIEWED_ELSEWHERE, TIMEOUT).unwrap();
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
-    terminal.send("k").unwrap();
-    received_by(&package, "Alpha", b"k");
-    leave_taken_over(&package, terminal, other);
-}
-
-/// #187, INP-01 (Monitor: takeover): with no take-control key the
-/// placeholder shows only its first line, and Ctrl+T takes nothing back.
-/// Choosing the session in the selector still takes control, and the
-/// session's content returns.
-#[test]
-fn without_a_take_control_key_the_placeholder_shows_only_its_first_line() {
-    let package = Package::new();
-    with_take_control_key(&package, Value::Null);
-    let (mut terminal, mut other) = taken_over(&package, &[VIEWED_ELSEWHERE]);
-    terminal.send("\x14").unwrap();
-    // A title change comes back through the daemon after the key was read.
-    retitle(&package, "Alpha", "Alpha kept");
-    let top = session_top_row(
-        usize::from(COLS),
-        "Alpha kept",
-        &[RUNNING, NOT_CONTROLLING, SESSIONS_HINT],
-    );
-    shows(
-        &mut terminal,
-        &centred_below(&top, ROWS, COLS, &[VIEWED_ELSEWHERE]),
-    );
-    assert!(
-        !other.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        other.screen()
-    );
-    terminal.send("\x1ds").unwrap();
-    enter_on(&mut terminal, "Alpha kept");
-    other.wait_for_text(VIEWED_ELSEWHERE, TIMEOUT).unwrap();
-    ready_at(&mut terminal, "Alpha kept", RUNNING, "29 120");
     terminal.send("k").unwrap();
     received_by(&package, "Alpha", b"k");
     leave_taken_over(&package, terminal, other);
@@ -8236,13 +8207,15 @@ fn host_heard(terminal: &mut Terminal, reports: &[&[u8]]) {
 /// Alpha's daemon is killed, its disconnected row no longer counting; then,
 /// on exit, the root clear. Each report follows the frame that showed its
 /// change, so a later frame proves no report was due. No session report or
-/// bell is forwarded, and nothing repeats while the monitor idles: with
-/// `monitor.bell` false, Beta's toast rings no bell either (#115).
+/// bell is forwarded, and nothing repeats while the monitor idles: with the
+/// bell saved off in the preferences file, Beta's toast rings no bell
+/// either (#115; #849, which made the bell a saved choice).
 #[test]
 fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     let package = Package::new();
     without_introduction(&package);
-    fs::write(config_file(&package), r#"{"monitor": {"bell": false}}"#).unwrap();
+    let silent = format!("{SUPPRESSED}bell = false\n");
+    fs::write(preferences_file(&package), silent).unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     host_heard(&mut terminal, &[WORKING]);
@@ -8689,8 +8662,8 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     package.assert_clean();
 }
 
-/// CFG-01 (Monitor: hints and bell): with `monitor.show_key_hints` and
-/// `monitor.bell` false, no implicit hint shows anywhere and no bell rings,
+/// CFG-01 (Monitor: hints and bell): with `tui.show_key_hints` false and
+/// the bell saved off in the preferences file, no implicit hint shows anywhere and no bell rings,
 /// while every binding works and toasts and host attention reports go on:
 /// the empty state shows no hint and the key introduction does not open by
 /// itself; the selected session's top row and the selector show no hint or
@@ -8701,11 +8674,8 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
 #[test]
 fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
     let package = Package::new();
-    fs::write(
-        config_file(&package),
-        r#"{"monitor": {"show_key_hints": false, "bell": false}}"#,
-    )
-    .unwrap();
+    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
+    fs::write(preferences_file(&package), "version = 1\nbell = false\n").unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     shows(&mut terminal, &empty_monitor(ROWS, COLS, &[EMPTY]));
     let alpha = kept(&package, &watched("Alpha"), "finish");

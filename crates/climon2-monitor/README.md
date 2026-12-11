@@ -63,10 +63,11 @@ monitor on a home of their own with no terminal.
    path through `ExecutableLayout::from_binary_path`, exactly as the CLI finds
    its own; outside an install layout this fails.
 4. One configuration snapshot is read, `ConfigSource::monitor()`: the
-   `client` bindings with their defaults, refusing a null
-   `client.escape_prefix`, and the `monitor` section (`show_key_hints`, `bell`
-   and `monitor.limits` with the ranges and rules the
-   [configuration guide](../../docs/for-humans/guide/configuration.md) lists). Nothing
+   `client` bindings with their defaults, the `monitor` section
+   (`monitor.limits` with the ranges and rules the
+   [configuration guide](../../docs/for-humans/guide/configuration.md) lists)
+   and the `tui` section (`climon2_core::config::tui`), of which the library
+   reads only `tui.show_key_hints`. Nothing
    reads the file again, so editing it changes nothing until the next start.
    Its limits must then hold one session's mandatory allocation at the
    largest geometry a session can have, `climon2-vt`'s `Geometry::LARGEST`
@@ -80,12 +81,13 @@ monitor on a home of their own with no terminal.
    staged beside it, at least 33,932,174 bytes in the model's share of a
    client's budget (36,029,326 in the total, with the parser) at 500x200,
    which follows every monitor-mode geometry change (#89).
-5. The key introduction's preference is read from
-   `<climon2 home>/monitor-preferences.json` (`HomeLayout::monitor_preferences`,
-   schema `climon2_core::preferences`). A missing file saves nothing; an
-   unreadable or malformed one means not suppressed and keeps its reason
-   (`cannot read monitor-preferences.json: …` or `monitor-preferences.json is
-   malformed: …`) for the screen. It never refuses the monitor.
+5. The preferences are read from `<climon2 home>/monitor-preferences.toml`
+   (`HomeLayout::monitor_preferences`, `climon2-monitor-tui`'s
+   `preferences.rs`). A missing file means every default; an unreadable one,
+   or one without a valid `version`, counts as missing, and a bad field takes
+   its default. Either keeps the problem
+   (`Monitor preferences: <problem>; using defaults`) for the screen. It never
+   refuses the monitor.
 
 Every failure prints one escaped line, with the general-log suffix once that log
 exists, and exits 125 before raw mode, the alternate screen or any OSC output.
@@ -116,7 +118,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   first, the cursor is hidden while cells are written and shown only for a
   selected session (below), and the host is never queried. With nothing
   selected, the permanent top row reads `No session selected`; below it the centred empty state reads
-  `No sessions to show.` and, unless `monitor.show_key_hints` is false, the key
+  `No sessions to show.` and, unless `tui.show_key_hints` is false, the key
   hint `Press <prefix> then x to exit.` with the configured prefix; while
   the initial collection lasts, the startup progress takes the empty
   state's place (below, #266). Hiding the
@@ -125,7 +127,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   hint. SIGWINCH repaints the whole frame at the new size over the old one,
   so no blank screen or cursor flashes between them.
 - The key introduction (`introduction.rs`) opens at startup only when
-  `monitor.show_key_hints` is true and **Don't show again** is not saved, and
+  `tui.show_key_hints` is true and **Don't show again** is not saved, and
   on prefix+? whatever either says (a no-op while open). It is a box titled
   `Keys`, one column of space inside its border, centred in the rows below the
   top row (an odd spare row falls above it, an odd spare column to its left):
@@ -198,20 +200,23 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `Ctrl+M` as the prefix Enter Enter continues. The key introduction acts
   only on Enter (close), a bare Escape (close; never the prefix's) and Space
   (reverse the saved choice).
-- Space saves the reversed choice (`preference.rs`). First it tries to remove
+- Space saves the reversed choice (`preferences.rs`), as
+  `first_run_hint_shown`. First it tries to remove
   the temporary files that saves interrupted before their rename left in the
-  climon2 home: each `monitor-preferences.json.<pid>.tmp` whose pid no process
+  climon2 home: each `monitor-preferences.toml.<pid>.tmp` whose pid no process
   runs as (`climon2_platform::process::start_time` finds none; a failed check
   keeps the file), and the one with its own pid, which only an earlier process
   with that pid can have left. Those of running processes stay: they may still
-  be saving. The new `MonitorPreferences` then goes to its own
-  `monitor-preferences.json.<pid>.tmp`, created afresh (`create_new`, mode
+  be saving. The file, edited with `toml_edit` so its comments and unknown
+  fields stay, with `version = 1` and the one changed field (a missing file
+  gets every current value), then goes to its own
+  `monitor-preferences.toml.<pid>.tmp`, created afresh (`create_new`, mode
   0600, so private under any umask) and synced, then renamed over the file.
   The preference file itself is therefore always whole, and a save interrupted
   before its rename leaves its temporary file only until a later save in the
   same climon2 home, once its process has ended. A failed save removes what it
-  wrote and shows `cannot save monitor-preferences.json: <error>` under the
-  box, which keeps the saved choice. Nothing else writes the file.
+  wrote and shows `Could not save preferences: <error>` under the box; the
+  new choice holds for the rest of the run. Nothing else writes the file.
 - A failed wait for host input, other than one a signal interrupts, and the
   end of host input (a hung-up host terminal) end the monitor through the exit
   path below with status 125: `cannot wait for host input: …` or
@@ -316,7 +321,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   in row order: each is its status, padded to the widest status of any row,
   a space and its label, ending in `…` without splitting a wide character
   when it does not fit (owner decision on #112); the highlighted row is
-  reversed across the list. With `monitor.show_key_hints` on, the last line
+  reversed across the list. With `tui.show_key_hints` on, the last line
   inside the border is the footer, `Enter: select  Esc: cancel  <prefix>
   then ?: help` (owner decision on #113: only these three), with
   `<prefix> then <prefix>` for Enter when Ctrl+M is the prefix and no Escape
@@ -471,7 +476,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   status reaches the monitor, #95, #107) in 18 cells, its control
   (`Acquiring`, `Restoring`, `Controlling` once its restoration is applied and ready, `Not
   controlling`, or `Ended` once frozen) in 15, and, unless
-  `monitor.show_key_hints` is false, `<prefix> then s: sessions`. The label
+  `tui.show_key_hints` is false, `<prefix> then s: sessions`. The label
   fills the cells they leave from the left; the latest error (a refused
   request, or the model's limit, until the next applied restoration) follows
   it after ` | ` in what the label leaves, so the error is clipped first and
@@ -546,7 +551,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   revoked the monitor's control on this connection, otherwise
   `This session is not controlled here.` (#400), and `Press <key> to
   take control` while a take-control key is bound and
-  `monitor.show_key_hints` is true; never its cached output. A row selected
+  `tui.show_key_hints` is true; never its cached output. A row selected
   without a connected client shows `No terminal content is available.` and its condition
   (`Starting` or `Unavailable`), unless it has retained history (#116,
   below). A connected session the monitor is acquiring, or before its first
@@ -939,7 +944,7 @@ bytes for its held copy beside the library's share
   bottom-right corner inside the four bottom rows the selector leaves free:
   a yellow single-line border around the session's label, as the row showed
   it when the toast was queued, after one blank cell, and, on a
-  needs-attention toast while `monitor.show_key_hints` is on, a row
+  needs-attention toast while `tui.show_key_hints` is on, a row
   `<prefix> then j: jump to attention`; each line ends in `…` when it does
   not fit. It is as wide as its widest line plus four cells, at most 40% of
   the host's width; a toast that has no room for one cell of text and its
@@ -963,11 +968,12 @@ bytes for its held copy beside the library's share
   waits until it has gone, yet keys still reach the session. A mouse report
   outside any gesture that lands on a toast is the toast's; a gesture begun
   before a toast appeared keeps its target over it through its release.
-- **Bell.** With `monitor.bell` on (the default), one BEL follows the frame
-  that first shows each toast's full title, once written, the overflow toast
-  included; never per frame, redraw, resize or coalesced announcement, and
-  never for a toast dismissed before its title showed. With it off only the
-  BEL is skipped.
+- **Bell.** With the saved `bell` preference on (the default), one BEL
+  follows the frame that first shows each toast's full title, once written,
+  the overflow toast included; never per frame, redraw, resize or coalesced
+  announcement, and never for a toast dismissed before its title showed. With
+  it off only the BEL is skipped: the library emits `Event::Bell` regardless
+  and the terminal interface does not ring it.
 
 ## Memory accounting, bounded history and cadence (#119)
 
@@ -1873,7 +1879,7 @@ Status: decided, not yet built.
 
 ### The bell
 
-Status: decided, not yet built.
+Status: built (#849).
 
 The library emits `Event::Bell` for every toast that rings, under the rules
 of [The bell](../../docs/for-humans/behaviour/monitor/toasts.md#the-bell),
@@ -1965,10 +1971,9 @@ library through its own interface.
 |---|---|
 | ENT-01 (Monitor): `c2 monitor` and `c2 m` open the same installed monitor; top row, empty state, exact host modes; prefix+x exits 0 with the host released, the prefix read alone | `installed_monitor_and_m_open_the_same_monitor` (e2e) |
 | INP-01 (Monitor): configured prefix hint and exit; null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits | `installed_monitor_hints_and_exits_with_the_configured_prefix` (e2e) |
-| INP-01 (Monitor): null escape prefix and invalid keys refused before terminal changes | `installed_monitor_refuses_a_null_escape_prefix_and_invalid_keys` (e2e) |
+| INP-01 (Monitor): an escape prefix turned off and invalid keys refused before terminal changes | `installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys` (e2e) |
 | INP-01 (Monitor: takeover, #187): the placeholder names the configured take-control key, which takes control back | `the_placeholder_names_the_configured_take_control_key` (e2e) |
-| INP-01 (Monitor: takeover, #187): with a null take-control key the placeholder shows only its first line; the selector still takes control back | `without_a_take_control_key_the_placeholder_shows_only_its_first_line` (e2e) |
-| CFG-01 (Monitor): unreadable and malformed TOML, null, wrong type, duplicate, overflow, out-of-range and inconsistent settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
+| CFG-01 and SET-01 (Monitor): unreadable and malformed TOML, wrong type, repeated key, overflow, out-of-range and inconsistent settings and bad `tui` settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
 | CFG-01 (Monitor): limits one byte short of the monitor's parser and one 500x200 session's current model and recent page (total), of the model and page (client budget) or of its recent page (history total, then per-session history budget) each refused with one diagnostic naming that limit and 125 before terminal changes; at those limits the monitor opens and prefix+x exits 0 (#167) | `installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model` (e2e) |
 | CFG-01 (Monitor): `show_key_hints` false hides the empty state's hint, prefix+x still exits; unknown and unrelated settings ignored | `installed_monitor_without_key_hints_shows_none_and_still_exits` (e2e) |
 | CFG-01 (Monitor): no live reload: after an edit, a repaint keeps the started settings and the edited prefix does not act | `editing_the_configuration_while_the_monitor_runs_changes_nothing` (e2e) |
@@ -2033,7 +2038,7 @@ library through its own interface.
 | TRM-03 (Monitor) at 80x24, 200x60, 500x200 and a larger host: one top row; the desired area is the host less one row; canonical bytes at the effective geometry with blank margins | `the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geometry` (e2e) |
 | CTL-05 (Monitor, resize), TRM-03 (real host resizes): Resize only to the selected controller, never to a background one | `host_resizes_reach_only_the_selected_controller` (e2e) |
 | TRM-04 (Monitor, too-small cases): 3 rows and 4 columns too small, 4 rows and 5 columns enough; the session reads its size while too small and was never resized; recovery; prefix+x still exits | `a_host_too_small_for_a_session_says_so_sends_no_resize_and_recovers` (e2e) |
-| Top-row key hints (#108): none with `monitor.show_key_hints` false | `without_key_hints_the_top_row_shows_no_hint` (e2e) |
+| Top-row key hints (#108): none with `tui.show_key_hints` false | `without_key_hints_the_top_row_shows_no_hint` (e2e) |
 | Spec #73 Enter, never exposing cached output; CTL-05 (revoked): a revoked session shows only the placeholder, never its cache; its screen changes while revoked, and Enter takes control again and paints only the new restoration | `a_revoked_session_shows_no_cached_output_until_enter_takes_control_again` (e2e) |
 | #94 rule for #108 and COM-06 (Monitor labels, #107): a finished session's view freezes at Command final, its top row showing `Failed (exit 3)` after its connection closes; Enter does not acquire a final row | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
 | CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the placeholder screen) (#110), titles: switching keeps background control and input reaches only the selection; titles update in the background, under the selector and after revocation; another client's takeover wins and the selection shows only the placeholder with its hint, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; prefix+s and prefix+? act from the placeholder | `a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key` (e2e) |
@@ -2076,12 +2081,12 @@ library through its own interface.
 | Client supervisor (#108): control and display records reach the terminal as delivered; Acquire, Ready and Resize submitted in order and answered as themselves; a request refused at submit is not pending and consumes no ID; the pending ledger is bounded; a request before the client opens is refused as not connected | `control_and_display_records_reach_the_terminal_as_delivered`, `requests_are_submitted_in_order_and_answered_as_themselves`, `a_request_before_the_client_opens_is_refused_as_not_connected`, `a_request_refused_at_submit_is_not_pending_and_consumes_no_id`, `the_pending_ledger_is_bounded_by_the_requests_the_library_may_hold` (`src/supervisor.rs`) |
 | SEL-01, DSC-05 (pure supplement): rows found after an empty open, or losing the highlighted row, leave nothing highlighted until Up or Down highlights the first row | `opening_highlights_the_selected_session_or_the_first_row`, `a_highlighted_row_that_leaves_or_stops_matching_is_unhighlighted_for_good` (`../climon2-monitor-tui/src/selector.rs`) |
 | HLP-01 (Monitor): at every start with hints on and nothing saved, the introduction lists the actual prefix with x, s and ? and an unchecked box; Enter continues, closing saves nothing, prefix+x exits from it | `the_key_introduction_opens_at_every_start_until_dont_show_again_is_saved` (e2e) |
-| HLP-01 (Monitor): hints off or the choice saved keep it closed; prefix+? opens it regardless, showing the saved choice; prefix+? while open is a no-op; a later version's file with unknown fields is honoured | `the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_saved_choice_say` (e2e) |
-| HLP-01 (Monitor): Space saves and reverses the choice per climon2 home, exact version 1 bytes, mode 0600 under umask 000, by rename (a hard link keeps the old bytes), nothing left behind, a file already under the temporary name replaced; restarts and another home | `dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible` (e2e) |
+| HLP-01 (Monitor): hints off or the choice saved keep it closed; prefix+? opens it regardless, showing the saved choice; prefix+? while open is a no-op; a later version's TOML file with unknown fields is honoured | `the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_saved_choice_say` (e2e) |
+| HLP-01 (Monitor): Space saves and reverses the choice per climon2 home, a new file of version 1 and every current value, mode 0600 under umask 000, by rename (a hard link keeps the old bytes), nothing left behind, a file already under the temporary name replaced; restarts and another home | `dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible` (e2e) |
 | HLP-01 (Monitor; derived scenario: a save interrupted before its rename): saving first removes the temporary files of processes no longer running and keeps those of running processes and any other file | `saving_removes_temporary_files_that_ended_processes_left_behind` (e2e) |
-| HLP-01 (Monitor; derived scenario: unreadable or malformed preference file): not suppressed, the reason under the box and in the log, the file never rewritten implicitly | `an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction` (e2e) |
-| HLP-01 (Monitor, Fault; derived scenario: unreadable or malformed preference file, key hints off): the introduction stays closed and the empty state shows the reason in place of the hint, a diagnostic; prefix+? shows it under the box; a failing save shows its failure in both places; a successful save over the file clears them | `without_key_hints_the_empty_state_shows_problems_with_the_saved_choice` (e2e) |
-| HLP-01 (Fault): a save that cannot create its temporary file or replace the preference file is reported in the key introduction and logged, saves nothing and leaves nothing behind | `a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing` (e2e) |
+| HLP-01 and SET-06 (Monitor; derived scenario: unreadable or broken preferences file): defaults, the notice under the box and in the log, the file never rewritten implicitly | `an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction` (e2e) |
+| HLP-01 (Monitor, Fault; derived scenario: unreadable or malformed preference file, key hints off): the introduction stays closed and the empty state shows the reason in place of the hint, a diagnostic; prefix+? shows it under the box; a failing save shows its failure in both places and the choice holds for the run (SET-07); a successful save replaces the broken file and clears them | `without_key_hints_the_empty_state_shows_problems_with_the_saved_choice` (e2e) |
+| HLP-01 (Fault): a save that cannot create its temporary file or replace the preference file is reported in the key introduction and logged, keeps the choice for the run only and leaves nothing behind (SET-07) | `a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing` (e2e) |
 | HLP-02 (Monitor, over the empty monitor): the key introduction owns typed keys, prefixed keys, reports and pastes, none acts; Enter closes, prefix+? reopens, prefix+x exits | `the_key_introduction_is_modal_and_prefix_x_still_exits_from_it` (e2e) |
 | HLP-02 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key introduction and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix_x_still_exits` (e2e) |
 | HLP-02 (Monitor, over the empty monitor): a doubled prefix reaches the key introduction as one literal prefix, so with Ctrl+M as the prefix Enter Enter continues; the prefix and a key it does not complete reach nothing; prefix+x still exits | `with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction` (e2e) |

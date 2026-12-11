@@ -333,7 +333,7 @@ const ROOM_FOR_ONE_CLIENT: u64 = {
 #[test]
 fn home_05_a_refused_stream_awaits_resources_in_its_own_monitor_only() {
     let limits = json!({"memory": {"total_bytes": ROOM_FOR_ONE_CLIENT}});
-    let config = json!({"relay": {"limits": limits}}).to_string();
+    let config = toml::to_string(&json!({"relay": {"limits": limits}})).unwrap();
     let mut relay = RelayHome::start_configured(&config);
     let hub = linked_with(&mut relay);
     let admission = json!({"limits": {"retry": {"admission_ms": 100}}});

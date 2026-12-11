@@ -60,7 +60,7 @@ const ROWS: u16 = 30;
 const COLS: u16 = 120;
 
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 /// A session program: it reports `working`, titles itself `$Name`, says
 /// `$Name READY`, shows its window size on row 2, reports whatever
@@ -106,7 +106,7 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     let pwsh = controlled_pwsh()?;
     let (package, home) = (Package::new(), Home::new());
     fs::create_dir_all(home.home()).unwrap();
-    fs::write(home.home().join("monitor-preferences.json"), SUPPRESSED).unwrap();
+    fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::create_dir_all(work(&home)).unwrap();
     fs::write(work(&home).join("watched.ps1"), WATCHED).unwrap();
     Some((package, home, pwsh))
@@ -732,8 +732,8 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let limits = r#"{"monitor": {"limits": {"deadlines": {"load_ms": 1000}}}}"#;
-    fs::write(home.home().join("config.jsonc"), limits).unwrap();
+    let limits = "monitor.limits.deadlines.load_ms = 1000\n";
+    fs::write(home.home().join("config.toml"), limits).unwrap();
     let oplock = Oplock::on(&package.version().join("climon2_client.dll"));
     let mut terminal = outer(
         &package,

@@ -64,7 +64,7 @@ fn started(root: &Path) -> Monitor {
     Monitor::start(Inputs {
         home,
         load: load::loader(executable),
-        config: MonitorConfig::parse(b"{}").unwrap(),
+        config: MonitorConfig::parse(b"").unwrap(),
         own: None,
         filter: "info".to_owned(),
         dispatch: log.dispatch(Some("info")).unwrap(),

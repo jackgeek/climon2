@@ -236,10 +236,9 @@ pub fn readdress(hub: &Package, address: &str) {
 /// its key introduction.
 pub fn local_monitor(package: &Package) -> Terminal {
     let home = package.isolation.climon2_home();
-    let suppressed = "{\"version\":1,\"suppress_key_introduction\":true}\n";
-    fs::write(home.join("monitor-preferences.json"), suppressed).unwrap();
-    let config = r#"{"monitor": {"show_key_hints": false}}"#;
-    fs::write(home.join("config.jsonc"), config).unwrap();
+    let suppressed = "version = 1\nfirst_run_hint_shown = true\n";
+    fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
+    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut command = package.command("c2");
     command.arg("monitor");
     Terminal::spawn(command, 28, 110).unwrap()

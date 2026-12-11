@@ -242,7 +242,7 @@ fn redials(clock: Option<&StillClock>, hub: &Hub, at: u64) -> u64 {
 /// A relay, and a hub with the monitor settings `monitor`, paired with it
 /// and knowing it as `yak`; the relay reads `clocks`' relay clock.
 fn linked_on(clocks: &Clocks, monitor: Value) -> Option<(Hub, RelayHome)> {
-    let relay = RelayHome::start_configured(MODEL, "{}", &clocks.relay_hook())?;
+    let relay = RelayHome::start_configured(MODEL, "", &clocks.relay_hook())?;
     paired(relay, monitor)
 }
 

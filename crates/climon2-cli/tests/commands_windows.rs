@@ -575,14 +575,14 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
         let mut quick = hub.monitor(MODEL);
         lists(&mut quick, &[&[RELAYED]]);
         let quick_pid = processes::one(&hub.package.folder, "climon2-monitor.exe");
-        let slow = json!({"monitor": {
-            "show_key_hints": false,
-            // It waits an hour to dial again, so no slow machine sees it link
-            // before the test is done with it.
-            "limits": {"retry":
-                {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}},
-        }});
-        fs::write(hub.home.home().join("config.jsonc"), slow.to_string()).unwrap();
+        // It waits an hour to dial again, so no slow machine sees it link
+        // before the test is done with it.
+        let slow = "tui.show_key_hints = false\n\
+            [monitor.limits.retry]\n\
+            initial_ms = 3_600_000\n\
+            cap_ms = 3_600_000\n\
+            jitter_percent = 0\n";
+        fs::write(hub.home.home().join("config.toml"), slow).unwrap();
         let mut patient = hub.monitor(MODEL);
         lists(&mut patient, &[&[RELAYED]]);
         let linked =

@@ -19,8 +19,8 @@ use std::{
 };
 
 /// No jitter and a first delay of 1 second, so every wait is exact.
-const STEADY: &str = r#"{"monitor": {"limits": {"retry":
-    {"initial_ms": 1000, "cap_ms": 8000, "jitter_percent": 0}}}}"#;
+const STEADY: &str =
+    "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
 const SECOND: Duration = Duration::from_secs(1);
 
 /// A hub monitor that remembers one relay, `buildbox`, which plays its

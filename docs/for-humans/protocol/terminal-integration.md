@@ -559,7 +559,7 @@ prefix+j is data; s/x behavior is unchanged.
 
 Needs-attention toasts hint the actual configured prefix and lowercase j.
 The hint describes a dynamic jump to the most recent attention, not necessarily
-the toast's own session. `monitor.show_key_hints` is a boolean setting,
+the toast's own session. `tui.show_key_hints` is a boolean setting,
 default `true`, controlling **all implicit monitor hints** in toast, chrome,
 selector, and empty UI. It changes neither bindings nor application text.
 The monitor honors it in its empty state, top row, placeholder, selector

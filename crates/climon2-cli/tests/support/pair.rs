@@ -111,12 +111,12 @@ impl RelayHome {
     }
 
     /// As [`RelayHome::start`], with `config` as the relay home's
-    /// `config.jsonc`, written before anything runs there, and `env` set
+    /// `config.toml`, written before anything runs there, and `env` set
     /// for the relay, such as a test hook it reads.
     pub fn start_configured(model: HostModel, config: &str, env: &[(&str, &str)]) -> Option<Self> {
         let home = Home::new();
         fs::create_dir_all(home.home()).unwrap();
-        fs::write(home.home().join("config.jsonc"), config).unwrap();
+        fs::write(home.home().join("config.toml"), config).unwrap();
         let env = env
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))

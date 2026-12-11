@@ -47,7 +47,7 @@ pub const WAIT: Duration = Duration::from_secs(20);
 pub const GENEROUS: Duration = Duration::from_secs(300);
 pub const LARGEST_RECORD: u32 = 1_048_576;
 /// The redial wait the monitors here are configured with.
-pub const CONFIG: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
+pub const CONFIG: &str = "monitor.limits.retry.initial_ms = 200";
 
 pub struct System;
 

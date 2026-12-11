@@ -52,7 +52,7 @@ with chrome on. There is no configuration setting for it.
 
 The monitor draws in the terminal's own colours, so it follows the user's
 theme. Its colours and styles are themed under `tui.theme` in the
-[configuration](../../guide/configuration.md#planned-settings-for-the-redesigned-interface):
+[configuration](../../guide/configuration.md#the-terminal-interface-tui):
 each element takes its setting, and a missing field its default. Drawer
 borders and their titles have no setting: they take the selected session's
 colour, or bright black when it has none.

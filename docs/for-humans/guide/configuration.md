@@ -14,10 +14,6 @@ take_control_key = "Ctrl+T"
 [scrollback]
 max_rows = 10000
 
-[monitor]
-show_key_hints = true   # false hides the monitor's implicit key hints, never a binding
-bell = true             # false: no host bell when a toast's title first shows
-
 [monitor.limits.memory]
 total_bytes = 603979776
 client_bytes = 67174400
@@ -105,8 +101,9 @@ search_bytes = 4096
 comment, and a key may be set only once. A `[section]` line starts a table, so
 `[monitor.limits.memory]` holds `monitor.limits.memory.total_bytes`.
 
-**Missing and unknown settings.** A missing file, object or field means the
-default. Fields climon2 does not know are ignored.
+**Missing and unknown settings.** A missing file, table or field means the
+default. Fields climon2 does not know are ignored. TOML has no null, so no
+setting can be turned off by leaving it empty.
 
 **Keys.** A key setting can be `Ctrl+A` to `Ctrl+Z`, `Ctrl+[`, `Ctrl+\`,
 `Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. Both keys always exist: leave
@@ -127,19 +124,20 @@ rows of normal-screen history a session keeps for redrawing. It is set when the
 session starts; attaching never changes it. 0 keeps no history, but the screen
 itself is still redrawn.
 
-**Key hints.** When `monitor.show_key_hints` (default true) is false, the
+**Key hints.** When `tui.show_key_hints` (default true) is false, the
 [monitor](monitor.md) hides the key hints it adds on its own. It never hides a
 binding or text from an app. Hints appear in the empty screen, the top row,
 the placeholder, the session list footer and toasts. False also stops the key
 introduction from opening at start-up. The escape prefix then `?` still opens
-it. Your **Don't show again** choice is stored apart from this setting and
-never changes it.
+it. Your **Don't show again** choice is stored apart from this setting, in
+the [preferences file](../behaviour/monitor/saved-files.md), and never
+changes it.
 
-**Bell.** When `monitor.bell` (default true) is false, toasts do not ring
-your terminal's bell. Toasts and the monitor's attention reports to your
-terminal still appear.
-The redesigned interface removes this setting in favour of a saved choice;
-see [Settings that move or go](#planned-settings-for-the-redesigned-interface).
+**Bell.** There is no bell setting. Toasts ring your terminal's bell unless
+`bell = false` is saved in the
+[preferences file](../behaviour/monitor/saved-files.md); the redesigned
+interface's "Toggle bell" command will save it for you. An old
+`monitor.bell` is ignored like any unknown field.
 
 **Monitor limits.** `monitor.limits` holds the
 [operational limits](../behaviour/monitor/operational-limits.md):
@@ -233,26 +231,33 @@ The monitor and the other commands ignore them.
 
 ## Who reads what
 
-`exec` checks the whole file before it starts the session.
-`attach` checks only `client`. The monitor checks `client` and `monitor`.
-The relay reads `relay`. `list` and `kill` do not read the file.
+`exec` checks the whole file, `tui` included, before it starts the
+session, so a mistake shows up at the first `c2` command that starts one.
+`attach` checks only `client`. The monitor checks `client`, `monitor` and
+`tui`. The relay reads `relay`. `list` and `kill` do not read the file.
 
 Any error exits 125 before anything starts. Errors include: bad TOML,
 repeated keys, wrong types, bad key names, two bindings on one key, values out of range, limits that do
 not fit together, and, for the monitor, limits too small for its terminal
-model.
+model. A file that is not TOML is reported as
+`config.toml is malformed: <reason> at line L, column C`. Any other error
+starts `config.toml is invalid:` and names the setting by its full path,
+such as `monitor.limits.ui.fps: invalid type: string "x", expected u32`.
 
 Each command reads the file once. There is no environment variable to
 override it, it is never created for you, and changes are not picked up while
 a command runs.
 
-## Planned: settings for the redesigned interface
+## The terminal interface: `tui`
 
-**Agreed specification, not implemented**, from
+The `tui` section holds the settings of the monitor's terminal interface,
+specified in
 [Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614).
-No command reads these settings yet. They belong to the redesigned monitor
-interface, whose design is in [`docs/tui/`](../../tui/README.md), and the
-relay's interface will share them. They sit in a new top-level `tui` section:
+Most belong to the redesigned interface, whose design is in
+[`docs/tui/`](../../tui/README.md) and which is being built now: the monitor
+and `exec` already check every setting below, but today's monitor acts only
+on `show_key_hints`. The relay's interface will share them. These are the
+defaults:
 
 ```toml
 [tui]
@@ -333,13 +338,13 @@ mode = "direct"            # "direct": commands on their own keys; "prefixed": e
 ```
 
 **Who reads it.** The monitor checks `client`, `monitor` and `tui`. `exec`
-goes on checking the whole file, `tui` included, so a mistake shows up at the
-first `c2` command that starts a session. `attach` still checks only
+checks the whole file, `tui` included, so a mistake shows up at the
+first `c2` command that starts a session. `attach` checks only
 `client`. As elsewhere in the file, a missing field takes its default, a name
 climon2 does not know is ignored (a status or command ID included), and any
 error exits 125 before anything starts.
 
-**Settings that move or go.** `monitor.show_key_hints` becomes
+**Settings that moved or went.** `monitor.show_key_hints` is now
 `tui.show_key_hints`. `monitor.bell` is removed: the monitor's "Toggle bell"
 command turns the bell on or off and remembers your choice. There is no chrome
 setting: the "Toggle chrome" command switches between a framed box for the
@@ -465,6 +470,8 @@ setting by its full path. The first error found is reported:
 - `tui.keys.bindings.exit and tui.keys.bindings.palette both use Ctrl+E`
 - `tui.keys.bindings.session.take_control: set client.take_control_key instead`
 - `tui.keys.bindings.palette has more than two keys`
+- `tui.keys.bindings.palette must be a key or a list of up to two keys`
+- `tui.theme.status.idle must be a table`
 
 The reasons for keys that cannot be bound are `Ctrl+C is interrupt`,
 `Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
@@ -517,3 +524,5 @@ errors above:
 - `tui.status_bar.items[3].item must be one of status, control, key_mode, error, links, label, palette_hint`
 - `tui.status_bar.items[3].item: "status" is listed twice`
 - `tui.status_bar.items[3].width must be 1 to 65535 cells or "1%" to "100%"`
+- `tui.status_bar.items must be a list of tables`
+- `tui.status_bar.items[3] must be a table`

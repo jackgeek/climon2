@@ -1,11 +1,11 @@
 # Files the monitor saves
 
-**Agreed specification, not implemented**, from
+**Agreed specification, partly implemented**, from
 [Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). The settings themselves, including how
 keys are written, are in the
-[configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface).
+[configuration guide](../../guide/configuration.md#the-terminal-interface-tui).
 [Chrome](chrome.md), the [sessions drawer](sessions-drawer.md),
 [keys](keys.md) and [toasts](toasts.md) say when each choice changes.
 
@@ -108,13 +108,16 @@ When a write fails, a notice toast says `Could not save preferences: <reason>`
 or `Could not save key bindings: <reason>`, and the new choice still holds for
 the rest of the run.
 
-## Today's file
+## Today's monitor
 
-Today's monitor saves the key introduction's **Don't show again** in
-`<climon2 home>/monitor-preferences.json` (see the
-[selector](selector.md#key-introduction-and-help)). The redesigned monitor
-neither reads nor writes that file; `first_run_hint_shown` replaces it.
-climon2 has not been released, so there is no migration.
+Today's monitor reads and writes the preferences file as this page says. It
+acts on two preferences: `bell`, and `first_run_hint_shown`, which holds the
+key introduction's **Don't show again** (see the
+[selector](selector.md#key-introduction-and-help)) until the first-run toast
+replaces that dialog. It keeps the others without acting on them. It does
+not yet show notice toasts: a problem with the file, or a failed write,
+shows in the key introduction instead. The saved key bindings file is not
+built yet.
 
 ## Acceptance
 

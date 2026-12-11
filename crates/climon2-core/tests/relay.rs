@@ -172,17 +172,14 @@ fn the_flag_overrides_the_setting_which_overrides_the_default() {
 /// section and a missing setting all leave it unset.
 #[test]
 fn relay_listen_is_read_from_the_relay_section() {
-    for text in ["{}", r#"{"relay": {}}"#, r#"{"monitor": {"bell": false}}"#] {
+    for text in ["", "[relay]", "monitor.bell = false"] {
         assert_eq!(
             RelayConfig::parse(text.as_bytes()).unwrap(),
             RelayConfig::default(),
             "{text}"
         );
     }
-    let text = br#"{
-        // open to the LAN
-        "relay": {"listen": "192.168.1.20:7300",},
-    }"#;
+    let text = b"[relay]\n# open to the LAN\nlisten = \"192.168.1.20:7300\"\n";
     assert_eq!(
         RelayConfig::parse(text).unwrap(),
         RelayConfig {
@@ -191,7 +188,7 @@ fn relay_listen_is_read_from_the_relay_section() {
         }
     );
     assert_eq!(
-        RelayConfig::parse(br#"{"relay": {"listen": "[::]:0"}}"#).unwrap(),
+        RelayConfig::parse(br#"relay.listen = "[::]:0""#).unwrap(),
         RelayConfig {
             listen: Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))),
             ..RelayConfig::default()
@@ -208,11 +205,10 @@ fn a_malformed_relay_listen_is_invalid_configuration() {
         r#""127.0.0.1""#,
         r#""""#,
         "7222",
-        "null",
         "true",
         r#"["127.0.0.1:7222"]"#,
     ] {
-        let text = format!(r#"{{"relay": {{"listen": {value}}}}}"#);
+        let text = format!("relay.listen = {value}");
         let Err(ConfigError::Invalid(detail)) = RelayConfig::parse(text.as_bytes()) else {
             panic!("{text} was not refused as invalid");
         };
@@ -223,7 +219,7 @@ fn a_malformed_relay_listen_is_invalid_configuration() {
             "{text}: {detail}"
         );
     }
-    for text in [r#"{"relay": []}"#, r#"{"relay": "127.0.0.1:7222"}"#] {
+    for text in ["relay = []", r#"relay = "127.0.0.1:7222""#] {
         assert!(
             matches!(
                 RelayConfig::parse(text.as_bytes()),
@@ -233,7 +229,7 @@ fn a_malformed_relay_listen_is_invalid_configuration() {
         );
     }
     assert!(matches!(
-        RelayConfig::parse(br#"{"relay": {"listen": "127.0.0.1:1"}"#),
+        RelayConfig::parse(br#"relay.listen = "127.0.0.1:1"#),
         Err(ConfigError::Malformed(_))
     ));
 }
@@ -242,8 +238,10 @@ fn a_malformed_relay_listen_is_invalid_configuration() {
 /// would refuse elsewhere does not stop it.
 #[test]
 fn the_relay_validates_only_its_own_section() {
-    let text =
-        br#"{"client": {"escape_prefix": 7}, "monitor": [], "relay": {"listen": "127.0.0.1:1"}}"#;
+    let text = br#"monitor = []
+client.escape_prefix = 7
+relay.listen = "127.0.0.1:1"
+"#;
     assert_eq!(
         RelayConfig::parse(text).unwrap(),
         RelayConfig {
@@ -253,7 +251,7 @@ fn the_relay_validates_only_its_own_section() {
     );
 }
 
-/// CM2: the setting comes from the home's `config.jsonc`, and a missing file
+/// CM2: the setting comes from the home's `config.toml`, and a missing file
 /// sets nothing.
 #[test]
 fn the_relay_setting_is_read_from_the_home_configuration_file() {
@@ -262,7 +260,7 @@ fn the_relay_setting_is_read_from_the_home_configuration_file() {
     let layout = HomeLayout::at(&home).unwrap();
     let missing = ConfigSource::read(&layout).unwrap().relay().unwrap();
     assert_eq!(missing, RelayConfig::default());
-    std::fs::write(layout.config(), br#"{"relay": {"listen": "0.0.0.0:7222"}}"#).unwrap();
+    std::fs::write(layout.config(), br#"relay.listen = "0.0.0.0:7222""#).unwrap();
     let read = ConfigSource::read(&layout).unwrap().relay().unwrap();
     std::fs::remove_dir_all(&home).unwrap();
     assert_eq!(

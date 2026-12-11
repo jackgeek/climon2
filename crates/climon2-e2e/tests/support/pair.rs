@@ -25,7 +25,7 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 120;
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {
@@ -75,14 +75,13 @@ const SHUTDOWN_MS: u32 = 300_000;
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
     let home = hub.isolation.climon2_home();
-    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
-    monitor["show_key_hints"] = Value::from(false);
+    fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
     if shutdown.is_null() {
         *shutdown = Value::from(SHUTDOWN_MS);
     }
-    let config = serde_json::json!({ "monitor": monitor });
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    let config = serde_json::json!({ "monitor": monitor, "tui": { "show_key_hints": false } });
+    fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
     for (name, value) in env {
@@ -216,12 +215,12 @@ impl RelayHome {
     }
 
     /// As [`RelayHome::start`], with `config` as the relay home's
-    /// `config.jsonc`, written before anything runs there.
+    /// `config.toml`, written before anything runs there.
     pub fn start_configured(config: &str) -> Self {
         let package = Package::new();
         let home = package.isolation.climon2_home();
         fs::create_dir_all(&home).unwrap();
-        fs::write(home.join("config.jsonc"), config).unwrap();
+        fs::write(home.join("config.toml"), config).unwrap();
         Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
