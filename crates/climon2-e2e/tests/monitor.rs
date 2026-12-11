@@ -755,7 +755,12 @@ fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
 /// mouse reports and focus reports, no cursor, every other mode at the
 /// baseline, and the host's title untouched.
 fn opened(terminal: &mut Terminal) {
-    whole_frame_shows(terminal, EMPTY, |screen| screen.contains(EMPTY));
+    // The status drawer or bar slides in at start-up (#860): its label in
+    // the top row is its end state.
+    whole_frame_shows(terminal, EMPTY, |screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        screen.contains(EMPTY) && top.contains("No session selected")
+    });
     owns_host(terminal);
 }
 
@@ -7030,8 +7035,10 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection picks one of the two; both are listed by then.
+    // The top row is blank until the status bar slides in (#860).
     whole_frame_shows(&terminal, "a selection", |screen| {
-        !screen.starts_with(TOP_ROW)
+        let top = screen.lines().next().unwrap_or_default();
+        !top.trim().is_empty() && !screen.starts_with(TOP_ROW)
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Real");

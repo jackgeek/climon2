@@ -25,11 +25,13 @@ use unicode_width::UnicodeWidthStr;
 
 mod canvas;
 mod frame;
+mod slide;
 mod status;
 mod top;
 
 use canvas::*;
 use frame::*;
+use slide::shifted;
 use status::Status;
 pub(crate) use status::{Spot, links};
 pub(crate) use top::error;
@@ -246,11 +248,19 @@ pub(crate) struct Screen {
     /// The last frame drawn had a toast to show and no room or clear spot
     /// for it.
     unplaced: bool,
+    /// How far the status drawer or bar, and the small sessions drawer,
+    /// show as they slide, and the room the session is sized for (#860).
+    status_slide: slide::Extent,
+    drawer_slide: slide::Extent,
+    /// How long a drawer takes to slide: none with animations off.
+    slide_time: std::time::Duration,
 }
 
 /// A session's canvas as painted from a coherent view, at one host size.
 struct Coherent {
     id: SessionAt,
+    /// The host cell its top-left was painted at.
+    origin: (u16, u16),
     /// The whole frame's buffer; only the rows below the top row are the
     /// canvas.
     buffer: Buffer,
@@ -289,7 +299,11 @@ impl Screen {
             clear: Vec::new(),
             toasted: None,
             unplaced: false,
+            status_slide: slide::Extent::rest(0),
+            drawer_slide: slide::Extent::rest(0),
+            slide_time: std::time::Duration::ZERO,
         };
+        screen.retarget(None);
         screen.rehint(keymap);
         screen
     }
@@ -367,6 +381,7 @@ impl Screen {
     /// the host's screen may no longer hold the frame last painted.
     pub(crate) fn resize(&mut self, size: TerminalSize) {
         self.size = size;
+        self.retarget(None);
         self.repaint();
     }
 
@@ -374,7 +389,14 @@ impl Screen {
     /// whole, as after a resize; a canvas held for the old chrome starts at
     /// another row, so it is dropped.
     pub(crate) fn chrome(&mut self, chrome: Chrome) {
+        self.rechrome(chrome, None);
+    }
+
+    /// [`Screen::chrome`], a drawer that appears or leaves sliding from
+    /// `now`, if given (#860).
+    fn rechrome(&mut self, chrome: Chrome, now: Option<Instant>) {
         self.chrome = chrome;
+        self.retarget(now);
         self.repaint();
         self.coherent = None;
     }
@@ -383,8 +405,19 @@ impl Screen {
     /// takes while it is open, and none while it is hidden; a change is
     /// painted whole, and a canvas held for other columns is dropped.
     pub(crate) fn sessions(&mut self, width: Option<climon2_core::config::tui::Width>) {
+        self.resessioned(width, None);
+    }
+
+    /// [`Screen::sessions`], the drawer sliding from `now`, if given, as it
+    /// opens or closes (#860).
+    fn resessioned(
+        &mut self,
+        width: Option<climon2_core::config::tui::Width>,
+        now: Option<Instant>,
+    ) {
         if width != self.sessions {
             self.sessions = width;
+            self.retarget(now);
             self.repaint();
             self.coherent = None;
         }
@@ -459,12 +492,13 @@ impl Screen {
     /// The application area a selected controller should have: the host
     /// width less the small sessions drawer by its height less the status
     /// drawer or bar, or none when the
-    /// host is too small to show a session.
+    /// host is too small to show a session. While a drawer slides in, the
+    /// session keeps the room it had until it stops (#860).
     pub(crate) fn desire(&self) -> Option<TerminalSize> {
         let TerminalSize { cols, rows } = self.size;
         (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
-            cols: cols - self.left(),
-            rows: rows - self.origin(),
+            cols: cols.saturating_sub(self.drawer_slide.sized()),
+            rows: rows.saturating_sub(self.status_slide.sized()),
         })
     }
 

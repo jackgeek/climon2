@@ -290,7 +290,8 @@ impl Device {
 
     /// The screen gives the small sessions drawer the columns it takes now.
     fn resessioned(&mut self) {
-        self.screen.sessions(self.drawer.committed());
+        let now = Instant::now();
+        self.screen.sessions_at(self.drawer.committed(), now);
     }
 
     /// The attention jump closes every modal element first (KEY-04),

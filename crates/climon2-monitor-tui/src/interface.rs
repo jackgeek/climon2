@@ -150,6 +150,7 @@ impl Interface {
         let small = config.tui().session_drawer.small;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
+        let slide = slide_time(config.tui());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -187,6 +188,8 @@ impl Interface {
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
         screen.items(items);
+        screen.slide_time(slide);
+        screen.arrive(Instant::now());
         let problem = problem.map(|problem| format!("Saved key bindings: {problem}"));
         interface.started(hints, problem);
         interface.show().map(|()| interface)
@@ -279,6 +282,7 @@ impl Interface {
         self.collected();
         self.link_toasts();
         self.retarget();
+        self.settle(Instant::now());
         self.frame(read)?;
         self.pump(host)
     }
@@ -350,6 +354,14 @@ impl Interface {
             self.router.retarget();
         }
         self.context = context;
+    }
+
+    /// A drawer that stopped sliding by `now` resizes the session, once,
+    /// to the room it leaves (#860).
+    fn settle(&mut self, now: Instant) {
+        if self.device.screen.settle(now) {
+            self.ask(library::Action::Drive(Drive::Resize));
+        }
     }
 
     fn context(&self) -> InputContext {
@@ -526,6 +538,13 @@ fn timings(tui: &climon2_core::config::tui::TuiSettings) -> library::toast::Timi
     }
 }
 
+/// How long a drawer takes to slide (`tui.animation_ms.drawer_slide`):
+/// no time with animations off, when every change is immediate (#860).
+fn slide_time(tui: &climon2_core::config::tui::TuiSettings) -> Duration {
+    let ms = u64::from(tui.animation_ms.drawer_slide) * u64::from(tui.animations);
+    Duration::from_millis(ms)
+}
+
 /// The machine of the selected session, `selected`, as `rows` show it,
 /// while it is remote: a local session's label names no machine.
 fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
@@ -589,10 +608,14 @@ mod tests {
     use std::time::Instant;
 
     /// A terminal interface on an empty home in `directory`, as `c2
-    /// monitor` starts it at 60x12, without a host.
+    /// monitor` starts it at 60x12, without a host, with animations off so
+    /// every change is in force at once.
     pub(super) fn started(directory: &std::path::Path) -> super::Interface {
-        started_with(directory, b"")
+        started_with(directory, STILL)
     }
+
+    /// Settings that turn animations off.
+    pub(super) const STILL: &[u8] = b"[tui]\nanimations = false\n";
 
     /// An interface started on `directory` with the settings `config`.
     pub(super) fn started_with(directory: &std::path::Path, config: &[u8]) -> super::Interface {
@@ -669,6 +692,21 @@ mod tests {
                 assert!(stopped, "{verdict:?}; {runtime} is left");
             }
         }
+    }
+
+    /// CHR-07 and DRW-11 (pure supplement, #860): drawers slide for
+    /// `tui.animation_ms.drawer_slide`, 150 ms by default, and for no time
+    /// with animations off or a slide of 0.
+    #[test]
+    fn drawers_slide_for_the_setting_unless_animations_are_off() {
+        let slide = |config: &[u8]| {
+            let config = climon2_core::config::MonitorConfig::parse(config).unwrap();
+            super::slide_time(config.tui()).as_millis()
+        };
+        assert_eq!(slide(b""), 150);
+        assert_eq!(slide(b"[tui.animation_ms]\ndrawer_slide = 40\n"), 40);
+        assert_eq!(slide(STILL), 0);
+        assert_eq!(slide(b"[tui.animation_ms]\ndrawer_slide = 0\n"), 0);
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it

@@ -215,6 +215,47 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
     finished(&package);
 }
 
+/// DRW-11 (Monitor, #860): with a two-second slide, keys pressed while
+/// the drawer opens act on its end state at once: they go to the drawer,
+/// which has the focus, and never reach the session. The session is
+/// resized once when the drawer stops, and once, back to full width, when
+/// it closes. The frames in between are proven by the monitor's pure
+/// tests.
+#[test]
+fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
+    let package = Package::new();
+    configure(&package, "");
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!("{config}[tui.animation_ms]\ndrawer_slide = 2000\n"),
+    )
+    .unwrap();
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS);
+    receives(&package, "Alpha", "the focus-in", |got| {
+        got.ends_with(b"\x1b[I")
+    });
+    terminal.send("\x13ab").unwrap();
+    receives(&package, "Alpha", "the focus-out", |got| {
+        got.ends_with(b"\x1b[O")
+    });
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    shows(&terminal, "the drawer", drawer);
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", COLS);
+    shows(&terminal, "the drawer closed", |screen| !drawer(screen));
+    let resized = sizes(&package, "Alpha")[1..].to_vec();
+    let expected = [COLS, COLS - SMALL, COLS].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    assert_eq!(resized, expected, "once per change");
+    assert!(!got(&package, "Alpha").contains(&b'a'));
+    assert!(!got(&package, "Alpha").contains(&b'b'));
+    exited(terminal);
+    finished(&package);
+}
+
 /// DRW-03, DRW-04 and DRW-09 (Monitor, #857): with the focus in the drawer
 /// `+` and `-` change its width a cell at a time, the session resized once
 /// for each; a drag of its right border moves it with the mouse and

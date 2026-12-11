@@ -154,7 +154,7 @@ impl Interface {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started};
+    use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::*;
     use crate::preferences::{Choices, SessionsDrawer as Saved};
 
@@ -168,6 +168,28 @@ mod tests {
 
     fn saved(interface: &Interface) -> Choices {
         interface.device.preferences.choices()
+    }
+
+    /// DRW-11 (Monitor supplement, #860): with animations on, `Ctrl+S`
+    /// puts the focus in the drawer at once, so keys go to it, while the
+    /// session keeps its 60 columns until the drawer stops; it is then
+    /// resized once, to 48. Closing gives the 60 columns back at once.
+    #[test]
+    fn with_animations_on_the_focus_moves_at_once_and_the_resize_waits_for_the_drawer() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface), (Some(60), Presence::Glanced, true));
+        // Long after the drawer stopped, on no real clock: the interface
+        // started before the drawer opened.
+        let later = interface.asked + std::time::Duration::from_secs(3600);
+        interface.settle(later);
+        assert_eq!(state(interface), (Some(48), Presence::Glanced, true));
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a

@@ -343,7 +343,8 @@ impl Interface {
             _ => !chrome.hidden,
         };
         self.choose(preferences::Choice::Switch(switch, on));
-        self.device.screen.chrome(self.device.chrome());
+        let chrome = self.device.chrome();
+        self.device.screen.chrome_at(chrome, Instant::now());
         self.ask(library::Action::Drive(Drive::Resize));
         if switch == preferences::Switch::Chrome {
             self.chrome_toggled();
