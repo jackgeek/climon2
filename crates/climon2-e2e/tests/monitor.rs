@@ -9315,9 +9315,12 @@ const REMOVE_FOCUSED: &str = "[ Remove ]";
 
 /// The Delete confirmation's four lines inside its border for `label`,
 /// `status` and `offer`, as `label` and `status` would show if they were
-/// the widest (#117).
+/// the widest (#117). An inverted status has a space each side (#848).
 fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
     let buttons = format!("[ Cancel ]  [ {offer} ]");
+    let inverted = ["Needs attention", "Acknowledged", "Running", "Idle"].contains(&status);
+    let padded = format!(" {status} ");
+    let status = if inverted { padded.as_str() } else { status };
     let width = [label, status, &buttons]
         .iter()
         .map(|line| line.chars().count())
