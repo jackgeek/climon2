@@ -1,0 +1,699 @@
+//! The test timing rules of `AGENTS.md` ("Tests use no real timers"),
+//! checked on the source of every test: the same tree always gets the same
+//! verdict, whatever the machine's load.
+//!
+//! 1. `real-time`: test code neither reads the real clock nor sets a real
+//!    timer, in any position: `Instant::now`, `SystemTime::now`,
+//!    `.elapsed()`, a sleep, a wait with a timeout. A test that needs time
+//!    to pass moves a clock it owns, and one that waits for an effect calls
+//!    give-up code.
+//! 2. Give-up code, a file named `give_up.rs` among test code, is the one
+//!    place real time is allowed, and it is held to three rules.
+//!    `give-up-parameter`: no public function takes a `Duration`, an
+//!    `Instant` or a `SystemTime`, so no test chooses a short limit.
+//!    `give-up-limit`: every bound real time is compared with, and every
+//!    timeout of a waiting call outside a poll, is a constant of that file
+//!    of at least 60 s. `give-up-sleep`: a sleep is the pause between
+//!    polls, inside a `loop` or `while`.
+//!
+//! Test code is every file under a crate's `tests` folder, every `mod
+//! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
+//! of a crate that exists only for tests ([`TEST_SUPPORT`]).
+//!
+//! Test code written before the check breaks these rules, so the baseline
+//! beside this file allows each file its count for each rule. A count may
+//! only go down: more faults than the baseline fail, and so do fewer, until
+//! the baseline is lowered. Write it afresh with
+//!
+//! ```sh
+//! CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
+//! ```
+
+#[path = "support/sources.rs"]
+mod sources;
+#[path = "support/timing.rs"]
+mod timing;
+
+use sources::repository;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+use timing::{Rule, Source, Violation, violations};
+
+/// Set to write the baseline from the tree as it stands.
+const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
+const BASELINE: &str = "xtask/tests/test_timing_baseline.txt";
+const HEADER: &str = "\
+# The timing faults each test file may still have, as `<file> <rule> <count>`.
+# `cargo test -p xtask --test test_timing` fails when a file has more than
+# its count, and when it has fewer: then lower the count, or write this file
+# afresh with
+#   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
+# A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.
+";
+
+/// The crates that exist only for tests, all of whose `src` is test code:
+/// no shipped crate depends on one outside its own tests. `climon2-measure`
+/// is left out because measuring real time is what it is for, and `xtask`
+/// because it is the build tool; both have their tests checked.
+const TEST_SUPPORT: [&str; 5] = [
+    "climon2-e2e",
+    "climon2-fixtures",
+    "climon2-link-peers",
+    "climon2-second-release",
+    "climon2-test-term",
+];
+
+/// The crates that may depend on a test-support crate outside their tests.
+const TOOLS: [&str; 2] = ["climon2-measure", "xtask"];
+
+/// Every folder under `folder`, in a stable order.
+fn folders(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).expect("read folder");
+    let mut found: Vec<PathBuf> = entries
+        .map(|entry| entry.expect("folder entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Adds every Rust file under `folder` to `sources`.
+fn rust_files(folder: &Path, sources: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            rust_files(&path, sources);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            sources.push(path);
+        }
+    }
+}
+
+/// Every timing fault in the crate in `folder`: its `src` and its `tests`.
+fn crate_violations(repository: &Path, folder: &Path) -> Vec<Violation> {
+    let mut files = Vec::new();
+    rust_files(&folder.join("src"), &mut files);
+    rust_files(&folder.join("tests"), &mut files);
+    files.sort();
+    let named = folder.file_name().expect("a crate folder");
+    let support = TEST_SUPPORT.iter().any(|name| named == *name);
+    let faults = files.iter().flat_map(|file| {
+        let relative = file.strip_prefix(repository).expect("a repository file");
+        violations(&Source {
+            path: &relative.to_string_lossy().replace('\\', "/"),
+            text: &std::fs::read_to_string(file).expect("read source"),
+            support,
+        })
+    });
+    faults.collect()
+}
+
+/// Every timing fault in the repository's test code.
+fn repository_violations() -> Vec<Violation> {
+    let repository = repository();
+    let mut crates = folders(&repository.join("crates"));
+    crates.push(repository.join("xtask"));
+    crates
+        .iter()
+        .flat_map(|folder| crate_violations(&repository, folder))
+        .collect()
+}
+
+fn counts(found: &[Violation]) -> BTreeMap<(String, Rule), usize> {
+    let mut counts = BTreeMap::new();
+    for violation in found {
+        *counts
+            .entry((violation.path.clone(), violation.rule))
+            .or_default() += 1;
+    }
+    counts
+}
+
+/// The baseline that allows exactly `found`.
+fn baseline(found: &[Violation]) -> String {
+    let mut text = HEADER.to_owned();
+    for ((path, rule), count) in counts(found) {
+        text.push_str(&format!("{path} {} {count}\n", rule.name()));
+    }
+    text
+}
+
+/// The counts a baseline allows.
+fn allowed(baseline: &str) -> BTreeMap<(String, Rule), usize> {
+    let lines = baseline
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
+    lines
+        .map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let [path, rule, count] = parts[..] else {
+                panic!("baseline line {line:?} is not `<file> <rule> <count>`");
+            };
+            let rule = Rule::ALL.into_iter().find(|known| known.name() == rule);
+            let rule = rule.unwrap_or_else(|| panic!("baseline line {line:?} names no rule"));
+            let count = count.parse().expect("a baseline count");
+            ((path.to_owned(), rule), count)
+        })
+        .collect()
+}
+
+/// What `found` and the baseline disagree on: a file with more faults of a
+/// rule than its count, each fault named, and a file with fewer.
+fn ratchet(found: &[Violation], baseline: &str) -> Vec<String> {
+    let (found_counts, allowed) = (counts(found), allowed(baseline));
+    let mut keys: Vec<&(String, Rule)> = found_counts.keys().chain(allowed.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|key| {
+            let has = found_counts.get(key).copied().unwrap_or(0);
+            let allows = allowed.get(key).copied().unwrap_or(0);
+            let (path, rule) = key;
+            let counted = format!(
+                "{path}: {} has {has}, the baseline allows {allows}",
+                rule.name()
+            );
+            match has.cmp(&allows) {
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Less => Some(format!("{counted}: lower the baseline to {has}")),
+                std::cmp::Ordering::Greater => Some(format!(
+                    "{counted}. AGENTS.md: {}{}",
+                    rule.sentence(),
+                    named(found, key)
+                )),
+            }
+        })
+        .collect()
+}
+
+/// Each fault of one file and rule, a line apiece.
+fn named(found: &[Violation], (path, rule): &(String, Rule)) -> String {
+    found
+        .iter()
+        .filter(|violation| violation.path == *path && violation.rule == *rule)
+        .map(|violation| format!("\n  {path}:{}: {}", violation.line, violation.detail))
+        .collect()
+}
+
+#[test]
+fn test_code_keeps_the_timing_rules_or_its_baseline() {
+    let found = repository_violations();
+    let file = repository().join(BASELINE);
+    if std::env::var_os(REGENERATE).is_some() {
+        std::fs::write(&file, baseline(&found)).expect("write the baseline");
+        return;
+    }
+    let allowed = std::fs::read_to_string(&file).expect("read the baseline");
+    let problems = ratchet(&found, &allowed);
+    assert!(
+        problems.is_empty(),
+        "test timing rules (xtask/tests/test_timing.rs):\n{}",
+        problems.join("\n")
+    );
+}
+
+/// The faults in the file at `path`, each as `line rule`.
+fn faults(path: &str, text: &str) -> Vec<String> {
+    let source = Source {
+        path,
+        text,
+        support: path.starts_with("crates/support/"),
+    };
+    let found = violations(&source);
+    let named = found
+        .iter()
+        .map(|fault| format!("{} {}", fault.line, fault.rule.name()));
+    named.collect()
+}
+
+/// One fault found by hand, for the ratchet's tests.
+fn fault(path: &str, line: usize, rule: Rule) -> Violation {
+    Violation {
+        path: path.to_owned(),
+        line,
+        rule,
+        detail: "a fault".to_owned(),
+    }
+}
+
+const NONE: [&str; 0] = [];
+
+/// A use of real time of every kind, and after `fn allowed` what is none.
+const REAL_TIME: &str = r#"
+    fn timed(events: &Receiver<()>, stream: &TcpStream) {
+        let started = Instant::now();
+        let wall = std::time::SystemTime::now();
+        let waited = started.elapsed();
+        thread::sleep(PAUSE);
+        std::thread::sleep(PAUSE);
+        sleep(PAUSE);
+        loop {
+            sleep(PAUSE);
+        }
+        events.recv_timeout(LONG).unwrap();
+        events.recv_deadline(deadline).unwrap();
+        thread::park_timeout(LONG);
+        condition.wait_timeout(guard, LONG).unwrap();
+        condition.wait_timeout_while(guard, LONG, |ready| !*ready).unwrap();
+        condition.wait_timeout_ms(guard, 500).unwrap();
+        stream.set_read_timeout(Some(LONG)).unwrap();
+        stream.set_write_timeout(Some(LONG)).unwrap();
+        TcpStream::connect_timeout(&address, LONG).unwrap();
+        assert!(Instant::now() < deadline, "{}", started.elapsed().as_secs());
+        let clock: fn() -> Instant = Instant::now;
+        unsafe { libc::poll(&mut entry, 1, 3_000) };
+        unsafe { nix::libc::nanosleep(&pause, std::ptr::null_mut()) };
+        unsafe { libc::alarm(5) };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+        unsafe { WaitForSingleObject(handle, 10_000) };
+        thread::sleep_ms(5);
+    }
+    fn allowed(clock: &StillClock, stream: &TcpStream) {
+        let limit = Duration::from_secs(5);
+        let now = clock.now();
+        clock.set(now + limit);
+        stream.set_read_timeout(None).unwrap();
+        unsafe { libc::poll(&mut entry, 1, 0) };
+        unsafe { libc::poll(&mut entry, 1, -1) };
+        unsafe { WaitForSingleObject(handle, INFINITE) };
+        let found = poll();
+        thread::park();
+        give_up::wait_for("the prompt", || screen.find("$"));
+    }
+"#;
+
+#[test]
+fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
+    let lines = [
+        3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 22, 23, 24, 25, 26, 27,
+        28,
+    ];
+    assert_eq!(
+        faults("crates/a/tests/timed.rs", REAL_TIME),
+        lines.map(|line| format!("{line} real-time"))
+    );
+}
+
+#[test]
+fn real_time_is_allowed_in_give_up_code_and_only_there() {
+    let found = faults("crates/a/tests/support/give_up.rs", REAL_TIME);
+    assert!(!found.is_empty());
+    let real: Vec<&String> = found
+        .iter()
+        .filter(|fault| fault.ends_with("real-time"))
+        .collect();
+    assert_eq!(real, Vec::<&String>::new());
+
+    let given_up = r#"
+        //! The limit only ends a hung test.
+        const LIMIT: Duration = Duration::from_secs(300);
+        const PAUSE: Duration = Duration::from_millis(10);
+        pub fn wait_for<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
+            let started = Instant::now();
+            loop {
+                if let Some(found) = poll() {
+                    return found;
+                }
+                assert!(started.elapsed() < LIMIT, "gave up waiting for {what}");
+                thread::sleep(PAUSE);
+            }
+        }
+    "#;
+    assert_eq!(faults("crates/a/tests/support/give_up.rs", given_up), NONE);
+    assert_eq!(faults("crates/a/tests/give_up.rs", given_up), NONE);
+    assert_eq!(faults("crates/support/src/give_up.rs", given_up), NONE);
+    // Any other name is test code like the rest.
+    assert_eq!(
+        faults("crates/a/tests/support/waits.rs", given_up),
+        ["6 real-time", "11 real-time", "12 real-time"]
+    );
+    assert_eq!(
+        faults("crates/a/tests/give_up/mod.rs", given_up),
+        ["6 real-time", "11 real-time", "12 real-time"]
+    );
+}
+
+#[test]
+fn give_up_guard_names_each_public_function_that_takes_a_time() {
+    let source = r#"
+        pub fn wait_within(what: &str, limit: Duration) {}
+        pub(crate) fn wait_until(deadline: Instant) {}
+        pub fn wait_or(limit: Option<std::time::Duration>, since: SystemTime) {}
+        impl Waiter {
+            pub fn within(&self, limit: &Duration) {}
+            fn paced(&self, pause: Duration) {}
+        }
+        fn waiting(what: &str, waited: impl Fn() -> Duration) {}
+        pub fn wait_for<T>(what: &str, poll: impl FnMut() -> Option<T>) -> T {}
+    "#;
+    assert_eq!(
+        faults("crates/a/tests/give_up.rs", source),
+        [
+            "2 give-up-parameter",
+            "3 give-up-parameter",
+            "4 give-up-parameter",
+            "4 give-up-parameter",
+            "6 give-up-parameter",
+        ]
+    );
+}
+
+#[test]
+fn give_up_guard_names_each_limit_that_is_no_constant_of_a_minute_or_more() {
+    let source = r#"
+        const LIMIT: Duration = Duration::from_secs(300);
+        const SOON: Duration = Duration::from_secs(5);
+        const MINUTES: u64 = 2;
+        static SETTLE: Duration = Duration::from_secs(MINUTES * 60);
+        const ITSELF: Duration = ITSELF;
+        fn short(started: Instant, events: &Receiver<()>) {
+            assert!(started.elapsed() < SOON);
+            if started.elapsed() >= SOON {
+                panic!("gave up");
+            }
+            assert!(started.elapsed() >= Duration::from_millis(59_999), "ended early");
+            let deadline = Instant::now() + SOON;
+            while Instant::now() < deadline {}
+            assert!(SOON + SOON > started.elapsed());
+            events.recv_timeout(SOON).unwrap();
+            stream.set_read_timeout(Some(LIMIT / 6)).unwrap();
+            condition.wait_timeout_while(guard, SOON, |ready| !*ready).unwrap();
+            events.recv_timeout(deadline - Instant::now()).unwrap();
+            let wait = LIMIT;
+            {
+                let wait = SOON;
+                thread::park_timeout(wait);
+            }
+            for _ in 0..3 {
+                events.recv_timeout(SOON).unwrap();
+            }
+        }
+        fn unread(started: Instant, limit: Duration, events: &Receiver<()>) {
+            assert!(started.elapsed() < limit);
+            assert!(started.elapsed() < support::TIMEOUT);
+            assert!(started.elapsed() < budget());
+            assert!(started.elapsed().as_millis() < 500);
+            assert!(started.elapsed() < ITSELF);
+            assert!(started.elapsed() < LIMIT * LIMIT);
+            assert!(started.elapsed() < LIMIT + 60);
+            assert!(started.elapsed() < LIMIT / SOON);
+            events.recv_timeout(self.wait).unwrap();
+            let pause = |LIMIT| events.recv_timeout(LIMIT);
+            events.recv_timeout(Duration::from_weeks(1)).unwrap();
+        }
+        fn long(started: Instant, events: &Receiver<()>) {
+            assert!(started.elapsed() < LIMIT, "gave up");
+            if started.elapsed() > 2 * LIMIT - SOON {
+                panic!("gave up");
+            }
+            assert!(started.elapsed() < Duration::from_secs(60));
+            assert!(started.elapsed() < Duration::from_millis(60_000) + Duration::from_micros(1));
+            assert!(started.elapsed() < Duration::from_nanos(60_000_000_000));
+            assert!(started.elapsed() < (SETTLE));
+            assert!(started.elapsed() < Duration::from_secs_f64(60.5));
+            let deadline = Instant::now().checked_add(LIMIT).unwrap();
+            while Instant::now() < deadline {}
+            events.recv_timeout(LIMIT).unwrap();
+            events.recv_timeout(deadline - Instant::now()).unwrap();
+            events.recv_deadline(deadline).unwrap();
+            events.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            events.recv_timeout(LIMIT.saturating_sub(SOON)).unwrap();
+            events.recv_timeout(Duration::MAX).unwrap();
+            stream.set_read_timeout(None).unwrap();
+            condition.wait_timeout_while(guard, LIMIT, |ready| !*ready).unwrap();
+            assert!(count < 5 && SOON < LIMIT);
+            let wait = LIMIT;
+            if starved() { let wait = SOON; }
+            events.recv_timeout(wait).unwrap();
+        }
+        fn polled(events: &Receiver<()>) {
+            loop {
+                if events.recv_timeout(Duration::from_millis(10)).is_ok() {
+                    break;
+                }
+            }
+            while events.recv_timeout(SOON).is_err() {
+                stream.set_read_timeout(Some(SOON)).unwrap();
+            }
+        }
+    "#;
+    let lines = [
+        8, 9, 12, 14, 15, 16, 17, 18, 19, 23, 26, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 73,
+    ];
+    assert_eq!(
+        faults("crates/a/tests/give_up.rs", source),
+        lines.map(|line| format!("{line} give-up-limit"))
+    );
+}
+
+#[test]
+fn give_up_guard_names_each_sleep_outside_a_poll() {
+    let source = r#"
+        const PAUSE: Duration = Duration::from_millis(10);
+        fn paced() {
+            thread::sleep(PAUSE);
+            std::thread::sleep(Duration::from_secs(300));
+            for _ in 0..3 {
+                sleep(PAUSE);
+            }
+            while { sleep(PAUSE); !done() } {}
+            loop {
+                fn nested() { sleep(PAUSE); }
+            }
+        }
+        fn polled() {
+            loop {
+                if done() { break; }
+                thread::sleep(PAUSE);
+            }
+            while !done() {
+                sleep(PAUSE);
+            }
+        }
+    "#;
+    assert_eq!(
+        faults("crates/a/tests/give_up.rs", source),
+        [
+            "4 give-up-sleep",
+            "5 give-up-sleep",
+            "7 give-up-sleep",
+            "9 give-up-sleep",
+            "11 give-up-sleep",
+        ]
+    );
+}
+
+#[test]
+fn only_test_code_is_held_to_the_rules() {
+    let shipped = r#"
+        fn shipped() {
+            thread::sleep(WAIT);
+            let started = Instant::now();
+        }
+        mod inner {
+            #[cfg(test)]
+            mod checks {
+                fn paced() { sleep(WAIT); }
+            }
+            #[cfg(not(test))]
+            mod real {
+                fn paced() { sleep(WAIT); }
+            }
+        }
+        #[cfg(test)]
+        mod tests {
+            #[test]
+            fn paced() {
+                thread::sleep(WAIT);
+            }
+        }
+    "#;
+    let inline = ["9 real-time", "20 real-time"];
+    assert_eq!(faults("crates/a/src/lib.rs", shipped), inline);
+    // A product's own `give_up.rs` is no give-up code: its tests are tests.
+    assert_eq!(faults("crates/a/src/give_up.rs", shipped), inline);
+    assert_eq!(
+        faults("crates/a/src/records/tests/replay.rs", shipped),
+        [
+            "3 real-time",
+            "4 real-time",
+            "9 real-time",
+            "13 real-time",
+            "20 real-time"
+        ]
+    );
+    // All of a test-support crate is test code.
+    assert_eq!(
+        faults("crates/support/src/lib.rs", shipped),
+        [
+            "3 real-time",
+            "4 real-time",
+            "9 real-time",
+            "13 real-time",
+            "20 real-time"
+        ]
+    );
+}
+
+#[test]
+fn a_fault_says_what_it_found() {
+    let details = |path: &str, text: &str| -> Vec<String> {
+        let source = Source {
+            path,
+            text,
+            support: false,
+        };
+        let found = violations(&source);
+        found.into_iter().map(|fault| fault.detail).collect()
+    };
+    let test = "fn waits() { thread::sleep(PAUSE); let started = std::time::Instant::now(); }";
+    assert_eq!(
+        details("crates/a/tests/said.rs", test),
+        [
+            "`sleep` uses real time",
+            "`std::time::Instant::now` reads the real clock",
+        ]
+    );
+    let given_up = r#"
+        pub fn wait(limit: Option<Duration>) {
+            events.recv_timeout(Duration::from_millis(2800));
+            assert!(started.elapsed() < budget());
+            sleep(PAUSE);
+        }
+    "#;
+    assert_eq!(
+        details("crates/a/tests/give_up.rs", given_up),
+        [
+            "public `wait` takes a `Option<Duration>`",
+            "the timeout `Duration::from_millis(2800)` of `recv_timeout` is 2.8 s",
+            "the bound `budget()` is no constant of this file",
+            "`sleep` outside a polling `loop` or `while`",
+        ]
+    );
+}
+
+/// What `cargo metadata` says of the workspace, without building or
+/// fetching anything.
+fn metadata() -> serde_json::Value {
+    let output = std::process::Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .current_dir(repository())
+        .output()
+        .expect("run cargo metadata");
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("Cargo metadata JSON")
+}
+
+/// Each dependency of `package` on a test-support crate outside the
+/// package's tests, as `<package> -> <crate>`.
+fn support_edges(package: &serde_json::Value) -> Vec<String> {
+    let name = package["name"].as_str().expect("a package name");
+    let dependencies = package["dependencies"].as_array().expect("dependencies");
+    let outside = dependencies
+        .iter()
+        .filter(|dependency| dependency["kind"] != "dev");
+    let on = outside.map(|dependency| dependency["name"].as_str().expect("a name"));
+    on.filter(|on| TEST_SUPPORT.contains(on))
+        .map(|on| format!("{name} -> {on}"))
+        .collect()
+}
+
+#[test]
+fn no_shipped_crate_depends_on_a_test_support_crate_outside_its_tests() {
+    let metadata = metadata();
+    let packages = metadata["packages"].as_array().expect("packages");
+    let shipped = packages.iter().filter(|package| {
+        let name = package["name"].as_str().expect("a package name");
+        !TEST_SUPPORT.contains(&name) && !TOOLS.contains(&name)
+    });
+    let edges: Vec<String> = shipped.flat_map(support_edges).collect();
+    assert_eq!(edges, Vec::<String>::new());
+    for name in TEST_SUPPORT {
+        assert!(repository().join("crates").join(name).is_dir(), "{name}");
+    }
+}
+
+#[test]
+fn ratchet_names_each_fault_of_a_file_with_more_than_its_baseline() {
+    let found = [
+        fault("crates/a/tests/a.rs", 4, Rule::RealTime),
+        fault("crates/a/tests/a.rs", 9, Rule::RealTime),
+        fault("crates/a/tests/a.rs", 12, Rule::GiveUpLimit),
+        fault("crates/a/tests/b.rs", 3, Rule::GiveUpSleep),
+    ];
+    let allowed =
+        "# a comment\n\ncrates/a/tests/a.rs real-time 1\ncrates/a/tests/a.rs give-up-limit 1\n";
+    assert_eq!(
+        ratchet(&found, allowed),
+        [
+            format!(
+                "crates/a/tests/a.rs: real-time has 2, the baseline allows 1. AGENTS.md: {}\
+                 \n  crates/a/tests/a.rs:4: a fault\n  crates/a/tests/a.rs:9: a fault",
+                Rule::RealTime.sentence()
+            ),
+            format!(
+                "crates/a/tests/b.rs: give-up-sleep has 1, the baseline allows 0. AGENTS.md: {}\
+                 \n  crates/a/tests/b.rs:3: a fault",
+                Rule::GiveUpSleep.sentence()
+            ),
+        ]
+    );
+    assert!(
+        Rule::RealTime
+            .sentence()
+            .starts_with("\"Tests use no real timers.\"")
+    );
+}
+
+#[test]
+fn ratchet_asks_for_a_lower_baseline_when_a_file_has_fewer() {
+    let found = [fault("crates/a/tests/a.rs", 4, Rule::RealTime)];
+    let allowed = "crates/a/tests/a.rs real-time 3\ncrates/a/tests/gone.rs give-up-parameter 2\n";
+    assert_eq!(
+        ratchet(&found, allowed),
+        [
+            "crates/a/tests/a.rs: real-time has 1, the baseline allows 3: lower the baseline to 1",
+            "crates/a/tests/gone.rs: give-up-parameter has 0, the baseline allows 2: lower the baseline to 0",
+        ]
+    );
+}
+
+#[test]
+fn a_written_baseline_allows_exactly_what_was_found() {
+    let found = [
+        fault("crates/a/tests/a.rs", 4, Rule::RealTime),
+        fault("crates/a/tests/a.rs", 9, Rule::RealTime),
+        fault("crates/a/tests/a.rs", 12, Rule::GiveUpSleep),
+    ];
+    let written = baseline(&found);
+    assert_eq!(
+        written.strip_prefix(HEADER),
+        Some("crates/a/tests/a.rs real-time 2\ncrates/a/tests/a.rs give-up-sleep 1\n")
+    );
+    assert_eq!(ratchet(&found, &written), Vec::<String>::new());
+}
+
+#[test]
+fn each_rule_quotes_a_sentence_agents_md_has() {
+    let agents = std::fs::read_to_string(repository().join("AGENTS.md")).unwrap();
+    let agents = agents.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in Rule::ALL {
+        let quoted = rule
+            .sentence()
+            .split('"')
+            .nth(1)
+            .expect("a quoted sentence");
+        assert!(agents.contains(quoted), "{}: {quoted}", rule.name());
+    }
+}

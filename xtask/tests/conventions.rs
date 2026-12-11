@@ -7,6 +7,7 @@ mod sources;
 
 use sources::{
     module_base, module_files, normal, path_attribute, path_attributes, repository, test_only,
+    tests_path,
 };
 use std::{
     path::{Path, PathBuf},
@@ -105,15 +106,6 @@ fn crate_sources() -> Vec<PathBuf> {
     }
     sources.sort();
     sources
-}
-
-/// Whether a module file is test code by its path: a `tests.rs`, or a file
-/// in a `tests` folder.
-fn tests_path(path: &Path) -> bool {
-    path.file_stem().is_some_and(|stem| stem == "tests")
-        || path
-            .parent()
-            .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "tests"))
 }
 
 /// The unit-test modules that `source`, the file at `file`, declares out of

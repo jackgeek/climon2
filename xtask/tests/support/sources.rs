@@ -42,6 +42,15 @@ pub fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Whether a module file is test code by its path: a `tests.rs`, or a file
+/// in a `tests` folder.
+pub fn tests_path(path: &Path) -> bool {
+    path.file_stem().is_some_and(|stem| stem == "tests")
+        || path
+            .parent()
+            .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "tests"))
+}
+
 /// The `#[path = "..."]` an item carries, or the first path a
 /// `#[cfg_attr(<predicate>, path = "...")]` can give it.
 pub fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
