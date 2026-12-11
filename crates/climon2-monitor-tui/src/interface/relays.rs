@@ -37,17 +37,9 @@ impl Interface {
         let key = context.relay.map(|relay| relay.relay);
         let relays = self.monitor.relays();
         let relay = relays.iter().find(|relay| Some(relay.relay) == key);
-        let links = &mut self.device.links;
-        let change = match (command, relay) {
-            (ConsumerCommand::Pair, relay) => return links.pair(relay),
-            (ConsumerCommand::Edit, Some(relay)) => return links.edit(relay),
-            (ConsumerCommand::Forget, Some(relay)) => return links.forget(relay),
-            (ConsumerCommand::Disconnect, Some(_)) => library::Change::Disconnect,
-            (ConsumerCommand::Reconnect, Some(_)) => library::Change::Reconnect,
-            _ => return,
-        };
-        let linking = library::Linking::Relay(key.expect("a relay was found"), change);
-        self.ask(library::Action::Link(linking));
+        if let Some(linking) = self.device.links.run(command, relay) {
+            self.ask(library::Action::Link(linking));
+        }
     }
 }
 

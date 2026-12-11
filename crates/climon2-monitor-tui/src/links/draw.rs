@@ -96,19 +96,33 @@ impl LinksDialog {
             return Drawn::default();
         }
         let frame = Frame::new(area, look.chrome);
-        let parts = match &self.form {
-            Some(form) if !matches!(form, Form::Forget(_)) => self.form_parts(form, frame.room()),
-            _ => self.table_parts(look, frame),
-        };
+        let parts = self.parts(look, frame);
         let content = frame.draw(parts.len(), look, buffer);
         let cursor = draw_parts(parts, &content, look.theme, buffer);
-        let confirmation = match &self.form {
-            Some(Form::Forget(forgetting)) => Some(boxed(forgetting, area, buffer)),
-            _ => None,
-        };
+        let confirmation = self.forgetting().map(|asked| boxed(asked, area, buffer));
         Drawn {
             confirmation,
             cursor,
+        }
+    }
+
+    /// What the dialog's box holds: the open form, or the table under no
+    /// form or the forget confirmation, which draws its own box.
+    fn parts(&self, look: Look<'_>, frame: Frame) -> Vec<Part> {
+        let (title, form) = match &self.form {
+            Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts(self.prefix)),
+            Some(Form::Naming(naming)) => ("Name the relay", naming.parts(self.prefix)),
+            Some(Form::Edit(editing)) => ("Edit the relay", editing.parts(self.prefix)),
+            _ => return self.table_parts(look, frame),
+        };
+        self.form_parts(title, form, frame.room())
+    }
+
+    /// The forget confirmation, while it is open.
+    fn forgetting(&self) -> Option<&Forgetting> {
+        match &self.form {
+            Some(Form::Forget(forgetting)) => Some(forgetting),
+            _ => None,
         }
     }
 
@@ -197,15 +211,9 @@ impl LinksDialog {
 
     /// The open form, within `room` cells: its heading, then its lines and
     /// fields, then its keys while key hints are on.
-    fn form_parts(&self, form: &Form, room: usize) -> Vec<Part> {
-        let heading = Line::from(form.title()).style(Style::new().bold());
+    fn form_parts(&self, title: &'static str, (body, keys): Parts, room: usize) -> Vec<Part> {
+        let heading = Line::from(title).style(Style::new().bold());
         let mut parts = vec![Part::Text(fit(heading, room))];
-        let (body, keys) = match form {
-            Form::Pair(pairing) => pairing.parts(self.prefix),
-            Form::Naming(naming) => naming.parts(self.prefix),
-            Form::Edit(editing) => editing.parts(self.prefix),
-            Form::Forget(_) => (Vec::new(), String::new()),
-        };
         parts.extend(body.into_iter().map(|part| match part {
             Part::Text(line) => Part::Text(fit(line, room)),
             part => part,
@@ -226,33 +234,41 @@ fn draw_parts(
     theme: Theme,
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
-    let mut cursor = None;
     let rows = content.text.rows().zip(content.across.rows());
-    for ((row, across), part) in rows.zip(parts) {
-        match part {
-            Part::Text(line) => {
-                buffer.set_line(row.x, row.y, &line, row.width);
-            }
-            Part::Separator => {
-                let line = "─".repeat(row.width.into());
-                buffer.set_string(row.x, row.y, line, theme.separator());
-            }
-            Part::Row {
-                line,
-                highlighted,
-                state,
-            } => draw_row((&line, highlighted, state), (row, across), buffer),
-            Part::Field {
-                label,
-                field,
-                focused,
-            } => {
-                let at = draw_field((label, &field), row, buffer);
-                cursor = cursor.or(at.filter(|_| focused));
-            }
+    let cursors = rows
+        .zip(parts)
+        .map(|(rows, part)| draw_part(part, rows, theme, buffer));
+    cursors.fold(None, Option::or)
+}
+
+/// Draws `part` on `row`, `across` being its row across the box; returns
+/// where the cursor is if it is the focused field.
+fn draw_part(
+    part: Part,
+    (row, across): (Rect, Rect),
+    theme: Theme,
+    buffer: &mut Buffer,
+) -> Option<HostCursor> {
+    match part {
+        Part::Text(line) => {
+            buffer.set_line(row.x, row.y, &line, row.width);
         }
+        Part::Separator => {
+            let line = "─".repeat(row.width.into());
+            buffer.set_string(row.x, row.y, line, theme.separator());
+        }
+        Part::Row {
+            line,
+            highlighted,
+            state,
+        } => draw_row((&line, highlighted, state), (row, across), buffer),
+        Part::Field {
+            label,
+            field,
+            focused,
+        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
     }
-    cursor
+    None
 }
 
 /// Draws a table row: its line, reversed across the box while it is
@@ -465,20 +481,6 @@ fn detail(relay: &RelayView, room: usize) -> Vec<Part> {
     lines
 }
 
-impl Form {
-    /// The heading a form starts with.
-    fn title(&self) -> &'static str {
-        match self {
-            Self::Pair(pairing) => {
-                ["Pair with a relay", "Pair again"][usize::from(pairing.again.is_some())]
-            }
-            Self::Naming(_) => "Name the relay",
-            Self::Edit(_) => "Edit the relay",
-            Self::Forget(_) => "Forget the relay",
-        }
-    }
-}
-
 /// A form's lines and fields, and its keys.
 type Parts = (Vec<Part>, String);
 
@@ -495,6 +497,11 @@ fn text(text: impl Into<String>) -> Part {
 }
 
 impl Pairing {
+    /// The heading the pairing form starts with.
+    fn title(&self) -> &'static str {
+        ["Pair with a relay", "Pair again"][usize::from(self.again.is_some())]
+    }
+
     fn parts(&self, prefix: ControlKey) -> Parts {
         let mut parts = match &self.again {
             Some(name) => vec![text(format!(

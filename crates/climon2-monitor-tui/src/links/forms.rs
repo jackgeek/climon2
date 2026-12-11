@@ -65,16 +65,25 @@ impl Form {
 /// Typing in `field`: Backspace and text edit it at its cursor, which
 /// Left, Right, Home and End move; nothing else does.
 fn type_in(field: &mut Field, press: Press<'_>) {
-    match press {
-        Press::Back => field.back(),
-        Press::Text(text) => field.typed(text),
-        Press::Left => field.left(),
-        Press::Right => field.right(),
-        Press::Home => field.home(),
-        Press::End => field.end(),
-        _ => {}
+    if let Press::Text(text) = press {
+        return field.typed(text);
+    }
+    if let Some((_, edit)) = EDITS.iter().find(|(each, _)| *each == press) {
+        edit(field);
     }
 }
+
+/// An edit of a field.
+type Edit = fn(&mut Field);
+
+/// What each key but text does in a field.
+const EDITS: [(Press<'static>, Edit); 5] = [
+    (Press::Back, Field::back),
+    (Press::Left, Field::left),
+    (Press::Right, Field::right),
+    (Press::Home, Field::home),
+    (Press::End, Field::end),
+];
 
 /// Where the forget confirmation's focus is after `press`, from whether
 /// Forget had it: Tab and Shift+Tab move it either way, Right to Forget
@@ -363,6 +372,31 @@ mod tests {
     use super::super::*;
     use crate::router::{Begin, Pasted};
     use climon2_monitor::Pin;
+
+    /// LNK-04 (pure supplement): in a form's field Left, Right, Home and
+    /// End move the cursor, text and Backspace edit at it, and no other
+    /// key changes it.
+    #[test]
+    fn lnk_04_a_forms_field_takes_the_cursor_keys() {
+        let mut field = Field::holding("bx");
+        let presses = [
+            Press::Left,
+            Press::Text(b"o"),
+            Press::Home,
+            Press::Text(b"<"),
+            Press::End,
+            Press::Text(b">"),
+            Press::Left,
+            Press::Back,
+            Press::Right,
+            Press::Up,
+            Press::Enter,
+        ];
+        for press in presses {
+            super::type_in(&mut field, press);
+        }
+        assert_eq!((field.text(), field.cursor()), ("<bo>", 4));
+    }
 
     /// PAIR-01, PAIR-04 and PAIR-09 for the dialog (#474, items 6, 7 and
     /// 10): `p` asks for an address and a PIN, typed, pasted or edited with

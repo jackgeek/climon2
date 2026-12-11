@@ -96,9 +96,10 @@ impl Interface {
     pub(super) fn link_toasts(&mut self) {
         let relays = self.monitor.relays();
         let notice = self.monitor.store_notice();
-        for toast in self.watch.heard(&relays, notice.as_deref()) {
-            self.notice(Kind::Notice, toast);
-        }
+        let toasts = self.watch.heard(&relays, notice.as_deref());
+        toasts
+            .into_iter()
+            .for_each(|toast| self.notice(Kind::Notice, toast));
     }
 
     /// While the drawers are hidden, a notice the error slot would show,

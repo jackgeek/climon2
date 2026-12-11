@@ -62,6 +62,17 @@ pub(crate) struct LinksDialog {
     table: Cell<Option<(Rect, usize)>>,
 }
 
+/// How far each key on the table moves the highlight: by rows and by
+/// pages of the rows shown, Home and End as far as the table goes.
+const MOVES: [(Press<'static>, isize, isize); 6] = [
+    (Press::Up, -1, 0),
+    (Press::Down, 1, 0),
+    (Press::PageUp, 0, -1),
+    (Press::PageDown, 0, 1),
+    (Press::Home, isize::MIN, 0),
+    (Press::End, isize::MAX, 0),
+];
+
 /// What a key means in the dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Press<'a> {
@@ -269,19 +280,15 @@ impl LinksDialog {
             self.open = false;
             return;
         }
-        let page = self.table.get().map_or(1, |(rows, _)| rows.height.max(1));
-        let last = relays.len().saturating_sub(1);
-        let at = self.index(relays);
-        let to = match press {
-            Press::Up => at.saturating_sub(1),
-            Press::Down => at + 1,
-            Press::PageUp => at.saturating_sub(page.into()),
-            Press::PageDown => at + usize::from(page),
-            Press::Home => 0,
-            Press::End => last,
-            _ => return,
+        let Some(&(_, rows, pages)) = MOVES.iter().find(|(each, ..)| *each == press) else {
+            return;
         };
-        self.highlight(relays, to.min(last));
+        let page = self.table.get().map_or(1, |(rows, _)| rows.height.max(1));
+        let by = rows.saturating_add(
+            pages.saturating_mul(isize::from(i16::try_from(page).unwrap_or(i16::MAX))),
+        );
+        let to = self.index(relays).saturating_add_signed(by);
+        self.highlight(relays, to.min(relays.len().saturating_sub(1)));
     }
 
     /// A click on a relay's row highlights it; any other report does
@@ -305,19 +312,50 @@ impl LinksDialog {
 
     /// Pair relay: pairs again with `relay` when it forgot this home,
     /// asking only for the PIN, or else with a new relay.
+    /// The relay command `command` run on `relay`, the highlighted one if
+    /// any (LNK-03): Pair relay opens its form whether or not there is
+    /// one; Edit and Forget open theirs, and Disconnect and Reconnect are
+    /// what to ask the monitor for, on a relay alone.
+    pub(crate) fn run(
+        &mut self,
+        command: ConsumerCommand,
+        relay: Option<&RelayView>,
+    ) -> Option<Linking> {
+        if command == ConsumerCommand::Pair {
+            self.pair(relay);
+            return None;
+        }
+        self.on_relay(command, relay?)
+    }
+
+    /// A relay command but Pair relay run on `relay`.
+    fn on_relay(&mut self, command: ConsumerCommand, relay: &RelayView) -> Option<Linking> {
+        let change = match command {
+            ConsumerCommand::Edit => return self.edit(relay),
+            ConsumerCommand::Forget => return self.forget(relay),
+            ConsumerCommand::Disconnect => climon2_monitor::Change::Disconnect,
+            _ => climon2_monitor::Change::Reconnect,
+        };
+        Some(Linking::Relay(relay.relay, change))
+    }
+
+    /// Pair relay: pairs again with `relay` if it asks for that, otherwise
+    /// with a relay at an address typed.
     pub(crate) fn pair(&mut self, relay: Option<&RelayView>) {
         let again = relay.filter(|relay| relay.offers.pair_again);
         self.form = Some(Form::Pair(again.map_or_else(Pairing::new, Pairing::again)));
     }
 
     /// Edit relay: edits `relay`'s name and address.
-    pub(crate) fn edit(&mut self, relay: &RelayView) {
+    pub(crate) fn edit(&mut self, relay: &RelayView) -> Option<Linking> {
         self.form = Some(Form::Edit(Editing::new(relay)));
+        None
     }
 
     /// Forget relay: asks first.
-    pub(crate) fn forget(&mut self, relay: &RelayView) {
+    pub(crate) fn forget(&mut self, relay: &RelayView) -> Option<Linking> {
         self.form = Some(Form::Forget(Forgetting::new(relay)));
+        None
     }
 
     /// The highlighted relay among `relays`: the first while none is, or
@@ -822,6 +860,28 @@ mod tests {
         assert_eq!(inputs(&mut dialog, &address, &listed).len(), 1);
         assert!(dialog.pairing());
         assert_eq!(dialog.relay(&listed), None, "while a pairing runs");
+
+        let mut dialog = opened();
+        let yak = Some(&listed[1]);
+        let on = |change| Some(Linking::Relay(listed[1].relay, change));
+        assert_eq!(
+            dialog.run(ConsumerCommand::Disconnect, yak),
+            on(Change::Disconnect)
+        );
+        assert_eq!(
+            dialog.run(ConsumerCommand::Reconnect, yak),
+            on(Change::Reconnect)
+        );
+        assert!(dialog.on_table(), "they change nothing in the dialog");
+        for command in [ConsumerCommand::Edit, ConsumerCommand::Forget] {
+            assert_eq!(dialog.run(command, None), None);
+            assert!(dialog.on_table(), "{command:?} without a relay");
+            assert_eq!(dialog.run(command, yak), None);
+            assert!(!dialog.on_table(), "{command:?} opens its form");
+            dialog.input(&ESCAPE, &listed);
+        }
+        assert_eq!(dialog.run(ConsumerCommand::Pair, None), None);
+        assert!(matches!(&dialog.form, Some(Form::Pair(_))));
     }
 
     /// LNK-06 (pure supplement): a click on a relay's row highlights it;
