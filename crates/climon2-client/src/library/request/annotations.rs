@@ -130,13 +130,14 @@ impl Field {
     }
 }
 
-/// Whether a member is null and zero, or, when `named`, nonnull with 1 to
-/// `bound` bytes.
+/// Whether a member is null and zero, or, when `named`, nonnull with at
+/// most `bound` bytes; an empty one is no valid name or note, which
+/// [`Field::read`] refuses.
 fn shaped(bytes: Bytes, named: bool, bound: u64) -> bool {
     if bytes.data.is_null() {
         return bytes.length == 0;
     }
-    named && (1..=bound).contains(&bytes.length)
+    named && bytes.length <= bound
 }
 
 /// The colour edit: outside the mask, zero; inside it, `CM1_COLOR_NONE`

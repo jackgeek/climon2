@@ -118,8 +118,9 @@ fn sets_received(report: &Value) -> Vec<Value> {
 /// its changed record precedes its `CM1_OK` Response with
 /// `CM1_ANNOTATIONS_RESULT` and `changed` 1, and while queued that record is
 /// charged its record and its text. A second Set clearing the name (null
-/// and zero), keeping the colour and writing a note is sent as null and the
-/// note; answered `changed:false` with no record, it is `changed` 0.
+/// and zero) and the colour (`CM1_COLOR_NONE`) and writing a note is sent
+/// as two nulls and the note; answered `changed:false` with no record, it
+/// is `changed` 0.
 #[test]
 fn installed_library_maps_annotations_exactly() {
     let package = Package::new();
@@ -144,7 +145,7 @@ fn installed_library_maps_annotations_exactly() {
         { "do": "submit", "request": set(2, NAME | COLOR, CYAN, json!("api server"), Value::Null) },
         { "do": "await_snapshot", "gauge": "event_records", "value": 2, "as": "charged" },
         { "do": "drain", "until": { "response": 2 } },
-        { "do": "submit", "request": set(3, NAME | NOTE, 0, Value::Null, json!(note)) },
+        { "do": "submit", "request": set(3, NAME | COLOR | NOTE, 0, Value::Null, json!(note)) },
         { "do": "drain", "until": { "response": 3 } },
         { "do": "shutdown" },
         { "do": "finish" },
@@ -181,7 +182,7 @@ fn installed_library_maps_annotations_exactly() {
         sets_received(&report),
         [
             json!({ "name": "api server", "color": "cyan" }),
-            json!({ "name": null, "note": note }),
+            json!({ "name": null, "color": null, "note": note }),
         ]
     );
     let (_, terminal) = finished(step(&report, 10));
@@ -194,8 +195,8 @@ fn installed_library_maps_annotations_exactly() {
 /// annotations synchronously with `invalid_argument`, retaining nothing: no
 /// field, an unknown bit, a colour or text outside the mask, a colour past
 /// 14, a name of 65 characters or with a control character or invalid
-/// UTF-8, a note of 4,097 bytes or with a carriage return, and an empty
-/// but nonnull buffer. A name of 64 four-byte characters, the brightest
+/// UTF-8, a note of 4,097 bytes or with a carriage return, an empty but
+/// nonnull buffer, and a null one with a length. A name of 64 four-byte characters, the brightest
 /// colour and a note of 4,096 bytes are accepted, and cancelled by
 /// shutdown. Nothing reaches the daemon.
 #[test]
@@ -216,6 +217,7 @@ fn installed_library_rejects_malformed_set_annotations_locally() {
         set(2, NAME, 0, json!("a\tb"), none.clone()),
         set(2, NAME, 0, json!({ "hex": "61ff" }), none.clone()),
         set(2, NAME, 0, json!({ "dangling": true }), none.clone()),
+        set(2, NAME, 0, json!({ "null": 1 }), none.clone()),
         set(2, NOTE, 0, none.clone(), long_note),
         set(2, NOTE, 0, none.clone(), json!("a\r\nb")),
     ];
@@ -361,6 +363,94 @@ fn installed_library_fails_the_connection_on_annotations_faults() {
         let delivered = if *name == "early" { 2 } else { 3 };
         assert_eq!(records.len(), delivered, "{name}: {records:#?}");
     }
+    assert_all_released(&report["ledger"]);
+    package.assert_clean();
+}
+
+/// #607 Library (request charge): a Set annotations is charged its request
+/// and its name's and note's bytes. With `request_bytes` four bytes past
+/// one request, one whose name and note take five bytes is `queue_full`
+/// and one taking exactly four is accepted, and cancelled by shutdown.
+#[test]
+fn installed_library_charges_a_set_against_request_bytes() {
+    let package = Package::new();
+    let fake = peer(&ANNOTATING, vec![initial(json!("t")), unset()], vec![]);
+    let limits = json!({ "request_bytes": REQUEST + 4 });
+    let steps = vec![
+        json!({ "do": "create", "peer": fake, "startup": { "limits": limits } }),
+        json!({ "do": "submit", "as": "over",
+                "request": set(2, NAME | NOTE, 0, json!("abc"), json!("de")) }),
+        json!({ "do": "submit", "as": "at",
+                "request": set(2, NAME | NOTE, 0, json!("ab"), json!("cd")) }),
+        json!({ "do": "snapshot", "as": "queued" }),
+        json!({ "do": "shutdown" }),
+        json!({ "do": "run" }),
+        json!({ "do": "finish", "as": "finished" }),
+    ];
+    let report = script(&package, &root(&package), json!(steps));
+    assert_failure(labelled(&report, &steps, "over"), FULL, "queue_full");
+    assert_success(labelled(&report, &steps, "at"));
+    let queued = &labelled(&report, &steps, "queued")["output"];
+    assert_eq!(queued["request_bytes"], REQUEST + 4, "{queued:#}");
+    let (records, _) = finished(labelled(&report, &steps, "finished"));
+    assert_rejected(&records[0], 1, 2, ORIGIN_LIBRARY, "cancelled");
+    assert!(sets_received(&report).is_empty());
+    assert_all_released(&report["ledger"]);
+    package.assert_clean();
+}
+
+/// #607 Library (the initial annotations are protected progress, a change
+/// is ordinary work): with an event allowance of four records, two of them
+/// the progress reserve, the Open's Response and the Initial metadata fill
+/// the ordinary room, and the initial annotations go in the reserve. The
+/// changes after them wait, never in the reserve, until the caller drains,
+/// and then arrive in order.
+#[test]
+fn installed_library_holds_annotations_changes_out_of_the_progress_reserve() {
+    let package = Package::new();
+    let root = root(&package);
+    let fake = peer(
+        &ANNOTATING,
+        vec![
+            initial(json!("t")),
+            unset(),
+            changed(json!("a"), Value::Null, Value::Null),
+            changed(json!("b"), Value::Null, Value::Null),
+        ],
+        vec![],
+    );
+    let limits = json!({ "event_records": 4, "progress_records": 2 });
+    let steps = json!([
+        { "do": "create", "peer": fake, "startup": { "limits": limits } },
+        { "do": "submit", "request": open(1, &REQUIRED, &ASKED) },
+        { "do": "run" },
+        { "do": "await_snapshot", "gauge": "event_records", "value": 3 },
+        { "do": "await_peer", "frames": 2 },
+        { "do": "snapshot" },
+        { "do": "drain", "until": { "records": 5 } },
+        { "do": "snapshot" },
+        { "do": "shutdown" },
+        { "do": "finish" },
+    ]);
+    let report = script(&package, &root, steps);
+    for index in [3, 5] {
+        let full = &step(&report, index)["output"];
+        assert_eq!(full["event_records"], 3, "{full:#}");
+    }
+    let records = step(&report, 6)["records"].as_array().unwrap();
+    assert_eq!(records.len(), 5, "{records:#?}");
+    assert_eq!(
+        annotations(&records[2..]),
+        [
+            native(0, None, None),
+            native(0, Some("a"), None),
+            native(0, Some("b"), None),
+        ]
+    );
+    let drained = &step(&report, 7)["output"];
+    assert_eq!(drained["peak_event_records"], 3, "{drained:#}");
+    let (_, terminal) = finished(step(&report, 9));
+    assert_left(terminal, 1);
     assert_all_released(&report["ledger"]);
     package.assert_clean();
 }
