@@ -109,7 +109,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
         panic!("no toast:\n{}", monitor.screen());
     }
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
 
     // The links dialog (#512) lists the relay by its name and the release
@@ -125,7 +125,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     let closed = |screen: &str| !screen.contains("┌ Links ");
     monitor.wait_for_screen(TIMEOUT, closed).unwrap();
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
     leave(monitor);
 

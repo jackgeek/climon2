@@ -23,7 +23,7 @@ pub mod status;
 pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
-use climon2_test_term::{Isolation, Modes, Terminal, bin_path, process_command};
+use climon2_test_term::{Isolation, Modes, Options, Terminal, bin_path, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use std::{
@@ -352,13 +352,46 @@ pub fn quote(path: &Path) -> String {
 /// nonblocking, and a nonblocking write to a full pty fails with EAGAIN.
 #[allow(dead_code)]
 pub fn outer(package: &Package, bash: &Path, command: &str, rows: u16, cols: u16) -> Terminal {
+    outer_with(package, bash, command, (rows, cols), Options::default())
+}
+
+/// [`outer`] on a host that answers as `options` say.
+#[allow(dead_code)]
+pub fn outer_with(
+    package: &Package,
+    bash: &Path,
+    command: &str,
+    (rows, cols): (u16, u16),
+    options: Options,
+) -> Terminal {
     let mut shell = package.command(bash);
     shell.args(["--noprofile", "--norc", "-c"]);
     shell.arg(format!(
         "stty -g > ~/before; {command}; s=$?; stty -g > ~/after; \
          printf 'OUTER-DONE=%s\\n' \"$s\" > /dev/tty; IFS= read -r line; printf 'TYPED=%s\\n' \"$line\" > /dev/tty"
     ));
-    Terminal::spawn(shell, rows, cols).unwrap()
+    Terminal::spawn_with(shell, rows, cols, options).unwrap()
+}
+
+/// What the host was asked besides the monitor's own start-up queries
+/// (#854; TRM-02), each of which it asks once a run: its 16 palette
+/// colours, foreground and background, and the default host's answers to
+/// its mode 1036 and primary device attributes queries.
+#[allow(dead_code)]
+pub fn others_requests(terminal: &Terminal) -> Vec<String> {
+    let mut own: Vec<String> = (0..16)
+        .chain([256, 257])
+        .map(|index| format!("ColorRequest({index})"))
+        .collect();
+    own.push(format!("reply {:?}", "\x1b[?1036;0$y"));
+    own.push(format!("reply {:?}", "\x1b[?6c"));
+    let mut requests = terminal.host_requests();
+    for asked in own {
+        if let Some(at) = requests.iter().position(|request| *request == asked) {
+            requests.remove(at);
+        }
+    }
+    requests
 }
 
 /// After the [`outer`] shell's `command` returned `status`: the documented

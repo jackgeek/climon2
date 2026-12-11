@@ -2,7 +2,8 @@
 //! its exact SGR, so a session's ANSI colours reach the host as the same
 //! SGR 30-37, 90-97 (and their backgrounds) the application chose, never
 //! rewritten as palette entries; then the cursor, or none. Nothing is erased
-//! first and the host is never queried.
+//! first and a frame asks the host nothing: the monitor's own start-up
+//! queries are in `queries.rs`.
 use ratatui::{
     buffer::{Buffer, Cell, CellWidth},
     style::{Color, Modifier},

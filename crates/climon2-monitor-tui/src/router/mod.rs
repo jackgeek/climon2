@@ -14,11 +14,12 @@
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that
 //! follows goes after it.
-use crate::{keys::decode, mouse::Mouse, palette::Reply};
+use crate::{keys::decode, mouse::Mouse, palette::Reply, queries::Answer};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, KeyMode, Keymap, Resolved};
 
 mod encode;
+mod kitty;
 mod scan;
 
 /// A key, as the host sent it.
@@ -61,6 +62,8 @@ pub(crate) enum Routed {
     Focus(bool),
     /// A colour the host reported, in its reply to a colour query (#848).
     Colour(Reply),
+    /// An answer to one of the monitor's own queries (#854).
+    Answer(Answer),
 }
 
 /// Part of a bracketed paste: data, never keys.
@@ -107,6 +110,9 @@ pub(crate) struct Router {
     /// The Escape that began the current sequence already reached the
     /// application.
     released: bool,
+    /// The host speaks the kitty keyboard protocol with the disambiguate
+    /// flag the monitor pushed (#854).
+    kitty: bool,
 }
 
 /// Where the host's bytes stand.
@@ -139,6 +145,9 @@ enum Data {
 #[derive(Debug, Eq, PartialEq)]
 enum Token {
     Key(Key),
+    /// A key a kitty host told apart: the legacy key a session receives,
+    /// and the key the registry resolves, if it names one.
+    Enhanced(Key, Option<climon2_monitor::command::Key>),
     Pasted(Pasted),
     /// What a key whose Escape was released already, or a report, means.
     Through(Routed),
@@ -198,7 +207,14 @@ impl Router {
             pending: false,
             scan: Scan::Ground,
             released: false,
+            kitty: false,
         }
+    }
+
+    /// The kitty disambiguate flag is pushed: the keys after it are read
+    /// as a kitty host sends them (#854).
+    pub(crate) fn enhance(&mut self) {
+        self.kitty = true;
     }
 
     /// What one host read means, in order.
@@ -223,11 +239,13 @@ impl Router {
 
     /// After a read whose keys go to an application: a lone Escape it ended
     /// with is released to the application at once, unless it may be the
-    /// prefix or a prefix's key. The byte after it still decides whether a
+    /// prefix or a prefix's key, or the host speaks the kitty protocol,
+    /// whose Escape key is a sequence of its own, so a lone Escape byte
+    /// always begins one. The byte after it still decides whether a
     /// sequence follows; if one does, only its rest is sent.
     pub(crate) fn release(&mut self) -> Option<Routed> {
         let lone = matches!(self.scan, Scan::Escape) && !self.released;
-        let releasable = lone && !self.pending && self.prefix != ESC;
+        let releasable = lone && !self.pending && self.prefix != ESC && !self.kitty;
         self.released |= releasable;
         releasable.then_some(Routed::Key(Key::Escape))
     }
@@ -242,7 +260,11 @@ impl Router {
     /// Reports never touch a pending prefix; a paste discards one.
     fn token(&mut self, token: Token) -> Option<Routed> {
         match token {
-            Token::Key(key) => self.key(key),
+            Token::Key(key) => {
+                let decoded = decode(&key);
+                self.key(key, decoded)
+            }
+            Token::Enhanced(key, decoded) => self.key(key, decoded),
             Token::Pasted(pasted) => Some(Routed::Paste(self.pasted_after(pasted))),
             Token::Through(routed) => Some(routed),
         }
@@ -257,11 +279,12 @@ impl Router {
         pasted
     }
 
-    /// Applies the prefix and the key mode, as the registry resolves the
-    /// key; a key it cannot name is no command's.
-    fn key(&mut self, key: Key) -> Option<Routed> {
+    /// Applies the prefix and the key mode, as the registry resolves
+    /// `decoded`, the key `key` names; a key it cannot name is no
+    /// command's.
+    fn key(&mut self, key: Key, decoded: Option<climon2_monitor::command::Key>) -> Option<Routed> {
         let pending = std::mem::take(&mut self.pending);
-        let resolved = decode(&key).map_or(
+        let resolved = decoded.map_or(
             [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],
             |decoded| self.keymap.resolve(self.mode, pending, decoded),
         );

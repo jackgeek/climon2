@@ -76,18 +76,23 @@ fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) {
 }
 
 /// The outer shell titled the host once; nothing but the monitor's own
-/// attention reports ([`assert_host_reports`]) ever sent another OSC.
+/// attention reports ([`assert_host_reports`]) and, once a run, its own
+/// colour queries (#854) ever sent another OSC.
 fn assert_title_untouched(terminal: &Terminal) {
     assert_eq!(terminal.title().as_deref(), Some(TITLE));
     let received = terminal.received();
-    let others = received
-        .windows(OSC_7501.len())
-        .enumerate()
-        .filter(|(_, window)| window.starts_with(b"\x1b]") && *window != OSC_7501)
-        .count();
-    assert_eq!(others, 1);
+    let osc = |window: &&[u8]| window.starts_with(b"\x1b]") && *window != OSC_7501;
+    let queried = |window: &&[u8]| COLOUR_QUERIES.iter().any(|query| window.starts_with(query));
+    let windows = || received.windows(OSC_7501.len());
+    let queries = windows().filter(queried).count();
+    assert!(queries == 0 || queries == 18, "{queries} colour queries");
+    assert_eq!(windows().filter(osc).count() - queries, 1);
     assert_host_reports(terminal, false);
 }
+
+/// The monitor's own colour queries: OSC 4 for indexes 0 to 15, OSC 10 and
+/// OSC 11.
+const COLOUR_QUERIES: [&[u8]; 3] = [b"\x1b]4;", b"\x1b]10;?", b"\x1b]11;?"];
 
 /// The start of an OSC 7501 report.
 const OSC_7501: &[u8] = b"\x1b]7501;";
@@ -1164,11 +1169,23 @@ fn a_hung_up_host_input_releases_the_host_before_its_diagnostic() {
 fn host_input_failing_with_eio_releases_the_host_before_its_diagnostic() {
     let package = Package::new();
     without_introduction(&package);
-    let mut terminal = outer(
+    // A host that answers nothing: its answers to the monitor's own
+    // queries would be input the job fails to read before the test types.
+    let silent = climon2_test_term::Options {
+        replies: false,
+        ..climon2_test_term::Options::default()
+    };
+    let mut terminal = support::outer_with(
         &package,
-        "trap '' TTIN TTOU; set -m; exec 3>&2 2>/dev/null; \
-         c2 monitor 2>&3 3>&- & wait $!; s=$?; set +m; exec 3>&-; \
-         r=$(stty -g); stty -echo; IFS= read -r _; stty \"$r\"; (exit $s)",
+        Path::new("/bin/bash"),
+        &format!(
+            "printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; \
+             trap '' TTIN TTOU; set -m; exec 3>&2 2>/dev/null; \
+             c2 monitor 2>&3 3>&- & wait $!; s=$?; set +m; exec 3>&-; \
+             r=$(stty -g); stty -echo; IFS= read -r _; stty \"$r\"; (exit $s)"
+        ),
+        (ROWS, COLS),
+        silent,
     );
     terminal.wait_for_text(EMPTY, TIMEOUT).unwrap();
     terminal.send(b"\n").unwrap();
@@ -3684,9 +3701,10 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 }
 
 /// TRM-02 (Monitor): the session daemon alone answers a session's queries;
-/// the monitor never asks the host anything, never forwards a session's
-/// bytes (its queries and a title it sets) to the host, and shows the title
-/// only as an inert label, so the host title stays the outer shell's.
+/// the monitor asks the host nothing but its own start-up queries, once
+/// (#854), never forwards a session's bytes (its queries and a title it
+/// sets) to the host, and shows the title only as an inert label, so the
+/// host title stays the outer shell's.
 #[test]
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
@@ -3706,14 +3724,20 @@ fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host(
         ),
     );
     assert_eq!(terminal.row(1).trim_end(), "GOT 1;1");
-    assert_eq!(terminal.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&terminal), Vec::<String>::new());
     let received = terminal.received();
-    for forwarded in [&b"\x1b[6n"[..], b"\x1b[c", b"\x1b]2;Queries"] {
+    for forwarded in [&b"\x1b[6n"[..], b"\x1b]2;Queries"] {
         assert!(
             !contains(&received, forwarded),
             "{forwarded:?} reached the host"
         );
     }
+    // The monitor's own primary device attributes query, once.
+    let asked = received
+        .windows(3)
+        .filter(|window| window == b"\x1b[c")
+        .count();
+    assert_eq!(asked, 1, "the session's query reached the host");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");

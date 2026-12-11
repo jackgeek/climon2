@@ -4,7 +4,7 @@ use super::{
     BEL, BYPASS, Begin, CURSOR, Data, ESC, KEYPAD, Key, PASTE_END, PASTE_START, Pasted,
     REPLY_BYTES, Routed, Router, SEQUENCE_BYTES, Scan, Token,
 };
-use crate::{mouse, palette};
+use crate::{mouse, palette, queries::Answer};
 
 impl Router {
     pub(super) fn scan(&mut self, byte: u8, tokens: &mut Vec<Token>) {
@@ -99,7 +99,7 @@ impl Router {
         let token = if introducer == b'O' {
             Some(Token::Key(ss3(body[0])))
         } else {
-            csi(body)
+            csi(body, self.kitty)
         };
         if matches!(token, Some(Token::Pasted(_))) {
             self.scan = Scan::Data(Data::Paste(Vec::new()));
@@ -165,23 +165,34 @@ fn joined(tokens: &mut Vec<Token>, bytes: &[u8], ends: bool) {
 }
 
 /// A complete `ESC [` sequence: a paste's start, a mouse or focus report,
-/// nothing for a sequence that bypasses keys, a cursor key, or any other
-/// key as its bytes.
-fn csi(body: &[u8]) -> Option<Token> {
+/// an answer, nothing for a sequence that bypasses keys, or a key.
+fn csi(body: &[u8], kitty: bool) -> Option<Token> {
     if let Some(report) = report(body) {
         return Some(report);
     }
     if BYPASS.iter().any(|bypasses| bypasses(body)) {
         return None;
     }
-    let key = match body {
-        [last] if CURSOR.contains(last) => Key::Cursor(*last),
-        _ => Key::Bytes([&[ESC, b'['], body].concat()),
-    };
-    Some(Token::Key(key))
+    keyed(body, kitty)
 }
 
-/// A paste's start, an SGR mouse report or a focus report.
+/// The key `body` is: as a `kitty` host sends it, if it does, or a
+/// cursor key, or any other key as its bytes.
+fn keyed(body: &[u8], kitty: bool) -> Option<Token> {
+    let enhanced = kitty.then(|| super::kitty::key(body)).flatten();
+    enhanced.unwrap_or_else(|| Some(Token::Key(legacy(body))))
+}
+
+/// A legacy host's key: a cursor key, or any other key as its bytes.
+fn legacy(body: &[u8]) -> Key {
+    match body {
+        [last] if CURSOR.contains(last) => Key::Cursor(*last),
+        _ => Key::Bytes([&[ESC, b'['], body].concat()),
+    }
+}
+
+/// A paste's start, an SGR mouse report, a focus report or an answer to
+/// one of the monitor's own queries.
 fn report(body: &[u8]) -> Option<Token> {
     match body {
         PASTE_START => Some(Token::Pasted(Pasted {
@@ -191,8 +202,36 @@ fn report(body: &[u8]) -> Option<Token> {
         })),
         b"I" => Some(Token::Through(Routed::Focus(true))),
         b"O" => Some(Token::Through(Routed::Focus(false))),
-        _ => mouse::sgr(body).map(|mouse| Token::Through(Routed::Mouse(mouse))),
+        _ => mouse::sgr(body)
+            .map(Routed::Mouse)
+            .or_else(|| answer(body).map(Routed::Answer))
+            .map(Token::Through),
     }
+}
+
+/// Reads an answer from what lies between `?` and its final byte.
+type Reading = fn(&[u8]) -> Option<Answer>;
+
+/// How each answer to the monitor's own queries is read, by its final
+/// byte, from what lies between `?` and it.
+const ANSWERS: [(u8, Reading); 3] = [
+    (b'u', |flags| {
+        let digits = flags.iter().all(u8::is_ascii_digit);
+        digits.then_some(Answer::Keyboard)
+    }),
+    (b'c', |_| Some(Answer::Attributes)),
+    (b'y', |report| {
+        let state = report.strip_prefix(b"1036;")?.strip_suffix(b"$")?;
+        Some(Answer::AltSendsEscape(state == b"2"))
+    }),
+];
+
+/// The answer `body`, after `ESC [`, is: `? <flags> u`, `? 1036 ; <state>
+/// $ y` or `? … c`.
+fn answer(body: &[u8]) -> Option<Answer> {
+    let (last, inner) = body.strip_prefix(b"?")?.split_last()?;
+    let (_, read) = ANSWERS.iter().find(|(answered, _)| answered == last)?;
+    read(inner)
 }
 
 /// A complete `ESC O` key.
@@ -217,7 +256,7 @@ fn literal(introducer: u8, body: &[u8], released: bool) -> Token {
 /// `token`, as only its rest when its Escape was released.
 fn rest(token: Token, released: bool) -> Token {
     match token {
-        Token::Key(key) if released => Token::Through(Routed::Rest(key)),
+        Token::Key(key) | Token::Enhanced(key, _) if released => Token::Through(Routed::Rest(key)),
         token => token,
     }
 }
@@ -258,6 +297,7 @@ mod tests {
                 bytes(b"\x03"),
                 mouse(0, 5, 5, false),
                 Routed::Focus(true),
+                Routed::Answer(crate::queries::Answer::Attributes),
                 Routed::Colour(crate::palette::Reply {
                     slot: crate::palette::Slot::Background,
                     rgb: [0, 0, 0],
@@ -324,7 +364,6 @@ mod tests {
     fn replies_reports_and_pastes_are_never_keys() {
         let mut router = router("Ctrl+]");
         let bypassing: &[&[u8]] = &[
-            b"\x1b[?62;22c",
             b"\x1b[>1;10;0c",
             b"\x1b[0n",
             b"\x1b[?1;2$y",
@@ -340,6 +379,32 @@ mod tests {
             assert_eq!(router.read(b"\x1d"), []);
             assert_eq!(router.read(reply), [], "{reply:?}");
             assert_eq!(router.read(b"x"), [EXIT], "{reply:?}");
+        }
+    }
+
+    /// TRM-02 and TRM-07 (pure input-router supplement, #854): the answers
+    /// to the monitor's own queries, however the host splits them and
+    /// whenever they arrive, are answers, never keys, and leave a pending
+    /// prefix pending; a mode report for any other mode is nothing.
+    #[test]
+    fn the_answers_to_the_monitors_queries_are_answers() {
+        use crate::queries::Answer;
+        let input: &[u8] = b"\x1b[?1u\x1b[?0u\x1b[?1036;2$y\x1b[?1036;1$y\x1b[?1036;0$y\
+            \x1b[?1;2$y\x1b[?62;22c\x1b[?6c";
+        let wanted = [
+            Routed::Answer(Answer::Keyboard),
+            Routed::Answer(Answer::Keyboard),
+            Routed::Answer(Answer::AltSendsEscape(true)),
+            Routed::Answer(Answer::AltSendsEscape(false)),
+            Routed::Answer(Answer::AltSendsEscape(false)),
+            Routed::Answer(Answer::Attributes),
+            Routed::Answer(Answer::Attributes),
+        ];
+        for reads in splits(input) {
+            let mut router = router("Ctrl+]");
+            assert_eq!(router.read(b"\x1d"), []);
+            assert_eq!(router.reads(&reads), wanted, "{reads:?}");
+            assert_eq!(router.read(b"x"), [EXIT], "{reads:?}");
         }
     }
 

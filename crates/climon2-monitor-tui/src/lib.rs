@@ -24,6 +24,7 @@ mod paint;
 mod pair;
 mod palette;
 mod preferences;
+mod queries;
 mod router;
 mod screen;
 mod selector;
@@ -168,7 +169,9 @@ fn owned(started: Started) -> io::Result<u32> {
     let final_host = Duration::from_millis(lanes.final_host_ms.into());
     let log = started.startup.log.path().to_owned();
     let dispatch = started.dispatch.clone();
-    let (mut host, size) = Host::enter()?;
+    let no_color = std::env::var_os("NO_COLOR");
+    let colours = queries::colours_wanted(started.startup.config.tui(), no_color.as_deref());
+    let (mut host, size) = Host::enter(&queries::queries(colours))?;
     let interface = Interface::start(size, started);
     let reported = interface.is_ok();
     let (served, verdict, output) = match interface {
