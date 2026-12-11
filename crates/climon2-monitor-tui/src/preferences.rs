@@ -764,7 +764,7 @@ mod tests {
         // on Windows the System process, which always runs.
         #[cfg(unix)]
         let running = std::os::unix::process::parent_id();
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         let running = 4;
         let saving = root.join(format!("{MONITOR_PREFERENCES}.{running}.tmp"));
         for path in [&ended, &own, &other, &saving] {
