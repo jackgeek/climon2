@@ -30,8 +30,10 @@ The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
 - The [hub monitor](../../../../GLOSSARY.md#monitor-links) chooses required
   and optional [capabilities](../../../../GLOSSARY.md#sessions) from this
   list for its Open [request](request.md), as it does for a local session.
-- When the list holds `annotations-v1`, the hub monitor selects it, under
-  the [event limits](event.md#rules), as it does for a local session. The
+- When the list holds `annotations-v1`, the hub monitor selects it, as it
+  does for a local session. Every link and stream has room for its largest
+  record (see the [event rules](event.md#rules)), so nothing else is
+  checked. The
   relay forwards the Open and its selection unchanged. A session whose
   daemon lacks the family shows its
   [annotations](../../../../GLOSSARY.md#annotations) read-only with the

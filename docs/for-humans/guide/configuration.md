@@ -181,6 +181,10 @@ The limits must also fit together:
   `drain_payload_bytes`.
 - `ui.client_quantum_ms` must not be more than `ui.background_quantum_ms`, and
   `retry.initial_ms` not more than `retry.cap_ms`.
+- `payload.wire_frame_bytes` and `queues.event_bytes` must each be at least
+  16384, so that a [link](links.md) can carry a session's largest name,
+  colour and note. The relay checks its own `payload.wire_frame_bytes` the
+  same way.
 
 `memory.client_bytes` is shared, per session, between the client library,
 the session's last clipboard copy and the monitor's copy of the session's
