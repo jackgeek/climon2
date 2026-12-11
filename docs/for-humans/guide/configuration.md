@@ -213,7 +213,7 @@ and `relay.limits`, from the same file:
 `relay.listen` is where `c2 relay` listens. It must be an IP literal and a
 port, such as `127.0.0.1:7222` or `[::1]:7222`, never a host name. Port 0
 picks a free port, and the relay's screen shows the one it got. The
-`--listen` flag overrides it. The default is loopback, so nothing on the
+`--listen` flag (`-l`) overrides it. The default is loopback, so nothing on the
 network can reach a relay until you choose an address.
 
 `relay.limits` takes the names, defaults and checks of `monitor.limits` where a

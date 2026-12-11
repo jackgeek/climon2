@@ -23,32 +23,80 @@ c2 home release --force
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
-`-n` is short for `--nested`; `--keep` and `--detached` have no short form:
+`c2 monitor` also takes verbs, most with a shortcut of their own, and
+`c2 home` takes one. Options come before what the command works on:
 
-| Command | Shortcut |
-| --- | --- |
-| `exec` | `x` |
-| `attach` | `a` |
-| `kill` | `k` |
-| `list` | `l` |
-| `monitor` | `m` |
-| `relay` | `r` |
-| `home` | `h` |
+| Command | Shortcut | Options and arguments |
+| --- | --- | --- |
+| `exec` | `x` | `[-f] [-k] [-d] [-n] [--] <command> [args...]` |
+| `attach` | `a` | `[-f] <session-id>` |
+| `kill` | `k` | `[-f] <session-id>` |
+| `list` | `l` | `[-f] [-j]` |
+| `monitor` | `m` | `[-f] [<verb>]` |
+| `monitor pair` | `p` | `[-n <name>] <host:port>\|<relay>` |
+| `monitor list` | `l` | `[-j]` |
+| `monitor edit` | `e` | `[-n <name>] [-a <host:port>] <relay>` |
+| `monitor disconnect` | `d` | `<relay>` |
+| `monitor reconnect` | `r` | `<relay>` |
+| `monitor forget` | `f` | `<relay>` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]` |
+| `home` | `h` | `[<verb>]` |
+| `home release` | none | `[-f]` |
 
-`c2 monitor` also takes verbs, each with a shortcut of its own: `pair` (`p`),
-`list` (`l`), `edit` (`e`), `disconnect` (`d`), `reconnect` (`r`) and `forget`
-(`f`). `c2 relay` takes `--listen <ip>:<port>`. See
+`c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
+
+Every option has a long form, such as `--keep`, and a one-letter short form,
+such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
+is `-k -d`. An option that takes a value, such as `-l <ip>:<port>`, may end a
+group, and its value is the next argument. The same letter can mean different
+things to different commands: `-n` is `--nested` for `exec` and `--name` for
+`monitor pair`.
+
+| Command | Option | What it does |
+| --- | --- | --- |
+| `exec` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `exec` | `-k, --keep` | Keep the session after its command ends |
+| `exec` | `-d, --detached` | Start the session without attaching (implies --keep) |
+| `exec` | `-n, --nested` | Start a nested session without a warning |
+| `attach` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `kill` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `list` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `list` | `-j, --json` | Print JSON instead of a table |
+| `monitor` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `monitor pair` | `-n, --name <name>` | The name to remember the relay by |
+| `monitor list` | `-j, --json` | Print JSON instead of a table |
+| `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
+| `monitor edit` | `-a, --address <host:port>` | The relay's new address |
+| `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `relay` | `-l, --listen <ip>:<port>` | The address to listen on (default 127.0.0.1:7222) |
+| `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 
 ```sh
 c2 x vim
-c2 x --detached make test
+c2 x -d make test
 c2 a 3f2a9c1e
-c2 l --json
+c2 l -j
+c2 r -l 0.0.0.0:7222
 c2 m
 ```
 
-For help, run `c2 --help`. `-h` is not a shortcut for it.
+For help, run `c2 --help` or `c2 -h`. For one command's help, run
+`c2 -h <command>` or `c2 <command> -h`, such as `c2 -h x` or `c2 relay --help`.
+Help counts only on its own: anywhere else among a command's arguments, `-h`
+is an unknown option. `c2 --version`, or `c2 -v`, prints the version.
+
+A mistyped command prints what was wrong, that command's usage and how to get
+its help, and exits with status 2:
+
+```text
+climon2: error: unknown option '-z' for 'relay'
+usage: c2 relay [-f] [-l <ip>:<port>]
+Run 'c2 relay --help' for more.
+```
+
+Run `c2` with no command inside a session and it first prints the same
+nesting warning `exec` would (see [nested sessions](#sessions)).
 
 Your command keeps its arguments, working directory and environment. The one
 change is that it always sees `TERM=xterm-256color` and
@@ -111,7 +159,7 @@ The session starts at the size of the terminal on stdin, or 80x24 if there is
 none. After that, the client in control sets its size, as in any session.
 
 `--keep`, `--detached`, `--nested` and `--force` go before the command, in any
-order. Any other option there, such as `-h`, is a usage error (status 2).
+order. Any other option there, such as `-z`, is a usage error (status 2).
 `--` separates climon2's options from your command:
 `c2 exec -- --keep` runs a command named `--keep`.
 
