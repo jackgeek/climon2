@@ -264,8 +264,8 @@ entry.
 ## Key hints
 
 The TUI shows one key hint: how to open the command palette, in the status drawer
-(or the chrome-off status bar), dropped from the drawer's border while the
-annotations editor is open. Every other hint goes: the selector footer, the
+(or the chrome-off status bar), dropped from the drawer's border or the bar
+while the annotations editor is open. Every other hint goes: the selector footer, the
 placeholder's take-control line, the empty screen's exit line, the toast jump
 hint and the annotations editor's. `tui.show_key_hints` (formerly `monitor.show_key_hints`) controls only the
 palette hint and the first-run toast.
