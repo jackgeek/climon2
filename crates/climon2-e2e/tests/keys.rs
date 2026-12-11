@@ -97,6 +97,23 @@ fn listed_then_closed(terminal: &mut Terminal) {
         .unwrap_or_else(|_| panic!("the session list stayed:\n{}", terminal.screen()));
 }
 
+/// Ends the recording session, waits until it has ended, and checks the
+/// package is left clean.
+fn finished(package: &Package) {
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let sessions = package.isolation.climon2_home().join("sessions");
+    let deadline = Instant::now() + TIMEOUT;
+    while fs::read_dir(&sessions).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"))
+    }) {
+        assert!(Instant::now() < deadline, "the session never ended");
+        thread::sleep(Duration::from_millis(50));
+    }
+    package.assert_clean();
+}
+
 /// KEY-06 (Monitor) and KEY-01 (Monitor, Ctrl+G): prefix+2 switches to
 /// Prefixed mode at once, shown in the top row's key-mode slot and hint;
 /// Ctrl+G then reaches the session and opens the session list only after
@@ -133,16 +150,123 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
     drop(terminal);
-    fs::write(package.isolation.home().join("finish"), b"").unwrap();
-    let sessions = package.isolation.climon2_home().join("sessions");
-    let deadline = Instant::now() + TIMEOUT;
-    while fs::read_dir(&sessions).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"))
-    }) {
-        assert!(Instant::now() < deadline, "the session never ended");
-        thread::sleep(Duration::from_millis(50));
-    }
-    package.assert_clean();
+    finished(&package);
+}
+
+/// The left border's column of the command palette: 60% of the host's
+/// width, centred.
+const PALETTE_LEFT: usize = 24;
+
+/// The palette's entries on `screen`, trimmed: each row below the query
+/// line inside its border.
+fn palette_entries(screen: &str) -> Vec<String> {
+    let inner = usize::from(COLS) * 3 / 5 - 2;
+    screen
+        .lines()
+        .skip(3)
+        .map(|line| line.chars().skip(PALETTE_LEFT).collect::<Vec<_>>())
+        .take_while(|cells| cells.first() == Some(&'│'))
+        .map(|cells| {
+            cells[1..=inner]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Waits until the palette is open with `query` and its first entries are
+/// `first`.
+fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            let lines: Vec<&str> = screen.lines().collect();
+            let titled = lines
+                .get(1)
+                .is_some_and(|line| line.contains("┌ commands "));
+            let typed = lines.get(2).is_some_and(|line| {
+                let cells: String = line.chars().skip(PALETTE_LEFT + 1).collect();
+                cells.trim_end_matches([' ', '│']) == query
+            });
+            let entries = palette_entries(screen);
+            titled && typed && entries.len() >= first.len() && entries[..first.len()] == *first
+        })
+        .unwrap_or_else(|_| panic!("never showed {query:?} {first:?}:\n{}", terminal.screen()));
+}
+
+/// Waits until the palette is gone.
+fn palette_closed(terminal: &mut Terminal) {
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| !screen.contains("┌ commands "))
+        .unwrap_or_else(|_| panic!("the palette stayed:\n{}", terminal.screen()));
+}
+
+fn entry(name: &str, keys: &str) -> String {
+    let inner = usize::from(COLS) * 3 / 5 - 2;
+    format!(
+        "{name}{}{keys}",
+        " ".repeat(inner - name.len() - keys.len())
+    )
+}
+
+/// KEY-07 (Monitor): Ctrl+P opens the palette below the top row, every
+/// command in table order with its keys. A typed query lists the names it
+/// matches; Enter on Take control, which cannot run while the monitor
+/// controls the session, does nothing. A pasted query is one line; Enter
+/// runs the highlighted entry as its key does, here switching the mode.
+/// With an empty query the commands run come first, the most recent
+/// first. A click outside does nothing, one on an entry runs it. Send next
+/// key to session sends the next key, a command's included, to the
+/// session unchanged.
+#[test]
+fn key_07_the_palette_finds_and_runs_commands() {
+    let package = Package::new();
+    configure(&package);
+    recording(&package);
+    let mut terminal = monitor(&package, "Direct", "Ctrl+G: sessions");
+    terminal.send("\x10").unwrap();
+    let palette = entry("Command palette", "Ctrl+P, Ctrl+5 then P");
+    let direct = entry("Direct keys mode", "Ctrl+5 then 1");
+    let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
+    palette_shows(&mut terminal, "", &[&palette, &direct, &prefixed]);
+    terminal.send("take").unwrap();
+    let take = entry("Take control", "You already have control");
+    palette_shows(&mut terminal, "take", &[&take]);
+    terminal.send("\r\x7f\x7f\x7f\x7f").unwrap();
+    palette_shows(&mut terminal, "", &[&palette]);
+    terminal.send("\x1b[200~keys\r\nmode\x1b[201~").unwrap();
+    palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
+    terminal.send("\x1b[B\r").unwrap();
+    palette_closed(&mut terminal);
+    let hint = "Ctrl+5 then G: sessions";
+    top_row(&mut terminal, "Prefixed", hint);
+
+    terminal.send("\x1dp").unwrap();
+    let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
+    let palette = entry("Command palette", "Ctrl+5 then P, Ctrl+5 then Ctrl+P");
+    let direct = entry("Direct keys mode", "Ctrl+5 then 1");
+    palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
+    terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
+    terminal.send("\x1b[<0;40;6M\x1b[<0;40;6m").unwrap();
+    palette_closed(&mut terminal);
+    top_row(&mut terminal, "Direct", "Ctrl+G: sessions");
+
+    terminal.send("\x10send next").unwrap();
+    palette_shows(&mut terminal, "send next", &["Send next key to session"]);
+    terminal.send("\r").unwrap();
+    palette_closed(&mut terminal);
+    terminal.send("\x10").unwrap();
+    received(&package, b"\x10");
+    terminal.send("\x10").unwrap();
+    let direct = entry("Direct keys mode", "Ctrl+5 then 1");
+    palette_shows(
+        &mut terminal,
+        "",
+        &["Send next key to session", &direct, &prefixed],
+    );
+    terminal.send("exit\r").unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    drop(terminal);
+    finished(&package);
 }

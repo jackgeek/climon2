@@ -11,12 +11,14 @@
 //! can run now, and on which session, is [`availability`]'s, from the
 //! library's state and a [`Context`] its consumer gives.
 mod keymap;
+mod ranking;
 
 pub use climon2_core::{
     config::tui::KeyMode,
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
+pub use ranking::{Ranked, ranked};
 
 use crate::machine::SessionAt;
 use std::fmt;

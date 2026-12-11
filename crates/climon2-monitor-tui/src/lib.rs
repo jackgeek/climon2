@@ -9,6 +9,7 @@
 
 mod attention;
 mod clipboard;
+mod command_palette;
 mod commands;
 mod delete;
 mod failstop;
@@ -215,6 +216,8 @@ fn also(status: io::Result<u32>, why: &str) -> io::Error {
 /// and where a toast would sit.
 struct Device {
     screen: Screen,
+    /// The command palette (#852).
+    palette: command_palette::CommandPalette,
     introduction: KeyIntroduction,
     /// The links dialog (#512).
     links: links::LinksDialog,
@@ -238,6 +241,8 @@ impl Device {
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
+        } else if self.palette.is_open() {
+            Some(Modal::Palette)
         } else if self.introduction.is_open() {
             Some(Modal::KeyBindings)
         } else if self.links.is_open() {
@@ -255,15 +260,16 @@ impl Device {
     /// cancelling an open confirmation.
     fn close_modals(&mut self) {
         self.deleting = None;
+        self.palette.close();
         self.introduction.close();
         self.links.close();
         self.selector.close();
     }
 
-    /// Whether the selector, the links dialog or the key introduction
-    /// covers the canvas.
+    /// Whether the palette, the selector, the links dialog or the key
+    /// introduction covers the canvas.
     fn covered(&self) -> bool {
-        screen::covered(&self.selector, &self.links, &self.introduction)
+        self.palette.is_open() || screen::covered(&self.selector, &self.links, &self.introduction)
     }
 
     /// Learns what the host reports of itself, its focus or a colour, and
@@ -285,6 +291,7 @@ impl Device {
     fn delivered(&mut self, event: library::Event) {
         match event {
             library::Event::Selected => {
+                self.palette.close();
                 self.introduction.close();
                 self.links.close();
                 self.selector.close();
@@ -299,8 +306,8 @@ impl Device {
 }
 
 impl Consumer for Device {
-    /// The selected session is covered while the selector, the links
-    /// dialog or the key introduction is open, and viewed otherwise; no
+    /// The selected session is covered while the palette, the selector,
+    /// the links dialog or the key introduction is open, and viewed otherwise; no
     /// surface of today's interface glances at it (#847).
     fn presence(&self) -> Presence {
         if self.covered() {
