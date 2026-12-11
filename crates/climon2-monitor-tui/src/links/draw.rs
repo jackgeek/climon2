@@ -1,262 +1,565 @@
-//! How the links dialog looks (#474, items 2 to 5 and 8 to 13): a box
-//! titled `Links` holding the table of relays (name, state, release,
-//! address and when each last linked) with the highlighted row reversed,
-//! the detail strip under it, and the key bar; with no relays, what a
-//! relay is and how to get a PIN. An open form is a box of its own over
-//! it. Every text is clipped to the room it has, and every relay's text
-//! arrives from the monitor library already shown literally.
+//! How the links dialog looks (links-dialog.md, "The look"; #863): a box
+//! just below the status drawer or bar, centred, 80% of the host's width
+//! and as tall as its content up to the host's height minus 4. With chrome
+//! on it has a rounded bright black border with ` links ` set into its top;
+//! with chrome off no frame, on the drawer tint. Inside: the table of
+//! relays (name, state, release, address and when each last linked) under
+//! bold headings, the highlighted row reversed but for its state; after a
+//! separator the detail strip and any message; after another the key bar,
+//! while key hints are on. With no relays, what a relay is and how to get a
+//! PIN. A form replaces all but the border, its focused field showing the
+//! terminal's cursor; the forget confirmation is a box of its own over the
+//! dialog. Every text is cut with `…` to the room it has, and every
+//! relay's text arrives from the monitor library already shown literally.
 use super::{
     LinksDialog,
+    field::Field,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
-use crate::{
-    selector::{DELETE_KEY, select_key},
-    theme::Theme,
-};
+use crate::{paint::HostCursor, selector::select_key, theme::Theme};
 use climon2_core::keys::ControlKey;
-use climon2_monitor::{RelayView, truncate};
+use climon2_monitor::{RelayView, command::ConsumerCommand, truncate};
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Rect},
-    style::Style,
+    layout::{Constraint, Margin, Rect},
+    style::{Color, Style},
+    symbols::border::ROUNDED,
     text::{Line, Span},
     widgets::{Block, Clear, Padding, Paragraph, Widget},
 };
 use unicode_width::UnicodeWidthStr;
 
-/// With no relays (#474, item 5).
-const EMPTY: [&str; 4] = [
-    "No relays are remembered.",
-    "A relay serves another machine's sessions to this monitor.",
-    "To pair with one, run c2 relay on that machine and press p there",
-    "for a PIN, then press p here and type the relay's address and PIN.",
-];
+/// The dialog's title, set into its top border with chrome on.
+const TITLE: &str = " links ";
 
-/// The table's columns: each heading and the most cells it takes.
-const COLUMNS: [(&str, usize); 5] = [
-    ("NAME", 20),
-    ("STATE", 12),
-    ("VERSION", 16),
-    ("ADDRESS", 28),
-    ("LAST LINKED", 11),
-];
+/// The table's headings.
+const HEADINGS: [&str; 5] = ["NAME", "STATE", "VERSION", "ADDRESS", "LAST LINKED"];
+/// The cells of the columns of a set width: STATE holds `Disconnected`,
+/// LAST LINKED a date; VERSION is cut beyond 14.
+const STATE: usize = 12;
+const VERSION: usize = 14;
+const LAST: usize = 11;
+/// The most cells NAME takes: the rest go to ADDRESS.
+const NAME: usize = 20;
+/// The cells between two columns.
+const GAP: usize = 2;
+/// The cells of a form's label column: `Address` and a space.
+const LABEL: usize = 8;
 
-/// The widest the dialog grows: its table's widest row.
-const WIDEST: u16 = 100;
+/// What the dialog is drawn with.
+#[derive(Clone, Copy)]
+pub(crate) struct Look<'a> {
+    pub(crate) relays: &'a [RelayView],
+    pub(crate) theme: Theme,
+    /// Chrome on draws its frame.
+    pub(crate) chrome: bool,
+    /// The drawers' background with chrome off, if it can be made.
+    pub(crate) tint: Option<Color>,
+}
+
+/// What a drawn dialog tells the frame: where the forget confirmation is,
+/// which a toast keeps clear of (#859), and where the terminal's cursor
+/// shows, in a form's focused field.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Drawn {
+    pub(crate) confirmation: Option<Rect>,
+    pub(crate) cursor: Option<HostCursor>,
+}
+
+/// One line of the dialog's content.
+enum Part {
+    Text(Line<'static>),
+    /// A `─` separator across the content.
+    Separator,
+    /// A table row, `highlighted` or not, its state label's cells drawn in
+    /// its state's style alone, if it has one.
+    Row {
+        line: Line<'static>,
+        highlighted: bool,
+        state: Option<Style>,
+    },
+    /// A form's field: its label, what it shows and whether it has the
+    /// focus.
+    Field {
+        label: &'static str,
+        field: Field,
+        focused: bool,
+    },
+}
 
 impl LinksDialog {
-    /// Draws the dialog over `area` of `buffer`, `relays` listed, while it
-    /// is open; then its open form over it. Returns where it drew the
-    /// Forget confirmation, which a toast keeps clear of (#859).
-    pub(crate) fn render(
-        &self,
-        (relays, theme): (&[RelayView], Theme),
-        area: Rect,
-        buffer: &mut Buffer,
-    ) -> Option<Rect> {
+    /// Draws the dialog over `area`, the host below the status drawer or
+    /// bar, while it is open; then any forget confirmation over it.
+    pub(crate) fn render(&self, look: Look<'_>, area: Rect, buffer: &mut Buffer) -> Drawn {
+        self.table.set(None);
         if !self.open {
-            return None;
+            return Drawn::default();
         }
-        let room = usize::from(area.width.min(WIDEST).saturating_sub(4));
-        let lines = self.lines((relays, theme), room);
-        boxed(" Links ", lines, area, buffer);
-        let form = self.form.as_ref()?;
-        let drawn = boxed(form.title(), form.lines(self.prefix, room), area, buffer);
-        matches!(form, Form::Forget(_)).then_some(drawn)
+        let frame = Frame::new(area, look.chrome);
+        let parts = self.parts(look, frame);
+        let content = frame.draw(parts.len(), look, buffer);
+        let cursor = draw_parts(parts, &content, look.theme, buffer);
+        let confirmation = self.forgetting().map(|asked| boxed(asked, area, buffer));
+        Drawn {
+            confirmation,
+            cursor,
+        }
     }
 
-    fn lines(&self, (relays, theme): (&[RelayView], Theme), room: usize) -> Vec<Line<'static>> {
-        let highlighted = self.highlighted(relays);
-        let mut lines = if relays.is_empty() {
-            EMPTY.map(|line| clipped(line, room)).to_vec()
-        } else {
-            table((relays, theme), highlighted, room)
+    /// What the dialog's box holds: the open form, or the table under no
+    /// form or the forget confirmation, which draws its own box.
+    fn parts(&self, look: Look<'_>, frame: Frame) -> Vec<Part> {
+        let (title, form) = match &self.form {
+            Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts(self.prefix)),
+            Some(Form::Naming(naming)) => ("Name the relay", naming.parts(self.prefix)),
+            Some(Form::Edit(editing)) => ("Edit the relay", editing.parts(self.prefix)),
+            _ => return self.table_parts(look, frame),
         };
-        lines.push(Line::default());
-        lines.extend(self.notice.as_deref().map(|notice| clipped(notice, room)));
-        lines.extend(highlighted.map_or_else(Vec::new, |relay| detail(relay, room)));
-        lines.extend(self.said.as_deref().map(|said| clipped(said, room)));
-        lines.push(Line::default());
-        lines.push(clipped(&self.keys(highlighted), room));
-        lines
+        self.form_parts(title, form, frame.room())
     }
 
-    /// The key bar: the actions that apply to the highlighted relay.
-    fn keys(&self, highlighted: Option<&RelayView>) -> String {
+    /// The forget confirmation, while it is open.
+    fn forgetting(&self) -> Option<&Forgetting> {
+        match &self.form {
+            Some(Form::Forget(forgetting)) => Some(forgetting),
+            _ => None,
+        }
+    }
+
+    /// The table, the detail strip, the message and the key bar, as many
+    /// relays' rows as `frame` has room for, the highlighted one in view.
+    fn table_parts(&self, look: Look<'_>, frame: Frame) -> Vec<Part> {
+        let room = frame.room();
+        let highlighted = self.highlighted(look.relays);
+        let after = self.after(highlighted, room);
+        let mut parts = Vec::new();
+        if look.relays.is_empty() {
+            let pair = self.key_of(ConsumerCommand::Pair).unwrap_or("P");
+            parts.extend(
+                empty(pair)
+                    .iter()
+                    .map(|line| Part::Text(clipped(line, room))),
+            );
+        } else {
+            let widths = widths(room);
+            let heading = Line::from(row(&HEADINGS.map(str::to_owned), widths));
+            parts.push(Part::Text(fit(heading, room).style(Style::new().bold())));
+            let visible = frame.lines().saturating_sub(after.len() + 1).max(1);
+            let at = self.index(look.relays);
+            let first = (at + 1).saturating_sub(visible);
+            let shown = look.relays.iter().enumerate().skip(first).take(visible);
+            parts.extend(
+                shown.map(|(index, relay)| {
+                    table_row(relay, (look.theme, widths, room), index == at)
+                }),
+            );
+            self.table.set(Some((frame.rows(1, visible), first)));
+        }
+        parts.extend(after);
+        parts
+    }
+
+    /// What follows the table: the detail strip and any message after a
+    /// separator, then the key bar after another while key hints are on.
+    fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Vec<Part> {
+        let mut after = Vec::new();
+        let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, room));
+        let messages = [self.said.as_deref(), self.notice.as_deref()];
+        let messages = messages.into_iter().flatten();
+        let messages: Vec<_> = messages
+            .map(|said| Part::Text(clipped(said, room)))
+            .collect();
+        if !detail.is_empty() || !messages.is_empty() {
+            after.push(Part::Separator);
+        }
+        after.extend(detail);
+        after.extend(messages);
+        if self.hints {
+            after.push(Part::Separator);
+            after.push(Part::Text(clipped(&self.key_bar(highlighted), room)));
+        }
+        after
+    }
+
+    /// The key bar: the relay commands that apply to the highlighted
+    /// relay, each with its key in the dialog, then Escape's.
+    fn key_bar(&self, highlighted: Option<&RelayView>) -> String {
         let offers = highlighted.map(|relay| relay.offers).unwrap_or_default();
-        let pair = ["p Pair", "p Pair again"][usize::from(offers.pair_again)];
+        let relay = highlighted.is_some();
+        let pair = ["Pair", "Pair again"][usize::from(offers.pair_again)];
         let listed = [
-            (true, pair.to_owned()),
-            (offers.disconnect, "d Disconnect".to_owned()),
-            (offers.reconnect, "r Reconnect".to_owned()),
-            (highlighted.is_some(), "e Edit".to_owned()),
-            (highlighted.is_some(), format!("{DELETE_KEY} Forget")),
-            (true, format!("{} Close", cancel_key(self.prefix))),
+            (ConsumerCommand::Pair, true, pair),
+            (ConsumerCommand::Disconnect, offers.disconnect, "Disconnect"),
+            (ConsumerCommand::Reconnect, offers.reconnect, "Reconnect"),
+            (ConsumerCommand::Edit, relay, "Edit"),
+            (ConsumerCommand::Forget, relay, "Forget"),
         ];
-        let shown = listed.into_iter().filter(|(shown, _)| *shown);
-        shown.map(|(_, key)| key).collect::<Vec<_>>().join("  ")
+        let shown = listed.into_iter().filter(|(_, applies, _)| *applies);
+        let named = shown.filter_map(|(command, _, name)| {
+            let key = self.key_of(command)?;
+            Some(format!("{key} {name}"))
+        });
+        let close = format!("{} Close", cancel_key(self.prefix));
+        named.chain([close]).collect::<Vec<_>>().join("  ")
+    }
+
+    /// The first key of the relay command `command`, if it has one.
+    fn key_of(&self, command: ConsumerCommand) -> Option<&str> {
+        let key = self.keys.iter().find(|(each, _)| *each == command);
+        key.map(|(_, key)| key.as_str())
+    }
+
+    /// The open form, within `room` cells: its heading, then its lines and
+    /// fields, then its keys while key hints are on.
+    fn form_parts(&self, title: &'static str, (body, keys): Parts, room: usize) -> Vec<Part> {
+        let heading = Line::from(title).style(Style::new().bold());
+        let mut parts = vec![Part::Text(fit(heading, room))];
+        parts.extend(body.into_iter().map(|part| match part {
+            Part::Text(line) => Part::Text(fit(line, room)),
+            part => part,
+        }));
+        if self.hints {
+            parts.push(Part::Text(Line::default()));
+            parts.push(Part::Text(clipped(&keys, room)));
+        }
+        parts
     }
 }
 
-/// The heading and one row per relay, `highlighted` reversed but for its
-/// state, which, as every state label, takes only its state's style
-/// (#848).
-fn table(
-    (relays, theme): (&[RelayView], Theme),
-    highlighted: Option<&RelayView>,
-    room: usize,
-) -> Vec<Line<'static>> {
-    let headings = COLUMNS.map(|(heading, _)| heading.to_owned());
-    let mut lines = vec![clipped(&row(&headings), room)];
-    for relay in relays {
-        let style =
-            [Style::new(), Style::new().reversed()][usize::from(Some(relay) == highlighted)];
-        let cells = [
-            relay.name.clone(),
-            relay.state.to_owned(),
-            relay.release.clone().unwrap_or_else(|| "-".to_owned()),
-            relay.address.clone(),
-            relay.last_linked.clone(),
-        ];
-        let line = relay.value.map_or_else(
-            || clipped(&row(&cells), room),
-            |state| fit(stated(&cells, theme.status(state)), room),
-        );
-        lines.push(line.style(style));
-    }
-    lines
+/// Draws `parts`, one to a row of `content`, as many as it holds; returns
+/// where the focused field's cursor is.
+fn draw_parts(
+    parts: Vec<Part>,
+    content: &Content,
+    theme: Theme,
+    buffer: &mut Buffer,
+) -> Option<HostCursor> {
+    let rows = content.text.rows().zip(content.across.rows());
+    let cursors = rows
+        .zip(parts)
+        .map(|(rows, part)| draw_part(part, rows, theme, buffer));
+    cursors.fold(None, Option::or)
 }
 
-/// A relay's row, its state's own cells in `style` alone.
-fn stated(cells: &[String; 5], style: Style) -> Line<'static> {
-    let whole = row(cells);
-    let before = format!("{}  ", cell(&cells[0], COLUMNS[0].1));
-    let label = truncate(&cells[1], COLUMNS[1].1).into_owned();
-    let after = whole[before.len() + label.len()..].to_owned();
-    let only = Style::reset().patch(style);
-    Line::from(vec![
+/// Draws `part` on `row`, `across` being its row across the box; returns
+/// where the cursor is if it is the focused field.
+fn draw_part(
+    part: Part,
+    (row, across): (Rect, Rect),
+    theme: Theme,
+    buffer: &mut Buffer,
+) -> Option<HostCursor> {
+    match part {
+        Part::Text(line) => {
+            buffer.set_line(row.x, row.y, &line, row.width);
+        }
+        Part::Separator => {
+            let line = "─".repeat(row.width.into());
+            buffer.set_string(row.x, row.y, line, theme.separator());
+        }
+        Part::Row {
+            line,
+            highlighted,
+            state,
+        } => draw_row((&line, highlighted, state), (row, across), buffer),
+        Part::Field {
+            label,
+            field,
+            focused,
+        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
+    }
+    None
+}
+
+/// Draws a table row: its line, reversed across the box while it is
+/// `highlighted`, then its state label's cells in its state's style
+/// alone.
+fn draw_row(
+    (line, highlighted, state): (&Line<'static>, bool, Option<Style>),
+    (row, across): (Rect, Rect),
+    buffer: &mut Buffer,
+) {
+    if highlighted {
+        buffer.set_style(across, Style::new().reversed());
+    }
+    buffer.set_line(row.x, row.y, line, row.width);
+    let Some(style) = state else {
+        return;
+    };
+    let before = line.spans.first().map_or(0, Span::width);
+    let label = line.spans.get(1).map_or(0, Span::width);
+    let x = row.x.saturating_add(cells(before));
+    let area = Rect::new(x, row.y, cells(label), 1).intersection(row);
+    crate::theme::restyle(buffer, area, style);
+}
+
+/// Draws a field's label in its column, then what it shows; returns where
+/// its cursor is, kept on the row.
+fn draw_field(
+    (label, field): (&str, &Field),
+    row: Rect,
+    buffer: &mut Buffer,
+) -> Option<HostCursor> {
+    if row.width == 0 {
+        return None;
+    }
+    let width = usize::from(row.width);
+    let line = format!("{label:LABEL$}{}", field.shown());
+    buffer.set_stringn(row.x, row.y, truncate(&line, width), width, Style::new());
+    let column = (LABEL + field.cursor()).min(width - 1);
+    Some(HostCursor {
+        column: row.x + cells(column),
+        row: row.y,
+        style: 0,
+    })
+}
+
+/// Where the dialog sits in an area: its box at its tallest, and whether
+/// it has a frame.
+#[derive(Clone, Copy)]
+struct Frame {
+    tallest: Rect,
+    chrome: bool,
+}
+
+/// Where a drawn dialog's lines go: `text`, inside the padding, and
+/// `across`, the box's width inside any border, which a highlight spans.
+struct Content {
+    text: Rect,
+    across: Rect,
+}
+
+impl Frame {
+    /// The dialog's box in `area`, the host below the status drawer or
+    /// bar: 80% of its width, centred, from its top down to the host's
+    /// height minus 4 at most.
+    fn new(area: Rect, chrome: bool) -> Self {
+        let width = u16::try_from(u32::from(area.width) * 4 / 5).unwrap_or(area.width);
+        let bottom = area.bottom().saturating_sub(4).max(area.y);
+        let tallest = Rect {
+            x: area.x + (area.width - width) / 2,
+            width,
+            height: bottom - area.y,
+            ..area
+        };
+        Self { tallest, chrome }
+    }
+
+    /// The box's lines inside any border, at their most.
+    fn lines(self) -> usize {
+        usize::from(self.inside(self.tallest).height)
+    }
+
+    /// The cells each line has, inside any border and the padding.
+    fn room(self) -> usize {
+        usize::from(self.text(self.tallest).width)
+    }
+
+    fn inside(self, area: Rect) -> Rect {
+        let border = u16::from(self.chrome);
+        area.inner(Margin::new(border, border))
+    }
+
+    fn text(self, area: Rect) -> Rect {
+        self.inside(area).inner(Margin::new(1, 0))
+    }
+
+    /// `count` lines from line `from` of the text, across the box.
+    fn rows(self, from: usize, count: usize) -> Rect {
+        let inside = self.inside(self.tallest);
+        let rows = Rect {
+            y: inside.y.saturating_add(cells(from)),
+            height: cells(count),
+            ..inside
+        };
+        rows.intersection(inside)
+    }
+
+    /// Draws the box as tall as `count` lines need, cleared, with its
+    /// border and title with chrome on and on the tint without; returns
+    /// where its lines go.
+    fn draw(self, count: usize, look: Look<'_>, buffer: &mut Buffer) -> Content {
+        let border = 2 * u16::from(self.chrome);
+        let area = Rect {
+            height: cells(count).saturating_add(border).min(self.tallest.height),
+            ..self.tallest
+        };
+        Clear.render(area, buffer);
+        if self.chrome {
+            let line = Style::new().fg(look.theme.colour(Color::DarkGray));
+            Block::bordered()
+                .border_set(ROUNDED)
+                .border_style(line)
+                .render(area, buffer);
+            let width = area.width.saturating_sub(4);
+            buffer.set_stringn(area.x + 2, area.y, TITLE, width.into(), Style::new());
+        } else if let Some(tint) = look.tint {
+            buffer.set_style(area, Style::new().bg(tint));
+        }
+        Content {
+            text: self.text(area),
+            across: self.inside(area),
+        }
+    }
+}
+
+/// With no relays (#474, item 5), `pair` being Pair relay's key.
+fn empty(pair: &str) -> [String; 4] {
+    [
+        "No relays are remembered.".to_owned(),
+        "A relay serves another machine's sessions to this monitor.".to_owned(),
+        "To pair with one, run c2 relay on that machine and press p there".to_owned(),
+        format!("for a PIN, then press {pair} here and type the relay's address and PIN."),
+    ]
+}
+
+/// The columns' widths in `room` cells: NAME half the rest, up to 20,
+/// and ADDRESS what remains, beside the columns of a set width.
+fn widths(room: usize) -> [usize; 5] {
+    let rest = room.saturating_sub(STATE + VERSION + LAST + 4 * GAP);
+    let name = (rest / 2).min(NAME);
+    [name, STATE, VERSION, rest - name, LAST]
+}
+
+/// A relay's table row, `highlighted` or not, in `room` cells: its
+/// state's cells styled alone, as every state label (#848).
+fn table_row(
+    relay: &RelayView,
+    (theme, widths, room): (Theme, [usize; 5], usize),
+    highlighted: bool,
+) -> Part {
+    let cells = [
+        relay.name.clone(),
+        relay.state.to_owned(),
+        relay.release.clone().unwrap_or_else(|| "-".to_owned()),
+        relay.address.clone(),
+        relay.last_linked.clone(),
+    ];
+    let whole = row(&cells, widths);
+    let before = format!("{}{}", cell(&cells[0], widths[0]), " ".repeat(GAP));
+    let label = truncate(&cells[1], widths[1]).into_owned();
+    let after = whole.get(before.len() + label.len()..).unwrap_or_default();
+    let line = Line::from(vec![
         Span::raw(before),
-        Span::styled(label, only),
-        Span::raw(after),
-    ])
+        Span::raw(label),
+        Span::raw(after.to_owned()),
+    ]);
+    Part::Row {
+        line: fit(line, room),
+        highlighted,
+        state: relay.value.map(|state| theme.status(state)),
+    }
 }
 
-/// One row of the table: each cell clipped and padded to its column.
-fn row(cells: &[String; 5]) -> String {
+/// One row of the table: each cell cut and padded to its column.
+fn row(cells: &[String; 5], widths: [usize; 5]) -> String {
     let padded = cells
         .iter()
-        .zip(COLUMNS)
-        .map(|(text, (_, most))| cell(text, most));
-    padded.collect::<Vec<_>>().join("  ").trim_end().to_owned()
+        .zip(widths)
+        .map(|(text, most)| cell(text, most));
+    let gap = " ".repeat(GAP);
+    padded.collect::<Vec<_>>().join(&gap).trim_end().to_owned()
 }
 
-/// `text` clipped and padded to `most` cells.
+/// `text` cut and padded to `most` cells.
 fn cell(text: &str, most: usize) -> String {
     let text = truncate(text, most);
     let pad = most.saturating_sub(text.width());
     format!("{text}{}", " ".repeat(pad))
 }
 
-/// The detail strip for `relay` (#474, item 3): its key fingerprint and
-/// pairing date, and while its link is down, why and what happens next.
-fn detail(relay: &RelayView, room: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![clipped(
-        &format!(
-            "Key fingerprint {}  Paired {}",
-            relay.fingerprint, relay.paired
-        ),
-        room,
-    )];
-    lines.extend(relay.down.as_deref().map(|down| clipped(down, room)));
+/// The detail strip for `relay`: its key fingerprint and pairing date,
+/// and while its link is down, why and what happens next.
+fn detail(relay: &RelayView, room: usize) -> Vec<Part> {
+    let print = format!(
+        "Fingerprint {} · paired {}",
+        relay.fingerprint, relay.paired
+    );
+    let mut lines = vec![Part::Text(clipped(&print, room))];
+    let down = relay.down.as_deref();
+    lines.extend(down.map(|down| Part::Text(clipped(down, room))));
     lines
 }
 
-impl Form {
-    fn title(&self) -> &'static str {
-        match self {
-            Self::Pair(pairing) => {
-                [" Pair with a relay ", " Pair again "][usize::from(pairing.again.is_some())]
-            }
-            Self::Naming(_) => " Name the relay ",
-            Self::Edit(_) => " Edit the relay ",
-            Self::Forget(_) => " Forget the relay ",
-        }
-    }
+/// A form's lines and fields, and its keys.
+type Parts = (Vec<Part>, String);
 
-    fn lines(&self, prefix: ControlKey, room: usize) -> Vec<Line<'static>> {
-        let lines = match self {
-            Self::Pair(pairing) => pairing.lines(prefix),
-            Self::Naming(naming) => naming.lines(prefix),
-            Self::Edit(editing) => editing.lines(prefix),
-            Self::Forget(forgetting) => forgetting.lines(),
-        };
-        lines.into_iter().map(|line| fit(line, room)).collect()
+fn field(label: &'static str, field: &Field, focused: bool) -> Part {
+    Part::Field {
+        label,
+        field: field.clone(),
+        focused,
     }
 }
 
+fn text(text: impl Into<String>) -> Part {
+    Part::Text(Line::from(text.into()))
+}
+
 impl Pairing {
-    fn lines(&self, prefix: ControlKey) -> Vec<Line<'static>> {
-        let mut lines = match &self.again {
-            Some(name) => vec![Line::from(format!(
+    /// The heading the pairing form starts with.
+    fn title(&self) -> &'static str {
+        ["Pair with a relay", "Pair again"][usize::from(self.again.is_some())]
+    }
+
+    fn parts(&self, prefix: ControlKey) -> Parts {
+        let mut parts = match &self.again {
+            Some(name) => vec![text(format!(
                 "Pair again with {name} at {}",
                 self.address.text()
             ))],
-            None => vec![field("Address  ", &self.address.shown(), !self.on_pin)],
+            None => vec![field("Address", &self.address, !self.on_pin)],
         };
-        lines.push(field("PIN      ", &self.pin.shown(), self.on_pin));
+        parts.push(field("PIN", &self.pin, self.on_pin));
         let pairing = format!("Pairing with the relay at {}...", self.address.text());
         let said = self.error.clone().or(self.pairing.then_some(pairing));
-        lines.extend(said.map(Line::from));
-        lines.push(Line::default());
+        parts.extend(said.map(text));
         let tab = ["  Tab Next field", ""][usize::from(self.again.is_some())];
-        lines.push(Line::from(format!(
+        let keys = format!(
             "{} Pair{tab}  {} Cancel",
             select_key(prefix),
             cancel_key(prefix)
-        )));
-        lines
+        );
+        (parts, keys)
     }
 }
 
 impl Naming {
-    fn lines(&self, prefix: ControlKey) -> Vec<Line<'static>> {
+    fn parts(&self, prefix: ControlKey) -> Parts {
         let paired = &self.paired;
-        let mut lines = vec![
-            Line::from(format!(
+        let mut parts = vec![
+            text(format!(
                 "Paired. The relay suggests the name {}.",
                 paired.suggested
             )),
-            Line::from(format!("Its key fingerprint is {}:", paired.fingerprint)),
-            Line::from("compare it with the relay's screen."),
-            Line::default(),
-            field("Name  ", &self.name.shown(), true),
+            text(format!("Its key fingerprint is {}:", paired.fingerprint)),
+            text("compare it with the relay's screen."),
+            field("Name", &self.name, true),
         ];
-        lines.extend(self.error.clone().map(Line::from));
-        lines.push(Line::default());
-        lines.push(Line::from(format!(
+        parts.extend(self.error.clone().map(text));
+        let keys = format!(
             "{} Keep this name  {} Keep {}",
             select_key(prefix),
             cancel_key(prefix),
             paired.name
-        )));
-        lines
+        );
+        (parts, keys)
     }
 }
 
 impl Editing {
-    fn lines(&self, prefix: ControlKey) -> Vec<Line<'static>> {
-        let mut lines = vec![
-            field("Name     ", &self.name.shown(), !self.on_address),
-            field("Address  ", &self.address.shown(), self.on_address),
+    fn parts(&self, prefix: ControlKey) -> Parts {
+        let mut parts = vec![
+            field("Name", &self.name, !self.on_address),
+            field("Address", &self.address, self.on_address),
         ];
-        lines.extend(self.error.clone().map(Line::from));
-        lines.push(Line::default());
-        lines.push(Line::from(format!(
+        parts.extend(self.error.clone().map(text));
+        let keys = format!(
             "{} Save  Tab Next field  {} Cancel",
             select_key(prefix),
             cancel_key(prefix)
-        )));
-        lines
+        );
+        (parts, keys)
     }
 }
 
@@ -276,14 +579,6 @@ impl Forgetting {
             ]),
         ]
     }
-}
-
-/// A labelled field showing `shown`, with a reversed cell after it while
-/// it has the focus.
-fn field(label: &str, shown: &str, focused: bool) -> Line<'static> {
-    let mut spans = vec![Span::raw(format!("{label}{shown}"))];
-    spans.extend(focused.then(|| Span::styled(" ", Style::new().reversed())));
-    Line::from(spans)
 }
 
 /// The key that cancels: Escape, or with Escape as the prefix, the prefix
@@ -312,10 +607,21 @@ fn fit(line: Line<'static>, room: usize) -> Line<'static> {
     Line::from(spans.collect::<Vec<_>>()).style(line.style)
 }
 
-/// Draws `lines` in a bordered box titled `title`, centred in `area` over
-/// whatever `buffer` holds there, as tall and wide as they need and `area`
-/// allows.
-fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer) -> Rect {
+fn cells(count: usize) -> u16 {
+    u16::try_from(count).unwrap_or(u16::MAX)
+}
+
+/// Draws the forget confirmation in a bordered box, centred in `area` over
+/// whatever `buffer` holds there, as tall and wide as it needs and `area`
+/// allows; returns where.
+fn boxed(forgetting: &Forgetting, area: Rect, buffer: &mut Buffer) -> Rect {
+    let title = " Forget the relay ";
+    let room = usize::from(area.width.saturating_sub(4));
+    let lines: Vec<_> = forgetting
+        .lines()
+        .into_iter()
+        .map(|line| fit(line, room))
+        .collect();
     // Each side has a border and a column of space.
     let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
     let width = width.max(title.width() + 2);
@@ -324,7 +630,7 @@ fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer
     Paragraph::new(lines)
         .block(
             Block::bordered()
-                .title(title.to_owned())
+                .title(title)
                 .padding(Padding::horizontal(1)),
         )
         .render(dialog, buffer);
@@ -333,33 +639,4 @@ fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer
 
 fn length(cells: usize) -> Constraint {
     Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each row `boxed` draws in a 40 by 10 area, with `lines` under
-    /// `title`, without the spaces around the box.
-    fn drawn(title: &str, lines: Vec<Line<'static>>) -> Vec<String> {
-        let area = Rect::new(0, 0, 40, 10);
-        let mut buffer = Buffer::empty(area);
-        boxed(title, lines, area, &mut buffer);
-        let row = |y| {
-            (0..area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        };
-        (0..area.height).map(|y| row(y).trim().to_owned()).collect()
-    }
-
-    /// A box is never narrower than its title, which shows whole over
-    /// lines narrower than it, and each line keeps a column of space from
-    /// the border.
-    #[test]
-    fn a_box_shows_its_whole_title_and_pads_its_lines() {
-        let rows = drawn(" A longer title ", vec![Line::from("x")]);
-        assert!(rows.contains(&"┌ A longer title ┐".to_owned()), "{rows:#?}");
-        assert!(rows.iter().any(|row| row.starts_with("│ x ")), "{rows:#?}");
-    }
 }

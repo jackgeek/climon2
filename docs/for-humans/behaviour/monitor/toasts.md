@@ -13,8 +13,9 @@ defines the drawers and the status drawer, the
 [annotations editor](annotations.md) the status drawer grown downward to edit
 a session's name, colour and note
 ([owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)).
-Today's monitor shows every toast here except the link toasts, and does not
-yet narrow the viewport for a small sessions drawer.
+Today's monitor shows every toast here, the link toasts since
+[#863](https://github.com/jackgeek/climon2/issues/863), and does not yet
+narrow the viewport for a small sessions drawer.
 
 ## Terms
 

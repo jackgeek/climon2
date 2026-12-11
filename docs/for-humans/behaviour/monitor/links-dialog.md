@@ -4,12 +4,15 @@
 [Specify the links dialog and pairing in the redesigned TUI](https://github.com/jackgeek/climon2/issues/838),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). The dialog's table, states, forms,
-forgetting, store notice and sharing between monitors are implemented today
+forgetting, store notice and sharing between monitors came first
 ([#512](https://github.com/jackgeek/climon2/issues/512),
 [#709](https://github.com/jackgeek/climon2/issues/709)); the look, the relay
-commands, the mouse rules, the links slot and the link toasts are not
-implemented. The [selector page](selector.md#links-dialog) describes how
-today's monitor draws it. [Chrome](chrome.md)
+commands, the mouse rules and the link toasts are implemented on the redesign
+branch ([#863](https://github.com/jackgeek/climon2/issues/863)), and the
+links slot with the status drawer
+([#855](https://github.com/jackgeek/climon2/issues/855)). The
+[selector page](selector.md#links-dialog) describes how the monitor before
+the redesign draws it. [Chrome](chrome.md)
 defines chrome on and off, full panels and the status drawer's links slot;
 [keys](keys.md) defines commands, modal elements and the command palette;
 [toasts](toasts.md) defines the link toasts.
