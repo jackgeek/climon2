@@ -39,13 +39,7 @@ pub use climon2_core::failure::Failure as Error;
 /// version's client, and monitor and relay, which replace it with this
 /// version's monitor and relay.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
-    let arguments = CliArgs::parse(arguments).map_err(|usage| {
-        if usage.problem == Problem::NoCommand {
-            warn_if_nested();
-        }
-        Error::from(usage)
-    })?;
-    let (arguments, force) = arguments.unforced();
+    let (arguments, force) = parsed(arguments)?.unforced();
     if let Some(action) = home_command(&arguments) {
         return unowned(|home, _, _| ownership::run(home, action));
     }
@@ -56,6 +50,17 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
             Ok(0)
         }
     }
+}
+
+/// The arguments as parsed, or their usage error, after saying which
+/// session bare `c2` runs within.
+fn parsed(arguments: impl IntoIterator<Item = OsString>) -> Result<CliArgs, Error> {
+    CliArgs::parse(arguments).map_err(|usage| {
+        if usage.problem == Problem::NoCommand {
+            warn_if_nested();
+        }
+        Error::from(usage)
+    })
 }
 
 /// Bare `c2` inside a session first says which session it is within, then

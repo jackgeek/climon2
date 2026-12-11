@@ -109,6 +109,11 @@ impl Flag {
         format!("{}{more}", self.help)
     }
 
+    /// What a usage error says when this flag is given without its value.
+    pub fn missing_value(&self) -> String {
+        format!("option '{}' needs a value{}", self.long, self.placeholder())
+    }
+
     fn placeholder(&self) -> String {
         self.value
             .map(|value| format!(" {value}"))
@@ -155,47 +160,128 @@ pub fn expand(
     reach: Reach,
     arguments: Vec<OsString>,
 ) -> Result<Vec<OsString>, FlagError> {
-    let known: Vec<Flag> = flags.iter().chain(refused).copied().collect();
-    let mut expanded = Vec::new();
-    let mut seen: Vec<Flag> = Vec::new();
+    let mut expansion = Expansion {
+        known: flags.iter().chain(refused).copied().collect(),
+        refused,
+        reach,
+        expanded: Vec::new(),
+        seen: Vec::new(),
+    };
     let mut rest = arguments.into_iter();
     while let Some(arg) = rest.next() {
-        let written = match written_flags(&known, &arg) {
-            Err(_) if reach == Reach::BeforeOperand => None,
-            written => written?,
-        };
-        if let Some(flag) = written.iter().flatten().find(|flag| refused.contains(flag)) {
-            return Err(FlagError::Unknown(written_as(flag, &arg)));
-        }
-        let Some(given) = written else {
-            let ends = arg == "--" || reach != Reach::Anywhere;
-            expanded.push(arg);
-            if ends {
-                break;
-            }
-            continue;
-        };
-        if reach != Reach::Anywhere && repeats(&seen, &given) {
-            // A repeated flag is the operand, as written: for exec, its
-            // command, which `--` marks as one.
-            if reach == Reach::Leading {
-                expanded.push("--".into());
-            }
-            expanded.push(arg);
+        if expansion.take(arg, &mut rest)? == Step::End {
             break;
         }
-        for (position, flag) in given.iter().enumerate() {
-            expanded.push(flag.long.into());
-            if flag.value.is_some() {
-                let last = position + 1 == given.len();
-                let value = rest.next().filter(|_| last);
-                expanded.push(value.ok_or(FlagError::MissingValue(*flag))?);
-            }
-        }
-        seen.extend(given);
     }
-    expanded.extend(rest);
-    Ok(expanded)
+    expansion.expanded.extend(rest);
+    Ok(expansion.expanded)
+}
+
+/// Whether [`expand`] reads on after an argument, or leaves the rest as it
+/// is.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Next,
+    End,
+}
+
+/// [`expand`] part way: the flags it knows and refuses, how far they reach,
+/// what it has written and the flags it has seen.
+struct Expansion<'a> {
+    known: Vec<Flag>,
+    refused: &'a [Flag],
+    reach: Reach,
+    expanded: Vec<OsString>,
+    seen: Vec<Flag>,
+}
+
+impl Expansion<'_> {
+    /// Writes `arg`, taking a flag's value from `rest`.
+    fn take(
+        &mut self,
+        arg: OsString,
+        rest: &mut impl Iterator<Item = OsString>,
+    ) -> Result<Step, FlagError> {
+        let Some(given) = self.flags_of(&arg)? else {
+            return Ok(self.word(arg));
+        };
+        if self.ends_at(&given) {
+            return Ok(self.repeated(arg));
+        }
+        for (position, flag) in given.iter().enumerate() {
+            let last = position + 1 == given.len();
+            self.flag(*flag, last, rest)?;
+        }
+        self.seen.extend(given);
+        Ok(Step::Next)
+    }
+
+    /// The flags `arg` writes, none when it is a word, and an error for a
+    /// flag refused here.
+    fn flags_of(&self, arg: &OsString) -> Result<Option<Vec<Flag>>, FlagError> {
+        let written = self.leniently(written_flags(&self.known, arg))?;
+        let refused = written
+            .iter()
+            .flatten()
+            .find(|flag| self.refused.contains(flag));
+        match refused {
+            Some(flag) => Err(FlagError::Unknown(written_as(flag, arg))),
+            None => Ok(written),
+        }
+    }
+
+    /// Before an operand, what is not wholly known flags is the operand: a
+    /// word, not an error.
+    fn leniently(
+        &self,
+        written: Result<Option<Vec<Flag>>, FlagError>,
+    ) -> Result<Option<Vec<Flag>>, FlagError> {
+        match written {
+            Err(_) if self.reach == Reach::BeforeOperand => Ok(None),
+            written => written,
+        }
+    }
+
+    /// Writes the word `arg`; `--` ends the flags, and so does any word
+    /// unless flags reach anywhere.
+    fn word(&mut self, arg: OsString) -> Step {
+        let ends = arg == "--" || self.reach != Reach::Anywhere;
+        self.expanded.push(arg);
+        if ends { Step::End } else { Step::Next }
+    }
+
+    /// Whether `given` repeats a flag where flags come first, which ends
+    /// them.
+    fn ends_at(&self, given: &[Flag]) -> bool {
+        self.reach != Reach::Anywhere && repeats(&self.seen, given)
+    }
+
+    /// A repeated flag is the operand, as written: for exec, its command,
+    /// which `--` marks as one.
+    fn repeated(&mut self, arg: OsString) -> Step {
+        if self.reach == Reach::Leading {
+            self.expanded.push("--".into());
+        }
+        self.expanded.push(arg);
+        Step::End
+    }
+
+    /// Writes `flag` long, and its value from `rest` when it takes one; only
+    /// the `last` flag of a cluster can.
+    fn flag(
+        &mut self,
+        flag: Flag,
+        last: bool,
+        rest: &mut impl Iterator<Item = OsString>,
+    ) -> Result<(), FlagError> {
+        self.expanded.push(flag.long.into());
+        if flag.value.is_some() {
+            let value = rest.next().filter(|_| last);
+            self.expanded
+                .push(value.ok_or(FlagError::MissingValue(flag))?);
+        }
+        Ok(())
+    }
 }
 
 /// `flag` as `arg` writes it: its long form, or its short one.
@@ -218,23 +304,40 @@ fn repeats(seen: &[Flag], given: &[Flag]) -> bool {
 /// The flags `arg` writes, in order, or none when it is a word: not a `-`
 /// followed by at least one more character, or `--`.
 fn written_flags(flags: &[Flag], arg: &OsString) -> Result<Option<Vec<Flag>>, FlagError> {
-    let bytes = arg.as_encoded_bytes();
-    if bytes.len() < 2 || bytes[0] != b'-' || arg == "--" {
+    if !is_flag_word(arg) {
         return Ok(None);
     }
-    let unknown = || FlagError::Unknown(arg.to_string_lossy().into_owned());
-    let text = arg.to_str().ok_or_else(unknown)?;
-    if text.starts_with("--") {
-        let flag = flags.iter().find(|flag| flag.long == text);
-        return flag.map(|flag| Some(vec![*flag])).ok_or_else(unknown);
+    let text = arg
+        .to_str()
+        .ok_or_else(|| FlagError::Unknown(arg.to_string_lossy().into_owned()))?;
+    match text.strip_prefix("--") {
+        Some(_) => long_flag(flags, text),
+        None => short_flags(flags, &text[1..]),
     }
-    text[1..]
+    .map(Some)
+}
+
+/// A `-` and at least one character more, other than `--`.
+fn is_flag_word(arg: &OsString) -> bool {
+    let bytes = arg.as_encoded_bytes();
+    bytes.len() > 1 && bytes[0] == b'-' && arg != "--"
+}
+
+/// The flag `--long` writes.
+fn long_flag(flags: &[Flag], text: &str) -> Result<Vec<Flag>, FlagError> {
+    let flag = flags.iter().find(|flag| flag.long == text);
+    flag.map(|flag| vec![*flag])
+        .ok_or_else(|| FlagError::Unknown(text.to_owned()))
+}
+
+/// The flags each letter of a cluster such as `kd` writes.
+fn short_flags(flags: &[Flag], letters: &str) -> Result<Vec<Flag>, FlagError> {
+    letters
         .chars()
         .map(|short| {
             let flag = flags.iter().find(|flag| flag.short == short);
             flag.copied()
                 .ok_or_else(|| FlagError::Unknown(format!("-{short}")))
         })
-        .collect::<Result<_, _>>()
-        .map(Some)
+        .collect()
 }

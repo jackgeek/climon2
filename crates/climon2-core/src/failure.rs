@@ -63,13 +63,26 @@ impl From<io::Error> for Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}", one_line(&self.message))?;
-        if let Some(logs) = &self.logs {
-            write!(out, " (logs: {})", one_line(&logs.to_string_lossy()))?;
+        self.write_logs(out)?;
+        self.write_hint(out)
+    }
+}
+
+impl Failure {
+    /// ` (logs: …)`, when logs recorded the failure.
+    fn write_logs(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.logs {
+            Some(logs) => write!(out, " (logs: {})", one_line(&logs.to_string_lossy())),
+            None => Ok(()),
         }
-        if let Some(Hint(hint)) = &self.hint {
-            write!(out, "\n{hint}")?;
+    }
+
+    /// The hint on the lines after, as climon2 wrote it.
+    fn write_hint(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.hint {
+            Some(Hint(hint)) => write!(out, "\n{hint}"),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
