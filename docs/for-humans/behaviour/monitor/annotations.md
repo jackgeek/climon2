@@ -1,9 +1,13 @@
-# Monitor annotations drawer
+# Monitor annotations editor
 
 **Agreed specification, not implemented**, from
 [Specify the annotations drawer](https://github.com/jackgeek/climon2/issues/613),
-part of the redesigned monitor interface whose design record is
-[`docs/tui/`](../../../tui/README.md). [Chrome](chrome.md) defines drawers,
+amended by the
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
+which moved the editing from a drawer at the bottom of the host into the
+status drawer. It is part of the redesigned monitor interface
+whose design record is [`docs/tui/`](../../../tui/README.md).
+[Chrome](chrome.md) defines drawers, the status drawer and the status bar,
 chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
 elements and what session commands act on; [toasts](toasts.md) and the
 [sessions drawer](sessions-drawer.md) say where names and colours show.
@@ -17,15 +21,18 @@ A session's [annotations](../../../../GLOSSARY.md#annotations) are its
 sends every change to each connection that selected the `annotations-v1`
 family; a client changes them with
 [Set annotations](../../protocol/daemon-client/request-set-annotations.md),
-which also gives the limits. The **annotations drawer** is where the user edits
-them. Each of its three parts is a **field**; a field's **draft** is what the
-user has typed but not yet saved.
+which also gives the limits. The **annotations editor** is where the user
+edits them: the [status drawer](chrome.md#the-status-drawer), or the status
+bar, grown downward to hold them. Each of its three parts is a **field**; a
+field's **draft** is what the user has typed but not yet saved.
 
 ## Opening
 
-The drawer opens on one session, chosen as for every session command: the
+The editor opens on one session, chosen as for every session command: the
 highlighted row while the sessions drawer has focus, otherwise the selected
-session. With none, its commands are unavailable.
+session. With none, its commands are unavailable. On a host under 5 rows
+they are unavailable too, with the reason `Host too small`, shown in the
+[command palette](keys.md#command-palette) as any unavailable command is.
 
 | Command | Default keys | Opens on |
 |---|---|---|
@@ -34,20 +41,30 @@ session. With none, its commands are unavailable.
 | Colour session | prefix `C` | The colour |
 | Edit session note | prefix `N` | The note |
 
-It slides up from the bottom and fades the cells it covers; with animations
-off it appears at once. It is modal and covers the session, which is not
-[viewed](../../../../GLOSSARY.md#status-and-attention) while it is open.
+The status drawer, or the status bar, slides down over the session to make
+room for the fields, fading the cells it covers; with animations off it
+appears at once. The session keeps its size: the editor covers it and never
+shrinks it. The editor is modal, and the session is not
+[viewed](../../../../GLOSSARY.md#status-and-attention) while it is open. While
+[every drawer is hidden](chrome.md#hiding-every-drawer), opening the editor
+brings the drawers back first, as any command that opens a drawer does.
 
 ## Layout
 
-Full width at the bottom of the host; an open sessions drawer ends above it.
-With chrome on it has a rounded border in the session's colour, or bright
-black without one, with ` annotations: <label> ` set into the top border, the
-label being that session's `name • title`. With chrome off it has no frame and
-sits on the drawer tint.
+Full width, at the top of the host. The status drawer's own row stays at the
+top, and the fields appear beneath it; an open sessions drawer starts below
+the editor.
+
+**With chrome on**, the fields sit inside the status drawer's rounded border,
+which grows downward around them. The border is in the session's colour, or
+bright black without one, and its title becomes ` annotations: <label> `, the
+label being that session's `name • title`. The border shows only that title:
+the [command-palette hint](chrome.md#the-status-drawer) leaves it while the
+editor is open, and returns when the editor closes.
 
 ```text
 ╭─ annotations: api • vim notes.txt ─────────────────────────────────────╮
+│ Running              Controlling       Direct                          │
 │ Name   api                                                             │
 │ Colour ▌∅ ▌▌▌▌▌▌ ▌▌▌▌▌▌  cyan                                          │
 │ ─────────────────────────────────────────────────────────────────────  │
@@ -58,14 +75,33 @@ sits on the drawer tint.
 ╰────────────────────────────────────────────────────────────────────────╯
 ```
 
-1. `Name`, then the name field, one line.
-2. `Colour`, then the colour picker.
-3. A `─` separator in bright black.
-4. The note, at least 3 lines. The drawer grows with the note up to half the
-   host's height; beyond that the note scrolls inside it.
-5. The message line, only while there is a message.
+1. The status drawer's inside row, as [chrome](chrome.md#the-status-drawer)
+   describes it.
+2. `Name`, then the name field, one line.
+3. `Colour`, then the colour picker.
+4. A `─` separator in bright black.
+5. The note, 3 lines, or fewer when the cap below leaves less room, but never
+   fewer than one. The editor grows with the note up to half the host's
+   height; beyond that the note scrolls inside it.
+6. The message line, only while there is a message.
 
 The labels are in the default foreground, in a 7-cell column.
+
+The half-height cap limits only the note. The status row, `Name`, `Colour`
+and the separator always show, even where they alone take more than half the
+host; the note grows into the space left, up to half the host's height, then
+scrolls.
+
+**With chrome off**, the status bar stays as it is, and the fields sit below
+it on the drawer [tint](chrome.md#chrome-on-and-off), with no frame. Where the
+tint cannot be made, a `─` edge in bright black runs along the bottom of the
+fields.
+
+**On a small host**, under 8 rows, where the status bar shows even with
+chrome on, the editor opens below the bar as it does with chrome off. It
+takes up to the host's height minus one row, and the note shrinks to one line
+that scrolls inside it. Under 5 rows the editor does not open: its commands
+are unavailable, as [opening](#opening) says.
 
 ## The colour picker
 
@@ -74,7 +110,7 @@ yellow, blue, magenta, cyan, white, then the bright variant of each. The current
 choice is bracketed and its name follows the swatches.
 
 Left and Up go back, Right and Down go forward, wrapping from bright white to
-none and back. While the user cycles, the drawer's border previews the colour;
+none and back. While the user cycles, the editor's border previews the colour;
 nothing is sent until the field is saved. A click on a swatch chooses it.
 
 ## Keys
@@ -91,15 +127,15 @@ nothing is sent until the field is saved. A click on a swatch chooses it.
 | | PageUp, PageDown | Scroll the note |
 | Any | Tab, Shift+Tab | Save the field being left and move to the next or previous |
 | | `Ctrl+R` (Revert field) | Restores the field's value from when it was focused |
-| | Escape | Saves the focused field and closes |
+| | Escape | Saves the focused field and closes the editor |
 
 A click on a field focuses it, saving the one being left. A click outside the
-drawer does nothing. Of the other commands, only `exit` and the attention jump
-act while it is open: both save the focused field first, then close the drawer.
+editor does nothing. Of the other commands, only `exit` and the attention jump
+act while it is open: both save the focused field first, then close the editor.
 
 ## Saving
 
-A field is saved when focus leaves it and when the drawer closes. Saving
+A field is saved when focus leaves it and when the editor closes. Saving
 sends only that field. A field left unchanged sends nothing. Text is saved
 exactly as typed, with no trimming; a cleared field is saved as unset.
 
@@ -114,7 +150,7 @@ between fields.
 
 **A failed save** keeps the draft and the focus on that field, and the message
 line shows the error, naming the field, never its value. Escape then shows
-`Not saved. Esc again discards it`; a second Escape closes the drawer and
+`Not saved. Esc again discards it`; a second Escape closes the editor and
 discards the draft.
 
 **A change from elsewhere.** When the focused field changes on another
@@ -124,7 +160,7 @@ field restores the new value. Fields not being edited update in place.
 
 ## Read-only
 
-The drawer opens read-only when the session's daemon lacks `annotations-v1`,
+The editor opens read-only when the session's daemon lacks `annotations-v1`,
 the session has ended or it is not connected. Tab still moves between fields,
 but nothing can be edited, and the message line says why:
 
@@ -139,11 +175,13 @@ discards it.
 
 ## Closing
 
-Escape, `exit` and the attention jump close the drawer. Any acknowledgement
-the session was waiting for happens once it is ready and unobstructed, as when
-the large sessions drawer closes.
+Escape, `exit` and the attention jump close the editor: the status drawer, or
+the status bar, slides back up to its usual size, uncovering the session, and
+the command-palette hint returns to the drawer's border. Any
+acknowledgement the session was waiting for happens once it is ready and
+unobstructed, as when the large sessions drawer closes.
 
 ## Acceptance
 
 ANN-01 to ANN-08 in the
-[acceptance matrix](acceptance.md#annotations-drawer-redesigned-interface).
+[acceptance matrix](acceptance.md#annotations-editor-redesigned-interface).

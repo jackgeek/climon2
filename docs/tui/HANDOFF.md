@@ -30,7 +30,7 @@ planning; this handoff does not restate them.
 | File | Decides |
 |---|---|
 | [colours.md](colours.md) | Palette, state colours, colour queries, monochrome |
-| [drawers.md](drawers.md) | Status, sessions and annotations drawers; chrome on and off; animation |
+| [drawers.md](drawers.md) | Status and sessions drawers, and the annotations editor grown from the status drawer; chrome on and off; animation |
 | [keyboard.md](keyboard.md) | Key modes, commands, kitty protocol, palette, remapping |
 | [annotations.md](annotations.md) | Session name, colour and note, and `annotations-v1` |
 | [terminal-queries.md](terminal-queries.md) | Host queries, replies, the kitty flag and key re-encoding |
@@ -90,8 +90,10 @@ the owner, before the code that depends on it:
   `monitor-preferences.toml` and `keybindings.toml` replacing the JSON files.
   The config file itself becomes `config.toml`
   ([its own issue](https://github.com/jackgeek/climon2/issues/644)).
-- **Done:** the [annotations drawer specification](../for-humans/behaviour/monitor/annotations.md)
-  with ANN-01 to ANN-08.
+- **Done:** the [annotations editor specification](../for-humans/behaviour/monitor/annotations.md)
+  with ANN-01 to ANN-08. The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
+  moved it from a bottom drawer into the status drawer, which grows downward
+  to hold it; there is no bottom drawer.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single
   palette hint.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
@@ -131,7 +133,7 @@ run in parallel. Publish them following `docs/agents/issue-tracker.md`.
 6. The large sessions drawer with search, replacing the selector. The key
    bindings screen, remapping and `keybindings.toml`.
 7. `annotations-v1` in the daemon, client library and native record. Then the
-   annotations drawer. Then relay support.
+   annotations editor. Then relay support.
 8. Hide all drawers, the chrome toggle and drawer tint, the first-run toast,
    and the saved mode, width, drawer state, chrome and hidden state, in the
    TOML files the monitor saves. Today's `monitor-preferences.json` is no
