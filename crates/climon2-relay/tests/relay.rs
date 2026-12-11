@@ -562,7 +562,7 @@ fn a_relay_listens_on_an_ipv4_and_an_ipv6_address_together() {
     assert_eq!(shown.len(), 2, "{shown:?}");
     assert!(shown[0].is_ipv4() && shown[1].is_ipv6(), "{shown:?}");
     for address in &shown {
-        TcpStream::connect_timeout(address, TIMEOUT).expect("every address is listened on");
+        TcpStream::connect(address).expect("every address is listened on");
     }
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);

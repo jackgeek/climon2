@@ -193,7 +193,7 @@ fn every_listener_is_handed_over_with_the_lock() {
         .collect();
     let early: Vec<_> = addresses
         .iter()
-        .map(|address| TcpStream::connect_timeout(address, WAIT).unwrap())
+        .map(|address| TcpStream::connect(address).unwrap())
         .collect();
     let mut command = Command::new("/bin/true");
     Handover::new(listeners, lock).pass(&mut command).unwrap();
