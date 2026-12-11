@@ -65,6 +65,17 @@ pub(crate) enum Spot {
     Hint,
 }
 
+impl Spot {
+    /// The command a click on this part runs.
+    pub(crate) fn command(self) -> Command {
+        Command::Consumer(match self {
+            Self::Label => ConsumerCommand::Annotations,
+            Self::Links => ConsumerCommand::Links,
+            Self::Hint => ConsumerCommand::Palette,
+        })
+    }
+}
+
 impl Item {
     fn new(text: impl Into<String>, width: Width) -> Self {
         Self {
@@ -166,16 +177,22 @@ fn draw(buffer: &mut Buffer, area: Rect, items: &[Item], alone: bool) -> Vec<(Sp
         };
         let x = area.x + x;
         let (end, _) = buffer.set_stringn(x, area.y, &text, cells.into(), Style::new());
-        let width = end - x;
-        let area = Rect::new(x, area.y, width, 1);
-        if alone && item.style != Style::new() {
-            theme::restyle(buffer, area, item.style);
-        } else {
-            buffer.set_style(area, item.style);
-        }
+        let area = Rect::new(x, area.y, end - x, 1);
+        styled(buffer, area, item.style, alone);
         spots.extend(item.spot.map(|spot| (spot, area)));
     }
     spots
+}
+
+/// Gives the cells `area` of an item `style`: restyled alone on a reversed
+/// row, where an item with a style of its own replaces the row's, and
+/// patched over the row's style otherwise.
+fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
+    if alone && style != Style::new() {
+        theme::restyle(buffer, area, style);
+    } else {
+        buffer.set_style(area, style);
+    }
 }
 
 impl Status<'_> {
@@ -355,6 +372,18 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         status.bar(&mut buffer, area, (Theme::new(None), None));
         rows(&buffer).remove(0)
+    }
+
+    /// CHR-06 (pure supplement; chrome.md, "Mouse"): a click on the label
+    /// opens the annotations editor, on the links slot the links dialog
+    /// and on the hint the command palette.
+    #[test]
+    fn each_spot_opens_its_own_element() {
+        let opens = |spot: Spot| spot.command();
+        let consumer = Command::Consumer;
+        assert_eq!(opens(Spot::Label), consumer(ConsumerCommand::Annotations));
+        assert_eq!(opens(Spot::Links), consumer(ConsumerCommand::Links));
+        assert_eq!(opens(Spot::Hint), consumer(ConsumerCommand::Palette));
     }
 
     /// CHR-01 and CHR-13 (pure supplement; chrome.md, "The status

@@ -144,12 +144,7 @@ impl Interface {
     /// nothing and never reaches the session.
     fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) -> Option<Ending> {
         let spot = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click)?;
-        let command = match spot {
-            Spot::Label => ConsumerCommand::Annotations,
-            Spot::Links => ConsumerCommand::Links,
-            Spot::Hint => ConsumerCommand::Palette,
-        };
-        self.command(Command::Consumer(command))
+        self.command(spot.command())
     }
 
     /// A vertical wheel notch, with no modal open, scrolls the selected
@@ -614,6 +609,36 @@ mod tests {
             let handled = HANDLERS.iter().any(|(each, _)| *each == consumer);
             assert_eq!(handled, keys::offered(command), "{command:?}");
         }
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// CHR-06 (Monitor supplement, #855): a click on the status drawer's
+    /// palette hint opens the command palette; a wheel notch there, or a
+    /// click on the drawer's border, does nothing.
+    #[test]
+    fn chr_06_a_click_on_the_drawers_hint_opens_the_palette() {
+        use crate::screen::Spot;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        interface.show().unwrap();
+        let screen = &interface.device.screen;
+        let cols = screen.desire().unwrap().cols;
+        let hint = (0..cols)
+            .find(|&column| screen.on_status((column, 0)) == Some(Some(Spot::Hint)))
+            .unwrap();
+        let report = |code: u8, column: u16, row: u16| {
+            format!("\x1b[<{code};{};{}M", column + 1, row + 1).into_bytes()
+        };
+        assert_eq!(interface.input(&report(64, hint, 0)).unwrap(), None);
+        assert_eq!(interface.input(&report(0, 0, 2)).unwrap(), None);
+        assert!(!interface.device.palette.is_open());
+        assert_eq!(interface.input(&report(0, hint, 0)).unwrap(), None);
+        assert!(interface.device.palette.is_open());
         interface.collected();
         interface.show().unwrap();
     }
