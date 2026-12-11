@@ -467,3 +467,42 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     assert_released(&package, &mut kitty, 0);
     finish(&package);
 }
+
+/// KEY-08 (Monitor, #854): the key bindings screen's header says whether
+/// the host's keys are enhanced: Legacy keys on a host that answers no
+/// `CSI ? u`, Enhanced keys on a kitty host.
+#[test]
+fn key_08_the_key_bindings_screen_says_whether_keys_are_enhanced() {
+    let package = Package::new();
+    configure(&package, "");
+    recording(&package);
+
+    let mut legacy = monitor(&package, "", Options::default());
+    controlling(&legacy);
+    legacy.send("\x1d?").unwrap();
+    shows(&legacy, "Legacy keys", |screen| {
+        screen.contains("Legacy keys")
+    });
+    // A focus report releases the lone Escape a legacy host sends.
+    legacy.send("\x1b\x1b[I").unwrap();
+    shows(&legacy, "the screen closed", |screen| {
+        !screen.contains("Legacy keys")
+    });
+    legacy.send("\x1dx").unwrap();
+    assert_released(&package, &mut legacy, 0);
+
+    let mut kitty = monitor(&package, "", kitty_host());
+    controlling(&kitty);
+    logged(&package, "host queries answered kitty=true");
+    kitty.send("\x1b[93;5u?").unwrap();
+    shows(&kitty, "Enhanced keys", |screen| {
+        screen.contains("Enhanced keys")
+    });
+    kitty.send("\x1b[27u").unwrap();
+    shows(&kitty, "the screen closed", |screen| {
+        !screen.contains("Enhanced keys")
+    });
+    kitty.send("\x1b[93;5ux").unwrap();
+    assert_released(&package, &mut kitty, 0);
+    finish(&package);
+}

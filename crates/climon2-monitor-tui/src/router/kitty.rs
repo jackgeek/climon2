@@ -376,6 +376,25 @@ mod tests {
         assert_eq!(router.read(b"\x1b[27u"), [Routed::Key(Key::Escape)]);
     }
 
+    /// KEY-09 (pure input-router supplement, #853): on a kitty host the key
+    /// bindings screen captures the key the host names, which legacy bytes
+    /// cannot tell apart: Ctrl+Shift+S is not Ctrl+S, Alt+X is one key, and
+    /// Escape, which cancels, is Escape.
+    #[test]
+    fn key_09_a_capture_on_a_kitty_host_gets_the_key_the_host_names() {
+        let mut router = kitty("Ctrl+]");
+        router.capture(true);
+        let named = |name| Some(climon2_monitor::command::Key::parse(name).unwrap());
+        assert_eq!(
+            router.read(b"\x1b[115;6u\x1b[120;3u\x1b[27u"),
+            [
+                Routed::Captured(Key::Bytes(b"\x13".to_vec()), named("Ctrl+Shift+S")),
+                Routed::Captured(Key::Bytes(b"\x1bx".to_vec()), named("Alt+X")),
+                Routed::Captured(Key::Escape, None),
+            ]
+        );
+    }
+
     /// KEY-03 (pure input-router supplement): with `Ctrl+[` as the prefix
     /// on a kitty host, `Ctrl+[` is the prefix and Escape is Escape, which
     /// closes a modal; the prefix then Escape sends both; the legacy Alt

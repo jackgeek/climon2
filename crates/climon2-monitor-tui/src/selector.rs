@@ -183,7 +183,8 @@ impl Selector {
             | Routed::Rest(_)
             | Routed::Focus(_)
             | Routed::Colour(_)
-            | Routed::Answer(_) => None,
+            | Routed::Answer(_)
+            | Routed::Captured(..) => None,
         }
     }
 
