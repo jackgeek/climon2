@@ -18,8 +18,8 @@ use std::fs;
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, host_name, hub_monitor, hub_monitor_with, kept, leave,
-        links, links_file, lists, pair, pair_piped, rename,
+        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_with, host_name, kept,
+        leave, links, links_file, lists, pair, pair_piped, rename,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -186,7 +186,7 @@ fn names(hub: &Package) -> Vec<String> {
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
     let local = kept(&hub, &["/bin/sleep", "123"]);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
     let empty = open(&mut monitor);
     assert_eq!(
@@ -241,7 +241,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     };
     let addresses: Vec<_> = (0..5).map(address).collect();
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(
         &mut monitor,
         &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
@@ -388,7 +388,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
     paired(&hub, &pi);
     rename(&hub, &["yak", "pi"]);
     let address = yak.listen().to_string();
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["yak", RELAYED], &["pi", "pi-cmd"]]);
     open(&mut monitor);
 
@@ -479,7 +479,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let unreachable = nothing.local_addr().unwrap().to_string();
     drop(nothing);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     open(&mut monitor);
     let failures = [
         (
@@ -591,7 +591,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     rename(&hub, &["yak", "held"]);
     let slow = serde_json::json!({"limits": {"retry":
         {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-    let mut monitor = hub_monitor_with(&hub, slow);
+    let mut monitor = framed_monitor_with(&hub, slow);
     open(&mut monitor);
     let proxied = proxy.address().to_string();
     row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
@@ -655,7 +655,7 @@ fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
         })
         .collect();
     rename(&hub, &["older", "newer", "malformed"]);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     open(&mut monitor);
     for (name, shown) in [
         ("older", "0.0.1"),
@@ -685,7 +685,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     rename(&hub, &["slow"]);
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = silent.local_addr().unwrap().to_string();
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["slow", "slow-cmd"]]);
     open(&mut monitor);
     monitor.send("d").unwrap();

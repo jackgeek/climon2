@@ -27,8 +27,8 @@ use std::{
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_with, kept, leave, links as links_folder,
-        links_file, lists, pair, pair_piped, piped, says, strip, times,
+        RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
+        links as links_folder, links_file, lists, pair, pair_piped, piped, says, strip, times,
     },
     scripted,
 };
@@ -250,7 +250,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     let host = host_name();
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&[&host, RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
@@ -297,7 +297,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
 fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     pair(&hub, &mut relay);
     lists(&mut monitor, &[&[&host_name(), RELAYED]]);
     relay.wait_for(LINKED);
@@ -320,7 +320,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     let session = local(&hub);
     let mut relay = RelayHome::start();
     let host = host_name();
-    let mut monitors = [hub_monitor(&hub), hub_monitor(&hub)];
+    let mut monitors = [framed_monitor(&hub), framed_monitor(&hub)];
     pair(&hub, &mut relay);
     for monitor in &mut monitors {
         lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
@@ -386,8 +386,8 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let mut relay = RelayHome::start();
     let host = host_name();
     let address = relay.listen().to_string();
-    let mut first = hub_monitor(&hub);
-    let mut second = hub_monitor(&hub);
+    let mut first = framed_monitor(&hub);
+    let mut second = framed_monitor(&hub);
     for monitor in [&mut first, &mut second] {
         // No relay is remembered yet, so no machine column says `local`.
         lists(monitor, &[&[RELAYED]]);
@@ -483,8 +483,8 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     pair(&hub, &mut relay);
     silent(&c2(&hub, &["m", "e", &host_name(), "--name", "yak"]));
     let address = relay.listen().to_string();
-    let mut first = hub_monitor(&hub);
-    let mut second = hub_monitor(&hub);
+    let mut first = framed_monitor(&hub);
+    let mut second = framed_monitor(&hub);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["yak", RELAYED]]);
         open(monitor);
@@ -659,14 +659,14 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     left_behind(&leftover[1], "pid 1");
     assert_eq!(listed(&hub).remove(0), stored);
 
-    let mut quick = hub_monitor(&hub);
+    let mut quick = framed_monitor(&hub);
     lists(&mut quick, &[&[RELAYED]]);
     let quick_pid = hub.pid_of("climon2-monitor");
     // It waits an hour to dial again, so no slow machine sees it link
     // before the test is done with it.
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
-    let mut patient = hub_monitor_with(&hub, slow);
+    let mut patient = framed_monitor_with(&hub, slow);
     lists(&mut patient, &[&[RELAYED]]);
     let linked = |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
     let both = monitors_until(&hub, |monitors| {
@@ -817,7 +817,7 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     // before the test is done with it.
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
-    let mut monitor = hub_monitor_with(&hub, slow);
+    let mut monitor = framed_monitor_with(&hub, slow);
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.

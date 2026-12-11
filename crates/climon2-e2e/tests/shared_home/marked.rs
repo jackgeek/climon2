@@ -65,7 +65,7 @@ fn home_09_a_linked_monitor_keeps_its_link_through_the_mark_until_the_relays_clo
     let output = pair_piped(&hub, &relay.address().to_string(), &pin, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     rename(&hub, &["yak"]);
-    let mut monitor = hub_monitor_in(&hub, json!({}), &[]);
+    let mut monitor = framed_monitor_in(&hub, json!({}), &[]);
     dialog_says(&mut monitor, "yak", "Linked", "P Pair  D Disconnect");
     says(&hub, "monitor", "relay linked", 1);
 

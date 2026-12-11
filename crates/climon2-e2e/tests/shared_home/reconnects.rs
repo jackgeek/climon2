@@ -11,7 +11,7 @@ use super::{
 use crate::support::{
     TIMEOUT,
     library::archive,
-    pair::{RelayHome, hub_monitor_in, leave, links_file, says},
+    pair::{RelayHome, framed_monitor_in, leave, links_file, says},
 };
 use climon2_test_term::Terminal;
 use serde_json::json;
@@ -105,7 +105,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         &hub,
         &["monitor", "edit", "yak", "--address", &silent_address],
     );
-    let mut monitor = hub_monitor_in(&hub, json!({}), &still.hook());
+    let mut monitor = framed_monitor_in(&hub, json!({}), &still.hook());
 
     let dial = silent.dialled();
     let address = relay.listen().to_string();
