@@ -284,3 +284,43 @@ fn chr_06_a_click_on_the_drawer_never_reaches_the_session() {
     exited(terminal);
     finished(&package);
 }
+
+/// CHR-14 (Monitor, #856): `tui.status_bar.items` drives both the status
+/// drawer and the status bar: the items listed show in the list's order,
+/// three spaces apart, at their set widths, the label and the hint in the
+/// drawer's top border on the left and the right, and the items left out
+/// (control, error) are hidden.
+#[test]
+fn chr_14_the_status_bar_items_drive_the_drawer_and_the_bar() {
+    let package = Package::new();
+    configure(&package, "");
+    let config = package.isolation.climon2_home().join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(
+        "[[tui.status_bar.items]]\nitem = \"key_mode\"\n\
+         [[tui.status_bar.items]]\nitem = \"status\"\nwidth = 12\n\
+         [[tui.status_bar.items]]\nitem = \"palette_hint\"\n\
+         [[tui.status_bar.items]]\nitem = \"label\"\nwidth = \"5%\"\n",
+    );
+    fs::write(&config, text).unwrap();
+    session(&package, false);
+    let mut terminal = monitor(&package, ROWS);
+    let inner = usize::from(COLS) - 2;
+    let slots = format!("{:<6}   {:<12}", "Direct", " Running ");
+    let drawer = [
+        format!("╭─ Alpha {} {HINT} ─╮", "─".repeat(inner - 27)),
+        format!("│ {slots:<width$} │", width = inner - 2),
+        format!("╰{}╯", "─".repeat(inner)),
+    ];
+    rows_are(&terminal, &drawer);
+    sized(&package, &terminal, ROWS - 3);
+    palette(&mut terminal, "Toggle chrome");
+    let bar = format!("{slots}   {HINT}   {:<6}", "Alpha");
+    rows_are(
+        &terminal,
+        &[format!("{bar:<width$}", width = usize::from(COLS))],
+    );
+    sized(&package, &terminal, ROWS - 1);
+    exited(terminal);
+    finished(&package);
+}
