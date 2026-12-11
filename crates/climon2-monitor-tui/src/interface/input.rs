@@ -1,6 +1,7 @@
 //! Host input for the terminal interface: keys, pastes and mouse reports,
 //! the commands they run and the modal elements they reach.
 use super::*;
+use screen::Spot;
 
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
@@ -91,6 +92,7 @@ impl Interface {
             let area = Area {
                 cols: taking.cols,
                 rows: taking.rows,
+                top: self.device.screen.origin(),
             };
             (&taking.target, area)
         });
@@ -120,15 +122,37 @@ impl Interface {
     }
 
     /// A mouse report the interface keeps: one the shown toast took is its
-    /// own, never selecting, acquiring or acknowledging; any other scrolls
-    /// a selected read-only history with no modal open (#116), or goes to
-    /// the open modal.
+    /// own, never selecting, acquiring or acknowledging; with no modal open,
+    /// one on the status drawer or bar is its own (CHR-06), and any other
+    /// scrolls a selected read-only history (#116); otherwise it goes to the
+    /// open modal.
     fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<()> {
         if toasted {
             return Ok(());
         }
+        let status = self.device.screen.on_status(mouse.host_cell());
+        if let Some(spot) = status.filter(|_| !self.device.covered()) {
+            self.status_click(mouse, spot);
+            return Ok(());
+        }
         self.inspect(mouse);
         self.modal(&Routed::Mouse(mouse))
+    }
+
+    /// A report on the status drawer or bar (chrome.md, "Mouse"): a click on
+    /// the label opens the annotations editor, on the links slot the links
+    /// dialog and on the hint the command palette; anything else does
+    /// nothing and never reaches the session.
+    fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) {
+        let Some(spot) = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click) else {
+            return;
+        };
+        let command = match spot {
+            Spot::Label => ConsumerCommand::Annotations,
+            Spot::Links => ConsumerCommand::Links,
+            Spot::Hint => ConsumerCommand::Palette,
+        };
+        self.command(Command::Consumer(command));
     }
 
     /// A vertical wheel notch, with no modal open, scrolls the selected
@@ -242,9 +266,33 @@ impl Interface {
         self.device.introduction.choose(choice);
     }
 
+    /// Turns chrome or hidden drawers on or off, saves it, and resizes the
+    /// selected session to the area that leaves it (CHR-03, CHR-04).
+    fn toggle(&mut self, switch: preferences::Switch) {
+        let chrome = self.device.chrome();
+        let on = match switch {
+            preferences::Switch::Chrome => !chrome.on,
+            _ => !chrome.hidden,
+        };
+        self.device
+            .introduction
+            .choose(preferences::Choice::Switch(switch, on));
+        self.device.screen.chrome(self.device.chrome());
+        self.ask(library::Action::Drive(Drive::Resize));
+    }
+
+    /// A command that opens a drawer first brings back every hidden one
+    /// (CHR-04).
+    fn unhide(&mut self) {
+        if self.device.chrome().hidden {
+            self.toggle(preferences::Switch::DrawersHidden);
+        }
+    }
+
     /// Opens the selector, which stands for the large sessions drawer
-    /// until #858 replaces it.
+    /// until #858 replaces it, bringing back any hidden drawer first.
     fn session_list(&mut self) {
+        self.unhide();
         let area = self.device.screen.menu();
         let rows = self.monitor.rows();
         self.device
@@ -411,7 +459,7 @@ type Handler = fn(&mut Interface) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 7] = [
+const HANDLERS: [(ConsumerCommand, Handler); 9] = [
     (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
     (ConsumerCommand::DirectMode, |interface| {
         interface.switch(KeyMode::Direct);
@@ -435,6 +483,14 @@ const HANDLERS: [(ConsumerCommand, Handler); 7] = [
     }),
     (ConsumerCommand::SendPrefix, |interface| {
         interface.send_prefix();
+        None
+    }),
+    (ConsumerCommand::Chrome, |interface| {
+        interface.toggle(preferences::Switch::Chrome);
+        None
+    }),
+    (ConsumerCommand::HideDrawers, |interface| {
+        interface.toggle(preferences::Switch::DrawersHidden);
         None
     }),
 ];
@@ -497,6 +553,54 @@ mod tests {
             let handled = HANDLERS.iter().any(|(each, _)| *each == consumer);
             assert_eq!(handled, keys::offered(command), "{command:?}");
         }
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// CHR-03 and CHR-04 (#855): Toggle chrome switches between the status
+    /// drawer and the status bar, and Hide all drawers gives the session
+    /// the whole host, each saved at once; Toggle chrome while hidden saves
+    /// the choice and leaves the drawers hidden; a second hide, or opening
+    /// the sessions list, brings them back as they were. Hiding is
+    /// unavailable while a modal element is open.
+    #[test]
+    fn chr_04_toggle_chrome_and_hide_all_drawers_are_saved() {
+        use crate::screen::Top;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let chrome = Command::Consumer(ConsumerCommand::Chrome);
+        let hide = Command::Consumer(ConsumerCommand::HideDrawers);
+        let state = |interface: &super::Interface| {
+            let choices = interface.device.introduction.preferences().choices();
+            let screen = &interface.device.screen;
+            let rows = screen.desire().map(|size| size.rows);
+            (screen.top(), rows, choices.chrome, choices.drawers_hidden)
+        };
+        assert_eq!(state(interface), (Top::Drawer, Some(9), true, false));
+        interface.command(chrome);
+        assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
+        interface.command(chrome);
+        assert_eq!(state(interface), (Top::Drawer, Some(9), true, false));
+        interface.command(hide);
+        assert_eq!(state(interface), (Top::Hidden, Some(12), true, true));
+        interface.command(chrome);
+        assert_eq!(state(interface), (Top::Hidden, Some(12), false, true));
+        interface.command(hide);
+        assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
+        interface.command(hide);
+        interface.input(b"\x1dg").unwrap();
+        assert!(interface.device.selector.is_open());
+        assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
+        interface.command(hide);
+        assert_eq!(state(interface).0, Top::Bar, "unavailable under a modal");
+        let saved = crate::preferences::Preferences::read(
+            &climon2_core::layout::HomeLayout::at(&home).unwrap(),
+        );
+        assert_eq!(saved.choices().chrome, false);
         interface.collected();
         interface.show().unwrap();
     }

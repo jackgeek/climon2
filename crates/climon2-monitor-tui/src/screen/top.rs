@@ -21,15 +21,7 @@ pub(super) fn top_row(buffer: &mut Buffer, top: Rect, text: &str) {
     buffer.set_stringn(top.x, top.y, text, top.width.into(), style);
 }
 
-/// What the top row of a selected session shows beside it.
-pub(super) struct Slots<'a> {
-    pub(super) error: Option<&'a str>,
-    /// The key mode's name.
-    pub(super) mode: &'a str,
-    pub(super) hint: Option<&'a str>,
-}
-
-/// The key mode's name in the top row (KEY-06).
+/// The key mode's name in the status drawer (KEY-06).
 pub(super) fn mode_name(mode: KeyMode) -> &'static str {
     match mode {
         KeyMode::Direct => "Direct",
@@ -37,48 +29,23 @@ pub(super) fn mode_name(mode: KeyMode) -> &'static str {
     }
 }
 
-/// The reversed top row of a selected session. Its status, control, key
-/// mode and any key hint have fixed-width slots at the right edge,
-/// separated by `|`, so none of them ever moves whatever the values. The
-/// label fills the cells they leave from the left, truncated with `…` when
-/// it overflows them (nothing marquees), and any error follows it in what
-/// the label leaves: the error is clipped first, and never squeezes out the
-/// label.
-pub(super) fn session_row(
-    buffer: &mut Buffer,
-    top: Rect,
-    (session, theme): (&Session<'_>, Theme),
-    Slots { error, mode, hint }: Slots<'_>,
-) {
-    let style = Style::new().reversed();
-    top_row(buffer, top, "");
-    let separator = SEPARATOR.width() as u16;
-    let slots = [
-        (session.status, STATUS_SLOT),
-        (control(session), CONTROL_SLOT),
-        (mode, MODE_SLOT),
-    ]
-    .into_iter()
-    .chain(hint.map(|hint| (hint, hint.width() as u16)));
-    let slots: Vec<_> = slots.collect();
-    let width: u16 = slots.iter().map(|(_, width)| separator + width).sum();
-    let room = top.width.saturating_sub(width);
-    let slots_start = top.x + room;
-    let mut x = slots_start;
-    for (text, slot) in slots {
-        buffer.set_stringn(x, top.y, SEPARATOR, usize::from(separator), style);
-        buffer.set_stringn(x + separator, top.y, text, usize::from(slot), style);
-        x += separator + slot;
-    }
-    // Only the status label's own cells take its state's style (#848).
-    let width = u16::try_from(session.status.width()).unwrap_or(u16::MAX);
-    let cells = Rect::new(slots_start + separator, top.y, width.min(STATUS_SLOT), 1);
-    theme::restyle(buffer, cells.intersection(top), theme.status(session.state));
-    let label = truncate(session.label, room.into());
-    let (end, _) = buffer.set_stringn(top.x, top.y, label, room.into(), style);
-    let left = usize::from(slots_start - end);
-    if let Some(error) = error.filter(|_| left > SEPARATOR.width()) {
-        buffer.set_stringn(end, top.y, format!("{SEPARATOR}{error}"), left, style);
+/// The label the status drawer shows: a remote session's starts with its
+/// `machine` and `: ` (chrome.md, "The top border").
+pub(super) fn labelled(machine: Option<&str>, label: &str) -> String {
+    machine.map_or_else(|| label.to_owned(), |machine| format!("{machine}: {label}"))
+}
+
+/// The control slot (chrome.md, "In each monitor state"): `History` while
+/// scrolled back, blank for a session not connected or ended, otherwise
+/// the control held.
+pub(super) fn control_slot<'a>(session: &Session<'a>) -> &'a str {
+    let shown = control(session);
+    let inactive = matches!(session.canvas, Canvas::NoContent(..) | Canvas::Retained(..))
+        || session.control == climon2_monitor::Control::Ended.label();
+    if inactive && shown != HISTORY {
+        ""
+    } else {
+        shown
     }
 }
 
@@ -99,166 +66,66 @@ mod tests {
     use climon2_monitor::{Control, SessionState};
     use climon2_vt::Model;
 
-    const HINT: &str = "Ctrl+] then s: sessions";
-
-    /// The top row of a selected session `width` cells wide, as text.
-    /// The key-mode slot takes 11 more cells than the top row had before
-    /// it (#851), which the row is given, so each label keeps its room.
-    fn top(width: u16, label: &str, control: &str, error: Option<&str>, hint: bool) -> String {
-        let area = Rect::new(0, 0, width + 11, 1);
-        let mut buffer = Buffer::empty(area);
-        let id = id();
-        let session = Session {
-            id: &id,
-            label,
-            status: "Unavailable",
-            state: SessionState::Unavailable,
-            control,
-            error,
-            canvas: Canvas::Nothing,
-        };
-        session_row(
-            &mut buffer,
-            area,
-            (&session, Theme::new(None)),
-            Slots {
-                error: session.error,
-                mode: "Direct",
-                hint: hint.then_some(HINT),
-            },
-        );
-        // The cell a wide character covers is never painted. Only the
-        // status label's cells are red and not reversed (#848).
-        let mut covered = false;
-        let mut text = String::new();
-        for cell in buffer.content() {
-            if !covered {
-                let label = (cell.fg, cell.modifier) == (Color::Red, Modifier::empty());
-                assert!(label || cell.modifier == Modifier::REVERSED, "{cell:?}");
-                text.push_str(cell.symbol());
-            }
-            covered = cell.symbol().width() > 1;
-        }
-        text
-    }
-
-    /// STA-09 (pure supplement, #848): in the reversed top row only the
-    /// status label's own cells take its state's colour and style; in
-    /// monochrome they keep bold and inverted with no colour.
-    #[test]
-    fn sta_09_the_top_rows_status_label_takes_its_states_style() {
-        let id = id();
-        let session = Session {
-            id: &id,
+    fn session<'a>(id: &'a SessionAt, control: &'a str, canvas: Canvas<'a>) -> Session<'a> {
+        Session {
+            id,
             label: "vim",
-            status: "Needs attention",
-            state: SessionState::NeedsAttention,
-            control: "Controlling",
+            status: "Running",
+            state: SessionState::Running,
+            control,
             error: None,
-            canvas: Canvas::Nothing,
-        };
-        let styled = |theme: Theme| {
-            let area = Rect::new(0, 0, 60, 1);
-            let mut buffer = Buffer::empty(area);
-            let slots = Slots {
-                error: None,
-                mode: "Prefixed",
-                hint: None,
-            };
-            session_row(&mut buffer, area, (&session, theme), slots);
-            let start = (0..60).find(|x| buffer[(*x, 0)].symbol() == "N").unwrap();
-            let style = |x: u16| (buffer[(x, 0)].fg, buffer[(x, 0)].modifier);
-            (
-                style(start - 1),
-                style(start),
-                style(start + 14),
-                style(start + 15),
-            )
-        };
-        let label = Modifier::BOLD | Modifier::REVERSED;
-        let row = (Color::Reset, Modifier::REVERSED);
-        let yellow = (Color::Yellow, label);
-        assert_eq!(styled(Theme::new(None)), (row, yellow, yellow, row));
-        let mono = Theme::new(Some(std::ffi::OsStr::new("1")));
-        let plain = (Color::Reset, label);
-        assert_eq!(styled(mono), (row, plain, plain, row));
-    }
-
-    /// Top row (owner decision 2026-11-14): status, control and the key
-    /// hint have fixed-width slots at the right edge, separated by `|`, so
-    /// no control word moves them or the label.
-    #[test]
-    fn status_and_control_keep_their_slots_whatever_the_control() {
-        let rows = [
-            "Paint           | Unavailable        | Acquiring       | Direct   | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Restoring       | Direct   | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Controlling     | Direct   | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Not controlling | Direct   | Ctrl+] then s: sessions",
-            "Paint           | Unavailable        | Ended           | Direct   | Ctrl+] then s: sessions",
-        ];
-        let controls = [
-            Control::Acquiring,
-            Control::Restoring,
-            Control::Controlling,
-            Control::NotControlling,
-            Control::Ended,
-        ];
-        for (control, row) in controls.into_iter().zip(rows) {
-            assert_eq!(top(80, "Paint", control.label(), None, true), row);
+            canvas,
         }
+    }
+
+    /// CHR-01 (pure supplement; chrome.md, "In each monitor state"): the
+    /// control slot shows the control held while acquiring, restoring,
+    /// controlling or on the placeholder, `History` once scrolled back, and
+    /// is blank for a session not connected, its retained history or a
+    /// final one.
+    #[test]
+    fn chr_01_the_control_slot_is_blank_unless_the_session_is_connected() {
+        fn shown(control: &str, canvas: Canvas<'_>) -> String {
+            control_slot(&session(&id(), control, canvas)).to_owned()
+        }
+        let mut model = model(4, 1, b"a\r\nb");
+        for control in [Control::Acquiring, Control::Restoring, Control::Controlling] {
+            assert_eq!(shown(control.label(), Canvas::Nothing), control.label());
+        }
+        let placeholder = Canvas::Placeholder(Placeholder::NotControlled);
+        assert_eq!(shown("Not controlling", placeholder), "Not controlling");
         assert_eq!(
-            top(60, "Paint", "Controlling", None, false),
-            "Paint                 | Unavailable        | Controlling     | Direct  "
+            shown("Not controlling", Canvas::NoContent("Starting", None)),
+            ""
+        );
+        assert_eq!(
+            shown("Not controlling", Canvas::Retained(model.view(), None)),
+            ""
+        );
+        assert_eq!(
+            shown(Control::Ended.label(), Canvas::View(model.view())),
+            ""
+        );
+        model.scroll(1);
+        assert_eq!(
+            shown("Not controlling", Canvas::Retained(model.view(), None)),
+            HISTORY
+        );
+        assert_eq!(
+            shown(Control::Ended.label(), Canvas::View(model.view())),
+            HISTORY
         );
     }
 
-    /// Top row (owner decision 2026-11-14): an error follows the label in
-    /// what the label leaves and is clipped first; a long label is never
-    /// squeezed out by it, and an error with no room for more than its
-    /// separator is not shown. TRM-06 (owner decision on #112): a label
-    /// that fits its room exactly is whole, and one a cell longer is
-    /// truncated statically with `…`, display-cell safe.
+    /// CHR-01 and LNK-09 (pure supplement): a remote session's label starts
+    /// with its machine; a local one's has none.
     #[test]
-    fn an_error_is_clipped_first_and_never_squeezes_out_the_label() {
-        let error = Some("connection refused by the daemon");
+    fn a_remote_sessions_label_starts_with_its_machine() {
         assert_eq!(
-            top(60, "Build", "Controlling", error, false),
-            "Build | connection re | Unavailable        | Controlling     | Direct  "
+            labelled(Some("laptop"), "web • npm run dev"),
+            "laptop: web • npm run dev"
         );
-        assert_eq!(
-            top(
-                60,
-                "A very long session title here",
-                "Controlling",
-                error,
-                false
-            ),
-            "A very long session … | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(60, "A long title 日本語 here", "Controlling", error, false),
-            "A long title 日本語 … | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(60, "Twenty-one columns!!!", "Controlling", error, false),
-            "Twenty-one columns!!! | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(60, "Twenty-two columns!!!!", "Controlling", error, false),
-            "Twenty-two columns!!… | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(60, "seventeen columns", "Controlling", error, false),
-            "seventeen columns | c | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(60, "eighteen columns..", "Controlling", error, false),
-            "eighteen columns..    | Unavailable        | Controlling     | Direct  "
-        );
-        assert_eq!(
-            top(30, "Paint", "Controlling", error, true),
-            " | Unavailable        | Controlling     |"
-        );
+        assert_eq!(labelled(None, "vim"), "vim");
     }
 
     /// The owner's decision of 2026-11-16 on #266 (pure supplement): while

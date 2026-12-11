@@ -5,6 +5,7 @@
 //! monochrome, when `NO_COLOR` is set and not empty, where bold and
 //! inverted still apply. Pure.
 use crate::palette::{Palette, Reply};
+use climon2_core::config::tui::{Background, Color as Setting};
 use climon2_monitor::SessionState;
 use ratatui::{
     buffer::Buffer,
@@ -104,6 +105,29 @@ impl Colours {
 
     pub(crate) fn theme(&self) -> Theme {
         self.theme
+    }
+
+    /// The drawers' background with chrome off, as `background`, the
+    /// `tui.theme.drawer.background` setting, makes it: `"auto"` blends the
+    /// host's background toward its foreground once both are known, and a
+    /// colour is used as given. None in monochrome, or while `"auto"`
+    /// cannot be made: the status bar is then reversed.
+    pub(crate) fn tint(&self, background: Background) -> Option<Color> {
+        let tint = match background {
+            Background::Auto => self.palette.tint().map(|[r, g, b]| Color::Rgb(r, g, b)),
+            Background::Color(colour) => Some(converted(colour)),
+        };
+        tint.filter(|_| self.theme.colour)
+    }
+}
+
+/// A colour the settings name, as drawn: `default` is the terminal's own.
+pub(crate) fn converted(colour: Setting) -> Color {
+    match colour {
+        Setting::Default => Color::Reset,
+        Setting::Ansi(index) => crate::paint::ANSI[usize::from(index % 16)],
+        Setting::Indexed(index) => Color::Indexed(index),
+        Setting::Rgb(r, g, b) => Color::Rgb(r, g, b),
     }
 }
 
@@ -238,6 +262,36 @@ mod tests {
         assert_eq!(theme.status(SessionState::Idle).fg, Some(Color::Reset));
         colours.reply(index([0x80; 3]));
         assert_eq!(starting(&colours), Some(Color::DarkGray), "readable");
+    }
+
+    /// CHR-08 (pure supplement): `"auto"` is the host's blend once its
+    /// colours are known, and none before; a set colour is used as given;
+    /// in monochrome there is no tint.
+    #[test]
+    fn chr_08_the_tint_follows_the_setting_and_the_hosts_colours() {
+        let mut colours = Colours::new(None);
+        assert_eq!(colours.tint(Background::Auto), None);
+        let set = Background::Color(Setting::Rgb(1, 2, 3));
+        assert_eq!(colours.tint(set), Some(Color::Rgb(1, 2, 3)));
+        for slot in [Slot::Foreground, Slot::Background] {
+            let rgb = [[100; 3], [0; 3]][usize::from(slot == Slot::Background)];
+            colours.reply(Reply { slot, rgb });
+        }
+        assert_eq!(colours.tint(Background::Auto), Some(Color::Rgb(8, 8, 8)));
+        let mut mono = Colours::new(Some(OsStr::new("1")));
+        mono.reply(Reply {
+            slot: Slot::Foreground,
+            rgb: [100; 3],
+        });
+        assert_eq!(mono.tint(set), None);
+        let named = [
+            (Setting::Default, Color::Reset),
+            (Setting::Ansi(9), Color::LightRed),
+            (Setting::Indexed(200), Color::Indexed(200)),
+        ];
+        for (setting, colour) in named {
+            assert_eq!(converted(setting), colour);
+        }
     }
 
     /// CHR-10 (pure supplement): with `NO_COLOR` set and not empty no label
