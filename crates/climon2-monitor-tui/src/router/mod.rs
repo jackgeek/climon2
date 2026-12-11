@@ -279,6 +279,11 @@ impl Router {
         if self.capturing {
             return Some(Routed::Key(key));
         }
+        self.resolved(key)
+    }
+
+    /// What `key` does by the keymap, after a pending prefix or not.
+    fn resolved(&mut self, key: Key) -> Option<Routed> {
         let pending = std::mem::take(&mut self.pending);
         let resolved = decode(&key).map_or(
             [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],

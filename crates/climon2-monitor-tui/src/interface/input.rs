@@ -279,8 +279,14 @@ impl Interface {
     /// later. Inside a modal the take-control key does nothing.
     fn modal_input(&mut self, input: &Routed) {
         if self.device.bindings.is_open() {
-            self.bindings_input(input);
-        } else if self.device.introduction.is_open() {
+            return self.bindings_input(input);
+        }
+        self.below_bindings(input);
+    }
+
+    /// Input for what is open below the key bindings screen, if anything.
+    fn below_bindings(&mut self, input: &Routed) {
+        if self.device.introduction.is_open() {
             self.introduction_input(input);
         } else if self.device.links.is_open() {
             self.links_input(input);

@@ -85,6 +85,20 @@ impl Bindings {
         key: Option<Key>,
         enhanced: bool,
     ) -> Result<Capture, Refusal> {
+        let key = self.allowed(command, key)?;
+        let taken = self.keymap.holder(command, key).map(|from| Taken {
+            from,
+            last: self.keymap.keys(from).len() == 1,
+        });
+        Ok(Capture {
+            key,
+            notes: notes(key, enhanced),
+            taken,
+        })
+    }
+
+    /// `key`, if `command` may have it.
+    fn allowed(&self, command: Command, key: Option<Key>) -> Result<Key, Refusal> {
         if command == TAKE {
             return Err(Refusal::TakeControl);
         }
@@ -92,19 +106,7 @@ impl Bindings {
         if key == self.keymap.prefix() {
             return Err(Refusal::Prefix);
         }
-        let key = key.checked().map_err(|error| match error {
-            KeyError::Invalid => Refusal::Outside,
-            KeyError::Unbindable(_, why) => Refusal::Kept(why),
-        })?;
-        let mut notes: Vec<String> = marks(key).iter().map(Mark::to_string).collect();
-        if !enhanced && told_apart(key) {
-            notes.push(format!("Your terminal sends this as {key}"));
-        }
-        let taken = self.keymap.holder(command, key).map(|from| Taken {
-            from,
-            last: self.keymap.keys(from).len() == 1,
-        });
-        Ok(Capture { key, notes, taken })
+        key.checked().map_err(refusal)
     }
 
     /// Gives `command` the key `key`, which [`Bindings::check`] allowed,
@@ -116,20 +118,25 @@ impl Bindings {
         if keys.contains(&key) {
             return Ok(());
         }
-        if keys.len() == 2 {
-            keys[1] = key;
-        } else {
-            keys.push(key);
-        }
+        keys.truncate(1);
+        keys.push(key);
         let mut changed = vec![command];
+        changed.extend(self.steal(command, key));
+        self.set(command, Some(keys));
+        self.write(&changed)
+    }
+
+    /// Takes `key` from every other saved entry that may not share it with
+    /// `command`: the commands whose entries changed.
+    fn steal(&mut self, command: Command, key: Key) -> Vec<Command> {
+        let mut stolen = Vec::new();
         for (other, held) in &mut self.saved {
             if *other != command && held.contains(&key) && clash(command, *other, key) {
                 held.retain(|each| *each != key);
-                changed.push(*other);
+                stolen.push(*other);
             }
         }
-        self.set(command, Some(keys));
-        self.write(&changed)
+        stolen
     }
 
     /// Removes `command`'s last key; take control's key is the setting's.
@@ -341,23 +348,60 @@ fn entry(command: Command, item: &Item, prefix: Key) -> Result<Vec<Key>, String>
     if command == TAKE {
         return Err(format!("{id}: set client.take_control_key instead"));
     }
+    let keys: Result<Vec<Key>, String> = texts(id, item)?
+        .into_iter()
+        .map(|text| saved_key(id, text))
+        .collect();
+    Ok(distinct(keys?, prefix))
+}
+
+/// `keys` without repeats or `prefix`, in order.
+fn distinct(keys: Vec<Key>, prefix: Key) -> Vec<Key> {
+    let mut kept = Vec::new();
+    for key in keys {
+        if key != prefix && !kept.contains(&key) {
+            kept.push(key);
+        }
+    }
+    kept
+}
+
+/// The key strings an entry holds: a list of up to two.
+fn texts<'a>(id: &str, item: &'a Item) -> Result<Vec<&'a str>, String> {
     let shape = || format!("{id} must be a list of up to two keys");
     let list = item
         .as_array()
         .filter(|list| list.len() <= 2)
         .ok_or_else(shape)?;
-    let mut keys = Vec::new();
-    for value in list {
-        let text = value.as_str().ok_or_else(shape)?;
-        let key = Key::parse(text).map_err(|error| match error {
-            KeyError::Invalid => format!("{id}: invalid key string \"{text}\""),
-            KeyError::Unbindable(key, why) => format!("{id}: {key} cannot be bound: {why}"),
-        })?;
-        if key != prefix && !keys.contains(&key) {
-            keys.push(key);
-        }
+    list.iter()
+        .map(|value| value.as_str().ok_or_else(shape))
+        .collect()
+}
+
+/// The key `text` names in `id`'s entry, if a command may have it.
+fn saved_key(id: &str, text: &str) -> Result<Key, String> {
+    Key::parse(text).map_err(|error| match error {
+        KeyError::Invalid => format!("{id}: invalid key string \"{text}\""),
+        KeyError::Unbindable(key, why) => format!("{id}: {key} cannot be bound: {why}"),
+    })
+}
+
+/// Why a captured key that is not bindable is refused.
+fn refusal(error: KeyError) -> Refusal {
+    match error {
+        KeyError::Invalid => Refusal::Outside,
+        KeyError::Unbindable(_, why) => Refusal::Kept(why),
     }
-    Ok(keys)
+}
+
+/// What to say of a captured `key`: its marks, and on a legacy host what
+/// the terminal sent.
+fn notes(key: Key, enhanced: bool) -> Vec<String> {
+    let mut notes: Vec<String> = marks(key).iter().map(Mark::to_string).collect();
+    if !enhanced && told_apart(key) {
+        notes.push(format!("Your terminal sends this as {key}"));
+    }
+    notes
 }
 
 /// What capturing a key would do.
@@ -448,28 +492,32 @@ const BROWSER_SHIFTED: [char; 1] = ['p'];
 
 /// What `key` is marked with on the key bindings screen.
 pub fn marks(key: Key) -> Vec<Mark> {
-    let letter = match key.code() {
-        Code::Char(character) if character.is_ascii_lowercase() => Some(character),
-        _ => None,
-    };
-    let browser = key.ctrl()
-        && match key.code() {
-            Code::PageUp | Code::PageDown => true,
-            Code::Char(character) => {
-                BROWSER_LETTERS.contains(&character)
-                    || key.shift() && BROWSER_SHIFTED.contains(&character)
-            }
-            _ => false,
-        };
     let flags = [
         (told_apart(key) && key.shift(), Mark::Kitty),
-        (browser, Mark::Browser),
-        (key.alt() && letter.is_some(), Mark::Alt),
+        (key.ctrl() && kept_by_browsers(key), Mark::Browser),
+        (
+            key.alt() && matches!(key.code(), Code::Char('a'..='z')),
+            Mark::Alt,
+        ),
     ];
     flags
         .into_iter()
         .filter_map(|(marked, mark)| marked.then_some(mark))
         .collect()
+}
+
+/// Whether browsers keep `key` with Ctrl held.
+fn kept_by_browsers(key: Key) -> bool {
+    match key.code() {
+        Code::PageUp | Code::PageDown => true,
+        Code::Char(character) => browser_letter(character, key.shift()),
+        _ => false,
+    }
+}
+
+/// Whether browsers keep Ctrl and `letter`, with Shift if `shift`.
+fn browser_letter(letter: char, shift: bool) -> bool {
+    BROWSER_LETTERS.contains(&letter) || shift && BROWSER_SHIFTED.contains(&letter)
 }
 
 /// Whether `key` is Ctrl and a letter, which a legacy host sends the same

@@ -9,7 +9,9 @@
 //! [`Bindings`].
 use crate::{keys, router::Key as HostKey, router::Routed};
 use climon2_monitor::{
-    command::{Bindings, Capture, Code, Command, Key, KeyMode, Keymap, Mark, marks},
+    command::{
+        Bindings, Capture, Code, Command, Key, KeyMode, Keymap, LibraryCommand, Mark, marks,
+    },
     truncate,
 };
 use ratatui::{
@@ -21,6 +23,36 @@ use ratatui::{
 };
 use std::cell::Cell;
 use unicode_width::UnicodeWidthStr;
+
+const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
+
+/// What a key does in the list, by its key, Ctrl and Shift.
+type Browsing = fn(&mut KeyBindings, Command) -> bool;
+const BROWSING: [((Code, bool, bool), Browsing); 8] = [
+    ((Code::Up, false, false), |screen, _| screen.step(-1)),
+    ((Code::Down, false, false), |screen, _| screen.step(1)),
+    ((Code::PageUp, false, false), |screen, _| screen.page(-1)),
+    ((Code::PageDown, false, false), |screen, _| screen.page(1)),
+    ((Code::Char('m'), true, false), |screen, _| {
+        screen.ask(State::Capturing(None))
+    }),
+    ((Code::Delete, false, false), |screen, command| {
+        screen.saved(|bindings| bindings.remove(command))
+    }),
+    ((Code::Char('r'), false, false), |screen, command| {
+        screen.saved(|bindings| bindings.reset(command))
+    }),
+    ((Code::Char('r'), false, true), |screen, _| {
+        screen.ask(State::ResettingAll(false))
+    }),
+];
+
+/// What `key` does in the list, if anything: Enter is `Ctrl+M`.
+fn browsing(key: Key) -> Option<Browsing> {
+    let held = (key.code(), key.ctrl(), key.shift());
+    let found = BROWSING.iter().find(|(each, _)| *each == held);
+    found.filter(|_| !key.alt()).map(|(_, action)| *action)
+}
 
 /// The source column's width.
 const SOURCE: usize = 9;
@@ -131,35 +163,34 @@ impl KeyBindings {
 
     /// A key in the list.
     fn browse(&mut self, key: &HostKey, message: Option<String>) -> bool {
-        let decoded = keys::decode(key);
-        let command = self.highlighted();
-        let last = commands().len() - 1;
-        let page = self.page.get().max(1);
-        let moved = |by: isize, from: usize| from.saturating_add_signed(by).min(last);
         if *key == HostKey::Escape {
             self.close();
             return false;
         }
-        let Some(key) = decoded else {
+        let action = keys::decode(key).and_then(browsing);
+        let Some(action) = action else {
+            self.message = message;
             return false;
         };
-        match (key.code(), key.ctrl(), key.shift()) {
-            (Code::Up, false, false) => self.highlight = moved(-1, self.highlight),
-            (Code::Down, false, false) => self.highlight = moved(1, self.highlight),
-            (Code::PageUp, false, false) => {
-                self.highlight = moved(-(page as isize), self.highlight)
-            }
-            (Code::PageDown, false, false) => self.highlight = moved(page as isize, self.highlight),
-            (Code::Char('m'), true, false) => self.state = State::Capturing(None),
-            (Code::Delete, false, false) => {
-                return self.saved(|bindings| bindings.remove(command));
-            }
-            (Code::Char('r'), false, false) => {
-                return self.saved(|bindings| bindings.reset(command));
-            }
-            (Code::Char('r'), false, true) => self.state = State::ResettingAll(false),
-            _ => self.message = message,
-        }
+        action(self, self.highlighted())
+    }
+
+    /// Moves the highlight `by` commands, within the list.
+    fn step(&mut self, by: isize) -> bool {
+        let last = commands().len() - 1;
+        self.highlight = self.highlight.saturating_add_signed(by).min(last);
+        false
+    }
+
+    /// Moves the highlight `pages` lists' worth.
+    fn page(&mut self, pages: isize) -> bool {
+        let page = isize::try_from(self.page.get().max(1)).unwrap_or(isize::MAX);
+        self.step(page.saturating_mul(pages))
+    }
+
+    /// Waits for `state`'s answer.
+    fn ask(&mut self, state: State) -> bool {
+        self.state = state;
         false
     }
 
@@ -324,30 +355,44 @@ impl KeyBindings {
     /// last action's message, or the highlighted command's keys in full
     /// when cut, and why each marked key is marked.
     fn reason(&self, inner: usize) -> String {
-        let command = self.highlighted();
         if let State::Capturing(refusal) = &self.state {
-            return match refusal {
-                Some(refusal) => format!("{refusal}; press another key"),
-                None => format!("Press a key for {}; Escape cancels", command.name()),
-            };
+            return self.prompt(refusal.as_deref());
         }
-        if let Some(message) = &self.message {
-            return message.clone();
+        let message = self.message.clone();
+        message.unwrap_or_else(|| self.details(inner))
+    }
+
+    /// The capture prompt, after the last key's refusal if it was refused.
+    fn prompt(&self, refusal: Option<&str>) -> String {
+        match refusal {
+            Some(refusal) => format!("{refusal}; press another key"),
+            None => format!(
+                "Press a key for {}; Escape cancels",
+                self.highlighted().name()
+            ),
         }
-        let mut parts = Vec::new();
-        let [_, direct, prefixed, _] = self.cells(command);
-        let [_, direct_width, prefixed_width, _] = widths(inner);
-        if direct.width() > direct_width || prefixed.width() > prefixed_width {
-            parts.push(format!("Direct: {direct}  Prefixed: {prefixed}"));
-        }
+    }
+
+    /// The highlighted command's keys in full when cut, why each marked
+    /// key is marked, and where take control's key is set.
+    fn details(&self, inner: usize) -> String {
+        let command = self.highlighted();
+        let mut parts: Vec<String> = self.cut(command, inner).into_iter().collect();
         let keys = self.keymap().keys(command);
-        for (key, _) in keys {
-            parts.extend(marked(*key, keys.len() == 1));
-        }
-        if command == Command::Library(climon2_monitor::command::LibraryCommand::TakeControl) {
+        let only = keys.len() == 1;
+        parts.extend(keys.iter().flat_map(|(key, _)| marked(*key, only)));
+        if command == TAKE {
             parts.push("Set client.take_control_key instead".to_owned());
         }
         parts.join("; ")
+    }
+
+    /// `command`'s keys in full, when its row cuts them.
+    fn cut(&self, command: Command, inner: usize) -> Option<String> {
+        let [_, direct, prefixed, _] = self.cells(command);
+        let [_, direct_width, prefixed_width, _] = widths(inner);
+        let cut = direct.width() > direct_width || prefixed.width() > prefixed_width;
+        cut.then(|| format!("Direct: {direct}  Prefixed: {prefixed}"))
     }
 
     /// The open confirmation, centred over the screen.
@@ -435,7 +480,11 @@ fn length(cells: usize) -> u16 {
     u16::try_from(cells).unwrap_or(u16::MAX)
 }
 
+/// What a key in a confirmation answers, by which button has the focus.
+type Answering = fn(bool) -> Answer;
+
 /// What a key does in a confirmation.
+#[derive(Clone, Copy)]
 enum Answer {
     /// Moves the focus: whether the confirming button has it now.
     Focus(bool),
@@ -446,19 +495,22 @@ enum Answer {
 /// Enter runs the focused button, Escape cancels, Tab and Right move the
 /// focus on, Shift+Tab and Left back; anything else changes nothing.
 fn confirmed(key: &HostKey, confirming: bool) -> Answer {
-    match key {
-        HostKey::Escape => Answer::Cancel,
-        HostKey::Cursor(b'C') => Answer::Focus(true),
-        HostKey::Cursor(b'D') => Answer::Focus(false),
-        HostKey::Bytes(bytes) => match bytes.as_slice() {
-            b"\r" if confirming => Answer::Confirm,
-            b"\r" => Answer::Cancel,
-            b"\t" => Answer::Focus(!confirming),
-            b"\x1b[Z" => Answer::Focus(!confirming),
-            _ => Answer::Focus(confirming),
-        },
-        _ => Answer::Focus(confirming),
-    }
+    let answers: [(HostKey, Answering); 6] = [
+        (HostKey::Escape, |_| Answer::Cancel),
+        (HostKey::Cursor(b'C'), |_| Answer::Focus(true)),
+        (HostKey::Cursor(b'D'), |_| Answer::Focus(false)),
+        (HostKey::Bytes(b"\r".to_vec()), |confirming| {
+            [Answer::Cancel, Answer::Confirm][usize::from(confirming)]
+        }),
+        (HostKey::Bytes(b"\t".to_vec()), |confirming| {
+            Answer::Focus(!confirming)
+        }),
+        (HostKey::Bytes(b"\x1b[Z".to_vec()), |confirming| {
+            Answer::Focus(!confirming)
+        }),
+    ];
+    let found = answers.into_iter().find(|(each, _)| each == key);
+    found.map_or(Answer::Focus(confirming), |(_, answer)| answer(confirming))
 }
 
 #[cfg(test)]
@@ -731,6 +783,17 @@ pub(crate) mod tests {
         );
         assert!(lines.contains("[ Cancel ]  [ Reset all ]"), "{lines}");
         assert!(!screen.input(&bytes(ENTER)), "Cancel has the focus");
+        screen.input(&bytes(b"R"));
+        screen.input(&bytes(b"\x1b[Z"));
+        screen.input(&Routed::Key(HostKey::Cursor(b'D')));
+        screen.input(&bytes(b"x"));
+        assert!(!screen.input(&bytes(ENTER)), "Left gave Cancel the focus");
+        screen.input(&bytes(b"R"));
+        screen.input(&ESCAPE);
+        assert!(screen.is_open(), "Escape cancelled the confirmation alone");
+        screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[6~".to_vec())));
+        screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[5~".to_vec())));
+        assert_eq!(screen.highlighted(), Command::by_id("mode.direct").unwrap());
         assert!(text().contains("palette"));
         screen.input(&bytes(b"R"));
         screen.input(&bytes(b"\t"));
