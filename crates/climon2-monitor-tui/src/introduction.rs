@@ -48,6 +48,13 @@ impl KeyIntroduction {
         }
     }
 
+    /// The keys it lists from now on (#853).
+    pub(crate) fn rebind(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// Opens it; prefix+? opens the key bindings screen instead (#853).
+    #[cfg(test)]
     /// Prefix+?, even with key hints off or **Don't show again** saved; while
     /// the key introduction is open it changes nothing.
     pub(crate) fn open(&mut self) {
@@ -124,6 +131,7 @@ impl KeyIntroduction {
         let mut lines: Vec<_> = Command::all()
             .filter(|command| command.scope() == Scope::Everywhere)
             .filter(|command| crate::keys::offered(*command))
+            .filter(|command| *command != PALETTE)
             .filter(|command| !self.keymap.keys(*command).is_empty())
             .map(|command| {
                 let keys = self.keymap.spelled(command, mode).join(", ");
@@ -156,6 +164,11 @@ impl KeyIntroduction {
         lines
     }
 }
+
+/// The command palette, which the introduction leaves out: its rows are
+/// already the most a 29-row host shows, and the key bindings screen that
+/// replaces it (#853) lists every command.
+const PALETTE: Command = Command::Consumer(climon2_monitor::command::ConsumerCommand::Palette);
 
 /// `lines` as they fit `room` rows with the dialog's border: the blank
 /// separators go when the lines would not otherwise fit.
@@ -230,7 +243,8 @@ mod tests {
     }
 
     /// Help lists everything (owner decision on #113; #851): each command
-    /// this interface offers with a key that acts everywhere, in the
+    /// this interface offers with a key that acts everywhere, but the
+    /// palette (#852), in the
     /// registry's order, its keys spelled for the key mode, then the
     /// take-control key, then the session list's and the links dialog's
     /// keys.
@@ -238,7 +252,7 @@ mod tests {
     fn help_lists_the_commands_keys_for_the_mode_then_the_take_control_key() {
         let shown = text(&introduction("Ctrl+T").lines(KeyMode::Direct));
         assert_eq!(
-            shown[..9],
+            shown[..10],
             [
                 "Ctrl+5 then 1  Direct keys mode",
                 "Ctrl+5 then 2  Prefixed keys mode",
@@ -247,13 +261,14 @@ mod tests {
                 "Alt+Up, Ctrl+5 then Up  Previous session",
                 "Ctrl+5 then J  Jump to session needing attention",
                 "Ctrl+Y  Copy session clipboard",
+                "Ctrl+5 then H  Hide all drawers",
                 "Ctrl+5 then ?  Key bindings",
                 "Ctrl+5 then L  Monitor links",
             ]
         );
-        assert_eq!(shown[9], "Ctrl+5 then X  Exit the monitor");
-        assert_eq!(shown[10], "Ctrl+T  Take control");
-        assert_eq!(shown[11], "");
+        assert_eq!(shown[10], "Ctrl+5 then X  Exit the monitor");
+        assert_eq!(shown[11], "Ctrl+T  Take control");
+        assert_eq!(shown[12], "");
         let links = shown.iter().position(|line| line == "In the links dialog:");
         let at = links.unwrap();
         assert_eq!(shown[at + 1], "p Pair  d Disconnect  r Reconnect");
@@ -261,7 +276,7 @@ mod tests {
         assert!(shown[at + 2].ends_with("Forget  Esc Close"));
         let prefixed = text(&introduction("t").lines(KeyMode::Prefixed));
         assert_eq!(prefixed[6], "Ctrl+5 then Ctrl+Y  Copy session clipboard");
-        assert_eq!(prefixed[10], "T  Take control");
+        assert_eq!(prefixed[11], "T  Take control");
     }
 
     /// The dialog keeps its last lines on a short terminal by dropping its

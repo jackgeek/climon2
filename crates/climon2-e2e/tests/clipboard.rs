@@ -108,7 +108,7 @@ fn configure(package: &Package, client: Value) {
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),
-        "version = 1\nfirst_run_hint_shown = true\n",
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
     )
     .unwrap();
     let deadlines: serde_json::Map<String, Value> = PATIENT
@@ -278,7 +278,7 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
 /// host stores, and says so. A newer copy replaces the session's own,
 /// another session's copy does not, a too-large report keeps the previous
 /// copy and says so, and pressing `Ctrl+Y` twice copies twice; over the key
-/// introduction and the Delete confirmation it does nothing (KEY-04), and
+/// bindings screen and the Delete confirmation it does nothing (KEY-04), and
 /// Enter on the confirmation's focused Cancel then deletes nothing. Each
 /// write that did nothing would have come before the next store.
 #[test]
@@ -310,9 +310,9 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer"]);
     terminal.send("\x1d?").unwrap();
-    shows(&mut terminal, &["Continue (Enter)"]);
+    shows(&mut terminal, &[" key bindings "]);
     terminal.send("\x19").unwrap();
-    terminal.send("\r").unwrap();
+    terminal.send("\x1b\x1b[I").unwrap();
     terminal.send(format!("\x1dg{other}\x1b[3~")).unwrap();
     shows(&mut terminal, &["Delete session", "[ Cancel ]"]);
     terminal.send("\x19").unwrap();

@@ -299,34 +299,33 @@ mod tests {
         let escape = ControlKey::from_byte(0x1b).unwrap();
         assert_eq!(closes(escape), format!("{escape} then {escape} Close"));
     }
-    use crate::router::{Begin, Pasted};
-    use climon2_monitor::{Offers, Paired, Pin, PublicKey};
+    use climon2_monitor::{Offers, Paired, PublicKey};
     use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
     use unicode_width::UnicodeWidthStr;
 
-    fn prefix() -> ControlKey {
+    pub(super) fn prefix() -> ControlKey {
         ControlKey::from_byte(0x1d).unwrap()
     }
 
-    fn key(bytes: &[u8]) -> Routed {
+    pub(super) fn key(bytes: &[u8]) -> Routed {
         Routed::Key(Key::Bytes(bytes.to_vec()))
     }
 
-    fn typed(text: &str) -> Vec<Routed> {
+    pub(super) fn typed(text: &str) -> Vec<Routed> {
         text.bytes().map(|byte| key(&[byte])).collect()
     }
 
-    const UP: Routed = Routed::Key(Key::Cursor(b'A'));
-    const DOWN: Routed = Routed::Key(Key::Cursor(b'B'));
-    const RIGHT: Routed = Routed::Key(Key::Cursor(b'C'));
-    const LEFT: Routed = Routed::Key(Key::Cursor(b'D'));
-    const ESCAPE: Routed = Routed::Key(Key::Escape);
+    pub(super) const UP: Routed = Routed::Key(Key::Cursor(b'A'));
+    pub(super) const DOWN: Routed = Routed::Key(Key::Cursor(b'B'));
+    pub(super) const RIGHT: Routed = Routed::Key(Key::Cursor(b'C'));
+    pub(super) const LEFT: Routed = Routed::Key(Key::Cursor(b'D'));
+    pub(super) const ESCAPE: Routed = Routed::Key(Key::Escape);
 
-    fn enter() -> Routed {
+    pub(super) fn enter() -> Routed {
         key(b"\r")
     }
 
-    fn relay(byte: u8, name: &str, offers: Offers) -> RelayView {
+    pub(super) fn relay(byte: u8, name: &str, offers: Offers) -> RelayView {
         let relay = PublicKey::from_bytes([byte; 32]);
         RelayView {
             relay,
@@ -343,13 +342,13 @@ mod tests {
         }
     }
 
-    const DIALLED: Offers = Offers {
+    pub(super) const DIALLED: Offers = Offers {
         disconnect: true,
         reconnect: false,
         pair_again: false,
     };
 
-    fn relays() -> Vec<RelayView> {
+    pub(super) fn relays() -> Vec<RelayView> {
         let mut lost = relay(2, "yak", DIALLED);
         lost.state = "Link lost";
         lost.value = Some(SessionState::LinkLost);
@@ -362,14 +361,18 @@ mod tests {
         vec![relay(1, "buildbox", DIALLED), lost, forgot]
     }
 
-    fn opened() -> LinksDialog {
+    pub(super) fn opened() -> LinksDialog {
         let mut dialog = LinksDialog::new(prefix());
         dialog.open();
         dialog
     }
 
     /// Each input in turn, and what each asked for.
-    fn inputs(dialog: &mut LinksDialog, input: &[Routed], relays: &[RelayView]) -> Vec<Linking> {
+    pub(super) fn inputs(
+        dialog: &mut LinksDialog,
+        input: &[Routed],
+        relays: &[RelayView],
+    ) -> Vec<Linking> {
         input
             .iter()
             .filter_map(|input| dialog.input(input, relays))
@@ -378,7 +381,7 @@ mod tests {
 
     /// Each row of `buffer`, wide characters once, and the text of its
     /// reversed cells.
-    fn drawn(buffer: &Buffer) -> (Vec<String>, String) {
+    pub(super) fn drawn(buffer: &Buffer) -> (Vec<String>, String) {
         let area = buffer.area;
         let mut reversed = String::new();
         let lines = (area.y..area.bottom())
@@ -403,7 +406,7 @@ mod tests {
         (lines, reversed)
     }
 
-    fn rendered(
+    pub(super) fn rendered(
         dialog: &LinksDialog,
         relays: &[RelayView],
         cols: u16,
@@ -417,7 +420,7 @@ mod tests {
 
     /// Whether the cell just after `text`, drawn on a row of the dialog,
     /// is reversed: the cursor of the field that has the focus.
-    fn cursor_after(dialog: &LinksDialog, relays: &[RelayView], text: &str) -> bool {
+    pub(super) fn cursor_after(dialog: &LinksDialog, relays: &[RelayView], text: &str) -> bool {
         let area = Rect::new(0, 0, 100, 30);
         let mut buffer = Buffer::empty(area);
         dialog.render((relays, Theme::new(None)), area, &mut buffer);
@@ -434,7 +437,7 @@ mod tests {
 
     /// The lines inside the box titled `title`, without its borders or the
     /// spaces that pad them.
-    fn boxed(lines: &[String], title: &str) -> Vec<String> {
+    pub(super) fn boxed(lines: &[String], title: &str) -> Vec<String> {
         let cells: Vec<Vec<char>> = lines.iter().map(|line| line.chars().collect()).collect();
         let top = format!("┌{title}");
         let (row, left) = lines
@@ -459,12 +462,12 @@ mod tests {
     }
 
     /// The lines inside the links dialog, with no form open.
-    fn inside(lines: &[String]) -> Vec<String> {
+    pub(super) fn inside(lines: &[String]) -> Vec<String> {
         boxed(lines, " Links ")
     }
 
     /// The lines inside the open form, titled `title`.
-    fn in_form(lines: &[String], title: &str) -> Vec<String> {
+    pub(super) fn in_form(lines: &[String], title: &str) -> Vec<String> {
         boxed(lines, title)
     }
 
@@ -573,70 +576,7 @@ mod tests {
         assert_eq!(dialog.form, None, "nothing to edit or forget");
     }
 
-    /// PAIR-01, PAIR-04 and PAIR-09 for the dialog (#474, items 6, 7 and
-    /// 10): `p` asks for an address and a PIN, typed, pasted or edited with
-    /// Backspace; a PIN that is not 8 digits or a missing address is refused
-    /// before anything is asked for. While it pairs, keys wait. A failure
-    /// says why and the form stays to try again.
-    #[test]
-    fn pair_04_the_pair_form_refuses_bad_input_and_says_why_a_pairing_failed() {
-        let mut dialog = opened();
-        let listed = relays();
-        dialog.input(&key(b"p"), &listed);
-        assert!(inputs(&mut dialog, &[enter()], &listed).is_empty());
-        let Some(Form::Pair(pairing)) = &dialog.form else {
-            panic!("{:?}", dialog.form);
-        };
-        assert_eq!(pairing.error.as_deref(), Some(forms::NO_ADDRESS));
-        let pasted = Routed::Paste(Pasted {
-            begin: Begin::Started,
-            bytes: b"relay.example:72222".to_vec(),
-            ends: true,
-        });
-        let mut keys = vec![pasted, key(b"\x7f"), key(b"\t")];
-        keys.extend(typed("1234 567"));
-        keys.push(enter());
-        assert!(inputs(&mut dialog, &keys, &listed).is_empty());
-        let Some(Form::Pair(pairing)) = &dialog.form else {
-            panic!();
-        };
-        assert_eq!(pairing.error.as_deref(), Some(forms::NOT_A_PIN));
-        let mut keys = typed("8");
-        keys.push(enter());
-        let asked = inputs(&mut dialog, &keys, &listed);
-        let pin = Pin::parse("12345678").unwrap();
-        let pair = Linking::Pair {
-            address: "relay.example:7222".to_owned(),
-            pin,
-        };
-        assert_eq!(asked, [pair]);
-        assert!(inputs(&mut dialog, &[enter(), ESCAPE, key(b"9")], &listed).is_empty());
-        assert!(matches!(&dialog.form, Some(Form::Pair(pairing)) if pairing.pairing));
-
-        dialog.heard(&LinkNews::Unpaired(
-            "the relay at relay.example:7222 has no link invitation open".to_owned(),
-        ));
-        let Some(Form::Pair(pairing)) = &dialog.form else {
-            panic!();
-        };
-        assert!(!pairing.pairing);
-        assert_eq!(pairing.pin.text(), "1234 5678", "the form stays filled");
-        let (lines, _) = rendered(&dialog, &listed, 100, 30);
-        let form = in_form(&lines, " Pair with a relay ");
-        assert!(
-            form.contains(
-                &"the relay at relay.example:7222 has no link invitation open".to_owned()
-            ),
-            "{form:?}"
-        );
-        assert!(form.contains(&"PIN      •••••••••".to_owned()), "{form:?}");
-        assert!(!lines.concat().contains("1234"), "the PIN is never drawn");
-        dialog.input(&ESCAPE, &listed);
-        assert_eq!(dialog.form, None);
-        assert!(dialog.is_open(), "Escape leaves the form, not the dialog");
-    }
-
-    fn paired(known: bool) -> Paired {
+    pub(super) fn paired(known: bool) -> Paired {
         let relay = PublicKey::from_bytes([4; 32]);
         Paired {
             name: "buildbox-2".to_owned(),
@@ -645,230 +585,6 @@ mod tests {
             suggested: "buildbox".to_owned(),
             known,
         }
-    }
-
-    /// PAIR-01 and PAIR-09 for the dialog (#474, items 8 and 9): a new relay
-    /// is named next, its suggested name filled in beside its fingerprint.
-    /// Enter keeps the name typed; a taken name is refused and asked for
-    /// again; the name it is remembered by closes the form with nothing asked.
-    #[test]
-    fn pair_09_a_new_relay_is_named_and_a_taken_name_is_asked_for_again() {
-        let mut dialog = opened();
-        let listed = relays();
-        dialog.input(&key(b"p"), &listed);
-        dialog.heard(&LinkNews::Paired(paired(false)));
-        let (lines, _) = rendered(&dialog, &listed, 100, 30);
-        let form = in_form(&lines, " Name the relay ");
-        let print = paired(false).fingerprint;
-        for line in [
-            "Paired. The relay suggests the name buildbox.".to_owned(),
-            format!("Its key fingerprint is {print}:"),
-            "Name  buildbox".to_owned(),
-            "Enter Keep this name  Esc Keep buildbox-2".to_owned(),
-        ] {
-            assert!(form.contains(&line), "{line:?} in {form:?}");
-        }
-        assert!(
-            cursor_after(&dialog, &listed, "Name  buildbox"),
-            "the name has the focus"
-        );
-        let rename = |name: &str| {
-            Linking::Relay(
-                paired(false).relay,
-                Change::Edit {
-                    name: Some(name.to_owned()),
-                    address: None,
-                },
-            )
-        };
-        assert_eq!(
-            inputs(&mut dialog, &[enter()], &listed),
-            [rename("buildbox")]
-        );
-        dialog.heard(&LinkNews::Refused(
-            "another relay is already named buildbox".to_owned(),
-        ));
-        let (lines, _) = rendered(&dialog, &listed, 100, 30);
-        let named = in_form(&lines, " Name the relay ");
-        assert!(named.contains(&"another relay is already named buildbox".to_owned()));
-        let mut keys = vec![key(b"\x7f"); 8];
-        keys.extend(typed("buildbox-2"));
-        keys.push(enter());
-        assert!(inputs(&mut dialog, &keys, &listed).is_empty());
-        assert_eq!(dialog.form, None);
-        assert_eq!(dialog.highlighted, Some(paired(false).relay));
-
-        dialog.input(&key(b"p"), &listed);
-        dialog.heard(&LinkNews::Paired(paired(false)));
-        let mut keys = vec![key(b"\x7f")];
-        keys.extend(typed("t"));
-        keys.push(enter());
-        assert_eq!(inputs(&mut dialog, &keys, &listed), [rename("buildbot")]);
-        dialog.heard(&LinkNews::Changed);
-        assert_eq!(dialog.form, None);
-        dialog.input(&key(b"p"), &listed);
-        dialog.heard(&LinkNews::Paired(paired(false)));
-        dialog.input(&ESCAPE, &listed);
-        assert_eq!(
-            dialog.form, None,
-            "Escape keeps the name it is remembered by"
-        );
-    }
-
-    /// PAIR-09 for the dialog (#474, item 10): pairing again with a relay
-    /// that forgot this hub monitor asks only for the PIN, at its remembered
-    /// address, and says once it has paired.
-    #[test]
-    fn pair_09_pair_again_asks_only_for_the_pin() {
-        let mut dialog = opened();
-        let listed = relays();
-        let mut keys = vec![DOWN, DOWN, key(b"p"), key(b"\t")];
-        keys.extend(typed("8765-4321"));
-        keys.push(enter());
-        let asked = inputs(&mut dialog, &keys, &listed);
-        let again = Linking::Pair {
-            address: "10.0.0.3:7222".to_owned(),
-            pin: Pin::parse("87654321").unwrap(),
-        };
-        assert_eq!(asked, [again]);
-        let (lines, _) = rendered(&dialog, &listed, 100, 30);
-        let form = in_form(&lines, " Pair again ");
-        assert!(
-            form.contains(&"Pair again with pi at 10.0.0.3:7222".to_owned()),
-            "{form:?}"
-        );
-        assert!(form.contains(&"Pairing with the relay at 10.0.0.3:7222...".to_owned()));
-        assert!(
-            form.contains(&"Enter Pair  Esc Cancel".to_owned()),
-            "{form:?}"
-        );
-        dialog.heard(&LinkNews::Paired(paired(true)));
-        assert_eq!(dialog.form, None);
-        assert_eq!(dialog.said, Some(paired(true).to_string()));
-    }
-
-    /// DLG-02 (#474, items 9 and 11): `e` edits the name and the address in
-    /// one form, Tab moving between them; a refusal stays with why, and a
-    /// change closes it.
-    #[test]
-    fn dlg_02_one_form_edits_the_name_and_the_address() {
-        let mut dialog = opened();
-        let listed = relays();
-        let mut keys = vec![DOWN, key(b"e"), key(b"\x7f")];
-        keys.extend(typed("k2"));
-        keys.extend([key(b"\t"), key(b"\x7f")]);
-        keys.extend(typed("3"));
-        keys.extend([UP]);
-        keys.extend(typed("!"));
-        keys.push(enter());
-        let asked = inputs(&mut dialog, &keys, &listed);
-        let edit = Linking::Relay(
-            listed[1].relay,
-            Change::Edit {
-                name: Some("yak2!".to_owned()),
-                address: Some("10.0.0.2:7223".to_owned()),
-            },
-        );
-        assert_eq!(asked, [edit]);
-        dialog.heard(&LinkNews::Refused(
-            "another relay is already named yak2!".to_owned(),
-        ));
-        let (lines, _) = rendered(&dialog, &listed, 100, 30);
-        let form = in_form(&lines, " Edit the relay ");
-        for line in [
-            "Name     yak2!",
-            "Address  10.0.0.2:7223",
-            "another relay is already named yak2!",
-            "Enter Save  Tab Next field  Esc Cancel",
-        ] {
-            assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
-        }
-        dialog.heard(&LinkNews::Changed);
-        assert_eq!(dialog.form, None);
-        dialog.input(&key(b"e"), &listed);
-        dialog.input(&ESCAPE, &listed);
-        assert_eq!(dialog.form, None);
-    }
-
-    /// STO-05 (spec #705, M1): the edit form asks only for the fields its
-    /// user changed, so one left open does not undo a rename another
-    /// monitor of the home made meanwhile; with nothing changed, or a
-    /// change typed back, it closes and asks for nothing.
-    #[test]
-    fn sto_05_the_edit_form_asks_only_for_the_fields_its_user_changed() {
-        let listed = relays();
-        let edit = |keys: &[Routed]| {
-            let mut dialog = opened();
-            let mut all = vec![DOWN, key(b"e")];
-            all.extend_from_slice(keys);
-            all.push(enter());
-            let asked = inputs(&mut dialog, &all, &listed);
-            (asked, dialog.form.is_some())
-        };
-        let change = |name: Option<&str>, address: Option<&str>| {
-            let (name, address) = (name.map(str::to_owned), address.map(str::to_owned));
-            vec![Linking::Relay(
-                listed[1].relay,
-                Change::Edit { name, address },
-            )]
-        };
-        let (name, address) = (listed[1].name.clone(), listed[1].address.clone());
-        let (named, moved) = (format!("{name}2"), format!("{address}3"));
-
-        let only_address = [key(b"	"), key(b"3")];
-        assert_eq!(edit(&only_address), (change(None, Some(&moved)), true));
-        let only_name = [key(b"2")];
-        assert_eq!(edit(&only_name), (change(Some(&named), None), true));
-        let each = [key(b"2"), key(b"	"), key(b"3")];
-        assert_eq!(edit(&each), (change(Some(&named), Some(&moved)), true));
-        assert_eq!(edit(&[]), (Vec::new(), false));
-        let typed_back = [key(b"2"), key(b""), key(b"	"), key(b"3"), key(b"")];
-        assert_eq!(edit(&typed_back), (Vec::new(), false));
-    }
-
-    /// DLG-02 (#474, item 13): Del asks to forget the highlighted relay,
-    /// Cancel focused, saying what forgetting does; Tab, Left and Right move
-    /// the focus, Enter acts on it and Escape cancels.
-    #[test]
-    fn dlg_02_forget_asks_first_with_cancel_focused() {
-        let mut dialog = opened();
-        let listed = relays();
-        let del = key(b"\x1b[3~");
-        assert!(inputs(&mut dialog, &[del.clone(), enter()], &listed).is_empty());
-        assert_eq!(dialog.form, None, "Enter on Cancel");
-        dialog.input(&del, &listed);
-        let (lines, reversed) = rendered(&dialog, &listed, 100, 30);
-        let form = in_form(&lines, " Forget the relay ");
-        for line in [
-            "Forget buildbox?",
-            "Its link closes now if one is up, its sessions leave the list,",
-            "and linking with it again needs a new PIN.",
-            "[ Cancel ]  [ Forget ]",
-        ] {
-            assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
-        }
-        assert!(reversed.ends_with("[ Cancel ]"), "{reversed}");
-        for focused in ["[ Forget ]", "[ Cancel ]"] {
-            assert!(inputs(&mut dialog, &[key(b"\t")], &listed).is_empty());
-            let (_, reversed) = rendered(&dialog, &listed, 100, 30);
-            assert!(reversed.ends_with(focused), "Tab to {focused}: {reversed}");
-        }
-        let moves = [RIGHT, LEFT, RIGHT, RIGHT, key(b"z")];
-        assert!(inputs(&mut dialog, &moves, &listed).is_empty());
-        let (_, reversed) = rendered(&dialog, &listed, 100, 30);
-        assert!(reversed.ends_with("[ Forget ]"), "{reversed}");
-        let asked = inputs(&mut dialog, &[enter()], &listed);
-        assert_eq!(asked, [Linking::Relay(listed[0].relay, Change::Forget)]);
-        assert_eq!(dialog.form, None);
-        dialog.input(&del, &listed);
-        dialog.input(&ESCAPE, &listed);
-        assert_eq!(dialog.form, None);
-        dialog.input(&del, &listed);
-        dialog.heard(&LinkNews::Refused("no".to_owned()));
-        assert!(
-            matches!(dialog.form, Some(Form::Forget(_))),
-            "nothing to say"
-        );
     }
 
     /// What the table says of a change asked for with no form open: why it

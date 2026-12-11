@@ -77,7 +77,7 @@ impl RelayClock {
 fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal, Pid) {
     let (mut monitor, pid) = start_in(hub, listed, env);
     top(&mut monitor, "nothing chosen", |top| {
-        top.contains("| Controlling")
+        top.contains("   Controlling")
     });
     (monitor, pid)
 }
@@ -120,7 +120,7 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
         types(relay, controlling, "Alpha", text, &mut typed);
         let screen = controlling.screen();
         let top = screen.lines().next().unwrap_or_default();
-        assert!(top.contains("| Controlling"), "{screen}");
+        assert!(top.contains("   Controlling"), "{screen}");
         assert!(controlled(relay, &alpha));
         let bar = relay.row(0);
         assert!(bar.starts_with(" Linked with "), "{bar}");

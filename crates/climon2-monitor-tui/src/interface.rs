@@ -1,0 +1,646 @@
+//! The terminal interface's loop: it starts, steps the monitor, hands its
+//! output to the host and draws its frames.
+use super::*;
+
+mod input;
+
+use input::asking;
+
+/// The terminal interface: the monitor it steps, what it shows, and the
+/// keys and mouse reports that act on them.
+pub(super) struct Interface {
+    monitor: Monitor,
+    device: Device,
+    router: Router,
+    /// Each command's keys (#851).
+    keymap: Keymap,
+    /// The escape prefix's byte.
+    prefix: u8,
+    /// The key mode keys are resolved in.
+    mode: KeyMode,
+    /// The mouse gesture under way and its owner.
+    gestures: Gestures<Target>,
+    /// What received application input after the last read; a change
+    /// before the next read is a target change.
+    context: InputContext,
+    /// When the next frame may be painted: at most `ui.fps` a second.
+    frames: Frames,
+    /// What the host has been handed and not yet taken (#285).
+    output: Output,
+    /// What the answers to the monitor's own host queries turned on (#854).
+    queries: queries::Queries,
+    /// The clock the wait for those answers runs on, and when they were
+    /// sent.
+    query_clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    asked: Instant,
+}
+
+/// The selected session, its presence, and the authority its control
+/// period and restoration hold, if any: any change is a target change
+/// (spec #73, "Target changes").
+type InputContext = (
+    Option<library::SessionAt>,
+    Presence,
+    Option<library::Authority>,
+);
+
+impl Device {
+    /// The device a terminal `size` with the escape `prefix` and the key
+    /// bindings screen over `bindings` starts with, the saved `preferences`
+    /// in its key introduction, key hints on or off and a search of at most
+    /// `search` bytes.
+    fn new(
+        (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
+        preferences: preferences::Preferences,
+        (hints, search): (bool, usize),
+        background: climon2_core::config::tui::Background,
+    ) -> Self {
+        let keymap = &bindings.keymap().clone();
+        let mut screen = Screen::new(size, keymap, hints);
+        screen.chrome(chrome(&preferences));
+        let offered = Command::all().filter(|command| keys::offered(*command));
+        Self {
+            bindings,
+            screen,
+            palette: command_palette::CommandPalette::new(offered.collect(), search),
+            introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
+            links: links::LinksDialog::new(prefix),
+            selector: Selector::new(prefix, hints, search),
+            deleting: None,
+            host_focused: true,
+            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+            background,
+        }
+    }
+}
+
+impl Device {
+    /// The chrome as the preferences now hold it.
+    fn chrome(&self) -> screen::Chrome {
+        chrome(self.introduction.preferences())
+    }
+}
+
+/// The chrome `preferences` saved: on, and the drawers shown, unless they
+/// say otherwise.
+fn chrome(preferences: &preferences::Preferences) -> screen::Chrome {
+    let choices = preferences.choices();
+    screen::Chrome {
+        on: choices.chrome,
+        hidden: choices.drawers_hidden,
+    }
+}
+
+impl Interface {
+    pub(super) fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
+        // The queries went as the host was entered, just before.
+        let query_clock = query_clock();
+        let asked = query_clock.now();
+        let Started {
+            startup,
+            preferences,
+            dispatch,
+            filter,
+        } = started;
+        let config = &startup.config;
+        let prefix = config.escape_prefix();
+        let keys = &config.tui().keys;
+        let take = config.take_control_key();
+        let (bindings, problem) = Bindings::load(&startup.home, prefix, take, keys);
+        if let Some(problem) = &problem {
+            tracing::warn!(%problem, "saved key bindings unusable");
+        }
+        let keymap = bindings.keymap().clone();
+        let bindings = KeyBindings::new(bindings, problem);
+        let mode = preferences.choices().key_mode.unwrap_or(keys.mode);
+        let hints = config.tui().show_key_hints;
+        let limits = &config.settings().limits;
+        let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
+        let fps = limits.cadence().fps;
+        let background = config.tui().theme.drawer.background;
+        let monitor = Monitor::start(Inputs {
+            load: library::load::loader(startup.executable),
+            config: startup.config,
+            home: startup.home,
+            own: library::own_session(),
+            filter,
+            dispatch,
+            link_clock: link_clock(),
+            look_clock: std::sync::Arc::new(System),
+        })?;
+        let mut interface = Self {
+            monitor,
+            device: Device::new(
+                (size, prefix, bindings),
+                preferences,
+                (hints, search),
+                background,
+            ),
+            router: Router::new(prefix, keymap.clone(), mode),
+            keymap,
+            prefix: prefix.byte(),
+            mode,
+            gestures: Gestures::default(),
+            context: (None, Presence::Viewed, None),
+            frames: Frames::new(fps),
+            output: Output::default(),
+            queries: queries::Queries::default(),
+            query_clock,
+            asked,
+        };
+        interface.show().map(|()| interface)
+    }
+
+    /// Acts on host events until an ending, or a failure of the host or
+    /// rendering, then shuts down: why it ended, what the shutdown proved,
+    /// and what the host has yet to take. Consuming the interface drops its
+    /// screen before the host is released.
+    pub(super) fn serve(mut self, host: &mut Host) -> (io::Result<Ending>, Verdict, Output) {
+        let ending = self.events(host);
+        let hosted = self.shut_down(host, ending.is_ok());
+        let verdict = self.monitor.left();
+        (
+            ending.and_then(|ending| hosted.map(|()| ending)),
+            verdict,
+            self.output,
+        )
+    }
+
+    /// The coordinated shutdown (#118): application input, acquisition,
+    /// discovery and retries stop at once, and the library shuts every
+    /// client down concurrently, until one deadline that nothing restarts.
+    /// Meanwhile the exit screen counts the sessions it waits for, and host
+    /// input is read and discarded: repeated exits and signals do nothing.
+    /// A host that failed is left alone. Returns whether the host still
+    /// worked.
+    fn shut_down(&mut self, host: &mut Host, hosting: bool) -> io::Result<()> {
+        self.monitor.shut_down();
+        let mut hosted = Ok(());
+        while let Some(waiting) = self.monitor.waiting(Instant::now()) {
+            hosted = hosted.and_then(|()| self.exiting(host, hosting, waiting));
+            self.monitor.waited();
+        }
+        hosted
+    }
+
+    /// One round of the exit screen: painted, then one wait for host
+    /// input, whose resizes alone count; without a working host, one tick.
+    fn exiting(&mut self, host: &mut Host, hosting: bool, waiting: usize) -> io::Result<()> {
+        if !hosting {
+            thread::sleep(TICK);
+            return Ok(());
+        }
+        self.device.screen.exiting(waiting)?;
+        self.pump(host)?;
+        self.resized(host)
+    }
+
+    /// One wait for host input during exit: a resize resizes the exit
+    /// screen, and anything else is ignored.
+    fn resized(&mut self, host: &mut Host) -> io::Result<()> {
+        if let Event::Resize(size) = host.next(&self.output)? {
+            self.device.screen.resize(size);
+        }
+        Ok(())
+    }
+
+    fn events(&mut self, host: &mut Host) -> io::Result<Ending> {
+        loop {
+            if let Some(ending) = self.step(host)? {
+                return Ok(ending);
+            }
+        }
+    }
+
+    /// Handles the next host event, then, unless it ends the monitor, what
+    /// the library collected meanwhile, and writes what the host takes of
+    /// the frame. Every release undoes what the answers turned on so far,
+    /// even after a failure (#854).
+    fn step(&mut self, host: &mut Host) -> io::Result<Option<Ending>> {
+        let event = host.next(&self.output)?;
+        let read = matches!(event, Event::Input(_));
+        let ending = self.handle(event);
+        host.restores(self.queries.restore());
+        let ending = ending?;
+        if ending.is_none() {
+            self.turn(host, read)?;
+        }
+        Ok(ending)
+    }
+
+    /// The rest of a step that did not end the monitor: one step of the
+    /// library, the frame, if one is due or `read` asks for it at once, and
+    /// what the host takes of it.
+    fn turn(&mut self, host: &mut Host, read: bool) -> io::Result<()> {
+        self.expire();
+        let events = self.monitor.step(&System, &self.device);
+        self.deliver(events);
+        self.collected();
+        self.retarget();
+        self.frame(read)?;
+        self.pump(host)
+    }
+
+    /// What follows the rows the library collected: a Delete confirmation
+    /// whose row went closes, and the selector keeps its highlight on the
+    /// rows as they are now.
+    fn collected(&mut self) {
+        let monitor = &self.monitor;
+        self.device.deleting = self
+            .device
+            .deleting
+            .take()
+            .filter(|confirmation| monitor.listed(confirmation.target()));
+        self.device.selector.update(&self.monitor.rows());
+        let hub = self.monitor.strip(None).is_some();
+        self.device.selector.keep_strip(hub);
+    }
+
+    /// Delivers the library's `events` to the host and to what the
+    /// interface shows: attention reports and the bell go to the host, a
+    /// selection closes every modal over it, and a removed row moves the
+    /// selector's highlight.
+    fn deliver(&mut self, events: Vec<library::Event>) {
+        for event in events {
+            self.delivered(event);
+        }
+    }
+
+    fn delivered(&mut self, event: library::Event) {
+        match event {
+            library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
+            library::Event::Bell => self.ring(),
+            library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
+            event => self.device.delivered(event),
+        }
+    }
+
+    /// Rings the host's bell for a toast, unless the saved `bell` choice is
+    /// off (#849).
+    fn ring(&mut self) {
+        if self.device.introduction.preferences().choices().bell {
+            self.output.queue(BEL);
+        }
+    }
+
+    /// Asks the library for `action` and delivers what that brought.
+    fn ask(&mut self, action: library::Action) {
+        let events = self.monitor.act(action, Instant::now(), &self.device);
+        self.deliver(events);
+    }
+
+    /// A target change since the last read discards a pending prefix (spec
+    /// #73, "Target changes"); one the read itself made came before any
+    /// prefix it left pending. An open paste or gesture learns of a change
+    /// when its next part arrives.
+    fn retarget(&mut self) {
+        let context = self.context();
+        if context != self.context {
+            self.router.retarget();
+        }
+        self.context = context;
+    }
+
+    fn context(&self) -> InputContext {
+        let id = self.monitor.selected().cloned();
+        (id, self.device.presence(), self.monitor.authority())
+    }
+
+    fn handle(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
+        match event {
+            Event::End(ending) => Ok(Some(ending)),
+            Event::Resize(size) => {
+                self.device.screen.resize(size);
+                self.ask(library::Action::Drive(Drive::Resize));
+                self.show().map(|()| None)
+            }
+            Event::Input(bytes) => self.input(bytes),
+            Event::Idle => Ok(None),
+        }
+    }
+
+    /// Each step's frame: at once after a host read, so input, the
+    /// selector and exit respond without waiting, and otherwise once one is
+    /// due (at most `ui.fps` a second, #119): one not due is skipped, and a
+    /// later step's paints the scene as it is then. Frames an action needs
+    /// at once (a revealed canvas that the rest of a read may type into, a
+    /// resize) are painted when they happen: their state (readiness,
+    /// routing, Viewing and Acknowledge) is in force at once, though on a
+    /// backed-up host their draw waits until the host has room (owner
+    /// decision on #420, option A). Every frame counts toward the cadence,
+    /// so output alone never paints faster than it.
+    fn frame(&mut self, read: bool) -> io::Result<()> {
+        if read || self.frames.due(Instant::now()) {
+            return self.show();
+        }
+        Ok(())
+    }
+
+    /// Paints the current scene when it differs from what the screen shows.
+    /// The library first learns of the frame, so each terminal's control
+    /// and input readiness are in force once this frame comes due, even
+    /// when its draw waits (#419). While the host has yet to take what it
+    /// was handed, the frame is drawn only once it has: one drawn meanwhile
+    /// would only be replaced, and a host that takes little at a time, as a
+    /// macOS terminal does, would wait for a whole frame to be drawn for
+    /// each write (#419). Once it is painted, the library learns that too.
+    fn show(&mut self) -> io::Result<()> {
+        #[cfg(feature = "test-hooks")]
+        self.enhanced_faults()?;
+        let now = Instant::now();
+        self.frames.painted(now);
+        self.monitor.frame(now, &self.device);
+        let titling = self.monitor.titling(now, &self.device);
+        let rows = self.monitor.rows();
+        let relays = self.monitor.relays();
+        let device = &mut self.device;
+        device.links.notice(self.monitor.store_notice());
+        // A hub monitor, which remembers a relay, has a status strip
+        // (#511).
+        let strip = self
+            .monitor
+            .strip(device.selector.highlighted(&rows).as_ref());
+        device.selector.show_strip(strip.is_some());
+        let monitor = &self.monitor;
+        let (keymap, mode) = (&self.keymap, self.mode);
+        let available = |command, context: &Context| monitor.available(command, context);
+        let keys = |command| keymap.spelled(command, mode);
+        let scene = Scene {
+            palette: &device.palette,
+            palette_look: command_palette::Look {
+                theme: device.colours.theme(),
+                available: &available,
+                keys: &keys,
+            },
+            introduction: &device.introduction,
+            bindings: &device.bindings,
+            links: &device.links,
+            relays: &relays,
+            rows: &rows,
+            selector: &device.selector,
+            strip,
+            asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
+            incomplete: self.monitor.incomplete(),
+            progress: self.monitor.progress(),
+            late: self.monitor.late(),
+            notice: self.monitor.notice(now),
+            toasts: self.monitor.toasts(),
+            now,
+            session: self.monitor.session(&rows),
+            theme: device.colours.theme(),
+            mode: self.mode,
+            machine: machine(&rows, self.monitor.selected()),
+            links_slot: screen::links(&relays, self.monitor.store_notice().is_some()),
+            tint: device.colours.tint(device.background),
+        };
+        draw(&mut device.screen, &self.output, &scene, titling)?;
+        let events = self.monitor.painted(&self.device);
+        self.deliver(events);
+        Ok(())
+    }
+
+    /// Writes what the host takes now, never waiting for it (#285). Each
+    /// time it has taken everything it was handed, a toast whose full title
+    /// that showed begins its hold, and the newest frame is handed on, so
+    /// frames never queue.
+    fn pump(&mut self, host: &mut Host) -> io::Result<()> {
+        host.write(&mut self.output)?;
+        while self.hand_on()? {
+            host.write(&mut self.output)?;
+        }
+        Ok(())
+    }
+
+    /// Once the host has written everything it was handed: hands it the
+    /// newest frame, drawn now if one waited for the host, and any bell, and
+    /// says whether it handed anything.
+    fn hand_on(&mut self) -> io::Result<bool> {
+        if !self.output.idle() {
+            return Ok(false);
+        }
+        // The waiting frame is drawn before any bell is queued, which would
+        // leave the host with something to take again, and before the toast
+        // is taken, so a failed draw loses neither.
+        self.redraw()?;
+        if let Some(toast) = self.device.screen.written() {
+            let events = self.monitor.titled(toast, Instant::now());
+            self.deliver(events);
+        }
+        if let Some(bytes) = self.device.screen.commit() {
+            self.output.queue(&bytes);
+        }
+        Ok(!self.output.idle())
+    }
+
+    /// The frame that waited for the host to take what it was handed,
+    /// drawn now that it has (#419).
+    fn redraw(&mut self) -> io::Result<()> {
+        if self.device.screen.undrawn() {
+            return self.show();
+        }
+        Ok(())
+    }
+}
+
+/// The machine of the selected session, `selected`, as `rows` show it,
+/// while it is remote: a local session's label names no machine.
+fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
+    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
+    row.machine
+        .as_deref()
+        .filter(|machine| *machine != library::LOCAL)
+}
+
+impl Interface {
+    /// Once the kitty flag's push has reached the host, the
+    /// `kitty-panic` and `kitty-draw` faults panic or fail a draw, so the
+    /// packaged monitor shows that both pop the flag (TRM-08).
+    #[cfg(feature = "test-hooks")]
+    fn enhanced_faults(&self) -> io::Result<()> {
+        if self.queries.enhanced() && self.output.idle() {
+            library::hooks::panic("kitty-panic");
+            library::hooks::fail("kitty-draw")?;
+        }
+        Ok(())
+    }
+}
+
+/// The clock the wait for the host's answers runs on: the system's, or in
+/// a test build the one a packaged scenario moves on (#854).
+fn query_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::query_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
+/// The clock the relays' links run on: the system's, or in a test build
+/// the one a packaged scenario moves on (#504).
+fn link_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::link_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
+/// Draws `scene` for the host, unless the host has yet to take `output`:
+/// then the frame waits until it has, since one drawn meanwhile would only
+/// be replaced (#419).
+fn draw(
+    screen: &mut Screen,
+    output: &Output,
+    scene: &Scene<'_>,
+    titling: Option<Instant>,
+) -> io::Result<()> {
+    if output.idle() {
+        return screen.show(scene, titling);
+    }
+    screen.defer();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use climon2_monitor::NO_ATTENTION;
+    use std::time::Instant;
+
+    /// A terminal interface on an empty home in `directory`, as `c2
+    /// monitor` starts it at 60x12, without a host.
+    pub(super) fn started(directory: &std::path::Path) -> super::Interface {
+        let layout = climon2_core::layout::HomeLayout::at(directory).unwrap();
+        let log = climon2_platform::logging::LogFile::monitor(directory).unwrap();
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        let startup = super::Startup {
+            log,
+            version: "0.1.0".parse().unwrap(),
+            home: layout.clone(),
+            executable: climon2_core::layout::ExecutableHome::new(directory).unwrap(),
+            config: climon2_core::config::MonitorConfig::parse(b"").unwrap(),
+        };
+        let started = super::Started {
+            startup,
+            preferences: crate::preferences::Preferences::read(&layout),
+            dispatch,
+            filter: "info".to_owned(),
+        };
+        let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
+        super::Interface::start(size, started).unwrap()
+    }
+
+    /// The runtime directory prepared for a home, removed when dropped
+    /// unless kept.
+    pub(super) struct Runtime {
+        path: std::path::PathBuf,
+        kept: bool,
+    }
+
+    impl Runtime {
+        /// Prepares the runtime directory for `home`, as a monitor does.
+        pub(super) fn prepared(home: &std::path::Path) -> Self {
+            let directory = climon2_platform::runtime::RuntimeDirectory::prepare(home).unwrap();
+            let path = directory.path().to_owned();
+            Self { path, kept: false }
+        }
+    }
+
+    impl Drop for Runtime {
+        /// Removes the directory unless it is kept; a failure to remove it
+        /// names the path and the error, after no earlier failure.
+        fn drop(&mut self) {
+            if self.kept {
+                return;
+            }
+            let removed = std::fs::remove_dir(&self.path);
+            if let (Err(error), false) = (removed, std::thread::panicking()) {
+                panic!("removing {}: {error}", self.path.display());
+            }
+        }
+    }
+
+    /// A started interface whose monitor shuts down when it is dropped, a
+    /// failed assertion included, and its home's runtime directory,
+    /// removed once the shutdown proved everything stopped.
+    pub(super) struct Stopping(pub(super) super::Interface, pub(super) Runtime);
+
+    impl Drop for Stopping {
+        /// Shuts the monitor down and waits for it; the runtime directory
+        /// is kept when it did not stop cleanly.
+        fn drop(&mut self) {
+            let monitor = &mut self.0.monitor;
+            monitor.shut_down();
+            while monitor.waiting(Instant::now()).is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                monitor.waited();
+            }
+            let verdict = monitor.left();
+            let stopped = verdict == super::Verdict::Clean;
+            self.1.kept = !stopped;
+            if !std::thread::panicking() {
+                let runtime = self.1.path.display();
+                assert!(stopped, "{verdict:?}; {runtime} is left");
+            }
+        }
+    }
+
+    /// #419 (Monitor supplement): while the host has yet to take what it
+    /// was handed, a due frame is not drawn; once the host has taken it,
+    /// handing on draws the scene as it is then and hands that frame to the
+    /// host.
+    #[test]
+    fn a_frame_due_while_the_host_is_backed_up_is_drawn_once_it_has_room() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let path = runtime.path.clone();
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        // The host takes the first attention report, and the key
+        // introduction closes.
+        interface.output = super::Output::default();
+        interface.device.introduction.close();
+        interface.show().unwrap();
+        assert!(interface.hand_on().unwrap(), "the first frame");
+        let first = String::from_utf8_lossy(interface.output.pending()).into_owned();
+        assert!(!first.contains(NO_ATTENTION), "{first}");
+        // The host has not taken the first frame when prefix+j finds no
+        // session needing attention.
+        interface.input(b"\x1dj").unwrap();
+        interface.show().unwrap();
+        assert!(interface.device.screen.undrawn());
+        assert_eq!(interface.device.screen.commit(), None);
+        assert!(!interface.hand_on().unwrap());
+        assert_eq!(interface.output.pending(), first.as_bytes());
+        // The host takes everything.
+        interface.output = super::Output::default();
+        assert!(interface.hand_on().unwrap());
+        assert!(!interface.device.screen.undrawn());
+        let newest = String::from_utf8_lossy(interface.output.pending()).into_owned();
+        assert!(newest.contains(NO_ATTENTION), "{newest}");
+        drop(stopping);
+        assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// FOC and CHR-09 (#848, Monitor supplement): the host's focus and
+    /// colour reports change the device and go no further; anything else
+    /// is given back.
+    #[test]
+    fn the_hosts_reports_change_the_device_and_nothing_else() {
+        use crate::{router::Routed, theme::Theme};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let device = &mut stopping.0.device;
+        assert_eq!(device.reported(Routed::Focus(false)), None);
+        assert!(!device.host_focused);
+        for body in [&b"4;8;rgb:30/30/30"[..], b"11;rgb:0/0/0"] {
+            let reply = crate::palette::reply(body).unwrap();
+            assert_eq!(device.reported(Routed::Colour(reply)), None);
+        }
+        assert_ne!(device.colours.theme(), Theme::new(None));
+        assert_eq!(device.reported(Routed::Focus(true)), None);
+        assert!(device.host_focused);
+        let escape = Routed::Key(crate::router::Key::Escape);
+        assert_eq!(device.reported(escape.clone()), Some(escape));
+    }
+}

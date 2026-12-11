@@ -100,6 +100,9 @@ pub(crate) fn bounded(mut command: Command, bound: Duration) -> io::Result<Outpu
 fn options() -> Options {
     Options {
         replies: true,
+        colours: &[],
+        kitty: false,
+        alt_sends_escape_reset: false,
         history: 0,
         recent: 1 << 20,
     }

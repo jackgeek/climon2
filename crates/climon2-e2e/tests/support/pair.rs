@@ -21,11 +21,13 @@ const ROWS: u16 = 24;
 const COLS: u16 = 120;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
-/// A hub monitor's terminal.
+/// A hub monitor's terminal: wide enough that its status bar shows the
+/// control beside a remote session's machine and long command label
+/// (#855: a bar too narrow drops its items from the end).
 pub const HUB_ROWS: u16 = 30;
-pub const HUB_COLS: u16 = 120;
+pub const HUB_COLS: u16 = 160;
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {

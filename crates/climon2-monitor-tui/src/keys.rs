@@ -14,27 +14,26 @@ pub(crate) fn offered(command: Command) -> bool {
     };
     match command {
         ConsumerCommand::Exit
+        | ConsumerCommand::Palette
+        | ConsumerCommand::SendKey
         | ConsumerCommand::DirectMode
         | ConsumerCommand::PrefixedMode
         | ConsumerCommand::SessionsList
         | ConsumerCommand::KeyBindings
         | ConsumerCommand::Links
-        | ConsumerCommand::SendPrefix => true,
-        // The command palette and its Send next key (#852), the small
-        // sessions drawer and Delete from it (#857), the annotations drawer
-        // (#861), chrome and hiding the drawers (#855), the bell toggle
+        | ConsumerCommand::SendPrefix
+        | ConsumerCommand::Chrome
+        | ConsumerCommand::HideDrawers => true,
+        // The small sessions drawer and Delete from it (#857), the annotations drawer
+        // (#861), the bell toggle
         // (#859), and the relay commands from the palette (#863).
-        ConsumerCommand::Palette
-        | ConsumerCommand::SendKey
-        | ConsumerCommand::SessionsDrawer
+        ConsumerCommand::SessionsDrawer
         | ConsumerCommand::Delete
         | ConsumerCommand::Annotations
         | ConsumerCommand::Rename
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
         | ConsumerCommand::RevertField
-        | ConsumerCommand::HideDrawers
-        | ConsumerCommand::Chrome
         | ConsumerCommand::Bell
         | ConsumerCommand::Pair
         | ConsumerCommand::Edit

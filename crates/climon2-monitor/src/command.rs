@@ -10,13 +10,17 @@
 //! What a key does is [`Keymap::resolve`]'s answer, and whether a command
 //! can run now, and on which session, is [`availability`]'s, from the
 //! library's state and a [`Context`] its consumer gives.
+mod bindings;
 mod keymap;
+mod ranking;
 
+pub use bindings::{Bindings, Capture, Mark, Refusal, Taken, marks};
 pub use climon2_core::{
     config::tui::KeyMode,
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
+pub use ranking::{Ranked, ranked};
 
 use crate::machine::SessionAt;
 use std::fmt;
@@ -376,6 +380,47 @@ impl Command {
             Modal::AnnotationsDrawer => self == C(K::RevertField),
             Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
             _ => false,
+        }
+    }
+}
+
+/// The groups the key bindings screen lists commands under, in its order
+/// (#853): the relay commands under `Links dialog`.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Group {
+    General,
+    Sessions,
+    Annotations,
+    LinksDialog,
+}
+
+impl Group {
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Sessions,
+        Self::Annotations,
+        Self::LinksDialog,
+    ];
+
+    /// Its heading.
+    pub fn name(self) -> &'static str {
+        ["General", "Sessions", "Annotations", "Links dialog"][self as usize]
+    }
+}
+
+impl Command {
+    /// The group the key bindings screen lists it under.
+    pub fn group(self) -> Group {
+        match self {
+            _ if self.scope() == LinksDialog => Group::LinksDialog,
+            C(K::Annotations | K::Rename | K::Colour | K::Note | K::RevertField) => {
+                Group::Annotations
+            }
+            L(_)
+            | C(K::SessionsDrawer | K::SessionsList | K::Delete | K::SendPrefix | K::SendKey) => {
+                Group::Sessions
+            }
+            C(_) => Group::General,
         }
     }
 }

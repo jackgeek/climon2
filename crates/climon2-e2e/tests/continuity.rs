@@ -1212,3 +1212,58 @@ fn installed_tall_host_scrolls_the_session_rectangle() {
     drop(terminal);
     package.assert_clean();
 }
+
+/// TRM-10 (Monitor, #854): ordinary attach asks no host anything and
+/// never pushes the kitty flag or sets Alt-sends-Escape, on a kitty host
+/// that reports the mode reset and on a legacy host; the take-control key
+/// works with legacy keys on each.
+#[test]
+fn ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host() {
+    let Some(bash) = controlled_bash() else {
+        return;
+    };
+    let package = Package::new();
+    let kitty = Options {
+        kitty: true,
+        alt_sends_escape_reset: true,
+        colours: &[(8, [0x30; 3]), (257, [0; 3])],
+        ..Options::default()
+    };
+    let mut command = package.command("c2");
+    command.arg("exec");
+    command.arg(&bash);
+    command.args(["--noprofile", "--norc", "-i"]);
+    command.env("PS1", "INNER> ");
+    let mut a = Terminal::spawn_with(command, ROWS, COLS, kitty).unwrap();
+    prompt(&mut a);
+    let id = session_id(&package);
+    let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
+    prompt(&mut b);
+    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.send(TAKE_CONTROL).unwrap();
+    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    prove_readiness(&mut a, "a");
+    b.send(TAKE_CONTROL).unwrap();
+    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    prove_readiness(&mut b, "b");
+    for (name, terminal) in [("kitty", &a), ("legacy", &b)] {
+        assert_eq!(terminal.host_requests(), Vec::<String>::new(), "{name}");
+        let received = terminal.received();
+        for asked in [
+            &b"\x1b[?u"[..],
+            b"\x1b[>1u",
+            b"\x1b[<u",
+            b"\x1b[?1036",
+            b"\x1b]4;",
+            b"\x1b]10;",
+            b"\x1b]11;",
+        ] {
+            assert!(!contains(&received, asked), "{name}: {asked:?}");
+        }
+    }
+    b.send("exit 0\n").unwrap();
+    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 0);
+    drop((a, b));
+    package.assert_clean();
+}

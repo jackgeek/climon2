@@ -61,6 +61,23 @@ impl Palette {
     }
 }
 
+/// How far the drawer tint blends the background toward the foreground.
+const TINT: f64 = 0.08;
+
+impl Palette {
+    /// The drawer tint (chrome.md, "Chrome on and off"): the background
+    /// blended 8% toward the foreground, each channel rounded; none while
+    /// either is unknown.
+    pub(crate) fn tint(&self) -> Option<Rgb> {
+        let (foreground, background) = self.foreground.zip(self.background)?;
+        let blend = |at: usize| {
+            let (to, from) = (f64::from(foreground[at]), f64::from(background[at]));
+            (from + (to - from) * TINT).round() as u8
+        };
+        Some([blend(0), blend(1), blend(2)])
+    }
+}
+
 /// The colour a host reply's string gives: `body` is what follows `ESC ]`
 /// up to its BEL or ST, such as `4;8;rgb:8080/8080/8080` or
 /// `11;rgb:0/0/0`. None for any other string, or a colour it cannot read.
@@ -221,6 +238,24 @@ mod tests {
             rgb: [0, 0, 0],
         });
         assert!(!foreground.bright_black_unreadable(), "no background");
+    }
+
+    /// CHR-08 (pure supplement): the tint blends the background 8% toward
+    /// the foreground, on dark and light themes, once both are known.
+    #[test]
+    fn the_tint_blends_the_background_toward_the_foreground() {
+        let mut palette = Palette::default();
+        let reply = |slot, rgb| Reply { slot, rgb };
+        palette.keep(reply(Slot::Background, [0, 0, 0]));
+        assert_eq!(palette.tint(), None, "no foreground");
+        palette.keep(reply(Slot::Foreground, [0xff, 0xc8, 0x64]));
+        assert_eq!(palette.tint(), Some([20, 16, 8]));
+        palette.keep(reply(Slot::Background, [0xff, 0xff, 0xff]));
+        palette.keep(reply(Slot::Foreground, [0, 0x64, 0xff]));
+        assert_eq!(palette.tint(), Some([235, 243, 255]));
+        let mut light = Palette::default();
+        light.keep(reply(Slot::Foreground, [0, 0, 0]));
+        assert_eq!(light.tint(), None, "no background");
     }
 
     /// WCAG's ratio: 21 for black on white, 1 for a colour on itself, and
