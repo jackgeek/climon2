@@ -33,8 +33,16 @@ pub(crate) struct Look<'a> {
 impl SessionsDrawer {
     /// Draws the open drawer in `place`.
     pub(crate) fn render(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
+        if self.open {
+            self.drawn(look, place, buffer);
+        }
+    }
+
+    /// Draws the drawer in `place`, open or not: a closed drawer is drawn
+    /// as it slides out (#860).
+    pub(crate) fn drawn(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
         let area = place.area;
-        if !self.open || area.is_empty() {
+        if area.is_empty() {
             return;
         }
         Clear.render(area, buffer);

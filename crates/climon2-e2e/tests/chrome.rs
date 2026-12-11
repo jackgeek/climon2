@@ -2,8 +2,8 @@
 //! docs/for-humans/behaviour/monitor/chrome.md) through the packaged
 //! product: the drawer tops a session with chrome on, Toggle chrome and Hide
 //! all drawers change the session's area and are kept across a restart, a
-//! short host shows the bar, and a click on the drawer never reaches the
-//! session. Nothing here needs a test hook, so every test also runs
+//! short host shows the bar, a click on the drawer never reaches the
+//! session, and sliding drawers resize the session once per change. Nothing here needs a test hook, so every test also runs
 //! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -88,6 +88,13 @@ fn rows_are(terminal: &Terminal, expected: &[String]) {
             last.clone_from(&screen);
         }
         (rows == expected).then_some(())
+    });
+}
+
+/// Waits until the host's top row is `expected`, once any slide ends.
+fn top_row_is(terminal: &Terminal, expected: &str) {
+    give_up::wait_for(&format!("the top row {expected:?}"), || {
+        (terminal.row(0).trim_end() == expected).then_some(())
     });
 }
 
@@ -224,7 +231,8 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     rows_are(&terminal, &drawer());
     terminal.send("\x1dh").unwrap();
     sized(&package, &terminal, ROWS);
-    assert_eq!(terminal.row(0).trim_end(), "size 30 120");
+    // The session is resized first; then the drawer slides away (#860).
+    top_row_is(&terminal, "size 30 120");
     exited(terminal);
     assert!(preferences(&package).contains("drawers_hidden = true"));
 
@@ -245,6 +253,45 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     exited(terminal);
     assert!(preferences(&package).contains("drawers_hidden = false"));
     finished(&package);
+}
+
+/// Adds `settings` to the package's `config.toml`.
+fn configured(package: &Package, settings: &str) {
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("{config}{settings}")).unwrap();
+}
+
+/// CHR-07 (Monitor, #860): with animations on and off, the status drawer
+/// is in place after start-up, gone after Hide all drawers and back after
+/// it again, and the session is resized once per change: never at
+/// start-up, which sizes it for the drawer from the first. The frames in
+/// between are proven by the monitor's pure tests.
+#[test]
+fn chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change() {
+    for settings in ["", "[tui]\nanimations = false\n"] {
+        let package = Package::new();
+        configure(&package, "");
+        configured(&package, settings);
+        session(&package, false);
+        let mut terminal = monitor(&package, ROWS);
+        rows_are(&terminal, &drawer());
+        sized(&package, &terminal, ROWS - 3);
+        terminal.send("\x1dh").unwrap();
+        sized(&package, &terminal, ROWS);
+        top_row_is(&terminal, "size 30 120");
+        terminal.send("\x1dh").unwrap();
+        rows_are(&terminal, &drawer());
+        sized(&package, &terminal, ROWS - 3);
+        let path = package.isolation.home().join("sizes");
+        let sizes = fs::read_to_string(&path).unwrap();
+        // The detached session had its own size before the monitor sized
+        // it.
+        let resized: Vec<_> = sizes.lines().skip(1).collect();
+        assert_eq!(resized, ["27 120", "30 120", "27 120"], "{settings}");
+        exited(terminal);
+        finished(&package);
+    }
 }
 
 /// CHR-06 and INP-05 (Monitor, #855): a click or wheel notch on the status

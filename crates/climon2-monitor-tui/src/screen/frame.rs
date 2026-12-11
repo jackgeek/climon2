@@ -18,9 +18,10 @@ impl Screen {
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
         let below = self.overlay();
-        let session = self.session_area();
+        let slid = self.slid(scene.now);
+        let session = self.slid_area(slid);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), session);
-        self.sessions_drawer(scene, &mut buffer);
+        self.sessions_drawer(scene, &mut buffer, slid);
         let strip = scene.strip.as_deref();
         let theme = scene.theme;
         let search = scene
@@ -70,7 +71,7 @@ impl Screen {
             top_row(buffer, Rect::new(0, 0, self.size.cols, 1), TOO_SMALL);
             return None;
         }
-        self.status(scene, buffer);
+        self.status(scene, buffer, below.y);
         match &scene.session {
             Some(session) => self.canvas(session.id, &session.canvas, (buffer, underlines), below),
             None => {
@@ -80,9 +81,13 @@ impl Screen {
         }
     }
 
-    /// The small sessions drawer, while it is open, beside the session.
-    fn sessions_drawer(&self, scene: &Scene<'_>, buffer: &mut Buffer) {
-        let Some(place) = self.drawer(scene.drawer.shown(self.size.cols)) else {
+    /// The small sessions drawer, while it is open or slides, beside the
+    /// session and below the status drawer or bar as they show now, `slid`.
+    /// A sliding drawer is drawn whole, and only its right part that shows
+    /// is put on the host's left edge (#860).
+    fn sessions_drawer(&self, scene: &Scene<'_>, buffer: &mut Buffer, (top, left): (u16, u16)) {
+        let sliding = self.drawer_slide.sliding(scene.now);
+        let Some(place) = self.drawer_place(scene.drawer, sliding, top) else {
             return;
         };
         let look = crate::drawer::Look {
@@ -91,24 +96,43 @@ impl Screen {
             tint: scene.tint,
             selected: scene.selected,
         };
-        scene.drawer.render(&look, place, buffer);
+        if !sliding {
+            return scene.drawer.render(&look, place, buffer);
+        }
+        let mut drawn = Buffer::empty(place.area);
+        scene.drawer.drawn(&look, place, &mut drawn);
+        let width = place.area.width;
+        let shows = Rect {
+            x: width - left.min(width),
+            width: left.min(width),
+            ..place.area
+        };
+        shifted(&drawn, shows, buffer, (0, top));
     }
 
     /// The status drawer, the status bar or, while the drawers are hidden,
-    /// nothing, as chrome and the host's size decide; where it drew the
+    /// nothing, as chrome and the host's size decide, its bottom `shown`
+    /// rows on the host's top rows as it slides (#860); where it drew the
     /// parts a click acts on is kept for the clicks.
-    fn status(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) {
+    fn status(&mut self, scene: &Scene<'_>, buffer: &mut Buffer, shown: u16) {
         let status = self.shown(scene);
-        let cols = self.size.cols;
-        self.spots = match self.top() {
-            Top::Drawer => status.drawer(buffer, Rect::new(0, 0, cols, DRAWER_ROWS), scene.theme),
-            Top::Bar => status.bar(
-                buffer,
-                Rect::new(0, 0, cols, BAR_ROWS),
-                (scene.theme, scene.tint),
-            ),
-            Top::Hidden => Vec::new(),
+        let (form, rows) = self.form();
+        let area = Rect::new(0, 0, self.size.cols, rows);
+        let mut drawn = Buffer::empty(area);
+        let spots = match form {
+            Top::Drawer => status.drawer(&mut drawn, area, scene.theme),
+            _ => status.bar(&mut drawn, area, (scene.theme, scene.tint)),
         };
+        let shown = shown.min(rows);
+        let shows = Rect {
+            y: rows - shown,
+            height: shown,
+            ..area
+        };
+        shifted(&drawn, shows, buffer, (0, 0));
+        self.spots = Some(spots)
+            .filter(|_| self.top() != Top::Hidden)
+            .unwrap_or_default();
     }
 
     /// What the status drawer or bar shows of `scene` (chrome.md, "In each
@@ -173,7 +197,7 @@ impl Screen {
         below: Rect,
     ) -> Option<HostCursor> {
         match canvas {
-            Canvas::View(view) => return self.view(id, view, buffer, underlines),
+            Canvas::View(view) => return self.view(id, view, buffer, underlines, below),
             Canvas::Retained(view, recovery) => {
                 painted(view, (buffer, (below.x, below.y)), underlines);
                 if let Some(recovery) = recovery {
@@ -261,19 +285,22 @@ impl Screen {
         view: &vt::View<'_>,
         buffer: &mut Buffer,
         underlines: &mut Underlines,
+        below: Rect,
     ) -> Option<HostCursor> {
+        let origin = (below.x, below.y);
         let held = self.coherent.as_ref().filter(|held| {
-            view.synchronizing() && held.id == *id && held.buffer.area == buffer.area
+            let at = held.buffer.area == buffer.area && held.origin == origin;
+            view.synchronizing() && held.id == *id && at
         });
         if let Some(held) = held {
-            let canvas = usize::from(self.origin() * buffer.area.width)..;
+            let canvas = usize::from(below.y * buffer.area.width)..;
             buffer.content[canvas.clone()].clone_from_slice(&held.buffer.content[canvas]);
             underlines.clone_from(&held.underlines);
             return held.cursor;
         }
-        let origin = (self.left(), self.origin());
         let cursor = painted(view, (buffer, origin), underlines);
         self.coherent = Some(Coherent {
+            origin,
             id: id.clone(),
             buffer: buffer.clone(),
             underlines: underlines.clone(),
@@ -321,7 +348,7 @@ fn banner(text: &str, buffer: &mut Buffer, area: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{below, id, keymap, model};
     use super::*;
     use climon2_core::config::tui::Width;
@@ -595,7 +622,7 @@ mod tests {
 
     /// When the frames below are drawn: no toast shows in them, so any
     /// instant does.
-    fn instant() -> Instant {
+    pub(in crate::screen) fn instant() -> Instant {
         Instant::now()
     }
 
@@ -613,12 +640,25 @@ mod tests {
         model: &Model,
         drawer: &crate::drawer::SessionsDrawer,
     ) -> (Screen, Frame) {
-        let prefix = ControlKey::from_byte(0x1d).unwrap();
-        let home = tempfile::tempdir().unwrap();
-        let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
         screen.chrome(chrome);
         screen.sessions(drawer.committed());
+        let frame = framed(&mut screen, model, drawer, instant());
+        (screen, frame)
+    }
+
+    /// The frame `screen` draws at `now` of a remote session `Paint` on
+    /// `laptop` showing `model`, with a relay remembered and the small
+    /// sessions `drawer`.
+    pub(in crate::screen) fn framed(
+        screen: &mut Screen,
+        model: &Model,
+        drawer: &crate::drawer::SessionsDrawer,
+        now: Instant,
+    ) -> Frame {
+        let prefix = ControlKey::from_byte(0x1d).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let list = Selector::new(prefix, false, 4096);
         let id = id();
         let toasts = Toasts::default();
@@ -649,7 +689,7 @@ mod tests {
             notice: None,
             toasts: &toasts,
             colours: &colours,
-            now: instant(),
+            now,
             session: Some(Session {
                 id: &id,
                 label: "Paint",
@@ -665,11 +705,10 @@ mod tests {
             links_slot: Some("●".to_owned()),
             tint: None,
         };
-        let frame = screen.frame(&scene);
-        (screen, frame)
+        screen.frame(&scene)
     }
 
-    fn text(buffer: &Buffer, row: u16) -> String {
+    pub(in crate::screen) fn text(buffer: &Buffer, row: u16) -> String {
         (0..buffer.area.width)
             .map(|x| buffer[(x, row)].symbol())
             .collect()
@@ -793,7 +832,8 @@ mod tests {
             let top = format!("top{}", calls.get());
             buffer.set_string(0, 0, &top, Style::new());
             let mut underlines = Underlines::new();
-            let cursor = screen.view(id, &model.view(), &mut buffer, &mut underlines);
+            let canvas = Rect::new(0, 1, cols, 2);
+            let cursor = screen.view(id, &model.view(), &mut buffer, &mut underlines, canvas);
             let drawn: String = (0..cols).map(|x| buffer[(x, 0)].symbol()).collect();
             assert_eq!(drawn.trim_end(), top, "the top row stays");
             (
