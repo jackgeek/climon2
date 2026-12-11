@@ -110,15 +110,10 @@ the rest of the run.
 
 ## Today's monitor
 
-Today's monitor reads and writes the preferences file as this page says. It
-acts on two preferences: `bell`, and `first_run_hint_shown`, which holds the
-key introduction's **Don't show again** (see the
-[selector](selector.md#key-introduction-and-help)) until the first-run toast
-replaces that dialog. It keeps the others without acting on them. It does
-not yet show notice toasts: a problem with the file, or a failed write,
-shows in the key introduction instead. The key bindings screen reads and writes the
-saved key bindings file as this page says; until notice toasts are built
-(#859), its problem and a failed write show on that screen instead.
+Today's monitor reads and writes the preferences file as this page says,
+and shows its problems and failed writes as notice toasts. The saved key
+bindings file's problem is a notice toast at start-up and also shows on the
+key bindings screen, where a failed write of that file shows too.
 
 ## Acceptance
 

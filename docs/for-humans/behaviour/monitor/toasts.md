@@ -1,6 +1,6 @@
 # Monitor toasts: placement, look and bell
 
-**Agreed specification, not implemented**, from
+**Agreed specification, mostly implemented**, from
 [Specify toast placement and colours](https://github.com/jackgeek/climon2/issues/612),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces the placement, shape and
@@ -9,7 +9,9 @@ four-row toast lane decided on
 [#115](https://github.com/jackgeek/climon2/issues/115). [Chrome](chrome.md)
 defines the drawers and the status drawer, the
 [sessions drawer](sessions-drawer.md) the small and large drawers, and
-[keys](keys.md) the command palette and modal elements.
+[keys](keys.md) the command palette and modal elements. Today's monitor
+shows every toast here except the link toasts, and does not yet narrow the
+viewport for a small sessions drawer.
 
 ## Terms
 
