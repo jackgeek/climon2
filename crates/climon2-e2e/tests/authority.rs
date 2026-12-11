@@ -126,7 +126,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     ));
 
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    support::drawer::wait_open(&mut monitor);
     monitor.send("printf").unwrap();
     lists(&mut monitor, &[&["printf"]]);
     monitor.send("\r").unwrap();

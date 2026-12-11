@@ -171,19 +171,20 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
 /// Escape, then a focus report, which settles the lone Escape at once.
 const ESCAPE: &str = "\x1b\x1b[I";
 
-/// Selects the one row titled `title` in `terminal`'s selector, until its
-/// top row names it. An Enter the selector did not act on is tried again
-/// from a fresh selector, closed with Escape first.
+/// Selects the one row titled `title` in `terminal`'s large sessions
+/// drawer, until its top row names it. An Enter the drawer did not act on
+/// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| support::drawer::large(screen).is_some();
     for _ in 0..5 {
-        if terminal.screen().contains('╟') {
+        if open(&terminal.screen()) {
             terminal.send(ESCAPE).unwrap();
-            hides(terminal, "╟");
+            support::drawer::wait_closed(terminal);
         }
         enter(terminal, title);
         let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
             let top = screen.lines().next().unwrap_or_default();
-            support::names(top, title) && !screen.contains('╟')
+            support::names(top, title) && !open(screen)
         });
         if settled.is_ok() {
             return;

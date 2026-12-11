@@ -698,7 +698,8 @@ mod tests {
     /// more inside): the list takes the left half, a bright black `│`
     /// splits off the right, which shows the highlighted row's name and
     /// note, `Unnamed` and `No note` in italic; the search spans both
-    /// halves; without a highlight the right half is empty.
+    /// halves, its line ending in `┤` at the edge, which the tint has
+    /// not; without a highlight the right half is empty.
     #[test]
     fn sixty_cells_split_off_the_highlighted_rows_annotations() {
         let rows = rows(&[("Running", None, "Alpha"), ("Idle", None, "Beta")]);
@@ -710,7 +711,7 @@ mod tests {
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         let shown = lines(&buffer);
         assert_eq!(shown[0], format!("{:60}│", ""));
-        assert_eq!(shown[1], format!("{}┬{}│", "─".repeat(29), "─".repeat(30)));
+        assert_eq!(shown[1], format!("{}┬{}┤", "─".repeat(29), "─".repeat(30)));
         assert_eq!(
             shown[2],
             format!("{:29}│ {:29}│", " Running Alpha", "Unnamed")
@@ -720,6 +721,17 @@ mod tests {
             format!("{:29}│ {:29}│", " Idle    Beta", "No note")
         );
         assert!(buffer[(31, 2)].modifier.contains(Modifier::ITALIC));
+        let mut buffer = Buffer::empty(place.area);
+        let tinted = Look {
+            rows: &rows,
+            theme: Theme::new(None),
+            tint: Some(ratatui::style::Color::Rgb(9, 9, 9)),
+            selected: None,
+            strip: None,
+        };
+        large.render(&tinted, place, &mut buffer);
+        let edge = format!("{}┬{}", "─".repeat(29), "─".repeat(30));
+        assert_eq!(lines(&buffer)[1], format!("{edge} "), "no edge on the tint");
         let narrow = Place {
             area: Rect::new(0, 0, 60, 5),
             bordered: false,

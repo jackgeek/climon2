@@ -38,7 +38,8 @@ impl Large {
         frame(look, place, buffer);
         let parts = self.parts(place);
         let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
-        separator(place, parts, line, buffer);
+        let edged = place.bordered || look.tint.is_none();
+        separator((place, edged), parts, line, buffer);
         self.list(look, parts.list, place, buffer);
         if let Some(pane) = parts.pane {
             divider(pane, line, buffer);
@@ -153,9 +154,11 @@ impl Large {
     }
 }
 
-/// The bright black line under the search, joined to a border with `├`
-/// and `┤`, and to the divider with `┬`.
-fn separator(place: Place, parts: Parts, line: Style, buffer: &mut Buffer) {
+/// The bright black line under the search, joined to the drawer's edge
+/// with `┤` while it has one (a border, or with chrome off the edge
+/// against the session), to a border with `├`, and to the divider with
+/// `┬`.
+fn separator((place, edged): (Place, bool), parts: Parts, line: Style, buffer: &mut Buffer) {
     let area = parts.separator;
     if area.is_empty() {
         return;
@@ -164,6 +167,8 @@ fn separator(place: Place, parts: Parts, line: Style, buffer: &mut Buffer) {
     buffer.set_stringn(area.x, area.y, "─".repeat(cells), cells, line);
     if place.bordered {
         buffer.set_string(place.area.x, area.y, "├", line);
+    }
+    if edged {
         buffer.set_string(place.area.right() - 1, area.y, "┤", line);
     }
     if let Some(pane) = parts.pane {

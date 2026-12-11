@@ -112,15 +112,14 @@ fn monitor(package: &Package, environment: &str) -> Terminal {
     support::outer(package, Path::new("/bin/bash"), &command, ROWS, COLS)
 }
 
-/// The open selector's row titled `title`: its host row, and the column
-/// and text of its status label.
+/// The open large sessions drawer's row titled `title`: its host row, and
+/// the column and text of its status label.
 fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
-    let screen = terminal.screen();
-    screen.lines().enumerate().find_map(|(row, line)| {
-        let (before, inside) = line.split_once('║')?;
-        let (status, _) = inside.split_once(&format!(" {title}"))?;
-        let column = before.chars().count() + 1;
-        Some((row, column, status.trim_end().to_owned()))
+    let large = support::drawer::large(&terminal.screen())?;
+    large.rows.iter().find_map(|(row, text)| {
+        let (status, _) = text.split_once(&format!(" {title}"))?;
+        let lead = status.len() - status.trim_start().len();
+        Some((*row, large.columns.0 + lead, status.trim().to_owned()))
     })
 }
 
@@ -159,14 +158,14 @@ fn labelled(
     own && (wanted.0 == Color::Default || after != Some(wanted.0))
 }
 
-/// Waits until the open selector lists `title` with a status that
-/// `shown` accepts, drawn as the state table says, and returns that
-/// status.
+/// Waits until the open large drawer lists `title` with a status that
+/// `shown` accepts, drawn as the state table says, an inverted one padded
+/// with a cell of its style on each side, and returns that status.
 fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -> String {
     let drawn_as = |terminal: &Terminal| {
         let (row, column, status) = row_of(terminal, title)?;
         let ok =
-            shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), false));
+            shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), true));
         ok.then_some(status)
     };
     until(terminal, &format!("{title}'s label"), |terminal| {

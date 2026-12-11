@@ -1,7 +1,7 @@
 //! #502 (spec #488): the Pair layer of ADV-01, ADV-03, ADV-04, ADV-05 and
 //! SEL-04. Packaged relays, each in its own climon2 home with real session
 //! daemons, advertise their sessions to a packaged hub monitor over
-//! loopback, and the hub monitor lists them in its selector beside its
+//! loopback, and the hub monitor lists them in its sessions drawer beside its
 //! local sessions, with a machine column, each with the status its session
 //! stream reports (#503). Link peer stand-ins play relays
 //! whose sessions share an ID with a local one. Expectations come from the

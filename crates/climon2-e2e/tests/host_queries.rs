@@ -433,7 +433,7 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     let package = Package::new();
     configure(&package, "[client]\nescape_prefix = \"Ctrl+[\"\n");
     recording(&package);
-    let list = |screen: &str| screen.contains('║');
+    let list = |screen: &str| support::drawer::large(screen).is_some();
     let links = |screen: &str| screen.contains("┌ Links ");
 
     let mut legacy = monitor(&package, "", Options::default());
@@ -451,11 +451,8 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     // open list takes as nothing; the search then filters Alpha out.
     legacy.send("\x1bqzzz").unwrap();
     shows(&legacy, "the list searched", |screen| {
-        let listed = screen.lines().any(|line| {
-            line.split_once('║')
-                .is_some_and(|(_, row)| row.contains("Alpha"))
-        });
-        list(screen) && !listed
+        let large = support::drawer::large(screen);
+        large.is_some_and(|large| large.rows.iter().all(|(_, row)| !row.contains("Alpha")))
     });
     legacy.send("\x1bx").unwrap();
     assert_released(&package, &mut legacy, 0);

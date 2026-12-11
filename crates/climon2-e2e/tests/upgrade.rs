@@ -48,7 +48,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// A relay of the release under test, paired with `hub` as `yak`, with
-/// the hub monitor's selector listing its session.
+/// the hub monitor's sessions drawer listing its session.
 fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
     let mut relay = RelayHome::start_private();
     pair(hub, &mut relay);

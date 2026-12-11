@@ -54,7 +54,7 @@ fn controls(text: &str) -> Vec<char> {
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
 /// diagnostic. `c2 monitor pair`
-/// reports its name without them. The selector lists its sessions with
+/// reports its name without them. The sessions drawer lists its sessions with
 /// each control character shown as text, and a toast announces one by
 /// that text. The host terminal acts on none of them: its title is never
 /// set, it stays on its alternate screen, and it is asked for no reply,
@@ -188,7 +188,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
     monitor.send("\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    support::drawer::wait_open(monitor);
     monitor.send("LOCAL-CONTENT").unwrap();
     lists(monitor, &[&["Idle", "local", LOCAL_COMMAND]]);
     monitor.send("\r").unwrap();
