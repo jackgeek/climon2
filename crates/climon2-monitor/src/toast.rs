@@ -415,6 +415,12 @@ mod tests {
         SessionAt::local(id.parse().unwrap())
     }
 
+    /// An arbitrary instant the tests' clock starts from: they move it on
+    /// with durations and never wait for real time to pass.
+    fn epoch() -> Instant {
+        Instant::now()
+    }
+
     fn ms(millis: u64) -> Duration {
         Duration::from_millis(millis)
     }
@@ -513,7 +519,7 @@ mod tests {
         announce(&mut toasts, &alpha, News::Attention(2), false);
         announce(&mut toasts, &alpha, News::Attention(2), false);
         announce(&mut toasts, &beta, News::Final { succeeded: true }, false);
-        let labels = shown_in_turn(&mut toasts, Instant::now());
+        let labels = shown_in_turn(&mut toasts, epoch());
         assert_eq!(
             labels,
             [
@@ -548,7 +554,7 @@ mod tests {
     /// begins only in a frame where none shows, one per frame.
     #[test]
     fn the_queue_holds_three_toasts_and_one_more_stands_for_the_rest() {
-        let start = Instant::now();
+        let start = epoch();
         let mut together = Toasts::default();
         for number in 1..=5 {
             episode(&mut together, number);
@@ -599,7 +605,7 @@ mod tests {
     #[test]
     fn the_hold_starts_when_the_title_has_been_written() {
         let mut toasts = Toasts::default();
-        let start = Instant::now();
+        let start = epoch();
         // The consumer places the toast.
         let host = true;
         assert_eq!(toasts.titling(start + DRAW, host), None);
@@ -644,7 +650,7 @@ mod tests {
     fn a_toast_dismissed_before_its_title_never_titles() {
         // The consumer places the toast.
         let host = true;
-        let start = Instant::now();
+        let start = epoch();
         for (dismissed, end) in [(200, 400), (450, 850)] {
             let mut toasts = Toasts::default();
             toasts.announce(
@@ -673,7 +679,7 @@ mod tests {
     #[test]
     fn a_dismissed_toast_ends_early_and_the_next_begins() {
         let mut toasts = Toasts::default();
-        let start = Instant::now();
+        let start = epoch();
         toasts.dismiss(start);
         for episode in 1..=2 {
             toasts.announce(
@@ -752,7 +758,7 @@ mod tests {
     #[test]
     fn the_shown_toast_is_offered_as_it_is_now() {
         let mut toasts = Toasts::default();
-        let start = Instant::now();
+        let start = epoch();
         assert!(toasts.shown().is_none());
         assert!(toasts.showing(start).is_none());
         toasts.announce(
@@ -817,7 +823,7 @@ mod tests {
             .map(|q| q.toast.session.clone())
             .collect();
         assert_eq!(shown, [Some(alpha), Some(beta.clone()), None]);
-        let start = Instant::now();
+        let start = epoch();
         assert_eq!(
             kinds_in_turn(&mut toasts, start),
             [
@@ -852,7 +858,7 @@ mod tests {
     #[test]
     fn tst_06_an_identical_notice_is_not_queued_twice() {
         let mut toasts = Toasts::default();
-        let start = Instant::now();
+        let start = epoch();
         toasts.notice(Kind::Notice, "Bell on".to_owned());
         assert!(begins(&mut toasts, start));
         toasts.notice(Kind::Notice, "Bell on".to_owned());
@@ -883,7 +889,7 @@ mod tests {
     /// dismissed or fading just goes, and with none shown nothing happens.
     #[test]
     fn tst_04_a_requeued_toast_shows_again_first_without_a_second_bell() {
-        let start = Instant::now();
+        let start = epoch();
         let mut toasts = Toasts::default();
         toasts.requeue(start);
         episode(&mut toasts, 1);
@@ -920,7 +926,7 @@ mod tests {
             fade: ms(0),
         };
         let mut toasts = Toasts::new(timings);
-        let start = Instant::now();
+        let start = epoch();
         episode(&mut toasts, 1);
         assert!(begins(&mut toasts, start));
         assert_eq!(toasts.titling(start + ms(99), true), None);
