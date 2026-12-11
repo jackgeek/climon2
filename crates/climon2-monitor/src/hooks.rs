@@ -20,6 +20,14 @@ pub fn fail(point: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Panics at the selected point, as a bug would, so the packaged monitor
+/// shows what a panic releases.
+pub fn panic(point: &str) {
+    if selected(point) {
+        panic!("injected {point} panic");
+    }
+}
+
 /// The `poll` fault fails the wait for host input as the kernel fails a wait
 /// given no descriptor table: with EFAULT, which is 14 on Linux and macOS.
 pub fn wait_failure() -> io::Result<()> {
@@ -67,6 +75,15 @@ pub fn stall(point: &str) {
 /// either, it is the system's clock.
 pub fn link_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
     let clock = HookClock::named_by("CLIMON2_MONITOR_LINK_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
+/// The clock the terminal interface's wait for its host's answers runs on
+/// in a test build, as the file `CLIMON2_MONITOR_QUERY_CLOCK` names says,
+/// read as [`link_clock`] reads its file: standing still, the wait ends
+/// only when the file moves it 1 second on.
+pub fn query_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_QUERY_CLOCK");
     std::sync::Arc::new(Moved::new(clock))
 }
 

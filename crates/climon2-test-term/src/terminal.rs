@@ -65,6 +65,9 @@ impl Dimensions for Size {
     }
 }
 
+/// How the host writes a colour it answers with.
+type ColourFormat = dyn Fn(alacritty_terminal::vte::ansi::Rgb) -> String + Sync + Send;
+
 pub(crate) struct Events(Sender<Event>);
 impl EventListener for Events {
     fn send_event(&self, event: Event) {
@@ -77,6 +80,17 @@ impl EventListener for Events {
 pub struct Options {
     /// Whether the host answers queries (`Event::PtyWrite`) like a real terminal.
     pub replies: bool,
+    /// The colours the host answers OSC 4, 10 and 11 queries with, when it
+    /// answers queries: each palette index, 256 the default foreground and
+    /// 257 the default background, with its red, green and blue. A colour
+    /// not listed goes unanswered, as by default every one does.
+    pub colours: &'static [(usize, [u8; 3])],
+    /// Whether the host speaks the kitty keyboard protocol: it answers
+    /// `CSI ? u` and keeps the flags pushed and popped.
+    pub kitty: bool,
+    /// Whether the host reports Alt-sends-Escape (mode 1036) reset, as
+    /// xterm does in a UTF-8 locale, where it reports the mode unknown.
+    pub alt_sends_escape_reset: bool,
     /// Native scrollback rows kept by the host.
     pub history: usize,
     /// How many of the latest output bytes the terminal keeps for
@@ -89,6 +103,9 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             replies: true,
+            colours: &[],
+            kitty: false,
+            alt_sends_escape_reset: false,
             history: 10_000,
             recent: RECENT_BYTES,
         }
@@ -160,6 +177,8 @@ impl Modes {
 pub(crate) struct Screen {
     pub(crate) term: Term<Events>,
     replies: bool,
+    colours: &'static [(usize, [u8; 3])],
+    alt_reset: bool,
     title: Option<String>,
     /// Queries and clipboard operations the host was asked to perform.
     requests: Vec<String>,
@@ -210,19 +229,61 @@ impl Screen {
 
     fn handle(&mut self, event: Event, writer: &Writer) -> io::Result<()> {
         match event {
+            Event::PtyWrite(reply) => self.reply(reply, writer),
+            Event::ColorRequest(index, format) => self.colour(index, &*format, writer),
+            other => {
+                self.note(other);
+                Ok(())
+            }
+        }
+    }
+
+    /// Notes an event that asks the host for no answer.
+    fn note(&mut self, event: Event) {
+        match event {
             Event::Title(title) => self.title = Some(title),
             Event::ResetTitle => self.title = None,
-            Event::PtyWrite(reply) => {
-                self.requests.push(format!("reply {reply:?}"));
-                if self.replies {
-                    write(writer, reply.as_bytes())?;
-                }
-            }
-            Event::ClipboardStore(..)
-            | Event::ClipboardLoad(..)
-            | Event::ColorRequest(..)
-            | Event::TextAreaSizeRequest(..) => self.requests.push(format!("{event:?}")),
-            _ => (),
+            other => self.record(other),
+        }
+    }
+
+    /// Records the other requests the host was asked to perform.
+    fn record(&mut self, event: Event) {
+        let request = matches!(
+            event,
+            Event::ClipboardStore(..) | Event::ClipboardLoad(..) | Event::TextAreaSizeRequest(..)
+        );
+        if request {
+            self.requests.push(format!("{event:?}"));
+        }
+    }
+
+    /// Records a reply to a query, and sends it when the host answers:
+    /// a mode 1036 report as reset when the host reports it so.
+    fn reply(&mut self, reply: String, writer: &Writer) -> io::Result<()> {
+        let reply = match reply.as_str() {
+            "\x1b[?1036;0$y" if self.alt_reset => "\x1b[?1036;2$y".to_owned(),
+            _ => reply,
+        };
+        self.requests.push(format!("reply {reply:?}"));
+        if self.replies {
+            write(writer, reply.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Records a colour query, and answers it when the host answers queries
+    /// and has the colour `index` among its own.
+    fn colour(&mut self, index: usize, format: &ColourFormat, writer: &Writer) -> io::Result<()> {
+        self.requests.push(format!("ColorRequest({index})"));
+        let answer = self.colours.iter().find(|(listed, _)| *listed == index);
+        if let Some((_, [r, g, b])) = answer.filter(|_| self.replies) {
+            let rgb = alacritty_terminal::vte::ansi::Rgb {
+                r: *r,
+                g: *g,
+                b: *b,
+            };
+            write(writer, format(rgb).as_bytes())?;
         }
         Ok(())
     }
@@ -271,6 +332,7 @@ pub(crate) fn new_screen(
                 Config {
                     scrolling_history: options.history,
                     osc52: Osc52::CopyPaste,
+                    kitty_keyboard: options.kitty,
                     ..Config::default()
                 },
                 &Size {
@@ -280,6 +342,8 @@ pub(crate) fn new_screen(
                 Events(sender),
             ),
             replies: options.replies,
+            colours: options.colours,
+            alt_reset: options.alt_sends_escape_reset,
             title: None,
             requests: Vec::new(),
             signals: Signals::default(),
