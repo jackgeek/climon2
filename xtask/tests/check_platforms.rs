@@ -4,8 +4,10 @@
 //! macOS (owner decision, 2026-11-27). It runs every Windows job when its head
 //! is a Stack W ticket branch (`monitor-links/win-*`), or when it changes
 //! Windows-only code, as `cargo xtask windows-changed` decides against its
-//! base, and none otherwise (owner decision, 2026-11-28). Any other run leaves
-//! both to the repository variables.
+//! base, and none otherwise (owner decision, 2026-11-28). A pull request into
+//! the TUI redo feature branch (#845), or into one of its ticket branches,
+//! runs neither macOS nor Windows (owner decision, 2026-12-11). Any other run
+//! leaves both to the repository variables.
 #![cfg(unix)]
 
 use std::{
@@ -104,6 +106,17 @@ fn a_run_that_is_not_a_feature_pull_request_leaves_both_to_the_switches() {
             "monitor-links/503-x",
         ),
         ("pull_request", "x/monitor-links/1", "monitor-links/503-x"),
+        ("pull_request", "main", "feature/monitor-ui-redo"),
+        (
+            "pull_request",
+            "feature/monitor-ui-redo-2",
+            "monitor-ui-redo/850-x",
+        ),
+        (
+            "pull_request",
+            "x/monitor-ui-redo/1",
+            "monitor-ui-redo/850-x",
+        ),
     ] {
         let run = platforms(event, base_ref, head, "true");
         assert_eq!(
@@ -165,4 +178,20 @@ fn a_failed_windows_changed_fails_the_decision() {
         "no answer is given"
     );
     assert_eq!(cargo.len(), 1);
+}
+
+#[test]
+fn a_tui_redo_pull_request_runs_no_macos_or_windows_job() {
+    for base_ref in ["feature/monitor-ui-redo", "monitor-ui-redo/850-annotations"] {
+        for head in [
+            "monitor-ui-redo/851-panes",
+            "monitor-ui-redo/win-851-panes",
+            "fix/other",
+        ] {
+            // Even a pull request that changes Windows-only code skips Windows.
+            let run = platforms("pull_request", base_ref, head, "true");
+            assert_eq!(decided(&run), ("off", "off"), "{base_ref} {head}");
+            assert!(run.cargo.is_empty(), "{base_ref} {head}");
+        }
+    }
 }
