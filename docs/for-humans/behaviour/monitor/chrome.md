@@ -106,7 +106,8 @@ sliding, until it has 8 rows again. A host under 4 rows or 5
 columns shows only the too-small screen, and the exit screen replaces
 everything during shutdown; neither shows the drawer or the bar. While the
 [annotations editor](annotations.md#layout) is open, the drawer or the bar
-grows downward over the session to hold it.
+grows downward over the session to hold it; on a host under 5 rows the editor
+cannot open.
 
 ### The status drawer
 
@@ -129,8 +130,11 @@ part of the drawer names the machine. With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
 (`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
-mode, for the actual prefix), while key hints are on. When the border cannot
-fit both, [too narrow](#too-narrow) says what goes.
+mode, for the actual prefix), while key hints are on. While the
+[annotations editor](annotations.md#layout) is open, the border shows only its
+` annotations: <label> ` title, without the hint, which returns when the
+editor closes. When the border cannot fit both, [too narrow](#too-narrow) says
+what goes.
 
 **The inside row**, left to right, with three spaces between slots, unless
 the [status bar items](#choosing-the-items) are set:

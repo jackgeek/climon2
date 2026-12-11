@@ -56,12 +56,17 @@ no bottom drawer.
   resizing it; the session is not viewed while it is open.
 - Spans the full host width at the top. The status row stays at the top, with
   the fields beneath it. An open sessions drawer starts below it.
-- As tall as the status row, the name line, the colour line and the note need,
-  plus its border; it grows with the note up to half the host's height, then
-  the note scrolls inside it. On a host under 8 rows it takes up to the host's
-  height minus one row.
-- With chrome on, inside the status drawer's border, with the title
-  ` annotations: <label> `. With chrome off, on the tint below the status bar.
+- As tall as the status row, the name line, the colour line, the separator and
+  the note need, plus its border; it grows with the note up to half the host's
+  height, then the note scrolls inside it. The cap limits only the note: the
+  status row, name, colour and separator always show. On a host under 8 rows
+  it takes up to the host's height minus one row, and the note is one line
+  that scrolls. Under 5 rows it does not open: Edit annotations, Rename, Colour
+  and Note are unavailable with the reason `Host too small`.
+- With chrome on, inside the status drawer's border, with only the title
+  ` annotations: <label> `: the command-palette hint leaves the border while
+  the editor is open and returns when it closes. With chrome off, on the tint
+  below the status bar.
 - Slides down and fades the cells it covers, as
   [drawers](drawers.md#animation) describes; closing collapses it back to the
   status drawer or bar.

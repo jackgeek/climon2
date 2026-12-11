@@ -166,7 +166,11 @@ The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issu
 moved annotation editing from a drawer at the bottom of the host into the
 status drawer, which grows downward as the annotations editor, and retired the
 term "annotations drawer". It amended ANN-01 to ANN-03, ANN-08, CHR-04,
-CHR-06, CHR-08, CHR-12, KEY-04, TST-03 and LNK-04 to match.
+CHR-06, CHR-08, CHR-12, KEY-04, TST-03 and LNK-04 to match. The owner's
+answers of 2026-12-11 on that ticket further amended ANN-01 and ANN-02: under
+8 rows the note is one line, under 5 rows the editor's commands are
+unavailable with `Host too small`, the half-height cap limits only the note,
+and the border drops the palette hint while the editor is open.
 
 ## Entry and discovery
 
@@ -389,8 +393,8 @@ Sources: [annotations editor](annotations.md), as amended by the
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
-| ANN-01 | Open the editor by each command and by a label click, with the sessions drawer focused and not, and with no session. | It opens on the highlighted row with the sessions drawer focused, else the selected session, on the command's field; unavailable with no session; the status drawer grows downward inside its own border, titled ` annotations: <label> ` for that session and in its colour, with the status row still at the top. | Monitor |
-| ANN-02 | Render with chrome on and off, with and without the tint, a small and a large sessions drawer open, short and long notes, and hosts of 8 rows or more and under 8 rows. | Full width at the top: the status row, then name, colour, separator and at least 3 note lines; grows to half the host then scrolls; message line only when needed. The session is covered, never resized, and an open sessions drawer starts below the editor. With chrome off the fields sit on the tint below the status bar with no frame, or above a bright black `─` edge without the tint; under 8 rows the editor opens below the status bar as with chrome off, takes at most the host's height minus one row, and the note scrolls. There is no bottom drawer. | Monitor |
+| ANN-01 | Open the editor by each command and by a label click, with the sessions drawer focused and not, with no session, and on hosts of 5 rows and of 4 rows; with key hints on, close it again. | It opens on the highlighted row with the sessions drawer focused, else the selected session, on the command's field; unavailable with no session, and on a host under 5 rows, where the palette shows Edit annotations, Rename, Colour and Note unavailable with the reason `Host too small`; the status drawer grows downward inside its own border, titled ` annotations: <label> ` for that session and in its colour, with the status row still at the top and no command-palette hint in the border; the hint returns when the editor closes. | Monitor |
+| ANN-02 | Render with chrome on and off, with and without the tint, a small and a large sessions drawer open, short and long notes, and hosts of 8 rows or more and under 8 rows. | Full width at the top: the status row, then name, colour, separator and 3 note lines, or fewer down to one where half the host leaves less room; the note grows until the editor reaches half the host, then scrolls, and the cap never hides the status row, name, colour or separator; message line only when needed. The session is covered, never resized, and an open sessions drawer starts below the editor. With chrome off the fields sit on the tint below the status bar with no frame, or above a bright black `─` edge without the tint; under 8 rows the editor opens below the status bar as with chrome off, takes at most the host's height minus one row, and the note is one line that scrolls. There is no bottom drawer. | Monitor |
 | ANN-03 | Cycle the picker in both directions past each end, click swatches, then leave the field or Escape. | Fifteen choices in order, wrapping; the editor's border previews; nothing is sent until the field is saved; then one Set with the colour. | Monitor, Contract |
 | ANN-04 | Press every key in the keys table in each field; Revert; click fields and outside. | Each key does what the table says; leaving a field saves only it and only when changed; Revert restores the value from focus time; an outside click does nothing. | Monitor |
 | ANN-05 | Type and paste past the name and note limits; paste control characters, CR LF and tabs; clear fields; type surrounding spaces. | Keys past a limit are ignored and refused pastes are whole, with the limit message; paste normalisation per field; cleared fields are sent as unset; no trimming. | Monitor, Contract |

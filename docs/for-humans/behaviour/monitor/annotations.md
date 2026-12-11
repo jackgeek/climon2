@@ -30,7 +30,9 @@ field's **draft** is what the user has typed but not yet saved.
 
 The editor opens on one session, chosen as for every session command: the
 highlighted row while the sessions drawer has focus, otherwise the selected
-session. With none, its commands are unavailable.
+session. With none, its commands are unavailable. On a host under 5 rows
+they are unavailable too, with the reason `Host too small`, shown in the
+[command palette](keys.md#command-palette) as any unavailable command is.
 
 | Command | Default keys | Opens on |
 |---|---|---|
@@ -56,7 +58,9 @@ the editor.
 **With chrome on**, the fields sit inside the status drawer's rounded border,
 which grows downward around them. The border is in the session's colour, or
 bright black without one, and its title becomes ` annotations: <label> `, the
-label being that session's `name • title`.
+label being that session's `name • title`. The border shows only that title:
+the [command-palette hint](chrome.md#the-status-drawer) leaves it while the
+editor is open, and returns when the editor closes.
 
 ```text
 ╭─ annotations: api • vim notes.txt ─────────────────────────────────────╮
@@ -76,11 +80,17 @@ label being that session's `name • title`.
 2. `Name`, then the name field, one line.
 3. `Colour`, then the colour picker.
 4. A `─` separator in bright black.
-5. The note, at least 3 lines. The editor grows with the note up to half the
-   host's height; beyond that the note scrolls inside it.
+5. The note, 3 lines, or fewer when the cap below leaves less room, but never
+   fewer than one. The editor grows with the note up to half the host's
+   height; beyond that the note scrolls inside it.
 6. The message line, only while there is a message.
 
 The labels are in the default foreground, in a 7-cell column.
+
+The half-height cap limits only the note. The status row, `Name`, `Colour`
+and the separator always show, even where they alone take more than half the
+host; the note grows into the space left, up to half the host's height, then
+scrolls.
 
 **With chrome off**, the status bar stays as it is, and the fields sit below
 it on the drawer [tint](chrome.md#chrome-on-and-off), with no frame. Where the
@@ -89,7 +99,9 @@ fields.
 
 **On a small host**, under 8 rows, where the status bar shows even with
 chrome on, the editor opens below the bar as it does with chrome off. It
-takes up to the host's height minus one row, and the note scrolls inside it.
+takes up to the host's height minus one row, and the note shrinks to one line
+that scrolls inside it. Under 5 rows the editor does not open: its commands
+are unavailable, as [opening](#opening) says.
 
 ## The colour picker
 
@@ -164,7 +176,8 @@ discards it.
 ## Closing
 
 Escape, `exit` and the attention jump close the editor: the status drawer, or
-the status bar, slides back up to its usual size, uncovering the session. Any
+the status bar, slides back up to its usual size, uncovering the session, and
+the command-palette hint returns to the drawer's border. Any
 acknowledgement the session was waiting for happens once it is ready and
 unobstructed, as when the large sessions drawer closes.
 

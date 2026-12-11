@@ -61,7 +61,7 @@ with nothing saved starts with chrome on. There is no setting; the earlier
 The session's label is set into the top border on the left. The only key hint
 is how to open the [command palette](keyboard.md), on the right of the top
 border, shown only while key hints are on and spelled for the current keyboard
-mode. It is the TUI's only key hint anywhere: see
+mode, and dropped while the annotations editor is open. It is the TUI's only key hint anywhere: see
 [keyboard](keyboard.md#key-hints). The row inside holds the status (coloured as in [colours](colours.md)),
 the control state, the keyboard mode, and the error slot. The session gets the
 host's rows below the drawer.
@@ -89,13 +89,18 @@ message rows beneath it, and the title becomes ` annotations: <label> `. The
 expanded part slides down over the session without resizing it; it is modal,
 and the session is not viewed while it is open. Escape, `exit` or the
 attention jump collapse it back to the status drawer. The note grows it up to
-half the host's height, then scrolls.
+half the host's height, then scrolls; that cap limits only the note, so the
+status row, Name, Colour and separator always show. While it is open the
+border shows only the ` annotations: <label> ` title, without the
+command-palette hint, which returns when it closes.
 
 With chrome off the status bar expands the same way: the fields sit on the
 tint below the bar, with a bright black `─` edge along their bottom where the
 tint cannot be made. On a host under 8 rows, where the status bar shows even
 with chrome on, the editor opens below the bar as with chrome off, takes up
-to the host's height minus one row, and the note scrolls. The
+to the host's height minus one row, and the note shrinks to one line that
+scrolls. Under 5 rows Edit annotations, Rename, Colour and Note are
+unavailable, and the palette gives the reason `Host too small`. The
 [annotations specification](../for-humans/behaviour/monitor/annotations.md)
 has the full rules.
 
