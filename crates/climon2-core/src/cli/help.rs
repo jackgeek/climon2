@@ -69,17 +69,27 @@ impl fmt::Display for Usage {
             .command
             .map(|name| format!(" for '{name}'"))
             .unwrap_or_default();
-        match &self.problem {
-            Problem::NoCommand => write!(formatter, "no command given"),
-            Problem::UnknownCommand(name) => write!(formatter, "unknown command '{name}'"),
-            Problem::UnknownFlag(flag) => write!(formatter, "unknown option '{flag}'{for}"),
-            Problem::MissingValue(flag) => write!(
-                formatter,
-                "option '{}' needs a value {}",
-                flag.long,
-                flag.value.unwrap_or_default()
-            ),
-            Problem::Wrong => write!(formatter, "wrong arguments{for}"),
+        formatter.write_str(&self.problem.text(&r#for))
+    }
+}
+
+impl Problem {
+    /// What was wrong, with `r#for` naming the command it concerns, if any.
+    fn text(&self, r#for: &str) -> String {
+        match self {
+            Self::NoCommand => "no command given".to_owned(),
+            Self::UnknownCommand(name) => format!("unknown command '{name}'"),
+            Self::MissingValue(flag) => flag.missing_value(),
+            named => format!("{}{for}", named.mistake()),
+        }
+    }
+
+    /// A mistake in a named command's arguments: an unknown flag, or
+    /// arguments it takes but not in that form.
+    fn mistake(&self) -> String {
+        match self {
+            Self::UnknownFlag(flag) => format!("unknown option '{flag}'"),
+            _ => "wrong arguments".to_owned(),
         }
     }
 }
