@@ -95,8 +95,9 @@ usage: c2 relay [-f] [-l <ip>:<port>]
 Run 'c2 relay --help' for more.
 ```
 
-Run `c2` with no command inside a session and it first prints the same
-nesting warning `exec` would (see [nested sessions](#sessions)).
+Run `c2` with no command inside a session and it first says how deep you
+are, for example `Within 2nd climon2 session` (see
+[nested sessions](#sessions)).
 
 Your command keeps its arguments, working directory and environment. The one
 change is that it always sees `TERM=xterm-256color` and

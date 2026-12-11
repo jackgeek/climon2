@@ -16,10 +16,10 @@ fn missing_command_is_usage_error() {
     );
 }
 
-/// Bare `c2` inside a session shows exec's nesting warning first, then the
-/// usage error.
+/// Bare `c2` inside a session first says which climon2 session it is
+/// within, by its depth, then shows the usage error.
 #[test]
-fn missing_command_inside_a_session_warns_of_nesting_first() {
+fn missing_command_inside_a_session_names_its_depth_first() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
         .env("CLIMON2_SESSION_ID", "550e8400-e29b-41d4-a716-446655440000")
         .env("CLIMON2_SESSION_DEPTH", "2")
@@ -29,7 +29,7 @@ fn missing_command_inside_a_session_warns_of_nesting_first() {
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "Starting climon2 session nested for the 2nd time\nclimon2: error: no command given\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n"
+        "Within 2nd climon2 session\nclimon2: error: no command given\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n"
     );
 }
 

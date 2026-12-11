@@ -58,11 +58,11 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
     }
 }
 
-/// Bare `c2` inside a session shows the nesting warning first, as `exec`
-/// would before a nested start, then its usage error.
+/// Bare `c2` inside a session first says which session it is within, then
+/// shows its usage error.
 fn warn_if_nested() {
     let inherited: Vec<_> = std::env::vars_os().collect();
-    if let Some(warning) = climon2_core::session::nested_warning(&inherited) {
+    if let Some(warning) = climon2_core::session::within_session(&inherited) {
         eprintln!("{warning}");
     }
 }

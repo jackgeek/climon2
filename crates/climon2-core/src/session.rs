@@ -207,12 +207,9 @@ fn lookup<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a 
         .map(|(_, value)| value.as_os_str())
 }
 
-/// The depth of the session that `environment` runs in, or none outside a
-/// session: a nonempty `CLIMON2_SESSION_ID` is a session, at the depth
-/// `CLIMON2_SESSION_DEPTH` gives, otherwise depth 1.
 /// The nesting warning for an environment inside a session, without a
-/// trailing newline: what `exec` shows before a nested start, and bare `c2`
-/// beside its usage error. None at top level.
+/// trailing newline: what `exec` shows before a nested start. None at top
+/// level.
 pub fn nested_warning(environment: &[(OsString, OsString)]) -> Option<String> {
     enclosing_depth(environment).map(|value| {
         format!(
@@ -222,6 +219,16 @@ pub fn nested_warning(environment: &[(OsString, OsString)]) -> Option<String> {
     })
 }
 
+/// Which session an environment is within, by depth, without a trailing
+/// newline: what bare `c2` shows beside its usage error. None at top level.
+pub fn within_session(environment: &[(OsString, OsString)]) -> Option<String> {
+    enclosing_depth(environment)
+        .map(|value| format!("Within {} climon2 session", ordinal(value)))
+}
+
+/// The depth of the session that `environment` runs in, or none outside a
+/// session: a nonempty `CLIMON2_SESSION_ID` is a session, at the depth
+/// `CLIMON2_SESSION_DEPTH` gives, otherwise depth 1.
 pub fn enclosing_depth(environment: &[(OsString, OsString)]) -> Option<u32> {
     let id = lookup(environment, "CLIMON2_SESSION_ID")?;
     if id.is_empty() {
