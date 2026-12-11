@@ -47,10 +47,13 @@ relay's screen shows the one it got.
 
 Once a relay has listened on an address, the home remembers it, and the next
 `c2 relay` without `--listen` listens there again. An address the relay could
-not listen on, such as a port another program holds, is not remembered. The
-address asked for is what is remembered, so after `--listen 0.0.0.0:0` each
-relay picks a new free port. The relay checks the climon2
-home as the other commands do, so it takes `--force` (`-f`) too (see
+not listen on, such as a port another program holds, is not remembered. With
+port 0 the port the relay got is what is remembered, so after `--listen
+0.0.0.0:0` later relays keep that port, and the monitors paired with it still
+reach them.
+
+The relay checks the climon2 home as the other commands do, so it takes
+`--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
 A relay is linked with one climon2 home at a time, and with up to 8 monitors

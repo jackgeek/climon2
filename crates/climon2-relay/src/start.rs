@@ -136,10 +136,12 @@ impl Start {
             None => {
                 let lock = lock(&home)?;
                 let startup = self.locked(lock, home.clone(), || listen(address))?;
-                // Only now, bound, is the address worth remembering. The
-                // relay is up either way: an address it could not
-                // remember only means the next start uses the old one.
-                let _ = remembered::write(&home, address);
+                // Only now, bound, is the address worth remembering, as
+                // bound: with port 0 asked for, the port the system picked,
+                // which the hub monitors paired with this relay dial. The
+                // relay is up either way: an address it could not remember
+                // only means the next start uses the old one.
+                let _ = remembered::write(&home, startup.address());
                 Ok(startup)
             }
             Some(value) => self.taken_over(value, home),
@@ -535,16 +537,20 @@ mod tests {
         assert_eq!(started(home.path(), None).unwrap().address(), first);
     }
 
-    /// CM3: an address asked for with port 0 is remembered as asked for, so
-    /// the next relay again takes whatever port the system picks.
+    /// CM3: with port 0 asked for, the port the system picked is what is
+    /// remembered, so the next relay listens on that same port and the hub
+    /// monitors paired with it still reach it.
     #[test]
-    fn port_zero_is_remembered_as_asked_for() {
+    fn port_zero_is_remembered_as_the_port_bound() {
         let home = home();
-        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
+        let bound = first.address();
+        drop(first);
         assert_eq!(
             fs::read_to_string(home.path().join("links/relay.listen")).unwrap(),
-            "127.0.0.1:0\n"
+            format!("{bound}\n")
         );
+        assert_eq!(started(home.path(), None).unwrap().address(), bound);
     }
 
     /// CM3: a damaged remembered address is no address: the relay falls
