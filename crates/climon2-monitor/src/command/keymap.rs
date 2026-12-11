@@ -1,0 +1,193 @@
+//! Each command's keys, and the pure resolver that says what a key does
+//! (docs/for-humans/behaviour/monitor/keys.md, "Routing a key"). The keys
+//! are the defaults with the `tui.keys.bindings` setting over them: a
+//! command the setting names has exactly its keys, taking each from any
+//! command whose keys act in the same place, and a default that is the
+//! prefix is dropped.
+use super::{Command, ConsumerCommand, Key, KeyMode, LibraryCommand, Modal, Scope};
+use climon2_core::{
+    config::tui::KeySettings,
+    keys::{ControlKey, TakeControlKey},
+};
+
+/// Where a key a command has comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source {
+    Default,
+    /// The `tui.keys.bindings` setting, or `client.take_control_key` set to
+    /// another key than its default.
+    Settings,
+}
+
+/// What a key does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Resolved {
+    Run(Command),
+    /// The key goes to the session: after a pending prefix, the key alone.
+    Send,
+    /// The prefix and the key go to the session.
+    SendPrefixed,
+    /// A prefix: it waits for the next key, with no timer.
+    Await,
+}
+
+/// Every command's keys, and the prefix.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Keymap {
+    prefix: Key,
+    /// Each command's keys, in the table's order.
+    keys: Vec<(Command, Vec<(Key, Source)>)>,
+}
+
+/// The take-control key's default (#851).
+const TAKE_CONTROL: u8 = b't';
+
+impl Keymap {
+    /// The keys with `prefix` the escape prefix, `take_control` the
+    /// take-control key and `settings` the `tui.keys` setting, which the
+    /// configuration checked as it read it.
+    pub fn new(prefix: ControlKey, take_control: TakeControlKey, settings: &KeySettings) -> Self {
+        let prefix = Key::from(prefix);
+        let mut keys: Vec<_> = Command::all()
+            .map(|command| (command, defaults(command, prefix)))
+            .collect();
+        for (id, set) in &settings.bindings {
+            if let Some(command) = Command::by_id(id).filter(|command| !taking(*command)) {
+                bind(&mut keys, command, set);
+            }
+        }
+        let source = [Source::Settings, Source::Default][usize::from(
+            take_control.byte() == TAKE_CONTROL,
+        )];
+        bind_as(&mut keys, TAKE, &[take_control.key()], source);
+        Self { prefix, keys }
+    }
+
+    /// The escape prefix, as a key.
+    pub fn prefix(&self) -> Key {
+        self.prefix
+    }
+
+    /// `command`'s keys and where each comes from, at most two.
+    pub fn keys(&self, command: Command) -> &[(Key, Source)] {
+        self.keys
+            .iter()
+            .find(|(each, _)| *each == command)
+            .map_or(&[], |(_, keys)| keys.as_slice())
+    }
+
+    /// What `key` does in `mode`, with a prefix `pending` before it or not.
+    /// Only commands whose keys act everywhere answer here; an element's
+    /// own keys are [`Keymap::local`]'s.
+    pub fn resolve(&self, mode: KeyMode, pending: bool, key: Key) -> Resolved {
+        if key == self.prefix {
+            return [Resolved::Await, Resolved::Send][usize::from(pending)];
+        }
+        let modified = key.ctrl() || key.alt();
+        match (pending, self.bound(Scope::Everywhere, key)) {
+            (false, Some(command)) if modified && mode == KeyMode::Direct => Resolved::Run(command),
+            (false, _) => Resolved::Send,
+            (true, Some(command)) if !modified || mode == KeyMode::Prefixed => {
+                Resolved::Run(command)
+            }
+            (true, Some(_)) => Resolved::Send,
+            (true, None) => Resolved::SendPrefixed,
+        }
+    }
+
+    /// The command whose key `key` is inside the element `scope` names,
+    /// without the prefix: the take-control key on the placeholder, an
+    /// annotations drawer's or a links dialog's own command.
+    pub fn local(&self, scope: Scope, key: Key) -> Option<Command> {
+        self.bound(scope, key)
+    }
+
+    fn bound(&self, scope: Scope, key: Key) -> Option<Command> {
+        self.keys
+            .iter()
+            .filter(|(command, _)| command.scope() == scope)
+            .find(|(_, keys)| keys.iter().any(|(each, _)| *each == key))
+            .map(|(command, _)| *command)
+    }
+
+    /// `command`'s keys spelled for `mode`, as the palette shows them: a
+    /// key that needs the prefix after it, `Ctrl+5 then G`; one that acts
+    /// only inside an element, alone.
+    pub fn spelled(&self, command: Command, mode: KeyMode) -> Vec<String> {
+        let prefix = self.prefix;
+        let doubled = (command == SEND_PREFIX).then(|| format!("{prefix} then {prefix}"));
+        let keys = self.keys(command).iter().map(|(key, _)| {
+            let alone = command.scope() != Scope::Everywhere
+                || (key.ctrl() || key.alt()) && mode == KeyMode::Direct;
+            if alone {
+                key.to_string()
+            } else {
+                format!("{prefix} then {key}")
+            }
+        });
+        doubled.into_iter().chain(keys).collect()
+    }
+}
+
+const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
+const SEND_PREFIX: Command = Command::Consumer(ConsumerCommand::SendPrefix);
+
+/// Whether `command` is take control, whose key is `client.take_control_key`.
+fn taking(command: Command) -> bool {
+    command == TAKE
+}
+
+/// `command`'s default keys, but the prefix.
+fn defaults(command: Command, prefix: Key) -> Vec<(Key, Source)> {
+    command
+        .defaults()
+        .iter()
+        .map(|text| Key::parse(text).expect("every default is a key"))
+        .filter(|key| *key != prefix)
+        .map(|key| (key, Source::Default))
+        .collect()
+}
+
+/// Gives `command` exactly the keys `set`, from the settings.
+fn bind(keys: &mut [(Command, Vec<(Key, Source)>)], command: Command, set: &[Key]) {
+    bind_as(keys, command, set, Source::Settings);
+}
+
+/// Gives `command` exactly the keys `set`, from `source`, taking each from
+/// any command whose keys act where `command`'s do.
+fn bind_as(
+    keys: &mut [(Command, Vec<(Key, Source)>)],
+    command: Command,
+    set: &[Key],
+    source: Source,
+) {
+    for (other, held) in keys.iter_mut() {
+        if *other == command {
+            *held = set.iter().map(|key| (*key, source)).collect();
+        } else {
+            held.retain(|(key, _)| !(set.contains(key) && clash(command, *other, *key)));
+        }
+    }
+}
+
+/// Whether `one` and `other` may not both have `key`: their keys act in
+/// one place, or one's act in an element and the other acts over it with
+/// `key` alone, a Ctrl or Alt key. A plain key in an element is no prefix
+/// command, so the links dialog's `P` and the palette's prefix `P` agree.
+fn clash(one: Command, other: Command, key: Key) -> bool {
+    let over = |local: Command, global: Command| {
+        global.scope() == Scope::Everywhere
+            && (key.ctrl() || key.alt())
+            && modal(local.scope()).is_some_and(|modal| global.acts_over(modal))
+    };
+    one.scope() == other.scope() || over(one, other) || over(other, one)
+}
+
+/// The modal element a scope's keys act in, if it is one.
+fn modal(scope: Scope) -> Option<Modal> {
+    match scope {
+        Scope::AnnotationsDrawer => Some(Modal::AnnotationsDrawer),
+        Scope::LinksDialog => Some(Modal::LinksDialog),
+        Scope::Everywhere | Scope::Placeholder => None,
+    }
+}

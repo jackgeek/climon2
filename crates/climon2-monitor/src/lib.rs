@@ -16,6 +16,7 @@ mod action;
 mod attention;
 mod cadence;
 mod clipboard;
+pub mod command;
 mod consumer;
 mod delete;
 mod discovery;

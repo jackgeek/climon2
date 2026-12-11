@@ -56,7 +56,7 @@ pub(crate) struct Embedding {
     pub(crate) home: HomeLayout,
     pub(crate) runtime: PathBuf,
     pub(crate) escape: ControlKey,
-    pub(crate) take_control: Option<ControlKey>,
+    pub(crate) take_control: Option<climon2_core::keys::TakeControlKey>,
     pub(crate) limits: native::Limits,
     /// What admission reserves for each client, shared by every link.
     pub(crate) admitting: Arc<Admitting>,

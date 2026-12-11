@@ -87,10 +87,14 @@ fn only_the_exact_spelling_of_single_control_keys_is_accepted() {
 }
 
 #[test]
-fn defaults_are_ctrl_right_bracket_and_ctrl_t() {
+fn defaults_are_ctrl_right_bracket_and_t() {
     let settings = ClientSettings::default();
     assert_eq!(settings.escape_prefix(), Some(key(0x1D)));
-    assert_eq!(settings.take_control_key(), Some(key(0x14)));
+    assert_eq!(settings.take_control_key(), TakeControlKey::from_byte(b't'));
+}
+
+fn taking(key: Option<ControlKey>) -> Option<TakeControlKey> {
+    key.map(TakeControlKey::from)
 }
 
 #[test]
@@ -102,10 +106,10 @@ fn settings_keep_each_binding_or_its_absence_exactly() {
         (None, Some(key(0x1F))),
         (Some(key(0x02)), Some(key(0x01))),
     ] {
-        let settings = ClientSettings::new(escape, take).unwrap();
+        let settings = ClientSettings::new(escape, taking(take)).unwrap();
         assert_eq!(
             (settings.escape_prefix(), settings.take_control_key()),
-            (escape, take)
+            (escape, taking(take))
         );
     }
 }
@@ -113,16 +117,58 @@ fn settings_keep_each_binding_or_its_absence_exactly() {
 #[test]
 fn take_control_may_not_be_escape_and_enabled_bindings_may_not_share_a_byte() {
     for escape in [None, Some(key(0x1D)), Some(key(0x1B))] {
-        let error = ClientSettings::new(escape, Some(key(0x1B))).unwrap_err();
+        let error = ClientSettings::new(escape, taking(Some(key(0x1B)))).unwrap_err();
         assert_eq!(error, SettingsError::TakeControlIsEscape);
         assert_eq!(error.to_string(), "take_control_key may not be Ctrl+[");
     }
     for byte in [0x00, 0x14, 0x1D] {
-        let error = ClientSettings::new(Some(key(byte)), Some(key(byte))).unwrap_err();
+        let error = ClientSettings::new(Some(key(byte)), taking(Some(key(byte)))).unwrap_err();
         assert_eq!(error, SettingsError::Conflict);
         assert_eq!(
             error.to_string(),
             "escape_prefix and take_control_key are the same key"
         );
+    }
+}
+
+fn take(name: &str) -> Option<TakeControlKey> {
+    TakeControlKey::from_name(name)
+}
+
+/// CTL-02 and SET-05 (#851): the take-control key defaults to `t`, and is
+/// any key one byte sends: a control key, or a plain printable character,
+/// a letter naming its key and `Shift` with a letter its upper case.
+#[test]
+fn the_take_control_key_is_t_by_default_and_any_one_byte_key() {
+    let default = ClientSettings::default().take_control_key().unwrap();
+    assert_eq!((default.byte(), default.to_string()), (b't', "T".into()));
+    for (names, byte, shown) in [
+        (&["t", "T"][..], b't', "T"),
+        (&["Shift+T", "shift+t"], b'T', "Shift+T"),
+        (&["?"], b'?', "?"),
+        (&["Ctrl+T", "ctrl+t"], 0x14, "Ctrl+T"),
+        (&["Ctrl+]", "Ctrl+5"], 0x1d, "Ctrl+]"),
+        (&["Ctrl+Space"], 0x00, "Ctrl+Space"),
+    ] {
+        for name in names {
+            let key = take(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!((key.byte(), key.to_string()), (byte, shown.into()), "{name}");
+            assert_eq!(TakeControlKey::from_byte(byte), Some(key), "{name}");
+        }
+    }
+    for refused in ["Alt+T", "Up", "Ctrl+Up", "Ctrl+Shift+T", "é", "", "Space", "F1"] {
+        assert_eq!(take(refused), None, "{refused:?}");
+    }
+    for byte in [0x20, 0x7f, 0x80, 0xff] {
+        assert_eq!(TakeControlKey::from_byte(byte), None, "{byte}");
+    }
+}
+
+/// The take-control key's [`Key`], as the command registry binds it.
+#[test]
+fn the_take_control_key_is_a_registry_key() {
+    for name in ["t", "Shift+T", "?", "Ctrl+T", "Ctrl+]"] {
+        let key = take(name).unwrap().key();
+        assert_eq!(Some(key), Key::parse(name).ok(), "{name}");
     }
 }

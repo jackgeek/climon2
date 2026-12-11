@@ -41,6 +41,71 @@ impl fmt::Display for ControlKey {
     }
 }
 
+/// The take-control key (`client.take_control_key`; #851): any key one
+/// byte sends, a control key or a printable ASCII character other than a
+/// space, so every client still carries it as one byte. It acts only while
+/// a session shows the placeholder, where typed keys reach no session, so a
+/// plain `t` never steals a key from one.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct TakeControlKey(u8);
+
+impl TakeControlKey {
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        (byte < 0x20 || (0x21..0x7f).contains(&byte)).then_some(Self(byte))
+    }
+
+    /// A control key's exact vocabulary name, or any spelling of a key
+    /// that sends one byte: `t` and `T` are `t`, `Shift+T` is `T`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        ControlKey::from_name(name)
+            .map(Self::from)
+            .or_else(|| Key::parse(name).ok().and_then(Self::sent))
+    }
+
+    /// The one byte `key` sends, if it sends one.
+    fn sent(key: Key) -> Option<Self> {
+        let Code::Char(character) = key.code() else {
+            return (key.code() == Code::Space && key.ctrl()).then_some(Self(0));
+        };
+        let byte = u8::try_from(character).ok().filter(u8::is_ascii)?;
+        match (key.ctrl(), key.alt(), key.shift()) {
+            (false, false, false) => Self::from_byte(byte),
+            (false, false, true) => Self::from_byte(byte.to_ascii_uppercase()),
+            (true, false, false) => Self::from_byte(byte.to_ascii_uppercase() ^ 0x40),
+            _ => None,
+        }
+    }
+
+    pub fn byte(self) -> u8 {
+        self.0
+    }
+
+    /// The key a command registry binds it as.
+    pub fn key(self) -> Key {
+        match ControlKey::from_byte(self.0) {
+            Some(control) => Key::from(control),
+            None => Key::typed(char::from(self.0)),
+        }
+    }
+}
+
+impl From<ControlKey> for TakeControlKey {
+    fn from(key: ControlKey) -> Self {
+        Self(key.byte())
+    }
+}
+
+/// A control key by its vocabulary name, any other key as the registry
+/// shows it: `T`, `Shift+T`, `?`.
+impl fmt::Display for TakeControlKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match ControlKey::from_byte(self.0) {
+            Some(control) => control.fmt(formatter),
+            None => self.key().fmt(formatter),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingsError {
     TakeControlIsEscape,
@@ -62,18 +127,18 @@ impl std::error::Error for SettingsError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientSettings {
     escape_prefix: Option<ControlKey>,
-    take_control_key: Option<ControlKey>,
+    take_control_key: Option<TakeControlKey>,
 }
 
 impl ClientSettings {
     pub fn new(
         escape_prefix: Option<ControlKey>,
-        take_control_key: Option<ControlKey>,
+        take_control_key: Option<TakeControlKey>,
     ) -> Result<Self, SettingsError> {
-        if take_control_key == Some(ESCAPE) {
+        if take_control_key == Some(ESCAPE.into()) {
             return Err(SettingsError::TakeControlIsEscape);
         }
-        if escape_prefix.is_some() && escape_prefix == take_control_key {
+        if escape_prefix.is_some() && escape_prefix.map(TakeControlKey::from) == take_control_key {
             return Err(SettingsError::Conflict);
         }
         Ok(Self {
@@ -86,17 +151,17 @@ impl ClientSettings {
         self.escape_prefix
     }
 
-    pub fn take_control_key(&self) -> Option<ControlKey> {
+    pub fn take_control_key(&self) -> Option<TakeControlKey> {
         self.take_control_key
     }
 }
 
 impl Default for ClientSettings {
-    /// Ctrl+] escapes and Ctrl+T takes control.
+    /// Ctrl+] escapes and `t` takes control (#851).
     fn default() -> Self {
         Self {
             escape_prefix: Some(ControlKey(0x1D)),
-            take_control_key: Some(ControlKey(0x14)),
+            take_control_key: Some(TakeControlKey(b't')),
         }
     }
 }

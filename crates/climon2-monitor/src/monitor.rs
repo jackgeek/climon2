@@ -152,6 +152,7 @@ pub const TICK: Duration = Duration::from_millis(20);
 const HANDOVER: Duration = Duration::from_millis(200);
 
 mod attending;
+mod commands;
 mod copying;
 mod heard;
 mod input;
@@ -249,11 +250,6 @@ impl Monitor {
             link_clock,
             look_clock,
         } = inputs;
-        let prefix = config.escape_prefix();
-        // The jump and copy hints go when the command registry builds
-        // every hint (#851); until then they follow `tui.show_key_hints`.
-        let hints = config.tui().show_key_hints;
-        let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
         let links = Links::new(admission::link(&limits.library()));
         let clocks = (link_clock, look_clock);
@@ -282,8 +278,8 @@ impl Monitor {
             acknowledging: None,
             notice: Notice::default(),
             host_report: HostReport::default(),
-            toasts: Toasts::new(jump),
-            clipboard: Clipboard::new(&prefix.to_string(), hints),
+            toasts: Toasts::new(),
+            clipboard: Clipboard::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
             inspected: BTreeMap::new(),
@@ -790,7 +786,7 @@ fn context(
         home: home.clone(),
         runtime: runtime.path().to_owned(),
         escape: config.escape_prefix(),
-        take_control: config.take_control_key(),
+        take_control: Some(config.take_control_key()),
         limits: limits.library(),
         filter,
         lanes,

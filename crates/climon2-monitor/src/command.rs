@@ -1,0 +1,450 @@
+//! The command registry (#851; the library's seam "Command registry",
+//! decided on #618; docs/for-humans/behaviour/monitor/keys.md): every
+//! command the monitor offers, its stable ID, its name and its default
+//! keys, in two closed sets. A library command's whole effect is one
+//! [`Action`](crate::Action), which [`Monitor::command`](crate::Monitor::command)
+//! gives; a consumer command opens, closes or changes something its
+//! consumer draws or keeps, so each consumer handles every one of them in
+//! an exhaustive match, showing one it cannot offer as unavailable.
+//!
+//! What a key does is [`Keymap::resolve`]'s answer, and whether a command
+//! can run now, and on which session, is [`availability`]'s, from the
+//! library's state and a [`Context`] its consumer gives.
+mod keymap;
+
+pub use climon2_core::{
+    config::tui::KeyMode,
+    keys::{Code, Key},
+};
+pub use keymap::{Keymap, Resolved, Source};
+
+use crate::machine::SessionAt;
+use std::fmt;
+
+/// Any command.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum Command {
+    Library(LibraryCommand),
+    Consumer(ConsumerCommand),
+}
+
+/// A command whose whole effect is one library action.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum LibraryCommand {
+    /// Selects the next session in the rows' order.
+    NextSession,
+    PreviousSession,
+    /// The attention jump.
+    Jump,
+    /// Sends the target session's held copy to the user's clipboard.
+    Copy,
+    /// Takes control of the selected session while it shows the
+    /// placeholder.
+    TakeControl,
+}
+
+/// A command its consumer carries out: it opens, closes or changes what
+/// the consumer draws or keeps.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum ConsumerCommand {
+    Palette,
+    DirectMode,
+    PrefixedMode,
+    /// Opens the sessions drawer small, focuses it, then closes it.
+    SessionsDrawer,
+    /// Opens the sessions drawer large.
+    SessionsList,
+    Delete,
+    Annotations,
+    Rename,
+    Colour,
+    Note,
+    /// Reverts the annotations drawer's focused field.
+    RevertField,
+    /// Sends one prefix to the target session.
+    SendPrefix,
+    /// Sends the next key to the target session unchanged.
+    SendKey,
+    HideDrawers,
+    Chrome,
+    Bell,
+    KeyBindings,
+    Links,
+    /// The links dialog's relay commands.
+    Pair,
+    Edit,
+    Disconnect,
+    Reconnect,
+    Forget,
+    Exit,
+}
+
+/// Where a command's keys act: everywhere, or only inside one element, as
+/// the take-control key acts only on the placeholder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    Everywhere,
+    Placeholder,
+    AnnotationsDrawer,
+    LinksDialog,
+}
+
+/// One row of the command table.
+struct Entry {
+    command: Command,
+    id: &'static str,
+    name: &'static str,
+    scope: Scope,
+    /// The default keys, as the settings spell them.
+    defaults: &'static [&'static str],
+}
+
+const fn entry(
+    command: Command,
+    id: &'static str,
+    name: &'static str,
+    scope: Scope,
+    defaults: &'static [&'static str],
+) -> Entry {
+    Entry {
+        command,
+        id,
+        name,
+        scope,
+        defaults,
+    }
+}
+
+use Command::{Consumer as C, Library as L};
+use ConsumerCommand as K;
+use LibraryCommand as A;
+use Scope::{AnnotationsDrawer, Everywhere, LinksDialog, Placeholder};
+
+/// The command table, in the palette's order (docs/tui/keyboard.md,
+/// "Commands and default keys"). A plain key is a prefix command; the
+/// take-control key is `client.take_control_key`'s, not a default.
+const TABLE: [Entry; 29] = [
+    entry(C(K::Palette), "palette", "Command palette", Everywhere, &["Ctrl+P", "P"]),
+    entry(C(K::DirectMode), "mode.direct", "Direct keys mode", Everywhere, &["1"]),
+    entry(C(K::PrefixedMode), "mode.prefixed", "Prefixed keys mode", Everywhere, &["2"]),
+    entry(C(K::SessionsDrawer), "sessions.focus", "Open sessions drawer", Everywhere, &["Ctrl+S"]),
+    entry(C(K::SessionsList), "sessions.large", "Open sessions list", Everywhere, &["Ctrl+G", "G"]),
+    entry(L(A::NextSession), "sessions.next", "Next session", Everywhere, &["Alt+Down", "Down"]),
+    entry(L(A::PreviousSession), "sessions.previous", "Previous session", Everywhere, &["Alt+Up", "Up"]),
+    entry(L(A::Jump), "attention.jump", "Jump to session needing attention", Everywhere, &["J"]),
+    entry(L(A::Copy), "clipboard.copy", "Copy session clipboard", Everywhere, &["Ctrl+Y"]),
+    entry(L(A::TakeControl), "session.take_control", "Take control", Placeholder, &[]),
+    entry(C(K::Delete), "session.delete", "Delete session", Everywhere, &["K"]),
+    entry(C(K::Annotations), "session.annotations", "Edit annotations", Everywhere, &["D"]),
+    entry(C(K::Rename), "session.rename", "Rename session", Everywhere, &["R"]),
+    entry(C(K::Colour), "session.colour", "Colour session", Everywhere, &["C"]),
+    entry(C(K::Note), "session.note", "Edit session note", Everywhere, &["N"]),
+    entry(C(K::RevertField), "session.revert_field", "Revert field", AnnotationsDrawer, &["Ctrl+R"]),
+    entry(C(K::SendPrefix), "session.send_prefix", "Send prefix to session", Everywhere, &[]),
+    entry(C(K::SendKey), "session.send_key", "Send next key to session", Everywhere, &[]),
+    entry(C(K::HideDrawers), "drawers.toggle", "Hide all drawers", Everywhere, &["H"]),
+    entry(C(K::Chrome), "chrome.toggle", "Toggle chrome", Everywhere, &[]),
+    entry(C(K::Bell), "bell.toggle", "Toggle bell", Everywhere, &[]),
+    entry(C(K::KeyBindings), "keys.list", "Key bindings", Everywhere, &["?"]),
+    entry(C(K::Links), "links.open", "Monitor links", Everywhere, &["L"]),
+    entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
+    entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
+    entry(C(K::Disconnect), "links.disconnect", "Disconnect relay", LinksDialog, &["D"]),
+    entry(C(K::Reconnect), "links.reconnect", "Reconnect relay", LinksDialog, &["R"]),
+    entry(C(K::Forget), "links.forget", "Forget relay", LinksDialog, &["Delete"]),
+    entry(C(K::Exit), "exit", "Exit the monitor", Everywhere, &["X"]),
+];
+
+impl Command {
+    /// Every command, in the palette's order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        TABLE.iter().map(|entry| entry.command)
+    }
+
+    /// The command with the stable ID `id`, if any.
+    pub fn by_id(id: &str) -> Option<Self> {
+        TABLE
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.command)
+    }
+
+    fn entry(self) -> &'static Entry {
+        TABLE
+            .iter()
+            .find(|entry| entry.command == self)
+            .expect("every command is in the table")
+    }
+
+    /// The stable ID settings and saved files use.
+    pub fn id(self) -> &'static str {
+        self.entry().id
+    }
+
+    /// The name the palette shows.
+    pub fn name(self) -> &'static str {
+        self.entry().name
+    }
+
+    pub fn scope(self) -> Scope {
+        self.entry().scope
+    }
+
+    fn defaults(self) -> &'static [&'static str] {
+        self.entry().defaults
+    }
+
+    /// Whether it acts on a session: the target [`Context`] gives.
+    fn on_session(self) -> bool {
+        matches!(
+            self,
+            L(A::Copy | A::TakeControl)
+                | C(K::Delete
+                    | K::Annotations
+                    | K::Rename
+                    | K::Colour
+                    | K::Note
+                    | K::RevertField
+                    | K::SendPrefix
+                    | K::SendKey)
+        )
+    }
+
+    /// Whether it acts while `modal` is open: exit and the jump always, and
+    /// the element's own commands (keys.md, "Commands while a modal
+    /// element is open"); while a pairing runs, only exit.
+    fn acts_over(self, modal: Modal) -> bool {
+        match (modal, self) {
+            (_, C(K::Exit)) => true,
+            (Modal::Pairing, _) => false,
+            (_, L(A::Jump)) => true,
+            (Modal::AnnotationsDrawer, C(K::RevertField)) => true,
+            (Modal::LinksDialog, command) => {
+                command == C(K::Palette) || command.scope() == LinksDialog
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A modal element a consumer has open: it takes every key and click.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Modal {
+    Palette,
+    /// The sessions drawer, large.
+    SessionsList,
+    AnnotationsDrawer,
+    KeyBindings,
+    Confirmation,
+    LinksDialog,
+    /// The links dialog while a pairing runs.
+    Pairing,
+}
+
+/// What a consumer tells the library of itself when it asks about a
+/// command: the modal element open, if any, whether the sessions drawer has
+/// focus, and the row it highlights.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Context {
+    pub modal: Option<Modal>,
+    pub drawer_focused: bool,
+    pub highlighted: Option<SessionAt>,
+}
+
+/// Why a command cannot run now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unavailable {
+    /// It acts on a session and there is none.
+    NoSession,
+    /// A modal element is open and the command does not act over it.
+    Covered,
+    InAnnotationsDrawerOnly,
+    InLinksDialogOnly,
+    /// The selected session does not show the placeholder.
+    NoPlaceholder,
+}
+
+impl fmt::Display for Unavailable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NoSession => "No session selected",
+            Self::Covered => "Not while this is open",
+            Self::InAnnotationsDrawerOnly => "Only in the annotations drawer",
+            Self::InLinksDialogOnly => "Only in the links dialog",
+            Self::NoPlaceholder => "You already have control",
+        })
+    }
+}
+
+/// The session a session command acts on (KEY-05): the highlighted row
+/// while the sessions drawer has focus, otherwise the selected session.
+pub(crate) fn target<'a>(
+    context: &'a Context,
+    selected: Option<&'a SessionAt>,
+) -> Option<&'a SessionAt> {
+    if context.drawer_focused {
+        context.highlighted.as_ref()
+    } else {
+        selected
+    }
+}
+
+/// What the library knows of the session a command would act on.
+pub(crate) struct Situation<'a> {
+    pub(crate) selected: Option<&'a SessionAt>,
+    /// Whether `target` shows the placeholder.
+    pub(crate) placeholder: &'a dyn Fn(&SessionAt) -> bool,
+}
+
+/// Whether `command` can run now, and if not, why.
+pub(crate) fn availability(
+    command: Command,
+    context: &Context,
+    situation: &Situation<'_>,
+) -> Result<(), Unavailable> {
+    if context.modal.is_some_and(|modal| !command.acts_over(modal)) {
+        return Err(Unavailable::Covered);
+    }
+    within(command, context.modal)?;
+    let target = target(context, situation.selected);
+    match target {
+        None if command.on_session() => Err(Unavailable::NoSession),
+        Some(id) if command == L(A::TakeControl) && !(situation.placeholder)(id) => {
+            Err(Unavailable::NoPlaceholder)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A command whose keys act only inside one element runs only while it is
+/// open.
+fn within(command: Command, modal: Option<Modal>) -> Result<(), Unavailable> {
+    match (command.scope(), modal) {
+        (AnnotationsDrawer, Some(Modal::AnnotationsDrawer))
+        | (LinksDialog, Some(Modal::LinksDialog))
+        | (Everywhere | Placeholder, _) => Ok(()),
+        (AnnotationsDrawer, _) => Err(Unavailable::InAnnotationsDrawerOnly),
+        (LinksDialog, _) => Err(Unavailable::InLinksDialogOnly),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(last: u8) -> SessionAt {
+        SessionAt::local(format!("00000000-0000-4000-8000-0000000000{last:02x}").parse().unwrap())
+    }
+
+    fn check(command: Command, context: &Context, selected: Option<&SessionAt>) -> Result<(), Unavailable> {
+        let shows = |id: &SessionAt| *id == at(9);
+        let situation = Situation {
+            selected,
+            placeholder: &shows,
+        };
+        availability(command, context, &situation)
+    }
+
+    fn open(modal: Modal) -> Context {
+        Context {
+            modal: Some(modal),
+            ..Context::default()
+        }
+    }
+
+    /// KEY-04: under each modal element only exit, the jump and the
+    /// element's own commands act, and the palette over the links dialog;
+    /// while a pairing runs, only exit.
+    #[test]
+    fn key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it() {
+        let selected = at(1);
+        for modal in [
+            Modal::Palette,
+            Modal::SessionsList,
+            Modal::AnnotationsDrawer,
+            Modal::KeyBindings,
+            Modal::Confirmation,
+            Modal::LinksDialog,
+            Modal::Pairing,
+        ] {
+            for command in Command::all() {
+                let own = match modal {
+                    Modal::AnnotationsDrawer => command == C(K::RevertField),
+                    Modal::LinksDialog => {
+                        command == C(K::Palette) || command.scope() == LinksDialog
+                    }
+                    _ => false,
+                };
+                let acts = command == C(K::Exit)
+                    || modal != Modal::Pairing && (command == L(A::Jump) || own);
+                let expected = if acts { Ok(()) } else { Err(Unavailable::Covered) };
+                let result = check(command, &open(modal), Some(&selected));
+                assert_eq!(result, expected, "{modal:?} {}", command.id());
+            }
+        }
+    }
+
+    /// KEY-05: a session command acts on the highlighted row while the
+    /// sessions drawer has focus, otherwise on the selected session, and
+    /// with neither is unavailable with `No session selected`.
+    #[test]
+    fn key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session() {
+        let (selected, highlighted) = (at(1), at(2));
+        let focused = Context {
+            drawer_focused: true,
+            highlighted: Some(highlighted.clone()),
+            ..Context::default()
+        };
+        assert_eq!(target(&focused, Some(&selected)), Some(&highlighted));
+        assert_eq!(target(&Context::default(), Some(&selected)), Some(&selected));
+        let empty = Context {
+            drawer_focused: true,
+            ..Context::default()
+        };
+        assert_eq!(target(&empty, Some(&selected)), None);
+        for command in Command::all() {
+            let none = check(command, &Context::default(), None);
+            if command.on_session() && command.scope() != AnnotationsDrawer {
+                assert_eq!(none, Err(Unavailable::NoSession), "{}", command.id());
+                assert_eq!(none.unwrap_err().to_string(), "No session selected");
+                assert_eq!(check(command, &empty, Some(&selected)), none);
+            } else if command.scope() == Everywhere {
+                assert_eq!(none, Ok(()), "{}", command.id());
+            }
+        }
+        let copy = L(A::Copy);
+        assert_eq!(check(copy, &focused, None), Ok(()));
+    }
+
+    /// The relay commands and Revert field are unavailable outside their
+    /// element, with why; take control is available only on the
+    /// placeholder.
+    #[test]
+    fn an_elements_commands_need_it_open_and_take_control_the_placeholder() {
+        let selected = at(1);
+        let outside = Context::default();
+        for command in [C(K::Pair), C(K::Edit), C(K::Disconnect), C(K::Reconnect), C(K::Forget)] {
+            let refused = check(command, &outside, Some(&selected));
+            assert_eq!(refused, Err(Unavailable::InLinksDialogOnly));
+            assert_eq!(refused.unwrap_err().to_string(), "Only in the links dialog");
+            assert_eq!(check(command, &open(Modal::LinksDialog), None), Ok(()));
+        }
+        let revert = check(C(K::RevertField), &outside, Some(&selected));
+        assert_eq!(revert, Err(Unavailable::InAnnotationsDrawerOnly));
+        assert_eq!(
+            revert.unwrap_err().to_string(),
+            "Only in the annotations drawer"
+        );
+        let drawer = open(Modal::AnnotationsDrawer);
+        assert_eq!(check(C(K::RevertField), &drawer, Some(&selected)), Ok(()));
+        let take = L(A::TakeControl);
+        let held = check(take, &outside, Some(&selected));
+        assert_eq!(held, Err(Unavailable::NoPlaceholder));
+        assert_eq!(held.unwrap_err().to_string(), "You already have control");
+        assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
+        assert_eq!(
+            Unavailable::Covered.to_string(),
+            "Not while this is open"
+        );
+    }
+}

@@ -880,7 +880,8 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
 /// session, its machine and the size, never the text. The hub monitor
 /// applies its own 65,536-byte bound: the largest copy is offered and one
 /// byte more is too large, with the previous copy kept. Nothing is sent to
-/// the user's clipboard until prefix+c, which then sends the copy exactly.
+/// the user's clipboard until the copy command (#851), which then sends
+/// the copy exactly.
 #[test]
 fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
     let cases: [(&[u8], &str, bool); 4] = [
@@ -908,12 +909,7 @@ fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
         copying(&served, native::COPIED, bytes);
         let (shown, hint) = toasted(&mut monitor);
         assert_eq!(shown, label);
-        let hint = hint.unwrap_or_default();
-        assert_eq!(
-            hint.contains("then c sends it to your clipboard"),
-            held,
-            "{hint}"
-        );
+        assert_eq!(hint, None, "the copy key is the consumer's to name");
         let copy = Action::Choose(Choice::Copy);
         let sent = monitor.act(copy, Instant::now(), &Fake);
         let expected: Vec<Event> = if held {

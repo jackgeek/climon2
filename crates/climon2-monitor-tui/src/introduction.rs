@@ -1,18 +1,20 @@
 //! The modal key introduction (selector document, "Key introduction and
-//! help"): the configured prefix followed by each prefix action's key, the
-//! selector's own keys (owner decision on #113), the **Don't show again**
-//! checkbox showing the saved choice, and the Continue
-//! action that Enter takes. It opens at startup or on prefix+?. Until the
-//! first-run toast replaces it (#859), **Don't show again** is saved as
-//! `first_run_hint_shown` in the preferences file, which it holds.
+//! help"): every command the registry gives a key, with its keys spelled
+//! for the key mode (#851), the selector's own keys (owner decision on
+//! #113), the **Don't show again** checkbox showing the saved choice, and
+//! the Continue action that Enter takes. It opens at startup or on the key
+//! bindings command, prefix `?`, until the key bindings screen replaces it
+//! (#853). Until the first-run toast replaces it (#859), **Don't show
+//! again** is saved as `first_run_hint_shown` in the preferences file,
+//! which it holds.
 use crate::{
-    keys::BINDINGS,
     links,
     preferences::{Choice, Preferences, Switch},
     router::Key,
     selector,
 };
 use climon2_core::keys::ControlKey;
+use climon2_monitor::command::{Command, KeyMode, Keymap, Scope};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Rect},
@@ -23,7 +25,7 @@ use ratatui::{
 /// The key introduction, open or closed, and the choice it shows.
 pub(crate) struct KeyIntroduction {
     prefix: ControlKey,
-    take_control: Option<ControlKey>,
+    keymap: Keymap,
     preferences: Preferences,
     open: bool,
 }
@@ -33,14 +35,14 @@ impl KeyIntroduction {
     /// **Don't show again** is not saved.
     pub(crate) fn new(
         prefix: ControlKey,
-        take_control: Option<ControlKey>,
+        keymap: Keymap,
         preferences: Preferences,
         hints: bool,
     ) -> Self {
         let open = hints && !preferences.choices().first_run_hint_shown;
         Self {
             prefix,
-            take_control,
+            keymap,
             preferences,
             open,
         }
@@ -89,13 +91,18 @@ impl KeyIntroduction {
         &self.preferences
     }
 
+    /// Saves `choice` in the preferences it holds.
+    pub(crate) fn choose(&mut self, choice: Choice) {
+        self.preferences.choose(choice);
+    }
+
     /// Draws the dialog centred in `area`, over whatever `buffer` holds there,
-    /// while the key introduction is open.
-    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer) {
+    /// while the key introduction is open, its keys spelled for `mode`.
+    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer, mode: KeyMode) {
         if !self.open {
             return;
         }
-        let lines = fitted(self.lines(), usize::from(area.height));
+        let lines = fitted(self.lines(mode), usize::from(area.height));
         // Each side has a border and a column of space.
         let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
         let height = lines.len() + 2;
@@ -110,19 +117,24 @@ impl KeyIntroduction {
             .render(dialog, buffer);
     }
 
-    fn lines(&self) -> Vec<Line<'static>> {
+    /// Each command with a key that acts everywhere, in the registry's
+    /// order, then the take-control key, then the elements' own keys.
+    fn lines(&self, mode: KeyMode) -> Vec<Line<'static>> {
         let prefix = self.prefix;
-        let mut lines: Vec<_> = BINDINGS
-            .iter()
-            .map(|binding| {
-                let key = char::from(binding.key);
-                Line::from(format!("{prefix} then {key}  {}", binding.label))
+        let mut lines: Vec<_> = Command::all()
+            .filter(|command| command.scope() == Scope::Everywhere)
+            .filter(|command| crate::keys::offered(*command))
+            .filter(|command| !self.keymap.keys(*command).is_empty())
+            .map(|command| {
+                let keys = self.keymap.spelled(command, mode).join(", ");
+                Line::from(format!("{keys}  {}", command.name()))
             })
             .collect();
-        lines.extend(
-            self.take_control
-                .map(|key| Line::from(format!("{key}  Take control of the session"))),
-        );
+        let take = Command::all().find(|command| command.scope() == Scope::Placeholder);
+        lines.extend(take.map(|take| {
+            let keys = self.keymap.spelled(take, mode).join(", ");
+            Line::from(format!("{keys}  {}", take.name()))
+        }));
         lines.push(Line::default());
         lines.extend(selector::help(prefix).into_iter().map(Line::from));
         lines.push(Line::default());
@@ -166,11 +178,17 @@ mod tests {
         ControlKey::from_name(name).unwrap()
     }
 
-    fn introduction(take_control: Option<ControlKey>) -> KeyIntroduction {
+    fn keymap(take_control: &str) -> Keymap {
+        let take = climon2_core::keys::TakeControlKey::from_name(take_control).unwrap();
+        let settings = climon2_core::config::tui::KeySettings::default();
+        Keymap::new(key("Ctrl+]"), take, &settings)
+    }
+
+    fn introduction(take_control: &str) -> KeyIntroduction {
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let preferences = Preferences::read(&layout);
-        KeyIntroduction::new(key("Ctrl+]"), take_control, preferences, true)
+        KeyIntroduction::new(key("Ctrl+]"), keymap(take_control), preferences, true)
     }
 
     /// HLP-01: Enter and a bare Escape close the key introduction, Space
@@ -181,7 +199,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let mut introduction =
-            KeyIntroduction::new(key("Ctrl+]"), None, Preferences::read(&layout), true);
+            KeyIntroduction::new(key("Ctrl+]"), keymap("t"), Preferences::read(&layout), true);
         let shown = |introduction: &KeyIntroduction| {
             introduction.preferences().choices().first_run_hint_shown
         };
@@ -211,30 +229,46 @@ mod tests {
         lines.iter().map(ToString::to_string).collect()
     }
 
-    /// Help lists everything (owner decision on #113): the take-control
-    /// key, when one is set, right after the prefix actions, and the links
-    /// dialog's keys after the session list's.
+    /// Help lists everything (owner decision on #113; #851): each command
+    /// this interface offers with a key that acts everywhere, in the
+    /// registry's order, its keys spelled for the key mode, then the
+    /// take-control key, then the session list's and the links dialog's
+    /// keys.
     #[test]
-    fn help_lists_the_take_control_key_and_the_links_dialogs_keys() {
-        let shown = text(&introduction(Some(key("Ctrl+T"))).lines());
-        assert_eq!(shown[5], "Ctrl+] then ?  Show this dialog");
-        assert_eq!(shown[6], "Ctrl+T  Take control of the session");
-        assert_eq!(shown[7], "");
+    fn help_lists_the_commands_keys_for_the_mode_then_the_take_control_key() {
+        let shown = text(&introduction("Ctrl+T").lines(KeyMode::Direct));
+        assert_eq!(
+            shown[..9],
+            [
+                "Ctrl+5 then 1  Direct keys mode",
+                "Ctrl+5 then 2  Prefixed keys mode",
+                "Ctrl+G, Ctrl+5 then G  Open sessions list",
+                "Alt+Down, Ctrl+5 then Down  Next session",
+                "Alt+Up, Ctrl+5 then Up  Previous session",
+                "Ctrl+5 then J  Jump to session needing attention",
+                "Ctrl+Y  Copy session clipboard",
+                "Ctrl+5 then ?  Key bindings",
+                "Ctrl+5 then L  Monitor links",
+            ]
+        );
+        assert_eq!(shown[9], "Ctrl+5 then X  Exit the monitor");
+        assert_eq!(shown[10], "Ctrl+T  Take control");
+        assert_eq!(shown[11], "");
         let links = shown.iter().position(|line| line == "In the links dialog:");
         let at = links.unwrap();
         assert_eq!(shown[at + 1], "p Pair  d Disconnect  r Reconnect");
         assert!(shown[at + 2].starts_with("e Edit  Del"));
         assert!(shown[at + 2].ends_with("Forget  Esc Close"));
-        let without = text(&introduction(None).lines());
-        assert_eq!(without[6], "");
-        assert!(!without.iter().any(|line| line.contains("Take control")));
+        let prefixed = text(&introduction("t").lines(KeyMode::Prefixed));
+        assert_eq!(prefixed[6], "Ctrl+5 then Ctrl+Y  Copy session clipboard");
+        assert_eq!(prefixed[10], "T  Take control");
     }
 
     /// The dialog keeps its last lines on a short terminal by dropping its
     /// blank separators, and only then.
     #[test]
     fn a_short_terminal_drops_the_blank_lines_and_a_tall_one_keeps_them() {
-        let lines = introduction(Some(key("Ctrl+T"))).lines();
+        let lines = introduction("t").lines(KeyMode::Direct);
         let rows = lines.len() + 2;
         let blanks = lines.iter().filter(|line| line.width() == 0).count();
         assert_eq!(fitted(lines.clone(), rows).len(), lines.len());

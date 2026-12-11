@@ -145,6 +145,11 @@ impl LinksDialog {
         self.open
     }
 
+    /// Whether a pairing it asked for runs: only exit acts meanwhile.
+    pub(crate) fn pairing(&self) -> bool {
+        matches!(&self.form, Some(Form::Pair(pairing)) if pairing.pairing)
+    }
+
     /// Input while the dialog is open, with `relays` listed: the open
     /// form takes it, or the table. Returns what to ask the monitor for.
     pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {

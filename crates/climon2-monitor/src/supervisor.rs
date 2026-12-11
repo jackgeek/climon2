@@ -240,7 +240,7 @@ pub(crate) struct Context {
     pub(crate) home: HomeLayout,
     pub(crate) runtime: PathBuf,
     pub(crate) escape: ControlKey,
-    pub(crate) take_control: Option<ControlKey>,
+    pub(crate) take_control: Option<climon2_core::keys::TakeControlKey>,
     pub(crate) limits: native::Limits,
     pub(crate) filter: String,
     pub(crate) lanes: Lanes,

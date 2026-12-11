@@ -7,7 +7,7 @@ mod limits;
 pub mod tui;
 
 use crate::{
-    keys::{ClientSettings, ControlKey},
+    keys::{ClientSettings, ControlKey, TakeControlKey},
     layout::HomeLayout,
 };
 pub use limits::{
@@ -171,7 +171,7 @@ struct MonitorKeys {
     #[serde(serialize_with = "key_name")]
     escape_prefix: ControlKey,
     #[serde(serialize_with = "key_name")]
-    take_control_key: ControlKey,
+    take_control_key: TakeControlKey,
 }
 
 impl MonitorConfig {
@@ -193,8 +193,8 @@ impl MonitorConfig {
     }
 
     /// The take-control key every library instance receives.
-    pub fn take_control_key(&self) -> Option<ControlKey> {
-        Some(self.client.take_control_key)
+    pub fn take_control_key(&self) -> TakeControlKey {
+        self.client.take_control_key
     }
 
     pub fn settings(&self) -> &MonitorSettings {
@@ -214,7 +214,7 @@ impl fmt::Display for MonitorConfig {
     }
 }
 
-fn key_name<S: Serializer>(key: &ControlKey, serializer: S) -> Result<S::Ok, S::Error> {
+fn key_name<S: Serializer>(key: &impl fmt::Display, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(key)
 }
 
@@ -335,7 +335,7 @@ fn listen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocketAdd
 #[derive(Clone, Copy)]
 struct RawClient {
     escape_prefix: ControlKey,
-    take_control_key: ControlKey,
+    take_control_key: TakeControlKey,
 }
 
 impl Default for RawClient {
@@ -366,7 +366,7 @@ impl<'de> Deserialize<'de> for RawClient {
         #[derive(Deserialize)]
         struct Fields {
             escape_prefix: Option<KeyName>,
-            take_control_key: Option<KeyName>,
+            take_control_key: Option<TakeControlName>,
         }
         let fields = Fields::deserialize(deserializer)?;
         let defaults = Self::default();
@@ -384,6 +384,18 @@ impl<'de> Deserialize<'de> for RawClient {
 }
 
 struct KeyName(ControlKey);
+
+/// The take-control key's name, which any key one byte sends may have.
+struct TakeControlName(TakeControlKey);
+
+impl<'de> Deserialize<'de> for TakeControlName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        TakeControlKey::from_name(&name)
+            .map(Self)
+            .ok_or_else(|| D::Error::custom(format!("invalid key string \"{name}\"")))
+    }
+}
 
 impl<'de> Deserialize<'de> for KeyName {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

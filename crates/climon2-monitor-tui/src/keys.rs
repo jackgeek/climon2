@@ -1,75 +1,210 @@
-//! The prefix actions (spec #73, "Global actions"): the keys that complete
-//! them after the configured prefix, and how the key introduction lists them.
+//! The host's keys as the command registry names them (#851): the
+//! terminal interface decodes its device, the bytes a host sends, into the
+//! library's device-neutral [`Key`]. A key the registry cannot name, such
+//! as an F-key or a keypad key, decodes to none and is no command's.
+use crate::router;
+use climon2_monitor::command::{Code, Command, ConsumerCommand, Key};
 
-/// What a key completes after the prefix.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Action {
-    Exit,
-    /// Jumps to the session that needs attention (#114).
-    Jump,
-    /// Opens the selector.
-    SessionList,
-    /// Opens the links dialog (#512).
-    Links,
-    /// Sends the active session's held copy to the host's clipboard (#476).
-    Copy,
-    KeyIntroduction,
+/// Whether this interface carries `command` out yet: a consumer command
+/// whose element a later ticket of spec #845 builds is listed nowhere and
+/// does nothing until then. Every library command is offered.
+pub(crate) fn offered(command: Command) -> bool {
+    let Command::Consumer(command) = command else {
+        return true;
+    };
+    match command {
+        ConsumerCommand::Exit
+        | ConsumerCommand::DirectMode
+        | ConsumerCommand::PrefixedMode
+        | ConsumerCommand::SessionsList
+        | ConsumerCommand::KeyBindings
+        | ConsumerCommand::Links
+        | ConsumerCommand::SendPrefix => true,
+        // The command palette and its Send next key (#852), the small
+        // sessions drawer and Delete from it (#857), the annotations drawer
+        // (#861), chrome and hiding the drawers (#855), the bell toggle
+        // (#859), and the relay commands from the palette (#863).
+        ConsumerCommand::Palette
+        | ConsumerCommand::SendKey
+        | ConsumerCommand::SessionsDrawer
+        | ConsumerCommand::Delete
+        | ConsumerCommand::Annotations
+        | ConsumerCommand::Rename
+        | ConsumerCommand::Colour
+        | ConsumerCommand::Note
+        | ConsumerCommand::RevertField
+        | ConsumerCommand::HideDrawers
+        | ConsumerCommand::Chrome
+        | ConsumerCommand::Bell
+        | ConsumerCommand::Pair
+        | ConsumerCommand::Edit
+        | ConsumerCommand::Disconnect
+        | ConsumerCommand::Reconnect
+        | ConsumerCommand::Forget => false,
+    }
 }
 
-/// A prefix action: the key that completes it after the prefix, and how the
-/// key introduction describes it.
-#[derive(Clone, Copy)]
-pub(crate) struct Binding {
-    pub(crate) key: u8,
-    pub(crate) action: Action,
-    pub(crate) label: &'static str,
+const ESC: u8 = 0x1b;
+
+/// The key `key` is, if the registry can name it. A bare Escape is
+/// `Ctrl+[`, the byte it sends.
+pub(crate) fn decode(key: &router::Key) -> Option<Key> {
+    match key {
+        router::Key::Escape => Some(ctrl('[')),
+        router::Key::Cursor(last) => named(*last).map(|code| Key::new(code, false, false, false)),
+        router::Key::Keypad(_) => None,
+        router::Key::Bytes(bytes) => match bytes.as_slice() {
+            [byte] => single(*byte),
+            [ESC, b'[', body @ ..] => sequence(body),
+            _ => None,
+        },
+    }
 }
 
-/// Prefix+x, which the empty state's key hint also names.
-pub(crate) const EXIT: Binding = Binding {
-    key: b'x',
-    action: Action::Exit,
-    label: "Exit the monitor",
-};
+fn ctrl(character: char) -> Key {
+    Key::new(Code::Char(character), true, false, false)
+}
 
-/// Every prefix action, in the order the key introduction lists them
-/// (selector document, "Key introduction and help"; owner decision on #114:
-/// help lists prefix+j too; the links dialog resolution of #474, item 1:
-/// help lists prefix+l; #476: and prefix+c).
-pub(crate) const BINDINGS: [Binding; 6] = [
-    EXIT,
-    Binding {
-        key: b's',
-        action: Action::SessionList,
-        label: "Open the session list",
-    },
-    Binding {
-        key: b'j',
-        action: Action::Jump,
-        label: "Jump to the session that needs attention",
-    },
-    Binding {
-        key: b'l',
-        action: Action::Links,
-        label: "Open the links dialog",
-    },
-    Binding {
-        key: b'c',
-        action: Action::Copy,
-        label: "Send the session's last copy to your clipboard",
-    },
-    Binding {
-        key: b'?',
-        action: Action::KeyIntroduction,
-        label: "Show this dialog",
-    },
-];
+/// One byte: a control key, a printable character, or an upper-case
+/// letter's `Shift` and the letter.
+fn single(byte: u8) -> Option<Key> {
+    let character = char::from(byte);
+    match byte {
+        0x00 => Some(Key::new(Code::Space, true, false, false)),
+        0x01..=0x1a => Some(ctrl(char::from(byte + 0x60))),
+        0x1c..=0x1f => Some(ctrl(char::from(byte + 0x40))),
+        b'A'..=b'Z' => Some(Key::new(Code::Char(character), false, false, true)),
+        0x21..=0x7e => Some(Key::new(Code::Char(character), false, false, false)),
+        _ => None,
+    }
+}
 
-/// The action `byte` completes after a prefix, if any: only lowercase s,
-/// x, j, l, c and ?.
-pub(crate) fn action(byte: u8) -> Option<Action> {
-    BINDINGS
-        .iter()
-        .find(|binding| binding.key == byte)
-        .map(|binding| binding.action)
+/// A cursor key's final byte's key.
+fn named(last: u8) -> Option<Code> {
+    match last {
+        b'A' => Some(Code::Up),
+        b'B' => Some(Code::Down),
+        b'C' => Some(Code::Right),
+        b'D' => Some(Code::Left),
+        b'H' => Some(Code::Home),
+        b'F' => Some(Code::End),
+        _ => None,
+    }
+}
+
+/// An `ESC [` key: a cursor key with its xterm modifier parameter
+/// (`1;3B` is Alt+Down), or a `~` key (`3~` Delete, `5~` PageUp, `6~`
+/// PageDown) with one.
+fn sequence(body: &[u8]) -> Option<Key> {
+    let (last, parameters) = body.split_last()?;
+    let text = std::str::from_utf8(parameters).ok()?;
+    let mut numbers = text.split(';');
+    let first = numbers.next().unwrap_or_default();
+    let modifiers = numbers.next().map_or(Some(1), |number| number.parse().ok())?;
+    if numbers.next().is_some() {
+        return None;
+    }
+    let code = match last {
+        b'~' => tilde(first)?,
+        last if first.is_empty() || first == "1" => named(*last)?,
+        _ => return None,
+    };
+    modified(code, modifiers)
+}
+
+/// The key a `~` sequence's first parameter names.
+fn tilde(first: &str) -> Option<Code> {
+    match first {
+        "3" => Some(Code::Delete),
+        "5" => Some(Code::PageUp),
+        "6" => Some(Code::PageDown),
+        _ => None,
+    }
+}
+
+/// `code` with the modifiers xterm's parameter `modifiers` gives: one plus
+/// 1 for Shift, 2 for Alt and 4 for Ctrl.
+fn modified(code: Code, modifiers: u8) -> Option<Key> {
+    let bits = modifiers.checked_sub(1).filter(|bits| *bits < 8)?;
+    Some(Key::new(code, bits & 4 != 0, bits & 2 != 0, bits & 1 != 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes(bytes: &[u8]) -> router::Key {
+        router::Key::Bytes(bytes.to_vec())
+    }
+
+    fn shown(key: &router::Key) -> Option<String> {
+        decode(key).map(|key| key.to_string())
+    }
+
+    /// KEY-01 (pure supplement): the legacy bytes of the keys the registry
+    /// binds decode to its keys: Ctrl letters and punctuation, printable
+    /// characters, upper-case letters as Shift, and the cursor, Delete and
+    /// page keys with xterm's modifier parameter.
+    #[test]
+    fn host_keys_decode_to_the_registrys_keys() {
+        for (key, expected) in [
+            (bytes(b"\x13"), "Ctrl+S"),
+            (bytes(b"\x07"), "Ctrl+G"),
+            (bytes(b"\x10"), "Ctrl+P"),
+            (bytes(b"\x19"), "Ctrl+Y"),
+            (bytes(b"\x1d"), "Ctrl+5"),
+            (bytes(b"\x1e"), "Ctrl+6"),
+            (bytes(b"\x1f"), "Ctrl+7"),
+            (bytes(b"\x1c"), "Ctrl+\\"),
+            (bytes(b"\x00"), "Ctrl+Space"),
+            (bytes(b"g"), "G"),
+            (bytes(b"G"), "Shift+G"),
+            (bytes(b"?"), "?"),
+            (bytes(b"1"), "1"),
+            (router::Key::Escape, "Ctrl+["),
+            (router::Key::Cursor(b'A'), "Up"),
+            (router::Key::Cursor(b'B'), "Down"),
+            (router::Key::Cursor(b'C'), "Right"),
+            (router::Key::Cursor(b'D'), "Left"),
+            (router::Key::Cursor(b'H'), "Home"),
+            (router::Key::Cursor(b'F'), "End"),
+            (bytes(b"\x1b[1;3B"), "Alt+Down"),
+            (bytes(b"\x1b[1;3A"), "Alt+Up"),
+            (bytes(b"\x1b[1;5C"), "Ctrl+Right"),
+            (bytes(b"\x1b[1;2D"), "Shift+Left"),
+            (bytes(b"\x1b[1;8H"), "Ctrl+Alt+Shift+Home"),
+            (bytes(b"\x1b[3~"), "Delete"),
+            (bytes(b"\x1b[5~"), "PageUp"),
+            (bytes(b"\x1b[6;5~"), "Ctrl+PageDown"),
+        ] {
+            assert_eq!(shown(&key).as_deref(), Some(expected), "{key:?}");
+        }
+        let alt_down = Key::parse("Alt+Down").unwrap();
+        assert_eq!(decode(&bytes(b"\x1b[1;3B")), Some(alt_down));
+    }
+
+    /// Keys the registry cannot name decode to none.
+    #[test]
+    fn keys_the_registry_cannot_name_decode_to_none() {
+        for key in [
+            bytes(b" "),
+            bytes(b"\x7f"),
+            bytes(b"\xc3"),
+            bytes(b"\x1bOP"),
+            bytes(b"\x1b[15~"),
+            bytes(b"\x1b[2~"),
+            bytes(b"\x1b[1;9A"),
+            bytes(b"\x1b[1;0A"),
+            bytes(b"\x1b[1;xA"),
+            bytes(b"\x1b[2;3A"),
+            bytes(b"\x1b[1;3;5A"),
+            bytes(b"\x1b[Z"),
+            bytes(b"\x1b["),
+            bytes(b"\x1bx"),
+            router::Key::Keypad(b'p'),
+            router::Key::Cursor(b'Z'),
+        ] {
+            assert_eq!(shown(&key), None, "{key:?}");
+        }
+    }
 }

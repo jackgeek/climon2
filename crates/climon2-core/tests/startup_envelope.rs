@@ -1,11 +1,11 @@
 //! Plan 1.12 / ADR 0006: the schema-1 `CLIMON2_CLIENT_STARTUP` envelope.
 use climon2_core::{
-    keys::{ClientSettings, ControlKey},
+    keys::{ClientSettings, ControlKey, TakeControlKey},
     startup_envelope::*,
 };
 
 const ATTACH: &str =
-    r#"{"schema":1,"operation":"attach","settings":{"escape_prefix":29,"take_control_key":20}}"#;
+    r#"{"schema":1,"operation":"attach","settings":{"escape_prefix":29,"take_control_key":116}}"#;
 const KILL: &str = r#"{"schema":1,"operation":"kill"}"#;
 
 fn key(byte: u8) -> Option<ControlKey> {
@@ -13,7 +13,7 @@ fn key(byte: u8) -> Option<ControlKey> {
 }
 
 fn settings(escape: Option<ControlKey>, take: Option<ControlKey>) -> ClientSettings {
-    ClientSettings::new(escape, take).unwrap()
+    ClientSettings::new(escape, take.map(TakeControlKey::from)).unwrap()
 }
 
 fn parse(text: &str) -> Result<StartupEnvelope, EnvelopeError> {
@@ -190,11 +190,11 @@ fn attach_settings_need_both_fields_as_vocabulary_bytes_without_defaults() {
         ),
         (
             r#"{"escape_prefix":29,"take_control_key":127}"#,
-            "take_control_key is not a control key",
+            "take_control_key is not a one-byte key",
         ),
         (
             r#"{"escape_prefix":29,"take_control_key":255}"#,
-            "take_control_key is not a control key",
+            "take_control_key is not a one-byte key",
         ),
         (
             r#"{"escape_prefix":256,"take_control_key":20}"#,

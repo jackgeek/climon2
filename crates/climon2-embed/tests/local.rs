@@ -975,7 +975,7 @@ fn started(index: u8, take_control: Option<ControlKey>, filter: &str) -> Started
     let layout = layout(home.path());
     let runtime = home.path().join("run");
     let environment = Environment {
-        take_control,
+        take_control: take_control.map(Into::into),
         filter,
         ..environment(&layout, &runtime)
     };

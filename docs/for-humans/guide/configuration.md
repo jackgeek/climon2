@@ -9,7 +9,7 @@ defaults:
 [client]
 # Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
 escape_prefix = "Ctrl+]"
-take_control_key = "Ctrl+T"
+take_control_key = "T"
 
 [scrollback]
 max_rows = 10000
