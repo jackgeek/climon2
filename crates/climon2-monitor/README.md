@@ -39,9 +39,9 @@ host attention, a toast's bell, a selection, a removed row. `act` takes one
 `Action` and the time. The actions are one closed set, grouped by what they
 act on: `Choice` (select, the attention jump, Delete), `Drive` (take control,
 input, a paste, a resize) and `Look` (scroll, dismiss the toast,
-acknowledge). A `Consumer` reports only what the library cannot know: whether
-a modal of its own covers the selected session, whether the user's window has
-focus, the size it can show, and whether a toast fits and where it would
+acknowledge). A `Consumer` reports only what the library cannot know: its
+presence for the selected session (Presence below: covered by a modal of its
+own, glanced at, or viewed), whether the user's window has focus, the size it can show, and whether a toast fits and where it would
 cover the canvas. The consumer reads rows, toasts, the selected `Session` and
 its read-only views straight from the monitor. The library never reads or
 writes the process's terminal; its tests in `tests/monitor.rs` drive a whole
@@ -828,7 +828,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   on screen says so (owner decision on #111). Viewing, which host focus
   ends without dropping control, arrives with #114.
 - **Application focus.** A session is keyboard-focused while it is selected,
-  no modal covers it and the host has focus; every other session is not.
+  its consumer reports it `Viewed` (no modal covers it and the user's focus
+  is on its canvas) and the host has focus; every other session is not.
   Before each frame, each ready controller (Ready accepted) whose client
   opened with `focus-v1` is sent Focus for a desire it was not yet sent
   under its current restoration: so opening the selector or the key
@@ -1809,8 +1810,9 @@ PAIR-04 and PAIR-09, REV-05 and LOSS-08 are in
 The redesigned terminal interface ([`docs/tui/`](../../docs/tui/README.md))
 needs more from this library than the interface above offers. The owner
 decided each seam below on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618));
-none is built yet, and until it is, the sections above describe the code. The
-names are the contract's words, not final Rust identifiers.
+each says under its heading whether it is built. Until one is, the sections
+above describe the code, and its names are the contract's words, not final
+Rust identifiers.
 [ADR 0011's amendment](../../docs/adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10)
 records which of them move work across the seam, and
 [Integrating a new design](../../docs/tui/monitor-ui.md#integrating-a-new-design)
@@ -1818,10 +1820,10 @@ gives the terminal interface's side.
 
 ### Presence
 
-Status: decided, not yet built.
+Status: built (#847).
 
-`Consumer::covered()` is replaced by a presence the consumer reports for the
-selected session, one of three:
+`Consumer::presence()` reports a `Presence` for the selected session, one of
+three; it replaced `Consumer::covered()`:
 
 | Presence | Means | Viewing | The application | Toasts | History |
 |---|---|---|---|---|---|
@@ -1829,10 +1831,17 @@ selected session, one of three:
 | `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
 | `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
 
-Today `covered()` decides covering, focus, viewing, toast eligibility and
-history at once and cannot say "shown but not focused"; `Glanced` is that
-state. A change of presence still drops a pending prefix. A toast over the
-canvas keeps the session from being viewed whatever the presence.
+`covered()` decided covering, focus, viewing, toast eligibility and history
+at once and could not say "shown but not focused"; `Glanced` is that state.
+A change of presence still drops a pending prefix. A toast over the canvas
+keeps the session from being viewed whatever the presence. `Covered` keeps
+what `covered()` did: the session takes no input, a paste it covers
+part-way is cut, a deferred acknowledgement is cancelled, and
+`Monitor::history` offers nothing, so a wheel notch under a modal scrolls
+nothing. Its "Available" means the library keeps the history, not that it
+is offered while covered. Under `Glanced` a deferred acknowledgement waits
+for the session to be viewed instead of being cancelled. `tests/presence.rs`
+drives the `Glanced` rules through a relay that plays the session's client.
 
 ### Status state values
 

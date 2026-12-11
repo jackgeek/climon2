@@ -11,7 +11,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
-    SessionAt, System, Verdict, load, toast::Toast,
+    Presence, SessionAt, System, Verdict, load, toast::Toast,
 };
 use std::{
     fs,
@@ -20,16 +20,13 @@ use std::{
 };
 
 /// A consumer with room for 80 by 24, whose window has focus, that places
-/// every toast and lets none cover the canvas: a modal of its own covers
-/// the selected session while `covered`.
-#[derive(Default)]
-struct Fake {
-    covered: bool,
-}
+/// every toast and lets none cover the canvas, and views the selected
+/// session.
+struct Fake;
 
 impl Consumer for Fake {
-    fn covered(&self) -> bool {
-        self.covered
+    fn presence(&self) -> Presence {
+        Presence::Viewed
     }
 
     fn focused(&self) -> bool {
@@ -112,7 +109,7 @@ fn until(monitor: &mut Monitor, consumer: &Fake, done: impl Fn(&Monitor) -> bool
 fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     let (_directory, root) = home();
     let mut monitor = started(&root);
-    let consumer = Fake::default();
+    let consumer = Fake;
     assert_eq!(monitor.step(&System, &consumer), []);
     monitor.frame(Instant::now(), &consumer);
     assert_eq!(monitor.painted(&consumer), [Event::Attention(false)]);
@@ -162,7 +159,7 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
     uncertain(&root, &session);
     let id = SessionAt::local(session);
     let mut monitor = started(&root);
-    let consumer = Fake::default();
+    let consumer = Fake;
     until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
     let rows = monitor.rows();
     let shown: Vec<_> = rows
@@ -202,7 +199,7 @@ fn an_uncontrolled_session_takes_no_input_and_its_delete_goes_under_way() {
     uncertain(&root, &session);
     let id = SessionAt::local(session);
     let mut monitor = started(&root);
-    let consumer = Fake::default();
+    let consumer = Fake;
     until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
     let now = Instant::now();
     let select = Action::Choose(Choice::Select(id.clone()));

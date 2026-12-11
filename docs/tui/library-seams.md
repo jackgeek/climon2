@@ -1,7 +1,8 @@
 # Monitor library seams for the redesign
 
 Decided 2026-12-10 on [#618](https://github.com/jackgeek/climon2/issues/618)
-(map [#604](https://github.com/jackgeek/climon2/issues/604)); not yet built.
+(map [#604](https://github.com/jackgeek/climon2/issues/604)). Presence is
+built (#847); the other seams are not yet.
 The redesigned TUI needs the monitor library to offer more, and keeps some
 work for itself. The decisions are published in three places:
 

@@ -133,6 +133,9 @@ pub enum Streams {
     /// Plays as [`Streams::PLAY`] does, but never answers Close stream
     /// with Stream ended: a relay that withholds a session's departure.
     Withhold,
+    /// Plays as [`Streams::PLAY`] does, selecting application focus
+    /// (`focus-v1`) too.
+    Focusing,
 }
 
 impl Streams {
@@ -457,6 +460,11 @@ fn answers(
     match (streams, &record.record) {
         (Streams::Withhold, HubStream::Close) => Vec::new(),
         (Streams::Withhold, _) => answers(Streams::PLAY, record, generations),
+        (Streams::Focusing, _) => {
+            let mut answered = answers(Streams::PLAY, record, generations);
+            answered.iter_mut().for_each(focusable);
+            answered
+        }
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
             cause,
             error: client::Error {
@@ -491,6 +499,21 @@ fn answers(
             error: no_error(),
         })],
         _ => Vec::new(),
+    }
+}
+
+/// Selects `focus-v1` too, in an answer that opens a client.
+fn focusable(answer: &mut RelayStream) {
+    if let RelayStream::Event(Record {
+        data:
+            Data::Response(Response {
+                answer: Answer::Opened(opened),
+                ..
+            }),
+        ..
+    }) = answer
+    {
+        opened.selected.push("focus-v1".into());
     }
 }
 
@@ -802,12 +825,12 @@ pub fn leave(monitor: &mut Monitor) -> Verdict {
     monitor.left()
 }
 
-/// A consumer with room for 80 by 24 that covers nothing.
+/// A consumer with room for 80 by 24 that views the selected session.
 pub struct Fake;
 
 impl Consumer for Fake {
-    fn covered(&self) -> bool {
-        false
+    fn presence(&self) -> climon2_monitor::Presence {
+        climon2_monitor::Presence::Viewed
     }
 
     fn focused(&self) -> bool {

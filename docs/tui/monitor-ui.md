@@ -489,7 +489,7 @@ flowchart TD
 - `Action` is a closed set: `Choose(Select | Jump | Delete | Copy)`, `Drive(TakeControl | Input | Paste | Resize)`, `Look(Scroll | Dismiss | Acknowledge)`, `Link(Pair | Relay(_, Edit | Disconnect | Reconnect | Forget))`. It is deliberately not `non_exhaustive`, and the TUI has a compile-only exhaustive match naming the gesture for each (`tui/lib.rs:291-329`). Keep that match in the new design, so a library action with no gesture fails the build.
 - `Event::Attention(bool)` becomes the OSC 7501 bytes and `Event::Bell` a BEL (`tui/lib.rs:510-518`); `Event::Selected` closes whatever is open over the selection; `Event::Removed { id, before, after }` moves the selector's highlight; `Event::Link(LinkNews)` (`Paired`, `Unpaired`, `Changed`, `Refused`) feeds the links dialog; `Event::Clipboard(bytes)` becomes the OSC 52 write.
 
-**The `Consumer` trait** (`lib/consumer.rs:10-33`). The TUI answers only what the library cannot know: `covered()` (a dialog or the selector hides the selected session), `highlighted(rows)` (the selector's highlighted row while it is open, which decides prefix+c's session and the copy toast's hint), `focused()`, `size()` (the room for a session, none when too small), `fits(toast)` and `obscures(toast, geometry)`. Every new surface that hides the selected canvas must count in `covered()`, because that decides viewing, acknowledgement, toast eligibility and host attention; and every change to it must call `router.retarget()` so a pending prefix is dropped (`tui/lib.rs:525-540`).
+**The `Consumer` trait** (`lib/consumer.rs:10-33`). The TUI answers only what the library cannot know: `presence()` (`Covered` while a dialog or the selector hides the selected session, `Viewed` otherwise; see Presence below), `highlighted(rows)` (the selector's highlighted row while it is open, which decides prefix+c's session and the copy toast's hint), `focused()`, `size()` (the room for a session, none when too small), `fits(toast)` and `obscures(toast, geometry)`. Every new surface must report its presence, because that decides input, viewing, application focus, acknowledgement, toast eligibility, history and host attention; and every change to it must call `router.retarget()` so a pending prefix is dropped (`tui/lib.rs:540-555`).
 
 **The frame protocol** (`tui/lib.rs:565-649`): `monitor.frame(now, device)`, then `monitor.titling(now, device)`, then draw from the read-only queries, then `monitor.painted(device)`, and `monitor.titled(toast, now)` only once the host has taken a frame showing that toast's full title. Skipping `painted` breaks viewing and acknowledgement; calling `titled` early breaks the toast's hold and bell.
 
@@ -507,9 +507,16 @@ flowchart TD
 
 ### Seams decided for the redesign
 
-The owner decided on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618)) what the library adds for the redesign and what the TUI keeps. None of it is built. The library's contract is in [its README](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618-decided-not-yet-built), and the moves across the seam are in [ADR 0011's amendment](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10). Once built, they replace `covered()`, the library's key-naming hints and its read of `monitor.bell`, as described above. The TUI's side:
+The owner decided on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618)) what the library adds for the redesign and what the TUI keeps. Only presence is built (#847); the rest is not. The library's contract is in [its README](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618-decided-not-yet-built), and the moves across the seam are in [ADR 0011's amendment](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10). Presence has replaced `covered()`; once built, the rest replace the library's key-naming hints and its read of `monitor.bell`, as described above. The TUI's side:
 
-**Presence.** The TUI reports one of `Covered`, `Glanced` or `Viewed` instead of `covered()`:
+**Presence.** The TUI reports one of `Covered`, `Glanced` or `Viewed` from `Consumer::presence()`, which replaced `covered()`. Today's interface (`tui/lib.rs`, `impl Consumer for Device`) reports:
+
+| What is on screen today | Presence |
+|---|---|
+| The selector, the links dialog or the key introduction (help) is open, the Delete confirmation included, since it opens over the selector | `Covered` |
+| Anything else | `Viewed` |
+
+No surface of today's interface reports `Glanced`. The redesign reports:
 
 | What is on screen | Presence |
 |---|---|
