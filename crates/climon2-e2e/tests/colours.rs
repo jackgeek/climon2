@@ -211,7 +211,10 @@ fn leave(package: &Package, terminal: &mut Terminal) {
     };
     let deadline = Instant::now() + TIMEOUT;
     while left() > 0 {
-        package.list();
+        // Not `package.list()`, which checks a session it saw in the table
+        // is still running when it lists them again.
+        let listed = support::scripted(package, "c2", &["list", "--json"]);
+        assert_eq!(listed.status.code(), Some(0), "{listed:?}");
         assert!(Instant::now() < deadline, "sessions never ended");
         thread::sleep(Duration::from_millis(20));
     }
