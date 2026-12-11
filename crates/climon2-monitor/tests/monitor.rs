@@ -67,6 +67,7 @@ fn started(root: &Path) -> Monitor {
         dispatch: log.dispatch(Some("info")).unwrap(),
         link_clock: std::sync::Arc::new(climon2_monitor::System),
         look_clock: std::sync::Arc::new(climon2_monitor::System),
+        toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()
 }

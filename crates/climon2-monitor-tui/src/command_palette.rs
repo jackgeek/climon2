@@ -187,6 +187,13 @@ impl CommandPalette {
         })
     }
 
+    /// Where the open palette's query line is in `area`, which a toast
+    /// keeps clear of (#859).
+    pub(crate) fn query_line(&self, area: Rect) -> Option<Rect> {
+        let opened = self.opened.as_ref()?;
+        Some(layout(area, self.entries(opened).len()).query)
+    }
+
     /// Draws the open palette over `area`; returns the query's cursor.
     pub(crate) fn render(
         &self,

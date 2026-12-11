@@ -3,17 +3,30 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::machine::SessionAt;
+use crate::{machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
-/// selected session, or what the user looks at.
+/// selected session, what the user looks at, a relay's link, or the toasts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
     Choose(Choice),
     Drive(Drive),
     Look(Look),
     Link(Linking),
+    Toast(Toasting),
+}
+
+/// What its consumer asks of the toast queue (#859).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Toasting {
+    /// A toast of this kind about no session, saying the text: a notice,
+    /// the first-run toast or `Bell on`. One the same as a toast queued or
+    /// shown is dropped.
+    Notice(Kind, String),
+    /// A layout change left the shown toast no room or no clear spot: it
+    /// is erased, and shows again in full later without a second bell.
+    Requeue,
 }
 
 /// Which row is chosen, or removed.

@@ -218,7 +218,11 @@ impl Status {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum News {
     Attention(u64),
-    Final,
+    /// The final outcome, which succeeded (exit zero) or failed (#859:
+    /// its toast's border says which).
+    Final {
+        succeeded: bool,
+    },
 }
 
 /// The command's authoritative result: exit 143 is not signal 15.
@@ -540,8 +544,9 @@ impl Row {
     fn finish(&mut self, known: Final, now: SystemTime) -> Option<News> {
         let first = self.ended.is_none();
         let at = known.changed.unwrap_or(now);
-        self.ended.get_or_insert((known.outcome, at));
-        (first && self.running).then_some(News::Final)
+        let (outcome, _) = *self.ended.get_or_insert((known.outcome, at));
+        let succeeded = outcome == Outcome::Exit(0);
+        (first && self.running).then_some(News::Final { succeeded })
     }
 
     /// The attention episode of a connected row that is not final and
@@ -1259,7 +1264,8 @@ mod tests {
     /// knew no final outcome. A final that the first Initial metadata
     /// already knew, at startup or first connection, is never announced.
     /// The pending episodes are those of connected rows that still need
-    /// attention, never an acknowledged, final or disconnected one.
+    /// attention, never an acknowledged, final or disconnected one. A final
+    /// says whether it succeeded, exit zero, or failed (#859).
     #[test]
     fn attention_episodes_and_finals_learned_while_running_are_announced() {
         let mut registry = Registry::new(None);
@@ -1283,7 +1289,13 @@ mod tests {
         registry.client(&beta, episode(State::NeedsAttention, 1), at(2));
         let finished = ended(Outcome::Exit(0), None);
         let first = registry.client(&beta, finished.clone(), at(6));
-        assert_eq!(first, Some(News::Final));
+        assert_eq!(first, Some(News::Final { succeeded: true }));
+        for (number, outcome) in [(5, Outcome::Exit(2)), (6, Outcome::Signal(9))] {
+            let failing = opened(&mut registry, (number, "failing"), false, 1);
+            registry.client(&failing, ClientEvent::Report(Report::Unfinished), at(2));
+            let failed = registry.client(&failing, ended(outcome, None), at(6));
+            assert_eq!(failed, Some(News::Final { succeeded: false }));
+        }
         assert_eq!(registry.client(&beta, finished.clone(), at(7)), None);
         assert_eq!(registry.client(&beta, ClientEvent::Ended, at(8)), None);
         assert_eq!(registry.pending(), []);

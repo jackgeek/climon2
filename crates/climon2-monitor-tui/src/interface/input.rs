@@ -158,9 +158,10 @@ impl Interface {
     /// Whether the shown toast takes `mouse`, outside any gesture; a click
     /// it takes dismisses it.
     fn toasted(&mut self, mouse: Mouse) -> bool {
-        let (idle, area) = (self.gestures.idle(), self.device.screen.overlay());
-        let shown = self.monitor.toasts().shown();
-        let taken = toast::take(shown, mouse, idle, area);
+        let idle = self.gestures.idle();
+        let shown = self.monitor.toasts().shown().is_some();
+        let drawn = self.device.screen.toasted().filter(|_| shown);
+        let taken = toast::take(drawn, mouse, idle);
         if let Some(look) = taken.asks() {
             self.ask(library::Action::Look(look));
         }

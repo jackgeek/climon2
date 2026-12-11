@@ -239,9 +239,19 @@ struct Device {
     colours: theme::Colours,
     /// `tui.theme.drawer.background`, the drawers' tint with chrome off.
     background: climon2_core::config::tui::Background,
+    /// The machine of each remote session, which its toasts name (#859).
+    machines: Vec<(library::SessionAt, String)>,
 }
 
 impl Device {
+    /// Where `toast` would sit now, saying what it says (#859).
+    fn place(&self, toast: &Toast) -> Option<ratatui::layout::Rect> {
+        let session = toast.session.as_ref();
+        let machine = self.machines.iter().find(|(id, _)| Some(id) == session);
+        let lines = toast::lines(toast, machine.map(|(_, machine)| machine.as_str()));
+        self.screen.place(&lines)
+    }
+
     /// What the library is told of this interface when it asks about a
     /// command (#851): the modal element open, uppermost first. The
     /// selector stands for the large sessions drawer until #858 replaces
@@ -344,13 +354,14 @@ impl Consumer for Device {
     }
 
     fn fits(&self, toast: &Toast) -> bool {
-        toast::place(toast, self.screen.overlay()).is_some()
+        self.place(toast).is_some()
     }
 
-    /// The canvas takes the host cells of its geometry below the top row.
+    /// The canvas takes the host cells of its geometry below the status
+    /// drawer or bar.
     fn obscures(&self, toast: &Toast, geometry: Option<(u16, u16)>) -> bool {
         let area = self.screen.overlay();
-        toast::covers(toast, toast::canvas(area, geometry), area)
+        toast::covers(self.place(toast), toast::canvas(area, geometry))
     }
 }
 
@@ -379,6 +390,11 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Look(Look::Scroll(_))
     // A click on the toast.
     | library::Action::Look(Look::Dismiss)
+    // Bell on and off, the first-run toast and the notices shown while the
+    // drawers are hidden (#859).
+    | library::Action::Toast(library::Toasting::Notice(..))
+    // A frame with no room or clear spot for the shown toast.
+    | library::Action::Toast(library::Toasting::Requeue)
     // Leaving the selector back to the selected session.
     | library::Action::Look(Look::Acknowledge)
     // Pair, then Enter in its form, in the links dialog.

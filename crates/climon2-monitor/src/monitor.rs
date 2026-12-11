@@ -7,7 +7,7 @@
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
     Greeting,
-    action::{Action, Choice, Drive, Look, Paste as Part},
+    action::{Action, Choice, Drive, Look, Paste as Part, Toasting},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
     clipboard::Clipboard,
@@ -28,7 +28,7 @@ use crate::{
     subject::Subject,
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Paste, Presentation, Request, Terminal},
-    toast::Toasts,
+    toast::{Timings, Toasts},
 };
 use climon2_core::{
     SessionId,
@@ -95,6 +95,9 @@ pub struct Inputs {
     /// second (#788). A consumer gives the system's clock; a test can give
     /// one it moves itself, to hold that second on it.
     pub look_clock: Arc<dyn Clock + Send + Sync>,
+    /// How long each toast's border draws and erases, holds and fades: the
+    /// terminal interface gives its `tui.animation_ms` values (#859).
+    pub toasts: Timings,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -249,6 +252,7 @@ impl Monitor {
             dispatch,
             link_clock,
             look_clock,
+            toasts,
         } = inputs;
         let limits = &config.settings().limits;
         let links = Links::new(admission::link(&limits.library()));
@@ -278,7 +282,7 @@ impl Monitor {
             acknowledging: None,
             notice: Notice::default(),
             host_report: HostReport::default(),
-            toasts: Toasts::new(),
+            toasts: Toasts::new(toasts),
             clipboard: Clipboard::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
@@ -308,6 +312,7 @@ impl Monitor {
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
             Action::Link(linking) => self.link(linking),
+            Action::Toast(toasting) => self.toast(toasting, now),
         }
         self.events()
     }
@@ -340,6 +345,15 @@ impl Monitor {
             Look::Scroll(rows) => self.scroll(rows),
             Look::Dismiss => self.toasts.dismiss(now),
             Look::Acknowledge => self.defer_acknowledgement(),
+        }
+    }
+
+    /// Queues a notice, or hands the shown toast back to the queue at `now`
+    /// (#859).
+    fn toast(&mut self, toasting: Toasting, now: Instant) {
+        match toasting {
+            Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
+            Toasting::Requeue => self.toasts.requeue(now),
         }
     }
 
@@ -419,8 +433,8 @@ impl Monitor {
 
     /// Once a frame showing the full title of the toast that began at
     /// `toast` has been written to its consumer's device, at `now`, the
-    /// toast's hold starts and its one bell is reported, unless it was
-    /// dismissed first (owner decision on #115, 2026-11-17;
+    /// toast's hold starts and, for an attention or final outcome toast, its
+    /// one bell is reported, unless it was dismissed first (owner decision on #115, 2026-11-17;
     /// docs/for-humans/protocol/monitor-host/bell.md). Whether it rings is
     /// the consumer's saved choice (#618).
     pub fn titled(&mut self, toast: Instant, now: Instant) -> Vec<Event> {

@@ -70,6 +70,7 @@ impl Device {
             host_focused: true,
             colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
             background,
+            machines: Vec::new(),
         }
     }
 }
@@ -118,6 +119,8 @@ impl Interface {
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
+        let timings = timings(config.tui());
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
             config: startup.config,
@@ -127,6 +130,7 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
+            toasts: timings,
         })?;
         let mut interface = Self {
             monitor,
@@ -148,6 +152,8 @@ impl Interface {
             query_clock,
             asked,
         };
+        let screen = &mut interface.device.screen;
+        screen.toasts(toast_settings, toast_colours);
         interface.show().map(|()| interface)
     }
 
@@ -251,7 +257,15 @@ impl Interface {
             .deleting
             .take()
             .filter(|confirmation| monitor.listed(confirmation.target()));
-        self.device.selector.update(&self.monitor.rows());
+        let rows = self.monitor.rows();
+        self.device.machines = rows
+            .iter()
+            .filter_map(|row| {
+                let machine = row.machine.as_deref()?;
+                (machine != library::LOCAL).then(|| (row.id.clone(), machine.to_owned()))
+            })
+            .collect();
+        self.device.selector.update(&rows);
         let hub = self.monitor.strip(None).is_some();
         self.device.selector.keep_strip(hub);
     }
@@ -385,6 +399,7 @@ impl Interface {
             late: self.monitor.late(),
             notice: self.monitor.notice(now),
             toasts: self.monitor.toasts(),
+            colours: &device.colours,
             now,
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
@@ -394,6 +409,9 @@ impl Interface {
             tint: device.colours.tint(device.background),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
+        if self.device.screen.unplaced() {
+            self.ask(library::Action::Toast(library::Toasting::Requeue));
+        }
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())
@@ -439,6 +457,18 @@ impl Interface {
             return self.show();
         }
         Ok(())
+    }
+}
+
+/// The toast timings `tui` sets (`tui.animation_ms`): with animations off
+/// a toast's border and fade are immediate, and only its hold lasts.
+fn timings(tui: &climon2_core::config::tui::TuiSettings) -> library::toast::Timings {
+    let ms = |ms: u16| Duration::from_millis(u64::from(ms) * u64::from(tui.animations));
+    let animation = &tui.animation_ms;
+    library::toast::Timings {
+        border: ms(animation.toast_border),
+        hold: Duration::from_millis(animation.toast_hold.into()),
+        fade: ms(animation.toast_fade),
     }
 }
 

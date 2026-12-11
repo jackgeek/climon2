@@ -24,18 +24,23 @@ impl Screen {
         let search = scene
             .selector
             .render((scene.rows, theme), strip, self.menu(), &mut buffer);
+        let mut clear = Vec::new();
         if let Some(asking) = &scene.asking {
-            asking.render(below, theme, &mut buffer);
+            clear.push(asking.render(below, theme, &mut buffer));
         }
-        scene
-            .links
-            .render((scene.relays, theme), below, &mut buffer);
-        scene.bindings.render(below, &mut buffer);
+        clear.extend(
+            scene
+                .links
+                .render((scene.relays, theme), below, &mut buffer),
+        );
+        clear.extend(scene.bindings.render(below, &mut buffer));
         scene.introduction.render(below, &mut buffer, scene.mode);
         let query = scene
             .palette
             .render(&scene.palette_look, below, &mut buffer);
-        toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
+        clear.extend(scene.palette.query_line(below));
+        self.clear = clear;
+        self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
         Frame {
             buffer,
@@ -184,6 +189,30 @@ impl Screen {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+impl Screen {
+    /// Draws the shown toast where it sits now, if it has room and a clear
+    /// spot (toasts.md, "Placement"), and says where; a toast with neither
+    /// is left out and noted, to go back to the queue (TST-04).
+    fn toast(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) -> Option<Rect> {
+        let showing = scene.toasts.showing(scene.now);
+        self.unplaced = false;
+        let showing = showing?;
+        let machine = showing.toast.session.as_ref().and_then(|id| {
+            let row = scene.rows.iter().find(|row| row.id == *id)?;
+            row.machine
+                .as_deref()
+                .filter(|machine| *machine != climon2_monitor::LOCAL)
+        });
+        let lines = toast::lines(showing.toast, machine);
+        let rect = self.place(&lines);
+        self.unplaced = rect.is_none();
+        let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
+        let rect = rect?;
+        toast::render((&showing, &lines), rect, (colour, scene.colours), buffer);
+        Some(rect)
     }
 }
 
@@ -498,7 +527,8 @@ mod tests {
             list.open(&[], None, screen.overlay());
         }
         let id = id();
-        let toasts = Toasts::new();
+        let toasts = Toasts::default();
+        let colours = crate::theme::Colours::new(None);
         let links = crate::links::LinksDialog::new(prefix);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -522,6 +552,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
+            colours: &colours,
             now: instant(),
             session: Some(Session {
                 id: &id,
@@ -561,7 +592,8 @@ mod tests {
         screen.chrome(chrome);
         let list = Selector::new(prefix, false, 4096);
         let id = id();
-        let toasts = Toasts::new();
+        let toasts = Toasts::default();
+        let colours = crate::theme::Colours::new(None);
         let links = crate::links::LinksDialog::new(prefix);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -585,6 +617,7 @@ mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
+            colours: &colours,
             now: instant(),
             session: Some(Session {
                 id: &id,

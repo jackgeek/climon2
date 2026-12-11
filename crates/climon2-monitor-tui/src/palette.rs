@@ -78,6 +78,28 @@ impl Palette {
     }
 }
 
+impl Palette {
+    /// `colour`, an ANSI colour or RGB, `share` (0 to 1) of the way to the
+    /// background, each channel rounded: a toast's fade (toasts.md,
+    /// "Border colour"). None while either RGB value is unknown, when the
+    /// fade is one step.
+    pub(crate) fn faded(&self, colour: ratatui::style::Color, share: f64) -> Option<Rgb> {
+        let from = match colour {
+            ratatui::style::Color::Rgb(r, g, b) => Some([r, g, b]),
+            colour => {
+                let index = crate::paint::ANSI.iter().position(|ansi| *ansi == colour)?;
+                self.indexes[index]
+            }
+        };
+        let (from, to) = from.zip(self.background)?;
+        let blend = |at: usize| {
+            let (to, from) = (f64::from(to[at]), f64::from(from[at]));
+            (from + (to - from) * share).round() as u8
+        };
+        Some([blend(0), blend(1), blend(2)])
+    }
+}
+
 /// The colour a host reply's string gives: `body` is what follows `ESC ]`
 /// up to its BEL or ST, such as `4;8;rgb:8080/8080/8080` or
 /// `11;rgb:0/0/0`. None for any other string, or a colour it cannot read.
