@@ -254,8 +254,18 @@ impl Interface {
     /// library says it can run now; then its library action, or what this
     /// interface does for it.
     pub(super) fn command(&mut self, command: Command) -> Option<Ending> {
-        let context = self.device.context();
+        let context = self.now();
         self.run(command, &context)
+    }
+
+    /// What the library is told of this interface now: the device's
+    /// context, and the links dialog's highlighted relay.
+    pub(super) fn now(&self) -> Context {
+        let relay = self.device.links.relay(&self.monitor.relays());
+        Context {
+            relay,
+            ..self.device.context()
+        }
     }
 
     /// Runs `command` in `context`, the interface's now or what the palette
@@ -269,7 +279,7 @@ impl Interface {
                 self.library_command(command, context);
                 None
             }
-            Command::Consumer(command) => self.consumer_command(command),
+            Command::Consumer(command) => self.consumer_command(command, context),
         }
     }
 
@@ -294,9 +304,9 @@ impl Interface {
     /// [`HANDLERS`]; one it does not offer yet ([`keys::offered`], which
     /// names every consumer command, so one the library adds fails this
     /// build until it is placed) does nothing.
-    fn consumer_command(&mut self, command: ConsumerCommand) -> Option<Ending> {
+    fn consumer_command(&mut self, command: ConsumerCommand, context: &Context) -> Option<Ending> {
         let (_, handler) = HANDLERS.iter().find(|(each, _)| *each == command)?;
-        handler(self)
+        handler(self, context)
     }
 
     /// Switches the key mode at once and saves it (KEY-06); the mode in
@@ -401,7 +411,7 @@ impl Interface {
     /// Input for what is open below the key bindings screen, if anything.
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.links.is_open() {
-            self.links_input(input);
+            return self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
         } else if let Some(command) = self.placeholder_command(input) {
@@ -434,16 +444,53 @@ impl Interface {
         let keymap = self.device.bindings.keymap().clone();
         self.router.rebind(keymap.clone());
         self.device.screen.rehint(&keymap);
+        self.device.links.rehint(&keymap);
         self.keymap = keymap;
     }
 
-    /// Input for the open links dialog: what it asks for, the library does,
-    /// and the dialog hears what that came to.
-    fn links_input(&mut self, input: &Routed) {
+    /// Input for the open links dialog: on its table a relay command's key
+    /// runs it, without the prefix, if it applies (LNK-03); anything else
+    /// goes to the dialog, what it asks for the library does, and the
+    /// dialog hears what that came to.
+    fn links_input(&mut self, input: &Routed) -> Option<Ending> {
+        if let Some(command) = self.relay_command(input) {
+            return self.command(command);
+        }
         let relays = self.monitor.relays();
         if let Some(linking) = self.device.links.input(input, &relays) {
             self.ask(library::Action::Link(linking));
         }
+        None
+    }
+
+    /// The relay command whose key `input` is, while the links dialog shows
+    /// its table.
+    fn relay_command(&self, input: &Routed) -> Option<Command> {
+        let Routed::Key(key) = input else {
+            return None;
+        };
+        let key = keys::decode(key).filter(|_| self.device.links.on_table())?;
+        self.keymap.local(Scope::LinksDialog, key)
+    }
+
+    /// A relay command run on `context`'s relay, as the links dialog's key
+    /// or the palette opened over it ran it: pair, edit and forget open
+    /// their form, and disconnect and reconnect act at once.
+    fn relay(&mut self, command: ConsumerCommand, context: &Context) {
+        let key = context.relay.map(|relay| relay.relay);
+        let relays = self.monitor.relays();
+        let relay = relays.iter().find(|relay| Some(relay.relay) == key);
+        let links = &mut self.device.links;
+        let change = match (command, relay) {
+            (ConsumerCommand::Pair, relay) => return links.pair(relay),
+            (ConsumerCommand::Edit, Some(relay)) => return links.edit(relay),
+            (ConsumerCommand::Forget, Some(relay)) => return links.forget(relay),
+            (ConsumerCommand::Disconnect, Some(_)) => library::Change::Disconnect,
+            (ConsumerCommand::Reconnect, Some(_)) => library::Change::Reconnect,
+            _ => return,
+        };
+        let linking = library::Linking::Relay(key.expect("a relay was found"), change);
+        self.ask(library::Action::Link(linking));
     }
 
     /// Input for the open selector: the Delete confirmation takes it while
@@ -538,55 +585,75 @@ fn inspected(mouse: Mouse, view: &vt::View<'_>) -> Option<isize> {
 }
 
 /// What this interface does for a consumer command.
-type Handler = fn(&mut Interface) -> Option<Ending>;
+type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 12] = [
-    (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
-    (ConsumerCommand::Palette, |interface| {
-        let over = interface.device.context();
+const HANDLERS: [(ConsumerCommand, Handler); 17] = [
+    (ConsumerCommand::Exit, |_, _| Some(Ending::Exit)),
+    (ConsumerCommand::Palette, |interface, _| {
+        let over = interface.now();
         interface.device.palette.open(over);
         None
     }),
-    (ConsumerCommand::SendKey, |interface| {
+    (ConsumerCommand::SendKey, |interface, _| {
         interface.router.send_next();
         None
     }),
-    (ConsumerCommand::DirectMode, |interface| {
+    (ConsumerCommand::DirectMode, |interface, _| {
         interface.switch(KeyMode::Direct);
         None
     }),
-    (ConsumerCommand::PrefixedMode, |interface| {
+    (ConsumerCommand::PrefixedMode, |interface, _| {
         interface.switch(KeyMode::Prefixed);
         None
     }),
-    (ConsumerCommand::SessionsList, |interface| {
+    (ConsumerCommand::SessionsList, |interface, _| {
         interface.session_list();
         None
     }),
-    (ConsumerCommand::KeyBindings, |interface| {
+    (ConsumerCommand::KeyBindings, |interface, _| {
         interface.device.bindings.open();
         None
     }),
-    (ConsumerCommand::Links, |interface| {
+    (ConsumerCommand::Links, |interface, _| {
         interface.device.links.open();
         None
     }),
-    (ConsumerCommand::SendPrefix, |interface| {
+    (ConsumerCommand::SendPrefix, |interface, _| {
         interface.send_prefix();
         None
     }),
-    (ConsumerCommand::Chrome, |interface| {
+    (ConsumerCommand::Chrome, |interface, _| {
         interface.toggle(preferences::Switch::Chrome);
         None
     }),
-    (ConsumerCommand::HideDrawers, |interface| {
+    (ConsumerCommand::HideDrawers, |interface, _| {
         interface.toggle(preferences::Switch::DrawersHidden);
         None
     }),
-    (ConsumerCommand::Bell, |interface| {
+    (ConsumerCommand::Bell, |interface, _| {
         interface.toggle_bell();
+        None
+    }),
+    (ConsumerCommand::Pair, |interface, context| {
+        interface.relay(ConsumerCommand::Pair, context);
+        None
+    }),
+    (ConsumerCommand::Edit, |interface, context| {
+        interface.relay(ConsumerCommand::Edit, context);
+        None
+    }),
+    (ConsumerCommand::Disconnect, |interface, context| {
+        interface.relay(ConsumerCommand::Disconnect, context);
+        None
+    }),
+    (ConsumerCommand::Reconnect, |interface, context| {
+        interface.relay(ConsumerCommand::Reconnect, context);
+        None
+    }),
+    (ConsumerCommand::Forget, |interface, context| {
+        interface.relay(ConsumerCommand::Forget, context);
         None
     }),
 ];
@@ -876,6 +943,50 @@ mod tests {
         assert_eq!(interface.command(links), None);
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// LNK-03 (Monitor supplement): the relay commands are unavailable
+    /// outside the links dialog, with why, and their keys there reach
+    /// nothing; in it Pair relay's key opens its form without the prefix,
+    /// as the palette opened over it does, and a relay command that does
+    /// not apply, with no relay remembered, does nothing by key or from
+    /// the palette.
+    #[test]
+    fn lnk_03_relay_commands_run_in_the_dialog_by_key_and_from_the_palette() {
+        use climon2_monitor::command::Modal;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let pair = Command::Consumer(ConsumerCommand::Pair);
+        let refused = interface.monitor.available(pair, &interface.now());
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "Open the links dialog first"
+        );
+        interface.input(b"p\x1b[3~").unwrap();
+        assert!(!interface.device.links.is_open());
+        interface.input(b"\x1dl").unwrap();
+        let modal = |interface: &super::Interface| interface.device.context().modal;
+        assert_eq!(modal(interface), Some(Modal::LinksDialog));
+        interface.input(b"de\x1b[3~").unwrap();
+        assert!(interface.device.links.on_table(), "nothing applies");
+        interface.input(b"p").unwrap();
+        assert!(!interface.device.links.on_table(), "the pair form");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(interface.device.links.on_table());
+        interface.input(b"\x10edit relay\r").unwrap();
+        assert_eq!(
+            modal(interface),
+            Some(Modal::Palette),
+            "Edit does not apply"
+        );
+        interface.input(b"\x1b\x1b[I\x10pair relay\r").unwrap();
+        assert_eq!(modal(interface), Some(Modal::LinksDialog));
+        assert!(!interface.device.links.on_table(), "the pair form");
         interface.collected();
         interface.show().unwrap();
     }
