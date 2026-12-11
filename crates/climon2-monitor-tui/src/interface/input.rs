@@ -348,6 +348,15 @@ impl Interface {
     /// key takes control, and anything else is discarded, never kept for
     /// later. Inside a modal the take-control key does nothing.
     fn under_palette(&mut self, input: &Routed) -> Option<Ending> {
+        if self.device.bindings.is_open() {
+            self.bindings_input(input);
+            return None;
+        }
+        self.below_bindings(input)
+    }
+
+    /// Input for what is open below the key bindings screen, if anything.
+    fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.introduction.is_open() {
             self.introduction_input(input);
         } else if self.device.links.is_open() {
@@ -367,6 +376,25 @@ impl Interface {
         };
         let key = keys::decode(key)?;
         self.keymap.local(Scope::Placeholder, key)
+    }
+
+    /// Input for the key bindings screen (#853): changed keys take effect
+    /// at once everywhere, and while it captures, the router hands it
+    /// every key as the host sent it.
+    fn bindings_input(&mut self, input: &Routed) {
+        if self.device.bindings.input(input) {
+            self.rebound();
+        }
+        self.router.capture(self.device.bindings.capturing());
+    }
+
+    /// Every user of the keys takes the key bindings screen's.
+    fn rebound(&mut self) {
+        let keymap = self.device.bindings.keymap().clone();
+        self.router.rebind(keymap.clone());
+        self.device.screen.rehint(&keymap);
+        self.device.introduction.rebind(keymap.clone());
+        self.keymap = keymap;
     }
 
     /// The key introduction takes keys only: pastes and mouse reports are
@@ -506,7 +534,7 @@ const HANDLERS: [(ConsumerCommand, Handler); 11] = [
         None
     }),
     (ConsumerCommand::KeyBindings, |interface| {
-        interface.device.introduction.open();
+        interface.device.bindings.open();
         None
     }),
     (ConsumerCommand::Links, |interface| {
@@ -567,8 +595,8 @@ mod tests {
         assert!(interface.device.selector.is_open());
         interface.input(b"\x1b\x1b[I\x1d?").unwrap();
         assert!(!interface.device.selector.is_open());
-        assert!(interface.device.introduction.is_open());
-        interface.input(b"\r\x1dl").unwrap();
+        assert!(interface.device.bindings.is_open());
+        interface.input(b"\x1b\x1b[I\x1dl").unwrap();
         assert!(interface.device.links.is_open());
         interface.input(b"\x1b\x1b[I").unwrap();
         assert!(!interface.device.links.is_open());
@@ -636,6 +664,43 @@ mod tests {
         assert!(!saved.choices().chrome);
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// KEY-08 (Monitor supplement, #853): prefix+? opens the key bindings
+    /// screen; a key captured there for exit takes effect at once, is shown
+    /// in the hints and is saved; while capturing, a command's key is
+    /// captured, not run.
+    #[test]
+    fn a_key_captured_on_the_key_bindings_screen_acts_at_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        interface.input(b"\x1d?").unwrap();
+        assert!(interface.device.bindings.is_open());
+        assert_eq!(
+            interface.device.context().modal,
+            Some(super::Modal::KeyBindings)
+        );
+        // Exit is the ninth command; Enter captures, and Ctrl+P, the
+        // palette's key, is captured for it.
+        interface.input(&b"\x1b[B".repeat(8)).unwrap();
+        interface.input(b"\r").unwrap();
+        assert!(interface.device.bindings.capturing());
+        assert_eq!(interface.input(b"\x0f").unwrap(), None);
+        assert!(!interface.device.bindings.capturing());
+        let saved = std::fs::read_to_string(home.join("keybindings.toml")).unwrap();
+        assert_eq!(
+            saved,
+            "version = 1\n\n[bindings]\nexit = [\"X\", \"Ctrl+O\"]\n"
+        );
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.bindings.is_open());
+        interface.collected();
+        interface.show().unwrap();
+        assert_eq!(interface.input(b"\x0f").unwrap(), Some(super::Ending::Exit));
     }
 
     /// KEY-07 and KEY-04 (Monitor supplement, #852): Ctrl+P opens the

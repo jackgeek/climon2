@@ -131,6 +131,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) palette: &'a crate::command_palette::CommandPalette,
     pub(crate) palette_look: crate::command_palette::Look<'a>,
     pub(crate) introduction: &'a KeyIntroduction,
+    /// The key bindings screen (#853).
+    pub(crate) bindings: &'a crate::bindings::KeyBindings,
     /// The links dialog, and the relays it lists (#512).
     pub(crate) links: &'a crate::links::LinksDialog,
     pub(crate) relays: &'a [climon2_monitor::RelayView],
@@ -165,18 +167,22 @@ pub(crate) struct Scene<'a> {
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
-/// links dialog or the key introduction.
+/// links dialog, the key bindings screen or the key introduction.
 pub(crate) fn covered(
-    selector: &Selector,
-    links: &crate::links::LinksDialog,
+    (selector, links, bindings): (
+        &Selector,
+        &crate::links::LinksDialog,
+        &crate::bindings::KeyBindings,
+    ),
     introduction: &KeyIntroduction,
 ) -> bool {
-    selector.is_open() || links.is_open() || introduction.is_open()
+    selector.is_open() || links.is_open() || bindings.is_open() || introduction.is_open()
 }
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
-        self.palette.is_open() || covered(self.selector, self.links, self.introduction)
+        let covering = (self.selector, self.links, self.bindings);
+        self.palette.is_open() || covered(covering, self.introduction)
     }
 }
 
@@ -184,6 +190,8 @@ impl Scene<'_> {
 /// the host has taken the one before (#285). It never asks the host
 /// anything.
 pub(crate) struct Screen {
+    /// Whether key hints are on.
+    hints: bool,
     /// The empty state's key hint, unless key hints are off.
     hint: Option<String>,
     /// The command palette's hint, in Direct and in Prefixed mode, unless
@@ -231,24 +239,11 @@ impl Screen {
     /// the placeholder the take-control key, as `keymap` gives them, unless
     /// `hints` is off or the command has no key.
     pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
-        let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
-        let exit = Command::Consumer(ConsumerCommand::Exit);
-        let palette = Command::Consumer(ConsumerCommand::Palette);
-        let take = Command::Library(LibraryCommand::TakeControl);
-        let hint = [KeyMode::Direct, KeyMode::Prefixed]
-            .map(|mode| first(palette, mode).map(|key| format!("{key}: commands")));
-        let palette_hint = match hint {
-            [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
-            _ => None,
-        };
-        Self {
-            hint: first(exit, KeyMode::Direct)
-                .filter(|_| hints)
-                .map(|key| format!("Press {key} to exit.")),
-            palette_hint,
-            takeover: first(take, KeyMode::Direct)
-                .filter(|_| hints)
-                .map(|key| format!("Press {key} to take control")),
+        let mut screen = Self {
+            hints,
+            hint: None,
+            palette_hint: None,
+            takeover: None,
             size,
             chrome: Chrome {
                 on: true,
@@ -262,7 +257,30 @@ impl Screen {
             // holding only a literal has no coverage region of its own.
             undrawn: bool::default(),
             coherent: None,
-        }
+        };
+        screen.rehint(keymap);
+        screen
+    }
+
+    /// The hints name the keys `keymap` gives, from now on (#853).
+    pub(crate) fn rehint(&mut self, keymap: &Keymap) {
+        let hints = self.hints;
+        let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        let palette = Command::Consumer(ConsumerCommand::Palette);
+        let take = Command::Library(LibraryCommand::TakeControl);
+        let top = [KeyMode::Direct, KeyMode::Prefixed]
+            .map(|mode| first(palette, mode).map(|key| format!("{key}: commands")));
+        self.palette_hint = match top {
+            [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
+            _ => None,
+        };
+        self.hint = first(exit, KeyMode::Direct)
+            .filter(|_| hints)
+            .map(|key| format!("Press {key} to exit."));
+        self.takeover = first(take, KeyMode::Direct)
+            .filter(|_| hints)
+            .map(|key| format!("Press {key} to take control"));
     }
 
     /// The next frame is drawn at `size`, and painted whole: after a resize

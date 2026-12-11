@@ -48,6 +48,13 @@ impl KeyIntroduction {
         }
     }
 
+    /// The keys it lists from now on (#853).
+    pub(crate) fn rebind(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// Opens it; prefix+? opens the key bindings screen instead (#853).
+    #[cfg(test)]
     /// Prefix+?, even with key hints off or **Don't show again** saved; while
     /// the key introduction is open it changes nothing.
     pub(crate) fn open(&mut self) {

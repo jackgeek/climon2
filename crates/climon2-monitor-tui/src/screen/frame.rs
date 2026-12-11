@@ -30,6 +30,7 @@ impl Screen {
         scene
             .links
             .render((scene.relays, theme), below, &mut buffer);
+        scene.bindings.render(below, &mut buffer);
         scene.introduction.render(below, &mut buffer, scene.mode);
         let query = scene
             .palette
@@ -200,7 +201,8 @@ fn shown_cursor(
     } else {
         session
     };
-    cursor.filter(|_| !scene.introduction.is_open() && scene.asking.is_none())
+    let modal = scene.introduction.is_open() || scene.bindings.is_open();
+    cursor.filter(|_| !modal && scene.asking.is_none())
 }
 
 impl Screen {
@@ -498,6 +500,7 @@ mod tests {
         let id = id();
         let toasts = Toasts::new();
         let links = crate::links::LinksDialog::new(prefix);
+        let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
         let scene = Scene {
             palette: &palette,
@@ -507,6 +510,7 @@ mod tests {
                 keys: &|_| Vec::new(),
             },
             introduction: &key_introduction,
+            bindings: &bindings,
             links: &links,
             relays: &[],
             rows: &[],
@@ -559,9 +563,11 @@ mod tests {
         let id = id();
         let toasts = Toasts::new();
         let links = crate::links::LinksDialog::new(prefix);
+        let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
         let scene = Scene {
             palette: &palette,
+            bindings: &bindings,
             palette_look: crate::command_palette::Look {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),

@@ -1294,35 +1294,23 @@ fn the_key_introduction_opens_at_every_start_until_dont_show_again_is_saved() {
     package.assert_clean();
 }
 
-/// HLP-01 (Monitor): the key introduction opens at startup only when key
-/// hints are on and Don't show again is not saved, while prefix+? opens the
-/// same dialog whatever either says, showing the saved choice. Prefix+?
-/// while it is open changes nothing: once the monitor has read it, a resize
-/// repaints the dialog still open, centred with an odd spare row above it and
-/// an odd spare column to its left. A later release's preference file, with
-/// a higher version and fields this release does not know, is honoured and
-/// left as it is.
+/// HLP-01 (Monitor, amended by #853): the key introduction opens at
+/// startup only when key hints are on and Don't show again is not saved;
+/// prefix+? opens the key bindings screen instead, whatever either says,
+/// and Escape closes it. A later release's preference file, with a higher
+/// version and fields this release does not know, is honoured and left as
+/// it is.
 #[test]
-fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_saved_choice_say() {
+fn the_key_introduction_opens_only_at_start_and_prefix_question_mark_opens_the_key_bindings() {
     let package = Package::new();
     fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
     let mut hidden = outer_rows(&package, INTRO_ROWS, "c2 monitor");
     let quiet = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY]);
     opened_on(&mut hidden, &quiet);
     hidden.send(b"\x1d?").unwrap();
-    let opened = overlaid(&quiet, &key_introduction("Ctrl+]", false, None));
-    shows(&mut hidden, &opened);
-    let monitor = monitor_process(&package).0;
-    read_alone(&mut hidden, monitor, b"\x1d?");
-    // The dialog's rows, with each command (#851), the take-control key,
-    // the selector's and the links dialog's keys listed, fit below the top
-    // row once its blank separators go.
-    hidden.resize(32, 71).unwrap();
-    let small = drawer_monitor(32, 71, &[EMPTY]);
-    let still_open = overlaid(&small, &key_introduction_in(29, "Ctrl+]", false, None));
-    shows(&mut hidden, &still_open);
-    hidden.send(b"\r").unwrap();
-    shows(&mut hidden, &small);
+    hidden.wait_for_text(" key bindings ", TIMEOUT).unwrap();
+    hidden.send(b"\x1b\x1b[I").unwrap();
+    shows(&mut hidden, &quiet);
     hidden.send(b"\x1dx").unwrap();
     assert_released(&package, &mut hidden, 0);
     assert!(!preferences_file(&package).exists());
@@ -1334,8 +1322,7 @@ fn the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_sav
     let empty = drawer_screen(INTRO_ROWS, COLS, "Ctrl+]");
     opened_on(&mut suppressed, &empty);
     suppressed.send(b"\x1d?").unwrap();
-    let checked = overlaid(&empty, &key_introduction("Ctrl+]", true, None));
-    shows(&mut suppressed, &checked);
+    suppressed.wait_for_text(" key bindings ", TIMEOUT).unwrap();
     suppressed.send(b"\x1dx").unwrap();
     assert_released(&package, &mut suppressed, 0);
     assert_eq!(
@@ -1361,9 +1348,10 @@ fn temporary_file(package: &Package) -> PathBuf {
 /// link to the old file keeps its bytes, and no temporary file is left
 /// behind. A longer, readable file already under the temporary name, as an
 /// interrupted save by a process with the same pid would leave, is replaced.
-/// The next start opens on the empty monitor; prefix+? shows the box checked,
-/// and Space reverses the choice, so the following start shows the
-/// introduction again. Another climon2 home keeps its own choice.
+/// The next start opens on the empty monitor. Once the file says
+/// unchecked again, the introduction opens, and Space reverses the choice
+/// each time it is pressed (#853: prefix+? opens the key bindings screen
+/// instead). Another climon2 home keeps its own choice.
 #[test]
 fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     let package = Package::new();
@@ -1387,23 +1375,33 @@ fn dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible() {
     first.send(b"\x1dx").unwrap();
     assert_released(&package, &mut first, 0);
 
-    let old = package.isolation.home().join("old preferences");
-    fs::hard_link(preferences_file(&package), &old).unwrap();
+    // A second start opens on the empty monitor. A file saved unchecked,
+    // hard linked elsewhere, opens the introduction again; Space reverses
+    // the choice each time, saved by rename, so the link keeps its bytes.
     let mut second = outer_rows(&package, INTRO_ROWS, "umask 000; c2 monitor");
     opened_on(&mut second, &empty);
-    second.send(b"\x1d?").unwrap();
-    shows(&mut second, &checked);
-    second.send(b" ").unwrap();
-    shows(&mut second, &introduction);
-    assert_saved(&package, false);
-    assert_eq!(fs::read_to_string(&old).unwrap(), saved(true));
     second.send(b"\x1dx").unwrap();
     assert_released(&package, &mut second, 0);
-
+    fs::remove_file(preferences_file(&package)).unwrap();
+    fs::write(preferences_file(&package), saved(false)).unwrap();
+    fs::set_permissions(
+        preferences_file(&package),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let old = package.isolation.home().join("old preferences");
+    fs::hard_link(preferences_file(&package), &old).unwrap();
     let mut third = outer_rows(&package, INTRO_ROWS, "c2 monitor");
     opened_on(&mut third, &introduction);
     third.send(b" ").unwrap();
     shows(&mut third, &checked);
+    assert_saved(&package, true);
+    third.send(b" ").unwrap();
+    shows(&mut third, &introduction);
+    assert_saved(&package, false);
+    third.send(b" ").unwrap();
+    shows(&mut third, &checked);
+    assert_eq!(fs::read_to_string(&old).unwrap(), saved(false));
     third.send(b"\x1dx").unwrap();
     assert_released(&package, &mut third, 0);
     assert_saved(&package, true);
@@ -1530,10 +1528,10 @@ fn an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction(
 /// HLP-01 and SET-07 (Monitor, Fault; derived scenario: a broken preferences
 /// file, with key hints off): the key introduction stays closed, and the
 /// empty state shows why the saved choice is unknown where its key hint
-/// would be: a visible diagnostic, not a hint. Prefix+? shows the notice
-/// under the box too. A save that fails replaces it with the failure in both
-/// places and keeps the choice for the run; once a save succeeds the broken
-/// file is replaced by a new one and no problem is shown.
+/// would be: a visible diagnostic, not a hint. A save that fails, here the
+/// key mode's, replaces it with the failure and keeps the choice for the
+/// run; once a save succeeds the broken file is replaced by a new one and
+/// no problem is shown.
 #[test]
 fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     let package = Package::new();
@@ -1543,38 +1541,22 @@ fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     let diagnosed = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY, reason]);
     let mut terminal = outer_rows(&package, INTRO_ROWS, "c2 monitor");
     opened_on(&mut terminal, &diagnosed);
-    terminal.send(b"\x1d?").unwrap();
-    shows(
-        &mut terminal,
-        &overlaid(&diagnosed, &key_introduction("Ctrl+]", false, Some(reason))),
-    );
     let temporary = temporary_file(&package);
     fs::create_dir(&temporary).unwrap();
-    terminal.send(b" ").unwrap();
+    terminal.send(b"\x1d2").unwrap();
     let exists = "Could not save preferences: File exists (os error 17)";
     let unsaved = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY, exists]);
-    shows(
-        &mut terminal,
-        &overlaid(&unsaved, &key_introduction("Ctrl+]", true, Some(exists))),
-    );
-    terminal.send(b"\r").unwrap();
     shows(&mut terminal, &unsaved);
     fs::remove_dir(&temporary).unwrap();
-    // The choice held for the run, so Space clears it, saved, and checks it
-    // again, saved.
-    terminal.send(b"\x1d?  ").unwrap();
+    // The choice held for the run, so prefix+1 changes it, saved.
+    terminal.send(b"\x1d1").unwrap();
     let quiet = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY]);
-    shows(
-        &mut terminal,
-        &overlaid(&quiet, &key_introduction("Ctrl+]", true, None)),
-    );
-    terminal.send(b"\r").unwrap();
     shows(&mut terminal, &quiet);
     terminal.send(b"\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     assert_eq!(
         fs::read_to_string(preferences_file(&package)).unwrap(),
-        saved(true)
+        format!("{}key_mode = \"direct\"\n", saved(false))
     );
     package.assert_clean();
 }
@@ -1647,7 +1629,8 @@ const INERT: &[u8] = b"\x03xsj?\t\x7f\x1dg\x1dd\x1d \x1d\r\x1d\x1d\x1b[I\x1b[<0;
 /// every typed key and paste, and only its own actions and prefix+x act. Once
 /// the monitor has read [`INERT`], a resize repaints it still open and
 /// unchanged, and no preference was written. Enter closes it onto the empty
-/// monitor; prefix+? opens it again, and prefix+x exits from it with status 0,
+/// monitor; prefix+? opens the key bindings screen (#853), and prefix+x
+/// exits from it with status 0,
 /// releasing the host with its title untouched. Over the empty monitor there
 /// is no session to send input to, resize, acquire or acknowledge.
 #[test]
@@ -1669,7 +1652,7 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
     terminal.send(b"\r").unwrap();
     shows(&mut terminal, &small);
     terminal.send(b"\x1d?").unwrap();
-    shows(&mut terminal, &unchanged);
+    terminal.wait_for_text(" key bindings ", TIMEOUT).unwrap();
     terminal.send(b"\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     assert!(!preferences_file(&package).exists());
@@ -1677,8 +1660,9 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
 }
 
 /// HLP-02 (Monitor, over the empty monitor): with Ctrl+[ (Escape) as the
-/// prefix, Escape cannot close the key introduction, the accepted limitation.
-/// Escape ? (prefix+?, also legacy Alt+?) opens it; a doubled Escape is one
+/// prefix, Escape cannot close the key bindings screen (#853), the accepted
+/// limitation. Escape ? (prefix+?, also legacy Alt+?) opens it, naming the
+/// prefix `Ctrl+[`; a doubled Escape is one
 /// literal Escape, which it owns, so a resize repaints it still open; a lone
 /// Escape waits as the prefix, and x after it exits with status 0.
 #[test]
@@ -1693,18 +1677,18 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix
     let quiet = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY]);
     opened_on(&mut terminal, &quiet);
     terminal.send(b"\x1b?").unwrap();
-    shows(
-        &mut terminal,
-        &overlaid(&quiet, &key_introduction("Ctrl+[", false, None)),
-    );
+    terminal.wait_for_text(" key bindings ", TIMEOUT).unwrap();
+    terminal
+        .wait_for_text("Legacy keys  Prefix Ctrl+[", TIMEOUT)
+        .unwrap();
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");
-    terminal.resize(32, 81).unwrap();
-    let still_open = overlaid(
-        &drawer_monitor(32, 81, &[EMPTY]),
-        &key_introduction_in(29, "Ctrl+[", false, None),
-    );
-    shows(&mut terminal, &still_open);
+    terminal.resize(29, 81).unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            screen.lines().count() == 29 && screen.contains(" key bindings ")
+        })
+        .unwrap_or_else(|_| panic!("{}", terminal.screen()));
     read_alone(&mut terminal, monitor, b"\x1b");
     terminal.send(b"x").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -4231,7 +4215,7 @@ fn typed_bytes_reach_the_selected_session_exactly_however_reads_split() {
 }
 
 /// INP-01 (Monitor: live and too-small screens) and spec #73 Routing: from a
-/// live session, prefix+? opens the key introduction and prefix+s the
+/// live session, prefix+? opens the key bindings screen and prefix+s the
 /// selector, and keys typed while either is open reach neither the session
 /// nor anything later. On a host too small for any session, typed input is
 /// discarded, never kept for later, while prefix+s still opens the selector,
@@ -4245,8 +4229,9 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     record(&mut terminal, "Keys", COLS);
     terminal.send("\x1d?").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
-    terminal.send("a\r").unwrap();
-    whole_frame_shows(&terminal, "no key introduction", |screen| {
+    terminal.send("a").unwrap();
+    terminal.send(ESCAPE).unwrap();
+    whole_frame_shows(&terminal, "no key bindings screen", |screen| {
         !screen.contains("Exit the monitor")
     });
     terminal.send("\x1dg").unwrap();
@@ -4283,7 +4268,7 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
 /// Up split after its introducer, each read alone, move the selector's
 /// highlight and never close it. A lone Escape leaves the selector open
 /// until the next key arrives, then closes it, and that key acts as itself:
-/// prefix+? opens the key introduction. The key introduction behaves alike
+/// prefix+? opens the key bindings screen. The key introduction behaves alike
 /// with split Up and Down, and Escape and prefix+s in one read close it
 /// (the prefix, Ctrl+], does not consume Escape) and then open the
 /// selector. Escape and a key in one read close the selector or the key
@@ -4806,8 +4791,9 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     terminal.send(ESCAPE).unwrap();
     selector_closed(&terminal);
     terminal.send("\x1d?").unwrap();
-    terminal.wait_for_text("Continue (Enter)", TIMEOUT).unwrap();
-    terminal.send("t\r").unwrap();
+    terminal.wait_for_text(" key bindings ", TIMEOUT).unwrap();
+    terminal.send("t").unwrap();
+    terminal.send(ESCAPE).unwrap();
     retitle(&package, "Alpha", "Alpha revoked");
     shows(&mut terminal, &placeholder_screen("Alpha revoked", RUNNING));
     assert!(
@@ -8170,7 +8156,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     shows_row(&mut terminal, "Exit the monitor");
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
-    terminal.send("\r").unwrap();
+    terminal.send(ESCAPE).unwrap();
     frame_lacks(&terminal, "Exit the monitor");
     got.extend(b"\x1b[I");
     received_by(&package, "Alpha", &got);
@@ -8211,7 +8197,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     terminal.send("\x1d?").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     terminal.focus(true).unwrap();
-    terminal.send("\r").unwrap();
+    terminal.send(ESCAPE).unwrap();
     got.extend(b"\x1b[I");
     received_by(&package, "Alpha", &got);
     terminal.resize(ROWS - 1, COLS).unwrap();
@@ -8573,7 +8559,7 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
     selector_closed(&terminal);
     terminal.send("\x1d?").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
-    terminal.send("\r").unwrap();
+    terminal.send(ESCAPE).unwrap();
     frame_lacks(&terminal, "Exit the monitor");
     assert_eq!(bells(&terminal), 5);
     no_toast(&terminal);

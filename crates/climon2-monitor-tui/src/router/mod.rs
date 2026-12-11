@@ -103,6 +103,9 @@ pub(crate) struct Router {
     mode: KeyMode,
     /// A lone prefix waits for the key after it.
     pending: bool,
+    /// Every key goes on as the host sent it, running no command and
+    /// starting no prefix: the key bindings screen captures one (#853).
+    capturing: bool,
     /// The next key goes to the session unchanged: Send next key to
     /// session ran from the palette (#852).
     sending: bool,
@@ -199,6 +202,7 @@ impl Router {
             keymap,
             mode,
             pending: false,
+            capturing: false,
             sending: false,
             scan: Scan::Ground,
             released: false,
@@ -217,6 +221,18 @@ impl Router {
     /// The key mode the keys after this read are resolved in.
     pub(crate) fn switch(&mut self, mode: KeyMode) {
         self.mode = mode;
+    }
+
+    /// The keys after this read are resolved by `keymap` (#853).
+    pub(crate) fn rebind(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// While `capturing`, every key after this read goes on as the host
+    /// sent it (#853).
+    pub(crate) fn capture(&mut self, capturing: bool) {
+        self.capturing = capturing;
+        self.pending &= !capturing;
     }
 
     /// A target change (spec #73, "Target changes"): a pending prefix is
@@ -274,7 +290,7 @@ impl Router {
     /// key; a key it cannot name is no command's. A key Send next key
     /// awaits goes to the session as it is.
     fn key(&mut self, key: Key) -> Option<Routed> {
-        if std::mem::take(&mut self.sending) {
+        if self.capturing || std::mem::take(&mut self.sending) {
             return Some(Routed::Key(key));
         }
         self.resolved(key)
@@ -419,6 +435,34 @@ mod tests {
             .collect();
         splits.push(input.chunks(1).collect());
         splits
+    }
+
+    /// KEY-09 (pure input-router supplement, #853): while the key bindings
+    /// screen captures, every key, the prefix and a command's key
+    /// included, goes on as the host sent it; afterwards keys run commands
+    /// again, by the keymap it was last given.
+    #[test]
+    fn while_capturing_every_key_goes_on_as_sent() {
+        let mut router = router("Ctrl+]");
+        router.capture(true);
+        assert_eq!(
+            router.read(b"\x1d\x10x"),
+            [bytes(b"\x1d"), bytes(b"\x10"), bytes(b"x")]
+        );
+        router.capture(false);
+        assert_eq!(router.read(b"\x1dx"), [EXIT]);
+        let prefix = ControlKey::from_name("Ctrl+]").unwrap();
+        let take = TakeControlKey::from_name("t").unwrap();
+        let settings = KeySettings {
+            bindings: [(
+                "exit",
+                vec![climon2_monitor::command::Key::parse("Q").unwrap()],
+            )]
+            .into(),
+            ..KeySettings::default()
+        };
+        router.rebind(Keymap::new(prefix, take, &settings));
+        assert_eq!(router.read(b"\x1dq"), [EXIT]);
     }
 
     /// INP-01 (pure input-router supplement, amended by #851): the

@@ -39,20 +39,22 @@ type InputContext = (
 );
 
 impl Device {
-    /// The device a terminal `size` with the escape `prefix` and keys
-    /// `keymap` starts with, the saved `preferences` in its key
-    /// introduction, key hints on or off and a search of at most `search`
-    /// bytes.
+    /// The device a terminal `size` with the escape `prefix` and the key
+    /// bindings screen over `bindings` starts with, the saved `preferences`
+    /// in its key introduction, key hints on or off and a search of at most
+    /// `search` bytes.
     fn new(
-        (size, prefix, keymap): (TerminalSize, climon2_core::keys::ControlKey, &Keymap),
+        (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
         background: climon2_core::config::tui::Background,
     ) -> Self {
+        let keymap = &bindings.keymap().clone();
         let mut screen = Screen::new(size, keymap, hints);
         screen.chrome(chrome(&preferences));
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
+            bindings,
             screen,
             palette: command_palette::CommandPalette::new(offered.collect(), search),
             introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
@@ -94,7 +96,13 @@ impl Interface {
         let config = &startup.config;
         let prefix = config.escape_prefix();
         let keys = &config.tui().keys;
-        let keymap = Keymap::new(prefix, config.take_control_key(), keys);
+        let take = config.take_control_key();
+        let (bindings, problem) = Bindings::load(&startup.home, prefix, take, keys);
+        if let Some(problem) = &problem {
+            tracing::warn!(%problem, "saved key bindings unusable");
+        }
+        let keymap = bindings.keymap().clone();
+        let bindings = KeyBindings::new(bindings, problem);
         let mode = preferences.choices().key_mode.unwrap_or(keys.mode);
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
@@ -114,7 +122,7 @@ impl Interface {
         let mut interface = Self {
             monitor,
             device: Device::new(
-                (size, prefix, &keymap),
+                (size, prefix, bindings),
                 preferences,
                 (hints, search),
                 background,
@@ -347,6 +355,7 @@ impl Interface {
                 keys: &keys,
             },
             introduction: &device.introduction,
+            bindings: &device.bindings,
             links: &device.links,
             relays: &relays,
             rows: &rows,
