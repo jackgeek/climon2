@@ -564,36 +564,7 @@ fn key_hints(prefix: ControlKey) -> String {
     )
 }
 
-/// The selector's keys as the key introduction lists them, under their own
-/// heading (owner decision on #113: the footer names only select, cancel
-/// and help, and help lists everything else).
-pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
-    let mut lines: Vec<String> = [
-        "In the session list:",
-        "Type or paste  Search by status, machine and title",
-        "Left, Right, Home, End, Backspace  Edit the search",
-        "Up, Down, PageUp, PageDown  Move the highlight",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    lines.push(format!(
-        "{}  Select the highlighted session",
-        select_key(prefix)
-    ));
-    lines.extend(escape_cancels(prefix).then(|| "Esc  Cancel".to_owned()));
-    lines.push(format!("{DELETE_KEY}  Delete the highlighted session"));
-    lines.extend(
-        [
-            "Click a row  Highlight it",
-            "Click outside  Cancel",
-            "Wheel  Scroll the list",
-        ]
-        .map(str::to_owned),
-    );
-    lines
-}
-
-/// Forward Delete, as the key introduction names it: on macOS the key
+/// Forward Delete, as the Delete confirmation's key: on macOS the key
 /// most keyboards send it with (owner decision on #117).
 pub(crate) const DELETE_KEY: &str = if cfg!(target_os = "macos") {
     "Del (fn+⌫)"
@@ -1007,48 +978,6 @@ mod tests {
         plain.show_strip(false);
         let (lines, ..) = drawn_with(&plain, &rows, Some("● yak"), area);
         assert_eq!(inside(&lines), ["a", "b", "c"], "and let go");
-    }
-
-    /// HLP-02 and SEL-02 (pure supplement; owner decision on #113, "help
-    /// lists everything else"): the key introduction lists the selector's
-    /// keys under their own heading, naming Enter as the prefix twice when it
-    /// is the prefix and leaving out Escape when the prefix consumes it,
-    /// and Delete (#117).
-    #[test]
-    fn help_lists_every_selector_key_with_the_actual_prefix() {
-        let help = |prefix: &str| help(ControlKey::from_name(prefix).unwrap());
-        let lines = |select: &str, cancel: &[&str]| {
-            let mut lines = vec![
-                "In the session list:".to_owned(),
-                "Type or paste  Search by status, machine and title".to_owned(),
-                "Left, Right, Home, End, Backspace  Edit the search".to_owned(),
-                "Up, Down, PageUp, PageDown  Move the highlight".to_owned(),
-                format!("{select}  Select the highlighted session"),
-            ];
-            lines.extend(cancel.iter().map(|line| (*line).to_owned()));
-            // Owner decision on #117: forward Delete, fn+⌫ on a Mac.
-            let delete = if cfg!(target_os = "macos") {
-                "Del (fn+⌫)  Delete the highlighted session"
-            } else {
-                "Del  Delete the highlighted session"
-            };
-            lines.push(delete.to_owned());
-            lines.extend(
-                [
-                    "Click a row  Highlight it",
-                    "Click outside  Cancel",
-                    "Wheel  Scroll the list",
-                ]
-                .map(str::to_owned),
-            );
-            lines
-        };
-        assert_eq!(help("Ctrl+]"), lines("Enter", &["Esc  Cancel"]));
-        assert_eq!(help("Ctrl+["), lines("Enter", &[]));
-        assert_eq!(
-            help("Ctrl+M"),
-            lines("Ctrl+M then Ctrl+M", &["Esc  Cancel"])
-        );
     }
 
     /// DEL-02 (pure supplement, #117): a confirmed Delete's removal moves

@@ -16,7 +16,6 @@ mod forms;
 use crate::router::{Key, Routed};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{Change, LinkNews, Linking, RelayView};
-pub(crate) use draw::help;
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
 
@@ -290,15 +289,6 @@ mod tests {
     use crate::theme::Theme;
     use climon2_monitor::SessionState;
 
-    /// The key introduction's lines for the dialog end with its close key:
-    /// Escape, or the prefix twice when Escape is the prefix.
-    #[test]
-    fn help_names_the_key_that_closes_the_dialog() {
-        let closes = |prefix: ControlKey| help(prefix)[2].rsplit("  ").next().unwrap().to_owned();
-        assert_eq!(closes(prefix()), "Esc Close");
-        let escape = ControlKey::from_byte(0x1b).unwrap();
-        assert_eq!(closes(escape), format!("{escape} then {escape} Close"));
-    }
     use climon2_monitor::{Offers, Paired, PublicKey};
     use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
     use unicode_width::UnicodeWidthStr;

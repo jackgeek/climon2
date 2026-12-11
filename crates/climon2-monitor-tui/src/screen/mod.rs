@@ -1,12 +1,12 @@
 //! What the monitor draws on its own alternate screen: Ratatui renders each
 //! frame into a buffer, and [`crate::paint`] writes it to the host.
 use crate::{
-    introduction::KeyIntroduction,
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
     selector::Selector,
-    theme::{self, Theme},
-    toast::{self, LANE},
+    theme::{self, Colours, Theme},
+    toast::{self, Room},
 };
+use climon2_core::config::tui::{ToastColors, ToastSettings};
 use climon2_core::protocol::TerminalSize;
 use climon2_monitor::SessionAt;
 use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand};
@@ -32,8 +32,12 @@ use canvas::*;
 use frame::*;
 use status::Status;
 pub(crate) use status::{Spot, links};
+pub(crate) use top::error;
 use top::*;
 
+/// The rows the selector leaves free below it, where toasts showed before
+/// #859, until the large sessions drawer replaces it (#858).
+const LANE: u16 = 4;
 /// The status drawer's height: a top border, one inside row and a bottom
 /// border.
 const DRAWER_ROWS: u16 = 3;
@@ -130,7 +134,6 @@ pub(crate) struct Scene<'a> {
     /// The command palette, and how it draws its entries (#852).
     pub(crate) palette: &'a crate::command_palette::CommandPalette,
     pub(crate) palette_look: crate::command_palette::Look<'a>,
-    pub(crate) introduction: &'a KeyIntroduction,
     /// The key bindings screen (#853).
     pub(crate) bindings: &'a crate::bindings::KeyBindings,
     /// The links dialog, and the relays it lists (#512).
@@ -155,6 +158,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) notice: Option<&'a str>,
     /// The toasts, over everything else, as they look at `now`.
     pub(crate) toasts: &'a Toasts,
+    /// The host's colours, which a toast's text fades toward (#859).
+    pub(crate) colours: &'a Colours,
     pub(crate) now: Instant,
     pub(crate) session: Option<Session<'a>>,
     /// How the monitor colours its own cells (#848).
@@ -170,22 +175,21 @@ pub(crate) struct Scene<'a> {
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
-/// links dialog, the key bindings screen or the key introduction.
+/// links dialog or the key bindings screen.
 pub(crate) fn covered(
     (selector, links, bindings): (
         &Selector,
         &crate::links::LinksDialog,
         &crate::bindings::KeyBindings,
     ),
-    introduction: &KeyIntroduction,
 ) -> bool {
-    selector.is_open() || links.is_open() || bindings.is_open() || introduction.is_open()
+    selector.is_open() || links.is_open() || bindings.is_open()
 }
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
         let covering = (self.selector, self.links, self.bindings);
-        self.palette.is_open() || covered(covering, self.introduction)
+        self.palette.is_open() || covered(covering)
     }
 }
 
@@ -229,6 +233,19 @@ pub(crate) struct Screen {
     /// The selected session's canvas as last painted from a view with no
     /// synchronized update open: it stays while one is.
     coherent: Option<Coherent>,
+    /// Where toasts sit and their border colours (`tui.toast` and
+    /// `tui.theme.toast`, #859).
+    toast_settings: ToastSettings,
+    toast_colours: ToastColors,
+    /// What the last frame drawn kept toasts clear of: a confirmation, the
+    /// palette's query line and the capture prompt (toasts.md, "Keeping
+    /// clear").
+    clear: Vec<Rect>,
+    /// Where the last frame drawn showed the shown toast, if it did.
+    toasted: Option<Rect>,
+    /// The last frame drawn had a toast to show and no room or clear spot
+    /// for it.
+    unplaced: bool,
 }
 
 /// A session's canvas as painted from a coherent view, at one host size.
@@ -267,9 +284,44 @@ impl Screen {
             // holding only a literal has no coverage region of its own.
             undrawn: bool::default(),
             coherent: None,
+            toast_settings: ToastSettings::default(),
+            toast_colours: ToastColors::default(),
+            clear: Vec::new(),
+            toasted: None,
+            unplaced: false,
         };
         screen.rehint(keymap);
         screen
+    }
+
+    /// Toasts sit as `settings` say, their borders in `colours` (#859).
+    pub(crate) fn toasts(&mut self, settings: ToastSettings, colours: ToastColors) {
+        self.toast_settings = settings;
+        self.toast_colours = colours;
+    }
+
+    /// Where a toast saying `lines` would sit now: in the session's area,
+    /// clear of what the last frame kept clear; nowhere while the host is
+    /// too small.
+    pub(crate) fn place(&self, lines: &toast::Lines) -> Option<Rect> {
+        self.desire()?;
+        let room = Room {
+            viewport: self.overlay(),
+            settings: self.toast_settings,
+            clear: &self.clear,
+        };
+        toast::place(lines, room)
+    }
+
+    /// Where the last frame drawn showed the toast, if it did.
+    pub(crate) fn toasted(&self) -> Option<Rect> {
+        self.toasted
+    }
+
+    /// Whether the last frame drawn had no room or clear spot for the
+    /// shown toast, once: its consumer hands it back to the queue (TST-04).
+    pub(crate) fn unplaced(&mut self) -> bool {
+        std::mem::take(&mut self.unplaced)
     }
 
     /// The hints name the keys `keymap` gives, from now on (#853).
@@ -442,6 +494,7 @@ impl Screen {
     /// of the toast that began at `titling`, if any.
     pub(crate) fn show(&mut self, scene: &Scene<'_>, titling: Option<Instant>) -> io::Result<()> {
         let frame = self.frame(scene);
+        let titling = titling.filter(|_| self.toasted.is_some());
         self.present(frame, titling)
     }
 

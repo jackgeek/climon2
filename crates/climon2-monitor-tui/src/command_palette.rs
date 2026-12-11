@@ -54,6 +54,8 @@ pub(crate) struct Look<'a> {
     pub(crate) theme: Theme,
     pub(crate) available: Available<'a>,
     pub(crate) keys: &'a dyn Fn(Command) -> Vec<String>,
+    /// Whether the bell is on, which "Toggle bell" names (TST-07).
+    pub(crate) bell: bool,
 }
 
 pub(crate) struct CommandPalette {
@@ -185,6 +187,13 @@ impl CommandPalette {
             command,
             over: opened.over,
         })
+    }
+
+    /// Where the open palette's query line is in `area`, which a toast
+    /// keeps clear of (#859).
+    pub(crate) fn query_line(&self, area: Rect) -> Option<Rect> {
+        let opened = self.opened.as_ref()?;
+        Some(layout(area, self.entries(opened).len()).query)
     }
 
     /// Draws the open palette over `area`; returns the query's cursor.
@@ -409,6 +418,16 @@ fn query_line(query: &Search, area: Rect, buffer: &mut Buffer) -> Option<HostCur
     })
 }
 
+/// `command`'s name in the palette: "Toggle bell" with the bell's state,
+/// `bell` on or off (toasts.md, "The bell"), every other one as it is.
+fn named(command: Command, bell: bool) -> String {
+    let name = command.name();
+    if command == Command::Consumer(climon2_monitor::command::ConsumerCommand::Bell) {
+        return format!("{name} ({})", ["off", "on"][usize::from(bell)]);
+    }
+    name.to_owned()
+}
+
 /// One entry as it is drawn.
 struct Drawn<'a> {
     entry: &'a Ranked,
@@ -426,7 +445,8 @@ impl Drawn<'_> {
         let style = self.style();
         buffer.set_style(row, style);
         let cells = usize::from(row.width);
-        let name = truncate(self.entry.command.name(), cells);
+        let name = named(self.entry.command, look.bell);
+        let name = truncate(&name, cells);
         buffer.set_stringn(row.x, row.y, &name, cells, style);
         let room = cells.saturating_sub(name.width() + 1);
         let right = self.right(look);
@@ -531,6 +551,7 @@ mod tests {
             theme: Theme::new(None),
             available: &available,
             keys: &keys,
+            bell: true,
         };
         let cursor = palette.render(&look, AREA, &mut buffer);
         (buffer, cursor)
@@ -804,5 +825,17 @@ mod tests {
         let ran = click(&mut palette, 20, 4).map(|run| run.command);
         assert_eq!(ran, Some(DIRECT));
         assert!(!palette.is_open());
+    }
+
+    /// TST-07 (pure supplement): the palette names the bell's state in
+    /// "Toggle bell", and every other command as it is.
+    #[test]
+    fn tst_07_toggle_bell_names_the_bells_state() {
+        use climon2_monitor::command::ConsumerCommand;
+        let bell = Command::Consumer(ConsumerCommand::Bell);
+        assert_eq!(named(bell, true), "Toggle bell (on)");
+        assert_eq!(named(bell, false), "Toggle bell (off)");
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        assert_eq!(named(exit, false), exit.name());
     }
 }

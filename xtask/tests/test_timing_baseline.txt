@@ -112,7 +112,6 @@ crates/climon2-monitor-tui/src/frames.rs real-time 2
 crates/climon2-monitor-tui/src/interface.rs real-time 2
 crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
 crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
-crates/climon2-monitor-tui/src/toast.rs real-time 4
 crates/climon2-monitor/src/attention.rs real-time 1
 crates/climon2-monitor/src/cadence.rs real-time 2
 crates/climon2-monitor/src/down.rs real-time 1
@@ -130,7 +129,7 @@ crates/climon2-monitor/src/remote/shown.rs real-time 1
 crates/climon2-monitor/src/remote/watch.rs real-time 5
 crates/climon2-monitor/src/supervisor.rs real-time 49
 crates/climon2-monitor/src/supervisor/queue.rs real-time 1
-crates/climon2-monitor/src/toast.rs real-time 6
+crates/climon2-monitor/src/toast.rs real-time 1
 crates/climon2-monitor/tests/commands.rs real-time 2
 crates/climon2-monitor/tests/common/mod.rs real-time 19
 crates/climon2-monitor/tests/dialog.rs real-time 15

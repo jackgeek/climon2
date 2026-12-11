@@ -25,15 +25,15 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Links
         | ConsumerCommand::SendPrefix
         | ConsumerCommand::Chrome
-        | ConsumerCommand::HideDrawers => true,
-        // The annotations drawer (#861), the bell toggle (#859), and the
-        // relay commands from the palette (#863).
+        | ConsumerCommand::HideDrawers
+        | ConsumerCommand::Bell => true,
+        // The annotations drawer (#861), and the relay commands from the
+        // palette (#863).
         ConsumerCommand::Annotations
         | ConsumerCommand::Rename
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
         | ConsumerCommand::RevertField
-        | ConsumerCommand::Bell
         | ConsumerCommand::Pair
         | ConsumerCommand::Edit
         | ConsumerCommand::Disconnect

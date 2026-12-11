@@ -115,6 +115,18 @@ impl Colours {
         self.theme
     }
 
+    /// `colour` `share` (0 to 1) of the way to the background, while the
+    /// RGB values of both are known and colours are drawn; otherwise none,
+    /// and a fade is one step (docs/tui/colours.md, "Animation without RGB
+    /// values").
+    pub(crate) fn faded(&self, colour: Color, share: f64) -> Option<Color> {
+        let faded = self
+            .palette
+            .faded(colour, share)
+            .filter(|_| self.theme.colour);
+        faded.map(|[r, g, b]| Color::Rgb(r, g, b))
+    }
+
     /// The drawers' background with chrome off, as `background`, the
     /// `tui.theme.drawer.background` setting, makes it: `"auto"` blends the
     /// host's background toward its foreground once both are known, and a

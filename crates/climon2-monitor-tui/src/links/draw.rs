@@ -46,22 +46,23 @@ const WIDEST: u16 = 100;
 
 impl LinksDialog {
     /// Draws the dialog over `area` of `buffer`, `relays` listed, while it
-    /// is open; then its open form over it.
+    /// is open; then its open form over it. Returns where it drew the
+    /// Forget confirmation, which a toast keeps clear of (#859).
     pub(crate) fn render(
         &self,
         (relays, theme): (&[RelayView], Theme),
         area: Rect,
         buffer: &mut Buffer,
-    ) {
+    ) -> Option<Rect> {
         if !self.open {
-            return;
+            return None;
         }
         let room = usize::from(area.width.min(WIDEST).saturating_sub(4));
         let lines = self.lines((relays, theme), room);
         boxed(" Links ", lines, area, buffer);
-        if let Some(form) = &self.form {
-            boxed(form.title(), form.lines(self.prefix, room), area, buffer);
-        }
+        let form = self.form.as_ref()?;
+        let drawn = boxed(form.title(), form.lines(self.prefix, room), area, buffer);
+        matches!(form, Form::Forget(_)).then_some(drawn)
     }
 
     fn lines(&self, (relays, theme): (&[RelayView], Theme), room: usize) -> Vec<Line<'static>> {
@@ -285,16 +286,6 @@ fn field(label: &str, shown: &str, focused: bool) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The dialog's keys as the key introduction lists them, under their own
-/// heading: the key bar's actions in two lines, as they apply to a relay.
-pub(crate) fn help(prefix: ControlKey) -> Vec<String> {
-    vec![
-        "In the links dialog:".to_owned(),
-        "p Pair  d Disconnect  r Reconnect".to_owned(),
-        format!("e Edit  {DELETE_KEY} Forget  {} Close", cancel_key(prefix)),
-    ]
-}
-
 /// The key that cancels: Escape, or with Escape as the prefix, the prefix
 /// twice.
 fn cancel_key(prefix: ControlKey) -> String {
@@ -324,7 +315,7 @@ fn fit(line: Line<'static>, room: usize) -> Line<'static> {
 /// Draws `lines` in a bordered box titled `title`, centred in `area` over
 /// whatever `buffer` holds there, as tall and wide as they need and `area`
 /// allows.
-fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer) {
+fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer) -> Rect {
     // Each side has a border and a column of space.
     let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
     let width = width.max(title.width() + 2);
@@ -337,6 +328,7 @@ fn boxed(title: &str, lines: Vec<Line<'static>>, area: Rect, buffer: &mut Buffer
                 .padding(Padding::horizontal(1)),
         )
         .render(dialog, buffer);
+    dialog
 }
 
 fn length(cells: usize) -> Constraint {

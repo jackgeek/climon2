@@ -6,7 +6,7 @@ use super::*;
 /// decision on #114), otherwise the session's own error, otherwise, while
 /// the initial collection's late sessions still start, that discovery is
 /// incomplete (owner decision, 2026-11-16).
-pub(super) fn error<'a>(
+pub(crate) fn error<'a>(
     notice: Option<&'a str>,
     own: Option<&'a str>,
     late: bool,

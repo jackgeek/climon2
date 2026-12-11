@@ -951,6 +951,7 @@ pub fn started_looking(
         dispatch: log.dispatch(Some(filter)).unwrap(),
         link_clock: clock,
         look_clock: looks,
+        toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()
 }

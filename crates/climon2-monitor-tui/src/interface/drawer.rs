@@ -20,7 +20,7 @@ impl Interface {
                 preferences::SessionsDrawer::Small,
             ][usize::from(stepped == Stepped::Opened)];
             let choice = preferences::Choice::SessionsDrawer(open);
-            self.device.introduction.choose(choice);
+            self.choose(choice);
             self.device.resessioned();
             self.ask(library::Action::Drive(Drive::Resize));
         }
@@ -134,7 +134,7 @@ impl Interface {
     /// The drawer is `cells` wide: saved, and the session resized.
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
-        self.device.introduction.choose(choice);
+        self.choose(choice);
         self.device.resessioned();
         self.ask(library::Action::Drive(Drive::Resize));
     }
@@ -167,7 +167,7 @@ mod tests {
     }
 
     fn saved(interface: &Interface) -> Choices {
-        interface.device.introduction.preferences().choices()
+        interface.device.preferences.choices()
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a
@@ -184,7 +184,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
         assert_eq!(state(interface), (Some(60), viewed, false));
         interface.input(b"\x13").unwrap();
@@ -208,7 +207,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         assert_eq!(state(interface), (Some(47), viewed, false));
         interface.collected();
         interface.show().unwrap();
@@ -231,7 +229,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         interface.input(b"\x13").unwrap();
         interface.input(&report(0, 30, 6, 'M')).unwrap();
         interface.input(&report(0, 30, 6, 'm')).unwrap();
@@ -265,7 +262,6 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.device.introduction.close();
         interface.input(b"\x13\x1dk\x1b[3~").unwrap();
         assert!(interface.device.deleting.is_none());
         let context = interface.device.context();

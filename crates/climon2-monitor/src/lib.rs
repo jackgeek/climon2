@@ -49,7 +49,7 @@ mod supervisor;
 mod terminal;
 pub mod toast;
 
-pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste};
+pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
