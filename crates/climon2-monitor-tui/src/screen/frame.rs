@@ -34,6 +34,7 @@ impl Screen {
         scene
             .links
             .render((scene.relays, theme), below, &mut buffer);
+        scene.bindings.render(below, &mut buffer);
         scene.introduction.render(below, &mut buffer, scene.mode);
         toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
         let modes = self.followed(scene);
@@ -162,7 +163,8 @@ fn shown_cursor(
     } else {
         session
     };
-    cursor.filter(|_| !scene.introduction.is_open() && scene.asking.is_none())
+    let modal = scene.introduction.is_open() || scene.bindings.is_open();
+    cursor.filter(|_| !modal && scene.asking.is_none())
 }
 
 impl Screen {
@@ -472,8 +474,10 @@ mod tests {
         let id = id();
         let toasts = Toasts::new();
         let links = crate::links::LinksDialog::new(prefix);
+        let bindings = crate::bindings::tests::closed(&layout);
         let scene = Scene {
             introduction: &key_introduction,
+            bindings: &bindings,
             links: &links,
             relays: &[],
             rows: &[],

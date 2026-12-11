@@ -8,6 +8,7 @@
 //! library offers, and delivers the library's events to the host.
 
 mod attention;
+mod bindings;
 mod clipboard;
 mod commands;
 mod delete;
@@ -30,13 +31,14 @@ mod selector;
 mod theme;
 mod toast;
 
+use bindings::KeyBindings;
 use climon2_core::{
     exit::CLIMON2_ERROR,
     monitor::{Link, MonitorArgs, Verb},
     protocol::TerminalSize,
 };
 use climon2_monitor::command::{
-    Command, ConsumerCommand, Context, KeyMode, Keymap, LibraryCommand, Modal, Scope,
+    Bindings, Command, ConsumerCommand, Context, KeyMode, Keymap, LibraryCommand, Modal, Scope,
 };
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Presence, Startup, System,
@@ -216,6 +218,8 @@ fn also(status: io::Result<u32>, why: &str) -> io::Error {
 struct Device {
     screen: Screen,
     introduction: KeyIntroduction,
+    /// The key bindings screen (#853).
+    bindings: bindings::KeyBindings,
     /// The links dialog (#512).
     links: links::LinksDialog,
     selector: Selector,
@@ -232,13 +236,14 @@ struct Device {
 impl Device {
     /// What the library is told of this interface when it asks about a
     /// command (#851): the modal element open, uppermost first. The
-    /// selector stands for the large sessions drawer and the key
-    /// introduction for the key bindings screen until they are replaced
-    /// (#858, #853); no small sessions drawer has focus yet (#857).
+    /// selector stands for the large sessions drawer until #858 replaces
+    /// it, and the key introduction, until the first-run toast replaces it
+    /// (#859), counts as the key bindings screen; no small sessions drawer
+    /// has focus yet (#857).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
-        } else if self.introduction.is_open() {
+        } else if self.introduction.is_open() || self.bindings.is_open() {
             Some(Modal::KeyBindings)
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
@@ -256,14 +261,16 @@ impl Device {
     fn close_modals(&mut self) {
         self.deleting = None;
         self.introduction.close();
+        self.bindings.close();
         self.links.close();
         self.selector.close();
     }
 
-    /// Whether the selector, the links dialog or the key introduction
-    /// covers the canvas.
+    /// Whether the selector, the links dialog, the key bindings screen or
+    /// the key introduction covers the canvas.
     fn covered(&self) -> bool {
-        screen::covered(&self.selector, &self.links, &self.introduction)
+        let covering = (&self.selector, &self.links, &self.bindings);
+        screen::covered(covering, &self.introduction)
     }
 
     /// Learns what the host reports of itself, its focus or a colour, and
@@ -286,6 +293,7 @@ impl Device {
         match event {
             library::Event::Selected => {
                 self.introduction.close();
+                self.bindings.close();
                 self.links.close();
                 self.selector.close();
             }
