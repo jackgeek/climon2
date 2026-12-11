@@ -1,0 +1,466 @@
+<!doctype html>
+<!--
+PROTOTYPE, throwaway. Ticket: "Shape the web view's mobile controls and HTML interface" (#241).
+Three layouts of the web view on a phone, switchable with ?variant=A|B|C and the pill on the
+right edge. Real xterm.js 6.0.0; everything else is fake: sessions, the "shell" (it echoes the
+bytes it receives, naming control bytes and escape sequences), events. No persistence.
+Run: python3 -m http.server -d prototypes/web-view-mobile 8241   (see README.md)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<title>PROTOTYPE: web view on a phone</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<style>
+:root{--bg:#14161b;--fg:#d8dae0;--tint:#22252d;--line:#5c6370;--acc:#c678dd;
+ --red:#e06c75;--green:#98c379;--yellow:#e5c07b;--blue:#61afef;--magenta:#c678dd;--cyan:#56b6c2;--white:#abb2bf;
+ --bred:#ff8b94;--bgreen:#b5e890;--byellow:#ffd98a;--bblue:#8cc8ff;--bmagenta:#e2a0f5;--bcyan:#7fdbe6;--bwhite:#ffffff;
+ --sc:var(--line)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.3 system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;touch-action:manipulation}
+input,textarea{font:inherit;color:inherit;background:#0d0e12;border:1px solid var(--line);border-radius:6px;padding:8px}
+#app{position:absolute;left:0;top:0;width:100%;display:flex;flex-direction:column;max-width:520px;margin:0 auto;right:0}
+.termwrap{flex:1;min-height:0;position:relative;background:var(--bg)}
+#term{position:absolute;inset:0 0 0 4px}
+.placeholder{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+.banner{position:absolute;left:0;right:0;top:0;background:var(--tint);padding:4px 10px;font-size:12px;z-index:3}
+.live{position:absolute;right:10px;bottom:10px;z-index:4;background:var(--tint);border:1px solid var(--line);border-radius:18px;padding:8px 14px}
+.big{background:var(--sc);color:#000;border-radius:8px;padding:12px 22px;font-weight:600}
+.pill{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;white-space:nowrap}
+.st-Running{background:var(--green);color:#000}.st-Needs{background:var(--yellow);color:#000}
+.st-Succeeded{color:var(--green);font-weight:700}.st-Failed{color:var(--red);font-weight:700}
+.st-Idle{color:var(--fg)}.st-Link{color:var(--red)}
+.pad[hidden]{display:none}
+.label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--lc,var(--fg));font-weight:600}
+.label .t{color:var(--fg);font-weight:400}
+.dim{opacity:.75;font-size:12px}
+.ic{min-width:44px;height:40px;display:flex;align-items:center;justify-content:center;font-size:19px}
+/* key bar */
+.keys{display:flex;gap:5px;padding:5px;background:var(--tint);overflow-x:auto;scrollbar-width:none;flex:none}
+.keys::-webkit-scrollbar{display:none}
+.k{flex:none;min-width:42px;height:40px;padding:0 9px;border-radius:7px;background:#343945;font:14px ui-monospace,monospace}
+.k:active{background:#566}
+.k.m1{background:var(--acc);color:#000}.k.m2{background:var(--acc);color:#000;box-shadow:inset 0 -4px 0 #000}
+.k.cmd{background:#2b3a4d}
+/* overlays */
+.scrim{position:absolute;inset:0;background:#0008;z-index:20;display:flex}
+.sheet{background:var(--tint);border:1px solid var(--sc);display:flex;flex-direction:column;max-height:100%;min-height:0}
+.sheet h3{margin:0;padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:8px;color:var(--sc)}
+.sheet h3 span{flex:1}
+.body{overflow-y:auto;min-height:0;flex:1;-webkit-overflow-scrolling:touch}
+.q{margin:6px 10px;flex:none}
+.row{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #fff1;min-height:48px}
+.row.sel{background:#fff1}
+.row .bar{width:4px;align-self:stretch;border-radius:2px;background:transparent;flex:none}
+.row .mid{flex:1;min-width:0}
+.row .keysx{font:12px ui-monospace,monospace;opacity:.8;text-align:right;flex:none}
+.row.un{font-style:italic;opacity:.6}
+.note{font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:8px;padding:6px 12px 10px 24px;background:#fff1}
+.acts button,.btn{border:1px solid var(--line);border-radius:7px;padding:8px 14px}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.grp{padding:8px 12px 2px;font-weight:700;font-size:12px}
+.form{padding:8px 12px;display:flex;flex-direction:column;gap:10px}
+.form label{font-size:12px}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw button{width:34px;height:34px;border-radius:6px;border:2px solid transparent}
+.sw button.on{border-color:#fff}
+.msg{font-size:12px;color:var(--yellow);min-height:16px}
+.confirm{margin:auto;border-radius:10px;padding:16px;max-width:300px;gap:12px}
+.confirm div{display:flex;gap:10px;justify-content:flex-end}
+/* toasts */
+#toasts{position:absolute;z-index:40;pointer-events:none;display:flex;flex-direction:column;gap:6px;max-width:80%}
+.toast{pointer-events:auto;background:var(--bg);border:1.5px solid var(--line);border-radius:8px;padding:9px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px #000a}
+/* prototype switcher: on the right edge, because every variant puts controls along the bottom */
+#proto{position:fixed;right:4px;top:38%;z-index:99;background:#ffd400;color:#000;border-radius:14px;padding:4px;display:flex;flex-direction:column;align-items:center;gap:2px;font:700 12px system-ui;box-shadow:0 2px 10px #000;opacity:.9}
+#proto button{width:30px;height:30px}
+#state{position:fixed;left:4px;right:44px;top:30%;z-index:98;background:#000d;color:#ffd400;font:11px ui-monospace,monospace;padding:8px;border-radius:8px;white-space:pre-wrap;display:none}
+
+/* ---------- Variant A: TUI-shaped. Status drawer on top, two key rows above the keyboard ---------- */
+.vA .status{background:var(--tint);border:1px solid var(--sc);border-radius:10px;margin:3px;flex:none}
+.vA .status .r1{display:flex;align-items:center}
+.vA .status .r2{display:flex;gap:12px;align-items:center;padding:0 12px 6px;font-size:12px}
+.vA .scrim{align-items:stretch}
+.vA .sheet-sessions{width:88%;border-radius:0 10px 10px 0;margin-top:3px}
+.vA .sheet-palette,.vA .sheet-keys,.vA .sheet-paste{margin:64px auto auto;width:94%;border-radius:10px;max-height:calc(100% - 70px)}
+.vA .sheet-annot{margin:3px 3px auto;width:100%;border-radius:10px}
+.vA #toasts{right:8px;bottom:104px;align-items:flex-end}
+.vA.nochrome .status,.vA.nochrome .sheet{border-color:transparent;border-radius:0;margin-left:0;margin-right:0}
+/* ---------- Variant B: thumb zone. Everything at the bottom, bottom sheets ---------- */
+.vB .strip{display:flex;align-items:center;gap:8px;padding:0 4px 0 10px;background:var(--tint);border-top:2px solid var(--sc);flex:none;height:40px}
+.vB .scrim{align-items:flex-end}
+.vB .sheet{width:100%;border-radius:14px 14px 0 0;border-bottom:0;max-height:82%;flex-direction:column-reverse}
+.vB .sheet .body{display:flex;flex-direction:column}
+.vB .sheet h3{border-top:1px solid #fff1}
+.vB .sheet:before{content:"";width:40px;height:4px;border-radius:2px;background:var(--line);margin:6px auto;order:9;flex:none}
+.vB .tabs{display:flex;flex:none}.vB .tabs button{flex:1;padding:10px;border-bottom:2px solid transparent}.vB .tabs button.on{border-color:var(--sc)}
+.vB #toasts{left:8px;right:8px;top:8px;align-items:center;max-width:none}
+.vB .confirm{flex-direction:column;margin:auto auto 30%}
+#cap{position:absolute;left:-999px;top:0;width:10px;height:10px;opacity:0}
+/* ---------- Variant C: session tabs on top, a compose line, a control pad in place of the keyboard ---------- */
+.vC .tabsC{display:flex;gap:6px;padding:5px;overflow-x:auto;background:var(--tint);flex:none;scrollbar-width:none}
+.vC .chip{flex:none;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:16px;border:1.5px solid var(--line);max-width:70%}
+.vC .chip.on{border-color:var(--cc,var(--fg));background:#fff1}
+.vC .chip .dot{width:9px;height:9px;border-radius:50%;flex:none}
+.vC .compose{display:flex;gap:6px;padding:6px;background:var(--tint);flex:none;align-items:center}
+.vC .compose input{flex:1;min-width:0;font:15px ui-monospace,monospace}
+.vC .pad{background:var(--tint);padding:8px;display:grid;grid-template-columns:repeat(6,1fr);gap:6px;flex:none}
+.vC .pad .k{min-width:0;height:46px}
+.vC .pad .wide{grid-column:span 2}.vC .pad .w3{grid-column:span 3}
+.vC .scrim{align-items:stretch}
+.vC .sheet{width:100%;border:0}
+.vC .confirm{width:auto;border:1px solid var(--sc);align-self:center}
+.vC #toasts{left:50%;transform:translateX(-50%);top:54px;align-items:center}
+.hidden-drawers .status,.hidden-drawers .strip,.hidden-drawers .tabsC{display:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="proto"><button id="pv">▲</button><span id="pl">A</span><button id="nx">▼</button><button id="ev" title="raise an event">⚡</button><button id="stb" title="state">ⓘ</button></div>
+<pre id="state"></pre>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script>
+// ---------------------------------------------------------------- fake data
+const E='\x1b', C=(n,s)=>`${E}[${n}m${s}${E}[0m`;
+const log=Array.from({length:240},(_,i)=>`${C(90,'12:0'+(i%10)+':'+String(i%60).padStart(2,'0'))} ${i%17==0?C(33,'WARN'):C(32,'INFO')} request ${1000+i} handled in ${(i*7)%93}ms`).join('\r\n');
+const S=[
+ {name:'api',colour:'cyan',title:'vim notes.txt',status:'Running',ctl:true,note:'Deploys from main.\nAsk Sam before killing it.',buf:`$ ls\r\n${C(34,'src')}  ${C(34,'docs')}  Cargo.toml  README.md\r\n$ `},
+ {name:'',colour:'',title:'cargo test --workspace',status:'Running',ctl:true,note:'',buf:`   ${C(32,'Compiling')} climon2-vt v0.1.0\r\n   ${C(32,'Compiling')} climon2-monitor v0.1.0\r\n     ${C(32,'Running')} unittests src/lib.rs\r\n\r\nrunning 412 tests\r\n`+'.'.repeat(60)+'\r\n'},
+ {name:'web',colour:'magenta',title:'npm run dev',status:'Running',ctl:false,machine:'laptop',note:'Port 5173.',buf:`  ${C(35,'VITE')} v6.0.1  ready in 212 ms\r\n\r\n  ➜  Local:   http://localhost:5173/\r\n`},
+ {name:'logs',colour:'yellow',title:'tail -f server.log',status:'Idle',ctl:true,note:'Long scrollback: drag to scroll.',buf:log+'\r\n'},
+ {name:'deploy',colour:'green',title:'./deploy.sh staging',status:'Succeeded',ctl:false,final:true,note:'',buf:`Uploading… done\r\nMigrating… done\r\n${C(32,'Deployed staging in 48s')}\r\n`},
+ {name:'',colour:'',title:'ssh buildbox',status:'Link lost',ctl:false,machine:'buildbox',down:true,note:'',buf:''},
+];
+const COLOURS=['','red','green','yellow','blue','magenta','cyan','white','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite'];
+const st={sel:0,mode:'Direct',mods:{Ctrl:0,Alt:0},prefix:false,bell:true,overlay:null,last:'',scrolled:false,hidden:false,chrome:true};
+const V=(new URLSearchParams(location.search).get('variant')||'A').toUpperCase();
+const NAMES={A:'TUI-shaped: bar on top, key rows',B:'Thumb zone: all at the bottom',C:'Tabs, compose line, control pad'};
+document.body.classList.add('v'+V);
+const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const app=document.getElementById('app');
+const cur=()=>S[st.sel];
+const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
+const labelHtml=s=>`${s.machine?esc(s.machine)+': ':''}${s.name?esc(s.name)+' • ':''}<span class="t">${esc(s.title)}</span>`;
+const labelText=s=>`${s.machine?s.machine+': ':''}${s.name?s.name+' • ':''}${s.title}`;
+const ctlText=s=>s.final||s.down?'':st.scrolled?'History':s.ctl?'Controlling':'Not controlling';
+const colVar=c=>c?`var(--${c})`:'var(--line)';
+const labVar=c=>c?`var(--${c})`:'var(--fg)';
+const tap=(el,fn)=>{el.addEventListener('mousedown',e=>e.preventDefault());el.addEventListener('click',e=>{e.stopPropagation();fn(e)});return el};
+
+// ---------------------------------------------------------------- terminal
+const term=new Terminal({fontSize:12,fontFamily:'ui-monospace,Menlo,monospace',scrollback:2000,cursorBlink:true,theme:{background:'#14161b',foreground:'#d8dae0'}});
+const fit=new FitAddon.FitAddon();term.loadAddon(fit);
+function show(){ // stands for the browser protocol's `show`: reset and restore
+  term.reset();term.write(cur().buf,()=>{term.scrollToBottom();st.scrolled=false;render()});
+}
+function fakeShell(s,data){ // echoes what the session received, naming control bytes and sequences
+  const nm={'[A':'Up','[B':'Down','[C':'Right','[D':'Left','[H':'Home','[F':'End','[5~':'PgUp','[6~':'PgDn','[1;3A':'Alt+Up','[1;3B':'Alt+Down','[1;3C':'Alt+Right','[1;3D':'Alt+Left','[1;5A':'Ctrl+Up','[1;5B':'Ctrl+Down','[1;5C':'Ctrl+Right','[1;5D':'Ctrl+Left','[Z':'Shift+Tab'};
+  let out='';
+  for(const t of data.match(/\x1b\[[0-9;]*[A-Za-z~]|\x1b[^\x1b]|[\s\S]/g)||[]){
+    if(t=='\r')out+='\r\n$ ';
+    else if(t=='\x7f')out+='\b \b';
+    else if(t=='\t')out+=C(36,'⟨Tab⟩');
+    else if(t=='\x1b')out+=C(36,'⟨Esc⟩');
+    else if(t[0]=='\x1b'&&t[1]=='[')out+=C(36,'⟨'+(nm[t.slice(1)]||'ESC'+t.slice(1))+'⟩');
+    else if(t[0]=='\x1b')out+=C(36,'⟨Alt+'+(t.charCodeAt(1)<32?'Ctrl+'+String.fromCharCode(t.charCodeAt(1)+64):t[1])+'⟩');
+    else if(t.charCodeAt(0)<32)out+=C(33,'^'+String.fromCharCode(t.charCodeAt(0)+64));
+    else out+=t;
+  }
+  s.buf+=out;term.write(out);term.scrollToBottom();st.scrolled=false;
+}
+function sendBytes(b){
+  const s=cur();st.last=JSON.stringify(b);
+  if(!s.ctl||s.final||s.down){render();return}
+  fakeShell(s,b);render();
+}
+// ---------------------------------------------------------------- keys and routing (keys.md "Routing a key")
+const SPECIAL={Esc:'\x1b',Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:'A',Down:'B',Right:'C',Left:'D',Home:'H',End:'F',PgUp:'5~',PgDn:'6~'};
+function bytes(k,m){
+  if(k in SPECIAL){const v=SPECIAL[k];
+    if(v.length==1&&v<' '||v=='\x7f')return (m.Alt?E:'')+v;
+    const mod=1+(m.Alt?2:0)+(m.Ctrl?4:0);
+    if(v.endsWith('~'))return E+'['+v[0]+(mod>1?';'+mod:'')+'~';
+    return E+'['+(mod>1?'1;'+mod:'')+v;}
+  let c=k; if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);
+  return (m.Alt?E:'')+c;
+}
+const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
+const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',R:'session.rename',C:'session.colour',N:'session.note',H:'drawers.toggle','?':'keys.list',L:'links.open',X:'exit'};
+function press(k,m){ // one key, with modifiers, from any source
+  m=m||{};const id=(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
+  if(st.prefix){st.prefix=false;
+    if(id=='Ctrl+]')return sendBytes('\x1d');
+    if(PREFIX[id])return run(PREFIX[id]);
+    if(DIRECT[id])return st.mode=='Direct'?sendBytes(bytes(k,m)):run(DIRECT[id]);
+    return sendBytes('\x1d'+bytes(k,m));}
+  if(id=='Ctrl+]'){st.prefix=true;return render()}
+  if(st.mode=='Direct'&&DIRECT[id])return run(DIRECT[id]);
+  const s=cur(); if(!s.ctl&&!s.final&&!s.down&&id=='T')return run('session.take_control');
+  sendBytes(bytes(k,m));
+}
+function takeMods(){const m={Ctrl:!!st.mods.Ctrl,Alt:!!st.mods.Alt};for(const n in st.mods)if(st.mods[n]==1)st.mods[n]=0;return m}
+function typed(str){ // text from a soft keyboard or paste
+  if(st.overlay)return;
+  if((st.mods.Ctrl||st.mods.Alt||st.prefix||!cur().ctl)&&[...str].length==1){press(str,takeMods());render();return}
+  sendBytes(str.replace(/\n/g,'\r'));
+}
+function keyBtn(k,label){ // a key-bar key; Ctrl and Alt are sticky: tap arms for one key, second tap locks
+  const b=$(`<button class="k" data-k="${k}">${label||k}</button>`);
+  return tap(b,()=>{
+    if(k=='Ctrl'||k=='Alt'){st.mods[k]=(st.mods[k]+1)%3;return render()}
+    if(k=='Prefix')return press(']',{Ctrl:true});
+    if(k=='Paste')return paste();
+    press(k,takeMods());render();
+  });
+}
+function cmdBtn(id,label){return tap($(`<button class="k cmd">${label}</button>`),()=>run(id))}
+async function paste(){
+  try{const t=await navigator.clipboard.readText();if(t)return typed(t)}catch(e){}
+  // no clipboard permission, or not a secure context: a box the OS paste menu works in
+  const ta=$('<textarea rows="4" placeholder="Long-press here and choose Paste"></textarea>');
+  const sh=sheet('paste','paste',[$('<div class="form"></div>')]);
+  sh.querySelector('.form').append(ta,tap($('<button class="big">Send to session</button>'),()=>{const v=ta.value;closeSheet();if(v)sendBytes(v.replace(/\n/g,'\r'))}));
+  ta.focus();
+}
+// ---------------------------------------------------------------- commands (keyboard.md)
+const CMDS=[
+ ['palette','Command palette','Ctrl+P'],['mode.direct','Direct keys mode','pfx 1'],['mode.prefixed','Prefixed keys mode','pfx 2'],
+ ['sessions.focus','Open sessions drawer','Ctrl+S'],['sessions.large','Open sessions list','Ctrl+G'],
+ ['sessions.next','Next session','Alt+Down'],['sessions.previous','Previous session','Alt+Up'],
+ ['attention.jump','Jump to session needing attention','pfx J'],['clipboard.copy','Copy session clipboard','Ctrl+Y'],
+ ['session.take_control','Take control','T'],['session.delete','Delete session','pfx K'],
+ ['session.annotations','Edit annotations','pfx D'],['session.rename','Rename session','pfx R'],['session.colour','Colour session','pfx C'],['session.note','Edit session note','pfx N'],
+ ['session.send_prefix','Send prefix to session','pfx pfx'],['session.send_key','Send next key to session','pfx, key'],
+ ['drawers.toggle','Hide all drawers','pfx H'],['chrome.toggle','Toggle chrome',''],['bell.toggle','Toggle bell',''],
+ ['keys.list','Key bindings','pfx ?'],['links.open','Monitor links','pfx L'],['exit','Exit the monitor','pfx X'],
+];
+function unavailable(id){const s=cur();
+  if(id=='session.take_control'&&(s.ctl||s.final||s.down))return 'Not on the placeholder';
+  if(id=='links.open')return 'Not in this prototype';
+  if(id=='exit')return 'Open question: does a web view exit the web monitor?';
+  if(id=='session.send_key')return 'Not in this prototype';
+  return ''}
+function run(id){
+  if(unavailable(id)){toast(unavailable(id),'notice');return}
+  const n=S.length;
+  switch(id){
+   case 'palette':return openPalette();
+   case 'mode.direct':st.mode='Direct';break; case 'mode.prefixed':st.mode='Prefixed';break;
+   case 'sessions.focus':case 'sessions.large':return openSessions();
+   case 'sessions.next':st.sel=(st.sel+1)%n;closeSheet();return show();
+   case 'sessions.previous':st.sel=(st.sel+n-1)%n;closeSheet();return show();
+   case 'attention.jump':{const i=S.findIndex(s=>s.status=='Needs attention');if(i<0){toast('No session needs attention','notice');break}
+     S[i].status='Running';st.sel=i;closeSheet();return show()}
+   case 'clipboard.copy':toast('Copied 42 characters from '+(cur().name||cur().title),'copy');break;
+   case 'session.take_control':cur().ctl=true;S.forEach(()=>0);break;
+   case 'session.delete':return confirmDelete(cur());
+   case 'session.annotations':case 'session.rename':return openAnnot('name');
+   case 'session.colour':return openAnnot('colour'); case 'session.note':return openAnnot('note');
+   case 'session.send_prefix':sendBytes('\x1d');break;
+   case 'drawers.toggle':st.hidden=!st.hidden;document.body.classList.toggle('hidden-drawers',st.hidden);if(st.hidden)toast('Drawers hidden: the palette shows them','notice');setTimeout(resize,0);break;
+   case 'chrome.toggle':st.chrome=!st.chrome;document.body.classList.toggle('nochrome',!st.chrome);toast(st.chrome?'Chrome on':'Chrome off','notice');break;
+   case 'bell.toggle':st.bell=!st.bell;toast(st.bell?'Bell on':'Bell off','notice');break;
+   case 'keys.list':return openKeys();
+  }
+  closeSheet();render();
+}
+// ---------------------------------------------------------------- overlays
+function sheet(kind,title,kids){
+  closeSheet(true);st.overlay=kind;
+  const sc=$('<div class="scrim"></div>'),sh=$(`<div class="sheet sheet-${kind}" style="--sc:${colVar(cur().colour)}"></div>`);
+  const h=$(`<h3><span>${esc(title)}</span></h3>`);h.append(tap($('<button class="ic">✕</button>'),()=>closeSheet()));
+  sh.append(h,...kids);sc.append(sh);app.append(sc);
+  sh.addEventListener('click',e=>e.stopPropagation());
+  // A keeps the TUI's rule (a tap outside a modal element does nothing); B and C close on a tap outside
+  if(V!='A')sc.addEventListener('click',()=>closeSheet());
+  render();return sh;
+}
+function closeSheet(quiet){app.querySelectorAll('.scrim').forEach(e=>e.remove());st.overlay=null;if(!quiet){render();focusInput()}}
+const match=(q,s)=>{q=q.toLowerCase();s=s.toLowerCase();let i=0;for(const c of s)if(c==q[i])i++;return i==q.length};
+function searchBox(ph,on){const q=$(`<input class="q" placeholder="${ph}" autocapitalize="off" autocorrect="off" spellcheck="false">`);q.addEventListener('input',()=>on(q.value));return q}
+function openSessions(){
+  const body=$('<div class="body"></div>');let open=-1;
+  const draw=(q='')=>{body.innerHTML='';S.forEach((s,i)=>{
+    if(q&&!match(q,(s.down?'Link lost':s.status)+' '+labelText(s)))return;
+    const r=$(`<div class="row ${i==st.sel?'sel':''}"><span class="bar" style="background:${i==st.sel?colVar(s.colour||'magenta'):'transparent'}"></span>
+      <div class="mid"><div class="label" style="--lc:${labVar(s.colour)}">${labelHtml(s)}</div>
+      <div><span class="pill ${stClass(s)}">${s.down?'Link lost':s.status}</span> <span class="note">${esc(s.note.split('\n')[0]||'')}</span></div></div></div>`);
+    r.addEventListener('click',()=>{st.sel=i;closeSheet();show()});
+    r.append(tap($('<button class="ic">⋯</button>'),()=>{open=open==i?-1:i;draw(q)}));
+    body.append(r);
+    if(open==i){const a=$('<div class="acts"></div>');
+      a.append(tap($('<button>Annotations</button>'),()=>{st.sel=i;show();openAnnot('name')}),tap($('<button class="btn danger">Delete</button>'),()=>confirmDelete(s)));body.append(a)}
+  })};draw();
+  const kids=[searchBox('Search sessions',draw),body];
+  if(V=='B')kids.unshift(hubTabs('sessions'));
+  sheet('sessions','sessions',kids);
+}
+function openPalette(){
+  const body=$('<div class="body"></div>');
+  const draw=(q='')=>{body.innerHTML='';CMDS.forEach(([id,name,keys])=>{
+    if(q&&!match(q,name))return;const why=unavailable(id);
+    if(st.mode=='Prefixed'&&keys.startsWith('Ctrl+'))keys='pfx '+keys;
+    const r=$(`<div class="row ${why?'un':''}"><div class="mid">${esc(name)}${id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}${why?`<div class="note">${esc(why)}</div>`:''}</div><div class="keysx">${esc(keys.replace(/pfx/g,'Ctrl+5 then'))}</div></div>`);
+    r.addEventListener('click',()=>{if(!why)run(id)});body.append(r)})};draw();
+  const kids=[searchBox('Type a command',draw),body];
+  if(V=='B')kids.unshift(hubTabs('palette'));
+  const sh=sheet('palette','commands',kids);
+  if(V!='B')sh.querySelector('.q').focus(); // B: do not raise the keyboard until asked
+}
+function hubTabs(on){const t=$('<div class="tabs"></div>');
+  [['sessions','Sessions',openSessions],['palette','Commands',openPalette],['keys','Keys',openKeys]].forEach(([k,l,f])=>t.append(tap($(`<button class="${k==on?'on':''}">${l}</button>`),f)));return t}
+function openAnnot(field){
+  const s=cur(),ro=s.final?'The session has ended':s.down?'Not connected':'';
+  const f=$(`<div class="form body"><div><span class="pill ${stClass(s)}">${s.down?'Link lost':s.status}</span> <span class="dim">${ctlText(s)} · ${st.mode}</span></div>
+   <label>Name<br><input id="an" maxlength="64" style="width:100%" value="${esc(s.name)}" ${ro?'disabled':''} autocapitalize="off"></label>
+   <div><label>Colour <span id="acn" class="dim">${s.colour||'none'}</span></label><div class="sw"></div></div>
+   <label>Note<br><textarea id="ao" rows="3" style="width:100%" ${ro?'disabled':''}>${esc(s.note)}</textarea></label>
+   <div class="msg">${ro}</div></div>`);
+  const sw=f.querySelector('.sw');
+  COLOURS.forEach(c=>{const b=$(`<button class="${c==s.colour?'on':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':'∅'}</button>`);
+    tap(b,()=>{if(ro)return;s.colour=c;sw.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');f.querySelector('#acn').textContent=c||'none';
+      app.querySelector('.sheet').style.setProperty('--sc',colVar(c));render()});sw.append(b)});
+  const an=f.querySelector('#an'),ao=f.querySelector('#ao');
+  an.addEventListener('change',()=>{s.name=an.value;render()});ao.addEventListener('change',()=>{s.note=ao.value});
+  ao.addEventListener('input',()=>{if(new Blob([ao.value]).size>4096)f.querySelector('.msg').textContent='Notes are at most 4096 bytes'});
+  an.addEventListener('keydown',e=>{if(e.key=='Enter')ao.focus()});
+  sheet('annot','annotations: '+labelText(s),[f]);
+  ({name:an,note:ao}[field]||sw.querySelector('.on')||an).focus?.();
+}
+function openKeys(){
+  const body=$('<div class="body"></div>');let open=-1;
+  const draw=()=>{body.innerHTML='<div class="row dim">Browser keys · prefix Ctrl+5 · tap a command to change its keys</div>';
+   CMDS.forEach(([id,name,keys],i)=>{
+    const d=keys.startsWith('pfx')?keys.replace('pfx','Ctrl+5 then'):keys||'none',p=keys?(keys.startsWith('pfx')?d:'Ctrl+5 then '+keys):'none';
+    const r=$(`<div class="row"><div class="mid">${esc(name)}<div class="note">Direct: ${esc(d)} · Prefixed: ${esc(p)}</div></div><div class="keysx">default</div></div>`);
+    r.addEventListener('click',()=>{open=open==i?-1:i;draw()});body.append(r);
+    if(open==i){const a=$('<div class="acts"></div>');['Set key','Remove','Reset'].forEach(l=>a.append(tap($(`<button>${l}</button>`),()=>toast(l=='Set key'?'Open question: capturing a key without a hardware keyboard':l+' (stub)','notice'))));body.append(a)}
+   })};draw();
+  const kids=[body];if(V=='B')kids.unshift(hubTabs('keys'));
+  sheet('keys','key bindings',kids);
+}
+function confirmDelete(s){
+  closeSheet(true);st.overlay='confirm';
+  const sc=$('<div class="scrim"></div>'),b=$(`<div class="sheet confirm"><b>Delete session?</b><span>${esc(labelText(s))}<br><span class="dim">Terminates the program and removes the session.</span></span><div></div></div>`);
+  b.lastChild.append(tap($('<button class="btn">Cancel</button>'),()=>closeSheet()),tap($('<button class="btn danger">Delete</button>'),()=>{S.splice(S.indexOf(s),1);st.sel=Math.min(st.sel,S.length-1);closeSheet();show()}));
+  sc.append(b);app.append(sc);
+}
+// ---------------------------------------------------------------- toasts
+const toasts=$('<div id="toasts"></div>');
+function toast(text,kind){
+  const col={attention:'--yellow',failed:'--red',ok:'--green',copy:'--cyan',hint:'--magenta'}[kind];
+  const t=$(`<div class="toast" style="border-color:${col?`var(${col})`:'var(--line)'}">${esc(text)}</div>`);
+  t.addEventListener('click',e=>{e.stopPropagation();t.remove()}); // a tap only dismisses, as in the TUI
+  toasts.append(t);while(toasts.children.length>3)toasts.firstChild.remove();setTimeout(()=>t.remove(),6000);
+}
+let evn=0;
+function demoEvent(){const k=evn++%4;
+  if(k==0){S[1]&&(S[1].status='Needs attention');toast(labelText(S[1]),'attention')}
+  if(k==1)toast('laptop: web • npm run dev','failed');
+  if(k==2)toast('buildbox: Link lost','notice');
+  if(k==3)toast(labelText(S[0]),'ok');render()}
+// ---------------------------------------------------------------- shared pieces
+function termWrap(){const w=$('<div class="termwrap"><div id="term"></div></div>');
+  let y=null,acc=0; // one-finger drag scrolls the scrollback
+  w.addEventListener('touchstart',e=>{y=e.touches[0].clientY;acc=0},{passive:true});
+  w.addEventListener('touchmove',e=>{if(y==null)return;const ny=e.touches[0].clientY;acc+=y-ny;y=ny;const n=Math.trunc(acc/15);if(n){acc-=n*15;term.scrollLines(n);const b=term.buffer.active;st.scrolled=b.viewportY<b.baseY;render()}},{passive:true});
+  w.addEventListener('click',()=>{if(!st.overlay)focusInput()});
+  return w}
+function renderTermExtras(){const w=app.querySelector('.termwrap');if(!w)return;w.querySelectorAll('.placeholder,.banner,.live').forEach(e=>e.remove());const s=cur();
+  if(s.down)w.append($(`<div class="placeholder">No terminal content is available.<span class="dim">${esc(s.machine)}: Link lost</span></div>`));
+  else if(s.final)w.append($(`<div class="banner">Ended: ${s.status}. Read-only history.</div>`));
+  else if(!s.ctl){const p=$('<div class="placeholder" style="--sc:'+colVar(s.colour)+'">Another monitor controls this session.</div>');p.append(tap($('<button class="big">Take control</button>'),()=>run('session.take_control')));w.append(p)}
+  if(st.scrolled)w.append(tap($('<button class="live">↓ Live</button>'),()=>{term.scrollToBottom();st.scrolled=false;render()}));
+}
+function syncKeys(){app.querySelectorAll('.k[data-k]').forEach(b=>{const k=b.dataset.k;b.classList.toggle('m1',st.mods[k]==1||(k=='Prefix'&&st.prefix));b.classList.toggle('m2',st.mods[k]==2)})}
+let focusInput=()=>term.focus(),renderVariant=()=>{};
+function render(){
+  document.documentElement.style.setProperty('--sc',colVar(cur().colour));document.documentElement.style.setProperty('--lc',labVar(cur().colour));
+  renderVariant();renderTermExtras();syncKeys();
+  document.getElementById('state').textContent=`variant ${V}: ${NAMES[V]}\nselected: ${labelText(cur())}\nstatus: ${cur().status}  control: ${ctlText(cur())||'-'}\nkey mode: ${st.mode}  prefix pending: ${st.prefix}\nmodifiers: Ctrl=${st.mods.Ctrl} Alt=${st.mods.Alt} (1 next key, 2 locked)\noverlay: ${st.overlay}  drawers hidden: ${st.hidden}  bell: ${st.bell}\nlast bytes sent: ${st.last}\nterminal: ${term.cols}x${term.rows}`;
+}
+// ---------------------------------------------------------------- Variant A
+function variantA(){
+  const status=$(`<div class="status"><div class="r1"></div><div class="r2"></div></div>`);
+  const lab=$('<div class="label" style="flex:1"></div>');lab.addEventListener('click',()=>run('session.annotations'));
+  status.firstChild.append(tap($('<button class="ic">☰</button>'),()=>run('sessions.large')),lab,tap($('<button class="ic">⌘</button>'),()=>run('palette')));
+  const r1=$('<div class="keys"></div>'),r2=$('<div class="keys"></div>');
+  ['Esc','Tab','Ctrl','Alt','Left','Down','Up','Right'].forEach(k=>r1.append(keyBtn(k,{Left:'←',Down:'↓',Up:'↑',Right:'→'}[k])));
+  [['Paste'],['Prefix','^5'],['PgUp'],['PgDn'],['Home'],['End'],['/'],['-'],['|'],['~'],[':'],['_']].forEach(([k,l])=>r2.append(keyBtn(k,l)));
+  app.append(status,termWrap(),r2,r1,toasts);
+  renderVariant=()=>{const s=cur();lab.innerHTML=labelHtml(s);
+    status.lastChild.innerHTML=`<span class="pill ${stClass(s)}">${s.down?'Link lost':s.status}</span><span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span style="margin-left:auto">●○</span>`};
+}
+// ---------------------------------------------------------------- Variant B
+function variantB(){
+  const cap=$('<textarea id="cap" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></textarea>');
+  cap.value=' '; // a sentinel, so Backspace on an "empty" field is still seen
+  cap.addEventListener('input',()=>{const v=cap.value;cap.value=' ';if(v.length<1)return press('Bksp',takeMods());typed(v.slice(1))});
+  cap.addEventListener('keydown',e=>{const k={Enter:'Enter',Tab:'Tab',Escape:'Esc',ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right'}[e.key];if(k){e.preventDefault();press(k,takeMods());render()}});
+  focusInput=()=>cap.focus();
+  const strip=$('<div class="strip"></div>'),lab=$('<div class="label" style="flex:1"></div>'),pill=$('<span></span>');
+  lab.addEventListener('click',()=>run('session.annotations'));
+  let sx=null;strip.addEventListener('touchstart',e=>sx=e.touches[0].clientX,{passive:true}); // swipe the strip: next / previous session
+  strip.addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-sx;if(Math.abs(d)>50)run(d<0?'sessions.next':'sessions.previous')});
+  strip.append(lab,pill,tap($('<button class="ic">⌨</button>'),()=>document.activeElement==cap?cap.blur():cap.focus()));
+  const keys=$('<div class="keys"></div>');
+  keys.append(tap($('<button class="k cmd">≡</button>'),()=>openSessions()));
+  [['Esc'],['Tab'],['Ctrl'],['Alt'],['Left','←'],['Down','↓'],['Up','↑'],['Right','→'],['Paste'],['PgUp'],['PgDn'],['Home'],['End'],['Prefix','^5'],['/'],['-'],['|'],['~']].forEach(([k,l])=>keys.append(keyBtn(k,l)));
+  app.append(termWrap(),strip,keys,cap,toasts);
+  renderVariant=()=>{const s=cur();lab.innerHTML=labelHtml(s);
+    pill.innerHTML=`<span class="pill ${stClass(s)}">${s.down?'Link lost':s.status}</span>${ctlText(s)&&ctlText(s)!='Controlling'?` <span class="dim">${ctlText(s)}</span>`:''}${st.prefix?' <span class="dim">prefix…</span>':''}`};
+}
+// ---------------------------------------------------------------- Variant C
+function variantC(){
+  const tabs=$('<div class="tabsC"></div>'),comp=$('<div class="compose"></div>'),pad=$('<div class="pad" hidden></div>');
+  const inp=$('<input placeholder="Type, then send" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="send">');
+  const send=()=>{if(st.mods.Ctrl||st.mods.Alt||st.prefix){if(inp.value)typed(inp.value[0])}else sendBytes(inp.value+'\r');inp.value=''};
+  inp.addEventListener('keydown',e=>{if(e.key=='Enter'){e.preventDefault();send()}});
+  focusInput=()=>{if(pad.hidden)inp.focus()};
+  const togglePad=()=>{pad.hidden=!pad.hidden;if(pad.hidden)inp.focus();else inp.blur();setTimeout(resize,50)};
+  comp.append(tap($('<button class="k cmd">⊞</button>'),togglePad),inp,tap($('<button class="k cmd">⏎</button>'),send));
+  [['Esc'],['Tab'],['Ctrl'],['Alt'],['Bksp','⌫'],['Enter','⏎'],
+   ['Home'],['Up','↑'],['End'],['PgUp'],['c','^C',1],['d','^D',1],
+   ['Left','←'],['Down','↓'],['Right','→'],['PgDn'],['z','^Z',1],['Paste']].forEach(([k,l,ctrl])=>pad.append(ctrl?tap($(`<button class="k">${l}</button>`),()=>press(k,{Ctrl:true})):keyBtn(k,l)));
+  [['sessions.large','Sessions'],['palette','Commands'],['attention.jump','Jump']].forEach(([id,l])=>{const b=cmdBtn(id,l);b.classList.add('wide');pad.append(b)});
+  [['session.annotations','Annotations'],['keys.list','Key bindings']].forEach(([id,l])=>{const b=cmdBtn(id,l);b.classList.add('w3');pad.append(b)});
+  app.append(tabs,termWrap(),comp,pad,toasts);
+  const tw=app.querySelector('.termwrap');let sx=null; // swipe the terminal sideways: next / previous session
+  tw.addEventListener('touchstart',e=>sx=e.touches[0].clientX,{passive:true});
+  tw.addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-sx;if(Math.abs(d)>110)run(d<0?'sessions.next':'sessions.previous')});
+  renderVariant=()=>{tabs.innerHTML='';S.forEach((s,i)=>{const on=i==st.sel;
+    const c=$(`<button class="chip ${on?'on':''}" style="--cc:${colVar(s.colour)}"><span class="dot" style="background:${{Running:'var(--green)','Needs attention':'var(--yellow)',Failed:'var(--red)',Succeeded:'var(--green)'}[s.down?'Failed':s.status]||'var(--line)'}"></span><span class="label" style="--lc:${labVar(s.colour)}">${on?labelHtml(s):esc(s.name||s.title)}</span>${on?`<span class="dim">${s.down?'Link lost':s.status}${ctlText(s)&&ctlText(s)!='Controlling'?' · '+ctlText(s):''}</span>`:''}</button>`);
+    tap(c,()=>{if(on)return run('session.annotations');st.sel=i;show()});tabs.append(c);if(on)setTimeout(()=>c.scrollIntoView({inline:'center',block:'nearest'}),0)})};
+}
+// ---------------------------------------------------------------- start
+({A:variantA,B:variantB,C:variantC}[V]||variantA)();
+term.open(document.getElementById('term'));
+if(V!='A'){const ta=document.querySelector('.xterm-helper-textarea');if(ta){ta.setAttribute('inputmode','none');ta.tabIndex=-1}} // B and C own text input; A lets xterm.js take it
+term.onData(d=>{ // xterm.js's own textarea (A on a phone; any variant with a hardware keyboard)
+  if(st.overlay)return;
+  if(d.length==1&&d>=' '&&d!='\x7f')return typed(d);
+  if(d.length==1&&d<' '&&d!='\r'&&d!='\t'&&d!='\x1b')return press(String.fromCharCode(d.charCodeAt(0)+64).toLowerCase(),{Ctrl:true});
+  if(d==E+'[1;3A')return press('Up',{Alt:true}); if(d==E+'[1;3B')return press('Down',{Alt:true});
+  if(st.prefix){st.prefix=false;return sendBytes('\x1d'+d)}
+  sendBytes(d)});
+function resize(){const v=window.visualViewport;app.style.height=(v?v.height:innerHeight)+'px';app.style.top=(v?v.offsetTop:0)+'px';try{fit.fit()}catch(e){}render()}
+if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize)}
+addEventListener('resize',resize);
+resize();show();
+setTimeout(()=>toast('Tap ⚡ on the yellow pill to raise events','hint'),800);
+setTimeout(demoEvent,7000);
+{const o=new URLSearchParams(location.search).get('open');if(o)setTimeout(()=>run(o),300)} // ?open=<command id>, for screenshots
+// prototype switcher
+const order=['A','B','C'],go=d=>{const u=new URL(location);u.searchParams.set('variant',order[(order.indexOf(V)+d+3)%3]);location.replace(u)};
+document.getElementById('pl').textContent=V;document.getElementById('pl').title=NAMES[V];
+document.getElementById('pv').onclick=()=>go(-1);document.getElementById('nx').onclick=()=>go(1);
+document.getElementById('ev').onclick=demoEvent;
+document.getElementById('stb').onclick=()=>{const s=document.getElementById('state');s.style.display=s.style.display=='block'?'none':'block'};
+</script>
+</body>
+</html>
