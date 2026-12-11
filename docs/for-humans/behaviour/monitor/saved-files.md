@@ -104,9 +104,12 @@ or `-` is saved at each press, and a drag when it ends.
 So two monitors running on one home keep each other's other choices. A
 running monitor does not pick up a choice another one saves.
 
-When a write fails, a notice toast says `Could not save preferences: <reason>`
-or `Could not save key bindings: <reason>`, and the new choice still holds for
-the rest of the run.
+When a write of the preferences file fails, a notice toast says
+`Could not save preferences: <reason>`. When a write of the saved key bindings
+file fails, the [key bindings screen](keys.md#key-bindings-screen), the only
+place that writes it, says `Could not save key bindings: <reason>`, and no
+toast is shown. Either way the new choice still holds for the rest of the
+run.
 
 ## Today's monitor
 

@@ -66,7 +66,10 @@ no bottom drawer.
   not open: Edit annotations, Rename, Colour and Note are unavailable with the
   reason `Host too small`. A host that shrinks under 5 rows while it is open
   closes it as Escape does, saving the focused field, and a `Host too small`
-  notice toast says why.
+  notice toast says why. A draft whose save failed is never lost this way:
+  the editor stays open with it, the toast is held back while it is pending,
+  the too-small screen covers it under 4 rows, and it shows again with the
+  draft when the host grows.
 - With chrome on, inside the status drawer's border, with only the title
   ` annotations: <label> `: the command-palette hint leaves the border while
   the editor is open and returns when it closes. With chrome off, on the tint

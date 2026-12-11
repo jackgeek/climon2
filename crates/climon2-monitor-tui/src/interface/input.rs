@@ -111,6 +111,11 @@ impl Interface {
             self.ask(library::Action::Drive(Drive::Paste(part)));
             return self.modal(&Routed::Paste(pasted));
         }
+        // The small sessions drawer ignores a paste while it has the
+        // focus: none reaches the session (#857).
+        if self.device.drawer.is_focused() {
+            return Ok(None);
+        }
         if starts {
             typed.extend(pasted.begin.prefix());
         }
@@ -132,13 +137,14 @@ impl Interface {
     /// not report the mouse, a wheel notch scrolls its history a row, or on
     /// its alternate screen is a cursor key with alternate scroll on (#112).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
-        let taking = self.monitor.taking(&self.device);
+        let taking = self.taking();
         let toasted = self.toasted(mouse);
         let target = taking.as_ref().map(|taking| {
             let area = Area {
                 cols: taking.cols,
                 rows: taking.rows,
                 top: self.device.screen.origin(),
+                left: self.device.screen.left(),
             };
             (&taking.target, area)
         });
@@ -174,7 +180,7 @@ impl Interface {
     /// scrolls a selected read-only history (#116); otherwise it goes to the
     /// open modal.
     fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<Option<Ending>> {
-        if toasted {
+        if toasted || self.drawer_mouse(mouse) {
             return Ok(None);
         }
         let status = self.device.screen.on_status(mouse.host_cell());
@@ -237,8 +243,15 @@ impl Interface {
     /// input: no modal is open, the host has room for it, and its control
     /// period's restoration is applied, ready and painted.
     fn accepting(&self) -> Option<Modes> {
+        self.taking().map(|taking| taking.modes)
+    }
+
+    /// The target taking application input, as the library says, unless
+    /// the small sessions drawer has the focus: then keys, pastes and the
+    /// mouse reach no session (#857).
+    fn taking(&self) -> Option<library::Taking> {
         let taking = self.monitor.taking(&self.device);
-        taking.map(|taking| taking.modes)
+        taking.filter(|_| !self.device.drawer.is_focused())
     }
 
     /// Submits the application bytes gathered so far to the target they
@@ -339,7 +352,7 @@ impl Interface {
 
     /// A command that opens a drawer first brings back every hidden one
     /// (CHR-04).
-    fn unhide(&mut self) {
+    pub(super) fn unhide(&mut self) {
         if self.device.chrome().hidden {
             self.toggle(preferences::Switch::DrawersHidden);
         }
@@ -347,7 +360,7 @@ impl Interface {
 
     /// Opens the selector, which stands for the large sessions drawer
     /// until #858 replaces it, bringing back any hidden drawer first.
-    fn session_list(&mut self) {
+    pub(super) fn session_list(&mut self) {
         self.unhide();
         let area = self.device.screen.menu();
         let rows = self.monitor.rows();
@@ -414,6 +427,19 @@ impl Interface {
             return self.links_input(input);
         } else if self.device.selector.is_open() {
             self.selector_input(input);
+        } else {
+            return self.below_dialogs(input);
+        }
+        None
+    }
+
+    /// Input with no dialog open: for the confirmation, the focused
+    /// sessions drawer, or the placeholder's command.
+    fn below_dialogs(&mut self, input: &Routed) -> Option<Ending> {
+        if self.device.deleting.is_some() {
+            self.confirmation_input(input);
+        } else if self.device.drawer.is_focused() {
+            self.drawer_key(input);
         } else if let Some(command) = self.placeholder_command(input) {
             return self.command(command);
         }
@@ -460,12 +486,17 @@ impl Interface {
         self.list_input(input);
     }
 
-    /// Delete opens the confirmation on the highlighted row, unless a
-    /// Delete of it is already under way: repeating it sends nothing.
+    /// Delete opens the confirmation on the highlighted row.
     fn ask_delete(&mut self) {
         let rows = self.monitor.rows();
         let highlighted = self.device.selector.highlighted(&rows);
-        let offered = highlighted.filter(|id| self.monitor.offer(id).is_some());
+        self.confirm_delete(highlighted);
+    }
+
+    /// Opens the Delete confirmation on `target`, unless a Delete of it is
+    /// already under way: repeating it sends nothing.
+    pub(super) fn confirm_delete(&mut self, target: Option<library::SessionAt>) {
+        let offered = target.filter(|id| self.monitor.offer(id).is_some());
         self.device.deleting = offered.map(Confirmation::new);
     }
 
@@ -473,7 +504,7 @@ impl Interface {
     /// selector; cancelling sends nothing and never acknowledges attention
     /// (Confirmed 2026-11-08), and confirming asks the library to Delete
     /// the row.
-    fn confirmation_input(&mut self, input: &Routed) {
+    pub(super) fn confirmation_input(&mut self, input: &Routed) {
         let deleting = self.device.deleting.as_mut();
         let decision = deleting.and_then(|asked| asked.input(input));
         if let Some(decision) = decision {
@@ -544,7 +575,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 17] = [
+const HANDLERS: [(ConsumerCommand, Handler); 19] = [
     (ConsumerCommand::Exit, |_, _| Some(Ending::Exit)),
     (ConsumerCommand::Palette, |interface, _| {
         let over = interface.now();
@@ -565,6 +596,14 @@ const HANDLERS: [(ConsumerCommand, Handler); 17] = [
     }),
     (ConsumerCommand::SessionsList, |interface, _| {
         interface.session_list();
+        None
+    }),
+    (ConsumerCommand::SessionsDrawer, |interface, _| {
+        interface.sessions_drawer();
+        None
+    }),
+    (ConsumerCommand::Delete, |interface, _| {
+        interface.delete_command();
         None
     }),
     (ConsumerCommand::KeyBindings, |interface, _| {

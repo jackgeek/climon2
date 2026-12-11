@@ -113,6 +113,11 @@ records which of those it was opened over, so a command run from it acts on
 what its key would have. With no such session the command is unavailable,
 with the reason `No session selected`.
 
+Send prefix to session and Send next key to session are the exception: while
+the small sessions drawer has the focus they stay available and act on the
+selected session, not the highlighted row, so the prefix twice, or the prefix
+and a bound key in Direct mode, still reach the session on screen.
+
 ## Key modes
 
 Prefix `1` (Direct) and prefix `2` (Prefixed), or their palette commands,
@@ -197,7 +202,10 @@ Alt`. On a legacy host a key the kitty
 protocol would tell apart is named as sent: `Your terminal sends this as
 Ctrl+S`. When another command has the key, a confirmation asks first, Cancel
 focused, as the [keyboard design](../../../tui/keyboard.md#key-bindings-screen)
-words it. Saved keys go to `<climon2 home>/keybindings.toml`.
+words it. Saved keys go to `<climon2 home>/keybindings.toml`. When that
+write fails, the screen says `Could not save key bindings: <reason>`, and no
+toast is shown; the new key still holds for the rest of the run, as
+[saved files](saved-files.md#writing) says.
 
 ## Key hints and the first-run toast
 
@@ -214,7 +222,10 @@ There is no key introduction. Instead, at the first start of a
 missing, and only while key hints are on, one toast says
 `Press Ctrl+P for commands` in Direct mode, or
 `Press Ctrl+5 then P for commands` in Prefixed mode, spelled for the actual
-prefix. Once it has shown, the monitor sets `first_run_hint_shown` to true.
+prefix. The toast counts as shown, and the monitor sets `first_run_hint_shown`
+to true, once its title has been drawn, that is once the frame showing its
+full text has been written to the host, not after its hold. A toast dismissed,
+or a monitor that exits, before then leaves the preference as it was.
 
 ## Acceptance
 

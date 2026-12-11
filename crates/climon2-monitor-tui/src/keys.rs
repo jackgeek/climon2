@@ -19,6 +19,8 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::DirectMode
         | ConsumerCommand::PrefixedMode
         | ConsumerCommand::SessionsList
+        | ConsumerCommand::SessionsDrawer
+        | ConsumerCommand::Delete
         | ConsumerCommand::KeyBindings
         | ConsumerCommand::Links
         | ConsumerCommand::SendPrefix
@@ -30,11 +32,8 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Disconnect
         | ConsumerCommand::Reconnect
         | ConsumerCommand::Forget => true,
-        // The small sessions drawer and Delete from it (#857), and the
-        // annotations drawer (#861).
-        ConsumerCommand::SessionsDrawer
-        | ConsumerCommand::Delete
-        | ConsumerCommand::Annotations
+        // The annotations drawer (#861).
+        ConsumerCommand::Annotations
         | ConsumerCommand::Rename
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
