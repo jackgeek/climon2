@@ -13,8 +13,8 @@ use super::{
     families::{self, Selection},
     link::fatal,
     records::{
-        Answer, Changed, Command, Done, Ending, Event, Initial, Metadata, Notification, Outcome,
-        Presentation, Report, Response, Screen, Status, Title,
+        Answer, Changed, Command, Content, Done, Ending, Event, Initial, Metadata, Notification,
+        Outcome, Presentation, Report, Response, Screen, Status, Title,
     },
     request::{Act, Confirm, Held, Toggle},
 };
@@ -670,11 +670,13 @@ impl Stream {
             ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value)) => {
                 self.awaiting_annotations = false;
                 self.synchronized = true;
-                let initial = Metadata::Annotations {
+                let initial = Content::Annotations {
                     initial: true,
                     value,
                 };
-                Ok(Effect::Record(Event::Metadata(initial)))
+                Ok(Effect::Record(Event::Metadata(Metadata::Report(
+                    Report::Content(initial),
+                ))))
             }
             ServerMessage::FatalError(wire::FatalError(error)) => Err(Fault::daemon(&error)),
             _ => Err(UNEXPECTED),
@@ -696,15 +698,6 @@ impl Stream {
             ServerMessage::InitialMetadata(metadata) => self.initial(&metadata),
             ServerMessage::TitleChanged(changed) => self.changed(changed.title.as_deref()),
             ServerMessage::StatusChanged(changed) => self.status_changed(&changed),
-            ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value))
-                if self.reports(Family::AnnotationsV1) =>
-            {
-                let changed = Metadata::Annotations {
-                    initial: false,
-                    value,
-                };
-                Ok(Event::Metadata(changed))
-            }
             message => self.notice(message),
         }
     }
@@ -725,12 +718,22 @@ impl Stream {
     }
 
     /// A Clipboard after the Initial metadata with `clipboard-v1` selected
-    /// (#476); any other record, or one out of place, is a presentation
-    /// record's to judge.
+    /// (#476), or an annotations change with `annotations-v1` (#607); any
+    /// other record, or one out of place, is a presentation record's to
+    /// judge.
     fn copy(&mut self, message: ServerMessage) -> Result<Event, Fault> {
         match message {
             ServerMessage::Clipboard(clipboard) if self.reports(Family::ClipboardV1) => {
                 Ok(Event::Metadata(Metadata::Report(Report::from(clipboard))))
+            }
+            ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value))
+                if self.reports(Family::AnnotationsV1) =>
+            {
+                let changed = Content::Annotations {
+                    initial: false,
+                    value,
+                };
+                Ok(Event::Metadata(Metadata::Report(Report::Content(changed))))
             }
             message => self.presentation(message),
         }

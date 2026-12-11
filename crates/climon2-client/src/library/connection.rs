@@ -206,9 +206,8 @@ impl<'a> Driver<'a> {
             Operation::Open(open) => self.first(request.id, &open),
             Operation::Leave(generation) => self.leave(request.id, generation),
             Operation::Command(Command { generation, act }) => {
-                self.command(request.id, Some(generation), act);
+                self.command(request.id, generation, act);
             }
-            Operation::Annotate(change) => self.command(request.id, None, Act::Annotate(change)),
             Operation::Kill(required) => self.kill(request.id, required),
         }
     }

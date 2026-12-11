@@ -4,7 +4,8 @@
 //! control. They are never logged.
 use super::{Session, error};
 use climon2_core::wire::{
-    AnnotationsChanged, ControlRecord, Family, OperationalCode, Outcome, SetAnnotations, Success,
+    AnnotationsChanged, Change, ControlRecord, Error, Family, OperationalCode, Outcome,
+    SetAnnotations, Success,
 };
 use std::io;
 
@@ -29,20 +30,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// Response.
     pub(super) fn set_annotations(&mut self, id: u64, request: &SetAnnotations) {
         let request_id = request.request_id;
-        if !self.selects(id, Family::AnnotationsV1) {
-            let code = OperationalCode::UnsupportedCapability;
-            return self.reject(id, request_id, code, NOT_SELECTED);
-        }
-        if self.control.terminating() {
-            let code = OperationalCode::SessionTerminating;
-            return self.reject(id, request_id, code, TERMINATING);
-        }
-        let change = match request.change() {
+        let change = match self.admit_annotations(id, request) {
             Ok(change) => change,
-            Err(invalid) => {
-                let error = error(OperationalCode::InvalidArgument, invalid.message());
-                return self.reject_with(id, request_id, error);
-            }
+            Err(error) => return self.reject_with(id, request_id, error),
         };
         let changed = self.annotations.apply(&change);
         if changed {
@@ -51,5 +41,19 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         }
         let stored = Success::Annotations { changed };
         self.respond(id, request_id, Outcome::Ok(stored));
+    }
+
+    /// The change a Set annotations asks for, or why it is refused, in
+    /// order: the family, committed termination, then its fields.
+    fn admit_annotations(&self, id: u64, request: &SetAnnotations) -> Result<Change, Error> {
+        if !self.selects(id, Family::AnnotationsV1) {
+            return Err(error(OperationalCode::UnsupportedCapability, NOT_SELECTED));
+        }
+        if self.control.terminating() {
+            return Err(error(OperationalCode::SessionTerminating, TERMINATING));
+        }
+        request
+            .change()
+            .map_err(|invalid| error(OperationalCode::InvalidArgument, invalid.message()))
     }
 }

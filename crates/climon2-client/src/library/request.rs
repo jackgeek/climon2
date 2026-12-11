@@ -52,14 +52,11 @@ pub(super) enum Operation {
     Open(Open),
     /// Leave, naming the connection generation it leaves.
     Leave(u64),
-    /// A request on the opened role (#94), naming its generation.
+    /// A request on the opened role (#94).
     Command(Command),
     /// Kill, with the families its auxiliary connection requires (#96):
     /// unique, each relayed.
     Kill(Families),
-    /// Set annotations (#607): a change on the open role, whatever its
-    /// generation or control.
-    Annotate(Change),
 }
 
 /// An Open's mode and families, parsed once: unique, required and optional
@@ -71,10 +68,12 @@ pub(super) struct Open {
     pub(super) requested: Requested,
 }
 
-/// A request on the opened role: the generation it names, and what it asks.
+/// A request on the opened role: the generation it names, none for Set
+/// annotations, which goes to the open role whatever its generation or
+/// control (#607), and what it asks.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Command {
-    pub(super) generation: u64,
+    pub(super) generation: Option<u64>,
     pub(super) act: Act,
 }
 
@@ -201,6 +200,7 @@ fn nonzero(generation: u64) -> Result<u64, Failure> {
 
 /// A command on the role, charged `bytes`.
 fn command(generation: u64, act: Act, bytes: u64) -> (Operation, u64) {
+    let generation = Some(generation);
     (Operation::Command(Command { generation, act }), bytes)
 }
 

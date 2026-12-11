@@ -335,8 +335,10 @@ fn a_change_replaces_the_fields_it_names_by_value() {
     assert!(!annotations.apply(&named));
     let noted = Change::new(None, None, Some(Some(note("hi")))).unwrap();
     assert!(annotations.apply(&noted));
-    let renamed = Change::new(Some(Some(name("web"))), Some(None), None).unwrap();
+    let renamed = Change::new(Some(Some(name("web"))), None, None).unwrap();
     assert!(annotations.apply(&renamed));
+    let uncoloured = Change::new(None, Some(None), None).unwrap();
+    assert!(annotations.apply(&uncoloured));
     assert_eq!(
         annotations,
         Annotations {

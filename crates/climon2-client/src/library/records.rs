@@ -102,12 +102,6 @@ pub(super) enum Metadata {
     /// know it (#94), and its final status when `status-v1` is selected
     /// (#95).
     Final(Command, Option<Status>),
-    /// The session's whole current annotations (#607): the initial record,
-    /// right after the Initial metadata, or a change.
-    Annotations {
-        initial: bool,
-        value: wire::Annotations,
-    },
 }
 
 /// What the session reports about its status, notifications and progress.
@@ -120,17 +114,30 @@ pub(super) enum Report {
     Notification(Notification),
     /// A Progress changed (#98): the retained normalized progress.
     Progress(wire::Progress),
+    /// User content carried by value and never logged.
+    Content(Content),
+}
+
+/// User content a record carries by value, which the library never logs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Content {
     /// A Clipboard (#476): a copy's exact bytes, or none for a copy too
     /// large to offer.
     Clipboard(Option<Box<[u8]>>),
+    /// The session's whole current annotations (#607): the initial record,
+    /// right after the Initial metadata, or a change.
+    Annotations {
+        initial: bool,
+        value: wire::Annotations,
+    },
 }
 
 impl From<wire::Clipboard> for Report {
     fn from(clipboard: wire::Clipboard) -> Self {
-        Self::Clipboard(match clipboard {
+        Self::Content(Content::Clipboard(match clipboard {
             wire::Clipboard::Copy(copied) => Some(copied.into_bytes().into_boxed_slice()),
             wire::Clipboard::TooLarge => None,
-        })
+        }))
     }
 }
 
@@ -138,7 +145,7 @@ impl Report {
     fn bytes(&self) -> u64 {
         match self {
             Self::Notification(notification) => notification.bytes(),
-            Self::Clipboard(copy) => copy.as_deref().map_or(0, |bytes| bytes.len() as u64),
+            Self::Content(content) => content.bytes(),
             Self::Status(_) | Self::Progress(_) => 0,
         }
     }
@@ -163,10 +170,31 @@ impl Report {
                     progress: progress(*value),
                 },
             ),
+            Self::Content(content) => content.native(),
+        }
+    }
+}
+
+impl Content {
+    fn bytes(&self) -> u64 {
+        match self {
+            Self::Clipboard(copy) => copy.as_deref().map_or(0, |bytes| bytes.len() as u64),
+            Self::Annotations { value, .. } => annotations::bytes(value),
+        }
+    }
+
+    fn native(&self) -> (u32, native::RecordData) {
+        match self {
             Self::Clipboard(copy) => (
                 native::CLIPBOARD,
                 native::RecordData {
                     clipboard: clipboard(copy.as_deref()),
+                },
+            ),
+            Self::Annotations { value, .. } => (
+                native::ANNOTATIONS,
+                native::RecordData {
+                    annotations: annotations::annotations(value),
                 },
             ),
         }
@@ -595,9 +623,12 @@ impl Event {
             Self::Metadata(
                 Metadata::Title(_)
                     | Metadata::Report(
-                        Report::Notification(_) | Report::Progress(_) | Report::Clipboard(_)
+                        Report::Notification(_)
+                            | Report::Progress(_)
+                            | Report::Content(
+                                Content::Clipboard(_) | Content::Annotations { initial: false, .. }
+                            )
                     )
-                    | Metadata::Annotations { initial: false, .. }
             ) | Self::Presentation(Presentation::Screen(
                 Screen::Display(..) | Screen::Geometry(..)
             ))
@@ -633,7 +664,6 @@ impl Metadata {
             Self::Title(title) => title.bytes(),
             Self::Report(report) => report.bytes(),
             Self::Final(command, _) => command.bytes(),
-            Self::Annotations { value, .. } => annotations::bytes(value),
         }
     }
 
@@ -660,12 +690,6 @@ impl Metadata {
                         command_result: command.native(),
                         status: available(*status),
                     },
-                },
-            ),
-            Self::Annotations { value, .. } => (
-                native::ANNOTATIONS,
-                native::RecordData {
-                    annotations: annotations::annotations(value),
                 },
             ),
         }

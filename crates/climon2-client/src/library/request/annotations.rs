@@ -5,7 +5,7 @@
 
 use super::{
     super::failure::{Failure, require},
-    Capacity, Operation, REQUEST, TOO_LARGE, invalid,
+    Act, Capacity, Command, Operation, REQUEST, TOO_LARGE, invalid,
 };
 use climon2_core::{
     native::{self, Bytes},
@@ -31,26 +31,61 @@ pub(super) unsafe fn set_annotations(
 ) -> Result<(Operation, u64), Failure> {
     // SAFETY: guaranteed by the caller.
     let set = unsafe { request.args.set_annotations };
-    require(
-        set.fields != 0 && set.fields & !FIELDS == 0,
-        invalid("fields is a nonzero combination of the three annotation bits"),
-    )?;
-    let named = |bit: u32| set.fields & bit != 0;
-    let name = Field::new(set.name, named(native::ANNOTATION_NAME), NAME_BYTES)?;
-    let note = Field::new(set.note, named(native::ANNOTATION_NOTE), NOTE_BYTES as u64)?;
+    let fields = Fields::new(&set)?;
     let charge = REQUEST + set.name.length + set.note.length;
     require(charge <= capacity.request_bytes, TOO_LARGE)?;
-    let color = color(set.color, named(native::ANNOTATION_COLOR))?;
-    // SAFETY (both): guaranteed by the caller, and each length is bounded.
-    let name = unsafe { name.read(Name::new, "a name is 1 to 64 characters without controls") }?;
-    let note = unsafe {
-        note.read(
-            Note::new,
-            "a note is 1 to 4,096 bytes without controls but line feed and tab",
-        )
-    }?;
-    let change = Change::new(name, color, note).expect("the mask names a field");
-    Ok((Operation::Annotate(change), charge))
+    // SAFETY: guaranteed by the caller, and each length is bounded.
+    let change = unsafe { fields.change() }?;
+    let annotate = Command {
+        generation: None,
+        act: Act::Annotate(change),
+    };
+    Ok((Operation::Command(annotate), charge))
+}
+
+/// A request's members, shaped by its mask but not yet read.
+struct Fields {
+    name: Field,
+    note: Field,
+    color: u32,
+    color_named: bool,
+}
+
+impl Fields {
+    fn new(set: &native::SetAnnotations) -> Result<Self, Failure> {
+        require(
+            set.fields != 0 && set.fields & !FIELDS == 0,
+            invalid("fields is a nonzero combination of the three annotation bits"),
+        )?;
+        let named = |bit: u32| set.fields & bit != 0;
+        Ok(Self {
+            name: Field::new(set.name, named(native::ANNOTATION_NAME), NAME_BYTES)?,
+            note: Field::new(set.note, named(native::ANNOTATION_NOTE), NOTE_BYTES as u64)?,
+            color: set.color,
+            color_named: named(native::ANNOTATION_COLOR),
+        })
+    }
+
+    /// The change they ask for: the colour, then the name and the note.
+    ///
+    /// # Safety
+    ///
+    /// Each nonnull buffer covers its length.
+    unsafe fn change(self) -> Result<Change, Failure> {
+        let color = color(self.color, self.color_named)?;
+        // SAFETY (both): guaranteed by the caller.
+        let name = unsafe {
+            self.name
+                .read(Name::new, "a name is 1 to 64 characters without controls")
+        }?;
+        let note = unsafe {
+            self.note.read(
+                Note::new,
+                "a note is 1 to 4,096 bytes without controls but line feed and tab",
+            )
+        }?;
+        Ok(Change::new(name, color, note).expect("the mask names a field"))
+    }
 }
 
 /// A name or note member: outside the mask, null and zero; inside it,
@@ -62,14 +97,8 @@ struct Field {
 
 impl Field {
     fn new(bytes: Bytes, named: bool, bound: u64) -> Result<Self, Failure> {
-        let empty = bytes.data.is_null() && bytes.length == 0;
-        let shaped = if named {
-            empty || (!bytes.data.is_null() && (1..=bound).contains(&bytes.length))
-        } else {
-            empty
-        };
         require(
-            shaped,
+            shaped(bytes, named, bound),
             invalid("an annotation is null and zero, or text within its bound, and only if named"),
         )?;
         Ok(Self { bytes, named })
@@ -99,6 +128,15 @@ impl Field {
             .map(|value| Some(Some(value)))
             .ok_or(invalid(message))
     }
+}
+
+/// Whether a member is null and zero, or, when `named`, nonnull with 1 to
+/// `bound` bytes.
+fn shaped(bytes: Bytes, named: bool, bound: u64) -> bool {
+    if bytes.data.is_null() {
+        return bytes.length == 0;
+    }
+    named && (1..=bound).contains(&bytes.length)
 }
 
 /// The colour edit: outside the mask, zero; inside it, `CM1_COLOR_NONE`

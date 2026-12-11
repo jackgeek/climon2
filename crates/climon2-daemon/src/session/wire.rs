@@ -156,10 +156,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         match request {
             Request::Ready(ready) => self.ready(id, ready),
             Request::Kill(kill) => self.wire_kill(id, kill),
-            Request::SetAnnotations(request) => {
-                self.set_annotations(id, &request);
-                Ok(())
-            }
             Request::Break(request) => {
                 self.wire_break(id, request);
                 Ok(())
@@ -184,6 +180,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         match request {
             Request::SetViewing(viewing) => self.set_viewing(id, viewing),
             Request::Acknowledge(acknowledge) => self.acknowledge(id, acknowledge),
+            Request::SetAnnotations(request) => self.set_annotations(id, &request),
             Request::Open(_)
             | Request::Leave(_)
             | Request::Acquire(_)
@@ -192,8 +189,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             | Request::Input(_)
             | Request::Resize(_)
             | Request::Focus(_)
-            | Request::Break(_)
-            | Request::SetAnnotations(_) => unreachable!("dispatched earlier in the chain"),
+            | Request::Break(_) => unreachable!("dispatched earlier in the chain"),
         }
     }
 
