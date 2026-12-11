@@ -222,8 +222,7 @@ pub fn nested_warning(environment: &[(OsString, OsString)]) -> Option<String> {
 /// Which session an environment is within, by depth, without a trailing
 /// newline: what bare `c2` shows beside its usage error. None at top level.
 pub fn within_session(environment: &[(OsString, OsString)]) -> Option<String> {
-    enclosing_depth(environment)
-        .map(|value| format!("Within {} climon2 session", ordinal(value)))
+    enclosing_depth(environment).map(|value| format!("Within {} climon2 session", ordinal(value)))
 }
 
 /// The depth of the session that `environment` runs in, or none outside a
