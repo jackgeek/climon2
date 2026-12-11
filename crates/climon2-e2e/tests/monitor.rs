@@ -169,7 +169,10 @@ fn installed_monitor_arguments_are_a_usage_error() {
     let wrong = format!("climon2: error: wrong arguments for 'monitor'\r\n{MONITOR_HINT}");
     for (command, expected) in [
         ("c2 monitor extra", wrong.clone()),
-        ("c2 m --help list", wrong.clone()),
+        (
+            "c2 m --help list",
+            format!("climon2: error: unknown option '--help' for 'monitor'\r\n{MONITOR_HINT}"),
+        ),
         ("c2 m --force --force", wrong),
         (
             "c2 mon",
