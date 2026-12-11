@@ -117,13 +117,14 @@ pub(crate) fn stepped(now: Instant) {
     hook_clock::step(stood(now));
 }
 
-/// The step this thread just made left its link established. On a clock
-/// that stands still the log says so, once for each reading: the step ends
-/// a link that has heard nothing for too long at its reading before it
-/// does anything else, so the line shows that the link's timers were
-/// evaluated at that reading and kept the link.
-pub(crate) fn link_kept() {
-    hook_clock::kept("link", hook_clock::stepped());
+/// The step this thread just made left its link established, having heard
+/// nothing for `quiet`, or not established when `quiet` is nothing. On a
+/// clock that stands still the log says so, and when the link last heard a
+/// unit, once for each reading and last unit heard: the step ends a link
+/// that has heard nothing for too long at its reading, so the line shows
+/// that the link's timers were evaluated at that reading and kept the link.
+pub(crate) fn link_kept(quiet: Option<Duration>) {
+    hook_clock::link_kept(hook_clock::stepped(), quiet);
 }
 
 /// This thread compared `now`, a reading of the links' clock, with the
@@ -203,8 +204,10 @@ mod tests {
         assert_eq!(said("probe"), None);
         stepped(now);
         assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(250)));
-        link_kept();
-        assert_eq!(said("link"), None, "said by link_kept");
+        let quiet = Some(Duration::from_millis(50));
+        link_kept(quiet);
+        let again = hook_clock::link_kept_line(hook_clock::stepped(), quiet);
+        assert_eq!(again, None, "said by link_kept");
         redial_evaluated(now, true);
         redial_evaluated(now + Duration::from_millis(1), false);
         let unsaid = hook_clock::kept_line("redial wait", stood(now));

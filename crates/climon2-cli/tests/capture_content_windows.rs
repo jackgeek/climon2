@@ -56,7 +56,7 @@ fn capture() {
     if std::env::var_os(ASKED).is_none() {
         return;
     }
-    outside("capture", || {
+    outside(|| {
         let folder = content::folder().join("windows");
         fs::create_dir_all(&folder).unwrap();
         for script in content::SCRIPTS {

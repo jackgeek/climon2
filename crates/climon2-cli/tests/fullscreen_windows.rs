@@ -236,8 +236,7 @@ fn enter_edit_detach_reattach_resize_and_quit(app: App, model: HostModel) {
 /// after `terminal::LONE_ESCAPE` with no byte after it.
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    let name = "vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::WindowsTerminal);
@@ -245,8 +244,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal
 
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    let name = "vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::VsCode);
@@ -254,8 +252,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    let name = "edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::WindowsTerminal);
@@ -263,8 +260,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_termina
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    let name = "edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::VsCode);
@@ -276,8 +272,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 /// handler, which writes as it ends, and Edit's `0xC000013A`.
 #[test]
 fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
-    let name = "kill_ends_an_apps_attached_client_with_the_apps_close_status";
-    if rerun_outside(name, OUTSIDE) {
+    if rerun_outside(OUTSIDE) {
         return;
     }
     for (app, status) in [(App::Vim, 0x1), (App::Edit, 0xC000_013A_u32)] {

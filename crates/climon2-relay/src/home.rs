@@ -13,8 +13,9 @@
 use crate::{
     authority::{Linked, Sessions},
     counted::{self, Hub},
+    logs,
 };
-use climon2_link::{MonitorInstance, PublicKey};
+use climon2_link::{MonitorInstance, PublicKey, RelayClose};
 
 /// The most linked monitors of one hub home (A4): a release constant.
 pub(crate) const MOST: usize = 8;
@@ -51,6 +52,8 @@ pub(crate) struct Full;
 pub(crate) struct Left {
     /// Its hub home's key.
     pub(crate) key: PublicKey,
+    /// The monitor instance its Hello stated.
+    pub(crate) instance: MonitorInstance,
     /// The name its Hello gave, or its home's fingerprint before that.
     pub(crate) name: String,
     /// How many of its home's monitors are still linked: none when it was
@@ -63,7 +66,8 @@ pub(crate) struct Left {
 /// that monitor instance was linked already; otherwise it joins beside the
 /// home's other linked monitors, unless the home is full. Superseding comes
 /// first, so a monitor that redials its own connection is never refused as
-/// one too many (R5).
+/// one too many (R5). The superseded connection's end is logged as that
+/// monitor's, which is still linked (`logs.rs`).
 pub(crate) fn join(
     linked: &mut Option<Home>,
     hub: PublicKey,
@@ -81,6 +85,7 @@ pub(crate) fn join(
     if older.is_none() && home.monitors.len() >= MOST {
         return Err(Full);
     }
+    let name = older.map(|at| home.named(at));
     let superseded = older.map(|at| home.monitors.remove(at).connection);
     home.monitors.push(Monitor {
         instance,
@@ -88,6 +93,10 @@ pub(crate) fn join(
         shown: None,
         sessions: Sessions::default(),
     });
+    if let Some(name) = name {
+        let why = RelayClose::Superseded.to_string();
+        logs::link_ended(&name, &instance, &why, home.monitors.len());
+    }
     Ok(superseded)
 }
 
@@ -98,6 +107,7 @@ pub(crate) fn leave(linked: &mut Option<Home>, connection: u64) -> Option<Left> 
     let at = home.at(connection)?;
     let left = Left {
         key: home.key,
+        instance: home.monitors[at].instance,
         name: home.named(at),
         still: home.monitors.len() - 1,
     };
@@ -145,9 +155,31 @@ impl Home {
         shown.map_or_else(|| self.key.fingerprint(), |shown| shown.name.clone())
     }
 
-    /// Every linked monitor's connection.
-    pub(crate) fn connections(&self) -> impl Iterator<Item = u64> + '_ {
-        self.monitors.iter().map(|each| each.connection)
+    /// The monitor instance the linked monitor on `connection` stated, if
+    /// it is one of this home's.
+    pub(crate) fn instance_of(&self, connection: u64) -> Option<MonitorInstance> {
+        self.at(connection).map(|at| self.monitors[at].instance)
+    }
+
+    /// Every linked monitor's connection, told to close for `reason`, with
+    /// the monitor instance it stated.
+    pub(crate) fn orders(
+        &self,
+        reason: RelayClose,
+    ) -> impl Iterator<Item = (u64, (RelayClose, MonitorInstance))> + '_ {
+        let order = move |each: &Monitor| (each.connection, (reason, each.instance));
+        self.monitors.iter().map(order)
+    }
+
+    /// Every link of the home closes for `why`: one "link ended" record
+    /// for each, the first to join first, each counting those after it as
+    /// still linked (G3).
+    pub(crate) fn closing(&self, why: &str) {
+        let name = self.name();
+        for (at, each) in self.monitors.iter().enumerate() {
+            let still = self.monitors.len() - 1 - at;
+            logs::link_ended(&name, &each.instance, why, still);
+        }
     }
 
     /// What the screen shows of the home, which it counts and never tells
@@ -543,12 +575,17 @@ mod tests {
         home.monitor(2).unwrap().shown = Some(shown("second"));
         assert_eq!(home.name(), "second");
         assert_eq!(home.name_of(2).as_deref(), Some("second"));
-        assert_eq!(home.connections().collect::<Vec<_>>(), [1, 2]);
+        let orders: Vec<_> = home.orders(RelayClose::Cut).collect();
+        let cut = |monitor| (RelayClose::Cut, instance(monitor));
+        assert_eq!(orders, [(1, cut(1)), (2, cut(2))]);
+        assert_eq!(home.instance_of(2), Some(instance(2)));
+        assert_eq!(home.instance_of(3), None);
 
         assert!(leave(&mut linked, 3).is_none());
         let left = leave(&mut linked, 2).unwrap();
         let (key, name, still) = (left.key, left.name.as_str(), left.still);
         assert_eq!((key, name, still), (hub(0x11), "second", 1));
+        assert_eq!(left.instance, instance(2));
         assert_eq!(join(&mut linked, hub(0x11), 4, instance(1)), Ok(Some(1)));
         let left = leave(&mut linked, 4).unwrap();
         assert_eq!((left.name, left.still), (hub(0x11).fingerprint(), 0));

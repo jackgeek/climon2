@@ -141,7 +141,7 @@ hold the numbers the scenarios quote.
 | PAIR-05 | A stand-in dialler without the PIN runs pairing. A stand-in relay without the PIN accepts a hub monitor's pairing. | The dialler receives the relay's share and never a confirmation, because the hub monitor confirms first. Neither stand-in receives anything that tests more than one guess per run, and the PIN's digits never cross the wire. | P2, T16 | Link, Fault |
 | PAIR-06 | The on-path proxy edits either opening message, swaps the two roles' messages, or splices the shares of two runs. | Pairing fails, counts as an attempt and pins nothing on either side. | P3, T17 | Link, Fault |
 | PAIR-07 | Stop the hub monitor after the relay has verified its confirmation and before its first pinned-key handshake. | The relay consumed the invitation and keeps an entry its user can forget. The hub monitor never reported "paired". | P20 | Link, Pair, Fault |
-| PAIR-08 | Mint while a hub monitor is linked, and while on hold. Let the invitation fail, expire and be cancelled. Then pair a second hub monitor successfully. | Minting and an unsuccessful invitation change nothing: the link stays up, or the hold stays. A successful pairing lifts a hold and closes the current link with "replaced by a newly paired hub monitor". The relay then admits only the new hub monitor until it links or 30 seconds pass. The displaced one stays remembered and afterwards gets the ordinary busy refusal. | U10-12 | Link, Pair |
+| PAIR-08 | Mint while a hub monitor is linked, and while on hold. Let the invitation fail, expire and be cancelled. Then pair a second hub monitor successfully. | Minting and an unsuccessful invitation change nothing: the link stays up, or the hold stays. A successful pairing lifts a hold and closes every link connection that is up with "replaced by a newly paired hub monitor". The relay then admits only the newly paired hub home until one of its monitors links or 30 seconds pass. The displaced one stays remembered and afterwards gets the ordinary busy refusal. | U10-12 | Link, Pair |
 | PAIR-09 | Pair with a relay already remembered. Pair again with a relay that forgot this hub monitor. Pair when the relay's suggested name is taken. Run `pair` with a PIN that is not 8 digits, a `--name` already in use, and a full store of 64 relays. Fill the relay's 64 remembered hub monitors and pair a 65th. | A known relay's record is replaced and keeps the user's name and address. Pair again asks only for the PIN. The dialog refuses a taken name and asks for another; the command takes the first free suffix and says so. The three bad inputs fail with 125 before anything is dialled, so no attempt is spent. A full relay refuses the new pairing with an explicit message. | D9-10, CM11-14, LM4 | Contract, Monitor, Pair |
 | PAIR-10 | Run `c2 monitor pair` with stdin a terminal and with stdin a pipe. Try to supply a PIN by flag, environment variable and setting. | With a terminal it prompts `PIN: ` on stderr and echoes the typing. Otherwise it reads one line from stdin. No flag, variable or setting carries a PIN. The address the user gives is used as typed and remembered, never checked against the invitation's hint. | P13-14, D6, CM10 | Contract, Pair |
 
@@ -156,7 +156,7 @@ hold the numbers the scenarios quote.
 | SEC-05 | While a hub monitor is linked, open unauthenticated connections up to and past the limit of 8, hold each open, and forge an opening refusal on a new dial. | The established link is never cut or delayed. The ninth connection is refused at once, and each held one is closed at 30 seconds. A forged refusal costs the dialler one dial and nothing else. | T5, V19, LM8 | Link, Relay, Fault |
 | SEC-06 | Move the relay to another address and port and edit the address on the hub monitor. Put a different relay at the remembered address. Link successfully through a second address. | The moved relay links with no PIN. The different relay fails the handshake and the record is unchanged. A link that succeeds on a different address replaces the stored one. An address is never evidence of identity. | T13-14, ST12 | Link, Pair, Fault |
 | SEC-07 | As a second local user on either machine, read `links/`, the logs and the runtime directory, and connect to the relay's listener. | Every file and folder climon2 creates there is owner-only, so none can be read. T6's owner-only config files are these: a configuration file the user wrote is theirs to protect (owner decision on [#515](https://github.com/jackgeek/climon2/issues/515), 2026-11-29). The listener gives that user no more than SEC-04 and SEC-05 give any network attacker. | T6 | Pair, Fault |
-| SEC-07-W | On Windows, as a second account that is not an administrator, open `links/`, each file in it, the relay's log and the links status file, and connect to the relay's listener. | Every open is denied. The listener gives that account no more than SEC-04 and SEC-05 give any network attacker. | T6, M48, M119 | Contract, Pair |
+| SEC-07-W | On Windows, as a second account that is not an administrator, open `links/`, each file in it, the relay's log and each hub monitor's status folder, status file and lock in `links/status/`, and connect to the relay's listener. | Every open is denied. The listener gives that account no more than SEC-04 and SEC-05 give any network attacker. | T6, M48, M119 | Contract, Pair |
 | SEC-08 | Run the link code against published and frozen known answers: the published CPace vectors for ristretto255 with SHA-512, a published Noise `IK_25519_ChaChaPoly_SHA256` vector, and climon2's own frozen vectors for the pairing key schedule and for binding the opening exchange into both key exchanges. | The link code produces the expected bytes exactly. Replacing or upgrading a cryptographic crate cannot change them unnoticed. | T12, W1 | Link |
 | SEC-09 | Pair with a stolen invitation before its owner does, then let the owner try. Forget a hub monitor on the relay, then dial with its key. | The first pairing consumes the invitation and the relay shows who paired, by name and fingerprint. The owner's attempt fails. A forgotten key gets only "not paired". | T8, T10-11 | Link, Pair |
 | SEC-10 | Run every Relay and Pair scenario. | The [blanket checks](#blanket-checks) pass. | T18, P26, R16-17, ST1, ST4 | Relay, Pair |
@@ -241,12 +241,48 @@ hold the numbers the scenarios quote.
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
 | STO-01 | Pair, then read `links/` on each machine. Kill each program during a write. | The relay holds `relay-identity.json` and `hub-monitors.json`; the hub monitor holds `relays.json`, with the specified fields. Private keys are plain owner-only files. A write goes to a temporary file and is renamed, so an interrupted write leaves the old file or the new one. | ST2-5 | Contract, Pair, Fault |
-| STO-02 | Damage each store file, and remove the relay's identity. Run every link command, the monitor and the relay. | A damaged file is an explicit error and never read as empty. Every link command fails with 125 and says why. A missing identity is created only on a relay's first start; with a new identity, every hub monitor sees a different relay and must pair again. | ST5, CM20 | Contract, Relay, Fault |
+| STO-02 | Damage each store file, make each one unreadable, and remove the relay's identity. Run every link command, the monitor and the relay. | A damaged file is an explicit error and never read as empty. Every link command fails with 125 and says why. A file whose open or read failed is an [unreadable store](../../../../GLOSSARY.md#monitor-links), not a damaged one: every link command fails with 125, naming the file and the operating system's error, and a relay does not start. A missing identity is created only on a relay's first start; with a new identity, every hub monitor sees a different relay and must pair again. | ST5, CM20, [#778](https://github.com/jackgeek/climon2/issues/778) items 1-2 | Contract, Relay, Fault |
 | STO-03 | Forget a hub monitor on the relay while it is linked, and while it is offline. | A live link closes at once with "hub monitor forgotten". An offline hub monitor gets "not paired" on its next dial. Either way every running monitor of its home stops redialling, and the record is kept, shown as `Pair again`. | ST8, W11 | Link, Pair |
 | STO-04 | Forget a relay on the hub monitor while linked, while the relay is unreachable, and by command with no monitor running. | The hub monitor deletes its record and its keypair for that pairing. A live link closes with "forgotten by the hub monitor" and the relay drops its entry. Otherwise the relay keeps a stale entry that links nothing, until its user forgets it. | ST9, P18, CM16 | Monitor, Pair, Fault |
-| STO-05 | Start two monitors in one home and open both links dialogs. Pair, edit, disconnect, reconnect and forget from one dialog and by command. Leave an edit form open in one while renaming in the other, then submit an address change. Act on a relay forgotten meanwhile. | Both monitors have the full dialog and the ordinary status strip. Each follows every change within one second and applies it to its own link. The form writes only the fields its user changed. The act on the forgotten relay is refused as no longer remembered. No `links/monitor.lock` is made. | M1, M6, M7, M8 | Monitor, Pair |
+| STO-05 | Start two monitors in one home and open both links dialogs. Pair, edit, disconnect, reconnect and forget from one dialog and by command. Leave an edit form open in one while renaming in the other, then submit an address change. Act on a relay forgotten meanwhile. Reconnect, by command and from one dialog, a relay both monitors wait to dial again after a lost link, and one they are linked to that is lost later. Start a monitor after a reconnect. Edit the address of a relay while a monitor dials the old one, and while it is linked. | Both monitors have the full dialog and the ordinary status strip. Each follows every change within one second and applies it to its own link. The form writes only the fields its user changed. The act on the forgotten relay is refused as no longer remembered. No `links/monitor.lock` is made. Each reconnect raises the record's `reconnects` counter, and a record without it reads as zero. Every monitor waiting to dial again has started its dial within one second of the store write, with its backoff not started afresh, whichever way the reconnect came; one linked uses it up, so a link lost later waits its backoff; one started later does not dial because of it. An address edit abandons a dial under way within one second and dials the new address; a linked monitor keeps its link. | M1, M6, M7, M8, [#776](https://github.com/jackgeek/climon2/issues/776) | Monitor, Pair |
 | STO-06 | With a monitor running, pair, forget and disconnect by command. Pair by command with no monitor running, then start one. | Every running monitor notices each change: it dials the new relay and closes its own link with the forgotten or disconnected relay. A pairing command completes the first handshake, closes that link with "hub monitor disconnected" and leaves the record connected, so the next monitor dials it. | ST14-15 | Pair |
-| STO-07 | List pairings on both sides. | Each side shows the other's name, fingerprint, pairing date and when it last linked. The hub monitor also shows the address and link state. The relay shows the name each hub monitor suggested and offers no rename. | ST7 | Monitor, Relay |
+| STO-07 | List pairings on both sides. Link a hub monitor with the stored last-linked time absent, a minute old, and more than a minute old. | Each side shows the other's name, fingerprint, pairing date and when it last linked. The hub monitor also shows the address and link state. The relay shows the name each hub monitor suggested and offers no rename. On the hub, the last-linked time is when a monitor of the home last established a link, to within a minute: a link-up writes it only when the stored value is more than a minute old, or absent, and every display shows the store's value. | ST7, [#786](https://github.com/jackgeek/climon2/issues/786) | Monitor, Relay |
+| STO-08 | Under running monitors, one relay linked and one waiting to redial, damage the store, then make it unreadable, storing a change while each lasts. Start a monitor on a store it can't read. Remove the store for one look, and for two. | Every linked relay stays linked and every waiting one keeps dialling on its last-known record. At the first good look the change stored meanwhile is followed. The log has one warning when looks start failing and one line when they recover, however many looks fail. A monitor started on the store has no relays, keeps looking and picks them up at its first good look. A store missing for one look ends no link; one missing for two ends them. | [#778](https://github.com/jackgeek/climon2/issues/778) items 3-5 | Monitor, Fault |
+| STO-09 | Refuse the store's writes. On the hub, let a link thread write the last-linked time and the forgotten-by-relay mark, then pair, forget, disconnect, reconnect and edit an address. On the relay, link a remembered hub monitor, then pair a new one. | A write a link thread makes never costs a link: the refusal is logged and the thread carries on. A write the user asked for fails with the error, naming the file. A relay whose link-up write of the last-linked time and the hub monitor's name is refused logs it and keeps the link; its remembered pane shows the older day and name until the next link-up. A refused write while pairing fails the pairing. | [#778](https://github.com/jackgeek/climon2/issues/778) items 7-8 | Relay, Monitor, Fault |
+
+A store's file has three outcomes when it is there
+([#787](https://github.com/jackgeek/climon2/issues/787)): it is read; it is
+damaged, when it was opened and found wrong; or it is unreadable, when the
+open or the read itself failed. The two failures are told apart by what was
+observed, never by an error code, and neither is read as an empty store. On
+Windows a read that another program's hold on the file refuses is tried
+again for one second first
+([ADR 0013](../../../adr/0013-windows-link-security.md), decision 3). No
+test waits out that second to prove it: the bound is proven on a clock the
+tests move, and each test makes its own unreadable file.
+
+Each monitor reads the store in one place
+([#788](https://github.com/jackgeek/climon2/issues/788)): a watcher looks
+every quarter second, and at once after the monitor's own writes, and
+publishes each good look as a whole snapshot that its link threads read. A
+failed look publishes nothing, so no link thread ends because of the store.
+STO-08 is built at the Monitor and Fault layers, each failure made by the
+test on a links' clock it moves; that a store missing for exactly one look
+ends nothing is proven on the watcher itself, since no test can make a file
+missing for exactly one look. STO-09 is built at the Relay layer for the
+relay's half, and at the Monitor and Fault layers for the hub's
+([#789](https://github.com/jackgeek/climon2/issues/789)): a refused
+last-linked write is logged and keeps the link, and a refused
+forgotten-by-relay mark is logged and tried again a minute later on a
+links' clock the test moves. The hub's writes are refused by a folder
+standing where the store's lock belongs, so reads still succeed.
+
+While looks fail, the links dialog and the status strip say so, naming the
+file and the error: at once for a damaged store, and once looks have failed
+for five seconds on the links' clock for an unreadable one. The first good
+look clears it. It is no link state
+([#789](https://github.com/jackgeek/climon2/issues/789); resolution
+[#778](https://github.com/jackgeek/climon2/issues/778), item 6).
 
 ## Relay interface
 
@@ -281,7 +317,7 @@ hold the numbers the scenarios quote.
 | CMD-01 | Run each `c2 monitor` verb by its full name and one-letter shortcut, bare `c2 monitor`, and an unknown verb. | Each verb works under both spellings. The bare command still starts the monitor. An unknown verb is a usage error with status 2. | CM6 | Contract, Pair |
 | CMD-02 | Run `edit` with a name, an address, both and neither. Name a relay by exact name, by fingerprint prefix, ambiguously, and where one relay's name is another's fingerprint prefix. Use a host name as an address and change what it resolves to. | `edit` needs at least one flag. A relay is its exact name or an unambiguous fingerprint prefix, and the name wins a clash. No match, or several, fails with 125 and lists the matches. A host name is resolved at each dial. | CM7-9 | Contract, Pair |
 | CMD-03 | Run `edit`, `disconnect`, `reconnect` and `forget` with and without a monitor running, including when nothing would change, and `reconnect` on a relay showing `Pair again`. | Each returns once the store is written, dials nothing and prints nothing. A command that changes nothing exits 0. `forget` asks nothing. `reconnect` on `Pair again` fails with 125 and says to pair. | CM16-19 | Contract, Pair |
-| CMD-04 | Run `c2 monitor list` and `list --json` with a monitor holding the links, with none, and with a stale status file left behind. | The columns are NAME, STATE, VERSION, ADDRESS, LAST LINKED and FINGERPRINT; JSON adds the pairing date and the reason a link is down. Live state comes from an owner-only status file, trusted only while a monitor holds the links lock. Otherwise STATE shows what the store knows and the rest show `-`. | CM21-23 | Contract, Pair |
+| CMD-04 | Run `c2 monitor list` and `list --json` with two monitors in different states, with one killed outright, with one suspended, with a relay disconnected, with none running, with a running monitor's status file of another version or damaged, with two `list` runs at once, and with an earlier build's `links/links-status.json` and `links/monitor.lock` left behind. | The columns are NAME, MONITOR, STATE, VERSION, ADDRESS, LAST LINKED and FINGERPRINT. Each running monitor gives each relay a row of its own, by process ID, with its own state, release and reason, derived by the monitors' display function from its status file; a monitor with no report yet shows `Dialling`. A killed monitor gives no row. A relay the store marks, and every relay while none runs, has one row with `-` under MONITOR. A monitor whose file is more than 15 seconds old, on a clock the test moves, shows `Not responding` and `-` for VERSION. A file of another version shows `-` for STATE; a damaged one `-` for STATE and MONITOR, with one warning in the CLI log, and `list` exits 0. `list` deletes no file and never takes a lock, and two runs never show each other. JSON keeps each relay's store fields, its `state`, `version` and `why` only what the store says, and adds `monitors` of `{pid, instance, state, version, why}`. The earlier build's files are ignored. | CM21-23 | Contract, Pair |
 
 ## Records and secrets
 
@@ -289,10 +325,10 @@ hold the numbers the scenarios quote.
 |---|---|---|---|---|
 | LOG-01 | Run a relay, a hub monitor and each link command, then read the logs. | The relay writes one general log per run under a `relay` role. The hub monitor's link records are in its monitor log and each command's in the CLI's general log. The existing level, size cap and seven-day deletion apply unchanged. | R1-2 | Relay, Pair |
 | LOG-02 | Produce more than 200 events on a relay across midnight, then restart it. | Every events-pane line is also an INFO record. The pane keeps the last 200 lines, starts empty on every start, and shows local `HH:MM:SS`, with the date on lines from an earlier day. The log stays UTC. | R4-5 | Relay |
-| LOG-03 | Do everything a relay records: start, stop, each invitation outcome, a failed attempt, link up and ended, each refusal, cut, accept, forget, a violation, an upgrade restart. Open, control and kill sessions from the hub monitor. | Each has its INFO record with the specified fields. Session activity is recorded by session id only: streams opened and closed, control gained and lost, and Kill requests. | R6-7 | Relay, Pair |
-| LOG-04 | Flood the relay with connections that fail before authentication. Redial repeatedly from a refused hub monitor, and repeat one violation. | Unauthenticated failures are counted, with at most one summary line a minute and individual lines only at DEBUG. A repeated refusal or violation is recorded once, then counted until the reason changes or that hub monitor links. Failed pairing attempts stay individual. | R8-9 | Relay, Fault |
+| LOG-03 | Do everything a relay records: start, stop, each invitation outcome, a failed attempt, link up and ended, each refusal, cut, accept, forget, a violation, an upgrade restart. Open, control and kill sessions from the hub monitor. | Each has its INFO record with the specified fields. Session activity is recorded by session id only: streams opened and closed, control gained and lost, and Kill requests. A record about one connection also carries `monitor` and the counts that [HOME-11](#monitors-sharing-a-home) gives. | R6-7, G1-G3 | Relay, Pair |
+| LOG-04 | Flood the relay with connections that fail before authentication. Redial repeatedly from a refused hub monitor, and repeat one violation. | Unauthenticated failures are counted, with at most one summary line a minute and individual lines only at DEBUG. A repeated refusal or violation is recorded once, then counted until the reason changes or that hub monitor links. Refusals are counted for the hub home and the reason, as [HOME-11](#monitors-sharing-a-home) says, with `Relay full` among the reasons. Failed pairing attempts stay individual. | R8-9, G4 | Relay, Fault |
 | LOG-05 | Start a relay, end a link, run it idle past 24 hours, and fill its log to the cap. | The effective `relay.limits` and release constants are logged once at start. Each ended link leaves one line of counters. A "still running" record is written every 24 hours. Reaching the cap is said once in the events pane. The screen shows neither limits nor counters. | R10-13 | Relay, Fault |
-| LOG-06 | On the hub monitor, pair, link after several failed dials, lose the link, and use each link action. | INFO records cover pairing results, link up with the number of dials, link ended with its reason, the first failed dial after a loss, each action and each violation. Later failed dials appear only at DEBUG. Each ended link leaves one line of counters. | R14-15 | Monitor, Pair |
+| LOG-06 | On the hub monitor, pair, link after several failed dials, lose the link, and use each link action. | INFO records cover pairing results, link up with the number of dials, link ended with its reason, the first failed dial after a loss, each action and each violation. Later failed dials appear only at DEBUG. Each ended link leaves one line of counters. Each monitor also writes the first 8 hexadecimal digits of its monitor instance ID once when it starts, and records a `Relay full` refusal as it records the others ([HOME-11](#monitors-sharing-a-home)). | R14-15, G5 | Monitor, Pair |
 | LOG-07 | Link with stand-ins whose suggested names hold control characters, escape sequences and more than the fixed length. | Each name is logged and shown with control characters removed and cut to the fixed length. Arguments, working directories, environment values, session content and copied text appear in no log at any level. | R16, R18 | Monitor, Relay, Fault |
 
 ## Hostile relay
@@ -325,6 +361,7 @@ which are not the keys of [Sources](#sources):
 | M | [The pairing store and links dialog with several monitors](https://github.com/jackgeek/climon2/issues/685) |
 | R | [Link revision 1 for several monitors of one hub home](https://github.com/jackgeek/climon2/issues/687) |
 | V | [The relay's dashboard with several monitors of one hub home](https://github.com/jackgeek/climon2/issues/688) |
+| G | [What the relay and monitors log with several monitors linked](https://github.com/jackgeek/climon2/issues/689) |
 
 A [linked monitor](../../../../GLOSSARY.md#monitor-links) is one monitor
 of a hub home, as a relay sees it. Up to 8 link with one relay, and the
@@ -337,10 +374,14 @@ and Relay layers, each with a
 | HOME-01 | Run two monitors of one home against a relay with sessions. Open the same session in both. Take control from each in turn; type, resize, kill and delete from each. | Both list the relay's sessions. Each has its own client instance on the session's daemon. The most recent takeover wins, and every action works from either monitor as for a local session. | A11, parity, control | Monitor, Pair |
 | HOME-02 | While one monitor controls a remote session, exit a second, kill a third outright and suspend a fourth. Then start a new monitor. | The controlling monitor is unaffected and the relay stays linked. The relay leaves only the ended connection's client instances. The new monitor links with no PIN. | A3, A9, A10 | Pair, Fault |
 | HOME-03 | Exchange Hello in both directions. Send a Hello without the Monitor instance field. | Hello ends with 16 bytes of monitor instance, with no length prefix, matching the documented example. A monitor sends the same random value on every dial; the relay sends zeros, which the hub monitor ignores. A Hello without the field is a protocol violation. | R1-R4, R9 | Link, Contract |
-| HOME-04 | Redial from one monitor instance with the on-path proxy holding its old connection open. Dial from a second instance. Link 8, dial a ninth, then end one. With 8 linked, redial one of them. Dial while not paired, on hold and busy. | The same instance supersedes its old connection with reason 9; a different one joins. The ninth is refused with reason 10, shows `Relay full` and redials every 60 seconds, then links once one leaves. The redial at 8 supersedes and is not refused. The checks run: not paired, on hold, busy, supersede, full. | A1, A2, A4, R5, R6 | Link, Relay, Fault |
-| HOME-05 | Exhaust `relay.limits` from one monitor, then open a stream from another. From a stand-in, advertise and queue control traffic past the per-connection bounds on one connection while another is linked. | The second monitor's stream is refused and shows `Awaiting resources` in that monitor only. The 128 advertised sessions, the control queue bounds, the largest record and stream credit apply to each connection separately. | A5, A6 | Link, Pair, Fault |
+| HOME-04 | Redial from one monitor instance with the on-path proxy holding its old connection open. Dial from a second instance. Link 8, dial a ninth, then end one. With 8 linked, redial one of them. Dial while not paired, on hold and busy. | The same instance supersedes its old connection with reason 9; a different one joins. The ninth is refused with reason 10, shows `Relay full` and redials every 60 seconds, then links once one leaves; its reason names `c2 monitor list`. The redial at 8 supersedes and is not refused. The checks run: not paired, on hold, busy, supersede, full. | A1, A2, A4, R5, R6 | Link, Relay, Fault |
+| HOME-05 | Exhaust `relay.limits` from one monitor, then open a stream from another. From a stand-in, advertise and queue control traffic past the per-connection bounds on one connection while another is linked. | The second monitor's stream is refused and shows `Awaiting resources` in that monitor only, its reason naming `c2 monitor list`. The 128 advertised sessions, the control queue bounds, the largest record and stream credit apply to each connection separately. | A5, A6 | Link, Pair, Fault |
 | HOME-06 | With several monitors linked: cut, forget, stop, restart for an upgrade, and pair anew. Dial from every monitor while on hold. Dial from a second hub home while one connection is up, and during a new pairing's reservation. | Each act closes every connection of the hub home with its reason. A hold refuses them all. The other hub home is refused as busy while at least one connection is up. The reservation admits every monitor of the newly paired home and nobody else. | A7, A8, R7 | Relay, Pair |
 | HOME-07 | Drive the relay with one, two and eight linked monitors. Open and control sessions from several. End them one by one. Open the stop box. | The status bar, detail row, session marks with their digit, remembered pane, event lines and stop box read as V1 to V8 specify. With one monitor every text is today's. `Link lost, waiting for` shows only when the last one ends. No monitor is told from another. | V1-V8, A9 | Relay |
+| HOME-08 | Pair from one monitor's dialog with two running, and by command with none. Close every monitor, then start one. Pair again while two are linked. Link from several monitors in turn. | The pairer reports `paired` after its own first pinned-key handshake, then every running monitor dials. The monitor started later links with no PIN. After pairing again both redial at once, not after 60 seconds, and the name and address are kept. `last_linked_at` is when a monitor of the home last linked, to within a minute, and never moves backwards; every monitor and `c2 monitor list` show the same last-linked day. | M2, M3, M4, [#786](https://github.com/jackgeek/climon2/issues/786) | Pair |
+| HOME-09 | Forget the home on the relay while several monitors are linked, and while one is in backoff and none is linked. Start a monitor afterwards. Mark the record while a monitor is linked. Pair again. | Every monitor shows `Pair again` and stops redialling within one second of the first learning it, including the one in backoff and the one started later. A linked monitor keeps its link when another marks the record, shows `Pair again`, logs one warning, and stops for good when the relay's Close arrives. The new pairing clears it for all. | M5, [#782](https://github.com/jackgeek/climon2/issues/782) | Monitor, Pair, Fault |
+| HOME-11 | Link and end several monitors, cut, forget, refuse a ninth repeatedly, open and control sessions, pair again, and read both logs. | Per-connection records carry `monitor`, the first 8 hexadecimal digits of the monitor instance, and link up and ended carry the count linked. Paired, forgotten, cut, hold and "relay link lost" are one record per hub home. A repeated refusal is counted per hub home and reason. Each monitor logs its instance once at start. | G1-G7 | Relay, Pair |
+| HOME-12 | With a relay linked, disconnect and reconnect it between two looks. Forget a relay and pair it again within one look; then forget one in one look and pair it again in a later one. | The relay stays linked and shown as Linked. A relay forgotten and paired again within one look is dialled at once with the new keypair, its backoff started afresh. One forgotten in one look and paired in a later one is dialled by a new link thread while the old one may still be closing. | [#775](https://github.com/jackgeek/climon2/issues/775) item 7, [#785](https://github.com/jackgeek/climon2/issues/785) items 1-2 | Monitor |
 
 Built so far: HOME-04 at its three layers, HOME-05 at the Link layer, and
 HOME-06 and HOME-07 at the Relay layer
@@ -355,23 +396,104 @@ monitors of one climon2 home play HOME-01 at the Monitor and Pair layers,
 HOME-02, HOME-05 and HOME-06 at the Pair layer, and the part of LIM-09 that
 says no other monitor of the home is told of a refused stream. The M
 decisions also rewrite STO-05 and amend STO-03 and STO-06, in
-[Pairing store](#pairing-store).
+[Pairing store](#pairing-store). A pairing belongs to the home
+([#710](https://github.com/jackgeek/climon2/issues/710)), so packaged
+monitors play HOME-08 and HOME-09 at the Pair layer. The dialog pairing of
+HOME-08, with two monitors running, is the one STO-05 makes.
 
-Not built yet: HOME-02 at the Fault layer. CMD-04 keeps the wording the
-holding monitor gave it until
-[#712](https://github.com/jackgeek/climon2/issues/712) rewrites it. No
-monitor writes `links/links-status.json` any more, so until then `c2
-monitor list` gives only what the store knows: `Disconnected` or `Pair
-again`, and no state or release for a relay that is connected.
+HOME-11 is built at the Relay and Pair layers
+([#714](https://github.com/jackgeek/climon2/issues/714)), and with it the G
+decisions amend LOG-03, LOG-04 and LOG-06 in
+[Records and secrets](#records-and-secrets). In the relay's log, every
+record about one connection has a `monitor` field:
 
-STO-05 says each monitor follows a change within one second. No test
-measures that second on a clock. Each monitor reads the store again every
-quarter of a second, which unit tests of the monitor library show, and the
-packaged tests wait for each effect without a time bound. A dial that is
-under way is not interrupted: a change stored during one is applied when
-the dial ends, at most 10 seconds later. Abandoning that dial within one
-second of a forget or a disconnect is not built yet
-([#762](https://github.com/jackgeek/climon2/issues/762)).
+- "relay link up" also has `monitors`, the number of monitors linked now.
+- "relay link ended" has `why`, and `monitors`, the number still linked.
+- "relay link counters" and the session records have it too, and so does
+  the record of an events-pane line that is about one connection.
+
+A cut, a forget and a new pairing that replaces the link each write their
+one record for the hub home, then one "relay link ended" for each
+connection they closed. The daily "relay still running" record gives the
+number of linked monitors in `links`, as in `linked to laptop, 2 monitors`.
+The Relay layer plays eight monitors with stand-ins and refuses a ninth.
+The Pair layer runs three packaged monitors of one home, and checks that
+the digits each wrote in its own log are the ones the relay wrote of its
+connection.
+
+HOME-12's second half, a relay forgotten and paired again, is built at the
+Monitor layer ([#788](https://github.com/jackgeek/climon2/issues/788)). Its
+first half is built there too
+([#789](https://github.com/jackgeek/climon2/issues/789)): a relay's link
+thread is the only writer of its live state, and every display is one pure
+function of the record as last read and the thread's last report, so a
+disconnect and a reconnect that the roster sees and the link thread does
+not leave the relay shown as Linked. The roster's own look is driven by
+hand, so no clock bounds it. HOME-09's linked monitor that keeps its link
+on the mark is built at the Monitor layer.
+
+HOME-02 is built at the Fault layer too
+([#763](https://github.com/jackgeek/climon2/issues/763)). The monitor
+killed outright and the one suspended are the faults: a kill signal, or
+`TerminateProcess` on Windows, and a stop signal, or every thread
+suspended on Windows. The relay's clock and every monitor's links' clock
+stand still from before each process starts, so the suspended monitor's
+last unit is heard at 0. With the relay's clock at 14.999 seconds its log
+shows both remaining links kept, and the controlling monitor types; at 15
+seconds the relay ends the silent link alone, with one monitor still
+linked. A release archive has no hook, and there the loss is only waited
+for.
+
+Each running monitor writes its own status file in `links/status/`
+([#792](https://github.com/jackgeek/climon2/issues/792)): its process ID,
+its monitor instance ID and what each relay's link thread last reported,
+typed, rewritten on every change and otherwise every 5 seconds, proven on a
+clock the test moves at the Monitor layer. A starting monitor deletes a
+killed monitor's files, and a monitor that leaves cleanly leaves none.
+
+CMD-04 is built at the Contract layer, where the test writes each status
+file and holds each lock, and at the Pair layer
+([#793](https://github.com/jackgeek/climon2/issues/793)). `list` tests each
+lock with a shared try-lock, a mode the platform lock gained, so it never
+takes a monitor's lock and two runs never take each other for a monitor.
+The 15-second bound is proven at the Contract layer on a clock the test
+moves; at the Pair layer a suspended monitor shows `Not responding` once 15
+seconds have passed. The reasons with `Relay full` and with `Awaiting
+resources` from the relay's budget name `c2 monitor list`, checked at the
+Monitor layer for HOME-04 and HOME-05.
+
+HOME-09 is built at the Fault layer too: a link peer stand-in plays the
+relay, so the test decides when its Close comes, and the test marks the
+record as the monitor answered "not paired" does. The linked monitor keeps
+its link, shows `Pair again` and logs one warning; when the stand-in closes
+the link as "not paired" it ends and the monitor dials no more. Like the
+other Fault rows it runs on Linux and macOS.
+
+STO-05 and HOME-09 say each monitor follows a change within one second.
+Each monitor's watcher reads the store again every quarter of a second on a
+clock of its own, and its link threads act on each new look at once: while
+a link is up, while it waits to dial again, and while a dial is under way
+([#762](https://github.com/jackgeek/climon2/issues/762),
+[#788](https://github.com/jackgeek/climon2/issues/788)). A link thread has
+no wait of its own between looks. The second is proven at the Monitor layer
+on clocks the test moves: the watcher's clock and the links' clock both
+stand still, so no look comes and no backoff ends by themselves. The test
+stores a reconnect, sees no dial, moves the watcher's clock on by one
+second, and the waiting monitor then dials. In the packaged tests the
+watcher runs in real time, and the links' clock stands still in a test
+build, so a wait of 60 seconds never ends and a dial that nobody answers
+never gives up. A monitor that then stops waiting, or abandons its dial,
+did so because of the change in the store. The packaged tests wait for each
+effect without a time bound ([Durations](#durations)).
+
+A reconnect reaches every monitor through the store alone
+([#790](https://github.com/jackgeek/climon2/issues/790)): it raises the
+relay's `reconnects` counter, and a link thread that waits to dial again and
+reads a new value dials at once, while one that is dialling or linked takes
+the value as used up. The links dialog's Reconnect writes the store as the
+command does, and wakes nothing inside its own monitor. A change of address
+abandons a dial under way to the old address, and leaves an established link
+alone.
 
 ## One link implementation
 

@@ -32,6 +32,7 @@ mod signals;
 #[cfg(unix)]
 mod temp_home;
 mod terminal;
+mod test_name;
 #[cfg(windows)]
 mod windows;
 
@@ -54,6 +55,7 @@ pub use terminal::InputTerminal;
 #[cfg(unix)]
 pub use terminal::harness_shell;
 pub use terminal::{Modes, Options, Terminal};
+pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{
     App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,

@@ -13,7 +13,7 @@ use crate::{
     down::{Behind, Label},
     supervisor::backoff,
 };
-use climon2_core::config::Backoff;
+use climon2_core::{config::Backoff, monitor_status::Cause};
 use climon2_link::{Ended, HubClose, HubLink, Link, Opening, RelayClose, Revisions};
 use std::time::Duration;
 
@@ -33,51 +33,84 @@ pub(crate) enum Pace {
     Never,
 }
 
-/// How one link connection to a relay ended: how the hub monitor goes on,
-/// why, as its rows' diagnostic and its log say it, and what its rows say
-/// while it is down (#199, item 2).
+/// How one link connection to a relay ended: its cause, as the monitor's
+/// status file gives it (#792), how the hub monitor goes on, why, as its
+/// rows' diagnostic and its log say it, and what its rows say while it is
+/// down (#199, item 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ending {
+    pub(crate) cause: Cause,
     pub(crate) pace: Pace,
     pub(crate) why: &'static str,
     pub(crate) label: Label,
 }
 
-const fn ending(pace: Pace, why: &'static str, label: Label) -> Ending {
-    Ending { pace, why, label }
+const fn ending(cause: Cause, pace: Pace, why: &'static str, label: Label) -> Ending {
+    Ending {
+        cause,
+        pace,
+        why,
+        label,
+    }
 }
 
 /// A dial that reached nothing, or an established link that ended with no
 /// Close.
-pub(crate) const LOST: Ending = ending(Pace::Backoff, "link lost", Label::LinkLost);
+pub(crate) const LOST: Ending =
+    ending(Cause::LinkLost, Pace::Backoff, "link lost", Label::LinkLost);
 /// The hub monitor's user disconnected the relay.
-pub(crate) const DISCONNECTED: Ending = ending(Pace::Never, "disconnected", Label::Disconnected);
+pub(crate) const DISCONNECTED: Ending = ending(
+    Cause::Disconnected,
+    Pace::Never,
+    "disconnected",
+    Label::Disconnected,
+);
 /// The relay no longer remembers this monitor: only a new pairing links
 /// them again.
 pub(crate) const NOT_PAIRED: Ending = ending(
+    Cause::NotPaired,
     Pace::Never,
     "the relay no longer remembers this monitor",
     Label::Disconnected,
 );
 /// The hub monitor's user forgot the relay (#507).
-pub(crate) const FORGOTTEN: Ending = ending(Pace::Never, "forgotten", Label::Disconnected);
+pub(crate) const FORGOTTEN: Ending = ending(
+    Cause::Forgotten,
+    Pace::Never,
+    "forgotten",
+    Label::Disconnected,
+);
 
 /// The relay shares no link revision with this monitor, and `behind` is
 /// the machine to upgrade (#508).
 pub(crate) const fn incompatible(behind: Behind) -> Ending {
-    ending(Pace::Slow, "incompatible", Label::Upgrade(behind))
+    ending(
+        Cause::Incompatible,
+        Pace::Slow,
+        "incompatible",
+        Label::Upgrade(behind),
+    )
 }
 
 /// How the relay's Close goes on.
 const RELAY_CLOSES: [(RelayClose, Ending); 10] = [
-    (RelayClose::Cut, ending(Pace::Slow, "cut", Label::OnHold)),
+    (
+        RelayClose::Cut,
+        ending(Cause::Cut, Pace::Slow, "cut", Label::OnHold),
+    ),
     (
         RelayClose::Stopping,
-        ending(Pace::Backoff, "relay stopping", Label::LinkLost),
+        ending(
+            Cause::RelayStopping,
+            Pace::Backoff,
+            "relay stopping",
+            Label::LinkLost,
+        ),
     ),
     (
         RelayClose::Restarting,
         ending(
+            Cause::RelayRestarting,
             Pace::Backoff,
             "relay restarting for an upgrade",
             Label::LinkLost,
@@ -86,23 +119,31 @@ const RELAY_CLOSES: [(RelayClose, Ending); 10] = [
     (RelayClose::NotPaired, NOT_PAIRED),
     (
         RelayClose::OnHold,
-        ending(Pace::Slow, "on hold", Label::OnHold),
+        ending(Cause::OnHold, Pace::Slow, "on hold", Label::OnHold),
     ),
-    (RelayClose::Busy, ending(Pace::Slow, "busy", Label::OnHold)),
+    (
+        RelayClose::Busy,
+        ending(Cause::Busy, Pace::Slow, "busy", Label::OnHold),
+    ),
     (
         RelayClose::Replaced,
-        ending(Pace::Slow, "replaced", Label::OnHold),
+        ending(Cause::Replaced, Pace::Slow, "replaced", Label::OnHold),
     ),
     (RelayClose::ProtocolViolation, VIOLATION),
     (RelayClose::Superseded, LOST),
     (
         RelayClose::Full,
-        ending(Pace::Slow, "relay full", Label::RelayFull),
+        ending(Cause::RelayFull, Pace::Slow, "relay full", Label::RelayFull),
     ),
 ];
 
 /// Either end found the other breaking the protocol.
-const VIOLATION: Ending = ending(Pace::Slow, "protocol violation", Label::LinkLost);
+const VIOLATION: Ending = ending(
+    Cause::ProtocolViolation,
+    Pace::Slow,
+    "protocol violation",
+    Label::LinkLost,
+);
 
 /// How the hub monitor's own Close goes on.
 const HUB_CLOSES: [(HubClose, Ending); 4] = [
@@ -111,7 +152,12 @@ const HUB_CLOSES: [(HubClose, Ending); 4] = [
     (HubClose::Forgotten, FORGOTTEN),
     (
         HubClose::Stopped,
-        ending(Pace::Never, "the monitor stopped", Label::Disconnected),
+        ending(
+            Cause::Stopped,
+            Pace::Never,
+            "the monitor stopped",
+            Label::Disconnected,
+        ),
     ),
 ];
 
@@ -126,6 +172,18 @@ pub(crate) fn ended(opening: &Opening, link: &HubLink) -> Ending {
         Link::Ended(Ended::Left(reason)) => find(&HUB_CLOSES, reason),
         _ => LOST,
     }
+}
+
+/// The ending a status file gives by its `cause`, and by `behind` for an
+/// incompatible one (#793): none for a cause this release does not know,
+/// or an incompatible one that names no machine to upgrade.
+pub(crate) fn caused(cause: Cause, behind: Option<Behind>) -> Option<Ending> {
+    if cause == Cause::Incompatible {
+        return behind.map(incompatible);
+    }
+    let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
+    let mut every = relays.chain(HUB_CLOSES.iter().map(|(_, ending)| *ending));
+    every.find(|ending| ending.cause == cause)
 }
 
 fn find<R: PartialEq>(table: &[(R, Ending)], reason: &R) -> Ending {
@@ -228,7 +286,7 @@ mod tests {
     /// starts that again.
     #[test]
     fn loss_07_a_refusing_relay_is_redialled_every_60_seconds_with_jitter() {
-        let slow = ending(Pace::Slow, "busy", Label::OnHold);
+        let slow = ending(Cause::Busy, Pace::Slow, "busy", Label::OnHold);
         let mut redial = Redial::new(STEADY_BACKOFF);
         redial.after(LOST, Duration::ZERO, 0);
         for _ in 0..3 {
@@ -272,64 +330,112 @@ mod tests {
     fn loss_07_and_sel_05_each_ending_has_its_pace_and_its_rows_label() {
         use Label::{Disconnected, LinkLost, OnHold, RelayFull};
         let paces = [
-            (RelayClose::Cut, Pace::Slow, "cut", OnHold),
+            (RelayClose::Cut, Cause::Cut, Pace::Slow, "cut", OnHold),
             (
                 RelayClose::Stopping,
+                Cause::RelayStopping,
                 Pace::Backoff,
                 "relay stopping",
                 LinkLost,
             ),
             (
                 RelayClose::Restarting,
+                Cause::RelayRestarting,
                 Pace::Backoff,
                 "relay restarting for an upgrade",
                 LinkLost,
             ),
             (
                 RelayClose::NotPaired,
+                Cause::NotPaired,
                 Pace::Never,
                 "the relay no longer remembers this monitor",
                 Disconnected,
             ),
-            (RelayClose::OnHold, Pace::Slow, "on hold", OnHold),
-            (RelayClose::Busy, Pace::Slow, "busy", OnHold),
-            (RelayClose::Replaced, Pace::Slow, "replaced", OnHold),
+            (
+                RelayClose::OnHold,
+                Cause::OnHold,
+                Pace::Slow,
+                "on hold",
+                OnHold,
+            ),
+            (RelayClose::Busy, Cause::Busy, Pace::Slow, "busy", OnHold),
+            (
+                RelayClose::Replaced,
+                Cause::Replaced,
+                Pace::Slow,
+                "replaced",
+                OnHold,
+            ),
             (
                 RelayClose::ProtocolViolation,
+                Cause::ProtocolViolation,
                 Pace::Slow,
                 "protocol violation",
                 LinkLost,
             ),
-            (RelayClose::Superseded, Pace::Backoff, "link lost", LinkLost),
-            (RelayClose::Full, Pace::Slow, "relay full", RelayFull),
+            (
+                RelayClose::Superseded,
+                Cause::LinkLost,
+                Pace::Backoff,
+                "link lost",
+                LinkLost,
+            ),
+            (
+                RelayClose::Full,
+                Cause::RelayFull,
+                Pace::Slow,
+                "relay full",
+                RelayFull,
+            ),
         ];
-        for (reason, pace, why, label) in paces {
-            let expected = Ending { pace, why, label };
+        for (reason, cause, pace, why, label) in paces {
+            let expected = Ending {
+                cause,
+                pace,
+                why,
+                label,
+            };
             assert_eq!(closed(reason), expected, "{reason:?}");
         }
         let ours = [
             (
                 HubClose::ProtocolViolation,
+                Cause::ProtocolViolation,
                 Pace::Slow,
                 "protocol violation",
                 LinkLost,
             ),
             (
                 HubClose::Disconnected,
+                Cause::Disconnected,
                 Pace::Never,
                 "disconnected",
                 Disconnected,
             ),
-            (HubClose::Forgotten, Pace::Never, "forgotten", Disconnected),
+            (
+                HubClose::Forgotten,
+                Cause::Forgotten,
+                Pace::Never,
+                "forgotten",
+                Disconnected,
+            ),
             (
                 HubClose::Stopped,
+                Cause::Stopped,
                 Pace::Never,
                 "the monitor stopped",
                 Disconnected,
             ),
         ];
-        for (reason, pace, why, label) in ours {
-            assert_eq!(left(reason), Ending { pace, why, label }, "{reason:?}");
+        for (reason, cause, pace, why, label) in ours {
+            let expected = Ending {
+                cause,
+                pace,
+                why,
+                label,
+            };
+            assert_eq!(left(reason), expected, "{reason:?}");
         }
         for link in [
             Link::Ended(Ended::Lost),
@@ -338,7 +444,7 @@ mod tests {
         ] {
             assert_eq!(ended(&Opening::Pending, &link), LOST);
         }
-        assert_eq!(LOST.label, LinkLost);
+        assert_eq!((LOST.cause, LOST.label), (Cause::LinkLost, LinkLost));
         // Only a newer relay can share no revision with this release, which
         // supports every one published.
         let theirs = Revisions::new(&[2]).unwrap();
@@ -346,11 +452,34 @@ mod tests {
         let ending = ended(&incompatible, &Link::Ended(Ended::Failed));
         let label = Label::Upgrade(Behind::Monitor);
         let expected = Ending {
+            cause: Cause::Incompatible,
             pace: Pace::Slow,
             why: "incompatible",
             label,
         };
         assert_eq!(ending, expected);
+    }
+
+    /// #793: every ending a link can end with is found again by the cause
+    /// a status file gives, and by the machine behind for an incompatible
+    /// one; an unknown cause, or an incompatible one naming no machine, is
+    /// none.
+    #[test]
+    fn every_ending_is_found_by_its_cause() {
+        let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
+        let mut every: Vec<_> = relays
+            .chain(HUB_CLOSES.iter().map(|(_, ending)| *ending))
+            .collect();
+        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN]);
+        for ending in every {
+            assert_eq!(caused(ending.cause, None), Some(ending), "{ending:?}");
+        }
+        for behind in [Behind::Relay, Behind::Monitor] {
+            let ending = incompatible(behind);
+            assert_eq!(caused(Cause::Incompatible, Some(behind)), Some(ending));
+        }
+        assert_eq!(caused(Cause::Incompatible, None), None);
+        assert_eq!(caused(Cause::Unknown, Some(Behind::Relay)), None);
     }
 
     /// REV-02 and K8 (#508): a relay that shares no link revision with

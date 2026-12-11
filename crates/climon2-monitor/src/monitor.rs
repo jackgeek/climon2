@@ -22,7 +22,7 @@ use crate::{
     registry::{self, ClientEvent, Kind, Offer, Recovery, Registry, Report, View},
     relayed::Relays,
     relays::{Paired, RelayView},
-    remote::{Dialling, Heard, LinkState, Links, Remote},
+    remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
     subject::Subject,
@@ -90,6 +90,11 @@ pub struct Inputs {
     /// and the waits before each redial (#504). A consumer gives the
     /// system's clock; a test can give one it moves itself.
     pub link_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the monitor's looks at its home's pairing store run on:
+    /// one every quarter second, so that it follows a change within one
+    /// second (#788). A consumer gives the system's clock; a test can give
+    /// one it moves itself, to hold that second on it.
+    pub look_clock: Arc<dyn Clock + Send + Sync>,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -146,7 +151,11 @@ pub const TICK: Duration = Duration::from_millis(20);
 /// moves its end. The grace costs time only while the report is late.
 const HANDOVER: Duration = Duration::from_millis(200);
 
+mod attending;
 mod copying;
+mod heard;
+mod input;
+mod leaving;
 mod linking;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
@@ -240,21 +249,17 @@ impl Monitor {
             filter,
             dispatch,
             link_clock,
+            look_clock,
         } = inputs;
         let prefix = config.escape_prefix();
         let hints = config.settings().show_key_hints;
         let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
-        let greeting = Greeting::starting(limits.library().wire_frame_bytes);
-        tracing::dispatcher::with_default(&dispatch, || greeting.record());
-        let dialling = Dialling {
-            greeting,
-            retry: limits.retry(),
-        };
         let links = Links::new(admission::link(&limits.library()));
-        let remote = Remote::start(&home, dialling, link_clock, &dispatch, links.clone())?;
-        let context = context(&home, load, &config, filter, (remote.streams(), links))?;
-        let supervisor = Supervisor::start(context, dispatch)?;
+        let clocks = (link_clock, look_clock);
+        let remote = remote(&home, limits, clocks, &dispatch, links.clone())?;
+        let relayed = (remote.streams(), links);
+        let supervisor = supervised(&home, load, &config, filter, relayed, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
         let model = limits.model();
@@ -346,6 +351,12 @@ impl Monitor {
     /// Every remembered relay, as the links dialog lists it (#512).
     pub fn relays(&self) -> Vec<RelayView> {
         self.remote.listed()
+    }
+
+    /// While this monitor cannot read its pairing store, what the links
+    /// dialog says of it: the file and the error (#789).
+    pub fn store_notice(&self) -> Option<String> {
+        self.remote.notice()
     }
 
     /// Where the link to the relay with `relay`'s key stands, while the
@@ -444,85 +455,6 @@ impl Monitor {
             self.events.push(Event::Attention(pending));
         }
         self.events()
-    }
-
-    /// An acknowledgement that a newer restoration of its control period
-    /// superseded, as a resize can bring, is deferred again while its
-    /// session stays selected. Reselecting a session is an explicit action
-    /// that defers one anyway.
-    fn reacknowledge(&mut self) {
-        let Some(id) = self.selected.clone() else {
-            return;
-        };
-        let owed = self.terminals.get_mut(&id);
-        if owed.is_some_and(Terminal::take_unacknowledged) {
-            self.acknowledging = Some(Deferred::new(id));
-        }
-    }
-
-    /// The selected session while the monitor views it: its target takes
-    /// input (controlling, ready, painted uncovered with room, not ended),
-    /// its view is live, its consumer's window has focus (assumed until it
-    /// reports otherwise) and no toast covers its canvas.
-    fn viewed(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        let (id, terminal, _) = self.target(consumer)?;
-        let live = terminal.view().is_some_and(|view| view.scrolled() == 0);
-        let covered = self.obscured(id, consumer);
-        (live && consumer.focused() && !covered).then_some(id)
-    }
-
-    /// Whether the shown toast covers `id`'s canvas, as its consumer
-    /// places both.
-    fn obscured(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
-        let terminal = self.terminals.get(id);
-        let geometry = terminal.and_then(Terminal::geometry);
-        let geometry = geometry.map(|geometry| (geometry.cols(), geometry.rows()));
-        let shown = self.toasts.shown();
-        shown.is_some_and(|toast| consumer.obscures(toast, geometry))
-    }
-
-    /// The attention jump and Enter dismiss a toast covering their
-    /// target's canvas (owner decision on #114).
-    fn dismiss_toast(&mut self, id: &SessionAt, now: Instant, consumer: &dyn Consumer) {
-        if self.obscured(id, consumer) {
-            self.toasts.dismiss(now);
-        }
-    }
-
-    /// Advances a deferred acknowledgement against the selected target as
-    /// this frame left it: submitted once `viewing`, kept while not, dropped
-    /// once the target context changed.
-    fn acknowledge(&mut self, viewing: bool, consumer: &dyn Consumer) {
-        let Some(deferred) = self.acknowledging.take() else {
-            return;
-        };
-        match deferred.next(&self.attended(viewing, consumer)) {
-            Next::Wait(deferred) => self.acknowledging = Some(deferred),
-            Next::Submit(id, authority) => {
-                self.supervisor
-                    .request(&id, Request::Acknowledge(authority));
-            }
-            Next::Cancel => {}
-        }
-    }
-
-    /// The selected target as the frame just painted left it.
-    fn attended(&self, viewing: bool, consumer: &dyn Consumer) -> attention::Target<'_> {
-        let id = self.selected.as_ref();
-        let terminal = id.and_then(|id| self.terminals.get(id));
-        attention::Target {
-            id,
-            covered: consumer.covered(),
-            control: control(terminal),
-            authority: terminal.and_then(Terminal::authority),
-            viewing,
-        }
-    }
-
-    /// An explicit action on the selected session acknowledges its pending
-    /// attention once it is viewed (#114).
-    fn defer_acknowledgement(&mut self) {
-        self.acknowledging = self.selected.clone().map(Deferred::new);
     }
 
     /// What each terminal owes its application before the frame: the end
@@ -713,364 +645,6 @@ impl Monitor {
         self.terminals.keys().map(cache).collect()
     }
 
-    /// Applies what discovery reported since the last step, asking for a
-    /// client for each session that now needs one, then client reports in
-    /// fair turns: each client's at most `ui.client_quantum_ms` at a time,
-    /// all at most `ui.background_quantum_ms` this step (#119). The rest
-    /// waits for the next step, still charged to its client, which is not
-    /// drained meanwhile once its reports fill its allowance.
-    fn collect(&mut self, clock: &dyn Clock, consumer: &dyn Consumer) {
-        let now = clock.wall();
-        self.discover(now, clock);
-        self.hear(now);
-        self.pairing();
-        self.watched();
-        while let Ok((id, event)) = self.supervisor.reports.try_recv() {
-            self.work.push(id, event);
-        }
-        self.work.begin(clock.now());
-        while let Some((id, event)) = self.work.next(clock.now()) {
-            let bytes = supervisor::footprint(&id, &event);
-            self.report(&id, event, now, consumer);
-            self.supervisor.processed(&id, bytes);
-        }
-        self.initialise(clock.now(), consumer);
-    }
-
-    /// What discovery found since the last step: batches of sessions, and
-    /// the end of each pass.
-    fn discover(&mut self, now: SystemTime, clock: &dyn Clock) {
-        while let Ok(found) = self.discovery.found.try_recv() {
-            match found {
-                Found::Batch(batch) => self.batch(batch, now, clock),
-                Found::Pass(progress) => {
-                    self.registry.pass(incomplete(&progress));
-                    self.initial.passed();
-                }
-            }
-        }
-    }
-
-    /// What the relays' links heard since the last step: a new link
-    /// connection discards what its relay advertised before, and nothing
-    /// retries those sessions' clients; each advertisement adds, replaces
-    /// or withdraws a remote row; a relay that refused its link as
-    /// incompatible has its rows say so.
-    fn hear(&mut self, now: SystemTime) {
-        for heard in self.remote.heard() {
-            self.heard(heard, now);
-        }
-    }
-
-    /// Applies one thing a relay's link heard at `now`.
-    fn heard(&mut self, heard: Heard, now: SystemTime) {
-        match heard {
-            Heard::Linked { relay, .. } => self.relinked(relay),
-            Heard::Advertised(relay, advertisement) => {
-                self.advertised(relay, advertisement, now);
-            }
-            Heard::Dialling(relay) => self.dialling(&relay),
-            Heard::Down {
-                relay,
-                ending,
-                next,
-            } => self.down(relay, ending, next.is_some(), now),
-        }
-    }
-
-    /// `relay`'s link went down at `now` as `ending` says, and is dialled
-    /// again when `redialled`: its rows recover while it is redialled or
-    /// for good, naming the relay and why, and say its label (#511).
-    fn down(&mut self, relay: PublicKey, ending: Ending, redialled: bool, now: SystemTime) {
-        let reason = format!("{}: {}", self.remote.name(&relay), ending.why);
-        let recovery = if redialled {
-            Recovery::Retrying(reason)
-        } else {
-            Recovery::Rejected(reason)
-        };
-        self.registry.down(relay, &recovery, ending.label, now);
-    }
-
-    /// A new link connection to `relay`: its fresh snapshot starts what it
-    /// still serves, so nothing retries what it held before.
-    fn relinked(&mut self, relay: PublicKey) {
-        self.reacquire.relinked(relay);
-        for id in self.registry.relinked(relay) {
-            self.supervisor.forget(id);
-        }
-    }
-
-    /// Applies one advertisement from `relay`: a session that needs a
-    /// client gets one through a session stream (#503), and one withdrawn
-    /// is proven gone, so nothing retries it. Until a relay's snapshot
-    /// completes its list may be incomplete; nothing shows that yet (#511).
-    fn advertised(&mut self, relay: PublicKey, advertisement: Advertisement, now: SystemTime) {
-        match advertisement {
-            Advertisement::Session(session) => {
-                if let Some(subject) = self.registry.advertised(relay, session, now) {
-                    self.supervisor.start_client(subject);
-                }
-            }
-            Advertisement::Withdrawn(id) => {
-                self.registry.withdrawn(relay, id);
-                let id = SessionAt::remote(relay, SessionId::from_bytes(id));
-                self.supervisor.forget(id);
-            }
-            Advertisement::SnapshotComplete => {}
-        }
-    }
-
-    /// Control and display go to the session's terminal, a confirmed
-    /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::beside`].
-    fn report(
-        &mut self,
-        id: &SessionAt,
-        event: ClientEvent,
-        now: SystemTime,
-        consumer: &dyn Consumer,
-    ) {
-        match event {
-            ClientEvent::Presentation(presentation) => self.present(id, presentation, consumer),
-            ClientEvent::Removed => self.dismiss(id),
-            event => self.beside(id, event, now, consumer),
-        }
-    }
-
-    /// Whether the session had a controller goes to the take-back after a
-    /// reconnect (#505), a clipboard copy to the clipboard (#476), and
-    /// every other event to [`Monitor::client`].
-    fn beside(
-        &mut self,
-        id: &SessionAt,
-        event: ClientEvent,
-        now: SystemTime,
-        consumer: &dyn Consumer,
-    ) {
-        match event {
-            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
-            ClientEvent::Copy(copy) => self.copied(id, copy, consumer),
-            event => self.client(id, event, now, consumer),
-        }
-    }
-
-    /// Any other client event goes to the session's row, and the command's
-    /// final result and the end of the client to its terminal too. What
-    /// the row announces goes to the toasts, with whether the monitor
-    /// viewed the session before the event changed it.
-    fn client(
-        &mut self,
-        id: &SessionAt,
-        event: ClientEvent,
-        now: SystemTime,
-        consumer: &dyn Consumer,
-    ) {
-        let viewed = self.viewed(consumer) == Some(id);
-        let opened = matches!(event, ClientEvent::Opened { .. });
-        if let Some(presentation) = ending(&event) {
-            self.lost(id, &event);
-            self.present(id, presentation, consumer);
-        }
-        if let Some(news) = self.registry.client(id, event, now) {
-            self.announce(id, news, viewed);
-        }
-        if opened && self.reacquire.opened(id) {
-            self.acquire(id, consumer);
-        }
-    }
-
-    /// `id`'s client ended as `event` says: a remote session the monitor
-    /// controlled while it was selected may be taken back after its relay
-    /// links again (#505).
-    fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
-        let selected = self.selected.as_ref() == Some(id);
-        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
-        if matches!(event, ClientEvent::Ended) {
-            self.reacquire.lost(id, selected, held);
-        }
-    }
-
-    /// A confirmed Delete is done (#117): the row is dismissed for the run
-    /// and its retained cache discarded. A selected row's selection falls
-    /// back to the row now at its place, else the one before it, else none,
-    /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
-    fn dismiss(&mut self, id: &SessionAt) {
-        let before = self.registry.rows();
-        self.registry.dismiss(id);
-        self.terminals.remove(id);
-        self.clipboard.forget(id);
-        let after = self.registry.rows();
-        if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
-        }
-        self.events.push(Event::Removed {
-            id: id.clone(),
-            before,
-            after,
-        });
-    }
-
-    fn batch(&mut self, batch: Batch, now: SystemTime, clock: &dyn Clock) {
-        for invalid in &batch.invalid {
-            tracing::warn!(path = ?invalid.path, reason = ?invalid.reason, "invalid session metadata");
-        }
-        for outcome in batch.sessions {
-            self.discovered(outcome, now, clock);
-        }
-    }
-
-    fn discovered(&mut self, outcome: Outcome, now: SystemTime, clock: &dyn Clock) {
-        let (metadata, found) = match outcome {
-            Outcome::Live(live) => (live.metadata, registry::Found::Live),
-            Outcome::Uncertain(metadata, uncertainty) => {
-                tracing::info!(session = %metadata.session_id, ?uncertainty, "session uncertain");
-                (metadata, registry::Found::Uncertain)
-            }
-            Outcome::Stale(metadata, _) => {
-                self.supervisor
-                    .forget(SessionAt::local(metadata.session_id.clone()));
-                (metadata, registry::Found::Stale)
-            }
-        };
-        if let Some(metadata) = self.registry.discovered(metadata, found, now) {
-            let id = SessionAt::local(metadata.session_id.clone());
-            self.initial.started(id, clock.now());
-            self.supervisor
-                .start_client(Subject::Local(Box::new(metadata)));
-        }
-    }
-
-    /// A paste is data for the target that took input when it began, sent
-    /// with that target's markers while it still takes input; once it does
-    /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
-    /// "Target changes"). A consumer's modal owns a paste it covers: one
-    /// covered part-way is cut.
-    fn paste(&mut self, part: Part, consumer: &dyn Consumer) {
-        if consumer.covered() {
-            return self.cut(None);
-        }
-        let taking = self.taking(consumer);
-        if part.starts {
-            self.pasting = taking.as_ref().map(|taking| Pasting {
-                target: taking.target.clone(),
-                bracketed: taking.modes.bracketed_paste,
-            });
-        }
-        let current = taking.map(|taking| taking.target);
-        self.cut(current.as_ref());
-        let ends = part.ends;
-        if let Some(Pasting { target, bracketed }) = &self.pasting {
-            terminal(&mut self.terminals, self.model, &target.0).return_live();
-            let part = Paste {
-                bracketed: *bracketed,
-                starts: part.starts,
-                bytes: part.bytes,
-                ends,
-            };
-            self.supervisor
-                .request(&target.0, Request::Paste(target.1, part));
-        }
-        self.pasting = self.pasting.take().filter(|_| !ends);
-    }
-
-    /// A paste whose target no longer takes input as `current` (spec #73,
-    /// "Target changes") is cut: the rest of it is discarded through its
-    /// end, never sent elsewhere, even if the target takes input again. An
-    /// application that had bracketed paste on is owed the end marker
-    /// (owner decision on #111), which its terminal pays.
-    fn cut(&mut self, current: Option<&Target>) {
-        let cut = self
-            .pasting
-            .take_if(|pasting| Some(&pasting.target) != current);
-        if let Some(Pasting {
-            target: (id, authority),
-            bracketed,
-        }) = cut
-            && bracketed
-        {
-            self.terminal(&id).cut_paste(authority);
-        }
-    }
-
-    /// The target taking application input, its modes and its canvas's
-    /// area: its geometry, which its consumer shows as far as it has room,
-    /// so no cell beyond it is reported. There is one only while no modal
-    /// is open over the selected session, its consumer has room for it,
-    /// and its control period's restoration is applied, ready and painted.
-    pub fn taking(&self, consumer: &dyn Consumer) -> Option<Taking> {
-        let (id, terminal, authority) = self.target(consumer)?;
-        let geometry = terminal.geometry();
-        terminal
-            .view()
-            .zip(geometry)
-            .map(|(view, geometry)| Taking {
-                target: (id.clone(), authority),
-                modes: view.modes(),
-                alternate: matches!(view.screen(), vt::Screen::Alternate { .. }),
-                cols: geometry.cols(),
-                rows: geometry.rows(),
-            })
-    }
-
-    /// The [`Monitor::shown`] session, its terminal and the authority it
-    /// takes input with, while it may take input. `Terminal::input` alone
-    /// learns of a modal or a small consumer only at the next frame; within
-    /// one read of its device, input after a modal opened must already
-    /// reach the modal.
-    fn target(&self, consumer: &dyn Consumer) -> Option<(&SessionAt, &Terminal, Authority)> {
-        let id = self.shown(consumer)?;
-        let terminal = self.terminals.get(id)?;
-        terminal.input().map(|authority| (id, terminal, authority))
-    }
-
-    /// Submits application `bytes` to the target taking input now, under
-    /// its current authority; without one they are discarded.
-    fn submit(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
-        if bytes.is_empty() {
-            return;
-        }
-        let target = self
-            .target(consumer)
-            .map(|(id, _, authority)| (id.clone(), authority));
-        if let Some((id, authority)) = target {
-            self.terminal(&id).return_live();
-            self.request(&id, Some(Request::Input(authority, bytes)));
-        }
-    }
-
-    /// The attention jump (spec #73, "Attention jump target"; #114): the
-    /// connected session that needs attention with the newest daemon
-    /// change at the action. The jump dismisses a toast covering it,
-    /// selects it, takes control only while the monitor neither holds nor
-    /// is acquiring it, shows its live view and acknowledges its attention
-    /// once viewed. With none, the selection stays and `No sessions need
-    /// attention` shows for a while.
-    fn jump(&mut self, now: Instant, consumer: &dyn Consumer) {
-        let Some(id) = self.registry.attention() else {
-            self.notice.show(now);
-            return;
-        };
-        self.notice.clear();
-        self.dismiss_toast(&id, now, consumer);
-        self.choose(id.clone());
-        if self.control(&id) == Control::NotControlling {
-            self.acquire(&id, consumer);
-        }
-        self.resize(consumer);
-        self.terminal(&id).return_live();
-        self.defer_acknowledgement();
-    }
-
-    /// A confirmed Delete submits what the row offers now, its row showing
-    /// the Delete under way; a row that offers nothing sends nothing.
-    fn delete(&mut self, id: &SessionAt) {
-        if let Some((subject, offer)) = self.registry.confirm(id) {
-            let kill = offer == Offer::TerminateAndRemove;
-            self.supervisor.remove(subject, kill);
-        }
-    }
-
     /// The rows, in the order a selector lists them.
     pub fn rows(&self) -> Vec<View> {
         self.registry.rows()
@@ -1145,65 +719,6 @@ impl Monitor {
     pub fn toasts(&self) -> &Toasts {
         &self.toasts
     }
-
-    /// Begins the coordinated shutdown (#118): acquisition, discovery and
-    /// retries stop at once, and the supervisor shuts every client down
-    /// concurrently, until one deadline that nothing restarts. The relays'
-    /// links stay up until the supervisor has reported, so a remote client
-    /// leaves through its session stream as a local one does (#503).
-    pub fn shut_down(&mut self) {
-        let deadline = self.supervisor.shut_down();
-        self.discovery.stop();
-        self.leaving = Some(Leaving {
-            deadline,
-            waiting: Vec::new(),
-            report: None,
-        });
-    }
-
-    /// One round of a shutdown under way, at `now`: how many sessions it
-    /// still waits for, or none once it is over. Its consumer waits a
-    /// moment its own way, then says so ([`Monitor::waited`]).
-    pub fn waiting(&mut self, now: Instant) -> Option<usize> {
-        let discovered = self.discovery.join();
-        let leaving = self.leaving.as_mut()?;
-        if !waits(leaving.deadline, leaving.report.is_some(), discovered, now) {
-            return None;
-        }
-        if let Some(waiting) = self.supervisor.waiting() {
-            leaving.waiting = waiting;
-        }
-        Some(leaving.waiting.len())
-    }
-
-    /// Its consumer waited one round of a shutdown: the supervisor's
-    /// report is taken once it is there.
-    pub fn waited(&mut self) {
-        if let Some(leaving) = self.leaving.as_mut()
-            && leaving.report.is_none()
-        {
-            leaving.report = self.supervisor.report();
-            if leaving.report.is_some() {
-                self.remote.stop();
-            }
-        }
-    }
-
-    /// What the shutdown proved, discovery's end included, logged: a
-    /// monitor that never began one proved nothing of its clients.
-    pub fn left(&mut self) -> Verdict {
-        self.remote.stop();
-        let leaving = self.leaving.take();
-        let (waiting, report) = leaving.map_or_else(Default::default, |leaving| {
-            (leaving.waiting, leaving.report)
-        });
-        let mut report = report.unwrap_or_else(|| unfinished(waiting));
-        if !self.discovery.join() {
-            report.unfinished.push("discovery pass".to_owned());
-        }
-        report.log();
-        report.verdict()
-    }
 }
 
 /// A registry that names every relay `remote` remembers, and never lists
@@ -1243,26 +758,20 @@ fn terminal<'a>(
         .or_insert_with(|| Terminal::new(model))
 }
 
-/// Whether shutdown, past `deadline` or not, still waits at `now`: for the
-/// supervisor's report until the handover grace has passed, and for the
-/// discovery pass until a tick has, so a pass that never ends costs no
-/// grace when the report came in time.
-fn waits(deadline: Instant, reported: bool, discovered: bool, now: Instant) -> bool {
-    let until = |grace: Duration| (deadline + grace).checked_duration_since(now).is_some();
-    (!reported && until(HANDOVER)) || (!discovered && until(TICK))
-}
-
-/// What shutdown knows when the supervisor itself never finished: nothing
-/// is confirmed of the sessions it last waited for.
-fn unfinished(waiting: Vec<SessionAt>) -> shutdown::Report {
-    let evidence = shutdown::Evidence::default;
-    shutdown::Report {
-        instances: waiting.into_iter().map(|id| (id, evidence())).collect(),
-        unfinished: vec!["client supervisor".to_owned()],
-    }
-}
-
 /// What the supervisor's instances share, from the started configuration.
+/// Starts the supervisor, which runs local sessions and the relayed
+/// streams in `relayed`, in the context the configuration gives it.
+fn supervised(
+    home: &HomeLayout,
+    load: Load,
+    config: &MonitorConfig,
+    filter: String,
+    relayed: (Relays, Links),
+    dispatch: tracing::Dispatch,
+) -> io::Result<Supervisor> {
+    Supervisor::start(context(home, load, config, filter, relayed)?, dispatch)
+}
+
 fn context(
     home: &HomeLayout,
     load: Load,
@@ -1351,29 +860,27 @@ fn incomplete(progress: &Progress) -> Option<String> {
     }
 }
 
+/// Records this monitor's greeting and starts the remote side, which
+/// dials each paired relay with it on `clocks`, the links' and the looks'.
+fn remote(
+    home: &HomeLayout,
+    limits: &climon2_core::config::Limits,
+    clocks: (LinkClock, LinkClock),
+    dispatch: &tracing::Dispatch,
+    links: Links,
+) -> io::Result<Remote> {
+    let greeting = Greeting::starting(limits.library().wire_frame_bytes);
+    tracing::dispatcher::with_default(dispatch, || greeting.record());
+    let dialling = Dialling {
+        greeting,
+        retry: limits.retry(),
+    };
+    Remote::start(home, dialling, clocks, dispatch, links)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// EXT-02 (pure supplement, #455): past the shutdown deadline, shutdown
-    /// waits the 200 ms handover grace only while the supervisor's report
-    /// is missing; a discovery pass that never ends is waited for only a
-    /// tick, as before, so with the report in time it costs no grace.
-    #[test]
-    fn only_a_missing_report_is_waited_for_past_a_tick() {
-        let now = Instant::now();
-        let waits = |deadline, reported, discovered| waits(deadline, reported, discovered, now);
-        let ticked = now - std::time::Duration::from_millis(60);
-        assert!(waits(ticked, false, true));
-        assert!(waits(ticked, false, false));
-        assert!(!waits(ticked, true, false));
-        assert!(!waits(ticked, true, true));
-        let later = now + std::time::Duration::from_secs(60);
-        assert!(waits(later, true, false));
-        assert!(!waits(later, true, true));
-        let graced = now - std::time::Duration::from_secs(1);
-        assert!(!waits(graced, false, false));
-    }
 
     /// History budgets under aggregate pressure (pure supplement, #119):
     /// a terminal's cache yields to other sessions only while its session is

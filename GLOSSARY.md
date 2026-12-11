@@ -307,7 +307,7 @@ _Avoid_: Reset, cleanup
 ## Monitor links
 
 **Monitor link**:
-A planned secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
+A secured connection between a hub monitor and a relay on another machine, authenticated and encrypted by climon2 itself whatever carries it.
 _Avoid_: Tunnel, remote connection, bridge
 
 **Hub monitor**:
@@ -333,6 +333,10 @@ _Avoid_: Link version, protocol version
 **Pairing**:
 The remembered trust between a hub's climon2 home and one relay, saved in that home and used by every monitor of it. A link invitation creates it, and it ends when either side forgets the other.
 _Avoid_: Trusted device, known host, bond
+
+**Unreadable store**:
+A pairing store file whose open or read failed; never damaged and never empty.
+_Avoid_: Busy store, locked store, damaged store
 
 **Hub home**:
 A relay's remembered entry for one pairing: the climon2 home whose monitors may link with that relay, whatever number of them do.

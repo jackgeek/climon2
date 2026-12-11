@@ -1,6 +1,6 @@
 # Close — `0x02`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its codes and "not paired" for a key the relay does not remember. The relay sends "cut", "relay stopping", "on hold", "busy", "replaced" and "superseded", and the hub monitor sends "hub monitor disconnected" and "hub monitor stopped" (#506). The hub monitor redials at the pace each reason gives (#504). The relay sends "not paired" on a live link when its user forgets that hub monitor (#510), and the hub monitor sends "forgotten by the hub monitor" when its user forgets that relay (#507). No released program speaks it yet, and nothing yet sends "relay restarting for an upgrade". The reasons were restated for several monitors of one hub home, and "relay full" added, in [#687](https://github.com/jackgeek/climon2/issues/687): the relay links up to 8 monitors of one hub home, supersedes by monitor instance and refuses a ninth with "relay full" (#708). Not built yet: a hub monitor redialling at once after "replaced by a new pairing" ([#710](https://github.com/jackgeek/climon2/issues/710)); it redials every 60 seconds.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements its layout, its codes and "not paired" for a key the relay does not remember. The relay sends "cut", "relay stopping", "on hold", "busy", "replaced" and "superseded", and the hub monitor sends "hub monitor disconnected" and "hub monitor stopped" (#506). The hub monitor redials at the pace each reason gives (#504). The relay sends "not paired" on a live link when its user forgets that hub monitor (#510), and the hub monitor sends "forgotten by the hub monitor" when its user forgets that relay (#507). No released program speaks it yet, and nothing yet sends "relay restarting for an upgrade". The reasons were restated for several monitors of one hub home, and "relay full" added, in [#687](https://github.com/jackgeek/climon2/issues/687): the relay links up to 8 monitors of one hub home, supersedes by monitor instance and refuses a ninth with "relay full" (#708). A hub monitor whose home made the new pairing redials at once after "replaced by a new pairing" ([#710](https://github.com/jackgeek/climon2/issues/710)).**
 Either end ends or refuses a [monitor link](../../../../GLOSSARY.md#monitor-links)
 deliberately, giving the reason. See the [overview](../README.md),
 [glossary](../../../../GLOSSARY.md), [terms](../TERMS.md) and the
@@ -23,7 +23,7 @@ Sent by the [relay](../../../../GLOSSARY.md#monitor-links):
 | 1 | Cut by the relay's user | Redials every 60 seconds. |
 | 2 | Relay stopping | Redials with its ordinary backoff. |
 | 3 | Relay restarting for an upgrade | Redials with its ordinary backoff. |
-| 4 | Not paired | Stops redialling. The relay needs a new pairing. |
+| 4 | Not paired | Stops redialling, and so does every other monitor of its home. The relay needs a new pairing. |
 | 5 | On [hold](../../../../GLOSSARY.md#monitor-links) | Redials every 60 seconds. |
 | 6 | Busy with another [hub home](../../../../GLOSSARY.md#monitor-links) | Redials every 60 seconds. |
 | 7 | Replaced by a new pairing | A monitor of the home that made the new pairing redials at once on seeing it. Any other redials every 60 seconds. |

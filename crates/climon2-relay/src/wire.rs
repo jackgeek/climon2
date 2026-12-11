@@ -28,30 +28,40 @@ const FINISH: Duration = Duration::from_secs(1);
 /// The clock a relay's link connections run on: this process's, which
 /// stands still in a test build while `hooks::link_time` says so. A unit
 /// test moves it on, to pass a wait the link code makes without waiting it
-/// out.
+/// out, or makes it stand still, so that no slow machine passes one.
 #[derive(Clone, Default)]
 pub(crate) struct LinkClock {
     /// How far a test moved it on, in milliseconds.
     #[cfg(test)]
     moved: Arc<std::sync::atomic::AtomicU64>,
+    /// Where a test made this process's clock stand still, if it did.
+    #[cfg(test)]
+    still: Arc<std::sync::OnceLock<Duration>>,
 }
 
 impl LinkClock {
     fn now(&self) -> Time {
-        #[cfg(test)]
-        let moved = Duration::from_millis(self.moved.load(Ordering::Relaxed));
-        #[cfg(not(test))]
-        let moved = Duration::ZERO;
         let system = clock::monotonic();
         #[cfg(feature = "test-hooks")]
         let system = crate::hooks::link_time(system);
-        Time::since_start(system + moved)
+        #[cfg(test)]
+        let system = *self.still.get().unwrap_or(&system)
+            + Duration::from_millis(self.moved.load(Ordering::Relaxed));
+        Time::since_start(system)
     }
 
     #[cfg(test)]
     pub(crate) fn move_on(&self, by: Duration) {
         let by = u64::try_from(by.as_millis()).unwrap();
         self.moved.fetch_add(by, Ordering::Relaxed);
+    }
+
+    /// Makes this process's clock stand still for every connection from
+    /// now on, as far as the links see it, so that no link's timer runs out
+    /// unless the test moves it on.
+    #[cfg(test)]
+    pub(crate) fn stand_still(&self) {
+        let _ = self.still.set(clock::monotonic());
     }
 }
 
@@ -102,6 +112,16 @@ impl Wire {
             if self.flush().is_err() {
                 return;
             }
+        }
+    }
+
+    /// Hands the socket everything that waits, however long it takes: a
+    /// test's stand-in hub monitor, which reads nothing, still sends all it
+    /// said before it lingers.
+    #[cfg(test)]
+    pub(crate) fn send_waiting(&mut self) {
+        while !self.unsent.waiting().is_empty() {
+            self.flush().unwrap();
         }
     }
 

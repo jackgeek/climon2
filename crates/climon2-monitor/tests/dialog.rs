@@ -57,8 +57,17 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let mut monitor = started(&root);
     let served = relay.serve_release("1.2.3-\u{1b}[31mred", own.public());
 
-    let linked = listed(&mut monitor, "Linked");
     let today = climon2_core::calendar::date(climon2_platform::clock::wall().as_secs());
+    // The link thread writes the last-linked time before it reports
+    // Linked, and the dialog shows the store's value from the watcher's
+    // next look after that write (#791), which may come a step later.
+    until(&mut monitor, |monitor| {
+        monitor
+            .relays()
+            .first()
+            .is_some_and(|relay| relay.state == "Linked" && relay.last_linked == today)
+    });
+    let linked = monitor.relays().remove(0);
     assert_eq!(
         linked,
         RelayView {
@@ -89,7 +98,9 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
         &mut monitor,
         Linking::Relay(relay.identity.public(), Change::Disconnect),
     );
-    let disconnected = monitor.relays().remove(0);
+    // The dialog lists the store as the watcher's next look finds it,
+    // which this monitor's own write asks for at once (#788).
+    let disconnected = listed(&mut monitor, "Disconnected");
     assert_eq!(disconnected.state, "Disconnected");
     assert_eq!(
         disconnected.down.as_deref(),
@@ -115,6 +126,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
 
     let mut forgot = records(&root);
     forgot[0].forgotten_by_relay = true;
+    forgot[0].disconnected = false;
     remember(&root, &forgot);
     let mut monitor = started(&root);
     let again = monitor.relays().remove(0);
@@ -181,7 +193,7 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
 
     let renamed = ask(&mut monitor, rename("  pi  "));
     assert_eq!(renamed, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].name, "pi");
+    until(&mut monitor, |monitor| monitor.relays()[0].name == "pi");
     assert_eq!(records(&root)[0].name, "pi");
     let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
     assert_eq!(rows, ["Running|pi|remote-title"]);
@@ -201,7 +213,9 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
         ),
     );
     assert_eq!(edited, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].address, address);
+    until(&mut monitor, |monitor| {
+        monitor.relays()[0].address == address
+    });
     assert_eq!(records(&root)[0].address, address);
     assert!(
         moved.dialled_within(Duration::from_secs(5)),
@@ -227,7 +241,8 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     let key = relay.identity.public();
     let news = ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
     assert_eq!(news, [Event::Link(LinkNews::Changed)]);
-    assert_eq!(monitor.relays()[0].state, "Dialling");
+    // Shown once the look and the link thread's report arrive (#789).
+    listed(&mut monitor, "Dialling");
     assert!(!records(&root)[0].disconnected);
     assert!(
         relay.dialled_within(Duration::from_secs(5)),
@@ -260,13 +275,21 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
     let gone = monitor.rows()[0].id.clone();
 
-    let events = ask(
+    let mut events = ask(
         &mut monitor,
         Linking::Relay(relay.identity.public(), Change::Forget),
     );
+    // The rows go with the watcher's next look, which this monitor's own
+    // write asks for at once (#788).
+    let deadline = Instant::now() + GENEROUS;
+    while events.len() < 2 {
+        assert!(Instant::now() < deadline, "{events:?}");
+        events.extend(monitor.step(&Clock, &Fake));
+        thread::sleep(Duration::from_millis(5));
+    }
     let [
-        Event::Removed { id, before, after },
         Event::Link(LinkNews::Changed),
+        Event::Removed { id, before, after },
     ] = events.as_slice()
     else {
         panic!("{events:?}");
@@ -382,8 +405,8 @@ fn a_reconnected_relays_rows_and_strip_say_dialling_until_it_links() {
     );
 
     ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
-    let rows: Vec<_> = monitor.rows().into_iter().map(shown).collect();
-    assert_eq!(rows, ["Dialling|buildbox|remote-title"]);
+    // Shown once the look and the link thread's report arrive (#789).
+    until_rows(&mut monitor, &["Dialling|buildbox|remote-title"]);
     assert_eq!(
         monitor.strip(Some(&row)).as_deref(),
         Some("○ buildbox: dialling")

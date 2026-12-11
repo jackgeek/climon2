@@ -368,14 +368,14 @@ fn home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link() {
 
 /// STO-07 (ST7; spec #705, M4): a monitor records in the store when each
 /// relay last linked, and `list` gives it with what the store knows of the
-/// relay. CMD-04's live state is not written by any monitor now that none
-/// holds the links (M7): #712 rewrites this test for the status file each
-/// monitor will write, and until then `list` gives no live state and no
-/// release, with a monitor running as with none.
+/// relay. CMD-04 (#793; resolution #779): `list` gives the running
+/// monitor's own view of the relay, by its process ID and instance ID, its
+/// state, release and why; a relay its user disconnected is the store's
+/// one row, with no monitor.
 ///
 /// STO-07 (Monitor, the hub monitor's side): when each relay last linked.
 #[test]
-fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
+fn cmd_04_list_gives_the_running_monitors_view_of_each_relay() {
     let (_directory, root) = home();
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
@@ -388,12 +388,29 @@ fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
     let listed = |monitor: &mut Monitor, state: Option<&str>| {
         until(monitor, |_| {
             let listed = listing::list(&home).unwrap();
-            listed[0].state.as_deref() == state && listed[0].last_linked_at.is_some()
+            let shown = match &listed[0].monitors[..] {
+                [] => listed[0].state.as_deref(),
+                [one] => one.state.as_deref(),
+                _ => None,
+            };
+            shown == state && listed[0].last_linked_at.is_some()
         });
         listing::list(&home).unwrap().remove(0)
     };
-    let linked = listed(&mut monitor, None);
-    assert_eq!((linked.version.as_deref(), linked.why), (None, None));
+    let linked = listed(&mut monitor, Some("Linked"));
+    let [shown] = &linked.monitors[..] else {
+        panic!("{linked:?}");
+    };
+    assert_eq!(shown.process, Some(std::process::id()));
+    assert_eq!(shown.instance.as_ref().map(String::len), Some(32));
+    assert_eq!(
+        (shown.version.as_deref(), shown.why.as_deref()),
+        (Some("9.8.7"), None)
+    );
+    assert_eq!(
+        (linked.state.as_deref(), linked.why.as_deref()),
+        (None, None)
+    );
     let wall = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -406,6 +423,7 @@ fn cmd_04_the_monitor_holding_the_links_writes_their_live_state() {
     remembered::disconnect(&home, "buildbox").unwrap();
     let disconnected = listed(&mut monitor, Some("Disconnected"));
     assert_eq!(disconnected.why.as_deref(), Some("disconnected"));
+    assert_eq!(disconnected.monitors, []);
     let key = relay.identity.public();
     let over = Some(climon2_monitor::LinkState::Over("disconnected"));
     until(&mut monitor, |monitor| monitor.link_state(&key) == over);

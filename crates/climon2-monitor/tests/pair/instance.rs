@@ -67,6 +67,7 @@ fn home_03_a_dialog_pairing_states_the_monitors_own_instance() {
     let seen = relay.seen();
     let checked = seen.instance.expect("a first link");
     assert_ne!(checked, MonitorInstance::RELAY);
-    assert_eq!(relay.greeted(&seen), checked, "the monitor's own dial");
+    let greeted = stepped(&mut monitor, || relay.greeted(&seen));
+    assert_eq!(greeted, checked, "the monitor's own dial");
     common::leave(&mut monitor);
 }

@@ -44,16 +44,18 @@ const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 const MIB: u64 = 1024 * 1024;
 
-/// Provisional bounded requirements until measured ones replace them (#297): the default `monitor.limits` reservations, plus 1 MiB of
-/// instance-local allocation.
+/// Bounded requirements: the default `monitor.limits` reservations, plus
+/// 1 MiB of instance-local allocation (#297). The descriptors are the
+/// greatest measured use, Windows' 9 each (#388), with the measurement's 25%
+/// headroom, on every platform (#679).
 const REQUIREMENTS: Requirements = Requirements {
     release_bytes: 64 * MIB,
     instance_bytes: MIB,
     owner_stack_bytes: 2 * MIB,
     worker_stack_bytes: 2 * MIB,
     workers: 2,
-    instance_descriptors: 8,
-    load_descriptors: 4,
+    instance_descriptors: 12,
+    load_descriptors: 12,
     reserved: 0,
 };
 

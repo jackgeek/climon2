@@ -1,6 +1,7 @@
 //! Key files on Unix (ADR 0003): opened with `O_NOFOLLOW`, owner-only by
 //! file mode, replaced by `rename` and made durable by flushing the folder.
 
+use super::Unsound;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io,
@@ -14,6 +15,19 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
+}
+
+/// What is seen at `path` that never opens as a key file, if anything: a
+/// link, which the open refuses to follow.
+pub(super) fn never_opens(path: &Path) -> Option<&'static str> {
+    let link = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink());
+    link.then_some("a link")
+}
+
+/// One look at a key file. Nothing on Unix holds a file against a reader,
+/// so a look that fails is not tried again (#778, item 2).
+pub(super) fn patiently<T>(look: impl FnOnce() -> Result<T, Unsound>) -> Result<T, Unsound> {
+    look()
 }
 
 /// What makes the opened key file damaged before it is read, if anything.

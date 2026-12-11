@@ -2,11 +2,17 @@
 //! `links/`, so the suites themselves state one set of expectations for
 //! every platform (ONE-03). "Owner-only" is a file mode on Unix and the
 //! private descriptor on Windows (ADR 0003, ADR 0013).
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::{fs, path::Path};
 
 pub use native::*;
+pub use unreadable::*;
+
+/// Shared by `#[path]` here and by `include!` in a crate's own unit tests,
+/// so the file has no inner attributes (#789).
+#[path = "unreadable.rs"]
+mod unreadable;
 
 /// A way to make a key file reachable by someone other than its user, by name.
 pub type Exposure = (&'static str, fn(&Path));
@@ -89,17 +95,6 @@ mod native {
         ]
     }
 
-    /// Makes a key file its user cannot read, or returns false where this
-    /// process reads every file anyway.
-    pub fn make_unreadable(path: &Path) -> bool {
-        // SAFETY: geteuid only reads the process's identity.
-        if unsafe { libc::geteuid() } == 0 {
-            return false;
-        }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("no access");
-        true
-    }
-
     /// A symbolic link at `link` to the file `target`, which may not exist.
     pub fn file_link(target: &Path, link: &Path) {
         symlink(target, link).expect("a link");
@@ -170,17 +165,6 @@ mod native {
                 icacls(path, &["/setowner", "*S-1-5-32-544"])
             }),
         ]
-    }
-
-    /// Makes a key file its user cannot read. Always possible: a deny entry
-    /// binds an administrator too.
-    pub fn make_unreadable(path: &Path) -> bool {
-        let user = powershell(
-            "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-            &[],
-        );
-        icacls(path, &["/deny", &format!("*{user}:(R)")]);
-        true
     }
 
     /// A symbolic link at `link` to the file `target`, which may not exist.

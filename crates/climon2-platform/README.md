@@ -113,8 +113,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   through `private::private_directory`. `store(name, contents)` writes a new
   owner-only temporary file beside the target, flushes it and renames it into
   place, and refuses empty contents. `load(name)` is `Ok(None)` only for a
-  missing file; a link, a special file, a file another user owns or can reach,
-  an unreadable file and an empty file are each `InvalidData`. A name is one
+  missing file. A file that is there has three outcomes, told apart by what
+  was observed and never by an error code. It is read. It is damaged
+  (`InvalidData`) when it was opened and found wrong: a link, a special
+  file, a file another user owns or can reach, or an empty file. It is
+  unreadable when the open, a check or the read itself failed: the error is
+  `climon2_core::pairing::Unreadable`, which names the file and keeps the
+  operating system's error, and `pairing::unreadable` finds it in an
+  `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
   On Unix (`src/key_storage/unix.rs`) a key file is opened with
@@ -127,7 +133,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   climon2's readers hold the file with delete sharing. Where the file system
   has no such rename it falls back to `MoveFileExW` with write-through. A
   replace a holder refuses is retried for up to a second, then fails naming
-  the file, and the temporary file is removed.
+  the file, and the temporary file is removed. A read a holder refuses is
+  retried for the same second, for every caller. A holder's refusal is the
+  same three codes for both: 5, 32 and 33.
+  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  apart from the Windows calls, so its tests prove the one-second bound on
+  every platform on a clock they move. In a test build on Windows,
+  `key_storage::hook` stands a thread's retry clock still, so the tests of a
+  real holder prove the same bound, and a holder that lets go within it,
+  without measuring real time.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
@@ -160,7 +174,21 @@ link code uses none of them: its callers do, and pass time and randomness in.
   writing and lets others only read it, so every other taker is refused with a
   sharing violation and then reads the note. `tests/home_lock_windows.rs`
   checks WLNK-07: the holder's child does not hold the lock, and it is free at
-  once after `TerminateProcess`.
+  once after `TerminateProcess`. For the monitors' status files (#712),
+  `home_lock::open` and `Opened::take` take a lock in two steps;
+  `Held::names(&Path)` tells whether the path still names the file locked
+  (on Unix a file can be deleted between the steps; on Windows the holder's
+  open lets no one delete it, and a file deleted between the steps is
+  `NotFound` at `take`); and `Held::remove(&Path)` deletes the lock file,
+  on Unix while the lock is held and on Windows just after it goes, since
+  Windows deletes no file its holder has open. `home_lock::shared(&Path)`
+  (#793) tries the lock shared, without making the file: `None` while a
+  holder has it, `Some(Shared)` otherwise, and `NotFound` when there is no
+  file. Any number share it at once, and while one does `take` finds it
+  busy, so `c2 monitor list` can ask whether a monitor runs without ever
+  looking like one. On Unix it is `flock(LOCK_SH)` on a read-only open; on
+  Windows an open that reads and lets others read and delete but not
+  write, which the holder's writing open bars.
 - `handover::Handover` is a relay's listener and its home's lock on their
   way to the relay that replaces it for an upgrade (#509).
   `Handover::pass(&mut Command)` gives both up, open across exec, and names

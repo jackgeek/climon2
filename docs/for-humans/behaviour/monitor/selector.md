@@ -137,7 +137,11 @@ its last link in this run (`-` until then), the address the monitor dials, and
 the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
 `Relay full`, `Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
 them, `Pair again` for a relay that no longer remembers this monitor, and
-`Dialling` until a dial says how it went. Up and Down move the highlight. A
+`Dialling` while a dial is under way and until a dial says how it went. A
+relay marked as forgotten by its relay shows `Pair again` at once, in every
+monitor of the home. A monitor whose link to it is still up keeps listing that
+relay's sessions, usable over the link, until the relay closes it. Up and Down
+move the highlight. A
 detail strip under the table gives the highlighted relay's key fingerprint and
 pairing date and, while its link is down, the reason and what happens next, as
 the selector's status strip says them. A key bar under that lists what applies
@@ -170,6 +174,13 @@ linking with it again needs a new PIN, with `[ Cancel ]` focused before
 `[ Forget ]`; Tab, Left and Right move the focus, Enter acts on it and Escape
 cancels. A change the monitor refuses is said under the table, or in its form.
 Every name, address and release is shown as inert text.
+
+While the monitor cannot read the home's pairing store, the dialog and the
+status strip carry a notice that names the file and the error, `relay changes
+not followed: <error>`: at once for a store found damaged, and after five
+seconds of failed looks for one that cannot be opened or read. The first good
+look clears it. It is not a link state, and the last good reading stays in use
+meanwhile.
 
 Every monitor of a climon2 home has this dialog in full, with the state of
 its own links ([#709](https://github.com/jackgeek/climon2/issues/709)). A
@@ -235,7 +246,13 @@ what happens next: `○ <relay>: <reason>; <next>`, or `○ <relay>: dialling`
 while a dial its user asked for is under way, where next is
 redialling or retrying every minute with the next attempt in whole seconds,
 the machine to upgrade, or that the relay is not dialled until it is
-reconnected or paired again. Otherwise it shows one state mark per relay, `●`
+reconnected or paired again. With `Relay full` the reason is followed by
+`(see c2 monitor list)`, the one place that lists the home's monitors holding
+the relay's slots ([#781](https://github.com/jackgeek/climon2/issues/781),
+item 3): `○ buildbox: relay full (see c2 monitor list); retrying every minute,
+next attempt in 60s`. A session stream the relay refuses as out of resources
+says it the same way in its `Awaiting resources` row's reason: `relay out of
+resources (see c2 monitor list)`. Otherwise it shows one state mark per relay, `●`
 while linked and `○` while not. Enter on such a row opens its retained
 history read-only as for any disconnected row
 ([below](#confirmed-selection-and-history)): the status slot says the label,

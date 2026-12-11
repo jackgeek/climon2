@@ -3,6 +3,8 @@
 //! relay, a link peer stand-in in a relay's role, breaks the protocol or
 //! reaches for sessions that are not its own, under the Windows Terminal
 //! model. Expectations are the Unix suite's (`climon2-e2e`'s `hostile`).
+//! Also the proof that HOS-01's check names the sender of a request it does
+//! not expect (#814).
 #![cfg(windows)]
 // Each test binary uses part of it.
 #[allow(dead_code)]
@@ -12,13 +14,22 @@ use climon2_link_peers::{
     hostile::{Heard, HostileRelay, Plan},
     played::{Played, VIOLATION, advertised, answering},
 };
-use climon2_test_term::{HostModel, Terminal, controlled_pwsh};
-use std::{collections::BTreeMap, fs, time::Duration, time::Instant};
+use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use std::{
+    collections::BTreeMap,
+    fs,
+    panic::{self, AssertUnwindSafe},
+    path::Path,
+    time::Duration,
+    time::Instant,
+};
 use support::{
-    TIMEOUT,
+    TIMEOUT, enter,
     hub::{Hub, escape, lists, rows},
     pair::{RELAYED, RelayHome, host_name, outside},
     remote::{kill_session, shows},
+    requests::{Baseline, untouched},
+    wait,
 };
 
 climon2_test_term::outside_relay!();
@@ -132,40 +143,37 @@ fn broken(relay: &HostileRelay) -> Vec<Vec<u8>> {
 /// controlled and typed into.
 #[test]
 fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
-    outside(
-        "hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link",
-        || {
-            let Some(hub) = hub() else {
-                return;
-            };
-            local_session(&hub);
-            let mut yak = RelayHome::start(MODEL).unwrap();
-            let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
-            paired(&hub, &mut yak, &relay);
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        local_session(&hub);
+        let mut yak = RelayHome::start(MODEL).unwrap();
+        let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
+        paired(&hub, &mut yak, &relay);
 
-            let mut monitor = hub.monitor(MODEL);
-            let units = broken(&relay);
-            assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-            lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
-            let later = yak.kept(
-                "param($Dir)\n\
+        let mut monitor = hub.monitor(MODEL);
+        let units = broken(&relay);
+        assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
+        lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
+        let later = yak.kept(
+            "param($Dir)\n\
                  [Console]::Write(\"$([char]27)]2;Later$([char]7)\")\n\
                  while (-not (Test-Path \"$Dir\\finish\")) { Start-Sleep -Milliseconds 100 }\n",
-            );
-            lists(
-                &mut monitor,
-                &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
-            );
-            escape(&mut monitor);
-            drives_local(&mut monitor, "typed-after-the-break");
+        );
+        lists(
+            &mut monitor,
+            &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
+        );
+        escape(&mut monitor);
+        drives_local(&mut monitor, "typed-after-the-break");
 
-            hub.leave(monitor);
-            relay.finish();
-            kill_session(&yak, &later);
-            yak.stop();
-            hub.finish();
-        },
-    );
+        hub.leave(monitor);
+        relay.finish();
+        kill_session(&yak, &later);
+        yak.stop();
+        hub.finish();
+    });
 }
 
 /// HOS-04 (T9, A): a hostile relay advertises the session ids of the hub
@@ -179,77 +187,151 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
 /// hub monitor controls it and types into it.
 #[test]
 fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
-    outside(
-        "hos_04_a_hostile_relay_reaches_no_session_but_its_own",
-        || {
-            let Some(hub) = hub() else {
-                return;
-            };
-            let local = local_session(&hub);
-            let mut yak = RelayHome::start(MODEL).unwrap();
-            let ids = [local.as_str(), yak.session()].map(|id| {
-                let id: climon2_core::SessionId = id.parse().unwrap();
-                id.bytes()
-            });
-            let played = BTreeMap::from([
-                (ids[0], Played::Hijacking(b"HIJACKED-LOCAL")),
-                (ids[1], Played::Hijacking(b"HIJACKED-YAK")),
-            ]);
-            let opened = vec![0x21, 0, 0, 0, 0];
-            let relay = HostileRelay::start(
-                "evil",
-                vec![
-                    Plan::Held {
-                        advertised: vec![
-                            advertised(ids[0], b"hijack-local", &[], b"C:\\"),
-                            advertised(ids[1], b"hijack-yak", &[], b"C:\\"),
-                        ],
-                        answer: answering(played),
-                    },
-                    Plan::Broken(vec![(1, opened.clone()), (2, opened)]),
-                ],
-            );
-            paired(&hub, &mut yak, &relay);
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        let local = local_session(&hub);
+        let mut yak = RelayHome::start(MODEL).unwrap();
+        let ids = [local.as_str(), yak.session()].map(|id| {
+            let id: climon2_core::SessionId = id.parse().unwrap();
+            id.bytes()
+        });
+        let played = BTreeMap::from([
+            (ids[0], Played::Hijacking(b"HIJACKED-LOCAL")),
+            (ids[1], Played::Hijacking(b"HIJACKED-YAK")),
+        ]);
+        let opened = vec![0x21, 0, 0, 0, 0];
+        let relay = HostileRelay::start(
+            "evil",
+            vec![
+                Plan::Held {
+                    advertised: vec![
+                        advertised(ids[0], b"hijack-local", &[], b"C:\\"),
+                        advertised(ids[1], b"hijack-yak", &[], b"C:\\"),
+                    ],
+                    answer: answering(played),
+                },
+                Plan::Broken(vec![(1, opened.clone()), (2, opened)]),
+            ],
+        );
+        paired(&hub, &mut yak, &relay);
 
-            let mut monitor = hub.monitor(MODEL);
-            let all: [&[&str]; 4] = [
-                &["Idle", "local", ECHO],
+        let mut monitor = hub.monitor(MODEL);
+        let all: [&[&str]; 4] = [
+            &["Idle", "local", ECHO],
+            &["yak", RELAYED],
+            &["Needs attention", "evil", "HIJACKED-LOCAL"],
+            &["Needs attention", "evil", "HIJACKED-YAK"],
+        ];
+        lists(&mut monitor, &all);
+        escape(&mut monitor);
+        drives_local(&mut monitor, "typed-before-the-break");
+
+        relay.move_on();
+        assert!(matches!(relay.heard(), Heard::Held(_)));
+        let units = broken(&relay);
+        assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
+        monitor.send("\x1ds").unwrap();
+        lists(
+            &mut monitor,
+            &[
+                &["local", ECHO],
                 &["yak", RELAYED],
-                &["Needs attention", "evil", "HIJACKED-LOCAL"],
-                &["Needs attention", "evil", "HIJACKED-YAK"],
-            ];
-            lists(&mut monitor, &all);
-            escape(&mut monitor);
-            drives_local(&mut monitor, "typed-before-the-break");
+                &["evil", "HIJACKED-LOCAL"],
+                &["evil", "HIJACKED-YAK"],
+            ],
+        );
+        let local_row = rows(&monitor.screen())
+            .unwrap()
+            .into_iter()
+            .find(|row| row.contains(ECHO))
+            .unwrap();
+        assert!(!local_row.contains("Needs attention"), "{local_row}");
+        escape(&mut monitor);
+        shows(&mut monitor, "Controlling");
+        types(&mut monitor, "typed-after-the-break");
 
-            relay.move_on();
-            assert!(matches!(relay.heard(), Heard::Held(_)));
-            let units = broken(&relay);
-            assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-            monitor.send("\x1ds").unwrap();
-            lists(
-                &mut monitor,
-                &[
-                    &["local", ECHO],
-                    &["yak", RELAYED],
-                    &["evil", "HIJACKED-LOCAL"],
-                    &["evil", "HIJACKED-YAK"],
-                ],
-            );
-            let local_row = rows(&monitor.screen())
-                .unwrap()
-                .into_iter()
-                .find(|row| row.contains(ECHO))
-                .unwrap();
-            assert!(!local_row.contains("Needs attention"), "{local_row}");
-            escape(&mut monitor);
-            shows(&mut monitor, "Controlling");
-            types(&mut monitor, "typed-after-the-break");
+        hub.leave(monitor);
+        relay.finish();
+        yak.stop();
+        hub.finish();
+    });
+}
 
-            hub.leave(monitor);
-            relay.finish();
-            yak.stop();
-            hub.finish();
-        },
-    );
+/// #814: a request HOS-01 does not expect fails its check naming the
+/// sender. A test-only write of a cursor query from the shell at the
+/// prompt shows in the failure with the bytes after it, and the host's
+/// bytes and the home's logs are kept where the message says.
+#[test]
+fn an_unexpected_host_request_fails_naming_its_sender() {
+    outside(|| {
+        let Some(hub) = hub() else {
+            return;
+        };
+        let general = hub.home.home().join(r"logs\general");
+        fs::create_dir_all(&general).unwrap();
+        fs::write(general.join("forced.log"), "FORCED-LOG-LINE\n").unwrap();
+        let shell = hub
+            .home
+            .pwsh(&hub.package, &controlled_pwsh().unwrap(), "OUTER");
+        let settings = HostSettings {
+            model: MODEL,
+            job: JobShape::None,
+        };
+        let mut terminal =
+            Terminal::spawn_hosted(shell, 30, 120, Options::default(), settings).unwrap();
+        wait(&mut terminal, &hub.home, "OUTER> ");
+        let baseline = Baseline::of(&terminal);
+        // The typed line shows the two halves apart; only the write joins them.
+        enter(
+            &mut terminal,
+            "[Console]::Write(\"$([char]27)[6n\" + 'FORCED-' + 'SENDER')",
+        );
+        let written = |screen: &str| screen.contains("FORCED-SENDER");
+        if terminal.wait_for_screen(TIMEOUT, written).is_err() {
+            panic!("{}", terminal.screen());
+        }
+
+        let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+            untouched(&terminal, &baseline, &hub.home);
+        }));
+        let payload = failed.expect_err("an extra request passed");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        // The query, then the bytes the host received right after it.
+        let lines: Vec<&str> = message.lines().collect();
+        let query = lines
+            .iter()
+            .position(|line| line.ends_with("after the baseline: \"\\u{1b}[6n\""))
+            .unwrap_or_else(|| panic!("no query after the baseline: {message}"));
+        assert!(
+            lines[query + 2].starts_with("  after: ") && lines[query + 2].contains("FORCED-SENDER"),
+            "{message}"
+        );
+        assert!(message.contains("pwsh"), "{message}");
+        let kept = message
+            .lines()
+            .find_map(|line| line.strip_prefix("EVIDENCE kept in "))
+            .and_then(|line| line.split(": host.bytes").next())
+            .unwrap_or_else(|| panic!("no evidence folder: {message}"));
+        let kept = Path::new(kept);
+        assert!(
+            message.contains(&kept.join("logs").display().to_string()),
+            "{message}"
+        );
+        let logged = fs::read_to_string(kept.join(r"logs\general\forced.log")).unwrap();
+        assert_eq!(logged, "FORCED-LOG-LINE\n");
+        let bytes = fs::read(kept.join("host.bytes")).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|run| run == text);
+        assert!(has(b"\x1b[6n") && has(b"FORCED-SENDER"), "{bytes:?}");
+        assert_eq!(
+            fs::read_to_string(kept.join("report.txt")).unwrap(),
+            message
+        );
+        fs::remove_dir_all(kept).unwrap();
+        terminal.close();
+    });
 }

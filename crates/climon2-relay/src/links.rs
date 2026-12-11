@@ -25,6 +25,7 @@ use crate::{
     counters::{self, Counted, Counters, Unauthenticated},
     discover::{Discovery, Heard},
     door::{Door, Place},
+    logs,
     streams::{
         Embedding, Outbox, Streams,
         turns::{self, Paced},
@@ -518,7 +519,7 @@ fn connection(
     let end = end.linking(relay.identity.clone(), remembered, relay.hello.clone());
     let (remembered, authority) = (relay.remembered.clone(), relay.authority.clone());
     // The monitor instance the connection's Hello states names each of
-    // its streams' library logs (#746).
+    // its streams' library logs (#746) and its records in the relay's log.
     let instance = Arc::<OnceLock<MonitorInstance>>::default();
     let stated = Arc::clone(&instance);
     let from = (number, address);
@@ -526,16 +527,14 @@ fn connection(
         let _ = stated.set(monitor);
         admission(&remembered, &authority, from, hub, monitor)
     });
-    let mut held = Held::new(number, address);
+    let mut held = Held::new(number, address, Arc::clone(&instance));
     let mut advertising = None;
     let mut streams = Streams::new(&relay.embedding, admitted.id()).of(instance);
     limited(&stream);
     let clear = Arc::<AtomicBool>::default();
     let between = |end: &mut RelayEnd| {
         #[cfg(feature = "test-hooks")]
-        if matches!(end.link(), Link::Established(_)) {
-            crate::hooks::link_kept();
-        }
+        crate::hooks::link_kept(end.quiet());
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
         let next = advertise(end, &relay.sessions, &mut advertising);
@@ -556,12 +555,12 @@ fn connection(
     if let Err(error) = drive(&mut end, &mut noted, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
-    counters::lost_link(held.linked.as_deref(), end.link(), noted.cause());
     // The connection's place is free and its link's end is told once the
     // link is over, before its socket lingers for the hub monitor's end
     // (#549): a monitor that reads nothing is not linked while it lingers.
     place.authenticated();
-    over(&end, relay, number, address);
+    let waited = over(&end, relay, number, address);
+    logs::link_lost(waited.as_deref(), noted.cause());
     forsaken(end.link(), relay, held.key);
     wire.finish();
     held.counted(&end, &wire, relay);
@@ -644,10 +643,12 @@ fn admission(
 /// Connection `number` from `from` is over as `end` says: the relay's
 /// consent learns how its link ended, of a pairing attempt that failed,
 /// and of a hub monitor that could not link, sharing no link revision.
-fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
+/// The name of the hub home the relay waits for from now on, if this was
+/// its last link, lost.
+fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) -> Option<String> {
     let wall = clock::wall().as_secs();
     let mut authority = relay.authority.lock();
-    authority.ended(number, end.link(), wall);
+    let waited = authority.ended(number, end.link(), wall);
     if let PairingRun::Failed { counted: true } = end.pairing() {
         let left = match relay.invitations.invitation(now()) {
             Invitation::Live { attempts_left, .. } => attempts_left,
@@ -659,6 +660,7 @@ fn over(end: &RelayEnd, relay: &Relay, number: u64, from: SocketAddr) {
         let theirs = theirs.clone();
         authority.incompatible(Incompatible { from, theirs }, wall);
     }
+    waited
 }
 
 /// Between two steps of a connection: a link the relay's consent says
@@ -710,18 +712,21 @@ struct Held {
     /// The key of the hub monitor it linked, once it has, and its name.
     key: Option<PublicKey>,
     linked: Option<String>,
+    /// The monitor instance its Hello stated, once it has.
+    monitor: Arc<OnceLock<MonitorInstance>>,
     sessions: Serving,
     /// What its link did (R11).
     counters: Counters,
 }
 
 impl Held {
-    fn new(connection: u64, address: SocketAddr) -> Self {
+    fn new(connection: u64, address: SocketAddr, monitor: Arc<OnceLock<MonitorInstance>>) -> Self {
         Self {
             connection,
             address,
             key: None,
             linked: None,
+            monitor,
             sessions: Serving::default(),
             counters: Counters::default(),
         }
@@ -745,12 +750,18 @@ impl Held {
         self.counters.sent = wire.sent;
         self.counters.received = wire.received;
         if let Some(hub) = &self.linked {
-            self.counters.record(hub, end.link());
+            self.counters.record(hub, &self.monitor(), end.link());
         }
         let linked = self.linked.is_some();
         if counters::unauthenticated(end.opening(), end.pairing(), end.link(), linked) {
             relay.unauthenticated().failed(Some(self.address));
         }
+    }
+
+    /// The monitor instance the connection's Hello stated: a link is
+    /// established only once it has.
+    fn monitor(&self) -> MonitorInstance {
+        *self.monitor.get().unwrap_or(&MonitorInstance::RELAY)
     }
 
     /// The relay's consent learns the sessions served and open now, when
@@ -767,7 +778,9 @@ impl Held {
 /// is remembered before the relay's confirmation is sent, and replaces any
 /// current link (U11); the first moment a link is established is recorded
 /// and shown (U13, U15). The step that pairs also closes the connection,
-/// so no later step sees it paired.
+/// so no later step sees it paired. A store that refuses to remember a
+/// pairing fails it; one that refuses to record a link costs only the
+/// record, and the link is kept (#778, item 8).
 fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
     let wall = clock::wall().as_secs();
     refused_if_full(end, relay, wall);
@@ -778,9 +791,11 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
         relay.authority.lock().paired(key, &name, now(), wall);
     }
     if let (Link::Established(peer), None) = (end.link(), held.key) {
-        relay
-            .remembered
-            .linked(&peer.key, peer.hello.name(), wall)?;
+        let recorded = relay.remembered.linked(&peer.key, peer.hello.name(), wall);
+        if let Err(error) = recorded {
+            let line = logs::link_unrecorded(&display_name(peer.hello.name()), &error);
+            relay.authority.lock().event(wall, &line);
+        }
         let linked = Linked {
             name: display_name(peer.hello.name()),
             fingerprint: peer.key.fingerprint(),
@@ -788,16 +803,10 @@ fn keep(end: &RelayEnd, relay: &Relay, held: &mut Held) -> io::Result<()> {
             since: wall,
             release: display_name(peer.hello.release()),
         };
-        tracing::info!(
-            hub = linked.name,
-            fingerprint = linked.fingerprint,
-            from = %linked.address,
-            revision = revision(end.opening()),
-            release = linked.release,
-            "relay link up"
-        );
         held.linked = Some(linked.name.clone());
-        relay.authority.lock().linked(held.connection, linked, wall);
+        let named = linked.clone();
+        let monitors = relay.authority.lock().linked(held.connection, named, wall);
+        logs::link_up(&linked, &held.monitor(), monitors, revision(end.opening()));
         held.key = Some(peer.key);
     }
     Ok(())
@@ -964,6 +973,88 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
     const WAIT: Duration = Duration::from_secs(20);
+
+    mod refused {
+        //! STO-09, the relay's half (#787; resolution #778, item 8): what a store
+        //! that refuses a write costs. The link-up write of the last-linked time
+        //! and the hub monitor's name never costs the link; the write that
+        //! remembers a hub monitor that pairs still fails the pairing.
+        //!
+        //! The test makes the refusal: a folder that is not empty stands where
+        //! `hub-monitors.json` belongs, which no platform replaces with a file. On
+        //! Windows the relay first retries for the key store's one second.
+
+        use super::*;
+
+        /// From now on the store of `relay` refuses every write of what it
+        /// remembers. The relay read that file once, at its start.
+        fn refuse_writes(relay: &Running) {
+            let file = relay._folder.path().join("links").join("hub-monitors.json");
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir(&file).unwrap();
+            std::fs::write(file.join("held"), b"x").unwrap();
+        }
+
+        /// STO-09: a relay whose link-up write is refused keeps the link. The link
+        /// is shown and is the hub monitor's to end; the refusal is one event line
+        /// and one warning in the log, naming the hub monitor and the file; and
+        /// the relay goes on with the name and the last-linked time it had.
+        #[test]
+        fn sto_09_a_refused_link_up_write_keeps_the_link_and_is_logged() {
+            crate::tests::everywhere();
+            let relay = running();
+            let (own, _) = relay.pair(relay.mint(), "write-refused-laptop");
+            refuse_writes(&relay);
+
+            let linked = || matches!(relay.links.shown().state, State::Linked(..));
+            let link = relay.link_until(own, "write-refused-laptop-2", linked);
+
+            assert_eq!(link, Link::Ended(Ended::Left(HubClose::Disconnected)));
+            let events = relay.links.shown().events;
+            let refusal =
+                " cannot record the link with write-refused-laptop-2: cannot replace key file ";
+            let refusals = events.iter().filter(|line| line.contains(refusal));
+            assert_eq!(refusals.count(), 1, "{events:?}");
+            let up = " linked to write-refused-laptop-2 ";
+            assert!(events.iter().any(|line| line.contains(up)), "{events:?}");
+            let [hub] = relay.links.remembered().try_into().unwrap();
+            assert_eq!(hub.name, "write-refused-laptop");
+            assert_eq!(hub.last_linked_at, None);
+            let warned: Vec<String> = crate::tests::everywhere()
+                .lines()
+                .filter(|line| line.contains("relay cannot record a link; the link is kept"))
+                .filter(|line| line.contains("write-refused-laptop-2"))
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            assert!(warned[0].contains("WARN"), "{warned:?}");
+            assert!(warned[0].contains("hub-monitors.json"), "{warned:?}");
+        }
+
+        /// STO-09: a refused write while pairing still fails the pairing. The hub
+        /// monitor never learns it paired, the relay remembers nobody, and a dial
+        /// with the key that tried is not paired.
+        #[test]
+        fn sto_09_a_refused_write_while_pairing_fails_the_pairing() {
+            let relay = running();
+            refuse_writes(&relay);
+
+            let own = key();
+            let introduction = Introduction::new(*own.public().as_bytes(), "laptop").unwrap();
+            let mut hub = HubEnd::pair(Revisions::published(), relay.mint(), introduction);
+            let driven = drive(&mut hub, &mut relay.dial(), &mut System, |_| Ok(Next::Wait));
+
+            assert!(
+                !matches!(hub.pairing(), PairingRun::Paired(_)),
+                "{driven:?}: {:?}",
+                hub.pairing()
+            );
+            assert!(relay.links.remembered().is_empty());
+            assert!(!matches!(relay.links.shown().state, State::Linked(..)));
+            let link = relay.link(own, "laptop");
+            assert_eq!(link, Link::Ended(Ended::Closed(RelayClose::NotPaired)));
+        }
+    }
 
     mod several {
         //! Several monitors of one hub home over real links (#708; spec #705): the
@@ -1196,6 +1287,12 @@ mod tests {
         fn a_links_end_is_recorded_before_its_socket_lingers() {
             crate::tests::everywhere();
             let relay = running();
+            // The hub monitor sends nothing from its link to its Close (#802).
+            // On a clock that runs, a machine that takes 15 seconds to feed
+            // the relay loses the link to silence before the Close: this one
+            // stands still, so no machine does, and a relay that never read
+            // the Close would show the link still up when the wait gives up.
+            relay.links.clock.stand_still();
             let (own, _) = relay.pair(relay.mint(), "lingerer");
             let hello = Hello::new("9.9.9", "lingerer", LARGEST_RECORD).unwrap();
             let (hello, identity) = (hello.from_monitor(instance(1)), relay.identity.public());
@@ -1218,6 +1315,9 @@ mod tests {
                 Ok(Next::Wait)
             })
             .unwrap();
+            // Its Close may wait on the wire for a socket that takes no more at
+            // once, and nothing else sends it: it goes out now (#802).
+            wire.send_waiting();
 
             let ended = "link to lingerer ended: hub monitor disconnected by its user";
             relay.until(|shown| lines(shown, ended) == 1 && shown.state == State::Listening);
@@ -2326,7 +2426,7 @@ mod tests {
         };
         authority.linked(1, linked, 0);
         let consent = Consent(Arc::new(Mutex::new(authority)));
-        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)));
+        let mut held = Held::new(1, SocketAddr::from(([127, 0, 0, 1], 9)), Arc::default());
         let events = || consent.lock().shown_at(0, |_| 0).events;
         let linked = events();
         held.violated(&consent, 0);
@@ -2426,26 +2526,6 @@ mod tests {
         assert!(events.last().unwrap().contains(&line), "{events:?}");
         assert_eq!(relay.links.remembered().len(), 1);
         assert_eq!(relay.remembered().len(), 1);
-    }
-
-    /// A link the store cannot record is not kept: its connection ends
-    /// before the relay's answer goes out, so the hub monitor's dial
-    /// fails, and the relay neither shows it linked nor records it. A
-    /// read-only folder is a Unix mode.
-    #[cfg(unix)]
-    #[test]
-    fn a_link_the_store_cannot_record_is_not_kept() {
-        use std::os::unix::fs::PermissionsExt;
-        let relay = running();
-        let (own, _) = relay.pair(relay.mint(), "laptop");
-        let folder = relay._folder.path().join("links");
-        let private = std::fs::metadata(&folder).unwrap().permissions();
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let link = relay.link(own, "laptop");
-        std::fs::set_permissions(&folder, private).unwrap();
-        assert_eq!(link, Link::Ended(Ended::Failed));
-        assert!(!matches!(relay.links.shown().state, State::Linked(..)));
-        assert_eq!(relay.remembered()[0].last_linked_at, None);
     }
 
     /// PAIR-03 (RT10): a pairing attempt that fails after the relay's share

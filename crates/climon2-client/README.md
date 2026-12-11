@@ -221,10 +221,12 @@ until process exit, and the same pointer on every call:
   #98, #326 and #476, `src/library/families.rs`): every revision-1 family.
   An optional `clipboard-v1` is requested only when `drain_payload_bytes`
   holds a 65,536-byte copy.
-- `requirements`: provisional bounded values until the measurement job (#121)
-  records qualified ones. Each equals its default `monitor.limits` reservation
-  where one exists, plus 1 MiB of instance-local allocation, so a
-  default-configured monitor admits the release without raising a reservation:
+- `requirements`: bounded values. Each equals its default `monitor.limits`
+  reservation where one exists, plus 1 MiB of instance-local allocation, so a
+  default-configured monitor admits the release without raising a reservation.
+  The descriptor counts are the most the measurement job (#121) found on any
+  platform, 9 each on Windows (#388), with its 25% headroom; one set of values
+  serves every platform (#679):
 
   | Field | Value | Bound |
   |---|---:|---|
@@ -232,8 +234,8 @@ until process exit, and the same pointer on every call:
   | `instance_bytes` | 1,048,576 | nonzero, within `memory.client_bytes` |
   | `owner_stack_bytes` / `worker_stack_bytes` | 2,097,152 each | nonzero, within `resources.stack_bytes` |
   | `workers` | 2 | `resources.max_workers_per_client` |
-  | `instance_descriptors` | 8 | nonzero, within `resources.descriptors_per_client` |
-  | `load_descriptors` | 4 | `resources.descriptors_per_load` |
+  | `instance_descriptors` | 12 | nonzero, within `resources.descriptors_per_client` |
+  | `load_descriptors` | 12 | `resources.descriptors_per_load` |
 
 - `functions`: all eleven entries; the instance lifecycle below (#85),
   passive monitor connections (#93), control and display (#94), and status,
@@ -644,7 +646,7 @@ private target directory and checks.
 | COM-03 Kill, DEL-02 and REC-01 Library: a Kill that cannot reach a stopped daemon is rejected `timeout` and leaves the opened role, whose Leave is later confirmed | `installed_library_keeps_a_real_role_when_its_kill_cannot_reach_the_daemon` (`termination.rs`) |
 | REC-01 Library: transport loss and a contained panic call for passive retry, another session's startup for permanent | `installed_library_classifies_real_failures_for_retry` (`termination.rs`) |
 | REC-01 Library: startup failure calls for passive retry; destroy is busy until handles are released; a fresh instance and generation open only after destroy and join | `installed_library_recovers_only_through_a_fresh_instance_after_join` (`termination.rs`) |
-| COM-06 and REC-01 Fault: exit 0 and 143 as Command final records, a contradictory repeat, closure without final evidence or meeting a Leave (beside #94's Command final cases) | `installed_library_relays_each_command_final_once_and_closure_invents_nothing` (`climon2-e2e/tests/termination_faults.rs`) |
+| COM-06 and REC-01 Fault: exit 0 and 143 as Command final records, a contradictory repeat, closure without final evidence or meeting a Leave, a reset after a Command final (clean) and before one (failed, #292) (beside #94's Command final cases) | `installed_library_relays_each_command_final_once_and_closure_invents_nothing` (`climon2-e2e/tests/termination_faults.rs`) |
 | COM-03 Kill, DEL-02, COM-06 and REC-01 Fault: confirmed, known-final, partial, refused, lost, late, malformed and Fatal Kill answers; refusals before sending; one pending Kill; cancellation and shutdown; never replayed | `installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it` (`termination_faults.rs`) |
 | COM-06 and COM-03 Fault: a partial termination on any request but a Kill is `invalid_record`; a Leave so answered stays indeterminate | `installed_library_refuses_a_partial_termination_on_any_other_request` (`termination_faults.rs`) |
 | COM-03 Kill, DEL-02, COM-06 and REC-01 Fault: each Kill failure on an opened role only answers its request; the role reads on to its own end | `installed_library_keeps_an_opened_role_through_each_kill_failure` (`termination_faults.rs`) |
