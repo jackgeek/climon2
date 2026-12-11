@@ -12,6 +12,7 @@
 //! library's state and a [`Context`] its consumer gives.
 mod bindings;
 mod keymap;
+mod ranking;
 
 pub use bindings::{Bindings, Capture, Mark, Refusal, Taken, marks};
 pub use climon2_core::{
@@ -19,6 +20,7 @@ pub use climon2_core::{
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
+pub use ranking::{Ranked, ranked};
 
 use crate::machine::SessionAt;
 use std::fmt;

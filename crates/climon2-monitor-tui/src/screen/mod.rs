@@ -105,6 +105,9 @@ fn overlay(recovery: &Recovery) -> String {
 
 /// Everything one frame shows.
 pub(crate) struct Scene<'a> {
+    /// The command palette, and how it draws its entries (#852).
+    pub(crate) palette: &'a crate::command_palette::CommandPalette,
+    pub(crate) palette_look: crate::command_palette::Look<'a>,
     pub(crate) introduction: &'a KeyIntroduction,
     /// The key bindings screen (#853).
     pub(crate) bindings: &'a crate::bindings::KeyBindings,
@@ -150,10 +153,8 @@ pub(crate) fn covered(
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
-        covered(
-            (self.selector, self.links, self.bindings),
-            self.introduction,
-        )
+        let covering = (self.selector, self.links, self.bindings);
+        self.palette.is_open() || covered(covering, self.introduction)
     }
 }
 

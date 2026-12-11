@@ -131,6 +131,7 @@ impl KeyIntroduction {
         let mut lines: Vec<_> = Command::all()
             .filter(|command| command.scope() == Scope::Everywhere)
             .filter(|command| crate::keys::offered(*command))
+            .filter(|command| *command != PALETTE)
             .filter(|command| !self.keymap.keys(*command).is_empty())
             .map(|command| {
                 let keys = self.keymap.spelled(command, mode).join(", ");
@@ -163,6 +164,11 @@ impl KeyIntroduction {
         lines
     }
 }
+
+/// The command palette, which the introduction leaves out: its rows are
+/// already the most a 29-row host shows, and the key bindings screen that
+/// replaces it (#853) lists every command.
+const PALETTE: Command = Command::Consumer(climon2_monitor::command::ConsumerCommand::Palette);
 
 /// `lines` as they fit `room` rows with the dialog's border: the blank
 /// separators go when the lines would not otherwise fit.
@@ -237,7 +243,8 @@ mod tests {
     }
 
     /// Help lists everything (owner decision on #113; #851): each command
-    /// this interface offers with a key that acts everywhere, in the
+    /// this interface offers with a key that acts everywhere, but the
+    /// palette (#852), in the
     /// registry's order, its keys spelled for the key mode, then the
     /// take-control key, then the session list's and the links dialog's
     /// keys.

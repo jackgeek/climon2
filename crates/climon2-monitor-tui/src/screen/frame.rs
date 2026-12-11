@@ -36,11 +36,18 @@ impl Screen {
             .render((scene.relays, theme), below, &mut buffer);
         scene.bindings.render(below, &mut buffer);
         scene.introduction.render(below, &mut buffer, scene.mode);
+        let query = scene
+            .palette
+            .render(&scene.palette_look, below, &mut buffer);
         toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
         let modes = self.followed(scene);
         Frame {
             buffer,
-            cursor: shown_cursor(scene, cursor.filter(|_| self.desire().is_some()), search),
+            cursor: shown_cursor(
+                scene,
+                cursor.filter(|_| self.desire().is_some()),
+                query.or(search),
+            ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
             underlines,
@@ -150,15 +157,16 @@ impl Screen {
     }
 }
 
-/// The host cursor: the search's while the selector is open, otherwise the
-/// selected session's while the host has room for it; none while the key
-/// introduction or the Delete confirmation covers them.
+/// The host cursor: the palette query's while it is open, the search's
+/// while the selector is open, otherwise the selected session's while the
+/// host has room for it; none while the key introduction or the Delete
+/// confirmation covers them.
 fn shown_cursor(
     scene: &Scene<'_>,
     session: Option<HostCursor>,
     search: Option<HostCursor>,
 ) -> Option<HostCursor> {
-    let cursor = if scene.selector.is_open() {
+    let cursor = if scene.selector.is_open() || scene.palette.is_open() {
         search
     } else {
         session
@@ -475,7 +483,14 @@ mod tests {
         let toasts = Toasts::new();
         let links = crate::links::LinksDialog::new(prefix);
         let bindings = crate::bindings::tests::closed(&layout);
+        let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
         let scene = Scene {
+            palette: &palette,
+            palette_look: crate::command_palette::Look {
+                theme: Theme::new(None),
+                available: &|_, _| Ok(()),
+                keys: &|_| Vec::new(),
+            },
             introduction: &key_introduction,
             bindings: &bindings,
             links: &links,

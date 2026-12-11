@@ -660,6 +660,15 @@ pub(crate) mod tests {
             headings,
             ["General", "Sessions", "Annotations", "Links dialog"]
         );
+        // The palette's commands sit in their groups: the palette under
+        // General, Send next key last under Sessions.
+        let at = |name: &str| {
+            let row = format!("│ {name} ");
+            trimmed.iter().position(|line| line.starts_with(&row)).unwrap()
+        };
+        assert!(at("General") < at("Command palette"));
+        assert!(at("Command palette") < at("Sessions"));
+        assert_eq!(at("Send next key to session") + 1, at("Annotations"));
         let pair = trimmed
             .iter()
             .position(|line| line.starts_with("│ Pair relay"))
