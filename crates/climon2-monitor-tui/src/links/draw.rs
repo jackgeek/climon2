@@ -35,9 +35,9 @@ const TITLE: &str = " links ";
 /// The table's headings.
 const HEADINGS: [&str; 5] = ["NAME", "STATE", "VERSION", "ADDRESS", "LAST LINKED"];
 /// The cells of the columns of a set width: STATE holds `Disconnected`,
-/// LAST LINKED a date; VERSION is cut beyond 10.
+/// LAST LINKED a date; VERSION is cut beyond 14.
 const STATE: usize = 12;
-const VERSION: usize = 10;
+const VERSION: usize = 14;
 const LAST: usize = 11;
 /// The most cells NAME takes: the rest go to ADDRESS.
 const NAME: usize = 20;
@@ -397,11 +397,11 @@ fn empty(pair: &str) -> [String; 4] {
     ]
 }
 
-/// The columns' widths in `room` cells: NAME up to 20 and ADDRESS the
-/// rest, beside the columns of a set width.
+/// The columns' widths in `room` cells: NAME half the rest, up to 20,
+/// and ADDRESS what remains, beside the columns of a set width.
 fn widths(room: usize) -> [usize; 5] {
     let rest = room.saturating_sub(STATE + VERSION + LAST + 4 * GAP);
-    let name = (rest * 2 / 5).min(NAME);
+    let name = (rest / 2).min(NAME);
     [name, STATE, VERSION, rest - name, LAST]
 }
 

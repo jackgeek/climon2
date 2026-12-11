@@ -350,10 +350,10 @@ fn said(news: &LinkNews) -> Option<String> {
 /// does to the form, and what the dialog shows.
 #[cfg(test)]
 mod tests {
+    pub(super) use super::draw::Drawn;
     use super::*;
     use crate::theme::Theme;
     use climon2_core::{config::tui::KeySettings, keys::TakeControlKey};
-    pub(super) use super::draw::Drawn;
     pub(super) use climon2_monitor::Change;
     use climon2_monitor::{Offers, Paired, PublicKey, SessionState};
     use ratatui::{buffer::Buffer, style::Color, style::Modifier};
@@ -613,10 +613,10 @@ mod tests {
         assert_eq!(
             inside(&lines),
             [
-                "NAME            STATE         VERSION     ADDRESS                LAST LINKED",
-                "buildbox        Linked        0.4.2       10.0.0.1:7222          2026-11-28",
-                "yak             Link lost     0.4.2       10.0.0.2:7222          2026-11-28",
-                "pi              Pair again    -           10.0.0.3:7222          2026-11-28",
+                "NAME             STATE         VERSION         ADDRESS           LAST LINKED",
+                "buildbox         Linked        0.4.2           10.0.0.1:7222     2026-11-28",
+                "yak              Link lost     0.4.2           10.0.0.2:7222     2026-11-28",
+                "pi               Pair again    -               10.0.0.3:7222     2026-11-28",
                 &separator(76),
                 &format!("Fingerprint {print} · paired 2026-11-27"),
                 &separator(76),
@@ -730,7 +730,7 @@ mod tests {
             assert_eq!(rows, 9, "the rows that fit");
             reversed.trim().split(' ').next().unwrap().to_owned()
         };
-        assert_eq!(highlighted(&dialog), "relay-01-with…");
+        assert_eq!(highlighted(&dialog), "relay-01-with-…");
         let moves = [
             (vec![UP], "relay-01"),
             (vec![DOWN, DOWN], "relay-03"),

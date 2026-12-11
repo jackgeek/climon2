@@ -17,9 +17,9 @@ use climon2_test_term::Terminal;
 use serde_json::json;
 
 /// What the links dialog offers for a relay whose link is down.
-const DOWN: &str = "p Pair  d Disconnect  r Reconnect";
+const DOWN: &str = "P Pair  D Disconnect  R Reconnect";
 /// What it offers for a linked relay.
-const UP: &str = "p Pair  d Disconnect";
+const UP: &str = "P Pair  D Disconnect";
 
 /// The reconnects counter of the one relay `hub` remembers.
 fn reconnects(hub: &crate::support::Package) -> u64 {
@@ -30,13 +30,13 @@ fn reconnects(hub: &crate::support::Package) -> u64 {
 /// Presses Reconnect in `monitor`'s links dialog, once it offers it.
 fn press_reconnect(monitor: &mut Terminal) {
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let offered = |screen: &str| screen.contains("┌ Links ") && screen.contains(DOWN);
+    let offered = |screen: &str| screen.contains("╭─ links ") && screen.contains(DOWN);
     if monitor.wait_for_screen(TIMEOUT, offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
     }
     monitor.send("r").unwrap();
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }

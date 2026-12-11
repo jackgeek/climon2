@@ -188,13 +188,13 @@ fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
             let text = line.split('│').nth(1).unwrap_or_default().trim().to_owned();
             text.starts_with(&row) || text.starts_with(offered)
         };
-        screen.contains("┌ Links ") && screen.lines().filter(|line| inside(line)).count() == 2
+        screen.contains("╭─ links ") && screen.lines().filter(|line| inside(line)).count() == 2
     };
     if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
         panic!("{row:?} and {offered:?} never shown:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
@@ -441,7 +441,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&hub, "monitor", &not_paired, 4);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-        dialog_says(monitor, "yak", "Pair again", "p Pair again  e Edit");
+        dialog_says(monitor, "yak", "Pair again", "P Pair again  E Edit");
     }
     let kept = record(&hub);
     assert_eq!(kept["forgotten_by_relay"], true);
@@ -458,7 +458,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&relay.package, "relay", "relay link up", linked + 3);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     leave(first);
     leave(second);
@@ -525,7 +525,7 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     assert_eq!(record(&hub)["public_key"], paired);
     leave(first);
@@ -616,7 +616,7 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
     }
     let day = linked(&monitor.screen()).unwrap();
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
@@ -653,7 +653,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
     says(&relay.package, "relay", "relay link up", 4);
     relay.wait_for(LINKED);
     for monitor in [&mut second, &mut third] {
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     assert!(last_linked(&hub) >= once);
     let shown = [
@@ -703,7 +703,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     let paired = record(&hub);
     assert_ne!(paired["public_key"], before["public_key"]);
@@ -748,7 +748,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     // The refusal, and that the relay is not dialled again.
     says(&hub, "monitor", &not_paired, 2);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
-    let asks = "p Pair again  e Edit";
+    let asks = "P Pair again  E Edit";
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
         dialog_says(monitor, "yak", "Pair again", asks);
@@ -773,7 +773,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     assert_eq!(record(&hub)["forgotten_by_relay"], false);
     for monitor in [&mut first, &mut second, &mut told, &mut later] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "p Pair  d Disconnect");
+        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
     }
     for monitor in [first, second, told, later] {
         leave(monitor);
@@ -865,14 +865,14 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
     let dial = silent.dialled();
     c2(&hub, &["monitor", "disconnect", "yak"]);
     left(dial);
-    dialog_says(&mut monitor, "yak", "Disconnected", "p Pair  r Reconnect");
+    dialog_says(&mut monitor, "yak", "Disconnected", "P Pair  R Reconnect");
 
     c2(&hub, &["monitor", "reconnect", "yak"]);
     let dial = silent.dialled();
     c2(&hub, &["monitor", "forget", "yak"]);
     left(dial);
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let none = |screen: &str| screen.contains("┌ Links ") && !screen.contains("yak");
+    let none = |screen: &str| screen.contains("╭─ links ") && !screen.contains("yak");
     if monitor.wait_for_screen(TIMEOUT, none).is_err() {
         panic!("still listed:\n{}", monitor.screen());
     }

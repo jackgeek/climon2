@@ -27,7 +27,8 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 160;
 /// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
+/// The hub monitor keeps chrome on, so the links dialog has its frame.
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\n";
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {
@@ -58,8 +59,9 @@ pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
 }
 
-/// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, with its selector open.
+/// The packaged hub monitor in a terminal of its own, without its
+/// first-run toast, with chrome and key hints on, so the links dialog has
+/// its frame and key bar, and with its selector open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
     hub_monitor_with(hub, serde_json::json!({}))
 }
@@ -82,7 +84,7 @@ pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -
     if shutdown.is_null() {
         *shutdown = Value::from(SHUTDOWN_MS);
     }
-    let config = serde_json::json!({ "monitor": monitor, "tui": { "show_key_hints": false } });
+    let config = serde_json::json!({ "monitor": monitor });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
@@ -113,7 +115,7 @@ fn drawn(screen: &str) -> Option<Vec<String>> {
     Some(
         lines
             .into_iter()
-            .filter(|row| !row.is_empty() && !is_strip(row))
+            .filter(|row| !row.is_empty() && !is_strip(row) && !is_footer(row))
             .collect(),
     )
 }
@@ -122,6 +124,12 @@ fn drawn(screen: &str) -> Option<Vec<String>> {
 /// drawn whole: the line that starts with a relay's state mark (#511).
 pub fn strip(screen: &str) -> Option<String> {
     interior(screen)?.into_iter().find(|line| is_strip(line))
+}
+
+/// Whether a line inside the selector is its footer of key hints, which
+/// ends naming help after the prefix.
+fn is_footer(line: &str) -> bool {
+    line.trim_end().ends_with("then ?: help")
 }
 
 /// Whether a line inside the selector is its status strip: each starts

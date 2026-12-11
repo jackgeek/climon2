@@ -432,7 +432,7 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     configure(&package, "[client]\nescape_prefix = \"Ctrl+[\"\n");
     recording(&package);
     let list = |screen: &str| screen.contains('║');
-    let links = |screen: &str| screen.contains("┌ Links ");
+    let links = |screen: &str| screen.contains("No relays are remembered.");
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);

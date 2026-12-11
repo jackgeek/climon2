@@ -4,6 +4,7 @@ use super::*;
 
 mod input;
 mod notices;
+mod relays;
 
 use input::asking;
 
