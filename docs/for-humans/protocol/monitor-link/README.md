@@ -297,7 +297,9 @@ Events that wait for room. Stream 0 never waits for a session stream.
 |---|---|---|
 | Ciphertext of one unit | 16,384 bytes | Protocol violation. |
 | Hello record | 4,096 bytes | Protocol violation. |
+| Hello ceiling, the least an end may state | 16,384 bytes | Protocol violation. |
 | Any other record | The receiver's Hello ceiling | Protocol violation. |
+| First credit of a stream, the least | 16,384 bytes | Protocol violation. |
 | Advertised sessions per link connection | 128 | Protocol violation. |
 | Queued stream-0 records | 1,048,576 bytes and 1,024 records | Protocol violation. |
 | Credit held by one stream | 4,294,967,295 bytes | That stream ends. |
@@ -313,7 +315,13 @@ An honest relay stays far below its bound, because it keeps at most one
 pending advertisement change for each session.
 
 These are release constants except the Hello ceiling, which each end takes
-from its own configuration. The
+from its own configuration, and a stream's first credit, which the hub
+monitor takes from its event queue. Both least values, 16,384 bytes, leave
+room for the largest [annotations](../../../../GLOSSARY.md#annotations)
+record, 8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). They are part of
+link revision 1, which has not shipped; the frozen opening exchange states
+neither. The
 [operational limits](../../behaviour/monitor/operational-limits.md) own the
 configured values.
 
