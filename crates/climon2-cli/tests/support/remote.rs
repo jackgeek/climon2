@@ -13,8 +13,8 @@ use std::{
 };
 
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The take-control key, Ctrl+T.
-pub const TAKE_CONTROL: &str = "\x14";
+/// The take-control key, T.
+pub const TAKE_CONTROL: &str = "t";
 
 /// A session on `relay`'s machine titled `title` that reports `working`,
 /// writes each key it receives to `<title>.got` in the work folder, shows
@@ -261,7 +261,7 @@ pub fn library_logs(relay: &RelayHome, id: &str) -> Vec<String> {
 /// nothing. Down highlights the one match when nothing is, and moves no
 /// highlight that is on it, so Enter waits for the row to be highlighted.
 pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
@@ -357,7 +357,7 @@ pub fn local_monitor(relay: &RelayHome) -> Terminal {
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", relay.home.logs());
     }
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     wait(&mut terminal, &relay.home, "╟");
     terminal
 }

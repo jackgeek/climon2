@@ -91,7 +91,7 @@ pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     terminal.wait_for_text("╟", TIMEOUT).unwrap();
     terminal
 }
@@ -179,6 +179,12 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
                     .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
         })
     };
+    // The links dialog no longer opens over the selector (KEY-04, #851), so
+    // once it closes the selector is opened again; over an open selector or
+    // dialog prefix+g does nothing.
+    if drawn(&terminal.screen()).is_none() {
+        terminal.send("\x1dg").unwrap();
+    }
     if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
         panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
     }

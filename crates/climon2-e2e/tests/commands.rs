@@ -144,7 +144,7 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
 
 /// Opens `monitor`'s links dialog with prefix+l.
 fn open(monitor: &mut Terminal) {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     in_box(monitor, " Links ", &["p Pair"]);
 }
 

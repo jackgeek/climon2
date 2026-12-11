@@ -73,7 +73,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
         shows(&mut monitor, "SIZE 24 100");
 
         report_state(&relay, "Alpha", "idle");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
         lists(
             &mut monitor,
@@ -388,11 +388,12 @@ fn controlling(monitor: &mut Terminal, title: &str) {
 
 /// STR-07 at the Pair layer (C11): a copy made in a remote session raises a
 /// toast that names the session, its machine and the size, never the text;
-/// nothing reaches the host clipboard until prefix+c, which sends the copy
-/// exactly. The hub monitor's bound is its own: a copy of 65,536 bytes is
-/// offered, one of 65,537 is too large and keeps the previous copy.
+/// nothing reaches the host clipboard until the copy command (Ctrl+Y), which
+/// sends the copy exactly. The hub monitor's bound is its own: a copy of
+/// 65,536 bytes is offered, one of 65,537 is too large and keeps the previous
+/// copy.
 #[test]
-fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
+fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -405,7 +406,7 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
         shows(&mut monitor, "Alpha on yak: copied 5 B");
         assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         assert!(!monitor.screen().contains("Hello"), "{}", monitor.screen());
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello")]);
         shows(&mut monitor, "Sent to your terminal's clipboard");
         gone(&mut monitor, "Alpha on yak: copied 5 B");
@@ -417,7 +418,7 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
         print(&relay, "Alpha", &osc52(&[b'y'; 65_537]));
         shows(&mut monitor, "Alpha on yak: copy too large to offer");
         shows(&mut monitor, "the previous copy is still available");
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
         assert!(!monitor.screen().contains("xxxxxxxx"));
 
@@ -433,8 +434,8 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
 
 /// STR-07 at the Fault layer: a copy made while the link is down, its relay
 /// killed outright with `TerminateProcess`, is lost. When the link returns
-/// the hub monitor offers nothing for it, prefix+c writes nothing, and the
-/// next copy made after the link returns crosses as usual.
+/// the hub monitor offers nothing for it, the copy command (Ctrl+Y) writes
+/// nothing, and the next copy made after the link returns crosses as usual.
 #[test]
 fn str_07_a_copy_made_during_a_link_gap_is_lost() {
     outside(|| {
@@ -455,7 +456,7 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             thread::sleep(Duration::from_millis(20));
         }
         relay.start_again();
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -467,13 +468,13 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             assert!(!screen.contains("copied"), "{screen}");
             thread::sleep(Duration::from_millis(100));
         }
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         thread::sleep(Duration::from_millis(500));
         assert_eq!(stores(&monitor), Vec::<String>::new(), "the copy is lost");
 
         print(&relay, "Alpha", &osc52(b"After"));
         shows(&mut monitor, "Alpha on yak: copied 5 B");
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("After")]);
 
         hub.leave(monitor);

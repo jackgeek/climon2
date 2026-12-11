@@ -43,7 +43,7 @@ fn take_control(monitor: &mut Terminal) {
     while !monitor.screen().contains("Controlling") {
         assert!(Instant::now() < deadline, "{}", monitor.screen());
         if monitor.screen().contains("Not controlling") {
-            monitor.send("\x14").unwrap();
+            monitor.send("t").unwrap();
         }
         let controlling = |screen: &str| screen.contains("Controlling");
         let _ = monitor.wait_for_screen(Duration::from_secs(2), controlling);
@@ -125,12 +125,12 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         host_name()
     ));
 
-    monitor.send("\x1b\x1b[I\x1ds").unwrap();
+    monitor.send("\x1b\x1b[I\x1dg").unwrap();
     monitor.wait_for_text("╟", TIMEOUT).unwrap();
     monitor.send("printf").unwrap();
     lists(&mut monitor, &[&["printf"]]);
     monitor.send("\r").unwrap();
-    // Only once the top row names the chosen session does Ctrl+T take
+    // Only once the top row names the chosen session does T take
     // control of it, not of the one selected before.
     let chosen = |screen: &str| {
         let top = screen.lines().next().unwrap_or_default();

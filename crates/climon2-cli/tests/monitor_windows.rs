@@ -236,7 +236,7 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
 /// starting row's label is its whole command line, which the search may
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -694,7 +694,7 @@ impl Drop for Oplock {
 /// Escape would wait for the byte after it, and ConPTY turns a focus
 /// report into a focus record, which the console reader drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     wait(terminal, home, label);
     terminal.send("\r").unwrap();
     let closed = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains('║'));
@@ -745,7 +745,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
         screen.lines().any(|line| line.starts_with(" ║Starting"))
     });

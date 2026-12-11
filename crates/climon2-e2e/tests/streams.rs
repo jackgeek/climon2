@@ -56,7 +56,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
     shows(&mut monitor, "SIZE 24 100");
 
     report_state(&relay.package, "Alpha", "idle");
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
     lists(
         &mut monitor,
@@ -402,7 +402,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     monitor.send("through the flood").unwrap();
     received_by(&relay.package, "Beta", b"through the flood");
     watched(&relay.package, "Gamma");
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     lists(
         &mut monitor,
         &[

@@ -560,7 +560,7 @@ impl Controlled {
         // The local monitor first, since its first selection may acquire
         // Alpha: the attachment then had control of Alpha last.
         let mut local = local_monitor(&relay.package);
-        local.send("\x1ds").unwrap();
+        local.send("\x1dg").unwrap();
         lists(&mut local, &[&["Alpha"], &["Beta"], &["Gamma"], &[RELAYED]]);
         chosen(&mut local, "Beta");
         local.send("\x1b\x1b[I").unwrap();
@@ -662,7 +662,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     redials(clocks.hub.as_ref(), &hub, 0);
 
     relay.wait_for(&format!(" Linked with {}", host_name()));
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     lists(&mut monitor, &running());
     controlled.taken_by(&mut monitor);
     leave(monitor);

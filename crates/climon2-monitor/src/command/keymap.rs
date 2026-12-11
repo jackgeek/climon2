@@ -112,11 +112,17 @@ impl Keymap {
 
     /// `command`'s keys spelled for `mode`, as the palette shows them: a
     /// key that needs the prefix after it, `Ctrl+5 then G`; one that acts
-    /// only inside an element, alone.
+    /// only inside an element, alone. In Prefixed mode, where every key
+    /// follows the prefix, a key without Ctrl or Alt comes first, so a hint
+    /// that names one key says `Ctrl+5 then G`.
     pub fn spelled(&self, command: Command, mode: KeyMode) -> Vec<String> {
         let prefix = self.prefix;
         let doubled = (command == SEND_PREFIX).then(|| format!("{prefix} then {prefix}"));
-        let keys = self.keys(command).iter().map(|(key, _)| {
+        let mut keys: Vec<Key> = self.keys(command).iter().map(|(key, _)| *key).collect();
+        if mode == KeyMode::Prefixed {
+            keys.sort_by_key(|key| key.ctrl() || key.alt());
+        }
+        let keys = keys.into_iter().map(|key| {
             let alone = command.scope() != Scope::Everywhere
                 || (key.ctrl() || key.alt()) && mode == KeyMode::Direct;
             if alone {

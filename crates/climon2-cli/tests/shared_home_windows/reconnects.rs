@@ -29,7 +29,7 @@ fn reconnects(hub: &Hub) -> u64 {
 
 /// Presses Reconnect in `monitor`'s links dialog, once it offers it.
 fn press_reconnect(monitor: &mut Terminal) {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let offered = |screen: &str| screen.contains("┌ Links ") && screen.contains(DOWN);
     if monitor.wait_for_screen(TIMEOUT, offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
@@ -118,7 +118,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         dialog_says(&mut monitor, "yak", "Linked", UP);
 
         hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
-        monitor.send("\x1dl").unwrap();
+        monitor.send("\x1b\x1b[I\x1dl").unwrap();
         let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
         if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
             panic!("the edit was never followed:\n{}", monitor.screen());

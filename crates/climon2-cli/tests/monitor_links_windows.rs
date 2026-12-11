@@ -197,7 +197,7 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &str) {
 /// Selects the one row `text` finds from a fresh selector, and waits until
 /// its top row holds each of `top` and the screen `overlay`.
 fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     shows(monitor, "╟");
     monitor.send(text).unwrap();
     shows(monitor, text);
@@ -425,11 +425,11 @@ fn sel_09_the_selector_has_no_link_actions(model: HostModel) {
     let mut monitor = hub.monitor(model);
     lists(&mut monitor, &[&["yak", "yak-cmd"]]);
 
-    monitor.send("\x1d?").unwrap();
+    monitor.send("\x1b\x1b[I\x1d?").unwrap();
     let help = std::cell::RefCell::new(String::new());
     let opened = |screen: &str| {
         let whole = screen.contains("In the session list:")
-            && screen.contains("Ctrl+] then l  Open the links dialog");
+            && screen.contains("Ctrl+5 then L  Monitor links");
         if whole {
             *help.borrow_mut() = screen.to_lowercase();
         }
@@ -480,7 +480,7 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
 
 /// Opens the links dialog with prefix+l.
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     in_box(monitor, " Links ", &["p Pair"])
 }
 
@@ -566,8 +566,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&["Running Alpha"]]);
-    monitor.send("\x1d?").unwrap();
-    shows(&mut monitor, "Ctrl+] then l  Open the links dialog");
+    monitor.send("\x1b\x1b[I\x1d?").unwrap();
+    shows(&mut monitor, "Ctrl+5 then L  Monitor links");
     hub.leave(monitor);
 
     let lost = Arc::default();
@@ -876,7 +876,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     shows(
         &mut monitor,
         "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…",

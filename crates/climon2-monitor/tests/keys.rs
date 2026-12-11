@@ -324,7 +324,7 @@ fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
     assert_eq!(spelled("sessions.large", DIRECT), ["Ctrl+G", "Ctrl+5 then G"]);
     assert_eq!(
         spelled("sessions.large", PREFIXED),
-        ["Ctrl+5 then Ctrl+G", "Ctrl+5 then G"]
+        ["Ctrl+5 then G", "Ctrl+5 then Ctrl+G"]
     );
     assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
     assert_eq!(spelled("session.send_prefix", DIRECT), ["Ctrl+5 then Ctrl+5"]);

@@ -19,7 +19,7 @@ use support::{
     wait_file,
 };
 
-const TAKE_CONTROL: &[u8] = b"\x14";
+const TAKE_CONTROL: &[u8] = b"t";
 const PLACEHOLDER: &str = "This session is being viewed elsewhere.";
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
 const ROWS: u16 = 30;
@@ -401,7 +401,7 @@ fn installed_alternate_screen_is_reattached_and_quitting_shows_normal_content() 
 }
 
 /// Section 6.1.3: an attach takes control and the previous client shows the
-/// placeholder; Ctrl+T takes control back; the non-controller's input is
+/// placeholder; T takes control back; the non-controller's input is
 /// discarded; the controller's size drives the session; a detach leaves the
 /// other client running; command exit reaches every attached client.
 #[test]
@@ -415,8 +415,7 @@ fn installed_clients_share_a_session_with_exactly_one_controller() {
     let mut b = climon2(&package, &["attach", &id], 40, 100);
     prompt(&mut b);
     a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
-    a.wait_for_text("Press Ctrl+T to take control", TIMEOUT)
-        .unwrap();
+    a.wait_for_text("Press T to take control", TIMEOUT).unwrap();
     prove_readiness(&mut b, "b");
     b.send("stty size\n").unwrap();
     b.wait_for_text("40 100", TIMEOUT).unwrap();
@@ -560,7 +559,7 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
 }
 
 /// Section 6.1.7: a custom escape prefix detaches and a custom takeover key
-/// is the one the instruction names, leaving Ctrl+T as ordinary input.
+/// is the one the instruction names, leaving T as ordinary input.
 #[test]
 fn installed_config_rebinds_the_client_keys() {
     let Some(bash) = controlled_bash() else {

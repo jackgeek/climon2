@@ -580,7 +580,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         redials(clocks.hub.as_ref(), &hub, 0);
 
         relay.wait_for(&format!(" Linked with {}", host_name()));
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(&mut monitor, &running());
         controlled.taken_by(&mut monitor);
         hub.leave(monitor);
