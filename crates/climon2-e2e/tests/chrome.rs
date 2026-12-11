@@ -1,0 +1,280 @@
+//! The status drawer, the status bar and hiding the drawers (#855;
+//! docs/for-humans/behaviour/monitor/chrome.md) through the packaged
+//! product: the drawer tops a session with chrome on, Toggle chrome and Hide
+//! all drawers change the session's area and are kept across a restart, a
+//! short host shows the bar, and a click on the drawer never reaches the
+//! session. Nothing here needs a test hook, so every test also runs
+//! against a release archive.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
+use std::{fs, process::Stdio};
+use support::{Package, scripted_to};
+
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
+const HINT: &str = "Ctrl+P: commands";
+
+/// Saves Don't show again and `more` preferences, and gives a loaded host
+/// patient deadlines.
+fn configure(package: &Package, more: &str) {
+    let home = package.isolation.climon2_home();
+    fs::write(
+        home.join("monitor-preferences.toml"),
+        format!("version = 1\nfirst_run_hint_shown = true\n{more}"),
+    )
+    .unwrap();
+    let deadlines = ["load_ms", "start_ms", "operation_ms"]
+        .map(|name| format!("{name} = 60000"))
+        .join("\n");
+    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    fs::write(home.join("config.toml"), config).unwrap();
+}
+
+/// A kept session titled `Alpha`, held at Running, that shows `size` and
+/// its terminal's rows and columns each time they change, and appends
+/// them to `$HOME/sizes`; with `mouse`, it reports clicks in SGR form and
+/// appends every byte it receives to `$HOME/got`. It ends once
+/// `$HOME/finish` exists.
+fn session(package: &Package, mouse: bool) {
+    let reporting = if mouse {
+        "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat </dev/tty >\"$HOME/got\" & "
+    } else {
+        ""
+    };
+    let script = format!(
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; {reporting}p=; \
+         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
+         printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/sizes\"; p=$s; fi; \
+         sleep 0.05; done"
+    );
+    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
+    let output = scripted_to(package, "c2", &args, Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// `c2 monitor` on its own host, `rows` by [`COLS`].
+fn monitor(package: &Package, rows: u16) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    Terminal::spawn(command, rows, COLS).unwrap()
+}
+
+/// Waits until the session has last been sized `rows` by [`COLS`], and
+/// shows it.
+fn sized(package: &Package, terminal: &Terminal, rows: u16) {
+    let path = package.isolation.home().join("sizes");
+    let size = format!("{rows} {COLS}");
+    give_up::wait_for(&format!("the session to be {size}"), || {
+        let sizes = fs::read_to_string(&path).unwrap_or_default();
+        let last = sizes.lines().last() == Some(size.as_str());
+        (last && terminal.screen().contains(&format!("size {size}"))).then_some(())
+    });
+}
+
+/// Waits until the host's first `expected.len()` rows are `expected`.
+/// Each screen seen on the way is told, for a failure to show.
+fn rows_are(terminal: &Terminal, expected: &[String]) {
+    let mut last = String::new();
+    give_up::wait_for(&format!("the rows {expected:#?}"), || {
+        let screen = terminal.screen();
+        let rows: Vec<_> = screen.lines().take(expected.len()).collect();
+        if screen != last {
+            eprintln!("{screen}");
+            last.clone_from(&screen);
+        }
+        (rows == expected).then_some(())
+    });
+}
+
+/// The status drawer of Alpha, running and controlled, [`COLS`] wide.
+fn drawer() -> Vec<String> {
+    let inner = usize::from(COLS) - 2;
+    let title = format!("─ Alpha {} {HINT} ─", "─".repeat(inner - 27));
+    let slots = format!("{:<18}   {:<15}   {:<8}", " Running ", "Controlling", "Direct");
+    vec![
+        format!("╭{title}╮"),
+        format!("│ {slots:<width$} │", width = inner - 2),
+        format!("╰{}╯", "─".repeat(inner)),
+    ]
+}
+
+/// The status bar of Alpha, running and controlled, [`COLS`] wide.
+fn bar() -> Vec<String> {
+    let slots = format!(
+        "{:<5}   {:<18}   {:<15}   {:<8}",
+        "Alpha", " Running ", "Controlling", "Direct"
+    );
+    let width = usize::from(COLS) - HINT.len();
+    vec![format!("{slots:<width$}{HINT}")]
+}
+
+/// Runs the command named `name` from the command palette.
+fn palette(terminal: &mut Terminal, name: &str) {
+    terminal.send("\x10").unwrap();
+    give_up::wait_for("the command palette", || {
+        terminal.screen().contains("┌ commands ").then_some(())
+    });
+    terminal.send(format!("{name}\r")).unwrap();
+    give_up::wait_for("the command palette to close", || {
+        (!terminal.screen().contains("┌ commands ")).then_some(())
+    });
+}
+
+/// Exits the monitor with prefix+x.
+fn exited(mut terminal: Terminal) {
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+}
+
+/// Ends the session and checks the package is left clean.
+fn finished(package: &Package) {
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let sessions = package.isolation.climon2_home().join("sessions");
+    give_up::wait_for("the session to end", || {
+        let entries = fs::read_dir(&sessions).ok()?;
+        let live = entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"));
+        (!live).then_some(())
+    });
+    package.assert_clean();
+}
+
+fn preferences(package: &Package) -> String {
+    let home = package.isolation.climon2_home();
+    fs::read_to_string(home.join("monitor-preferences.toml")).unwrap()
+}
+
+/// CHR-01, CHR-13 and TRM-03 (Monitor, #855): with chrome on, the default,
+/// the status drawer tops the host: Alpha's label and the palette hint in
+/// its border, and its status, control and key mode in their slots inside.
+/// The session's area is the host less the drawer's three rows.
+#[test]
+fn chr_01_the_status_drawer_tops_the_session() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, false);
+    let terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &drawer());
+    sized(&package, &terminal, ROWS - 3);
+    assert_eq!(terminal.row(3).trim_end(), "size 27 120");
+    exited(terminal);
+    finished(&package);
+}
+
+/// CHR-03 (Monitor, #855): Toggle chrome, from the palette, shows the
+/// status bar with the same slots and resizes the session to the host less
+/// one row; the choice is saved and a restart keeps it. Toggled back on, a
+/// host under 8 rows shows the bar at once, 8 rows the drawer again, and
+/// under 4 rows only that the terminal is too small.
+#[test]
+fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, false);
+    let mut terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &drawer());
+    palette(&mut terminal, "Toggle chrome");
+    rows_are(&terminal, &bar());
+    sized(&package, &terminal, ROWS - 1);
+    exited(terminal);
+    assert!(preferences(&package).contains("chrome = false"));
+
+    let mut terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &bar());
+    sized(&package, &terminal, ROWS - 1);
+    palette(&mut terminal, "Toggle chrome");
+    rows_are(&terminal, &drawer());
+    terminal.resize(7, COLS).unwrap();
+    rows_are(&terminal, &bar());
+    sized(&package, &terminal, 6);
+    terminal.resize(8, COLS).unwrap();
+    rows_are(&terminal, &drawer());
+    sized(&package, &terminal, 5);
+    terminal.resize(3, COLS).unwrap();
+    give_up::wait_for("the too-small screen", || {
+        terminal.row(0).starts_with("Terminal too small").then_some(())
+    });
+    exited(terminal);
+    assert!(preferences(&package).contains("chrome = true"));
+    finished(&package);
+}
+
+/// CHR-04 (Monitor, #855): Hide all drawers (prefix+h) gives the session
+/// the whole host and is saved, so a restart starts hidden; prefix+h again
+/// brings the drawer back, and so does opening the sessions list while
+/// hidden.
+#[test]
+fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, false);
+    let mut terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &drawer());
+    terminal.send("\x1dh").unwrap();
+    sized(&package, &terminal, ROWS);
+    assert_eq!(terminal.row(0).trim_end(), "size 30 120");
+    exited(terminal);
+    assert!(preferences(&package).contains("drawers_hidden = true"));
+
+    let mut terminal = monitor(&package, ROWS);
+    sized(&package, &terminal, ROWS);
+    terminal.send("\x1dh").unwrap();
+    rows_are(&terminal, &drawer());
+    sized(&package, &terminal, ROWS - 3);
+    terminal.send("\x1dh").unwrap();
+    sized(&package, &terminal, ROWS);
+    terminal.send("\x07").unwrap();
+    give_up::wait_for("the sessions list over the drawer", || {
+        let screen = terminal.screen();
+        (screen.contains('║') && screen.starts_with("╭─ Alpha")).then_some(())
+    });
+    terminal.send("\x1b\x1b[I").unwrap();
+    rows_are(&terminal, &drawer());
+    exited(terminal);
+    assert!(preferences(&package).contains("drawers_hidden = false"));
+    finished(&package);
+}
+
+/// CHR-06 and INP-05 (Monitor, #855): a click or wheel notch on the status
+/// drawer never reaches the session, while a click on its first row does,
+/// at the session's own first row; a click on the hint opens the command
+/// palette.
+#[test]
+fn chr_06_a_click_on_the_drawer_never_reaches_the_session() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, true);
+    let mut terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &drawer());
+    sized(&package, &terminal, ROWS - 3);
+    let got = package.isolation.home().join("got");
+    let left = MouseButton::Left;
+    for row in [0, 1, 2] {
+        terminal.mouse(Mouse::Press(left), row, 40).unwrap();
+        terminal.mouse(Mouse::Release(left), row, 40).unwrap();
+        terminal.mouse(Mouse::WheelUp, row, 40).unwrap();
+    }
+    terminal.mouse(Mouse::Press(left), 3, 40).unwrap();
+    terminal.mouse(Mouse::Release(left), 3, 40).unwrap();
+    let expected = b"\x1b[<0;41;1M\x1b[<0;41;1m";
+    give_up::wait_for("the session's click alone", || {
+        (fs::read(&got).unwrap_or_default() == expected).then_some(())
+    });
+    let hint = usize::from(COLS) - 2 - HINT.len();
+    terminal.mouse(Mouse::Press(left), 0, hint).unwrap();
+    terminal.mouse(Mouse::Release(left), 0, hint).unwrap();
+    give_up::wait_for("the command palette", || {
+        terminal.screen().contains("┌ commands ").then_some(())
+    });
+    terminal.send("\x1b\x1b[I").unwrap();
+    rows_are(&terminal, &drawer());
+    assert_eq!(fs::read(&got).unwrap(), expected);
+    exited(terminal);
+    finished(&package);
+}
