@@ -103,6 +103,14 @@ paint sequences exist. Check exact bytes where the contract requires them.
 Use deterministic clocks, controlled scheduling and bounded waits for races;
 real-load latency measurements remain separate from simulated time.
 
+The redesigned interface's animations (drawer slides and fades, toast draws
+and fades) are proven in two parts. The terminal oracle checks each
+animation's end state and side effects: the cells left on screen, how often
+the session is resized, the bell, and where input during the animation went.
+The frames in between, their timings and skipped frames are proven by the
+monitor's pure tests with an injected clock, as a supplement. The packaged
+monitor has no test clock, so no Monitor-layer test waits for a frame.
+
 Focused deterministic and packaged-monitor scenarios run for relevant changes.
 Before release, require the complete supported-architecture conformance matrix,
 native-fault evidence and operational measurements for the exact candidate
@@ -126,6 +134,26 @@ every other scenario runs under the Windows Terminal model only. A scenario
 Windows cannot pass needs an explicit documented decision, as in the Windows
 foundation. The release checklist items `WINM-13` to `WINM-16` cover the
 monitor in both real hosts.
+
+## Retired and amended scenarios
+
+A retired scenario's ID is never reused. These were retired when the
+redesigned interface's scenarios were written
+([#619](https://github.com/jackgeek/climon2/issues/619)):
+
+| Retired | What it covered | Replaced by |
+|---|---|---|
+| SEL-01 | The selector's layout | DRW-02 |
+| SEL-02 | Selector search, navigation and live updates | DRW-03, DRW-04, DRW-06 |
+| SEL-03 | Enter and cancel in the selector | DRW-03, DRW-07 |
+| HLP-01 | The key introduction and its saved suppression | KEY-08, KEY-10 |
+| HLP-02 | The key introduction as modal help | KEY-03, KEY-04 |
+
+The same change amended INP-01, INP-05, CTL-02, NOT-02, NOT-03, CFG-01 and
+CLP-01 to CLP-03 to state the redesigned interface: the command registry's
+keys, the take-control key `t`, toast placement, the `tui` settings and
+`Ctrl+Y` for the copy. Today's monitor meets their earlier wording, in this
+file's history, until the redesign ships.
 
 ## Entry and discovery
 
@@ -156,7 +184,7 @@ and [coherent readiness](../../protocol/terminal-integration.md#host-canvas-geom
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
 | CTL-01 | Discover sessions already controlled elsewhere and a detached session; start background clients and open/browse/cancel menus. | Passive registration never briefly acquires control, never acquires a detached session by registration alone, and is not an [attachment](../../../../GLOSSARY.md#attachment-and-control). Core metadata flows before control. | Contract, Library, Monitor |
-| CTL-02 | Explicitly select/take control, switch away and back, and let another client take control. | Last accepted acquisition wins. Switching retains clients/connections and background control. Revoked selection shows the [placeholder](../../../../GLOSSARY.md#attachment-and-control), not current cached output or live core mirroring; no automatic retake. | Library, Monitor |
+| CTL-02 | Switch from the sessions drawer, take control with the take-control key (`t` by default, SET-05) on the placeholder, switch away and back, and let another client take control. | Last accepted acquisition wins. The take-control key acts only on the placeholder. Switching retains clients/connections and background control. Revoked selection shows the [placeholder](../../../../GLOSSARY.md#attachment-and-control), not current cached output or live core mirroring; no automatic retake. | Library, Monitor |
 | CTL-03 | Update title/status/progress/notifications before control, while background, under menus and after revocation. | Required supported core reports remain ordered and independent of screen access. Unsupported/unset/empty/stale values stay distinct; title fallback remains usable without optional support. No plugin endpoint is required. | Contract, Library, Monitor |
 | CTL-04 | Depart a controller with remaining attachments and passive registrations; race promotion with Leave and committed Kill. | Most-recent controlling attachment has priority, then newest accepted passive registration. Promotion updates background models without selection/input/resize/acknowledgement. Atomic Leave removes membership before succession; termination overrides succession; final-participant leave policy remains applicable. | Contract, Library, Monitor, Fault |
 | CTL-05 | Send keys and resize while selected, background, revoked, restoring or unavailable; inject stale authority and superseded restoration. | Only the selected valid controller gets application input/monitor resize. Current complete applied [restoration](../../../../GLOSSARY.md#restoration-and-presentation) permits Ready/resize progress; selected input additionally waits for a coherent usable painted frame. Late authority never re-enables input. | Contract, Library, Monitor, Fault |
@@ -209,8 +237,11 @@ and [native revision 1](../../protocol/monitor-client/README.md).
 ## Actual terminal and input integration
 
 Sources: [terminal integration](../../protocol/terminal-integration.md),
+including its [host queries](../../protocol/terminal-integration.md#ownership-representation-and-fidelity),
 [engine qualification and limitations](../../../adr/0007-daemon-owned-virtual-terminal.md),
-and [shared input configuration](https://github.com/jackgeek/climon2/issues/64).
+[shared input configuration](https://github.com/jackgeek/climon2/issues/64),
+[keys](keys.md) and the
+[take-control key](../../guide/configuration.md#planned-settings-for-the-redesigned-interface).
 
 Every terminal scenario runs through the real monitor, including continuous
 output during overlay interaction. Isolated parser/render snapshots are
@@ -219,45 +250,49 @@ supplementary. Assert application observations as well as the painted host.
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
 | TRM-01 | Emit normal/1049 alternate screens, wide/combining characters, colors/rendition, cursor positions/visibility/shape/blink and synchronized updates. | Qualified terminal fidelity survives monitor painting; cursor stays out of chrome/covered or unavailable cells. Unsupported modes, hyperlinks and restoration omissions are not falsely advertised as supported. A session's clipboard writes never reach the host by themselves: only the consent key writes a copy (CLP-01 to CLP-03, #476). | Monitor |
-| TRM-02 | Send session queries, host replies, title/control-looking text and invalid application bytes. | Daemon is the sole session-query responder; monitor does not duplicate replies or forward session bytes directly to the host. The monitor sends the host only its own [host queries](../../../tui/terminal-queries.md) (OSC 4 for indexes 0–15, OSC 10, OSC 11, `CSI ? u`, then primary DA), once per run, never on a session's behalf and never because of session bytes; their replies, however late, reach no session and no shortcut. Host replies bypass shortcuts/application input. Titles are inert labels, never host-title instructions. | Contract, Monitor |
+| TRM-02 | Send session queries, host replies, title/control-looking text and invalid application bytes. | Daemon is the sole session-query responder; monitor does not duplicate replies or forward session bytes directly to the host. The monitor sends the host only its own [host queries](../../../tui/terminal-queries.md) (OSC 4 for indexes 0–15, OSC 10, OSC 11, `CSI ? u`, `CSI ? 1036 $ p`, then primary DA), once per run, never on a session's behalf and never because of session bytes; their replies, however late, reach no session and no shortcut. Host replies bypass shortcuts/application input. Titles are inert labels, never host-title instructions. | Contract, Monitor |
 | TRM-03 | Use host sizes 80x24, 200x60, boundary geometry and a larger-than-supported host; rapidly resize under selector/help/toasts and restoration. | One permanent top row; desired app area is width by height minus one. In the redesigned interface ([chrome](chrome.md#the-sessions-area)), the area is the host minus the status drawer's 3 rows, the status bar's 1 row or nothing while drawers are hidden, and minus a small sessions drawer's width; covering drawers, the palette and toasts never change it. Canonical monitor bytes use effective session geometry, with blank local margins. Overlay layout is host-relative and never itself resizes the app; only actual host resize targets selected control. | Monitor |
 | TRM-04 | Delay/supersede restoration and resize results, shrink too small and recover while output continues. | Retain clipped/padded coherent transition frame without flashing partial models; transactionally replace all history/model, never union/deduplicate. Only unsent resize intents coalesce. `Terminal too small` disables viewing/input/invalid resize without buffering; global actions and clients keep progressing. | Monitor, Fault |
 | TRM-05 | Scroll normal history while output continues, type from an anchored viewport, evict history and return from alternate screen. | Normal viewport stays anchored; valid typing returns live and forwards. Evicted anchors move to oldest retained with explicit truncation. Alternate wheel never exposes normal history; capture/alternate-scroll modes determine app events. No monitor output leaks into native host history. | Monitor |
 | TRM-06 | Change short/overflowing/empty titles with wide/combining text while chrome status/control/error changes. | Latest nonempty title or command/arguments fallback is literal. Nothing marquees (owner decision on #112, 2026-11-16): overflowing label text is truncated statically, ending with `…` at a cell-safe width; short labels/status/control/error stay stationary. | Monitor |
-| INP-01 | Use default/custom prefix and takeover settings, missing/invalid configuration, literal double prefix, unknown suffix, prefix+d, uppercase J and a lone prefix. | Shared settings/defaults apply; neither key can be turned off. Fixed s/x/j/l/c/? actions work (l since #474, c since #476); double prefix emits one literal; unknown suffix emits both without reinterpreting takeover; lone prefix waits. d/h/r/y and uppercase L add no monitor action. | Contract, Monitor |
+| TRM-07 | Answer the host queries fully, partly, late (after the primary device attributes reply, and after 1 second without it) and not at all; type during the wait. | The first frame paints at once in ANSI colours and typed keys are routed at once. The primary device attributes reply ends the wait; without it the wait ends after 1 second. A feature whose reply has not arrived by then stays off for the whole run, and the late reply reaches no session and no shortcut. | Monitor |
+| TRM-08 | On hosts that answer `CSI ? u` and report mode 1036 reset, and on hosts that do not, leave the monitor by prefix exit, each catchable signal, a panic and a shared render failure. | The kitty disambiguate flag is pushed only when `CSI ? u` was answered, and mode 1036 set only when reported reset; every exit path pops the flag and resets the mode before the alternate screen is left. Nothing else is pushed or set. | Monitor, Fault |
+| TRM-09 | On a kitty host, type Escape, Alt keys, `Ctrl+Shift+S`, cursor and keypad keys to sessions in each cursor and keypad mode; have a session ask for the kitty protocol. | Each session receives exactly the legacy bytes the host would have sent without the flag (`Ctrl+Shift+S` as `0x13`, Escape as `ESC`); the session's request never reaches the host and gets the daemon's answer. | Monitor |
+| TRM-10 | Attach with `c2 attach` on a kitty host and a legacy host; press the take-control key on the placeholder. | Ordinary attach sends no host query and never pushes the kitty flag or sets mode 1036; the take-control key works with legacy keys. | Monitor |
+| INP-01 | Use default/custom prefix and take-control key settings, missing/invalid configuration, literal double prefix, unknown suffix and a lone prefix. | Shared settings/defaults apply; neither key can be turned off. The command registry's default keys work ([keys](keys.md)); double prefix emits one literal; unknown suffix emits both without reinterpreting the take-control key; lone prefix waits. | Contract, Monitor |
 | INP-02 | Fragment/coalesce prefix, ordinary keys and mode-dependent cursor/keypad encodings; use Ctrl+[ prefix and identical Escape/Alt encodings. | Routing is independent of read boundaries and honors supported app modes. Subsequent bytes use the current screen/state. Identical encodings receive identical treatment. Where the host does not distinguish Escape from Alt (legacy keys), the accepted ambiguity is documented, not guessed away; where it does (the kitty keyboard protocol), the monitor uses the distinction and still sends sessions the legacy bytes. | Monitor |
 | INP-03 | Paste exact binary payload with app bracketed-paste on/off, prefix commands inside it, a pending prefix, and fragmented markers. | Preserve payload; app markers appear only when app mode is on. Paste never executes shortcuts/completes pending commands. Pending prefix becomes one literal only for a currently accepting target; paste end clears it. Unbracketed paste remains indistinguishable from typing. | Contract, Monitor |
 | INP-04 | Start paste/prefix/gesture, then open/close modal UI, switch target, revoke, restore or disconnect; later regain readiness. | Invalidation clears pending prefix and drains stale paste/gesture remainder to its end without cross-session/generation forwarding or delayed buffering. Toast appearance alone does not retarget an existing gesture/paste. | Monitor, Fault |
-| INP-05 | Send mouse/drag/wheel events to app, chrome, selector and toast; make a toast appear during app drag. | Hit-testing translates app coordinates below chrome. Initial gesture owns its target; new toast clicks only dismiss. Modal/chrome input stays local; takeover key acts only on selected revoked target and is consumed, otherwise ordinary ready input. | Monitor |
+| INP-05 | Send mouse/drag/wheel events to app, chrome, the sessions drawer and toast; make a toast appear during app drag; press the take-control key with and without the placeholder. | Hit-testing translates app coordinates beside and below chrome. Initial gesture owns its target; new toast clicks only dismiss. Modal/chrome input stays local; the take-control key (`t` by default, SET-05) acts only on the selected revoked target's placeholder and is consumed, otherwise ordinary ready input. | Monitor |
 | FOC-01 | Report host focus loss/in; scroll history, open menus, cover/uncover with toasts and toggle application focus-reporting mode. | Viewing and app keyboard focus follow separate rules. Toasts/history retain ready keys; menus gate them. No visibility/focus-in/toast disappearance auto-acknowledges. Desired optional Focus emits no duplicates, newly enabled reporting emits current known state, and new readiness synchronizes latest intent without replay. | Contract, Library, Monitor |
 | FOC-02 | Omit host focus reporting or optional library/daemon `focus-v1`; use host-native capture-bypass copy. | Session remains usable with explicit best-effort focus limitations. Record visible-only native copy and host-specific bypass limitations; no multipage selection promise. A session's own copies are offered separately (CLP-01, #476), never through native selection. | Monitor, Host manual |
 
-## Selector, help and monitor notifications
+## Monitor notifications, clipboard and configuration
 
-Sources: [selector and help](selector.md),
+Sources: [selector toasts and copies](selector.md#toasts-and-bell),
+[toast placement](toasts.md),
+[keys](keys.md),
+[configuration](../../guide/configuration.md),
 [terminal attention jump](../../protocol/terminal-integration.md#attention-jump-and-configurable-hints),
 [notification identities](../session-status.md#titles-and-notifications),
 and [host reports/bell](../../protocol/README.md#monitor-to-host-status-and-bell).
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
-| SEL-01 | Open/reopen selector with live output; use narrow/large hosts and scrolling/empty matches. | Captionless double border, exact separator joins, focused search, status/title columns and distinct highlight render without app resize. No IDs/details pane/current marker/buttons. Enabled bottom hints remain visible; disabled hints reclaim space; Unicode clipping is cell-safe. | Monitor |
-| SEL-02 | Search exact/subsequence/Unicode/short/spaced/status-crossing text; navigate/edit/paste/click/wheel/Tab and update titles/status asynchronously. | Specified ordered-subsequence matcher, no typo/trigram cutoff or score reordering. Search uses displayed status/label only. Paste normalization stays local; navigation does not wrap. Reordering preserves identity; async removal/nonmatch clears highlight and requires explicit navigation before Enter. | Contract, Monitor |
-| SEL-03 | Enter/cancel during reorder, loss or takeover; use a prefix that consumes Escape. | Enter pins exact highlighted identity; no misdirected acquisition/input. Cancellation keeps control/selection where available; consumed Escape cannot cancel. Confirmation waits for applied/painted readiness before explicit acknowledgement. No create/rename actions. | Monitor, Fault |
-| HLP-01 | Vary hints/saved suppression, reopen prefix+?, reverse checkbox and restart across releases/homes; cause saving errors. | Startup introduction appears only when permitted; actual prefix+x/s/j/l/c/? content and initially unchecked choice are correct. Suppression is separate per-home preference, persistent/reversible; failures are explicit. Explicit help works regardless of hints/suppression and repeated help is a no-op. | Monitor, Fault |
-| HLP-02 | Open help over selector; Enter/Escape/prefix while clients output; close or exit. | Modal input isolation, no app resize/acquire/acknowledgement, retained control and background progress. Return restores underlying selector search/highlight; prefix-consuming Escape follows its limitation and prefix+x still exits. | Monitor |
 | NOT-01 | Request attention repeatedly, re-arm after acknowledgement, reconnect, open menus after suppressed pending attention, and report final while viewed/unviewed. | Once-per-episode/final-outcome deduplication persists for the monitor run. New pending attention while already viewed is not auto-acknowledged. Menu opens make never-toasted pending attention eligible immediately; a viewed final result is suppressed forever, not resurrected later. Other monitors' viewing never suppresses this one's toast. | Contract, Monitor |
-| NOT-02 | Queue distinct episodes; redraw/resize/dismiss mid-animation and change hints/bell. | Stable bottom-right yellow toast lane, width at most 40%, title-only content, three/four-row shape and safe ellipsis. Clockwise 400 ms draw, 2000 ms hold from when the full title's frame is written to the host, 300 ms text fade and 400 ms erase skip obsolete paints without blocking input/exit; one bell when the full title is first written, never per frame/resize/coalesced request or for a toast dismissed before its title showed. | Monitor, Measure |
-| NOT-03 | Invoke lowercase prefix+j from every UI state with changing attention order, tied times and no eligible target. | Choose newest currently connected pending attention by time/full-ID tie, not toast target; exclude stale/final/acknowledged. Close overlays, acquire only as needed and acknowledge once ready/unobstructed; cancel deferred acknowledgement on context change. None leaves selection and says `No sessions need attention`; pasted j/J are literal. | Monitor, Fault |
+| NOT-02 | Queue distinct episodes; redraw/resize/dismiss mid-animation and change hints/bell. | Title-only content with safe ellipsis, placed and shaped as TST-01 to TST-05 say. Clockwise border draw, hold from when the full title's frame is written to the host, text fade and border erase, at the `tui.animation_ms` toast values (400, 2000, 300 and 400 ms by default), skip obsolete paints without blocking input/exit; one bell when the full title is first written, never per frame/resize/coalesced request or for a toast dismissed before its title showed. | Monitor, Measure |
+| NOT-03 | Run the attention jump (prefix `J` by default) from every UI state with changing attention order, tied times and no eligible target. | Choose newest currently connected pending attention by time/full-ID tie, not toast target; exclude stale/final/acknowledged. Close modal elements (KEY-04) and leave the sessions drawer (DRW-10), acquire only as needed and acknowledge once ready/unobstructed; cancel deferred acknowledgement on context change. None leaves selection and says `No sessions need attention`; pasted j/J are literal. | Monitor, Fault |
 | NOT-04 | Change aggregate connected pending attention, dismiss toasts, disable bell, then exit. | Initial/transition-only root `app=climon2-monitor` OSC 7501 blocked/question or working, then clear on orderly exit. No heartbeat/query/session text/child records/raw forwarding. Bell visibility/audibility never proves acknowledgement or host interpretation. | Contract, Monitor |
-| CLP-01 | Copy from a session that is selected, highlighted in the selector, and neither; copy again; send a too-large copy; remove the session; press prefix+c with nothing held, twice with one held, over the selector, help and the Delete confirmation ([#476](https://github.com/jackgeek/climon2/issues/476)). | Each copy toasts the session and size, never the text; the session holds its last copy until a newer one, removal or exit, and a too-large report keeps it. Nothing reaches the host clipboard without prefix+c; each press writes the active session's copy as exactly one OSC 52 write ending in BEL and shows `Sent to your terminal's clipboard`; nothing held writes nothing. | Contract, Monitor |
+| CLP-01 | Copy from a session that is selected, highlighted in the sessions drawer, and neither; copy again; send a too-large copy; remove the session; press `Ctrl+Y` ("Copy session clipboard") with nothing held, twice with one held, with the sessions drawer focused and over a modal element ([#476](https://github.com/jackgeek/climon2/issues/476)). | Each copy toasts the session and size, never the text; the session holds its last copy until a newer one, removal or exit, and a too-large report keeps it. Nothing reaches the host clipboard without the copy command; each run writes the copy of the session it acts on (KEY-05) as exactly one OSC 52 write ending in BEL and shows `Sent to your terminal's clipboard`; nothing held writes nothing; over a modal element the key does nothing (KEY-04). | Contract, Monitor |
 | CLP-02 | Write OSC 52 copies split across reads, at 65,536 decoded bytes and one past, too long to hold, as reads, to the primary selection only, empty and with invalid base64, with and without `clipboard-v1` selected ([#476](https://github.com/jackgeek/climon2/issues/476)). | Exactly one Clipboard record per write, by value up to 65,536 bytes; larger is one too-large record; reads, primary-only, empty and invalid writes raise none; only connections that selected the family receive one; none reaches the host through live output or direct attach. | Contract, Library, Monitor |
-| CLP-03 | Leave `client.clipboard`, a setting that no longer exists, in the configuration as `"passthrough"`, `"offer"` or an invalid value; copy from a session under direct attach, on the monitor's screen and elsewhere ([#476](https://github.com/jackgeek/climon2/issues/476), pass-through removed by the owner on 2026-11-30). | The field is ignored like any unknown field, never refused. A direct attach strips every write and reads stay stripped; the monitor holds and offers every copy as in CLP-01, the session on screen's included, and nothing reaches the host clipboard without prefix+c. | Contract, Monitor |
-| CFG-01 | Validate missing/default/unknown settings, wrong types, duplicate fields, unreadable/malformed TOML; change the file while running. | One startup snapshot before terminal setup; explicit known-setting errors, ignored unrelated fields and no live reload. Hints hide all implicit hints, not bindings/app text; bell independently defaults true. Documentation preserves Escape/Alt warning. | Contract, Monitor, Docs |
+| CLP-03 | Leave `client.clipboard`, a setting that no longer exists, in the configuration as `"passthrough"`, `"offer"` or an invalid value; copy from a session under direct attach, on the monitor's screen and elsewhere ([#476](https://github.com/jackgeek/climon2/issues/476), pass-through removed by the owner on 2026-11-30). | The field is ignored like any unknown field, never refused. A direct attach strips every write and reads stay stripped; the monitor holds and offers every copy as in CLP-01, the session on screen's included, and nothing reaches the host clipboard without the copy command. | Contract, Monitor |
+| CFG-01 | Validate missing/default/unknown settings, wrong types, duplicate fields, unreadable/malformed TOML, the `tui` section and a leftover `monitor.bell`; change the file while running. | One startup snapshot before terminal setup; explicit known-setting errors, ignored unrelated fields and no live reload. The `tui` section is checked as SET-01 says. `tui.show_key_hints` false hides the palette hint and the first-run toast, never a binding or application text. `monitor.bell` is not read: the bell is a saved choice (TST-07). Documentation preserves Escape/Alt warning. | Contract, Monitor, Docs |
 
 ## Chrome (redesigned interface)
 
-Sources: [chrome](chrome.md). Agreed, not implemented.
+Sources: [chrome](chrome.md), including its
+[colour](chrome.md#colour), [what covers what](chrome.md#what-covers-what)
+and [animation](chrome.md#animation) rules. Agreed, not implemented.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -269,11 +304,15 @@ Sources: [chrome](chrome.md). Agreed, not implemented.
 | CHR-06 | Click the hint, the label and other cells of the drawer and of the bar; wheel over them. | The hint opens the palette, the label opens the annotations drawer, and nothing else acts or reaches the session. | Monitor |
 | CHR-07 | Start, hide, restore and exit with animations on and off. | The drawer slides down at start-up and on restore and up on hide only with animations on; the 8-row switch and exit never animate; the session is resized once per change, not per frame. | Monitor |
 | CHR-08 | With chrome off, open every drawer and the palette on dark and light themes, on a host that answers no colour queries, in monochrome, and with `drawer.background` set to a colour. | Drawers and the status bar take the background blended 8% toward the foreground, or the set colour; without the host's colours or in monochrome, side drawers draw a bright black `│` edge and the status bar is reversed; toasts keep their borders. | Monitor |
+| CHR-09 | Run on hosts whose bright black and background reply with a contrast below 4.5:1, above it, late and not at all, with the bright black states and `drawer.separator` left at their defaults and set. | The first frame paints at once; a low-contrast reply repaints once, drawing those labels and separators in the default foreground; above the ratio, without the replies or with the colour set they stay bright black. Bright black draws only lines and those labels; no cell is ever dim. | Monitor |
+| CHR-10 | Run with `tui.color` `"auto"` and `"never"`, `NO_COLOR` empty and nonempty, and each `tui.theme` element set to `default`, an ANSI name, a `bright-` name, `color(<n>)` and `#rrggbb`, with bold, inverted and italic. | With `"never"` or a nonempty `NO_COLOR` no cell has a colour while bold and inverted still apply; otherwise each element takes its setting and a missing field its default; drawer borders and titles follow the selected session's colour, bright black without one. | Monitor |
+| CHR-11 | Open the palette over the key bindings screen, a confirmation from the palette, and toasts over drawers, panels and confirmations; shrink below 4 rows and exit with each open; click and wheel where elements overlap and below a modal one. | The palette shows over drawers and panels, a confirmation over whatever opened it, the palette included, and toasts over all of them, clear of a confirmation; the too-small and exit screens replace everything, toasts included. A click goes to the topmost element under it; while a modal element is open, clicks below it are ignored except on a toast, which they dismiss. | Monitor |
+| CHR-12 | With animations on, open and close the large sessions drawer, the annotations drawer and the status drawer on hosts with and without the colour replies; type, click and resize during each; then turn animations off. | Each animation ends in the state it was heading for, covered cells covered; input during it acts on that end state at once (a key pressed while a drawer opens goes to the drawer); without the colour replies nothing fades; with animations off every change is immediate; the session is resized once per change. | Monitor |
 
 ## Sessions drawer (redesigned interface)
 
-Sources: [sessions drawer](sessions-drawer.md). Agreed, not implemented. When
-the redesign ships, these replace SEL-01 to SEL-03.
+Sources: [sessions drawer](sessions-drawer.md). Agreed, not implemented. These
+replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -281,47 +320,48 @@ the redesign ships, these replace SEL-01 to SEL-03.
 | DRW-02 | Render both layouts with named, unnamed, local, remote, link-down, pending-Delete, long and Unicode rows, chrome on and off. | Small rows are status, title and separator lines, with a name line between status and title when named and the machine name right-aligned on the status line, one space from the border, only for remote sessions; the highlighted row reversed on all its lines except the status label; inverted labels take only their width plus a space each side; large rows match the selector's columns with `name • title` in the left half and the highlighted row's name and note (or `Unnamed`, `No note`, or the unsupported reason) in the right half, dropped under 60 inner cells, the search first and the links strip last across both, no footer; inverted labels padded a space each side; cell-safe `…` cuts; highlight and `▌` marker styles as specified. | Monitor |
 | DRW-03 | Press every key in the [keys table](sessions-drawer.md#keys) in each layout, with and without a session selected. | Each key does exactly what the table says; typed characters in the small drawer reach no session; the highlight never wraps and never switches sessions; with `Ctrl+[` as prefix, bare Escape cannot close. | Monitor |
 | DRW-04 | Click rows, the session while the small drawer has focus, and outside the large drawer; wheel over the drawer with and without focus. | A row click switches; the session click moves focus and reaches no program; an outside click does nothing; the wheel scrolls without moving the highlight. | Monitor |
-| DRW-05 | Move focus into and out of the small drawer and open and close the large one while the selected session needs attention. | Focus-out and focus-in reach the session's program; the session is viewed only with focus in it beside a small drawer; acknowledgement waits for focus to return or the large drawer to close, then for ready, unobstructed presentation; highlighting never acknowledges. | Monitor, Fault |
+| DRW-05 | Move focus into and out of the small drawer and open and close the large one while the selected session needs attention. | Focus-out and focus-in reach the session's program; the session is viewed only with focus in it beside a small drawer; acknowledgement waits for focus to return or the large drawer to close, then for ready, unobstructed presentation; highlighting never acknowledges. | Library, Monitor, Fault |
 | DRW-06 | Search by status, name and title, crossing their boundaries; then update names, titles and statuses asynchronously. | The selector's matcher against `status name • title`; order unchanged by scores; reorder keeps the highlight; removal or a lost match clears it until explicit navigation. | Contract, Monitor |
 | DRW-07 | Enter or click connected, starting, awaiting, unavailable, disconnected and final rows during reorder, loss or takeover. | The selector's acquisition and read-only history rules hold, with no misdirected acquisition or input. | Monitor, Fault |
 | DRW-08 | Delete from the small and large drawers and by command, with the target and others selected; cancel and confirm. | The selector's Delete rules hold; pending labels show in both layouts; focus returns to the drawer after either answer. | Monitor, Fault |
 | DRW-09 | Change the small width with `+`, `-` and a drag across the limits; restart. | The width stays within its limits, the session is resized once per change (once at the drag's end), and the width survives restarts. | Monitor |
 | DRW-10 | Jump to attention from a focused small drawer and from a large drawer; lose a relay's link with the small drawer open. | The jump returns focus or closes the large drawer first, then jumps; a down relay shows in its rows' labels and the status drawer's error slot, and the links strip only in the large drawer. | Monitor, Fault |
+| DRW-11 | With animations on, open and close the small drawer, move between small and large, and press keys during each, on hosts with and without the colour replies. | Opening resizes the session once, when the drawer stops; closing resizes it to full width first, then the drawer leaves; small and large never resize it; keys during a move act on its end state; without the colour replies the text is not faded but clipped, and the new text appears when the drawer stops. | Monitor |
 
 ## Keys and commands (redesigned interface)
 
-Sources: [keys](keys.md). Agreed, not implemented. When the redesign ships,
-these replace HLP-01 and HLP-02, and INP-01 reads "the command registry's
-default keys work" for "fixed s/x/j/l/c/? actions work" and drops "d/h/r/y
-and uppercase L add no monitor action".
+Sources: [keys](keys.md). Agreed, not implemented. These replace the
+[retired](#retired-and-amended-scenarios) HLP-01 and HLP-02.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
-| KEY-01 | In each mode press every bound Ctrl and Alt key alone and after the prefix, bound and unbound plain characters after the prefix, and the prefix twice. | Each follows the routing table exactly; an unbound key after the prefix sends both; the doubled prefix sends one. | Monitor |
+| KEY-01 | In each mode press every bound Ctrl and Alt key alone and after the prefix, bound and unbound plain characters after the prefix, and the prefix twice. | Each follows the routing table exactly; an unbound key after the prefix sends both; the doubled prefix sends one. | Library, Monitor |
 | KEY-02 | Bind `r` and `Shift+R` to different commands; bind `R` and `r` to two commands in settings; type `J` and `Shift+J` after the prefix. | `r` and `R` are one binding (the settings are refused as a shared key), `Shift+R` is another; an unbound key after the prefix is sent with the prefix; every key shows its letter in upper case. | Monitor |
 | KEY-03 | Use `Ctrl+[` as the prefix on legacy and kitty hosts with the palette, drawers and dialogs open. | On legacy hosts a bare Escape is the prefix and cannot close; on kitty hosts Escape closes. | Monitor |
-| KEY-04 | Open each modal element and press every command's key in both modes. | Only exit and the jump act, the jump closing the element first (saving annotations, cancelling confirmations); other keys reach no session. | Monitor |
-| KEY-05 | Run session commands from keys and the palette with the drawer focused, unfocused and with no session. | They act on the highlighted row with the drawer focused, else the selected session; from the palette, on what was current when it opened; with none, unavailable with `No session selected`. | Monitor |
-| KEY-06 | Switch modes by key and palette, to the same and the other mode; restart. | The switch is immediate, saved and shown in the key-mode slot and hint; the same mode does nothing; no toast. | Monitor |
-| KEY-07 | Type, edit and paste palette queries; empty query after running commands; click entries and outside; Enter on unavailable commands. | Ordered-subsequence matching by name, score order with table-order ties, recent-first empty list for this run only, 12 visible entries scrolling, unavailable entries italic with reasons; Enter there and outside clicks do nothing. | Monitor |
+| KEY-04 | Open each modal element and press every command's key in both modes. | Only exit and the jump act, the jump closing the element first (saving annotations, cancelling confirmations); other keys reach no session. | Library, Monitor |
+| KEY-05 | Run session commands from keys and the palette with the drawer focused, unfocused and with no session. | They act on the highlighted row with the drawer focused, else the selected session; from the palette, on what was current when it opened; with none, unavailable with `No session selected`. | Library, Monitor |
+| KEY-06 | Switch modes by key and palette, to the same and the other mode; restart. | The switch is immediate, saved and shown in the key-mode slot and hint; the same mode does nothing; no toast. | Library, Monitor |
+| KEY-07 | Type, edit and paste palette queries; empty query after running commands; click entries and outside; Enter on unavailable commands. | Ordered-subsequence matching by name, score order with table-order ties, recent-first empty list for this run only, 12 visible entries scrolling, unavailable entries italic with reasons; Enter there and outside clicks do nothing. | Library, Monitor |
 | KEY-08 | Open the key bindings screen on legacy and kitty hosts with default, settings and saved keys; navigate, delete and reset one and all. | Header, column widths (source 9, command to the longest name, Direct and Prefixed sharing the rest, cut keys shown in full on the reason line), sources, markers and highlighted reasons are correct; reset all asks first; changes are saved to `keybindings.toml`. | Monitor |
 | KEY-09 | Capture the prefix, unbindable keys, `Ctrl+Alt` with a letter, `Alt` and `Alt+Shift` with a letter, `Alt+Shift+O`, `Shift` with a letter, F-keys, take control's key, a paste, Escape, a plain character, a kitty-only key on a legacy host and a key used by another command. | Each refusal names its reason and capture continues; `Alt` keys are captured and marked; `Shift` with a letter becomes a prefix command; Escape (and the prefix where it is `Ctrl+[` on legacy hosts) cancels; a paste is ignored; replacement asks with Cancel focused. | Monitor |
 | KEY-10 | Start fresh homes with key hints on and off, with `first_run_hint_shown` false, missing and true; restart. | The toast shows once, only with hints on and the preference not true, spelled for the actual prefix; afterwards the preference is true. | Monitor, Fault |
+| KEY-11 | Check every command's default keys. | Every default `Ctrl` key is on the [browser-safe list](keys.md#the-same-keys-in-a-browser); the other defaults use `Alt` with an arrow, the prefix or a prefix command; none uses Cmd or Super. | Contract |
+| KEY-12 | Show the prefix `Ctrl+]`, `Ctrl+^` and `Ctrl+_`, set in either spelling, in the palette hint, the palette, the key bindings screen, the first-run toast and the drawers-hidden notice. | Each shows as `Ctrl+5`, `Ctrl+6` or `Ctrl+7`, never in its bracket spelling; both spellings in settings are one key. | Monitor |
+| KEY-13 | Enumerate, through the command registry, every key that works everywhere and every command. | Every key that works everywhere runs a registered command, and every command is in the palette; a key without a command, or a command missing from the palette, fails. | Library |
 
 ## Toasts (redesigned interface)
 
-Sources: [toasts](toasts.md). Agreed, not implemented. When the redesign
-ships, NOT-02 drops its toast lane, fixed bottom-right corner and
-three- or four-row shape for these, and CFG-01 drops `monitor.bell`.
+Sources: [toasts](toasts.md). Agreed, not implemented. NOT-02 and CFG-01 are
+[amended](#retired-and-amended-scenarios) to match.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
 | TST-01 | Show toasts at all nine positions with chrome on and off, a small or large drawer open, every drawer hidden, and odd viewport sizes. | Each sits at its spot in the viewport with its margin; odd cells go right or down; covering drawers do not move it; width is at most 40% of the viewport. | Monitor |
 | TST-02 | Shrink the viewport until the toast cannot fit with its margin, then at all; reach the too-small and exit screens. | The margin shrinks first, then the toast waits; the too-small and exit screens show none and the queue waits. | Monitor |
 | TST-03 | Raise toasts over a confirmation, the palette, the capture prompt and a focused annotations field, from every position, including with no clear spot. | The toast never covers them, moving a row at a time away from its edge (centre: down, then up), or waits. | Monitor |
-| TST-04 | Open and close drawers, raise a confirmation and resize while a toast shows. | It is placed again at once without animating; with no fit or clear spot it is erased and shown again in full later, without a second bell. | Monitor |
+| TST-04 | Open and close drawers, raise a confirmation and resize while a toast shows. | It is placed again at once without animating; with no fit or clear spot it is erased and shown again in full later, without a second bell. | Library, Monitor |
 | TST-05 | Toast named, unnamed, local, remote, long and Unicode sessions, copies and copy too large. | Three rows with the session-coloured name, a machine prefix for remote sessions, cell-safe `…`; no hint rows; copy too large keeps its information line. | Monitor |
-| TST-06 | Queue session toasts, notices, the first-run toast and repeated identical notices beyond three. | Every kind shares the queue and the overflow toast; an identical notice is not queued twice. | Monitor |
+| TST-06 | Queue session toasts, notices, the first-run toast and repeated identical notices beyond three. | Every kind shares the queue and the overflow toast; an identical notice is not queued twice. | Library, Monitor |
 | TST-07 | Raise every kind of toast with the bell on and off; toggle it from the palette; restart. | Only attention and final-outcome toasts ring, once, when the full title is written; the toggle shows `Bell on` or `Bell off`, names the state in the palette and survives restarts; `monitor.bell` is not read. | Monitor |
 | TST-08 | Show each border colour with RGB values known and unknown; click toasts over modal elements; start a drag before a toast appears. | Border colours match the table without bold or inverted; the fade uses RGB or one step; a click only dismisses; the drag stays with its owner. | Monitor |
 
@@ -336,17 +376,17 @@ Sources: [annotations drawer](annotations.md). Agreed, not implemented.
 | ANN-03 | Cycle the picker in both directions past each end, click swatches, then leave the field or Escape. | Fifteen choices in order, wrapping; the border previews; nothing is sent until the field is saved; then one Set with the colour. | Monitor, Contract |
 | ANN-04 | Press every key in the keys table in each field; Revert; click fields and outside. | Each key does what the table says; leaving a field saves only it and only when changed; Revert restores the value from focus time; an outside click does nothing. | Monitor |
 | ANN-05 | Type and paste past the name and note limits; paste control characters, CR LF and tabs; clear fields; type surrounding spaces. | Keys past a limit are ignored and refused pastes are whole, with the limit message; paste normalisation per field; cleared fields are sent as unset; no trimming. | Monitor, Contract |
-| ANN-06 | Make saves fail (terminating session, unsupported family, rejection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Monitor, Fault |
-| ANN-07 | Change the focused field and other fields from another monitor; save and revert. | The focused draft stays with `Changed on another monitor`; saving overwrites; Revert restores the new value; other fields update in place. | Monitor, Contract |
-| ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft. | Read-only with the matching reason; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close; acknowledgement waits for ready, unobstructed presentation. | Monitor, Fault |
+| ANN-06 | Make saves fail (terminating session, unsupported family, rejection); press Escape once and twice. | The draft and focus stay with an error naming only the field; the first Escape warns, the second discards and closes. | Library, Monitor, Fault |
+| ANN-07 | Change the focused field and other fields from another monitor; save and revert. | The focused draft stays with `Changed on another monitor`; saving overwrites; Revert restores the new value; other fields update in place. | Contract, Library, Monitor |
+| ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft. | Read-only with the matching reason; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close; acknowledgement waits for ready, unobstructed presentation. | Library, Monitor, Fault |
 
 
 ## Settings and saved files (redesigned interface)
 
 Sources: [configuration guide](../../guide/configuration.md#planned-settings-for-the-redesigned-interface),
-[files the monitor saves](saved-files.md). Agreed, not implemented. When the
-redesign ships, CFG-01 also covers the `tui` section and moves
-`monitor.show_key_hints` to `tui.show_key_hints`.
+[files the monitor saves](saved-files.md). Agreed, not implemented. CFG-01
+is [amended](#retired-and-amended-scenarios) to cover the `tui` section and
+`tui.show_key_hints`.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -365,6 +405,7 @@ Sources: [both state machines](../session-status.md#events-and-two-fsms),
 [snapshot timing](../session-status.md#snapshot-sampling-and-the-inactivity-deadline),
 [explicit status and fallback](../session-status.md#explicit-program-status-and-fallback),
 [signal normalization](../../protocol/daemon-client/README.md#source-normalization),
+[how the labels are drawn](../session-status.md#how-the-labels-are-drawn),
 and [viewing/acknowledgement](../../protocol/daemon-client/README.md#viewing-acknowledgement-and-local-notifications).
 
 Each transition table is covered, including stale/late/no-change cases.
@@ -382,6 +423,7 @@ daemon reports, monitor ordering and notifications.
 | STA-06 | Emit OSC 9 text/progress/control, chunked OSC 99 complete/incomplete/auxiliary messages and OSC 777 notify/other commands. | Only recognized complete notifications request attention. Progress/current structured metadata reaches passive/background/revoked clients without core screen mirroring or raw host forwarding. No external actions/full desktop protocol/plugin/progress-UI promise. | Contract, Library, Monitor |
 | STA-07 | Change hidden activity/detector states, effective status, episode IDs and UTC times; reconnect and reorder tied rows. | Only effective status changes update stored UTC time; both working states project to running. Atomic metadata/gap-free reports preserve episode/time identity. Exact status ranking/time/full-ID order holds; stale disconnection time is separate and no fabricated idle/clear/final value appears. | Contract, Library, Monitor |
 | STA-08 | Explicitly select, focus, close/cancel menu, take over, type/paste, and separately reveal new pending attention by focus-in or toast dismissal. | Acknowledgement requires current controller/period/restoration/readiness/latest viewing; no-pending success is explicit no-change. Deferred intent cancels on target change. Accepted real input clears attention; shortcuts/query replies/Focus are not input. Mere visibility never acknowledges. | Contract, Library, Monitor, Fault |
+| STA-09 | Show every state in the sessions drawer, the status drawer and bar, and the Delete confirmation, with the `tui.theme.status` defaults and with settings changing colour, bold, inverted and italic; give the session a colour. | Only the label's cells take its state's colour and style, as the [state table](../session-status.md#how-the-labels-are-drawn) gives them or the settings change them; an inverted label is drawn in reverse video with one space each side; the session's colour never changes a status label. | Monitor |
 
 ## Recovery, removal and shutdown
 

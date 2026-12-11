@@ -48,6 +48,51 @@ switches between them. The choice is saved in
 `<climon2 home>/monitor-preferences.toml`; a home with nothing saved starts
 with chrome on. There is no configuration setting for it.
 
+## Colour
+
+The monitor draws in the terminal's own colours, so it follows the user's
+theme. Its colours and styles are themed under `tui.theme` in the
+[configuration](../../guide/configuration.md#planned-settings-for-the-redesigned-interface):
+each element takes its setting, and a missing field its default. Drawer
+borders and their titles have no setting: they take the selected session's
+colour, or bright black when it has none.
+
+- **No dim.** The monitor never draws text dim (SGR 2), which can make it
+  unreadable.
+- **Bright black is for lines.** Bright black is too dark on many dark themes
+  and too pale on many light ones, so it draws only lines: separators, the
+  borders of a drawer whose session has no colour, the chrome-off edge, and
+  the borders of the overflow and notice toasts. Text the user reads uses the
+  default foreground. The one exception is the status labels whose
+  [state](../session-status.md#how-the-labels-are-drawn) is bright black.
+- **The contrast check.** When the terminal reports the colours of bright
+  black and the background, and their contrast is below 4.5:1 (the WCAG
+  ratio for normal text), the bright black status labels and the
+  `drawer.separator` lines are drawn in the default foreground instead. This
+  applies only where their colour is left at its default. The first frame
+  never waits for the reply, so the screen repaints once when it changes
+  them.
+- **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`
+  environment variable set and not empty, nothing has a colour. Bold and
+  inverted still apply, so live statuses stay inverted.
+
+## What covers what
+
+From the bottom up: the session; the drawers; the full panels, which are the
+key bindings screen and the links dialog; the
+[command palette](keys.md#command-palette); confirmations, such as Delete's;
+toasts. So the palette can
+open over the key bindings screen, a confirmation shows over whatever opened
+it, the palette included, and toasts show over all of them, kept clear of a
+confirmation's buttons as [toasts](toasts.md#keeping-clear) say. The
+too-small screen and the exit screen replace everything, toasts included.
+
+A click or wheel event goes to the topmost element under the pointer. While a
+modal element is open (one that takes every key and click: the large
+sessions drawer, the annotations drawer, a full panel, the palette or a
+confirmation), a click below it is ignored, except on a toast, which
+the click dismisses. A click outside a modal element does not close it.
+
 ## Status drawer or status bar
 
 Chrome on shows the status drawer; chrome off shows the status bar. A host
@@ -145,6 +190,21 @@ drawer or status bar does nothing and never reaches the session.
 
 ## Animation
 
-With animations on, the status drawer slides down at start-up and when the
-drawers come back from hidden, and slides up when they are hidden. Switching
-between drawer and bar at the 8-row threshold, and exit, never animate.
+`tui.animations` turns animations on (the default) or off. With animations
+on, the status drawer slides down at start-up and when the drawers come back
+from hidden, and slides up when they are hidden. Switching between drawer and
+bar at the 8-row threshold, and exit, never animate.
+
+A drawer that covers the session fades the cells it covers as it reaches
+them, and closing reverses it. When the terminal did not report its colours,
+nothing fades: the cells are simply covered. An animation never blocks input,
+switching, resize or exit, and input during one acts on its end state at
+once: a key pressed while a drawer opens goes to the drawer. The session is
+resized once per change, never once per frame. With animations off every
+change is immediate.
+
+## Acceptance
+
+CHR-01 to CHR-12 in the
+[acceptance matrix](acceptance.md#chrome-redesigned-interface), and STA-09
+for the status labels' colours.

@@ -200,7 +200,16 @@ the Alt-sends-Escape mode report request `CSI ? 1036 $ p`, and last
 [primary device attributes](TERMS.md#primary-device-attributes)
 (`CSI c`), sent once per run and never on a session's behalf. The monitor
 recognises their replies at any time and drops them, so a late reply never
-reaches a session or a shortcut. The
+reaches a session or a shortcut. Nothing waits for the replies: the first
+frame paints at once and typed keys are routed at once. The primary device
+attributes reply ends the wait; without it the wait ends after 1 second,
+which is not configurable, and a feature whose reply has not arrived by then
+stays off for the rest of the run. A kitty flag the monitor pushed is popped,
+and a mode 1036 it set is reset, on every exit path: orderly exit, a signal,
+a panic and every screen that hands the terminal back. Ordinary attach sends
+no host query. Acceptance scenarios TRM-02 and TRM-07 to TRM-10 in the
+[monitor acceptance matrix](../behaviour/monitor/acceptance.md#actual-terminal-and-input-integration)
+cover these rules. The
 [design](../../tui/terminal-queries.md) gives the timing and what each reply
 turns on.
 There is no arbitrary terminal-reply injection operation.

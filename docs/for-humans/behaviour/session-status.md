@@ -561,6 +561,44 @@ do not create a persisted startup archive. Eager all-session client creation
 and its existing bounded newest-first scheduling remain distinct from the
 revised status-based row ordering and initial selection.
 
+### How the labels are drawn
+
+**Agreed for the redesigned monitor interface, not implemented**
+([#619](https://github.com/jackgeek/climon2/issues/619)). Each label has a
+colour from the terminal's own palette, and may be bold or **inverted**:
+drawn in reverse video, the colour behind the text, with one space on each
+side in the same style (` Running `). Only the label's own cells take them,
+wherever the label appears: the sessions drawer, the status drawer or status
+bar, and the Delete confirmation. A session's own colour never changes its
+status label. Live daemon statuses are inverted, so a live session, and above
+all one that needs attention, stands out.
+
+| ID | Colour | Style | Setting under `tui.theme.status` |
+|---|---|---|---|
+| ST-01 | yellow | bold, inverted | `needs_attention` |
+| ST-02 | cyan | inverted | `acknowledged` |
+| ST-03 | blue | inverted | `running` |
+| ST-04 | default | inverted | `idle` |
+| ST-05, ST-06 | red | | `failed` |
+| ST-07 | green | | `succeeded` |
+| ST-08 | bright black | | `starting` |
+| ST-09 | bright black | | `awaiting_resources` |
+| ST-10 | red | | `unavailable` |
+| ST-11 | bright black | | `disconnected` |
+| ST-12 | red | | `link_lost` |
+| ST-13 | bright black | | `on_hold` |
+| ST-14 | magenta | | `upgrade` |
+| ST-15 | bright black | | `link_disconnected` |
+| ST-16 | cyan | | `dialling` |
+| ST-17 | red | | `terminating` |
+| ST-18 | bright black | | `removing` |
+
+Each setting takes `color`, `bold`, `inverted` and `italic`, and a missing
+one keeps the default above. A bright black label is drawn in the default
+foreground instead when its contrast with the background is too low, as the
+monitor's [chrome](monitor/chrome.md#colour) describes. Acceptance scenario
+STA-09 covers this table.
+
 ### Global attention jump and hints
 
 Configured prefix + **lowercase `j`** chooses the most recent **currently

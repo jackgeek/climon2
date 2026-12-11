@@ -53,6 +53,17 @@ The small drawer's width is saved in the same file when the user changes it,
 with `+`, `-` or by dragging the drawer's right border; the
 [design](../../../tui/drawers.md#widths) gives the width settings and limits.
 
+## Animation
+
+With [animations](chrome.md#animation) on, the small drawer slides in from
+the left while the session's text slides right with it. The session is
+resized once, when the drawer stops. Closing resizes the session to full
+width first, then the drawer slides out. Between small and large the
+drawer's text fades out, the drawer moves, and the new text fades in once it
+stops; when the terminal did not report its colours, the old text is clipped
+as the drawer moves and the new text appears when it stops. Keys pressed
+during a move act on its end state at once.
+
 ## What a row shows
 
 **Small layout.** Each row takes three lines: the status line, the start of
@@ -224,4 +235,4 @@ Each section of [selector.md](selector.md):
 | Delete: terminate and remove | Kept; reachable from both layouts and from the command. |
 | Toasts and bell | Placement, look and the bell setting moved to [toasts](toasts.md); acknowledgement on close changes as in [Focus, viewing and attention](#focus-viewing-and-attention). |
 | Monitor-to-host attention | Kept, unchanged. |
-| Automated acceptance obligations | Replaced by DRW-01 to DRW-10 in the [acceptance matrix](acceptance.md#sessions-drawer-redesigned-interface). |
+| Automated acceptance obligations | Replaced by DRW-01 to DRW-11 in the [acceptance matrix](acceptance.md#sessions-drawer-redesigned-interface). |

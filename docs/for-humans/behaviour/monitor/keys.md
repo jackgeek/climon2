@@ -23,6 +23,31 @@ A **modal** element takes every key and click while it is open: the palette,
 the large sessions drawer, the annotations drawer, the key bindings screen,
 confirmations and the links dialog.
 
+## Every key that works everywhere is a command
+
+Every key that works everywhere runs a command, and every command is in the
+palette: no such key exists without a command. Keys that work only in one
+place, such as a drawer's keys or the key bindings screen's, are not commands.
+The command table is in the [keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
+
+## The same keys in a browser
+
+A planned web monitor will use the same commands and default keys, so the
+defaults are chosen for an ordinary browser tab. A default `Ctrl` key is one
+of `Ctrl+B`, `E`, `F`, `G`, `K`, `L`, `O`, `P`, `R`, `S`, `U`, `Y`, `Ctrl+]`,
+`Ctrl+^` and `Ctrl+_`: each reaches a page in a browser tab, and a terminal
+sends each as a byte no other key sends, even without the
+[kitty keyboard protocol](../../protocol/TERMS.md#kitty-keyboard-protocol). The other defaults use `Alt` with an arrow, the prefix
+or a prefix command. No default uses Cmd or Super.
+
+## Showing the prefix
+
+`]` needs AltGr on many keyboard layouts, and `Ctrl+5` sends the same byte as
+`Ctrl+]`. So wherever the monitor shows the prefix (the palette hint, the
+palette, the key bindings screen and toasts) it names `Ctrl+]` as `Ctrl+5`,
+`Ctrl+^` as `Ctrl+6` and `Ctrl+_` as `Ctrl+7`. Settings accept either
+spelling as the same key.
+
 ## Routing a key
 
 | Key | Direct mode (default) | Prefixed mode |
@@ -173,4 +198,4 @@ prefix. Once it has shown, the monitor sets `first_run_hint_shown` to true.
 
 ## Acceptance
 
-KEY-01 to KEY-10 in the [acceptance matrix](acceptance.md#keys-and-commands-redesigned-interface).
+KEY-01 to KEY-13 in the [acceptance matrix](acceptance.md#keys-and-commands-redesigned-interface).
