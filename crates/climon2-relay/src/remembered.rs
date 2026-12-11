@@ -29,13 +29,18 @@ pub(crate) fn read(home: &HomeLayout) -> Option<Vec<SocketAddr>> {
 pub(crate) fn write(home: &HomeLayout, addresses: &[SocketAddr]) -> io::Result<()> {
     let path = home.relay_listen();
     let temporary = path.with_extension("listen.new");
-    match fs::remove_file(&temporary) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    remove_stale(&temporary)?;
     let mut file = private::create_private_file(&temporary)?;
     file.write_all(remembered_text(addresses).as_bytes())?;
     file.sync_all()?;
     drop(file);
     fs::rename(&temporary, &path)
+}
+
+/// Removes a file an interrupted write left at `temporary`, if any.
+fn remove_stale(temporary: &std::path::Path) -> io::Result<()> {
+    match fs::remove_file(temporary) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }

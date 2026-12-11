@@ -195,26 +195,22 @@ fn named(value: &OsStr) -> io::Result<(Vec<RawHandle>, RawHandle)> {
 /// The listeners' and the lock's handles in `value`: at least two numbers
 /// that are not zero, none twice, a comma between each two, the lock's last.
 fn handles(value: &OsStr) -> Option<(Vec<RawHandle>, RawHandle)> {
-    let number = |text: &str| text.parse::<usize>().ok().filter(|number| *number != 0);
-    let mut numbers = value
-        .to_str()?
-        .split(',')
-        .map(number)
-        .collect::<Option<Vec<_>>>()?;
-    let mut sorted = numbers.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    if numbers.len() < 2 || sorted.len() != numbers.len() {
-        return None;
-    }
-    let lock = numbers.pop()? as RawHandle;
-    Some((
-        numbers
-            .into_iter()
-            .map(|number| number as RawHandle)
-            .collect(),
-        lock,
-    ))
+    crate::handover_value::listeners_and_lock(value, handle_number).map(as_handles)
+}
+
+/// A handle's number: not zero.
+fn handle_number(text: &str) -> Option<usize> {
+    text.parse().ok().filter(|number| *number != 0)
+}
+
+/// The listeners' and the lock's numbers as handles.
+fn as_handles((listeners, lock): (Vec<usize>, usize)) -> (Vec<RawHandle>, RawHandle) {
+    (listeners.into_iter().map(handle).collect(), handle(lock))
+}
+
+/// The handle `number` names.
+fn handle(number: usize) -> RawHandle {
+    number as RawHandle
 }
 
 /// Starts `command`'s program in this console with inheritance limited to

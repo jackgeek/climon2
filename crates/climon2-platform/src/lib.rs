@@ -13,6 +13,7 @@ pub mod handover;
 #[cfg(windows)]
 #[path = "handover/windows.rs"]
 pub mod handover;
+mod handover_value;
 pub mod home;
 pub mod home_lock;
 #[cfg(feature = "test-hooks")]

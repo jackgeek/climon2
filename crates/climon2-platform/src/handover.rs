@@ -134,20 +134,9 @@ fn named(value: &OsStr) -> io::Result<(Vec<RawFd>, RawFd)> {
 /// numbers above standard error's, none twice, a comma between each two,
 /// the lock's last.
 fn descriptors(value: &OsStr) -> Option<(Vec<RawFd>, RawFd)> {
-    let number = |text: &str| text.parse().ok().filter(|number: &RawFd| *number > 2);
-    let mut numbers = value
-        .to_str()?
-        .split(',')
-        .map(number)
-        .collect::<Option<Vec<_>>>()?;
-    let mut sorted = numbers.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    if numbers.len() < 2 || sorted.len() != numbers.len() {
-        return None;
-    }
-    let lock = numbers.pop()?;
-    Some((numbers, lock))
+    crate::handover_value::listeners_and_lock(value, |text| {
+        text.parse().ok().filter(|number: &RawFd| *number > 2)
+    })
 }
 
 #[cfg(test)]
