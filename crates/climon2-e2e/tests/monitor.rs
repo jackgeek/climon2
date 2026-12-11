@@ -1545,7 +1545,9 @@ fn without_key_hints_the_empty_state_shows_problems_with_the_saved_choice() {
     fs::create_dir(&temporary).unwrap();
     terminal.send(b"\x1d2").unwrap();
     let exists = "Could not save preferences: File exists (os error 17)";
-    let unsaved = drawer_monitor(INTRO_ROWS, COLS, &[EMPTY, exists]);
+    // Prefix+2 took the monitor to Prefixed mode, which the drawer shows.
+    let unsaved =
+        drawer_monitor(INTRO_ROWS, COLS, &[EMPTY, exists]).replacen("Direct  ", "Prefixed", 1);
     shows(&mut terminal, &unsaved);
     fs::remove_dir(&temporary).unwrap();
     // The choice held for the run, so prefix+1 changes it, saved.
