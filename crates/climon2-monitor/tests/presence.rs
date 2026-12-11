@@ -11,8 +11,8 @@ mod common;
 use climon2_core::native;
 use climon2_link::{HubRecord, HubStream, RelayStream, client};
 use climon2_monitor::{
-    Canvas, Consumer, Event, Monitor, Presence, Recovery, SessionAt, System as Clock, Verdict,
-    toast::Toast,
+    Action, Canvas, Consumer, Drive, Event, Look, Monitor, Paste, Presence, Recovery, SessionAt,
+    System as Clock, Verdict, toast::Toast,
 };
 use common::*;
 use std::{
@@ -110,6 +110,23 @@ fn flags(heard: &[HubRecord]) -> (Option<u8>, Option<u8>) {
     (viewing, focus)
 }
 
+/// Whether `heard` holds application input of `bytes`.
+fn typed(heard: &[HubRecord], bytes: &[u8]) -> bool {
+    heard.iter().any(|record| {
+        matches!(&record.record, HubStream::Request(request)
+            if matches!(&request.arguments, client::Arguments::Input(input) if input.bytes == bytes))
+    })
+}
+
+/// A whole paste of `bytes`.
+fn paste(bytes: &[u8]) -> Action {
+    Action::Drive(Drive::Paste(Paste {
+        starts: true,
+        bytes: bytes.to_vec(),
+        ends: true,
+    }))
+}
+
 /// A monitor that remembers one relay playing `id(1)`'s client with
 /// application focus, and the consumer stepping it, viewing it.
 fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
@@ -124,10 +141,10 @@ fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
     (directory, monitor, consumer, served)
 }
 
-/// Glanced (the viewing and focus rules): a viewed session, its
+/// Glanced (the viewing, focus and input rules): a viewed session, its
 /// application focused, is told it is no longer viewed and loses focus
-/// once glanced, yet still takes input; covered, it takes none; viewed
-/// again, it is viewed and focused again.
+/// once glanced, yet still takes input, a paste included; covered, it
+/// takes none; viewed again, it is viewed and focused again.
 #[test]
 fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     let (_directory, mut monitor, consumer, served) = playing();
@@ -144,14 +161,81 @@ fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     settle(&mut monitor, &consumer);
     assert_eq!(flags(&served.heard()), (Some(0), Some(0)));
     assert!(monitor.taking(&consumer).is_some(), "input stays ready");
+    monitor.act(paste(b"glanced"), Instant::now(), &consumer);
+    until_heard(&mut monitor, &consumer, &served, |heard| {
+        typed(heard, b"glanced")
+    });
 
     consumer.0.set(Presence::Covered);
     round(&mut monitor, &consumer);
     assert!(monitor.taking(&consumer).is_none(), "a modal takes input");
+    monitor.act(paste(b"covered"), Instant::now(), &consumer);
+    settle(&mut monitor, &consumer);
+    assert!(
+        !typed(&served.heard(), b"covered"),
+        "the modal owns a paste"
+    );
 
     consumer.0.set(Presence::Viewed);
     until_heard(&mut monitor, &consumer, &served, set(1, 1));
     assert!(monitor.taking(&consumer).is_some());
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// Whether `heard` holds an Acknowledge.
+fn acknowledged(heard: &[HubRecord]) -> bool {
+    heard.iter().any(|record| {
+        matches!(&record.record, HubStream::Request(request)
+            if matches!(request.arguments, client::Arguments::Acknowledge(_)))
+    })
+}
+
+/// Has the played session raise attention episode `episode`, and waits
+/// until its row says so.
+fn needs_attention(monitor: &mut Monitor, consumer: &Presenting, served: &Served, episode: u64) {
+    let attention = client::Status {
+        state: native::NEEDS_ATTENTION,
+        episode_present: 1,
+        episode_id: episode,
+        changed_at: *b"2026-11-28T10:05:00.000Z",
+    };
+    served.send(
+        1,
+        RelayStream::Event(client::Event {
+            generation: 1,
+            data: client::Data::Status(attention),
+        }),
+    );
+    until(monitor, consumer, |monitor| {
+        monitor.rows()[0].status == "Needs attention"
+    });
+}
+
+/// Glanced (acknowledgement): an acknowledgement asked while the session
+/// is covered is cancelled; one asked while it is glanced waits, and is
+/// submitted once the session is viewed.
+#[test]
+fn an_acknowledgement_waits_while_glanced_and_is_cancelled_while_covered() {
+    let (_directory, mut monitor, consumer, served) = playing();
+    until(&mut monitor, &consumer, |monitor| {
+        monitor.taking(&consumer).is_some()
+    });
+    needs_attention(&mut monitor, &consumer, &served, 7);
+    let acknowledge = Action::Look(Look::Acknowledge);
+
+    consumer.0.set(Presence::Covered);
+    monitor.act(acknowledge.clone(), Instant::now(), &consumer);
+    round(&mut monitor, &consumer);
+    consumer.0.set(Presence::Viewed);
+    settle(&mut monitor, &consumer);
+    assert!(!acknowledged(&served.heard()), "covered: cancelled");
+
+    consumer.0.set(Presence::Glanced);
+    monitor.act(acknowledge, Instant::now(), &consumer);
+    settle(&mut monitor, &consumer);
+    assert!(!acknowledged(&served.heard()), "glanced: not viewed yet");
+    consumer.0.set(Presence::Viewed);
+    until_heard(&mut monitor, &consumer, &served, acknowledged);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -167,22 +251,7 @@ fn attention_raised_while_viewed_toasts_once_the_session_is_glanced() {
     until_heard(&mut monitor, &consumer, &served, |heard| {
         flags(heard).0 == Some(1)
     });
-    let attention = client::Status {
-        state: native::NEEDS_ATTENTION,
-        episode_present: 1,
-        episode_id: 7,
-        changed_at: *b"2026-11-28T10:05:00.000Z",
-    };
-    served.send(
-        1,
-        RelayStream::Event(client::Event {
-            generation: 1,
-            data: client::Data::Status(attention),
-        }),
-    );
-    until(&mut monitor, &consumer, |monitor| {
-        monitor.rows()[0].status == "Needs attention"
-    });
+    needs_attention(&mut monitor, &consumer, &served, 7);
     settle(&mut monitor, &consumer);
     assert!(monitor.toasts().shown().is_none(), "viewed: no toast");
 
