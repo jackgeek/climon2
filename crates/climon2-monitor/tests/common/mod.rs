@@ -21,6 +21,7 @@ use climon2_link::{
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
 };
+use climon2_monitor::SessionState;
 use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
 use climon2_platform::{
     clock,
@@ -973,9 +974,48 @@ pub fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
     }
 }
 
+/// A row as `status|machine|label`, once its status is checked against
+/// the state value it carries (#848).
 pub fn shown(row: climon2_monitor::View) -> String {
+    assert!(labels(row.state, &row.status), "{row:?}");
     let machine = row.machine.unwrap_or_else(|| "-".to_owned());
     format!("{}|{machine}|{}", row.status, row.label)
+}
+
+/// Whether `label` is one the state table
+/// (docs/for-humans/behaviour/session-status.md) gives `state`.
+pub fn labels(state: SessionState, label: &str) -> bool {
+    let numbered = |start: &str| {
+        let number = label
+            .strip_prefix(start)
+            .and_then(|rest| rest.strip_suffix(')'));
+        number.is_some_and(|number| number.parse::<u32>().is_ok())
+    };
+    let table = [
+        (SessionState::NeedsAttention, "Needs attention"),
+        (SessionState::Acknowledged, "Acknowledged"),
+        (SessionState::Running, "Running"),
+        (SessionState::Idle, "Idle"),
+        (SessionState::Succeeded, "Succeeded"),
+        (SessionState::Starting, "Starting"),
+        (SessionState::AwaitingResources, "Awaiting resources"),
+        (SessionState::Unavailable, "Unavailable"),
+        (SessionState::Disconnected, "Disconnected"),
+        (SessionState::LinkLost, "Link lost"),
+        (SessionState::OnHold, "On hold"),
+        (SessionState::Upgrade, "Upgrade"),
+        (SessionState::LinkDisconnected, "Disconnected"),
+        (SessionState::Dialling, "Dialling"),
+        (SessionState::Terminating, "Terminating"),
+        (SessionState::Removing, "Removing"),
+        (SessionState::RelayFull, "Relay full"),
+        (SessionState::PairAgain, "Pair again"),
+    ];
+    match state {
+        SessionState::FailedExit => numbered("Failed (exit "),
+        SessionState::FailedSignal => numbered("Failed (signal "),
+        _ => table.contains(&(state, label)),
+    }
 }
 
 /// Local session metadata that discovery cannot judge, so its row is

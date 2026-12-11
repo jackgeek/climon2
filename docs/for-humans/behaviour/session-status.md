@@ -563,8 +563,14 @@ revised status-based row ordering and initial selection.
 
 ### How the labels are drawn
 
-**Agreed for the redesigned monitor interface, not implemented**
-([#619](https://github.com/jackgeek/climon2/issues/619)). Each label has a
+**Agreed for the redesigned monitor interface**
+([#619](https://github.com/jackgeek/climon2/issues/619)); built with the
+defaults below for the selector's list, the top row, the Delete
+confirmation and the links dialog
+([#848](https://github.com/jackgeek/climon2/issues/848)), while the drawers
+and the settings are not built yet. The selector's list and the top row,
+which the drawers replace, keep each label's text without the spaces an
+inverted label otherwise has. Each label has a
 colour from the terminal's own palette, and may be bold or **inverted**:
 drawn in reverse video, the colour behind the text, with one space on each
 side in the same style (` Running `). Only the label's own cells take them,
