@@ -21,10 +21,8 @@ def write_examples(directory):
             re.findall(r"```c\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
         ):
             source = pathlib.Path(directory) / f"{page.stem}-{index}.c"
-            # Pages of agreed, unimplemented additions use the planned header.
-            header = "client-v1-planned.h" if "annotations" in page.stem else "client-v1.h"
             source.write_text(
-                f'#include "{header}"\n#include <string.h>\n'
+                '#include "client-v1.h"\n#include <string.h>\n'
                 "cm1_call example(const cm1_interface *api,\n"
                 "cm1_communication *communication, uint64_t generation,\n"
                 "uint64_t period, uint64_t restoration_id,\n"

@@ -413,9 +413,10 @@ A name appears alongside a non-empty terminal title, never replacing or
 changing it. The optional core family `annotations-v1` carries them: the
 wire's [Set annotations](daemon-client/README.md) and Annotations changed,
 and the native Set annotations request and Annotations record of
-[revision 1](monitor-client/README.md). It is an agreed specification, not
-implemented ([#607](https://github.com/jackgeek/climon2/issues/607)), and
-[monitor links](monitor-link/README.md) do not carry it yet
+[revision 1](monitor-client/README.md). Session daemons and the client
+library implement it ([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)), and
+[monitor links](monitor-link/README.md) carry it
 ([#616](https://github.com/jackgeek/climon2/issues/616)).
 
 ## Retained control

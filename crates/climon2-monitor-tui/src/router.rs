@@ -17,6 +17,7 @@
 use crate::{
     keys::{Action, action},
     mouse::{self, Mouse},
+    palette::{self, Reply},
 };
 use climon2_core::keys::ControlKey;
 use climon2_monitor::view::Modes;
@@ -56,6 +57,8 @@ pub(crate) enum Routed {
     Mouse(Mouse),
     /// The host's focus report: true when it gained focus.
     Focus(bool),
+    /// A colour the host reported, in its reply to a colour query (#848).
+    Colour(Reply),
 }
 
 /// Part of a bracketed paste: data, never keys.
@@ -118,9 +121,10 @@ enum Scan {
 /// Data the host sends between markers.
 #[derive(Debug)]
 enum Data {
-    /// An OSC, DCS, APC or PM string, which only a host reply sends; true just
-    /// after an Escape inside it.
-    Text(bool),
+    /// An OSC, DCS, APC or PM string, which only a host reply sends: true
+    /// just after an Escape inside it, and an OSC string's bytes so far, or
+    /// none for another string or one too long for a colour reply.
+    Text(bool, Option<Vec<u8>>),
     /// A bracketed paste, until its end marker: the pasted bytes that may
     /// begin it.
     Paste(Vec<u8>),
@@ -140,6 +144,9 @@ const BEL: u8 = 0x07;
 /// No key's control sequence is longer; a longer one is skipped through its
 /// final byte, never forwarded.
 const SEQUENCE_BYTES: usize = 64;
+/// No colour reply's string is longer (`4;255;rgb:ffff/ffff/ffff`); a
+/// longer one is still swallowed, unread.
+const REPLY_BYTES: usize = 64;
 const PASTE_START: &[u8] = b"200~";
 pub(crate) const PASTE_END: &[u8] = b"\x1b[201~";
 /// The final bytes of the cursor keys that DECCKM changes.
@@ -283,7 +290,7 @@ impl Router {
     /// A byte of a host reply's string or of a paste.
     fn data(&mut self, data: Data, byte: u8, tokens: &mut Vec<Token>) {
         match data {
-            Data::Text(escaped) => self.text(escaped, byte, tokens),
+            Data::Text(escaped, body) => self.text(escaped, body, byte, tokens),
             Data::Paste(held) => self.pasted(held, byte, tokens),
         }
     }
@@ -303,7 +310,8 @@ impl Router {
             b'[' | b'O' => self.scan = Scan::Sequence(byte, Some(Vec::new())),
             b']' | b'P' | b'_' | b'^' => {
                 self.released = false;
-                self.scan = Scan::Data(Data::Text(false));
+                let osc = (byte == b']').then(Vec::new);
+                self.scan = Scan::Data(Data::Text(false, osc));
             }
             _ => {
                 if !std::mem::take(&mut self.released) {
@@ -371,13 +379,22 @@ impl Router {
         tokens.extend(token.map(|token| rest(token, released)));
     }
 
-    /// A host reply's string ends at BEL or ST; an Escape followed by
-    /// anything else begins a new sequence.
-    fn text(&mut self, escaped: bool, byte: u8, tokens: &mut Vec<Token>) {
+    /// A host reply's string ends at BEL or ST, giving the colour an OSC
+    /// colour reply reports; an Escape followed by anything else begins a
+    /// new sequence.
+    fn text(&mut self, escaped: bool, body: Option<Vec<u8>>, byte: u8, tokens: &mut Vec<Token>) {
         match (escaped, byte) {
-            (_, BEL) | (true, b'\\') => {}
+            (_, BEL) | (true, b'\\') => {
+                let reply = body.as_deref().and_then(palette::reply);
+                tokens.extend(reply.map(|reply| Token::Through(Routed::Colour(reply))));
+            }
             (true, _) => self.escaped(byte, tokens),
-            (false, _) => self.scan = Scan::Data(Data::Text(byte == ESC)),
+            (false, ESC) => self.scan = Scan::Data(Data::Text(true, body)),
+            (false, _) => {
+                let body = body.filter(|body| body.len() < REPLY_BYTES);
+                let body = body.map(|body| [body, vec![byte]].concat());
+                self.scan = Scan::Data(Data::Text(false, body));
+            }
         }
     }
 
@@ -514,7 +531,11 @@ impl Routed {
     /// action.
     pub(crate) fn encode(&self, modes: &Modes, out: &mut Vec<u8>) {
         match self {
-            Self::Action(_) | Self::Paste(_) | Self::Mouse(_) | Self::Focus(_) => {}
+            Self::Action(_)
+            | Self::Paste(_)
+            | Self::Mouse(_)
+            | Self::Focus(_)
+            | Self::Colour(_) => {}
             Self::Key(key) => key.encode(modes, out),
             Self::Unknown(prefix, key) => {
                 out.push(*prefix);
@@ -718,6 +739,10 @@ mod tests {
                 bytes(b"\x03"),
                 mouse(0, 5, 5, false),
                 Routed::Focus(true),
+                Routed::Colour(crate::palette::Reply {
+                    slot: crate::palette::Slot::Background,
+                    rgb: [0, 0, 0],
+                }),
                 pasted(Begin::Started, b"\x1dx", true),
                 ESCAPE,
                 ESCAPE,
@@ -875,7 +900,6 @@ mod tests {
             b"\x1b[0n",
             b"\x1b[?1;2$y",
             b"\x1b[8;24;80t",
-            b"\x1b]11;rgb:0000/0000/0000\x1b\\",
             b"\x1b]10;?\x07",
             b"\x1bP1$r0m\x1b\\",
             b"\x1b_Gi=1;OK\x1b\\",
@@ -887,6 +911,59 @@ mod tests {
             assert_eq!(router.read(b"\x1d"), []);
             assert_eq!(router.read(reply), [], "{reply:?}");
             assert_eq!(router.read(b"x"), [EXIT], "{reply:?}");
+        }
+    }
+
+    /// CHR-09 (pure input-router supplement, #848): an OSC 4, 10 or 11
+    /// colour reply, ended by BEL or ST and however the host splits it,
+    /// gives its colour, never a key, and leaves a pending prefix pending;
+    /// any other string, or one too long, gives nothing.
+    #[test]
+    fn colour_replies_give_their_colour() {
+        use crate::palette::{Reply, Slot};
+        let mut router = router("Ctrl+]");
+        let bright_black = Routed::Colour(Reply {
+            slot: Slot::Index(8),
+            rgb: [0x80, 0x80, 0x80],
+        });
+        assert_eq!(
+            router.read(b"\x1b]4;8;rgb:8080/8080/8080\x1b\\"),
+            std::slice::from_ref(&bright_black)
+        );
+        assert_eq!(router.read(b"\x1d\x1b]4;8;rgb:80"), []);
+        assert_eq!(router.read(b"80/8080/8080\x07"), [bright_black]);
+        assert_eq!(router.read(b"x"), [EXIT]);
+        let background = Routed::Colour(Reply {
+            slot: Slot::Background,
+            rgb: [0, 0, 0],
+        });
+        assert_eq!(
+            router.read(b"\x1b]11;rgb:0/0/0\x07a"),
+            [background, bytes(b"a")]
+        );
+        // A reply of the most bytes the router collects, 64 after `ESC ]`,
+        // is read; one byte more is not.
+        let zeros = |count| "0".repeat(count);
+        let most = format!("\x1b]4;{}8;rgb:ffff/ffff/ffff\x07", zeros(42));
+        let white = Routed::Colour(Reply {
+            slot: Slot::Index(8),
+            rgb: [0xff; 3],
+        });
+        assert_eq!(router.read(most.as_bytes()), [white]);
+        let long = format!("\x1b]4;{}8;rgb:ffff/ffff/ffff\x07", zeros(43));
+        for unread in [
+            &b"\x1b]10;?\x07"[..],
+            b"\x1b]0;4;8;rgb:0/0/0\x07",
+            b"\x1bP4;8;rgb:0/0/0\x1b\\",
+            b"\x1b_11;rgb:0/0/0\x1b\\",
+            b"\x1b]11;rgb:0/0/0\x1b[A",
+            long.as_bytes(),
+        ] {
+            let routed = router.read(unread);
+            let coloured = routed
+                .iter()
+                .any(|routed| matches!(routed, Routed::Colour(_)));
+            assert!(!coloured, "{unread:?}");
         }
     }
 

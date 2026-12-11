@@ -64,12 +64,10 @@ the owner, before the code that depends on it:
   redesign ships.
 - **Done:** the daemon wire's `annotations-v1` family (Set annotations `0x3b`,
   Annotations changed `0x4f`, the native `CM1_ANNOTATIONS` record and
-  `CM1_SET_ANNOTATIONS` request, declared in `client-v1-planned.h` until they
-  ship), its limits, and
+  `CM1_SET_ANNOTATIONS` request), its limits, and
   [ADR 0015](../adr/0015-session-annotations-live-in-the-session-daemon.md)
-  for session naming. With the code: move the declarations into
-  `client-v1.h`, label the new pages' JSON examples `json` and register them in
-  `wire_examples.rs`.
+  for session naming. Built in the daemon, the client library and
+  `client-v1.h` by #850.
 - **Done:** the monitor-links spec carries `annotations-v1` (#616): Set
   annotations `0x4c` and Annotations `0x90` in the
   [link protocol](../for-humans/protocol/monitor-link/README.md), with

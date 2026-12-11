@@ -40,6 +40,7 @@ pub mod search;
 mod session;
 mod shutdown;
 mod startup;
+mod state;
 mod status;
 mod subject;
 mod supervisor;
@@ -70,6 +71,7 @@ pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
 pub use shutdown::Verdict;
 pub use startup::{Startup, baseline, own_session};
+pub use state::SessionState;
 pub use terminal::{Authority, Control};
 
 /// What a piece of the monitor writes to its log, for its tests (#515): the

@@ -2917,10 +2917,15 @@ fn the_selector_lists_rows_moves_its_highlight_and_closes_without_resizing() {
 }
 
 /// The rows of the open selector's list on a host `rows` high whose cells
-/// are reversed.
+/// are reversed: the last inside the border, as a status label's cells
+/// take its state's style alone (#848).
 fn highlighted_in(terminal: &Terminal, rows: u16) -> Vec<usize> {
+    let reversed = |row: usize| {
+        let cells = terminal.cells(row);
+        cells[cells.len() - 3].rendition.inverse
+    };
     (3..usize::from(rows) - 2)
-        .filter(|&row| terminal.cells(row)[2].rendition.inverse)
+        .filter(|&row| reversed(row))
         .collect()
 }
 
@@ -9280,9 +9285,12 @@ const REMOVE_FOCUSED: &str = "[ Remove ]";
 
 /// The Delete confirmation's four lines inside its border for `label`,
 /// `status` and `offer`, as `label` and `status` would show if they were
-/// the widest (#117).
+/// the widest (#117). An inverted status has a space each side (#848).
 fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
     let buttons = format!("[ Cancel ]  [ {offer} ]");
+    let inverted = ["Needs attention", "Acknowledged", "Running", "Idle"].contains(&status);
+    let padded = format!(" {status} ");
+    let status = if inverted { padded.as_str() } else { status };
     let width = [label, status, &buttons]
         .iter()
         .map(|line| line.chars().count())

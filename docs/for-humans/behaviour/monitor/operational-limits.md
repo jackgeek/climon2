@@ -433,8 +433,9 @@ prescribe a serialized monitor-client parser.
 
 ## Annotations
 
-**Status: agreed specification, not implemented
-([#607](https://github.com/jackgeek/climon2/issues/607)).** A session's
+**Status: implemented in the session daemon and the client library
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)).** A session's
 [annotations](../../../../GLOSSARY.md#annotations) have fixed bounds, the same
 in every release and not configurable:
 

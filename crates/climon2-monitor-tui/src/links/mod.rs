@@ -282,6 +282,8 @@ fn said(news: &LinkNews) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Theme;
+    use climon2_monitor::SessionState;
 
     /// The key introduction's lines for the dialog end with its close key:
     /// Escape, or the prefix twice when Escape is the prefix.
@@ -325,6 +327,7 @@ mod tests {
             relay,
             name: name.to_owned(),
             state: "Linked",
+            value: None,
             release: Some("0.4.2".to_owned()),
             address: format!("10.0.0.{byte}:7222"),
             last_linked: "2026-11-28".to_owned(),
@@ -344,10 +347,12 @@ mod tests {
     fn relays() -> Vec<RelayView> {
         let mut lost = relay(2, "yak", DIALLED);
         lost.state = "Link lost";
+        lost.value = Some(SessionState::LinkLost);
         lost.down = Some("link lost; redialling, next attempt in 3s".to_owned());
         lost.offers.reconnect = true;
         let mut forgot = relay(3, "pi", Offers::default());
         forgot.state = "Pair again";
+        forgot.value = Some(SessionState::PairAgain);
         forgot.offers.pair_again = true;
         vec![relay(1, "buildbox", DIALLED), lost, forgot]
     }
@@ -401,7 +406,7 @@ mod tests {
     ) -> (Vec<String>, String) {
         let area = Rect::new(0, 0, cols, rows);
         let mut buffer = Buffer::empty(area);
-        dialog.render(relays, area, &mut buffer);
+        dialog.render((relays, Theme::new(None)), area, &mut buffer);
         drawn(&buffer)
     }
 
@@ -410,7 +415,7 @@ mod tests {
     fn cursor_after(dialog: &LinksDialog, relays: &[RelayView], text: &str) -> bool {
         let area = Rect::new(0, 0, 100, 30);
         let mut buffer = Buffer::empty(area);
-        dialog.render(relays, area, &mut buffer);
+        dialog.render((relays, Theme::new(None)), area, &mut buffer);
         let (lines, _) = drawn(&buffer);
         let (row, at) = lines
             .iter()
@@ -487,6 +492,48 @@ mod tests {
     /// DLG-01 (#474, item 4): Up and Down move the highlight, which stays on
     /// its relay however the rows change; `d` disconnects and `r` reconnects
     /// the highlighted relay only when that applies, at once.
+    /// STA-09 and LNK-02 (pure supplement, #848): the STATE column draws
+    /// each state but `Linked` in its state's colour and style, and only
+    /// its own cells, on the highlighted row too.
+    #[test]
+    fn sta_09_the_state_column_takes_each_states_style() {
+        use ratatui::style::Color;
+        let mut dialog = opened();
+        let listed = relays();
+        let state = |dialog: &LinksDialog, name: &str, label: &str| {
+            let area = Rect::new(0, 0, 100, 20);
+            let mut buffer = Buffer::empty(area);
+            dialog.render((&listed, Theme::new(None)), area, &mut buffer);
+            let (lines, _) = drawn(&buffer);
+            let y = lines.iter().position(|line| line.contains(name)).unwrap();
+            let x = lines[y].find(label).unwrap();
+            let x = u16::try_from(lines[y][..x].width()).unwrap();
+            let width = u16::try_from(label.width()).unwrap();
+            let y = u16::try_from(y).unwrap();
+            let cells: Vec<_> = (x - 1..=x + width)
+                .map(|x| (buffer[(x, y)].fg, buffer[(x, y)].modifier))
+                .collect();
+            cells
+        };
+        let reversed = Modifier::REVERSED;
+        let plain = Modifier::empty();
+        let gray = (Color::DarkGray, plain);
+        let red = (Color::Red, plain);
+        let mut wanted = vec![(Color::Reset, plain)];
+        wanted.extend([gray; 10]);
+        wanted.push((Color::Reset, plain));
+        assert_eq!(state(&dialog, "pi", "Pair again"), wanted);
+        let mut wanted = vec![(Color::Reset, reversed)];
+        wanted.extend([(Color::Reset, reversed); 6]);
+        wanted.push((Color::Reset, reversed));
+        assert_eq!(state(&dialog, "buildbox", "Linked"), wanted, "Linked");
+        dialog.input(&DOWN, &listed);
+        let mut wanted = vec![(Color::Reset, reversed)];
+        wanted.extend([red; 9]);
+        wanted.push((Color::Reset, reversed));
+        assert_eq!(state(&dialog, "yak", "Link lost"), wanted);
+    }
+
     #[test]
     fn dlg_01_the_highlighted_relay_is_disconnected_or_reconnected_at_once() {
         let mut dialog = opened();

@@ -128,7 +128,7 @@ length outside 1 to 1,048,576 bytes, any other type (refused as soon as its
 type byte arrives), malformed JSON, another protocol or the deadline closes
 the connection without a byte. Hello advertises the frozen tokens and
 `state`, then `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-`notification-v1`, `progress-v1`, `focus-v1` and `clipboard-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
+`notification-v1`, `progress-v1`, `focus-v1`, `clipboard-v1` and `annotations-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
 frame limits (`core::hello::advertise_revision1`). Every frame after hello is
 [daemon wire revision 1](../../docs/for-humans/protocol/daemon-client/README.md), the
 only protocol after hello since the version-private one was retired (#104):
@@ -162,6 +162,18 @@ record, after the live output read with it, to every connection that
 selected `clipboard-v1`, whatever its control (#476): the decoded bytes up
 to 65,536, or too large. Reads, primary-only, empty and invalid writes
 report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
+The daemon holds the session's
+[annotations](../../GLOSSARY.md#annotations), its name, colour and note, in
+memory for the session's life (ADR 0015, #850). A connection that selected
+`annotations-v1` gets an
+[Annotations changed](../../docs/for-humans/protocol/daemon-client/event-annotations-changed.md)
+with the current value right after its Initial metadata, before any grant,
+and after every change, whatever its control. Set annotations from any such
+connection is refused without the family (`unsupported_capability`), under
+committed termination (`session_terminating`) and with no field or an
+invalid one (`invalid_argument`, nothing changed); a change goes to every
+subscriber, the sender first, before the sender's Response
+(`session/wire/annotations.rs`). Annotation values are never logged.
 Every later change of the application title that the VT reports
 (`Fed::titles`, one per change, by value) goes as a Title changed to each
 registration that selected `title-v1`, whatever the control state; titles are
@@ -590,6 +602,8 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 |---|---|
 | COM-01 (Contract): hello advertises revision 1 beside the frozen tokens and `state`, exactly as the published complete reply does; Open selects only supported families; a peer that does not select an optional family receives nothing for it | `hello_advertises_revision1_beside_the_frozen_tokens_and_state`, `monitor_open_selects_supported_families_then_reports_initial_metadata`, `a_monitor_without_title_v1_receives_nothing_for_titles` |
 | CLP-02 (Contract, #476): OSC 52 writes reach every connection that selected `clipboard-v1`, in output order, by value up to 65,536 bytes; larger or unheld ones are too large; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `clipboard_writes_reach_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| Annotations (Contract, #850): the initial value follows Initial metadata, before any grant; each change reaches every subscriber, passive, controlling or revoked, with the whole value and before the sender's Response; partial sets, null and empty clearing, last write wins, no record for no change; none reaches a connection without the family | `annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber` |
+| Annotations (Contract, #850): a Set without the family or role is `unsupported_capability`, an empty or invalid one `invalid_argument` with nothing changed, a wrong type `invalid_record`, and one under committed termination `session_terminating` | `a_set_without_the_family_is_unsupported_capability`, `an_invalid_set_is_rejected_atomically`, `a_malformed_set_is_connection_fatal`, `committed_termination_rejects_a_set` |
 | CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `clipboard_writes_reach_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |

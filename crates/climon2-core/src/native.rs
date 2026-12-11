@@ -88,6 +88,7 @@ pub const LEAVE: u32 = 8;
 pub const KILL: u32 = 9;
 pub const FOCUS: u32 = 10;
 pub const BREAK: u32 = 11;
+pub const SET_ANNOTATIONS: u32 = 12;
 
 pub const RESULT_NONE: u32 = 0;
 pub const OPENED: u32 = 1;
@@ -102,6 +103,7 @@ pub const TERMINATION: u32 = 9;
 pub const FOCUS_RESULT: u32 = 10;
 pub const KNOWN_FINAL: u32 = 11;
 pub const BREAK_SENT: u32 = 12;
+pub const ANNOTATIONS_RESULT: u32 = 13;
 
 pub const RESPONSE: u32 = 1;
 pub const INITIAL_METADATA: u32 = 2;
@@ -118,6 +120,7 @@ pub const FINAL: u32 = 12;
 pub const GEOMETRY: u32 = 13;
 pub const DIAGNOSTIC: u32 = 14;
 pub const CLIPBOARD: u32 = 15;
+pub const ANNOTATIONS: u32 = 16;
 
 pub const ATTACH: u32 = 1;
 pub const TAKE_CONTROL: u32 = 2;
@@ -130,6 +133,26 @@ pub const OSC99: u32 = 2;
 pub const OSC777: u32 = 3;
 pub const COPIED: u32 = 1;
 pub const COPY_TOO_LARGE: u32 = 2;
+/// [`SetAnnotations::fields`] bits (#607).
+pub const ANNOTATION_NAME: u32 = 1;
+pub const ANNOTATION_COLOR: u32 = 2;
+pub const ANNOTATION_NOTE: u32 = 4;
+/// Session colours: none, then the seven colours and their bright forms.
+pub const COLOR_NONE: u32 = 0;
+pub const COLOR_RED: u32 = 1;
+pub const COLOR_GREEN: u32 = 2;
+pub const COLOR_YELLOW: u32 = 3;
+pub const COLOR_BLUE: u32 = 4;
+pub const COLOR_MAGENTA: u32 = 5;
+pub const COLOR_CYAN: u32 = 6;
+pub const COLOR_WHITE: u32 = 7;
+pub const COLOR_BRIGHT_RED: u32 = 8;
+pub const COLOR_BRIGHT_GREEN: u32 = 9;
+pub const COLOR_BRIGHT_YELLOW: u32 = 10;
+pub const COLOR_BRIGHT_BLUE: u32 = 11;
+pub const COLOR_BRIGHT_MAGENTA: u32 = 12;
+pub const COLOR_BRIGHT_CYAN: u32 = 13;
+pub const COLOR_BRIGHT_WHITE: u32 = 14;
 
 pub const DELIVERY: u32 = 1;
 pub const EMPTY: u32 = 2;
@@ -445,6 +468,18 @@ pub struct Flag {
     pub reserved: [u8; 7],
 }
 
+/// Set annotations' arguments (#607): the [`ANNOTATION_NAME`],
+/// [`ANNOTATION_COLOR`] and [`ANNOTATION_NOTE`] fields it changes. An empty
+/// name or note clears it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SetAnnotations {
+    pub fields: u32,
+    pub color: u32,
+    pub name: Bytes,
+    pub note: Bytes,
+}
+
 /// The active argument member named by [`Request::tag`].
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -456,6 +491,7 @@ pub union RequestArgs {
     pub authority: Authority,
     pub flag: Flag,
     pub required: Tokens,
+    pub set_annotations: SetAnnotations,
 }
 
 #[repr(C)]
@@ -600,6 +636,17 @@ pub struct Clipboard {
     pub bytes: Bytes,
 }
 
+/// A session's whole current annotations (#607): a colour, or
+/// [`COLOR_NONE`], and a name and a note, each present only when set.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Annotations {
+    pub color: u32,
+    pub reserved: u32,
+    pub name: OptionalText,
+    pub note: OptionalText,
+}
+
 /// The active data member named by [`Record::tag`].
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -619,6 +666,7 @@ pub union RecordData {
     pub r#final: Final,
     pub diagnostic: Error,
     pub clipboard: Clipboard,
+    pub annotations: Annotations,
 }
 
 #[repr(C)]
