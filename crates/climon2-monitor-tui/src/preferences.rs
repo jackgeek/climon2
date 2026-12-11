@@ -760,8 +760,12 @@ mod tests {
         let ended = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", i32::MAX));
         let own = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", std::process::id()));
         let other = root.join(format!("{MONITOR_PREFERENCES}.saved.tmp"));
-        // The test runner's parent, which runs as long as this test does.
+        // The test runner's parent, which runs as long as this test does;
+        // on Windows the System process, which always runs.
+        #[cfg(unix)]
         let running = std::os::unix::process::parent_id();
+        #[cfg(windows)]
+        let running = 4;
         let saving = root.join(format!("{MONITOR_PREFERENCES}.{running}.tmp"));
         for path in [&ended, &own, &other, &saving] {
             fs::write(path, "x").unwrap();
