@@ -155,7 +155,10 @@ The search matches as the selector's does, with the same matcher and the same
 rules for typing, pasting and the order of rows, against one string: the
 displayed status, a space, then the displayed `name • title`, or the title
 alone for an unnamed session. So `apibld` matches a session named `api` titled
-`Build`.
+`Build`. A [remote session](../../../../GLOSSARY.md#monitor-links)'s string
+puts its machine and `: ` after the status, as its label in the status drawer
+does: `Running laptop: api • Build`. A local session's string has no
+machine.
 
 ## Live updates
 
@@ -229,7 +232,7 @@ Each section of [selector.md](selector.md):
 | Selector: Tab does nothing | Kept in both. |
 | Selector: navigation without wrapping | Kept, with Home and End added in the small drawer. |
 | Selector: a click only highlights | Changed: a click switches. |
-| Selector: search matching | Changed: the label part is `name • title`. |
+| Selector: search matching | Changed: the label part is `name • title`, after `machine: ` for a remote session and with no machine for a local one. |
 | Selector: live updates and highlight clearing | Kept, in both layouts. |
 | Selector: Escape cancels; the `Ctrl+[` limitation | Changed as in [Keys](#keys); the limitation is kept. |
 | Selector: a click outside cancels | Changed: it does nothing. |

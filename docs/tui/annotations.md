@@ -68,7 +68,8 @@ restores the field's value from when it was focused.
 
 One line, up to 64 characters, with no control characters, typed or pasted.
 Empty means unnamed. Search in the large sessions drawer matches names as well
-as titles.
+as titles, against `status name • title`, or `status machine: name • title`
+for a remote session.
 
 Where a name shows:
 

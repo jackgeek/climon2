@@ -1927,8 +1927,10 @@ Status: decided, not yet built.
 `Search::matches` (a yes or no over `status machine label`) becomes a scored,
 ordered-subsequence matcher over any string, ignoring case, that both the
 command palette and the sessions drawer use. The library also builds each
-row's drawer search string, `status name • title` (DRW-06). Scores never
-reorder the drawer's rows; the palette sorts by them.
+row's drawer search string: `status name • title` for a local session and
+`status machine: name • title` for a remote one, matching its label from
+#838 (DRW-06). Scores never reorder the drawer's rows; the palette sorts by
+them.
 
 ### Annotations
 
