@@ -11,7 +11,7 @@ See the [overview](../README.md), [glossary](../../../../GLOSSARY.md),
 [terms](../TERMS.md), and inherited [wire rules](README.md).
 The daemon holds annotations for the session's life, never in
 [session metadata](../../../../GLOSSARY.md#sessions)
-([ADR 0012](../../../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+([ADR 0015](../../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 
 ## Body
 

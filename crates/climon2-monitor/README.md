@@ -1804,6 +1804,154 @@ PAIR-04 and PAIR-09, REV-05 and LOSS-08 are in
 `climon2-e2e/tests/links_dialog.rs`, HOS-01's dialog part in
 `climon2-e2e/tests/hostile.rs`.
 
+## Seams for the redesigned TUI (#618): decided, not yet built
+
+The redesigned terminal interface ([`docs/tui/`](../../docs/tui/README.md))
+needs more from this library than the interface above offers. The owner
+decided each seam below on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618));
+none is built yet, and until it is, the sections above describe the code. The
+names are the contract's words, not final Rust identifiers.
+[ADR 0011's amendment](../../docs/adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10)
+records which of them move work across the seam, and
+[Integrating a new design](../../docs/tui/monitor-ui.md#integrating-a-new-design)
+gives the terminal interface's side.
+
+### Presence
+
+Status: decided, not yet built.
+
+`Consumer::covered()` is replaced by a presence the consumer reports for the
+selected session, one of three:
+
+| Presence | Means | Viewing | The application | Toasts | History |
+|---|---|---|---|---|---|
+| `Covered` | Something modal hides the canvas | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
+
+Today `covered()` decides covering, focus, viewing, toast eligibility and
+history at once and cannot say "shown but not focused"; `Glanced` is that
+state. A change of presence still drops a pending prefix. A toast over the
+canvas keeps the session from being viewed whatever the presence.
+
+### Status state values
+
+Status: decided, not yet built.
+
+Each row (`View`) and the selected `Session` carry, beside the status label, a
+closed state value: one of the eighteen states `ST-01` to `ST-18` of
+[session status](../../docs/for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them),
+the link-down states and `Terminating` and `Removing` (Delete) included. The
+library keeps the label text and decides the state; the consumer's theme maps
+the state to a colour and style. A consumer never parses a label.
+
+### Toasts
+
+Status: decided, not yet built.
+
+- **Kind and session.** Each toast carries a kind, one of `attention`,
+  `failed`, `succeeded`, `copy`, `overflow`, `notice` and `hint`, and the
+  session it is about, if any. The consumer reads that session's name, colour
+  and machine from its row, and picks the border colour from the kind.
+- **Notices.** A new action raises a toast that is about no session, with a
+  kind and its text: the first-run toast, `Drawers hidden`, `Bell on` and the
+  rest of
+  [Toasts not about a session](../../docs/for-humans/behaviour/monitor/toasts.md#toasts-not-about-a-session).
+  They share the one queue and count towards the overflow toast. A notice
+  with the same kind and text as one already queued or showing is dropped.
+- **Layout requeue.** A new action reports a layout change that erased the
+  showing toast because it no longer fits or has no clear spot. The library
+  puts that toast back at the front of the queue, to show again in full later,
+  and does not ring the bell for it a second time (TST-04).
+- **Timings.** The draw, hold, fade and erase durations come in `Inputs`, from
+  the consumer; the terminal interface passes its `tui.animation_ms` values.
+  The library keeps the schedule, the hold from the first frame showing the
+  full title, and dismissal.
+- **No key hints.** The library stops building hint text that names a key,
+  such as `{prefix} then j: jump to attention` and the clipboard toast's
+  `then c`; hints, where a design shows them, are the consumer's.
+
+### The bell
+
+Status: decided, not yet built.
+
+The library emits `Event::Bell` for every toast that rings, under the rules
+of [The bell](../../docs/for-humans/behaviour/monitor/toasts.md#the-bell),
+whatever the user's choice. The consumer rings it or not, by its saved
+"Toggle bell" choice. The library no longer reads `monitor.bell`, and the
+setting leaves the configuration file with no compatibility path, since no
+release has shipped it.
+
+### Command registry
+
+Status: decided, not yet built.
+
+The library owns the table of
+[commands](../../docs/for-humans/behaviour/monitor/keys.md#terms) that both
+the terminal interface and the planned web monitor use.
+
+- **Key value.** A device-neutral key: a key plus any of Ctrl, Alt and Shift,
+  with the text form `keybindings.toml` and the `tui.keys.bindings` setting
+  use, parsed and written here. Each consumer decodes its own device into it:
+  the terminal interface from crossterm, the web monitor from
+  `KeyboardEvent`.
+- **Two closed command sets.** Every command has a stable ID, a name and
+  default keys for each [key mode](../../docs/for-humans/behaviour/monitor/keys.md#key-modes),
+  Direct and Prefixed. *Library commands* map to an `Action` through `act()`.
+  *Consumer commands* are the palette, the drawer toggles, chrome, hide all,
+  the bell and the key bindings screen; a consumer handles every one of them
+  in an exhaustive match, so a new consumer command fails each consumer's
+  build until it is handled. A consumer that cannot offer one shows it as
+  unavailable.
+- **Bindings.** The library loads `<climon2 home>/keybindings.toml` and the
+  `tui.keys.bindings` setting over the defaults, and reports each key's
+  source (`default`, `settings` or `saved`).
+- **Pure resolver.** Given the key mode, whether a prefix is pending, and a
+  key, the resolver answers one of: run a command, send to the session, or
+  await the next key. It keeps no state; the consumer keeps the router's
+  state, Escape classification and its own timeouts.
+- **Availability.** From its own state and a context the consumer gives (the
+  open modal element, if any, whether the sessions drawer has focus, and the
+  highlighted row), the library says whether each command can run and, if
+  not, why (`No session selected`). It applies "only exit and the attention
+  jump under a modal element"
+  ([Commands while a modal element is open](../../docs/for-humans/behaviour/monitor/keys.md#commands-while-a-modal-element-is-open)).
+- **KEY-05 target.** A session command acts on the highlighted row while the
+  sessions drawer has focus and on the selected session otherwise; the
+  library resolves that target from the same context.
+
+### Matching and the drawer search string
+
+Status: decided, not yet built.
+
+`Search::matches` (a yes or no over `status machine label`) becomes a scored,
+ordered-subsequence matcher over any string, ignoring case, that both the
+command palette and the sessions drawer use. The library also builds each
+row's drawer search string, `status name • title` (DRW-06). Scores never
+reorder the drawer's rows; the palette sorts by them.
+
+### Annotations
+
+Status: decided, not yet built.
+
+[Annotations](../../GLOSSARY.md#annotations), a session's name, colour and
+note, are on `View` and `Session`. One action sets some or all of them (a
+partial set). Events report the result of a save and a change made on
+another monitor. When annotations cannot be set, the library gives the
+read-only reason: the session's daemon lacks `annotations-v1`, the session
+has ended, or it is not connected. How a relay carries them for a remote
+session is [#616](https://github.com/jackgeek/climon2/issues/616).
+
+### What stays out of the library
+
+Status: decided.
+
+Preferences (`monitor-preferences.toml`, the palette's recent list),
+animation, layers and the compositor, frame pacing, when to send `Resize`, and
+the canvas origin offset a drawer causes all stay in the terminal interface.
+`climon2-core` parses the `tui` section, `tui.theme` included, into a typed
+value that only the terminal interface reads.
+
 ## Specification mapping
 
 Monitor-layer tests drive the installed product from `climon2-e2e`'s

@@ -689,7 +689,7 @@ alongside a non-empty terminal title. It is one of the session's
 [annotations](../../../GLOSSARY.md#annotations), with its colour and note,
 which the session daemon holds for the session's life; the
 [write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md)
-stands ([ADR 0012](../../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+stands ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 Their wire family, `annotations-v1`, is an
 [agreed specification](../protocol/daemon-client/request-set-annotations.md),
 not implemented ([#607](https://github.com/jackgeek/climon2/issues/607)).

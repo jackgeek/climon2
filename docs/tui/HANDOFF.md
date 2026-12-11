@@ -66,7 +66,7 @@ the owner, before the code that depends on it:
   Annotations changed `0x4f`, the native `CM1_ANNOTATIONS` record and
   `CM1_SET_ANNOTATIONS` request, declared in `client-v1-planned.h` until they
   ship), its limits, and
-  [ADR 0012](../adr/0012-session-annotations-live-in-the-session-daemon.md)
+  [ADR 0015](../adr/0015-session-annotations-live-in-the-session-daemon.md)
   for session naming. With the code: move the declarations into
   `client-v1.h`, label the new pages' JSON examples `json` and register them in
   `wire_examples.rs`.

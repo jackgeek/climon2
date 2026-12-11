@@ -20,4 +20,5 @@ colours are listed, with their `ST-` IDs, in
 | [layers.md](layers.md) | The z order of every element, and how the mouse and animation follow it. |
 | [toasts.md](toasts.md) | Where toasts appear, their margin, border colours and settings. |
 | [glossary-changes.md](glossary-changes.md) | The terms the redesign adds to, changes in and removes from the glossary. |
+| [library-seams.md](library-seams.md) | What the monitor library adds for the redesign and what the TUI keeps, pointing at where each is published. |
 | [colours.md](colours.md) | The palette, the colour and style of every session state, colour queries, animation colour rules, monochrome, and the `tui` theme settings. |

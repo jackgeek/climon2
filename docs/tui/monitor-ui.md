@@ -505,6 +505,28 @@ flowchart TD
 
 **Who owns each string.** Row statuses, control labels, link labels and the strip, relay states, `Session no longer exists`, `No sessions need attention`, the overflow toast and the jump hint, startup progress and every diagnostic are the library's, pinned by the library's tests and listed in the strings table (`crates/climon2-monitor/README.md`, "On-screen strings"). The top row's constants, body and placeholder texts, help, footer, Delete confirmation and links dialog texts are the TUI's (`tui/screen.rs:26-66, 182-205`, `tui/introduction.rs`, `tui/selector.rs`, `tui/delete.rs`, `tui/links/`). The TUI may move or lay out library strings, but rewording them is a library change.
 
+### Seams decided for the redesign
+
+The owner decided on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618)) what the library adds for the redesign and what the TUI keeps. None of it is built. The library's contract is in [its README](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618-decided-not-yet-built), and the moves across the seam are in [ADR 0011's amendment](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10). Once built, they replace `covered()`, the library's key-naming hints and its read of `monitor.bell`, as described above. The TUI's side:
+
+**Presence.** The TUI reports one of `Covered`, `Glanced` or `Viewed` instead of `covered()`:
+
+| What is on screen | Presence |
+|---|---|
+| The small sessions drawer has focus | `Glanced` |
+| The large sessions drawer, the command palette, the annotations drawer, the key bindings screen, or a confirmation is open | `Covered` |
+| Anything else, including chrome off and every drawer hidden | `Viewed` |
+
+A change of presence still calls `router.retarget()`.
+
+**Commands.** The TUI decodes crossterm events into the library's device-neutral key and asks the library's pure resolver what the key does; it keeps the router's state, Escape classification and any timeouts. It handles every consumer command (the palette, the drawer toggles, chrome, hide all, the bell and the key bindings screen) in an exhaustive match, as it does `Action`, and passes the availability context: the open modal element, whether the sessions drawer has focus, and the highlighted row. It reads names, keys, sources and reasons from the registry and builds every hint from it.
+
+**Toasts and the bell.** The TUI takes each toast's border colour from its kind and the session's name and colour from its row; raises notices through the library's notice action; reports a layout change that erased the showing toast, so the library requeues it; and passes its `tui.animation_ms` toast timings in `Inputs`. It rings `Event::Bell` only while its saved "Toggle bell" choice is on.
+
+**What the TUI owns.** `monitor-preferences.toml` and every preference in it; animation, layers, the compositor and frame pacing ([layers.md](layers.md)); when to send `Resize` while a drawer opens or closes; and the canvas origin offset a drawer causes, which today's toast code assumes is below the top row (`tui/toast.rs:103`, `obscures`). The `tui` section, `tui.theme` included, is parsed by `climon2-core` into a typed value only the TUI reads. The palette's recent list lives in memory and is never saved.
+
+**Raised for the web monitor, undecided.** The web monitor needs canonical presentation bytes and restoration on demand ([ADR 0012](../adr/0012-browser-as-disposable-renderer.md)); the library offers neither. They are recorded here as raised, not decided.
+
 ### Rules a new design must not break
 
 **Terminal output (ADR 0007, "Live output policy and query authority", and `terminal-integration.md`).** The monitor writes to the host only its own painted frames, its host modes (term-03, term-13, term-14), the three OSC 7501 reports, one BEL per toast, and the release bytes. It never writes session bytes, a session's title, query replies, synchronized-update sequences, a session's BEL, or any in-band query; it never changes the host title. Painting uses the read-only views `Model::view()` lends for one frame: do not keep them across steps, and do not build or own `climon2_vt` models in shipped TUI code. Models are never reflowed: every change to a controlled session's size is followed by a staged restoration.
@@ -568,7 +590,7 @@ So a new design must keep a self-delimiting frame encoding or change those helpe
 So a new design should:
 
 - keep the existing letters and the inert suffixes, unless the owner decides otherwise, treating any change as a spec change (INP-01, the strings table, help, router tests, `key_introduction`, `INERT`, `TYPED`);
-- derive every hint from the one table, and have the library take the jump hint's key from the TUI rather than hard-code `j`;
+- derive every hint from the one table; the library's hard-coded `then j` and `then c` hints go (#618);
 - give the e2e tests named helpers (`open_selector()`, `exit()`, `help()`) instead of literal bytes;
 - add any new mode, such as a command palette, to `every_split_of_the_reads_routes_identically`.
 

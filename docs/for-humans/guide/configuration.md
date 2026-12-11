@@ -138,6 +138,8 @@ never changes it.
 **Bell.** When `monitor.bell` (default true) is false, toasts do not ring
 your terminal's bell. Toasts and the monitor's attention reports to your
 terminal still appear.
+The redesigned interface removes this setting in favour of a saved choice;
+see [Settings that move or go](#planned-settings-for-the-redesigned-interface).
 
 **Monitor limits.** `monitor.limits` holds the
 [operational limits](../behaviour/monitor/operational-limits.md):

@@ -12,7 +12,7 @@ session's whole life and sends them, and every change, to every connected
 client, as it does the title. They survive monitors coming and going, not the
 session ending. They are never written to the session metadata file, which
 stays write-once ([ADR 0005](../adr/0005-frozen-session-metadata-core.md),
-[ADR 0012](../adr/0012-session-annotations-live-in-the-session-daemon.md)).
+[ADR 0015](../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 
 When sessions persist across reboots (not yet designed), these fields must be
 persisted to disk with them.
