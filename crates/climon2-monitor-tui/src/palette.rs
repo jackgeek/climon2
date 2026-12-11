@@ -65,21 +65,30 @@ impl Palette {
 /// up to its BEL or ST, such as `4;8;rgb:8080/8080/8080` or
 /// `11;rgb:0/0/0`. None for any other string, or a colour it cannot read.
 pub(crate) fn reply(body: &[u8]) -> Option<Reply> {
-    let body = std::str::from_utf8(body).ok()?;
-    let (code, rest) = body.split_once(';')?;
-    let (slot, spec) = match code {
-        "4" => {
-            let (index, spec) = rest.split_once(';')?;
-            (Slot::Index(decimal(index)?), spec)
-        }
-        "10" => (Slot::Foreground, rest),
-        "11" => (Slot::Background, rest),
-        _ => return None,
-    };
+    let (slot, spec) = slot(std::str::from_utf8(body).ok()?)?;
     Some(Reply {
         slot,
         rgb: rgb(spec)?,
     })
+}
+
+/// The slots the host names by a code alone.
+const NAMED: [(&str, Slot); 2] = [("10", Slot::Foreground), ("11", Slot::Background)];
+
+/// The slot a reply's `body` names, and the colour after it.
+fn slot(body: &str) -> Option<(Slot, &str)> {
+    let (code, rest) = body.split_once(';')?;
+    if code == "4" {
+        return indexed(rest);
+    }
+    let (_, slot) = NAMED.into_iter().find(|(name, _)| *name == code)?;
+    Some((slot, rest))
+}
+
+/// A palette index and the colour after it, as `8;rgb:...`.
+fn indexed(rest: &str) -> Option<(Slot, &str)> {
+    let (index, spec) = rest.split_once(';')?;
+    Some((Slot::Index(decimal(index)?), spec))
 }
 
 /// A whole number of one to three digits, 0 to 255.
@@ -90,9 +99,9 @@ fn decimal(text: &str) -> Option<u8> {
 
 /// `rgb:` and three channels of 1 to 4 hex digits each, split by `/`.
 fn rgb(spec: &str) -> Option<Rgb> {
-    let mut channels = spec.strip_prefix("rgb:")?.split('/').map(channel);
-    let rgb = [channels.next()??, channels.next()??, channels.next()??];
-    channels.next().is_none().then_some(rgb)
+    let channels = spec.strip_prefix("rgb:")?.split('/').map(channel);
+    let channels: Vec<u8> = channels.collect::<Option<_>>()?;
+    channels.try_into().ok()
 }
 
 /// A channel of `n` hex digits with value `c`, as 8 bits:
@@ -113,12 +122,14 @@ fn contrast(one: Rgb, other: Rgb) -> f64 {
 
 /// WCAG's relative luminance of an sRGB colour.
 fn luminance(rgb: Rgb) -> f64 {
+    // A channel of 10 is 0.0392 and one of 11 is 0.0431, either side of
+    // WCAG's 0.04045.
     let linear = |channel: u8| {
-        let channel = f64::from(channel) / 255.0;
-        if channel <= 0.040_45 {
-            channel / 12.92
+        let scaled = f64::from(channel) / 255.0;
+        if channel <= 10 {
+            scaled / 12.92
         } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
+            ((scaled + 0.055) / 1.055).powf(2.4)
         }
     };
     0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
@@ -226,5 +237,11 @@ mod tests {
         assert_eq!(ratio([0, 0xff, 0], [0, 0, 0]), 15.3);
         assert_eq!(ratio([0, 0, 0xff], [0, 0, 0]), 2.44);
         assert_eq!(ratio([0x0a; 3], [0, 0, 0]), 1.06);
+        let near = |rgb, expected: f64| (luminance(rgb) - expected).abs() < 1e-12;
+        assert!(near([10; 3], 10.0 / 255.0 / 12.92));
+        assert!(near(
+            [11; 3],
+            ((11.0 / 255.0 + 0.055) / 1.055_f64).powf(2.4)
+        ));
     }
 }

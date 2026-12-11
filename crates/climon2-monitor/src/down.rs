@@ -39,12 +39,19 @@ impl Label {
     /// `Disconnected` it reads as.
     pub(crate) fn state(self) -> SessionState {
         match self {
+            Self::Upgrade(_) => SessionState::Upgrade,
+            Self::Disconnected => SessionState::LinkDisconnected,
+            retried => retried.retrying(),
+        }
+    }
+
+    /// The state of a link that is retried, or being dialled.
+    fn retrying(self) -> SessionState {
+        match self {
             Self::LinkLost => SessionState::LinkLost,
             Self::OnHold => SessionState::OnHold,
             Self::RelayFull => SessionState::RelayFull,
-            Self::Upgrade(_) => SessionState::Upgrade,
-            Self::Disconnected => SessionState::LinkDisconnected,
-            Self::Dialling => SessionState::Dialling,
+            _ => SessionState::Dialling,
         }
     }
 }

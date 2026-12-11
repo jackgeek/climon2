@@ -111,30 +111,35 @@ impl Colours {
 /// "Session state colours"): the live daemon statuses inverted, the rest
 /// plain text in their colour.
 fn drawn(state: SessionState) -> (Color, Modifier) {
-    let inverted = Modifier::REVERSED;
-    match state {
-        SessionState::NeedsAttention => (Color::Yellow, Modifier::BOLD | inverted),
-        SessionState::Acknowledged => (Color::Cyan, inverted),
-        SessionState::Running => (Color::Blue, inverted),
-        SessionState::Idle => (Color::Reset, inverted),
-        SessionState::FailedExit
-        | SessionState::FailedSignal
-        | SessionState::Unavailable
-        | SessionState::LinkLost
-        | SessionState::Terminating => (Color::Red, Modifier::empty()),
-        SessionState::Succeeded => (Color::Green, Modifier::empty()),
-        SessionState::Upgrade => (Color::Magenta, Modifier::empty()),
-        SessionState::Dialling => (Color::Cyan, Modifier::empty()),
-        SessionState::Starting
-        | SessionState::AwaitingResources
-        | SessionState::Disconnected
-        | SessionState::OnHold
-        | SessionState::LinkDisconnected
-        | SessionState::Removing
-        | SessionState::RelayFull
-        | SessionState::PairAgain => (BRIGHT_BLACK, Modifier::empty()),
-    }
+    DRAWN[state as usize]
 }
+
+const INVERTED: Modifier = Modifier::REVERSED;
+const PLAIN: Modifier = Modifier::empty();
+
+/// Each state's colour and style, in the order of their IDs.
+const DRAWN: [(Color, Modifier); 20] = [
+    (Color::Yellow, Modifier::BOLD.union(INVERTED)),
+    (Color::Cyan, INVERTED),
+    (Color::Blue, INVERTED),
+    (Color::Reset, INVERTED),
+    (Color::Red, PLAIN),
+    (Color::Red, PLAIN),
+    (Color::Green, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (Color::Red, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (Color::Red, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (Color::Magenta, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (Color::Cyan, PLAIN),
+    (Color::Red, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+    (BRIGHT_BLACK, PLAIN),
+];
 
 #[cfg(test)]
 mod tests {

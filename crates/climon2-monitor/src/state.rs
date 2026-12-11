@@ -85,29 +85,34 @@ impl SessionState {
     /// The text of its label: for the two failed states, the text before
     /// the exact code or signal number.
     pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::NeedsAttention => "Needs attention",
-            Self::Acknowledged => "Acknowledged",
-            Self::Running => "Running",
-            Self::Idle => "Idle",
-            Self::FailedExit => "Failed (exit ",
-            Self::FailedSignal => "Failed (signal ",
-            Self::Succeeded => "Succeeded",
-            Self::Starting => "Starting",
-            Self::AwaitingResources => "Awaiting resources",
-            Self::Unavailable => "Unavailable",
-            Self::Disconnected | Self::LinkDisconnected => "Disconnected",
-            Self::LinkLost => "Link lost",
-            Self::OnHold => "On hold",
-            Self::Upgrade => "Upgrade",
-            Self::Dialling => "Dialling",
-            Self::Terminating => "Terminating",
-            Self::Removing => "Removing",
-            Self::RelayFull => "Relay full",
-            Self::PairAgain => "Pair again",
-        }
+        TEXTS[self as usize]
     }
 }
+
+/// Each state's label, or its prefix for the failed states, in the order
+/// of their IDs.
+const TEXTS: [&str; 20] = [
+    "Needs attention",
+    "Acknowledged",
+    "Running",
+    "Idle",
+    "Failed (exit ",
+    "Failed (signal ",
+    "Succeeded",
+    "Starting",
+    "Awaiting resources",
+    "Unavailable",
+    "Disconnected",
+    "Link lost",
+    "On hold",
+    "Upgrade",
+    "Disconnected",
+    "Dialling",
+    "Terminating",
+    "Removing",
+    "Relay full",
+    "Pair again",
+];
 
 /// Whether `label` is a label the state table gives `state`, written from
 /// the table rather than from [`SessionState::text`], so a test that reads

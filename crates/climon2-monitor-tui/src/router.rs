@@ -941,7 +941,16 @@ mod tests {
             router.read(b"\x1b]11;rgb:0/0/0\x07a"),
             [background, bytes(b"a")]
         );
-        let long = format!("\x1b]4;8;rgb:{}/0/0\x07", "0".repeat(60));
+        // A reply of the most bytes the router collects, 64 after `ESC ]`,
+        // is read; one byte more is not.
+        let zeros = |count| "0".repeat(count);
+        let most = format!("\x1b]4;{}8;rgb:ffff/ffff/ffff\x07", zeros(42));
+        let white = Routed::Colour(Reply {
+            slot: Slot::Index(8),
+            rgb: [0xff; 3],
+        });
+        assert_eq!(router.read(most.as_bytes()), [white]);
+        let long = format!("\x1b]4;{}8;rgb:ffff/ffff/ffff\x07", zeros(43));
         for unread in [
             &b"\x1b]10;?\x07"[..],
             b"\x1b]0;4;8;rgb:0/0/0\x07",
