@@ -122,11 +122,11 @@ part of the drawer names the machine. With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
 (`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
-mode, for the actual prefix), while key hints are on. When the border cannot fit both, the hint goes first;
-then the title is cut, ending with `…`; then the name; the machine is cut
-last. Nothing marquees.
+mode, for the actual prefix), while key hints are on. When the border cannot
+fit both, [too narrow](#too-narrow) says what goes.
 
-**The inside row**, left to right, with three spaces between slots:
+**The inside row**, left to right, with three spaces between slots, unless
+the [status bar items](#choosing-the-items) are set:
 
 | Slot | Width | Shows |
 |---|---|---|
@@ -155,10 +155,9 @@ ends with the links slot, in the default foreground:
 │ Running              Controlling       Direct     <error>     ●○● yak +1 │
 ```
 
-The error slot takes what the links slot leaves. When the row is too narrow
-for both, the links slot drops the store words and the names first, then its
-marks. A click on the slot opens the links dialog, unless a modal element is
-open.
+The error slot takes what the links slot leaves. When the row is too narrow,
+[too narrow](#too-narrow) says what goes. A click on the slot opens the links
+dialog, unless a modal element is open.
 
 ### In each monitor state
 
@@ -177,9 +176,61 @@ open.
 One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
 the tint cannot be made: the label in the session's colour on the left,
 then the status, control and key-mode slots, the error slot and the links
-slot as in the status drawer, and the palette hint on the right. The label,
-the hint and the title are cut in the status drawer's order, and the links
-slot as in the status drawer.
+slot as in the status drawer, and the palette hint on the right.
+
+### Choosing the items
+
+The setting `tui.status_bar.items` in the
+[configuration](../../guide/configuration.md#the-status-bar-items) chooses
+what the status drawer's inside row and the status bar show, in what order and
+how wide. One list drives both. Its **items** are:
+
+| Item | Shows |
+|---|---|
+| `status` | The status slot |
+| `control` | The control slot |
+| `key_mode` | The key-mode slot |
+| `error` | The error slot |
+| `links` | The [links slot](#the-links-slot) |
+| `label` | The label: name and title, with any machine |
+| `palette_hint` | The command-palette hint |
+
+**With no setting**, the drawer and the bar are exactly as above: the label
+and the hint in the drawer's top border, the inside row's slots at their
+widths, and the bar's order of label, slots, links and hint. That layout
+counts as two lists for [too narrow](#too-narrow): the top border's `label`,
+`palette_hint`, and the inside row's `status`, `control`, `key_mode`,
+`error`, `links`; the bar's list is `label`, `status`, `control`, `key_mode`,
+`error`, `links`, `palette_hint`.
+
+**With the setting**, the list order is the display order, left to right,
+three spaces apart, and an item left out of the list is hidden. In the status
+drawer, `label` and `palette_hint` stay set into the top border, on the left
+and the right, and the other items fill the inside row in the list's order;
+in the status bar every item is in the one row. An empty list hides every
+item.
+
+**Widths.** An item's `width` is a number of cells, or a percentage such as
+`"20%"` of the row it is in: the inside row, or the whole bar. A set width
+reserves exactly that space: shorter content is padded with spaces, longer
+content is cut with `…` at a cell-safe width. With no width an item takes its
+natural width, the width of what it shows now: so an item without a width
+moves the ones after it as its content changes. A percentage rounds down, and
+is at least 1 cell.
+
+The setting is read once at start-up, as every `tui` setting is; there is no
+command to change it while the monitor runs. An unknown item, an item listed
+twice or a bad width stops start-up with an error naming the entry, as every
+bad `tui` setting does (SET-01, SET-04). It applies to the TUI only: the planned web
+monitor does not read it.
+
+### Too narrow
+
+When a row cannot fit its items, items are dropped from the end of its list
+first, one at a time, until the rest fit, with or without the setting. There
+are no other cut rules. When the first item alone does not fit, it is cut
+with `…`. The label is cut from its end: the title first, then the name, and
+the machine last. Nothing marquees.
 
 ## The session's area
 
@@ -239,4 +290,4 @@ change is immediate.
 CHR-01 to CHR-12 in the
 [acceptance matrix](acceptance.md#chrome-redesigned-interface), STA-09
 for the status labels' colours, and LNK-07 and LNK-09 for the links slot and
-the machine in the label.
+the machine in the label, and CHR-13 to CHR-16 for the status bar items.

@@ -62,6 +62,13 @@ host's rows below the drawer.
 
 **Chrome off.** A single status row on the tint, with the same slots.
 
+The items, their order and widths can be set with `tui.status_bar.items`,
+one list for the drawer's inside row and the bar
+([#840](https://github.com/jackgeek/climon2/issues/840)); with no setting the
+layout is as above. The
+[chrome specification](../for-humans/behaviour/monitor/chrome.md#choosing-the-items)
+has the rule.
+
 At start-up the status drawer slides down. At exit nothing animates: the exit
 screen appears at once. A host under 8 rows cannot fit the three-row drawer and
 a usable session, so the TUI shows the one-row status bar instead, without

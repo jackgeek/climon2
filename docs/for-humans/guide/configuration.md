@@ -276,6 +276,8 @@ toast_fade = 300
 position = "bottom-right"  # top, center or bottom, then -left, -middle or -right
 margin = { rows = 1, columns = 2 }
 
+# [[tui.status_bar.items]] # what the status drawer and bar show: see "The status bar items"
+
 [tui.theme.status]
 needs_attention    = { color = "yellow", bold = true, inverted = true }
 acknowledged       = { color = "cyan", inverted = true }
@@ -469,3 +471,49 @@ The reasons for keys that cannot be bound are `Ctrl+C is interrupt`,
 `Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
 `Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows` and
 `Alt+Shift+O looks like the start of another key`.
+
+### The status bar items
+
+The status drawer, the framed box at the top of the screen, shows the
+session's label and the command-palette hint in its top border and a row of
+slots inside: status, control, key mode, error and links. With chrome off a
+single status bar row shows the same. `tui.status_bar.items` chooses what
+both show, in what order and how wide:
+
+```toml
+[[tui.status_bar.items]]
+item = "status"
+width = 18
+
+[[tui.status_bar.items]]
+item = "label"
+
+[[tui.status_bar.items]]
+item = "error"
+width = "40%"
+
+[[tui.status_bar.items]]
+item = "palette_hint"
+```
+
+Each entry names one `item`: `status`, `control`, `key_mode`, `error`,
+`links`, `label` (the session's name and title) or `palette_hint`. The list
+order is the order on screen, and an item you leave out is hidden. In the
+status drawer the label and the hint stay in the top border; the other items
+fill the row inside.
+
+`width` is optional: a whole number of cells from 1 to 65535, or `"N%"` of
+the row, N a whole number from 1 to 100. An item with a width always takes
+exactly that space, padded or cut with `…`; without one it takes the width of
+what it shows. When the row is too narrow, items are dropped from the end of
+the list first.
+
+Without the setting, the drawer and the bar look as the
+[chrome specification](../behaviour/monitor/chrome.md#choosing-the-items)
+describes. The setting is read only at start-up, and the web monitor will not
+read it. Its errors, with entries counted from 1, follow the other `tui`
+errors above:
+
+- `tui.status_bar.items[3].item must be one of status, control, key_mode, error, links, label, palette_hint`
+- `tui.status_bar.items[3].item: "status" is listed twice`
+- `tui.status_bar.items[3].width must be 1 to 65535 cells or "1%" to "100%"`
