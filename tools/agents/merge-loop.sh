@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A background merger, so merges cost the coordinator no turns. Every 2
-# minutes it runs `land.sh --once` on each open pull request into
-# feature/monitor-links, and on each pull request into main whose number is a
-# line of $COORD_DIR/merge-main.txt; it touches main for no other. Green and
-# mergeable merges; infrastructure failures are rerun (3 per head); running CI
+# minutes it runs `land.sh --once` on each open pull request into a branch
+# listed in $COORD_DIR/merge-bases.txt (re-read every pass), and on each pull
+# request into main whose number is a line of $COORD_DIR/merge-main.txt; it
+# touches main for no other. Green and mergeable merges; infrastructure failures are rerun (3 per head); running CI
 # waits. Drafts and pull requests labelled do-not-merge are skipped. Each
 # action is one line in $COORD_DIR/merge-loop.log.
 # It exits non-zero, which wakes the coordinator, only when something needs a
@@ -23,8 +23,10 @@ note() { if [ -n "$dry" ]; then echo "would log: $*"; else echo "$(date -Is) $*"
 row='[.number,.headRefOid,.isDraft,any(.labels[]; .name=="do-not-merge")]|@tsv'
 
 candidates() {
-  gh pr list --state open --base feature/monitor-links --limit 100 \
-    --json number,headRefOid,isDraft,labels -q ".[]|$row"
+  for base in $(merge_bases); do
+    gh pr list --state open --base "$base" --limit 100 \
+      --json number,headRefOid,isDraft,labels -q ".[]|$row"
+  done
   grep -oE '^[0-9]+' "$COORD_DIR/merge-main.txt" 2>/dev/null | while read -r n; do
     gh pr view "$n" --json number,headRefOid,isDraft,labels,state,baseRefName \
       -q "select(.state==\"OPEN\" and .baseRefName==\"main\")|$row"
