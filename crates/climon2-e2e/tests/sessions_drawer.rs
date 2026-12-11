@@ -193,9 +193,14 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
     exited(terminal);
     assert!(preferences(&package).contains("sessions_drawer = \"small\""));
 
+    let before = got(&package, "Alpha").len();
     let mut terminal = monitor(&package);
     shows(&terminal, "the drawer at start-up", drawer);
     sized(&package, &terminal, "Alpha", COLS - SMALL);
+    // The focus-in comes once the session is viewed: focus in the session.
+    receives(&package, "Alpha", "the focus-in after the restart", |got| {
+        got[before..].ends_with(b"\x1b[I")
+    });
     terminal.send("d").unwrap();
     receives(&package, "Alpha", "a key typed after the restart", |got| {
         got.ends_with(b"d")
@@ -309,12 +314,19 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     // the lower row, and only Enter switches.
     terminal.send("\x13\x1b[B").unwrap();
     terminal.send("\r").unwrap();
+    // Once its application has redrawn at the narrowed size, the session
+    // takes input.
+    let narrowed = format!("size {SESSION_ROWS} {}", COLS - SMALL);
     shows(&terminal, "Enter switched and controlling", |screen| {
+        let narrowed = screen
+            .lines()
+            .nth(3)
+            .is_some_and(|row| row.contains(&narrowed));
         let controlling = screen
             .lines()
             .nth(1)
             .is_some_and(|row| row.contains("Controlling"));
-        labelled(screen, &lower) && controlling
+        labelled(screen, &lower) && controlling && narrowed
     });
     terminal.send("e").unwrap();
     receives(&package, &lower, "a key after Enter", |got| {

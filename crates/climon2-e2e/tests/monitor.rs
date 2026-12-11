@@ -54,7 +54,7 @@ fn outer(package: &Package, command: &str) -> Terminal {
 
 /// The rows of a host that opens with chrome on, as with no saved
 /// preferences: the key introduction fits below the status drawer.
-const INTRO_ROWS: u16 = 33;
+const INTRO_ROWS: u16 = 35;
 
 /// [`outer`] on a host `rows` tall.
 fn outer_rows(package: &Package, rows: u16, command: &str) -> Terminal {
@@ -770,11 +770,13 @@ fn key_introduction_in(
     let mut lines = vec![
         format!("{then} 1  Direct keys mode"),
         format!("{then} 2  Prefixed keys mode"),
+        "Ctrl+S  Open sessions drawer".to_owned(),
         format!("Ctrl+G, {then} G  Open sessions list"),
         format!("Alt+Down, {then} Down  Next session"),
         format!("Alt+Up, {then} Up  Previous session"),
         format!("{then} J  Jump to session needing attention"),
         "Ctrl+Y  Copy session clipboard".to_owned(),
+        format!("{then} K  Delete session"),
         format!("{then} H  Hide all drawers"),
         format!("{then} ?  Key bindings"),
         format!("{then} L  Monitor links"),
@@ -1663,9 +1665,9 @@ fn the_key_introduction_is_modal_and_prefix_x_still_exits_from_it() {
     );
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, INERT);
-    terminal.resize(32, 81).unwrap();
-    let small = drawer_screen(32, 81, "Ctrl+]");
-    let unchanged = overlaid(&small, &key_introduction_in(29, "Ctrl+]", false, None));
+    terminal.resize(34, 81).unwrap();
+    let small = drawer_screen(34, 81, "Ctrl+]");
+    let unchanged = overlaid(&small, &key_introduction_in(31, "Ctrl+]", false, None));
     shows(&mut terminal, &unchanged);
     assert!(!preferences_file(&package).exists());
     terminal.send(b"\r").unwrap();
@@ -1735,11 +1737,11 @@ fn with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction(
     );
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\r ");
-    terminal.resize(32, 81).unwrap();
-    let small = drawer_screen(32, 81, "Ctrl+M");
+    terminal.resize(34, 81).unwrap();
+    let small = drawer_screen(34, 81, "Ctrl+M");
     shows(
         &mut terminal,
-        &overlaid(&small, &key_introduction_in(29, "Ctrl+M", false, None)),
+        &overlaid(&small, &key_introduction_in(31, "Ctrl+M", false, None)),
     );
     terminal.send(b"\r\r").unwrap();
     shows(&mut terminal, &small);
