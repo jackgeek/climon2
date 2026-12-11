@@ -56,7 +56,9 @@ impl Taken {
     /// dismisses it, and nothing else asks anything.
     pub(crate) fn asks(self) -> Option<climon2_monitor::Look> {
         match self {
-            Self::Dismissing => Some(climon2_monitor::Look::Dismiss),
+            Self::Dismissing => Some(climon2_monitor::Look::Toast(
+                climon2_monitor::Toasting::Dismiss,
+            )),
             Self::No | Self::Kept => None,
         }
     }
@@ -104,13 +106,7 @@ pub(crate) struct Room<'a> {
 /// spot.
 pub(crate) fn place(lines: &Lines, room: Room<'_>) -> Option<Rect> {
     let viewport = room.viewport;
-    let widest = std::iter::once(&lines.first).chain(&lines.second);
-    let widest = widest.map(|line| line.width()).max().unwrap_or_default();
-    let widest = u16::try_from(widest).unwrap_or(u16::MAX);
-    let width = widest
-        .saturating_add(PADDING)
-        .min(viewport.width * WIDTH_PERCENT / 100);
-    let height = 3 + u16::from(lines.second.is_some());
+    let (width, height) = size(lines, viewport);
     if width <= PADDING || viewport.height < height {
         return None;
     }
@@ -132,12 +128,35 @@ pub(crate) fn place(lines: &Lines, room: Room<'_>) -> Option<Rect> {
         let rect = Rect::new(x, viewport.y + y, width, height);
         !room.clear.iter().any(|kept| kept.intersects(rect))
     };
-    let found = match vertical {
+    let found = clear_row(vertical, (y, rows), clear);
+    found.map(|y| Rect::new(x, viewport.y + y, width, height))
+}
+
+/// The first row from `y` within `0..=rows` where the toast is `clear`,
+/// moving away from its edge: down from the top, up from the bottom, and
+/// from the middle down, then up.
+fn clear_row(
+    vertical: Vertical,
+    (y, rows): (u16, u16),
+    clear: impl Fn(&u16) -> bool,
+) -> Option<u16> {
+    match vertical {
         Vertical::Top => (y..=rows).find(clear),
         Vertical::Bottom => (0..=y).rev().find(clear),
         Vertical::Center => (y..=rows).chain((0..y).rev()).find(clear),
-    };
-    found.map(|y| Rect::new(x, viewport.y + y, width, height))
+    }
+}
+
+/// The width and height of a toast saying `lines` in `viewport`: the
+/// widest line and its padding, at most 40% of the viewport wide.
+fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
+    let widest = std::iter::once(&lines.first).chain(&lines.second);
+    let widest = widest.map(|line| line.width()).max().unwrap_or_default();
+    let widest = u16::try_from(widest).unwrap_or(u16::MAX);
+    let width = widest
+        .saturating_add(PADDING)
+        .min(viewport.width * WIDTH_PERCENT / 100);
+    (width, 3 + u16::from(lines.second.is_some()))
 }
 
 /// The offset from the start of a line with `leftover` cells beside the
@@ -188,16 +207,29 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
 /// otherwise the `theme.toast` setting; only the colour, never a state's
 /// bold or inverted style.
 pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) -> Color {
-    let state = |state| theme.status(state).fg.unwrap_or(Color::Reset);
-    let set = |colour| theme.colour(theme::converted(colour));
+    match session_state(kind) {
+        Some(state) => theme.status(state).fg.unwrap_or(Color::Reset),
+        None => theme.colour(theme::converted(configured(kind, settings))),
+    }
+}
+
+/// The session state whose colour a toast of `kind` borrows, if any.
+fn session_state(kind: Kind) -> Option<SessionState> {
     match kind {
-        Kind::Attention => state(SessionState::NeedsAttention),
-        Kind::Failed => state(SessionState::FailedExit),
-        Kind::Succeeded => state(SessionState::Succeeded),
-        Kind::Copy => set(settings.copy),
-        Kind::Overflow => set(settings.overflow),
-        Kind::Notice => set(settings.notice),
-        Kind::Hint => set(settings.hint),
+        Kind::Attention => Some(SessionState::NeedsAttention),
+        Kind::Failed => Some(SessionState::FailedExit),
+        Kind::Succeeded => Some(SessionState::Succeeded),
+        _ => None,
+    }
+}
+
+/// The `theme.toast` colour of `kind`, a kind no session state colours.
+fn configured(kind: Kind, settings: &ToastColors) -> climon2_core::config::tui::Color {
+    match kind {
+        Kind::Copy => settings.copy,
+        Kind::Overflow => settings.overflow,
+        Kind::Notice => settings.notice,
+        _ => settings.hint,
     }
 }
 
@@ -211,11 +243,7 @@ pub(crate) fn render(
     buffer: &mut Buffer,
 ) {
     let look = look(showing, perimeter(rect));
-    let text = match look.text {
-        Text::Shown => Some(colour),
-        Text::Faded => colours.faded(colour, faded(showing)),
-        Text::Hidden => None,
-    };
+    let text = text_colour(look.text, showing, colour, colours);
     unwiden(rect, buffer);
     if look.filled {
         fill(rect, buffer);
@@ -227,6 +255,21 @@ pub(crate) fn render(
     }
     if let Some(text) = text {
         write(lines, rect, Style::new().fg(text), buffer);
+    }
+}
+
+/// The colour of the shown toast's text as it looks: the border's, faded
+/// toward the background, or none.
+fn text_colour(
+    text: Text,
+    showing: &Showing<'_>,
+    colour: Color,
+    colours: &Colours,
+) -> Option<Color> {
+    match text {
+        Text::Shown => Some(colour),
+        Text::Faded => colours.faded(colour, faded(showing)),
+        Text::Hidden => None,
     }
 }
 
@@ -783,7 +826,12 @@ mod tests {
         let clicked = take(rect, click, true);
         assert_eq!(clicked, Taken::Dismissing);
         assert!(clicked.taken() && Taken::Kept.taken() && !Taken::No.taken());
-        assert_eq!(clicked.asks(), Some(climon2_monitor::Look::Dismiss));
+        assert_eq!(
+            clicked.asks(),
+            Some(climon2_monitor::Look::Toast(
+                climon2_monitor::Toasting::Dismiss
+            ))
+        );
         assert_eq!(Taken::Kept.asks(), None);
         assert_eq!(Taken::No.asks(), None);
         let below = Rect::new(0, 1, 120, 29);

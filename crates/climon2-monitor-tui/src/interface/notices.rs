@@ -12,9 +12,8 @@ use preferences::{Choice, Switch};
 impl Interface {
     /// Raises a toast of `kind` saying `text`, about no session.
     pub(super) fn notice(&mut self, kind: Kind, text: String) {
-        self.ask(library::Action::Toast(library::Toasting::Notice(
-            kind, text,
-        )));
+        let notice = library::Toasting::Notice(kind, text);
+        self.ask(library::Action::Look(library::Look::Toast(notice)));
     }
 
     /// Makes `choice` and saves it; a failed save is a notice (saved-files.md,
@@ -32,19 +31,27 @@ impl Interface {
     /// the drawers start hidden with key hints on, and the first problem of
     /// each saved file, the key bindings' `bindings` problem included.
     pub(super) fn started(&mut self, hints: bool, bindings: Option<String>) {
-        let choices = self.device.preferences.choices();
-        let palette = self.first_key(Command::Consumer(ConsumerCommand::Palette));
-        if let Some(key) = palette.filter(|_| hints && !choices.first_run_hint_shown) {
-            self.notice(Kind::Hint, format!("Press {key} for commands"));
-        }
-        let hide = Command::Consumer(ConsumerCommand::HideDrawers);
-        let keys = self.keymap.spelled(hide, self.mode).join(", ");
-        if hints && choices.drawers_hidden && !keys.is_empty() {
-            self.notice(Kind::Notice, format!("Drawers hidden: {keys} shows them"));
+        if hints {
+            self.hints();
         }
         let problem = self.device.preferences.problem().map(str::to_owned);
         for problem in problem.into_iter().chain(bindings) {
             self.notice(Kind::Notice, problem);
+        }
+    }
+
+    /// The first-run toast until it has shown, and the drawers-hidden
+    /// notice while they are hidden.
+    fn hints(&mut self) {
+        let choices = self.device.preferences.choices();
+        let palette = self.first_key(Command::Consumer(ConsumerCommand::Palette));
+        if let Some(key) = palette.filter(|_| !choices.first_run_hint_shown) {
+            self.notice(Kind::Hint, format!("Press {key} for commands"));
+        }
+        let hide = Command::Consumer(ConsumerCommand::HideDrawers);
+        let keys = self.keymap.spelled(hide, self.mode).join(", ");
+        if choices.drawers_hidden && !keys.is_empty() {
+            self.notice(Kind::Notice, format!("Drawers hidden: {keys} shows them"));
         }
     }
 

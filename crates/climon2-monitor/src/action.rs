@@ -14,12 +14,13 @@ pub enum Action {
     Drive(Drive),
     Look(Look),
     Link(Linking),
-    Toast(Toasting),
 }
 
 /// What its consumer asks of the toast queue (#859).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Toasting {
+    /// Dismisses the shown toast.
+    Dismiss,
     /// A toast of this kind about no session, saying the text: a notice,
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped.
@@ -66,13 +67,13 @@ pub enum Drive {
 }
 
 /// What the user looks at.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Look {
     /// Scrolls the selected session's history by rows, back when
     /// positive.
     Scroll(isize),
-    /// Dismisses the shown toast.
-    Dismiss,
+    /// Asks the toast queue: a dismissal, a notice or a requeue.
+    Toast(Toasting),
     /// Acknowledges the selected session's attention once it is viewed.
     Acknowledge,
 }

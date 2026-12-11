@@ -384,12 +384,12 @@ const _: fn(&library::Action) = |action| match action {
     // A wheel notch over the selected session or its read-only history.
     | library::Action::Look(Look::Scroll(_))
     // A click on the toast.
-    | library::Action::Look(Look::Dismiss)
+    | library::Action::Look(Look::Toast(library::Toasting::Dismiss))
     // Bell on and off, the first-run toast and the notices shown while the
     // drawers are hidden (#859).
-    | library::Action::Toast(library::Toasting::Notice(..))
+    | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
     // A frame with no room or clear spot for the shown toast.
-    | library::Action::Toast(library::Toasting::Requeue)
+    | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Leaving the selector back to the selected session.
     | library::Action::Look(Look::Acknowledge)
     // Pair, then Enter in its form, in the links dialog.

@@ -312,7 +312,6 @@ impl Monitor {
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
             Action::Link(linking) => self.link(linking),
-            Action::Toast(toasting) => self.toast(toasting, now),
         }
         self.events()
     }
@@ -338,20 +337,21 @@ impl Monitor {
         }
     }
 
-    /// Scrolls the selected session's history, dismisses the shown toast at
+    /// Scrolls the selected session's history, asks the toast queue at
     /// `now`, or defers the selected session's acknowledgement.
     fn look(&mut self, look: Look, now: Instant) {
         match look {
             Look::Scroll(rows) => self.scroll(rows),
-            Look::Dismiss => self.toasts.dismiss(now),
+            Look::Toast(toasting) => self.toast(toasting, now),
             Look::Acknowledge => self.defer_acknowledgement(),
         }
     }
 
-    /// Queues a notice, or hands the shown toast back to the queue at `now`
-    /// (#859).
+    /// Dismisses the shown toast, queues a notice, or hands the shown toast
+    /// back to the queue, at `now` (#859).
     fn toast(&mut self, toasting: Toasting, now: Instant) {
         match toasting {
+            Toasting::Dismiss => self.toasts.dismiss(now),
             Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
             Toasting::Requeue => self.toasts.requeue(now),
         }

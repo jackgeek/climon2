@@ -417,7 +417,9 @@ impl Interface {
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         if self.device.screen.unplaced() {
-            self.ask(library::Action::Toast(library::Toasting::Requeue));
+            self.ask(library::Action::Look(library::Look::Toast(
+                library::Toasting::Requeue,
+            )));
         }
         self.slot_notice(slot);
         let events = self.monitor.painted(&self.device);

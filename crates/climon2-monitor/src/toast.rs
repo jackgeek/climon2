@@ -67,6 +67,15 @@ impl Kind {
     pub fn rings(self) -> bool {
         matches!(self, Self::Attention | Self::Failed | Self::Succeeded)
     }
+
+    /// The kind of toast `news` raises.
+    fn of(news: News) -> Self {
+        match news {
+            News::Attention(_) => Self::Attention,
+            News::Final { succeeded: true } => Self::Succeeded,
+            News::Final { succeeded: false } => Self::Failed,
+        }
+    }
 }
 
 /// What one toast says, what raised it and the session it is about, if
@@ -144,16 +153,11 @@ impl Toasts {
     /// viewed stays eligible, to be announced again unviewed once a menu
     /// opens.
     pub fn announce(&mut self, id: &SessionAt, news: News, label: String, viewed: bool) {
-        let kind = match news {
-            News::Attention(_) => Kind::Attention,
-            News::Final { succeeded: true } => Kind::Succeeded,
-            News::Final { succeeded: false } => Kind::Failed,
-        };
-        let key = (id.clone(), news);
-        if (viewed && kind == Kind::Attention) || self.ledger.contains(&key) {
+        let kind = Kind::of(news);
+        let quiet = viewed && kind == Kind::Attention;
+        if quiet || !self.ledger.insert((id.clone(), news)) {
             return;
         }
-        self.ledger.insert(key);
         if !viewed {
             self.queue(Toast {
                 kind,

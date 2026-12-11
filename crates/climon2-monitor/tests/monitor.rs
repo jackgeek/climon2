@@ -11,7 +11,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
-    Presence, SessionAt, System, Verdict, load, toast::Toast,
+    Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
 };
 use std::{
     fs,
@@ -216,7 +216,7 @@ fn an_uncontrolled_session_takes_no_input_and_its_delete_goes_under_way() {
         Action::Drive(Drive::Paste(paste)),
         Action::Drive(Drive::Resize),
         Action::Look(Look::Scroll(1)),
-        Action::Look(Look::Dismiss),
+        Action::Look(Look::Toast(Toasting::Dismiss)),
         Action::Look(Look::Acknowledge),
     ] {
         assert_eq!(
