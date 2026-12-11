@@ -102,6 +102,9 @@ has them in full.
 
 `session.send_key` is what prefix + a bound key does in Direct mode. Run from the
 palette, it waits for one key and sends it to the session unchanged.
+`session.send_prefix` and `session.send_key` stay available while the small
+sessions drawer has the focus, and act on the selected session, never the
+highlighted row.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
 only default key: today's planned prefix `C` (#476) is not kept; prefix `C`
@@ -276,7 +279,8 @@ Instead of the key introduction opening at start-up, a one-off toast says
 "Press Ctrl+P for commands" in Direct mode, or "Press Ctrl+5 then P for
 commands" in Prefixed mode, spelled for the actual prefix. After that
 only the status drawer's hint remains. `first_run_hint_shown` in
-`monitor-preferences.toml` records that this toast was shown.
+`monitor-preferences.toml` records that this toast was shown, which it counts
+as once its title has been drawn, not after its hold.
 
 ## Settings
 

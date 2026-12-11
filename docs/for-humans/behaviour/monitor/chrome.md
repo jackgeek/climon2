@@ -108,7 +108,8 @@ everything during shutdown; neither shows the drawer or the bar. While the
 [annotations editor](annotations.md#layout) is open, the drawer or the bar
 grows downward over the session to hold it, and hides its command-palette
 hint until the editor closes; on a host under 5 rows the editor cannot open,
-and one that shrinks under 5 rows closes it.
+and one that shrinks under 5 rows closes it, unless it holds a draft whose
+save failed, which keeps it open.
 
 ### The status drawer
 
