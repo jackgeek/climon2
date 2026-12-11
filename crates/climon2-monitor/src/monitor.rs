@@ -401,12 +401,13 @@ impl Monitor {
         self.toasts.titling(now, placed)
     }
 
-    /// While a menu is open, every pending attention episode that was
-    /// never toasted is eligible (spec #73, "Toast eligibility"): one first
-    /// seen while viewed toasts as a menu opens, and the toasts' ledger
-    /// keeps any from toasting twice.
+    /// While a menu is open, or anything else takes the user's focus from
+    /// the canvas (`Presence::attended`), every pending attention episode
+    /// that was never toasted is eligible (spec #73, "Toast eligibility"):
+    /// one first seen while viewed toasts as a menu opens, and the toasts'
+    /// ledger keeps any from toasting twice.
     fn menus(&mut self, consumer: &dyn Consumer) {
-        if consumer.covered() {
+        if !consumer.presence().attended() {
             for (id, news) in self.registry.pending() {
                 self.announce(&id, news, false);
             }
@@ -460,12 +461,13 @@ impl Monitor {
     /// What each terminal owes its application before the frame: the end
     /// marker of a paste cut short ([`Terminal::paste_end`]), then
     /// application focus (spec #73, "Application focus"). The selected
-    /// session is focused while no modal covers it and its consumer's
-    /// window has focus; every other is not. Each ready controller with
+    /// session is focused while it has the user's focus in its consumer
+    /// (`Presence::attended`) and its consumer's window has focus; every
+    /// other is not. Each ready controller with
     /// `focus-v1` is told of each change once, a newly ready one of the
     /// current desire.
     fn synchronise(&mut self, consumer: &dyn Consumer) {
-        let focused = consumer.focused() && !consumer.covered();
+        let focused = consumer.focused() && consumer.presence().attended();
         for (id, terminal) in &mut self.terminals {
             let desired = focused && self.selected.as_ref() == Some(id);
             let owed = terminal.paste_end();
@@ -483,10 +485,10 @@ impl Monitor {
         }
     }
 
-    /// The selected session while its consumer shows its canvas: nothing
-    /// covers it and the consumer has room for it.
+    /// The selected session while its consumer shows its canvas: it paints
+    /// it (`Presence::painted`) and has room for it.
     fn shown(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        let shows = !consumer.covered() && consumer.size().is_some();
+        let shows = consumer.presence().painted() && consumer.size().is_some();
         self.selected.as_ref().filter(|_| shows)
     }
 
@@ -674,10 +676,11 @@ impl Monitor {
         Some(selected(row, shown, self.terminals.get(&row.id)))
     }
 
-    /// The selected session's read-only history, while no modal of its
-    /// consumer covers it (#116).
+    /// The selected session's read-only history, while its consumer paints
+    /// it (`Presence::painted`, #116).
     pub fn history(&self, consumer: &dyn Consumer) -> Option<vt::View<'_>> {
-        let id = self.selected.as_ref().filter(|_| !consumer.covered())?;
+        let painted = consumer.presence().painted();
+        let id = self.selected.as_ref().filter(|_| painted)?;
         let shown = shown(&self.registry, id)?;
         retained(shown.kind, shown.finished, self.terminals.get(id))
     }

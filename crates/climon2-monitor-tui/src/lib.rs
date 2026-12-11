@@ -35,8 +35,8 @@ use climon2_core::{
     protocol::TerminalSize,
 };
 use climon2_monitor::{
-    self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Startup, System, TICK, Target,
-    Verdict, View,
+    self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Presence, Startup, System,
+    TICK, Target, Verdict, View,
     toast::Toast,
     view::{self as vt, Modes, MouseReporting},
 };
@@ -241,6 +241,12 @@ const OPENED: [(Action, Opens); 5] = [
 ];
 
 impl Device {
+    /// Whether the selector, the links dialog or the key introduction
+    /// covers the canvas.
+    fn covered(&self) -> bool {
+        screen::covered(&self.selector, &self.links, &self.introduction)
+    }
+
     /// Learns what the host reports of itself, its focus or a colour, and
     /// gives back anything else. A changed theme repaints with the frame
     /// this read draws.
@@ -274,10 +280,15 @@ impl Device {
 }
 
 impl Consumer for Device {
-    /// Whether the selector, the links dialog or the key introduction
-    /// covers the canvas.
-    fn covered(&self) -> bool {
-        screen::covered(&self.selector, &self.links, &self.introduction)
+    /// The selected session is covered while the selector, the links
+    /// dialog or the key introduction is open, and viewed otherwise; no
+    /// surface of today's interface glances at it (#847).
+    fn presence(&self) -> Presence {
+        if self.covered() {
+            Presence::Covered
+        } else {
+            Presence::Viewed
+        }
     }
 
     fn highlighted(&self, rows: &[View]) -> Option<Option<library::SessionAt>> {
@@ -361,10 +372,14 @@ struct Interface {
     output: Output,
 }
 
-/// The selected session, whether a modal covers it, and the authority its
-/// control period and restoration hold, if any: any change is a target
-/// change (spec #73, "Target changes").
-type InputContext = (Option<library::SessionAt>, bool, Option<library::Authority>);
+/// The selected session, its presence, and the authority its control
+/// period and restoration hold, if any: any change is a target change
+/// (spec #73, "Target changes").
+type InputContext = (
+    Option<library::SessionAt>,
+    Presence,
+    Option<library::Authority>,
+);
 
 impl Interface {
     fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
@@ -406,7 +421,7 @@ impl Interface {
             router: Router::new(prefix),
             take_control: take_control.map(climon2_core::keys::ControlKey::byte),
             gestures: Gestures::default(),
-            context: InputContext::default(),
+            context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
         };
@@ -561,7 +576,7 @@ impl Interface {
 
     fn context(&self) -> InputContext {
         let id = self.monitor.selected().cloned();
-        (id, self.device.covered(), self.monitor.authority())
+        (id, self.device.presence(), self.monitor.authority())
     }
 
     fn handle(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
@@ -1254,7 +1269,10 @@ mod tests {
         let escape = b"\x1b\x1b[I";
         interface.input(b"\x1dl").unwrap();
         assert!(interface.device.links.is_open());
-        assert!(super::Consumer::covered(&interface.device));
+        assert_eq!(
+            super::Consumer::presence(&interface.device),
+            super::Presence::Covered
+        );
         interface.input(b"\x1ds").unwrap();
         assert!(!interface.device.selector.is_open(), "the dialog owns keys");
         interface.input(b"\x1d?").unwrap();
@@ -1267,7 +1285,10 @@ mod tests {
         assert!(interface.device.links.is_open(), "Escape left the form");
         interface.input(escape).unwrap();
         assert!(!interface.device.links.is_open());
-        assert!(!super::Consumer::covered(&interface.device));
+        assert_eq!(
+            super::Consumer::presence(&interface.device),
+            super::Presence::Viewed
+        );
 
         interface.input(b"\x1dl").unwrap();
         let refused = LinkNews::Refused("refused".to_owned());
