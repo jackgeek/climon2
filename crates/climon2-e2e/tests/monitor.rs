@@ -348,7 +348,7 @@ fn home_entries(package: &Package) -> Vec<String> {
 /// TOML included, prints one explicit diagnostic and exits with the climon2
 /// error code before any terminal change: a wrong type, a duplicate key, an
 /// overflowing count, an out-of-range value, inconsistent limits and a bad
-/// `tui` setting (SET-01).
+/// `tui` setting (SET-01), the status bar items included (CHR-16, #856).
 #[test]
 fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes() {
     let package = Package::new();
@@ -391,6 +391,18 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
         (
             "tui.toast.position = \"bottom\"",
             "config.toml is invalid: tui.toast.position must be one of top-left, top-middle, top-right, center-left, center-middle, center-right, bottom-left, bottom-middle, bottom-right",
+        ),
+        (
+            "[[tui.status_bar.items]]\nitem = \"clock\"",
+            "config.toml is invalid: tui.status_bar.items[1].item must be one of status, control, key_mode, error, links, label, palette_hint",
+        ),
+        (
+            "[[tui.status_bar.items]]\nitem = \"error\"\nwidth = \"101%\"",
+            "config.toml is invalid: tui.status_bar.items[1].width must be 1 to 65535 cells or \"1%\" to \"100%\"",
+        ),
+        (
+            "[[tui.status_bar.items]]\nitem = \"label\"\n[[tui.status_bar.items]]\nitem = \"label\"",
+            "config.toml is invalid: tui.status_bar.items[2].item: \"label\" is listed twice",
         ),
         (
             "tui.keys.bindings.palette = \"Ctrl+]\"",

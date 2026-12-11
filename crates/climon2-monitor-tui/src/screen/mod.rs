@@ -202,6 +202,8 @@ pub(crate) struct Screen {
     takeover: Option<String>,
     size: TerminalSize,
     chrome: Chrome,
+    /// `tui.status_bar.items`, or `None` for the default layout.
+    items: Option<Vec<climon2_core::config::tui::StatusItem>>,
     /// Where the last frame drew the parts of the status drawer or bar
     /// that a click acts on.
     spots: Vec<(Spot, Rect)>,
@@ -249,6 +251,7 @@ impl Screen {
                 on: true,
                 hidden: false,
             },
+            items: None,
             spots: Vec::new(),
             painted: Frame::default(),
             titled: None,
@@ -281,6 +284,12 @@ impl Screen {
         self.takeover = first(take, KeyMode::Direct)
             .filter(|_| hints)
             .map(|key| format!("Press {key} to take control"));
+    }
+
+    /// The status drawer and bar show `items`, as `tui.status_bar.items`
+    /// sets them, or the default layout for `None` (#856).
+    pub(crate) fn items(&mut self, items: Option<Vec<climon2_core::config::tui::StatusItem>>) {
+        self.items = items;
     }
 
     /// The next frame is drawn at `size`, and painted whole: after a resize
