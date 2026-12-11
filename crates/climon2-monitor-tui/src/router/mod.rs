@@ -277,6 +277,12 @@ impl Router {
         if std::mem::take(&mut self.sending) {
             return Some(Routed::Key(key));
         }
+        self.resolved(key)
+    }
+
+    /// What `key` does as the registry resolves it in the key mode, after
+    /// any pending prefix.
+    fn resolved(&mut self, key: Key) -> Option<Routed> {
         let pending = std::mem::take(&mut self.pending);
         let resolved = decode(&key).map_or(
             [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],

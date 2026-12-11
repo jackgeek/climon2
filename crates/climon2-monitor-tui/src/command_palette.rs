@@ -168,12 +168,7 @@ impl CommandPalette {
             area,
             available,
         };
-        let outcome = match input {
-            Routed::Key(key) => opened.key(key, &room),
-            Routed::Paste(pasted) => opened.paste(pasted),
-            Routed::Mouse(mouse) => opened.mouse(*mouse, &room),
-            _ => Outcome::Stay,
-        };
+        let outcome = opened.input(input, &room);
         self.outcome(outcome, opened)
     }
 
@@ -221,6 +216,16 @@ impl CommandPalette {
 }
 
 impl Opened {
+    /// Keys, pastes and mouse reports act; any other input does nothing.
+    fn input(&mut self, input: &Routed, room: &Room<'_>) -> Outcome {
+        match input {
+            Routed::Key(key) => self.key(key, room),
+            Routed::Paste(pasted) => self.paste(pasted),
+            Routed::Mouse(mouse) => self.mouse(*mouse, room),
+            _ => Outcome::Stay,
+        }
+    }
+
     fn key(&mut self, key: &Key, room: &Room<'_>) -> Outcome {
         match key {
             Key::Escape => Outcome::Close,
