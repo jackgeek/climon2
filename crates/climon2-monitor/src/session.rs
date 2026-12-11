@@ -5,6 +5,7 @@
 use crate::machine::SessionAt;
 use crate::{
     registry::{self, Kind, Recovery, Registry},
+    state::SessionState,
     terminal::{Control, Terminal},
 };
 use climon2_vt::view as vt;
@@ -18,6 +19,8 @@ pub struct Session<'a> {
     pub id: &'a SessionAt,
     pub label: &'a str,
     pub status: &'a str,
+    /// The state its status shows (#848).
+    pub state: SessionState,
     pub control: &'a str,
     pub error: Option<&'a str>,
     pub canvas: Canvas<'a>,
@@ -131,6 +134,7 @@ pub(crate) fn selected<'a>(
         id: &row.id,
         label: &row.label,
         status: &row.status,
+        state: row.state,
         control: control.label(),
         error: shown
             .refused
@@ -404,6 +408,7 @@ mod tests {
         let row = View {
             id: SessionAt::local(climon2_core::SessionId::from_bytes([1; 16])),
             status: "Unavailable".into(),
+            state: SessionState::Unavailable,
             machine: None,
             label: "Lost".into(),
             since: std::time::SystemTime::UNIX_EPOCH,
