@@ -2,6 +2,7 @@
 //! output to the host and draws its frames.
 use super::*;
 
+mod drawer;
 mod input;
 
 use input::asking;
@@ -53,11 +54,16 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
-        background: climon2_core::config::tui::Background,
+        (background, small): (
+            climon2_core::config::tui::Background,
+            climon2_core::config::tui::Width,
+        ),
     ) -> Self {
         let keymap = &bindings.keymap().clone();
         let mut screen = Screen::new(size, keymap, hints);
         screen.chrome(chrome(&preferences));
+        let drawer = sessions_drawer(&preferences, small);
+        screen.sessions(drawer.committed());
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
             bindings,
@@ -66,6 +72,7 @@ impl Device {
             introduction: KeyIntroduction::new(prefix, keymap.clone(), preferences, hints),
             links: links::LinksDialog::new(prefix),
             selector: Selector::new(prefix, hints, search),
+            drawer,
             deleting: None,
             host_focused: true,
             colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
@@ -79,6 +86,20 @@ impl Device {
     fn chrome(&self) -> screen::Chrome {
         chrome(self.introduction.preferences())
     }
+}
+
+/// The small sessions drawer as `preferences` saved it, hidden unless they
+/// say small, at the width they saved, otherwise the `small` setting's.
+fn sessions_drawer(
+    preferences: &preferences::Preferences,
+    small: climon2_core::config::tui::Width,
+) -> crate::drawer::SessionsDrawer {
+    let choices = preferences.choices();
+    let open = choices.sessions_drawer == preferences::SessionsDrawer::Small;
+    let width = choices
+        .small_width
+        .map_or(small, climon2_core::config::tui::Width::Cells);
+    crate::drawer::SessionsDrawer::new(open, width)
 }
 
 /// The chrome `preferences` saved: on, and the drawers shown, unless they
@@ -118,6 +139,7 @@ impl Interface {
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let small = config.tui().session_drawer.small;
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
             config: startup.config,
@@ -134,7 +156,7 @@ impl Interface {
                 (size, prefix, bindings),
                 preferences,
                 (hints, search),
-                background,
+                (background, small),
             ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,
@@ -251,7 +273,9 @@ impl Interface {
             .deleting
             .take()
             .filter(|confirmation| monitor.listed(confirmation.target()));
-        self.device.selector.update(&self.monitor.rows());
+        let rows = self.monitor.rows();
+        self.device.selector.update(&rows);
+        self.device.drawer.update(&rows);
         let hub = self.monitor.strip(None).is_some();
         self.device.selector.keep_strip(hub);
     }
@@ -378,6 +402,8 @@ impl Interface {
             relays: &relays,
             rows: &rows,
             selector: &device.selector,
+            drawer: &device.drawer,
+            selected: self.monitor.selected(),
             strip,
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),

@@ -13,6 +13,7 @@ mod clipboard;
 mod command_palette;
 mod commands;
 mod delete;
+mod drawer;
 mod failstop;
 mod frames;
 mod host;
@@ -229,7 +230,9 @@ struct Device {
     /// The links dialog (#512).
     links: links::LinksDialog,
     selector: Selector,
-    /// The Delete confirmation, while it is open over the selector (#117).
+    /// The small sessions drawer (#857).
+    drawer: drawer::SessionsDrawer,
+    /// The Delete confirmation, while it is open (#117).
     deleting: Option<Confirmation>,
     /// Whether the host has focus: assumed until it reports otherwise, since
     /// a host that never reports focus cannot be detected (owner decision on
@@ -246,8 +249,9 @@ impl Device {
     /// command (#851): the modal element open, uppermost first. The
     /// selector stands for the large sessions drawer until #858 replaces
     /// it, and the key introduction, until the first-run toast replaces it
-    /// (#859), counts as the key bindings screen; no small sessions drawer
-    /// has focus yet (#857).
+    /// (#859), counts as the key bindings screen. While the small sessions
+    /// drawer has the focus, session commands act on its highlighted row
+    /// (KEY-05).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -260,15 +264,24 @@ impl Device {
         } else {
             self.selector.is_open().then_some(Modal::SessionsList)
         };
+        let drawer_focused = self.drawer.is_focused();
         Context {
             modal,
-            ..Context::default()
+            drawer_focused,
+            highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
         }
     }
 
+    /// The screen gives the small sessions drawer the columns it takes now.
+    fn resessioned(&mut self) {
+        self.screen.sessions(self.drawer.committed());
+    }
+
     /// The attention jump closes every modal element first (KEY-04),
-    /// cancelling an open confirmation.
+    /// cancelling an open confirmation, and moves the focus from the small
+    /// sessions drawer to the session (DRW-10).
     fn close_modals(&mut self) {
+        self.drawer.unfocus();
         self.deleting = None;
         self.palette.close();
         self.introduction.close();
@@ -277,11 +290,13 @@ impl Device {
         self.selector.close();
     }
 
-    /// Whether the palette, the selector, the links dialog, the key
-    /// bindings screen or the key introduction covers the canvas.
+    /// Whether the palette, the selector, the Delete confirmation, the
+    /// links dialog, the key bindings screen or the key introduction covers
+    /// the canvas.
     fn covered(&self) -> bool {
         let covering = (&self.selector, &self.links, &self.bindings);
-        self.palette.is_open() || screen::covered(covering, &self.introduction)
+        let open = self.palette.is_open() || self.deleting.is_some();
+        open || screen::covered(covering, &self.introduction)
     }
 
     /// Learns what the host reports of itself, its focus or a colour, and
@@ -312,6 +327,7 @@ impl Device {
             library::Event::Link(news) => self.links.heard(&news),
             library::Event::Removed { id, before, after } => {
                 self.selector.dismissed(&id, &before, &after);
+                self.drawer.dismissed(&id, &before, &after);
             }
             library::Event::Attention(_) | library::Event::Bell | library::Event::Clipboard(_) => {}
         }
@@ -320,19 +336,28 @@ impl Device {
 
 impl Consumer for Device {
     /// The selected session is covered while the palette, the selector,
-    /// the links dialog or the key introduction is open, and viewed otherwise; no
-    /// surface of today's interface glances at it (#847).
+    /// the links dialog or the key introduction is open; glanced at while
+    /// the small sessions drawer beside it has the focus (#857); and
+    /// viewed otherwise.
     fn presence(&self) -> Presence {
         if self.covered() {
             Presence::Covered
+        } else if self.drawer.is_focused() {
+            Presence::Glanced
         } else {
             Presence::Viewed
         }
     }
 
+    /// The selector's highlighted row while it is open, else the small
+    /// sessions drawer's while it has the focus.
     fn highlighted(&self, rows: &[View]) -> Option<Option<library::SessionAt>> {
         let selector = &self.selector;
-        selector.is_open().then(|| selector.highlighted(rows))
+        if selector.is_open() {
+            return Some(selector.highlighted(rows));
+        }
+        let drawer = &self.drawer;
+        drawer.is_focused().then(|| drawer.highlighted(rows))
     }
 
     fn focused(&self) -> bool {
@@ -347,10 +372,13 @@ impl Consumer for Device {
         toast::place(toast, self.screen.overlay()).is_some()
     }
 
-    /// The canvas takes the host cells of its geometry below the top row.
+    /// The canvas takes the host cells of its geometry in the session's
+    /// area, below the status drawer and right of the small sessions
+    /// drawer.
     fn obscures(&self, toast: &Toast, geometry: Option<(u16, u16)>) -> bool {
         let area = self.screen.overlay();
-        toast::covers(toast, toast::canvas(area, geometry), area)
+        let canvas = toast::canvas(self.screen.session_area(), geometry);
+        toast::covers(toast, canvas, area)
     }
 }
 

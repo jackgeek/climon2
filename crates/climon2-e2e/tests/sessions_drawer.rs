@@ -1,0 +1,334 @@
+//! The small sessions drawer (#857;
+//! docs/for-humans/behaviour/monitor/sessions-drawer.md) through the
+//! packaged product: `Ctrl+S` opens it beside the session, focuses it and
+//! closes it, the session resized once per change and glanced at while the
+//! drawer has the focus; its width changes with `+`, `-` and a drag of its
+//! border; a click or Enter switches sessions, as `Alt+Up` and `Alt+Down`
+//! do; and its state and width survive a restart. Nothing here needs a
+//! test hook, so every test also runs against a release archive.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
+use std::{fs, process::Stdio};
+use support::{Package, scripted_to};
+
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
+/// The session's rows below the status drawer.
+const SESSION_ROWS: u16 = ROWS - 3;
+/// The drawer's default width, 20% of the host.
+const SMALL: u16 = 24;
+
+/// Saves Don't show again and `more` preferences, and gives a loaded host
+/// patient deadlines.
+fn configure(package: &Package, more: &str) {
+    let home = package.isolation.climon2_home();
+    fs::write(
+        home.join("monitor-preferences.toml"),
+        format!("version = 1\nfirst_run_hint_shown = true\n{more}"),
+    )
+    .unwrap();
+    let deadlines = ["load_ms", "start_ms", "operation_ms"]
+        .map(|name| format!("{name} = 60000"))
+        .join("\n");
+    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    fs::write(home.join("config.toml"), config).unwrap();
+}
+
+/// A kept session titled `title`, held at Running, that reports focus and
+/// SGR clicks, shows `size` and its terminal's rows and columns each time
+/// they change and appends them to `$HOME/<title>.sizes`, and appends
+/// every byte it receives to `$HOME/<title>.got`. It ends once
+/// `$HOME/finish` exists.
+fn session(package: &Package, title: &str) {
+    let script = format!(
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
+         printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; \
+         cat </dev/tty >\"$HOME/{title}.got\" & p=; \
+         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
+         printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
+         p=$s; fi; sleep 0.05; done"
+    );
+    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
+    let output = scripted_to(package, "c2", &args, Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// `c2 monitor` on its own host, [`ROWS`] by [`COLS`].
+fn monitor(package: &Package) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    Terminal::spawn(command, ROWS, COLS).unwrap()
+}
+
+/// The sizes `title` has taken, oldest first.
+fn sizes(package: &Package, title: &str) -> Vec<String> {
+    let path = package.isolation.home().join(format!("{title}.sizes"));
+    let sizes = fs::read_to_string(path).unwrap_or_default();
+    sizes.lines().map(str::to_owned).collect()
+}
+
+/// Waits until `title` was last sized [`SESSION_ROWS`] by `cols`, and the
+/// monitor shows it.
+fn sized(package: &Package, terminal: &Terminal, title: &str, cols: u16) {
+    let size = format!("{SESSION_ROWS} {cols}");
+    give_up::wait_for(&format!("{title} to be {size}"), || {
+        let last = sizes(package, title).last() == Some(&size);
+        (last && terminal.screen().contains(&format!("size {size}"))).then_some(())
+    });
+}
+
+/// What `title` has received.
+fn got(package: &Package, title: &str) -> Vec<u8> {
+    let path = package.isolation.home().join(format!("{title}.got"));
+    fs::read(path).unwrap_or_default()
+}
+
+/// Waits until what `title` received satisfies `done`.
+fn receives(package: &Package, title: &str, what: &str, done: impl Fn(&[u8]) -> bool) {
+    give_up::wait_for(what, || done(&got(package, title)).then_some(()));
+}
+
+/// Waits until the screen satisfies `shown`. Each screen seen on the way
+/// is told, for a failure to show.
+fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
+    let mut last = String::new();
+    give_up::wait_for(what, || {
+        let screen = terminal.screen();
+        if screen != last {
+            eprintln!("{screen}");
+            last.clone_from(&screen);
+        }
+        shown(&screen).then_some(())
+    });
+}
+
+/// Whether the drawer shows, its title in its border below the status
+/// drawer.
+fn drawer(screen: &str) -> bool {
+    screen
+        .lines()
+        .nth(3)
+        .is_some_and(|row| row.starts_with("╭─ sessions ─"))
+}
+
+/// Whether the status drawer's label is `title`.
+fn labelled(screen: &str, title: &str) -> bool {
+    screen.starts_with(&format!("╭─ {title} "))
+}
+
+fn preferences(package: &Package) -> String {
+    let home = package.isolation.climon2_home();
+    fs::read_to_string(home.join("monitor-preferences.toml")).unwrap()
+}
+
+/// Exits the monitor with prefix+x.
+fn exited(mut terminal: Terminal) {
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+}
+
+/// Ends the sessions and checks the package is left clean.
+fn finished(package: &Package) {
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let sessions = package.isolation.climon2_home().join("sessions");
+    give_up::wait_for("the sessions to end", || {
+        let entries = fs::read_dir(&sessions).ok()?;
+        let live = entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"));
+        (!live).then_some(())
+    });
+    package.assert_clean();
+}
+
+/// DRW-01, DRW-03 and DRW-05 (Monitor, #857): `Ctrl+S` opens the drawer
+/// beside the session, which is resized once to the host less 20%, and
+/// focuses it: the session's program gets a focus-out and nothing typed or
+/// pasted. Escape gives the focus back with a focus-in, and typing reaches
+/// the session again; `Ctrl+S` focuses the open drawer, then closes it,
+/// the session back at full width. The open drawer is saved, and a restart
+/// starts with it open, the session at its narrowed width from the start
+/// and the focus in it.
+#[test]
+fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS);
+    receives(&package, "Alpha", "the focus-in", |got| {
+        got.ends_with(b"\x1b[I")
+    });
+    terminal.send("\x13").unwrap();
+    shows(&terminal, "the drawer", drawer);
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    receives(&package, "Alpha", "the focus-out", |got| {
+        got.ends_with(b"\x1b[O")
+    });
+    terminal.send("ab\x1b[200~pasted\x1b[201~").unwrap();
+    // A focus report from the host releases the lone Escape.
+    terminal.send("\x1b\x1b[I").unwrap();
+    receives(&package, "Alpha", "the focus back", |got| {
+        got.ends_with(b"\x1b[O\x1b[I")
+    });
+    terminal.send("c").unwrap();
+    receives(&package, "Alpha", "a typed key", |got| {
+        got.ends_with(b"\x1b[O\x1b[Ic")
+    });
+    terminal.send("\x13\x13").unwrap();
+    sized(&package, &terminal, "Alpha", COLS);
+    shows(&terminal, "the drawer closed", |screen| !drawer(screen));
+    assert!(preferences(&package).contains("sessions_drawer = \"hidden\""));
+    // The detached session had its own size before the monitor sized it.
+    let resized = sizes(&package, "Alpha")[1..].to_vec();
+    let expected = [COLS, COLS - SMALL, COLS].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    assert_eq!(resized, expected, "once per change");
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    exited(terminal);
+    assert!(preferences(&package).contains("sessions_drawer = \"small\""));
+
+    let mut terminal = monitor(&package);
+    shows(&terminal, "the drawer at start-up", drawer);
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    terminal.send("d").unwrap();
+    receives(&package, "Alpha", "a key typed after the restart", |got| {
+        got.ends_with(b"d")
+    });
+    assert!(
+        !got(&package, "Alpha")
+            .windows(6)
+            .any(|bytes| bytes == b"pasted")
+    );
+    assert!(!got(&package, "Alpha").contains(&b'a'));
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-03, DRW-04 and DRW-09 (Monitor, #857): with the focus in the drawer
+/// `+` and `-` change its width a cell at a time, the session resized once
+/// for each; a drag of its right border moves it with the mouse and
+/// resizes the session once, at the release; the width is saved and a
+/// restart keeps it. A click on the session while the drawer has the
+/// focus gives the session the focus and never reaches its program.
+#[test]
+fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS);
+    terminal.send("\x13+").unwrap();
+    sized(&package, &terminal, "Alpha", COLS - SMALL - 1);
+    terminal.send("-").unwrap();
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    terminal.send("-").unwrap();
+    sized(&package, &terminal, "Alpha", COLS - SMALL + 1);
+    let before = sizes(&package, "Alpha").len();
+    // The border is the drawer's last column, 23 cells wide now.
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), 10, 22).unwrap();
+    terminal.mouse(Mouse::Drag(left), 10, 30).unwrap();
+    terminal.mouse(Mouse::Drag(left), 10, 40).unwrap();
+    terminal.mouse(Mouse::Release(left), 10, 40).unwrap();
+    sized(&package, &terminal, "Alpha", COLS - 41);
+    assert_eq!(
+        sizes(&package, "Alpha").len(),
+        before + 1,
+        "once, at the release"
+    );
+    assert!(preferences(&package).contains("small_width = 41"));
+    // The focus is still in the drawer: a click on the session takes it
+    // back, and only then does the session get a click.
+    terminal.mouse(Mouse::Press(left), 10, 60).unwrap();
+    terminal.mouse(Mouse::Release(left), 10, 60).unwrap();
+    receives(&package, "Alpha", "the focus back", |got| {
+        got.ends_with(b"\x1b[I")
+    });
+    terminal.mouse(Mouse::Press(left), 10, 60).unwrap();
+    terminal.mouse(Mouse::Release(left), 10, 60).unwrap();
+    // Host column 61 is the session's 20th, host row 11 its 8th.
+    let click = b"\x1b[I\x1b[<0;20;8M\x1b[<0;20;8m";
+    receives(&package, "Alpha", "the second click alone", |got| {
+        got.ends_with(click)
+    });
+    let clicks = got(&package, "Alpha");
+    assert_eq!(
+        clicks.windows(3).filter(|bytes| bytes == b"\x1b[<").count(),
+        2
+    );
+    exited(terminal);
+
+    let terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS - 41);
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-03 and DRW-04 (Monitor, #857): `Alt+Down` and `Alt+Up` switch
+/// sessions beside the drawer; with the focus in it Down moves the
+/// highlight without switching and Enter switches to the highlighted row
+/// and gives the session the focus, so a typed key reaches it; a click on
+/// a row's title line switches to it.
+#[test]
+fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, "Alpha");
+    session(&package, "Beta");
+    let mut terminal = monitor(&package);
+    let title = |screen: &str, line: usize| {
+        let row = screen.lines().nth(line).unwrap_or_default();
+        row.trim_matches(['│', ' ', '▌']).to_owned()
+    };
+    let listed = |screen: &str| {
+        let titles = [title(screen, 5), title(screen, 8)];
+        titles.contains(&"Alpha".to_owned()) && titles.contains(&"Beta".to_owned())
+    };
+    shows(&terminal, "a session selected", |screen| {
+        labelled(screen, "Alpha") || labelled(screen, "Beta")
+    });
+    terminal.send("\x13").unwrap();
+    shows(&terminal, "both rows in the drawer", |screen| {
+        drawer(screen) && listed(screen)
+    });
+    let screen = terminal.screen();
+    let (upper, lower) = (title(&screen, 5), title(&screen, 8));
+    terminal.send("\x1b\x1b[I\x1b[1;3A").unwrap();
+    shows(&terminal, "Alt+Up", |screen| labelled(screen, &upper));
+    terminal.send("\x1b[1;3B").unwrap();
+    shows(&terminal, "Alt+Down", |screen| labelled(screen, &lower));
+    terminal.send("\x1b[1;3A").unwrap();
+    shows(&terminal, "Alt+Up again", |screen| labelled(screen, &upper));
+    // The focus arrives on the selected session's row; Down moves it to
+    // the lower row, and only Enter switches.
+    terminal.send("\x13\x1b[B").unwrap();
+    terminal.send("\r").unwrap();
+    shows(&terminal, "Enter switched and controlling", |screen| {
+        let controlling = screen
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("Controlling"));
+        labelled(screen, &lower) && controlling
+    });
+    terminal.send("e").unwrap();
+    receives(&package, &lower, "a key after Enter", |got| {
+        got.ends_with(b"e")
+    });
+    terminal
+        .mouse(Mouse::Press(MouseButton::Left), 5, 5)
+        .unwrap();
+    terminal
+        .mouse(Mouse::Release(MouseButton::Left), 5, 5)
+        .unwrap();
+    shows(&terminal, "the click switched", |screen| {
+        labelled(screen, &upper)
+    });
+    exited(terminal);
+    finished(&package);
+}

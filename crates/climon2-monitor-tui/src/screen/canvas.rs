@@ -32,31 +32,37 @@ fn shown<'a>(view: &vt::View<'a>) -> Vec<Shown<'a>> {
         .collect()
 }
 
-/// The session's screen from host row `origin`, directly below the status
-/// drawer or bar, at the model's geometry, clipped to the host; the cells
-/// it leaves stay blank margins. Returns its cursor if the host shows it.
+/// The session's screen from host cell `(left, top)`, directly below the
+/// status drawer or bar and right of the small sessions drawer, at the
+/// model's geometry, clipped to the host; the cells it leaves stay blank
+/// margins. Returns its cursor if the host shows it.
 pub(super) fn painted(
     view: &vt::View<'_>,
-    (buffer, origin): (&mut Buffer, u16),
+    (buffer, (left, top)): (&mut Buffer, (u16, u16)),
     underlines: &mut Underlines,
 ) -> Option<HostCursor> {
     let rows = shown(view);
     let height = buffer.area.height;
-    for (y, shown) in (origin..height).zip(&rows) {
+    for (y, shown) in (top..height).zip(&rows) {
         match shown {
-            Shown::Row(row) => paint_row(buffer, y, row, underlines),
+            Shown::Row(row) => paint_row(buffer, (left, y), row, underlines),
             Shown::Notice(cols) => {
-                buffer.set_stringn(0, y, NOTICE, *cols, Style::new());
+                buffer.set_stringn(left, y, NOTICE, *cols, Style::new());
             }
         }
     }
-    cursor(view, (rows.len(), origin), buffer.area)
+    cursor(view, (rows.len(), (left, top)), buffer.area)
 }
 
-/// One row of session cells on host row `y`.
-fn paint_row(buffer: &mut Buffer, y: u16, row: &vt::Row<'_>, underlines: &mut Underlines) {
+/// One row of session cells on host row `y`, from column `left`.
+fn paint_row(
+    buffer: &mut Buffer,
+    (left, y): (u16, u16),
+    row: &vt::Row<'_>,
+    underlines: &mut Underlines,
+) {
     let width = buffer.area.width;
-    for (x, cell) in (0..width).zip(row.cells()) {
+    for (x, cell) in (left..width).zip(row.cells()) {
         paint_cell(&mut buffer[(x, y)], &cell, x + 1 < width);
         if let Some(style) = underline(&cell) {
             underlines.insert((x, y), style);
@@ -129,17 +135,22 @@ fn colour(colour: vt::Colour) -> Color {
     }
 }
 
-/// The session's cursor on the host, below the canvas's `origin`, when the
+/// The session's cursor on the host, from the canvas's `origin`, when the
 /// application shows it, the canvas's `rows` show its row (scrolling back
 /// moves it down, and out of view) and the host has the cell; never above
 /// the canvas.
-fn cursor(view: &vt::View<'_>, (rows, origin): (usize, u16), area: Rect) -> Option<HostCursor> {
+fn cursor(
+    view: &vt::View<'_>,
+    (rows, (left, top)): (usize, (u16, u16)),
+    area: Rect,
+) -> Option<HostCursor> {
     let cursor = view.cursor();
     let below = usize::from(cursor.row) + view.scrolled();
-    let row = u16::try_from(below).ok().filter(|_| below < rows)? + origin;
-    let shown = cursor.visible && row < area.height && cursor.column < area.width;
+    let row = u16::try_from(below).ok().filter(|_| below < rows)? + top;
+    let column = cursor.column.saturating_add(left);
+    let shown = cursor.visible && row < area.height && column < area.width;
     shown.then(|| HostCursor {
-        column: cursor.column,
+        column,
         row,
         style: decscusr(cursor.shape, cursor.blinking),
     })

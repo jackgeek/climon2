@@ -423,9 +423,11 @@ fn trm_07_without_primary_device_attributes_the_wait_ends_after_one_second() {
     finish(&package);
 }
 
-/// KEY-03 (Monitor): with `Ctrl+[` as the prefix, on a legacy host a bare
-/// Escape is the prefix and cannot close the session list; on a kitty host
-/// Escape closes it and the links dialog, and `Ctrl+[` is the prefix.
+/// KEY-03 (Monitor; #857 for the drawer): with `Ctrl+[` as the prefix, on a
+/// legacy host a bare Escape is the prefix and can neither close the
+/// session list nor take the focus from the small sessions drawer; on a
+/// kitty host Escape closes the list and the links dialog and gives the
+/// session the focus back from the drawer, and `Ctrl+[` is the prefix.
 #[test]
 fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     let package = Package::new();
@@ -436,6 +438,13 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);
+    // Ctrl+S opens the small sessions drawer with the focus in it (#857).
+    // Escape is the prefix and leaves the focus there, so the next Ctrl+S
+    // closes the drawer rather than focusing it again.
+    legacy.send("\x13").unwrap();
+    shows(&legacy, "the sessions drawer", drawer);
+    legacy.send("\x1bqyyy\x13").unwrap();
+    shows(&legacy, "the sessions drawer closed", closed);
     legacy.send("\x07").unwrap();
     shows(&legacy, "the session list", list);
     // Escape and q are the prefix and a key bound to nothing, which the
@@ -464,9 +473,34 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     shows(&kitty, "the links dialog", links);
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the links dialog closed", |screen| !links(screen));
+    // On a kitty host Escape gives the session the focus back, so the
+    // next Ctrl+S focuses the drawer again and the one after closes it.
+    kitty.send("\x1b[115;5u").unwrap();
+    shows(&kitty, "the sessions drawer", drawer);
+    kitty.send("\x1b[27u\x1b[115;5u").unwrap();
+    shows(&kitty, "the sessions drawer refocused", drawer);
+    kitty.send("\x1b[115;5u").unwrap();
+    shows(&kitty, "the sessions drawer closed", closed);
     kitty.send("\x1b[91;5ux").unwrap();
     assert_released(&package, &mut kitty, 0);
     finish(&package);
+}
+
+/// Whether the small sessions drawer shows: the session's first row,
+/// `RAW`, starts right of it.
+fn drawer(screen: &str) -> bool {
+    screen
+        .lines()
+        .nth(1)
+        .is_some_and(|row| !row.starts_with("RAW") && row.trim_start().contains("RAW"))
+}
+
+/// Whether the session's first row starts at the host's first column.
+fn closed(screen: &str) -> bool {
+    screen
+        .lines()
+        .nth(1)
+        .is_some_and(|row| row.starts_with("RAW"))
 }
 
 /// KEY-08 (Monitor, #854): the key bindings screen's header says whether
