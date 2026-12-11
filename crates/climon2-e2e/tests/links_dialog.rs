@@ -173,8 +173,8 @@ fn names(hub: &Package) -> Vec<String> {
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
-/// down and what happens next; the key bar offers what applies. Help
-/// lists the binding, and Escape closes the dialog, back to what it
+/// down and what happens next; the key bar offers what applies. The key
+/// bindings screen lists its command and the dialog's (#853), and Escape closes the dialog, back to what it
 /// covered.
 #[test]
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
@@ -198,9 +198,13 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     close(&mut monitor);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
     monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
+    let listed = |screen: &str| {
+        let links = screen.lines().any(|line| line.contains("│ Monitor links "));
+        links && screen.contains("│ Links dialog ")
+    };
     monitor
-        .wait_for_text("Ctrl+5 then L  Monitor links", TIMEOUT)
-        .unwrap();
+        .wait_for_screen(TIMEOUT, listed)
+        .unwrap_or_else(|_| panic!("{}", monitor.screen()));
     leave(monitor);
 
     let mut yak = RelayHome::start();

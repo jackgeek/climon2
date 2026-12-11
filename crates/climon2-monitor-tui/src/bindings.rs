@@ -136,6 +136,10 @@ impl KeyBindings {
         let last = commands().len() - 1;
         let page = self.page.get().max(1);
         let moved = |by: isize, from: usize| from.saturating_add_signed(by).min(last);
+        if *key == HostKey::Escape {
+            self.close();
+            return false;
+        }
         let Some(key) = decoded else {
             return false;
         };
@@ -147,7 +151,6 @@ impl KeyBindings {
             }
             (Code::PageDown, false, false) => self.highlight = moved(page as isize, self.highlight),
             (Code::Char('m'), true, false) => self.state = State::Capturing(None),
-            (Code::Char('['), true, false) => self.close(),
             (Code::Delete, false, false) => {
                 return self.saved(|bindings| bindings.remove(command));
             }
