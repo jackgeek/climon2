@@ -21,10 +21,12 @@ mod logging;
 mod mouse;
 mod paint;
 mod pair;
+mod palette;
 mod preference;
 mod router;
 mod screen;
 mod selector;
+mod theme;
 mod toast;
 
 use climon2_core::{
@@ -219,6 +221,8 @@ struct Device {
     /// a host that never reports focus cannot be detected (owner decision on
     /// #111).
     host_focused: bool,
+    /// The host's colours and the theme they make (#848).
+    colours: theme::Colours,
 }
 
 /// What a global action does to the interface.
@@ -237,6 +241,18 @@ const OPENED: [(Action, Opens); 5] = [
 ];
 
 impl Device {
+    /// Learns what the host reports of itself, its focus or a colour, and
+    /// gives back anything else. A changed theme repaints with the frame
+    /// this read draws.
+    fn reported(&mut self, routed: Routed) -> Option<Routed> {
+        match routed {
+            Routed::Focus(focused) => self.host_focused = focused,
+            Routed::Colour(reply) => self.colours.reply(reply),
+            other => return Some(other),
+        }
+        None
+    }
+
     /// Delivers the library's events that change what the device shows: a
     /// selection closes every modal over it, a link action's outcome goes
     /// to the links dialog, and a removed row moves the selector's
@@ -385,6 +401,7 @@ impl Interface {
                 selector,
                 deleting: None,
                 host_focused: true,
+                colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
             },
             router: Router::new(prefix),
             take_control: take_control.map(climon2_core::keys::ControlKey::byte),
@@ -607,6 +624,7 @@ impl Interface {
             toasts: self.monitor.toasts(),
             now,
             session: self.monitor.session(&rows),
+            theme: device.colours.theme(),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let events = self.monitor.painted(&self.device);
@@ -689,13 +707,12 @@ impl Interface {
 
     /// Pastes, mouse reports and host focus reports bypass keys.
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        let Some(routed) = self.device.reported(routed) else {
+            return Ok(None);
+        };
         match routed {
             Routed::Paste(pasted) => self.paste(pasted, typed).map(|()| None),
             Routed::Mouse(mouse) => self.mouse(mouse, typed).map(|()| None),
-            Routed::Focus(focused) => {
-                self.device.host_focused = focused;
-                Ok(None)
-            }
             keyed => self.keyed(keyed, typed),
         }
     }
@@ -1186,6 +1203,30 @@ mod tests {
         assert!(newest.contains(NO_ATTENTION), "{newest}");
         drop(stopping);
         assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// FOC and CHR-09 (#848, Monitor supplement): the host's focus and
+    /// colour reports change the device and go no further; anything else
+    /// is given back.
+    #[test]
+    fn the_hosts_reports_change_the_device_and_nothing_else() {
+        use crate::{router::Routed, theme::Theme};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let device = &mut stopping.0.device;
+        assert_eq!(device.reported(Routed::Focus(false)), None);
+        assert!(!device.host_focused);
+        for body in [&b"4;8;rgb:30/30/30"[..], b"11;rgb:0/0/0"] {
+            let reply = crate::palette::reply(body).unwrap();
+            assert_eq!(device.reported(Routed::Colour(reply)), None);
+        }
+        assert_ne!(device.colours.theme(), Theme::new(None));
+        assert_eq!(device.reported(Routed::Focus(true)), None);
+        assert!(device.host_focused);
+        let escape = Routed::Key(crate::router::Key::Escape);
+        assert_eq!(device.reported(escape.clone()), Some(escape));
     }
 
     /// DLG-01 (#474, item 1): prefix+l opens the links dialog, which owns

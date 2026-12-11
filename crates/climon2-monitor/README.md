@@ -1836,14 +1836,20 @@ canvas keeps the session from being viewed whatever the presence.
 
 ### Status state values
 
-Status: decided, not yet built.
+Status: built (#848).
 
-Each row (`View`) and the selected `Session` carry, beside the status label, a
-closed state value: one of the eighteen states `ST-01` to `ST-18` of
+Each row (`View::state`) and the selected `Session` (`Session::state`) carry,
+beside the status label, a closed state value, `SessionState`: one of the
+states `ST-01` to `ST-20` of
 [session status](../../docs/for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them),
-the link-down states and `Terminating` and `Removing` (Delete) included. The
-library keeps the label text and decides the state; the consumer's theme maps
-the state to a colour and style. A consumer never parses a label.
+the link-down states and `Terminating` and `Removing` (Delete) included. A
+relay's links dialog row (`RelayView::value`) carries one too, `Pair again`
+included, and none while it is `Linked`. A row of a relay that is not
+dialled is `LinkDisconnected` (ST-15), apart from a local session's
+`Disconnected` (ST-11), though both read `Disconnected`. The library keeps
+the label text, which it writes from the state, and decides the state; the
+consumer's theme maps the state to a colour and style. A consumer never
+parses a label.
 
 ### Toasts
 
@@ -2154,8 +2160,16 @@ library through its own interface.
 | DEL-01, DEL-02 (pure supplement): offers, confirmation, Terminating and Removing, refused and unconfirmed Kills, run-local dismissal; answers' verdicts and a Kill's carried result; Kill requires no family; the dialog's keys, rendering and Delete key; fallback selection and highlight (#117) | `delete_offers_remove_once_final_or_gone_and_dismissal_is_run_local` (`src/registry.rs`), `answers_say_how_they_ended_and_carry_a_kills_command_result` (`src/supervisor/client.rs`), `a_kill_requires_no_family` (`../climon2-embed/src/instance.rs`), `only_forward_delete_asks_for_a_confirmation`, `cancel_has_the_focus_until_tab_or_the_arrows_move_it`, `the_confirmation_shows_the_label_status_and_offer_with_cancel_focused` (`../climon2-monitor-tui/src/delete.rs`), `a_removed_row_falls_back_to_its_place_then_the_row_before` (`src/delete.rs`), `a_dismissed_highlighted_row_falls_back_among_the_matching_rows`, `help_lists_every_selector_key_with_the_actual_prefix` (`../climon2-monitor-tui/src/selector.rs`) |
 | #74 risk proof: plain and hooked sibling binaries without nested builds | `cargo_builds_the_plain_or_hooked_monitor_binary_for_its_tests` (`tests/build.rs`, plain and hooked runs); fixtures `workspace_binaries_contain_test_hooks`; xtask `release_check_builds_unhooked_binaries_in_a_private_target` |
 | #74 release checks: version, architecture and test-hook marker | xtask `version_check_rejects_a_missing_or_wrong_version_monitor`; Linux `linux_packaging_rejects_a_non_x86_64_or_hooked_monitor`; macOS `binary_check_rejects_a_single_architecture_monitor`, `binary_check_rejects_a_hooked_monitor` |
+| STA-09 (Monitor: the selector's list, the top row and the Delete confirmation, #848): each label's cells, and only they, take its state's colour and style: a live status inverted, Succeeded green, Failed red, Disconnected bright black, none dim; the confirmation's inverted label has a space each side | `sta_09_each_label_is_drawn_in_its_states_colour_and_style` (e2e, `tests/colours.rs`) |
+| CHR-09 (Monitor, the state labels, #848): no reply leaves bright black; a readable reply changes nothing; a late reply showing bright black below 4.5:1 on the background draws the bright black label in the default foreground and a readable one brings bright black back; nothing is dim | `chr_09_an_unreadable_bright_black_label_takes_the_default_foreground` (e2e, `tests/colours.rs`) |
+| CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a colour while a live status stays inverted; set and empty, colours are drawn | `chr_10_no_color_draws_no_colour_unless_it_is_empty` (e2e, `tests/colours.rs`) |
+| STA-09 (Library supplement, #848): every row's status is a label the state table gives its state value; ST-15 apart from ST-11; the links dialog's states, Pair again and Relay full included, and none while Linked | the row helper `shown` of `tests/common/mod.rs`, `sel_05_and_sel_06_each_reason_is_labelled_and_explained`, `sel_07_a_down_row_shows_its_history_under_its_relays_state` (`tests/link_state.rs`), `dlg_01_each_relay_is_listed_with_its_state_release_and_offers` (`tests/dialog.rs`), `each_states_text_is_its_label`, `each_state_has_its_id` (`src/state.rs`), `each_standing_shows_its_state` (`src/relays.rs`) |
+| STA-09, CHR-09 and CHR-10 (pure supplement, #848): each state's colour and style; padding of an inverted label; the selector's, top row's, Delete confirmation's and links dialog's label cells; OSC 4, 10 and 11 replies read at any time; WCAG's ratio; monochrome; a toast's fade never dim | `sta_09_each_state_has_its_colour_and_style`, `chr_09_unreadable_bright_black_labels_take_the_default_foreground`, `chr_10_no_color_draws_no_colour` (`../climon2-monitor-tui/src/theme.rs`), `each_colour_reply_gives_its_colour`, `bright_black_is_unreadable_below_the_wcag_ratio`, `the_contrast_ratio_is_wcags` (`../climon2-monitor-tui/src/palette.rs`), `colour_replies_give_their_colour` (`../climon2-monitor-tui/src/router.rs`), `sta_09_each_status_label_takes_only_its_states_style` (`../climon2-monitor-tui/src/selector.rs`), `sta_09_the_top_rows_status_label_takes_its_states_style` (`../climon2-monitor-tui/src/screen.rs`), `sta_09_the_state_column_takes_each_states_style` (`../climon2-monitor-tui/src/links/mod.rs`), `a_toast_draws_its_border_label_and_hint_in_yellow` (`../climon2-monitor-tui/src/toast.rs`) |
 
-Not yet claimed: NOT-01's reconnect case (the
+Not yet claimed: STA-09's sessions drawer and status drawer, CHR-09's
+`drawer.separator` and set colours, and CHR-10's `tui.color` and
+`tui.theme` settings, which the redesign's drawers and settings tickets
+build. NOT-01's reconnect case (the
 toast ledger lasts the run, but no scenario yet reconnects a session after its toast), a toast beside a canvas narrower or shorter than the
 host, which leaves the session viewed (pure supplement only, `a_toast_is_dismissed_over_a_canvas_it_covers`), FOC-02's host-native
 copy (a host manual check), INP-04's disconnect case in the middle of a

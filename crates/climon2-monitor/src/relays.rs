@@ -9,6 +9,7 @@ use crate::{
     redial,
     registry::literal,
     remote::{Known, Standing},
+    state::SessionState,
 };
 use climon2_core::calendar;
 use climon2_link::PublicKey;
@@ -53,6 +54,9 @@ pub struct RelayView {
     /// `Disconnected` or `Pair again`; `Dialling` until the first dial since the monitor
     /// started or its user acted says how it went.
     pub state: &'static str,
+    /// The state `state` shows (#848), which its STATE column is drawn in:
+    /// none while `Linked`, which takes the default colours.
+    pub value: Option<SessionState>,
     /// The release its relay named when it last linked in this run.
     pub release: Option<String>,
     pub address: String,
@@ -79,8 +83,6 @@ pub struct Offers {
     pub pair_again: bool,
 }
 
-/// The state of a relay that forgot this hub monitor (#474, item 2).
-pub(crate) const PAIR_AGAIN: &str = "Pair again";
 const LINKED: &str = "Linked";
 
 /// How the links dialog lists `known`, its link standing as `standing`
@@ -94,6 +96,7 @@ pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView
     RelayView {
         relay: known.key,
         state: state(standing),
+        value: value(standing),
         release: known.release.clone(),
         address: literal(&known.address),
         last_linked: known
@@ -109,18 +112,26 @@ pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView
 
 /// The state a relay's link standing as `standing` shows.
 pub(crate) fn state(standing: Standing) -> &'static str {
+    value(standing).map_or(LINKED, SessionState::text)
+}
+
+/// The state value of a relay's link standing as `standing`: none while
+/// it is linked.
+fn value(standing: Standing) -> Option<SessionState> {
     match standing {
-        Standing::Dialling => crate::down::Label::Dialling.text(),
-        Standing::Linked => LINKED,
-        Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => PAIR_AGAIN,
-        Standing::Down { ending, .. } => ending.label.text(),
+        Standing::Dialling => Some(SessionState::Dialling),
+        Standing::Linked => None,
+        Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => {
+            Some(SessionState::PairAgain)
+        }
+        Standing::Down { ending, .. } => Some(ending.label.state()),
     }
 }
 
 /// Which link actions apply to `known`, its link standing as `standing`
 /// says.
 fn offers(known: &Known, standing: Standing) -> Offers {
-    let pair_again = state(standing) == PAIR_AGAIN;
+    let pair_again = value(standing) == Some(SessionState::PairAgain);
     let waiting = matches!(standing, Standing::Down { next: Some(_), .. });
     Offers {
         disconnect: !pair_again && !known.disconnected,
@@ -165,6 +176,7 @@ mod tests {
                 relay: known.key,
                 name: "build\\u{1b}box".to_owned(),
                 state: "Linked",
+                value: None,
                 release: Some("0.4.2".to_owned()),
                 address: "10.0.0.5:7222".to_owned(),
                 last_linked: "never".to_owned(),
@@ -200,18 +212,51 @@ mod tests {
         use climon2_link::{Ended, Link, Opening, RelayClose};
         let refused = Link::Ended(Ended::Closed(RelayClose::Full));
         let full = redial::ended(&Opening::Pending, &refused);
+        let cut = redial::ended(
+            &Opening::Pending,
+            &Link::Ended(Ended::Closed(RelayClose::Cut)),
+        );
         let states = [
-            (Standing::Dialling, "Dialling"),
-            (Standing::Linked, "Linked"),
-            (down(redial::LOST, None), "Link lost"),
-            (down(full, None), "Relay full"),
-            (down(redial::DISCONNECTED, None), "Disconnected"),
-            (down(redial::NOT_PAIRED, None), "Pair again"),
-            (down(redial::incompatible(Behind::Monitor), None), "Upgrade"),
-            (down(redial::FORGOTTEN, None), "Disconnected"),
+            (Standing::Dialling, "Dialling", Some(SessionState::Dialling)),
+            (Standing::Linked, "Linked", None),
+            (
+                down(redial::LOST, None),
+                "Link lost",
+                Some(SessionState::LinkLost),
+            ),
+            (down(cut, None), "On hold", Some(SessionState::OnHold)),
+            (
+                down(full, None),
+                "Relay full",
+                Some(SessionState::RelayFull),
+            ),
+            (
+                down(redial::DISCONNECTED, None),
+                "Disconnected",
+                Some(SessionState::LinkDisconnected),
+            ),
+            (
+                down(redial::NOT_PAIRED, None),
+                "Pair again",
+                Some(SessionState::PairAgain),
+            ),
+            (
+                down(redial::incompatible(Behind::Monitor), None),
+                "Upgrade",
+                Some(SessionState::Upgrade),
+            ),
+            (
+                down(redial::FORGOTTEN, None),
+                "Disconnected",
+                Some(SessionState::LinkDisconnected),
+            ),
         ];
-        for (standing, shown) in states {
-            assert_eq!(state(standing), shown, "{standing:?}");
+        for (standing, shown, wanted) in states {
+            assert_eq!(
+                (state(standing), value(standing)),
+                (shown, wanted),
+                "{standing:?}"
+            );
         }
     }
 

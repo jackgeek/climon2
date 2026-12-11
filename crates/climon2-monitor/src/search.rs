@@ -234,6 +234,7 @@ mod tests {
         View {
             id: SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap()),
             status: status.to_owned(),
+            state: crate::SessionState::Running,
             machine: None,
             label: label.to_owned(),
             since: SystemTime::UNIX_EPOCH,

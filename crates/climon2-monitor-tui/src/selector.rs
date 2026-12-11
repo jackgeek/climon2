@@ -17,6 +17,7 @@ use crate::{
     mouse::{Gesture, Mouse},
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
+    theme::{self, Theme},
 };
 use climon2_core::keys::ControlKey;
 use climon2_monitor::SessionAt;
@@ -177,7 +178,11 @@ impl Selector {
             Routed::Key(key) => self.key(key, rows, area),
             Routed::Paste(paste) => self.paste(paste, rows, area),
             Routed::Mouse(mouse) => self.mouse(mouse, rows, area),
-            Routed::Action(_) | Routed::Unknown(..) | Routed::Rest(_) | Routed::Focus(_) => None,
+            Routed::Action(_)
+            | Routed::Unknown(..)
+            | Routed::Rest(_)
+            | Routed::Focus(_)
+            | Routed::Colour(_) => None,
         }
     }
 
@@ -445,7 +450,7 @@ impl Selector {
     /// returns the search cursor.
     pub(crate) fn render(
         &self,
-        rows: &[View],
+        (rows, theme): (&[View], Theme),
         strip: Option<&str>,
         area: Rect,
         buffer: &mut Buffer,
@@ -456,7 +461,7 @@ impl Selector {
             .border_type(BorderType::Double)
             .render(layout.outer, buffer);
         separator(layout.separator, buffer);
-        self.list(rows, layout.list, buffer);
+        self.list((rows, theme), layout.list, buffer);
         for row in layout.strip.rows() {
             text_at(buffer, row, strip.unwrap_or_default(), Style::new());
         }
@@ -474,8 +479,9 @@ impl Selector {
     /// The matching rows in view: a status column as wide as the widest
     /// status, a space, a hub monitor's machine column as wide as the widest
     /// machine and a space (#199, item 1), then the label; the highlighted
-    /// row reversed across the list.
-    fn list(&self, rows: &[View], area: Rect, buffer: &mut Buffer) {
+    /// row reversed across the list but for its status label, which, as
+    /// every label, takes only its state's style (#848).
+    fn list(&self, (rows, theme): (&[View], Theme), area: Rect, buffer: &mut Buffer) {
         let status = widest(rows.iter().map(|row| row.status.as_str()));
         let machine = widest(rows.iter().filter_map(|row| row.machine.as_deref()));
         let matching = self.matching(rows);
@@ -494,6 +500,12 @@ impl Selector {
                 [Style::new(), Style::new().reversed()][usize::from(Some(index) == highlighted)];
             buffer.set_style(line, style);
             text_at(buffer, line, &text, style);
+            let width = u16::try_from(row.status.width()).unwrap_or(u16::MAX);
+            let cells = Rect {
+                width: width.min(line.width),
+                ..line
+            };
+            theme::restyle(buffer, cells, theme.status(row.state));
         }
     }
 
@@ -660,6 +672,7 @@ mod tests {
                         .unwrap(),
                 ),
                 status: (*status).to_owned(),
+                state: climon2_monitor::SessionState::Starting,
                 machine: None,
                 label: (*label).to_owned(),
                 since: SystemTime::UNIX_EPOCH,
@@ -701,12 +714,14 @@ mod tests {
 
     /// The rows whose cells are reversed, by the cell just inside the
     /// border.
+    /// The rows with a reversed cell: the highlighted one, as every
+    /// status label in these rows is plain text.
     fn highlighted(buffer: &Buffer) -> Vec<u16> {
         let area = buffer.area;
-        let x = area.x + 2;
-        (area.y..area.bottom())
-            .filter(|&y| x < area.right() && buffer[(x, y)].modifier.contains(Modifier::REVERSED))
-            .collect()
+        let reversed = |y| {
+            (area.x..area.right()).any(|x| buffer[(x, y)].modifier.contains(Modifier::REVERSED))
+        };
+        (area.y..area.bottom()).filter(|&y| reversed(y)).collect()
     }
 
     const UP: Key = Key::Cursor(b'A');
@@ -765,7 +780,7 @@ mod tests {
         area: Rect,
     ) -> (Vec<String>, Vec<u16>, Option<HostCursor>) {
         let mut buffer = Buffer::empty(area);
-        let cursor = selector.render(rows, strip, area, &mut buffer);
+        let cursor = selector.render((rows, Theme::new(None)), strip, area, &mut buffer);
         (lines(&buffer), highlighted(&buffer), cursor)
     }
 
@@ -816,6 +831,45 @@ mod tests {
         );
         assert_eq!(highlighted, [4]);
         assert_eq!(cursor, super::tests::cursor(2, 2));
+    }
+
+    /// STA-09 (pure supplement, #848): only each status label's own cells
+    /// take its state's colour and style, on the highlighted row too, whose
+    /// other cells are reversed.
+    #[test]
+    fn sta_09_each_status_label_takes_only_its_states_style() {
+        use climon2_monitor::SessionState;
+        use ratatui::style::Color;
+        let mut rows = rows(&[("Running", "Alpha"), ("Link lost", "Beta")]);
+        rows[0].state = SessionState::Running;
+        rows[1].state = SessionState::LinkLost;
+        let mut selector = selector("Ctrl+]", false);
+        let area = Rect::new(0, 0, 24, 8);
+        selector.open(&rows, None, area);
+        let mut buffer = Buffer::empty(area);
+        selector.render((&rows, Theme::new(None)), None, area, &mut buffer);
+        let style = |x: u16, y: u16| {
+            let cell = &buffer[(x, y)];
+            (cell.fg, cell.modifier.contains(Modifier::REVERSED))
+        };
+        let running: Vec<_> = (2..9).map(|x| style(x, 4)).collect();
+        assert_eq!(running, [(Color::Blue, true); 7]);
+        assert_eq!(style(9, 4), (Color::Reset, true), "the highlight");
+        assert_eq!(style(13, 4), (Color::Reset, true), "the highlight");
+        let lost: Vec<_> = (2..11).map(|x| style(x, 5)).collect();
+        assert_eq!(lost, [(Color::Red, false); 9]);
+        assert_eq!(style(11, 5), (Color::Reset, false));
+        selector.input(&Routed::Key(DOWN), &rows, area);
+        let mut buffer = Buffer::empty(area);
+        selector.render((&rows, Theme::new(None)), None, area, &mut buffer);
+        let lost = &buffer[(2, 5)];
+        assert_eq!((lost.fg, lost.modifier), (Color::Red, Modifier::empty()));
+        assert!(buffer[(11, 5)].modifier.contains(Modifier::REVERSED));
+        let running = &buffer[(2, 4)];
+        assert_eq!(
+            (running.fg, running.modifier),
+            (Color::Blue, Modifier::REVERSED)
+        );
     }
 
     /// SEL-04 (pure supplement; #199, item 1): a hub monitor's list has a

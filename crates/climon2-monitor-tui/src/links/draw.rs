@@ -9,7 +9,10 @@ use super::{
     LinksDialog,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
-use crate::selector::{DELETE_KEY, select_key};
+use crate::{
+    selector::{DELETE_KEY, select_key},
+    theme::Theme,
+};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{RelayView, truncate};
 use ratatui::{
@@ -44,24 +47,29 @@ const WIDEST: u16 = 100;
 impl LinksDialog {
     /// Draws the dialog over `area` of `buffer`, `relays` listed, while it
     /// is open; then its open form over it.
-    pub(crate) fn render(&self, relays: &[RelayView], area: Rect, buffer: &mut Buffer) {
+    pub(crate) fn render(
+        &self,
+        (relays, theme): (&[RelayView], Theme),
+        area: Rect,
+        buffer: &mut Buffer,
+    ) {
         if !self.open {
             return;
         }
         let room = usize::from(area.width.min(WIDEST).saturating_sub(4));
-        let lines = self.lines(relays, room);
+        let lines = self.lines((relays, theme), room);
         boxed(" Links ", lines, area, buffer);
         if let Some(form) = &self.form {
             boxed(form.title(), form.lines(self.prefix, room), area, buffer);
         }
     }
 
-    fn lines(&self, relays: &[RelayView], room: usize) -> Vec<Line<'static>> {
+    fn lines(&self, (relays, theme): (&[RelayView], Theme), room: usize) -> Vec<Line<'static>> {
         let highlighted = self.highlighted(relays);
         let mut lines = if relays.is_empty() {
             EMPTY.map(|line| clipped(line, room)).to_vec()
         } else {
-            table(relays, highlighted, room)
+            table((relays, theme), highlighted, room)
         };
         lines.push(Line::default());
         lines.extend(self.notice.as_deref().map(|notice| clipped(notice, room)));
@@ -89,8 +97,14 @@ impl LinksDialog {
     }
 }
 
-/// The heading and one row per relay, `highlighted` reversed.
-fn table(relays: &[RelayView], highlighted: Option<&RelayView>, room: usize) -> Vec<Line<'static>> {
+/// The heading and one row per relay, `highlighted` reversed but for its
+/// state, which, as every state label, takes only its state's style
+/// (#848).
+fn table(
+    (relays, theme): (&[RelayView], Theme),
+    highlighted: Option<&RelayView>,
+    room: usize,
+) -> Vec<Line<'static>> {
     let headings = COLUMNS.map(|(heading, _)| heading.to_owned());
     let mut lines = vec![clipped(&row(&headings), room)];
     for relay in relays {
@@ -103,19 +117,43 @@ fn table(relays: &[RelayView], highlighted: Option<&RelayView>, room: usize) -> 
             relay.address.clone(),
             relay.last_linked.clone(),
         ];
-        lines.push(clipped(&row(&cells), room).style(style));
+        let line = relay.value.map_or_else(
+            || clipped(&row(&cells), room),
+            |state| fit(stated(&cells, theme.status(state)), room),
+        );
+        lines.push(line.style(style));
     }
     lines
 }
 
+/// A relay's row, its state's own cells in `style` alone.
+fn stated(cells: &[String; 5], style: Style) -> Line<'static> {
+    let whole = row(cells);
+    let before = format!("{}  ", cell(&cells[0], COLUMNS[0].1));
+    let label = truncate(&cells[1], COLUMNS[1].1).into_owned();
+    let after = whole[before.len() + label.len()..].to_owned();
+    let only = Style::reset().patch(style);
+    Line::from(vec![
+        Span::raw(before),
+        Span::styled(label, only),
+        Span::raw(after),
+    ])
+}
+
 /// One row of the table: each cell clipped and padded to its column.
 fn row(cells: &[String; 5]) -> String {
-    let padded = cells.iter().zip(COLUMNS).map(|(cell, (_, most))| {
-        let cell = truncate(cell, most);
-        let pad = most.saturating_sub(cell.width());
-        format!("{cell}{}", " ".repeat(pad))
-    });
+    let padded = cells
+        .iter()
+        .zip(COLUMNS)
+        .map(|(text, (_, most))| cell(text, most));
     padded.collect::<Vec<_>>().join("  ").trim_end().to_owned()
+}
+
+/// `text` clipped and padded to `most` cells.
+fn cell(text: &str, most: usize) -> String {
+    let text = truncate(text, most);
+    let pad = most.saturating_sub(text.width());
+    format!("{text}{}", " ".repeat(pad))
 }
 
 /// The detail strip for `relay` (#474, item 3): its key fingerprint and
