@@ -21,10 +21,12 @@ mod logging;
 mod mouse;
 mod paint;
 mod pair;
+mod palette;
 mod preference;
 mod router;
 mod screen;
 mod selector;
+mod theme;
 mod toast;
 
 use climon2_core::{
@@ -219,6 +221,8 @@ struct Device {
     /// a host that never reports focus cannot be detected (owner decision on
     /// #111).
     host_focused: bool,
+    /// The host's colours and the theme they make (#848).
+    colours: theme::Colours,
 }
 
 /// What a global action does to the interface.
@@ -385,6 +389,7 @@ impl Interface {
                 selector,
                 deleting: None,
                 host_focused: true,
+                colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
             },
             router: Router::new(prefix),
             take_control: take_control.map(climon2_core::keys::ControlKey::byte),
@@ -607,6 +612,7 @@ impl Interface {
             toasts: self.monitor.toasts(),
             now,
             session: self.monitor.session(&rows),
+            theme: device.colours.theme(),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let events = self.monitor.painted(&self.device);
@@ -694,6 +700,11 @@ impl Interface {
             Routed::Mouse(mouse) => self.mouse(mouse, typed).map(|()| None),
             Routed::Focus(focused) => {
                 self.device.host_focused = focused;
+                Ok(None)
+            }
+            // A changed theme repaints with the frame this read draws.
+            Routed::Colour(reply) => {
+                self.device.colours.reply(reply);
                 Ok(None)
             }
             keyed => self.keyed(keyed, typed),

@@ -2909,10 +2909,15 @@ fn the_selector_lists_rows_moves_its_highlight_and_closes_without_resizing() {
 }
 
 /// The rows of the open selector's list on a host `rows` high whose cells
-/// are reversed.
+/// are reversed: the last inside the border, as a status label's cells
+/// take its state's style alone (#848).
 fn highlighted_in(terminal: &Terminal, rows: u16) -> Vec<usize> {
+    let reversed = |row: usize| {
+        let cells = terminal.cells(row);
+        cells[cells.len() - 3].rendition.inverse
+    };
     (3..usize::from(rows) - 2)
-        .filter(|&row| terminal.cells(row)[2].rendition.inverse)
+        .filter(|&row| reversed(row))
         .collect()
 }
 

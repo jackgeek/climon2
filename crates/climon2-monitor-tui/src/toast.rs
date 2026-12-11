@@ -7,7 +7,10 @@
 //! covering the selected session's canvas stops it counting as viewed, and
 //! prefix+j and Enter dismiss a toast covering their target (owner decision
 //! on #114): the library asks this module whether it does.
-use crate::mouse::{Gesture, Mouse};
+use crate::{
+    mouse::{Gesture, Mouse},
+    theme::Theme,
+};
 use climon2_monitor::{
     toast::{DRAW, ERASE, Schedule, Text, Toast, Toasts},
     truncate,
@@ -15,7 +18,7 @@ use climon2_monitor::{
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
 };
 use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
@@ -109,7 +112,12 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
 }
 
 /// Draws the shown toast of `toasts` as it looks at `now` in `area`.
-pub(crate) fn render(toasts: &Toasts, now: std::time::Instant, area: Rect, buffer: &mut Buffer) {
+pub(crate) fn render(
+    (toasts, theme): (&Toasts, Theme),
+    now: std::time::Instant,
+    area: Rect,
+    buffer: &mut Buffer,
+) {
     let Some(showing) = toasts.showing(now) else {
         return;
     };
@@ -117,7 +125,7 @@ pub(crate) fn render(toasts: &Toasts, now: std::time::Instant, area: Rect, buffe
         return;
     };
     let look = look(showing.elapsed, showing.schedule, perimeter(rect));
-    draw(showing.toast, rect, &look, buffer);
+    draw(showing.toast, rect, (&look, theme), buffer);
 }
 
 /// What a toast shows at one moment.
@@ -182,9 +190,11 @@ fn glyph(rect: Rect, x: u16, y: u16) -> &'static str {
     GLYPHS[along(y, rect.y, rect.bottom() - 1)][along(x, rect.x, rect.right() - 1)]
 }
 
-/// Draws `toast` in `rect` as `look` says, yellow.
-fn draw(toast: &Toast, rect: Rect, look: &Look, buffer: &mut Buffer) {
-    let yellow = Style::new().fg(Color::Yellow);
+/// Draws `toast` in `rect` as `look` says, yellow unless `theme` draws no
+/// colour. Its text is never dim (#848): faded, it is gone, a single step
+/// from its colour to nothing.
+fn draw(toast: &Toast, rect: Rect, (look, theme): (&Look, Theme), buffer: &mut Buffer) {
+    let yellow = Style::new().fg(theme.colour(Color::Yellow));
     unwiden(rect, buffer);
     if look.filled {
         fill(rect, buffer);
@@ -193,10 +203,8 @@ fn draw(toast: &Toast, rect: Rect, look: &Look, buffer: &mut Buffer) {
         let (x, y) = border(rect, index);
         buffer.set_string(x, y, glyph(rect, x, y), yellow);
     }
-    if look.text != Text::Hidden {
-        let faded = usize::from(look.text == Text::Faded);
-        let style = [yellow, yellow.add_modifier(Modifier::DIM)][faded];
-        write(toast, rect, style, buffer);
+    if look.text == Text::Shown {
+        write(toast, rect, yellow, buffer);
     }
 }
 
@@ -389,15 +397,20 @@ mod tests {
         for y in 1..6 {
             buffer.set_string(0, y, "x".repeat(20), Style::new());
         }
-        render(toasts, start + ms(elapsed), area(20, 6), &mut buffer);
+        render(
+            (toasts, Theme::new(None)),
+            start + ms(elapsed),
+            area(20, 6),
+            &mut buffer,
+        );
         let text = text(&buffer);
         (buffer, text)
     }
 
     /// NOT-02 (pure supplement): the toast in its cells, yellow: its border
     /// clockwise from the top-left corner, its blank inside, its label and
-    /// hint truncated with `…` within the padding, faded dim, and once it
-    /// erases the inside shows what lies beneath.
+    /// hint truncated with `…` within the padding, faded to nothing, never
+    /// dim (#848), and once it erases the inside shows what lies beneath.
     #[test]
     fn a_toast_draws_its_border_label_and_hint_in_yellow() {
         let mut toasts = Toasts::new(Some("C-] then j".to_owned()));
@@ -428,11 +441,18 @@ mod tests {
         );
         assert_eq!(held[(12, 2)].fg, Color::Yellow);
         assert_eq!(held[(14, 3)].fg, Color::Yellow);
-        assert_eq!(held[(14, 3)].modifier, Modifier::empty());
+        assert_eq!(held[(14, 3)].modifier, ratatui::style::Modifier::empty());
         assert_eq!(held[(13, 3)].fg, Color::Reset);
-        let (faded, _) = drawn(&toasts, start, 2400);
-        assert_eq!(faded[(14, 3)].modifier, Modifier::DIM);
-        assert_eq!(faded[(14, 4)].modifier, Modifier::DIM);
+        let (_, faded) = drawn(&toasts, start, 2400);
+        assert_eq!(
+            faded[2..],
+            [
+                "xxxxxxxxxxxx┌──────┐",
+                "xxxxxxxxxxxx│      │",
+                "xxxxxxxxxxxx│      │",
+                "xxxxxxxxxxxx└──────┘",
+            ]
+        );
         let (_, erasing) = drawn(&toasts, start, 2900);
         assert_eq!(
             erasing[2..],
@@ -567,7 +587,12 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
         buffer.set_string(11, 3, "界", Style::new());
         buffer.set_string(11, 4, "a", Style::new());
-        render(&toasts, start + ms(400), area(20, 6), &mut buffer);
+        render(
+            (&toasts, Theme::new(None)),
+            start + ms(400),
+            area(20, 6),
+            &mut buffer,
+        );
         assert_eq!(buffer[(11, 3)].symbol(), " ");
         assert_eq!(buffer[(11, 4)].symbol(), "a");
         assert_eq!(buffer[(12, 3)].symbol(), "┌");

@@ -5,6 +5,7 @@ use crate::{
     keys::EXIT,
     paint::{ANSI, Frame, HostCursor, Underlines, paint},
     selector::Selector,
+    theme::{self, Theme},
     toast::{self, LANE},
 };
 use climon2_core::{keys::ControlKey, protocol::TerminalSize};
@@ -116,6 +117,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) toasts: &'a Toasts,
     pub(crate) now: Instant,
     pub(crate) session: Option<Session<'a>>,
+    /// How the monitor colours its own cells (#848).
+    pub(crate) theme: Theme,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the selector, the
@@ -336,7 +339,8 @@ impl Screen {
             }
             (Some(_), Some(session)) => {
                 let error = error(scene.notice, session.error, scene.late);
-                session_row(&mut buffer, top, session, error, self.top_hint.as_deref());
+                let hint = self.top_hint.as_deref();
+                session_row(&mut buffer, top, (session, scene.theme), error, hint);
                 let canvas = (&mut buffer, &mut underlines);
                 self.canvas(session.id, &session.canvas, canvas, below)
             }
@@ -347,15 +351,18 @@ impl Screen {
             }
         };
         let strip = scene.strip.as_deref();
+        let theme = scene.theme;
         let search = scene
             .selector
-            .render(scene.rows, strip, self.menu(), &mut buffer);
+            .render((scene.rows, theme), strip, self.menu(), &mut buffer);
         if let Some(asking) = &scene.asking {
-            asking.render(below, &mut buffer);
+            asking.render(below, theme, &mut buffer);
         }
-        scene.links.render(scene.relays, below, &mut buffer);
+        scene
+            .links
+            .render((scene.relays, theme), below, &mut buffer);
         scene.introduction.render(below, &mut buffer);
-        toast::render(scene.toasts, scene.now, below, &mut buffer);
+        toast::render((scene.toasts, theme), scene.now, below, &mut buffer);
         let modes = self.followed(scene);
         Frame {
             buffer,
@@ -588,7 +595,7 @@ fn top_row(buffer: &mut Buffer, top: Rect, text: &str) {
 fn session_row(
     buffer: &mut Buffer,
     top: Rect,
-    session: &Session<'_>,
+    (session, theme): (&Session<'_>, Theme),
     error: Option<&str>,
     hint: Option<&str>,
 ) {
@@ -611,6 +618,10 @@ fn session_row(
         buffer.set_stringn(x + separator, top.y, text, usize::from(slot), style);
         x += separator + slot;
     }
+    // Only the status label's own cells take its state's style (#848).
+    let width = u16::try_from(session.status.width()).unwrap_or(u16::MAX);
+    let cells = Rect::new(slots_start + separator, top.y, width.min(STATUS_SLOT), 1);
+    theme::restyle(buffer, cells.intersection(top), theme.status(session.state));
     let label = truncate(session.label, room.into());
     let (end, _) = buffer.set_stringn(top.x, top.y, label, room.into(), style);
     let left = usize::from(slots_start - end);
@@ -788,7 +799,7 @@ fn decscusr(shape: CursorShape, blinking: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use climon2_monitor::{Control, diagnostic};
+    use climon2_monitor::{Control, SessionState, diagnostic};
     use climon2_vt::{Geometry, Limits, Model, Parser};
 
     /// INP-05 (pure supplement; owner decision on #111): the host's mouse
@@ -862,6 +873,7 @@ mod tests {
             id: &id,
             label,
             status: "Unavailable",
+            state: SessionState::Unavailable,
             control,
             error,
             canvas: Canvas::Nothing,
@@ -869,21 +881,60 @@ mod tests {
         session_row(
             &mut buffer,
             area,
-            &session,
+            (&session, Theme::new(None)),
             session.error,
             hint.then_some(HINT),
         );
-        // The cell a wide character covers is never painted.
+        // The cell a wide character covers is never painted. Only the
+        // status label's cells are red and not reversed (#848).
         let mut covered = false;
         let mut text = String::new();
         for cell in buffer.content() {
             if !covered {
-                assert_eq!(cell.modifier, Modifier::REVERSED, "{cell:?}");
+                let label = (cell.fg, cell.modifier) == (Color::Red, Modifier::empty());
+                assert!(label || cell.modifier == Modifier::REVERSED, "{cell:?}");
                 text.push_str(cell.symbol());
             }
             covered = cell.symbol().width() > 1;
         }
         text
+    }
+
+    /// STA-09 (pure supplement, #848): in the reversed top row only the
+    /// status label's own cells take its state's colour and style; in
+    /// monochrome they keep bold and inverted with no colour.
+    #[test]
+    fn sta_09_the_top_rows_status_label_takes_its_states_style() {
+        let id = id();
+        let session = Session {
+            id: &id,
+            label: "vim",
+            status: "Needs attention",
+            state: SessionState::NeedsAttention,
+            control: "Controlling",
+            error: None,
+            canvas: Canvas::Nothing,
+        };
+        let styled = |theme: Theme| {
+            let area = Rect::new(0, 0, 60, 1);
+            let mut buffer = Buffer::empty(area);
+            session_row(&mut buffer, area, (&session, theme), None, None);
+            let start = (0..60).find(|x| buffer[(*x, 0)].symbol() == "N").unwrap();
+            let style = |x: u16| (buffer[(x, 0)].fg, buffer[(x, 0)].modifier);
+            (
+                style(start - 1),
+                style(start),
+                style(start + 14),
+                style(start + 15),
+            )
+        };
+        let label = Modifier::BOLD | Modifier::REVERSED;
+        let row = (Color::Reset, Modifier::REVERSED);
+        let yellow = (Color::Yellow, label);
+        assert_eq!(styled(Theme::new(None)), (row, yellow, yellow, row));
+        let mono = Theme::new(Some(std::ffi::OsStr::new("1")));
+        let plain = (Color::Reset, label);
+        assert_eq!(styled(mono), (row, plain, plain, row));
     }
 
     /// Top row (owner decision 2026-11-14): status, control and the key
@@ -1088,13 +1139,20 @@ mod tests {
             id: &id(),
             label: "Lost",
             status: "Disconnected",
+            state: SessionState::Disconnected,
             control: "Not controlling",
             error: Some(diagnostic(&retrying)),
             canvas: Canvas::Retained(model.view(), Some(&retrying)),
         };
         let area = Rect::new(0, 0, 90, 1);
         let mut buffer = Buffer::empty(area);
-        session_row(&mut buffer, area, &session, session.error, None);
+        session_row(
+            &mut buffer,
+            area,
+            (&session, Theme::new(None)),
+            session.error,
+            None,
+        );
         let top: String = (0..90).map(|x| buffer[(x, 0)].symbol()).collect();
         let label = "Lost | transport io_error: reset";
         let expected = format!("{label:<51} | {:<18} | {:<15}", "Disconnected", "History");
@@ -1214,6 +1272,7 @@ mod tests {
         let row = View {
             id: id(),
             status: "Idle".into(),
+            state: SessionState::Idle,
             machine: None,
             label: "Row".into(),
             since: std::time::SystemTime::UNIX_EPOCH,
@@ -1302,10 +1361,12 @@ mod tests {
                 id: &id,
                 label: "Paint",
                 status: "Idle",
+                state: SessionState::Idle,
                 control: "Controlling",
                 error: None,
                 canvas: Canvas::View(model.view()),
             }),
+            theme: Theme::new(None),
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
@@ -1555,6 +1616,7 @@ mod tests {
                 id: &id,
                 label: "",
                 status: "",
+                state: SessionState::Idle,
                 control: "Controlling",
                 error: None,
                 canvas: Canvas::View(view),
