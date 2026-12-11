@@ -41,8 +41,8 @@ impl Interface {
             return Ok(None);
         };
         match routed {
-            Routed::Paste(pasted) => self.paste(pasted, typed).map(|()| None),
-            Routed::Mouse(mouse) => self.mouse(mouse, typed).map(|()| None),
+            Routed::Paste(pasted) => self.paste(pasted, typed),
+            Routed::Mouse(mouse) => self.mouse(mouse, typed),
             keyed => self.keyed(keyed, typed),
         }
     }
@@ -54,7 +54,7 @@ impl Interface {
     /// discards it; a paste a modal covers part-way is cut, and the search
     /// ignores the rest of it, which it never saw begin. A prefix the paste
     /// discarded reaches its target as one literal prefix first.
-    fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<()> {
+    fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let starts = pasted.begin != Begin::Continued;
         if self.device.covered() {
             let part = library::Paste {
@@ -75,7 +75,7 @@ impl Interface {
             ends: pasted.ends,
         };
         self.ask(library::Action::Drive(Drive::Paste(part)));
-        Ok(())
+        Ok(None)
     }
 
     /// A mouse report goes to its gesture's owner (`mouse.rs`): to the
@@ -85,7 +85,7 @@ impl Interface {
     /// read-only session's history (#116). Over an application that does
     /// not report the mouse, a wheel notch scrolls its history a row, or on
     /// its alternate screen is a cursor key with alternate scroll on (#112).
-    fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<()> {
+    fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let taking = self.monitor.taking(&self.device);
         let toasted = self.toasted(mouse);
         let target = taking.as_ref().map(|taking| {
@@ -106,7 +106,7 @@ impl Interface {
             Some(Wheel::Nothing) => {}
             None => mouse::encode(mouse, cell, &taking.modes, typed),
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Whether the shown toast takes `mouse`, outside any gesture; a click
@@ -126,14 +126,13 @@ impl Interface {
     /// one on the status drawer or bar is its own (CHR-06), and any other
     /// scrolls a selected read-only history (#116); otherwise it goes to the
     /// open modal.
-    fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<()> {
+    fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<Option<Ending>> {
         if toasted {
-            return Ok(());
+            return Ok(None);
         }
         let status = self.device.screen.on_status(mouse.host_cell());
         if let Some(spot) = status.filter(|_| !self.device.covered()) {
-            self.status_click(mouse, spot);
-            return Ok(());
+            return Ok(self.status_click(mouse, spot));
         }
         self.inspect(mouse);
         self.modal(&Routed::Mouse(mouse))
@@ -143,16 +142,14 @@ impl Interface {
     /// the label opens the annotations editor, on the links slot the links
     /// dialog and on the hint the command palette; anything else does
     /// nothing and never reaches the session.
-    fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) {
-        let Some(spot) = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click) else {
-            return;
-        };
+    fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) -> Option<Ending> {
+        let spot = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click)?;
         let command = match spot {
             Spot::Label => ConsumerCommand::Annotations,
             Spot::Links => ConsumerCommand::Links,
             Spot::Hint => ConsumerCommand::Palette,
         };
-        self.command(Command::Consumer(command));
+        self.command(Command::Consumer(command))
     }
 
     /// A vertical wheel notch, with no modal open, scrolls the selected
@@ -183,7 +180,7 @@ impl Interface {
         match routed {
             Routed::Command(command) => Ok(self.command(command)),
             Routed::Unknown(..) | Routed::Rest(_) => Ok(None),
-            input => self.modal(&input).map(|()| None),
+            input => self.modal(&input),
         }
     }
 
@@ -216,12 +213,18 @@ impl Interface {
     /// interface does for it.
     fn command(&mut self, command: Command) -> Option<Ending> {
         let context = self.device.context();
-        if !self.runnable(command, &context) {
+        self.run(command, &context)
+    }
+
+    /// Runs `command` in `context`, the interface's now or what the palette
+    /// was opened over (KEY-05), if it can run there.
+    fn run(&mut self, command: Command, context: &Context) -> Option<Ending> {
+        if !self.runnable(command, context) {
             return None;
         }
         match command {
             Command::Library(command) => {
-                self.library_command(command, &context);
+                self.library_command(command, context);
                 None
             }
             Command::Consumer(command) => self.consumer_command(command),
@@ -312,20 +315,39 @@ impl Interface {
     /// #109). That frame's state is in force at once; on a backed-up host
     /// its draw waits until the host has room (owner decision on #420,
     /// option A). Nothing is kept beyond the read.
-    fn modal(&mut self, input: &Routed) -> io::Result<()> {
+    fn modal(&mut self, input: &Routed) -> io::Result<Option<Ending>> {
         let covered = self.device.covered();
-        self.modal_input(input);
+        let ending = self.modal_input(input);
         if revealed(covered, self.device.covered()) {
-            return self.show();
+            self.show()?;
         }
-        Ok(())
+        Ok(ending)
+    }
+
+    /// Input no application takes goes to the command palette while it is
+    /// open, over whatever else is; otherwise to what lies under it.
+    fn modal_input(&mut self, input: &Routed) -> Option<Ending> {
+        if self.device.palette.is_open() {
+            return self.palette_input(input);
+        }
+        self.under_palette(input)
+    }
+
+    /// Input for the open palette: a command it runs, runs on what it was
+    /// opened over (KEY-05).
+    fn palette_input(&mut self, input: &Routed) -> Option<Ending> {
+        let area = self.device.screen.overlay();
+        let monitor = &self.monitor;
+        let available = |command, context: &Context| monitor.available(command, context);
+        let ran = self.device.palette.input(input, area, &available)?;
+        self.run(ran.command, &ran.over)
     }
 
     /// Input no application takes goes to the key introduction while it is
     /// open, otherwise to the open selector; outside them the take-control
     /// key takes control, and anything else is discarded, never kept for
     /// later. Inside a modal the take-control key does nothing.
-    fn modal_input(&mut self, input: &Routed) {
+    fn under_palette(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.introduction.is_open() {
             self.introduction_input(input);
         } else if self.device.links.is_open() {
@@ -333,8 +355,9 @@ impl Interface {
         } else if self.device.selector.is_open() {
             self.selector_input(input);
         } else if let Some(command) = self.placeholder_command(input) {
-            self.command(command);
+            return self.command(command);
         }
+        None
     }
 
     /// The command a key runs on the placeholder: the take-control key's.
@@ -459,8 +482,17 @@ type Handler = fn(&mut Interface) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 9] = [
+const HANDLERS: [(ConsumerCommand, Handler); 11] = [
     (ConsumerCommand::Exit, |_| Some(Ending::Exit)),
+    (ConsumerCommand::Palette, |interface| {
+        let over = interface.device.context();
+        interface.device.palette.open(over);
+        None
+    }),
+    (ConsumerCommand::SendKey, |interface| {
+        interface.router.send_next();
+        None
+    }),
     (ConsumerCommand::DirectMode, |interface| {
         interface.switch(KeyMode::Direct);
         None
@@ -542,8 +574,9 @@ mod tests {
         assert!(!interface.device.links.is_open());
         let send = Command::Consumer(ConsumerCommand::SendPrefix);
         assert_eq!(interface.command(send), None);
-        let palette = Command::Consumer(ConsumerCommand::Palette);
-        assert_eq!(interface.command(palette), None);
+        let chrome = Command::Consumer(ConsumerCommand::Chrome);
+        assert_eq!(interface.command(chrome), None);
+        assert_eq!(interface.device.context().modal, None);
         let exit = Command::Consumer(ConsumerCommand::Exit);
         assert_eq!(interface.command(exit), Some(super::Ending::Exit));
         for command in Command::all() {
@@ -603,6 +636,45 @@ mod tests {
         assert!(!saved.choices().chrome);
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// KEY-07 and KEY-04 (Monitor supplement, #852): Ctrl+P opens the
+    /// palette, which covers the session and takes every key: a command's
+    /// key does nothing under it, and Escape closes it. A command run from
+    /// it runs as its key does, on what it was opened over: Monitor links
+    /// opens the links dialog, over which the palette opens again and its
+    /// commands are those of the dialog; Exit the monitor ends it. Over the
+    /// selector the palette does not open.
+    #[test]
+    fn the_palette_runs_a_command_as_its_key_does() {
+        use climon2_monitor::command::Modal;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.device.introduction.close();
+        let modal = |interface: &super::Interface| interface.device.context().modal;
+        interface.input(b"\x10").unwrap();
+        assert_eq!(modal(interface), Some(Modal::Palette));
+        assert_eq!(
+            super::Consumer::presence(&interface.device),
+            super::Presence::Covered
+        );
+        interface.input(b"\x1dl\x07").unwrap();
+        assert_eq!(modal(interface), Some(Modal::Palette), "covered keys");
+        interface.input(b"links\r").unwrap();
+        assert_eq!(modal(interface), Some(Modal::LinksDialog));
+        interface.input(b"\x10").unwrap();
+        assert_eq!(modal(interface), Some(Modal::Palette), "over the dialog");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert_eq!(modal(interface), Some(Modal::LinksDialog));
+        interface.input(b"\x1b\x1b[I\x1dg\x10").unwrap();
+        assert_eq!(modal(interface), Some(Modal::SessionsList), "not over it");
+        interface.input(b"\x1b\x1b[I\x10exit").unwrap();
+        interface.show().unwrap();
+        assert_eq!(interface.input(b"\r").unwrap(), Some(super::Ending::Exit));
+        interface.collected();
     }
 
     /// INP-05 (pure supplement, #851): on the placeholder only the

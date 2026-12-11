@@ -127,6 +127,9 @@ pub(crate) enum Top {
 
 /// Everything one frame shows.
 pub(crate) struct Scene<'a> {
+    /// The command palette, and how it draws its entries (#852).
+    pub(crate) palette: &'a crate::command_palette::CommandPalette,
+    pub(crate) palette_look: crate::command_palette::Look<'a>,
     pub(crate) introduction: &'a KeyIntroduction,
     /// The links dialog, and the relays it lists (#512).
     pub(crate) links: &'a crate::links::LinksDialog,
@@ -173,7 +176,7 @@ pub(crate) fn covered(
 
 impl Scene<'_> {
     fn covered(&self) -> bool {
-        covered(self.selector, self.links, self.introduction)
+        self.palette.is_open() || covered(self.selector, self.links, self.introduction)
     }
 }
 
