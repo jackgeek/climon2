@@ -19,6 +19,7 @@ use nix::{
 use std::{
     fs,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU8, Ordering},
 };
 use support::{Package, scripted_to};
 
@@ -407,12 +408,14 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     finished(&package);
 }
 
-/// #929 (Monitor): with animations off, one read holding the `Ctrl+S`
-/// that closes the focused small drawer and a key, or a paste, after it
-/// gives the session that key or paste: the session's widening resize
-/// loses nothing typed in the same read.
+/// #929 (Monitor): with animations off, a key or paste in the same read
+/// as a command that resizes the session reaches the session: the resize
+/// goes after everything the read typed, so the restoration it brings
+/// refuses none of it. The commands: the `Ctrl+S` that closes the focused
+/// small drawer (with a key, then a paste), Hide all drawers and its
+/// restore (prefix+h), and Toggle chrome off and on from the palette.
 #[test]
-fn a_key_or_paste_read_with_the_ctrl_s_that_closes_the_drawer_reaches_the_session() {
+fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     let package = Package::new();
     configure(&package, "");
     let path = package.isolation.climon2_home().join("config.toml");
@@ -425,6 +428,7 @@ fn a_key_or_paste_read_with_the_ctrl_s_that_closes_the_drawer_reaches_the_sessio
         got.ends_with(b"\x1b[I")
     });
     let monitor = monitor_pid(&package);
+    let full = (SESSION_ROWS, COLS);
     for (read, wanted) in [
         (&b"\x13x"[..], &b"x"[..]),
         (b"\x13\x1b[200~pasted\x1b[201~", b"pasted"),
@@ -440,27 +444,67 @@ fn a_key_or_paste_read_with_the_ctrl_s_that_closes_the_drawer_reaches_the_sessio
             let controlling = rows.nth(1).is_some_and(|row| row.contains("Controlling"));
             controlling && rows.nth(1).is_some_and(|row| row.contains(&narrowed))
         });
-        let before = got(&package, "Alpha").len();
-        read_alone(&mut terminal, monitor, read);
-        sized(&package, &terminal, "Alpha", COLS);
-        // A key typed, until one arrives, once the session is wide again
-        // marks the end of what it got, so a loss fails at once.
-        give_up::wait_for("the mark", || {
-            let marked = got(&package, "Alpha")[before..].contains(&b'm');
-            marked.then_some(()).or_else(|| {
-                terminal.send("m").unwrap();
-                None
-            })
+        read_reaches(&package, (&mut terminal, monitor), read, (wanted, full));
+    }
+    let reach = |terminal: &mut Terminal, read: &[u8], wanted: &[u8], size| {
+        read_reaches(&package, (terminal, monitor), read, (wanted, size));
+    };
+    reach(&mut terminal, b"\x1dhy", b"y", (ROWS, COLS));
+    reach(&mut terminal, b"\x1dhz", b"z", full);
+    for (wanted, size) in [(b"w", (ROWS - 1, COLS)), (b"v", full)] {
+        terminal.send("\x10").unwrap();
+        shows(&terminal, "the command palette", |screen| {
+            screen.contains("┌ commands ")
         });
-        let got = got(&package, "Alpha")[before..].to_vec();
-        assert!(
-            got.windows(wanted.len()).any(|bytes| bytes == wanted),
-            "{:?}",
-            String::from_utf8_lossy(&got)
-        );
+        terminal.send("Toggle chrome").unwrap();
+        shows(&terminal, "Toggle chrome found", |screen| {
+            screen.contains("Toggle chrome")
+        });
+        let read = [&b"\r"[..], wanted].concat();
+        reach(&mut terminal, &read, wanted, size);
     }
     exited(terminal);
     finished(&package);
+}
+
+/// The next [`read_reaches`] mark.
+static MARK: AtomicU8 = AtomicU8::new(b'0');
+
+/// Has the monitor read `read` alone, then waits until the session is
+/// `size` (rows, columns) and takes keys, and checks it got `wanted`
+/// from that read. A mark typed, until one arrives, once the session is
+/// resized ends what it got, so a loss fails at once; its arrival also
+/// proves the resize's restoration ready. Each call types its own mark,
+/// a digit: one left over from the call before, answered late, proves
+/// nothing about this one.
+fn read_reaches(
+    package: &Package,
+    (terminal, monitor): (&mut Terminal, Pid),
+    read: &[u8],
+    (wanted, (rows, cols)): (&[u8], (u16, u16)),
+) {
+    let mark = MARK.fetch_add(1, Ordering::Relaxed);
+    let before = got(package, "Alpha").len();
+    read_alone(terminal, monitor, read);
+    let size = format!("{rows} {cols}");
+    give_up::wait_for(&format!("Alpha to be {size}"), || {
+        let last = sizes(package, "Alpha").last() == Some(&size);
+        (last && terminal.screen().contains(&format!("size {size}"))).then_some(())
+    });
+    give_up::wait_for("the mark", || {
+        let marked = got(package, "Alpha")[before..].contains(&mark);
+        marked.then_some(()).or_else(|| {
+            terminal.send([mark]).unwrap();
+            None
+        })
+    });
+    let got = got(package, "Alpha")[before..].to_vec();
+    assert!(
+        got.windows(wanted.len()).any(|bytes| bytes == wanted),
+        "{:?} lost: {:?}",
+        String::from_utf8_lossy(wanted),
+        String::from_utf8_lossy(&got)
+    );
 }
 
 /// The monitor's own process, the one `climon2-monitor` the package runs.
@@ -488,16 +532,20 @@ fn ps(pid: i32, column: &str) -> String {
 /// terminal while it is stopped, then it resumes and reads every one before
 /// this returns.
 fn read_alone(terminal: &mut Terminal, monitor: Pid, bytes: &[u8]) {
+    // Keys typed before, such as a mark sent twice, are read first.
+    give_up::wait_for("earlier input read", || {
+        (terminal.unread_input().unwrap() == 0).then_some(())
+    });
     kill(monitor, Signal::SIGSTOP).unwrap();
     give_up::wait_for("the monitor to stop", || {
         ps(monitor.as_raw(), "stat=").starts_with('T').then_some(())
     });
     terminal.send(bytes).unwrap();
-    let unread = |count: usize| {
-        let terminal = &*terminal;
-        move || (terminal.unread_input().unwrap() == count).then_some(())
-    };
-    give_up::wait_for("the bytes queued", unread(bytes.len()));
+    // The host's own answers to the monitor's queries may join them.
+    let unread = || terminal.unread_input().unwrap();
+    give_up::wait_for("the bytes queued", || {
+        (unread() >= bytes.len()).then_some(())
+    });
     kill(monitor, Signal::SIGCONT).unwrap();
-    give_up::wait_for("the bytes read", unread(0));
+    give_up::wait_for("the bytes read", || (unread() == 0).then_some(()));
 }

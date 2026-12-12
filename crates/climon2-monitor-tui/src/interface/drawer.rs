@@ -8,9 +8,9 @@ impl Interface {
     /// `Ctrl+S`, "Open sessions drawer": brings back hidden drawers, then
     /// opens the small drawer with the focus in it, moves the focus into
     /// it, or closes it. Opening and closing are saved and resize the
-    /// session once, after the read's keys ([`Interface::drawer_resized`]); the
-    /// focus coming back to the session acknowledges its attention once
-    /// it is viewed.
+    /// session once, after the read's keys ([`Interface::read_resized`]);
+    /// the focus coming back to the session acknowledges its attention
+    /// once it is viewed.
     pub(super) fn sessions_drawer(&mut self) {
         self.unhide();
         let rows = self.monitor.rows();
@@ -28,15 +28,6 @@ impl Interface {
         self.reveal();
         if stepped == Stepped::Closed {
             self.ask(library::Action::Look(Look::Acknowledge));
-        }
-    }
-
-    /// The session gets the columns the small sessions drawer left it
-    /// this read, once the read's keys and pastes are submitted: the
-    /// restoration a resize brings would refuse keys sent after it (#929).
-    pub(super) fn drawer_resized(&mut self) {
-        if mem::take(&mut self.resize) {
-            self.ask(library::Action::Drive(Drive::Resize));
         }
     }
 
@@ -164,12 +155,13 @@ impl Interface {
         }
     }
 
-    /// The drawer is `cells` wide: saved, and the session resized.
+    /// The drawer is `cells` wide: saved, and the session resized after
+    /// the read's keys.
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
         self.device.resessioned();
-        self.ask(library::Action::Drive(Drive::Resize));
+        self.resize = true;
     }
 
     /// The drawer asked for the large drawer, to enter a row, or the

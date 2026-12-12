@@ -42,10 +42,12 @@ pub(super) struct Interface {
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
-    /// Whether the small sessions drawer opened or closed during this
-    /// read: the session is resized once the read's keys and pastes are
-    /// submitted, so a key after the `Ctrl+S` that closes it reaches the
-    /// session before the restoration the resize brings (#929).
+    /// Whether a command in this read changed the session's area (the
+    /// small sessions drawer opened, closed or rewidened, drawers hidden
+    /// or restored, chrome toggled): the session is resized once the
+    /// read's keys and pastes are submitted, so a key after the command
+    /// reaches the session before the restoration the resize brings
+    /// (#929).
     resize: bool,
 }
 
