@@ -11,7 +11,7 @@ use climon2_link::{
     EndReason, HubStream, Input, Refused, RelayEnd, RelayRecord, RelayStream, RequestRefused,
     StreamEnded,
 };
-use samples::{LATER, from_hub, from_relay, hub_streaming, on, relay_streaming};
+use samples::{LATER, LEAST_CREDIT, from_hub, from_relay, hub_streaming, on, relay_streaming};
 use wire::{StandIn, hex, step};
 
 /// The Credit page's example: 16,384 more bytes.
@@ -63,21 +63,24 @@ fn grant(relay: &mut RelayEnd, stand_in: &mut StandIn, amount: u32) {
     );
 }
 
-/// A relay linked with the stand-in, which opened stream 1 with `credit`
-/// bytes of first credit, answered with Stream opened.
+/// A relay linked with the stand-in, which opened stream 1 with the least
+/// first credit, answered with Stream opened, and then spent all of that
+/// credit but `credit` bytes on one Display event.
 fn relay_with_credit(credit: u32) -> (RelayEnd, StandIn) {
     let (mut relay, mut stand_in) = samples::linked_relay();
     let mut open = samples::open_stream_record();
     open.truncate(open.len() - 4);
-    open.extend(credit.to_be_bytes());
+    open.extend(LEAST_CREDIT.to_be_bytes());
     let unit = stand_in.unit(1, 0, &open);
     step(&mut relay, LATER, Input::Bytes(&unit));
     assert_eq!(relay.records().len(), 1, "Open stream");
     relay
         .send(&from_relay(1, samples::stream_opened()))
         .expect("Stream opened");
+    let spent = (LEAST_CREDIT - credit) as usize;
+    relay.send(&display(spent - 29)).expect("the spending event");
     let output = step(&mut relay, LATER, Input::Tick);
-    assert_eq!(stand_in.open(&output.bytes).len(), 1, "Stream opened");
+    assert!(stand_in.open(&output.bytes).len() >= 2, "opened and spent");
     (relay, stand_in)
 }
 
@@ -173,6 +176,44 @@ fn lim_10_the_hub_monitor_grants_only_credit_a_stream_can_hold() {
     let late = hub.send(&grant(1));
     assert_eq!(late, Err(Refused::OutOfTurn), "after Close stream");
 }
+
+/// LIM-14 (Link): an Open stream gives at least 16,384 bytes of first
+/// credit, room for the largest annotations record with its framing. The
+/// hub monitor sends none that gives less, and a relay that receives one
+/// closes the link with "protocol violation"; 16,384 is taken.
+#[test]
+fn lim_14_an_open_stream_gives_at_least_16384_bytes_of_credit() {
+    let open = |credit| {
+        let mut open = samples::open_stream_record();
+        open.truncate(open.len() - 4);
+        open.extend(u32::to_be_bytes(credit));
+        open
+    };
+    let (mut relay, mut stand_in) = samples::linked_relay();
+    let unit = stand_in.unit(1, 0, &open(16_383));
+    let output = step(&mut relay, LATER, Input::Bytes(&unit));
+    assert_eq!(stand_in.open(&output.bytes), [VIOLATION]);
+    assert!(output.close);
+    assert!(relay.records().is_empty());
+
+    let (mut relay, mut stand_in) = samples::linked_relay();
+    let unit = stand_in.unit(1, 0, &open(16_384));
+    let output = step(&mut relay, LATER, Input::Bytes(&unit));
+    assert!(output.bytes.is_empty() && !output.close);
+    assert_eq!(relay.records().len(), 1, "Open stream");
+
+    let (mut hub, _) = samples::linked_hub();
+    let short = climon2_link::OpenStream {
+        session: samples::SESSION_ID,
+        generation: 3,
+        credit: 16_383,
+    };
+    let sent = hub.send(&from_hub(1, HubStream::Open(short)));
+    assert_eq!(sent, Err(Refused::OutOfTurn));
+}
+
+/// The plaintext of a Close unit that gives "protocol violation".
+const VIOLATION: [u8; 8] = [0, 0, 0, 0, 0, 0x02, 0x00, 0x08];
 
 /// Advertisement never waits behind session output: with stream 1 out of
 /// credit and an Event refused, an advertisement goes out at once.

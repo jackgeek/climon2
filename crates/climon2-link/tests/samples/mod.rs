@@ -9,10 +9,11 @@
 
 use crate::wire::{self, SECOND, StandIn, hex, hub_end, hub_key, relay_end, relay_key, step};
 use climon2_link::client::{
-    Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
+    AnnotationText, Annotations, Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
     Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry,
     GeometryChange, Granted, Input, Metadata, Notification, Open, Opened, OptionalCommand,
-    OptionalText, Progress, Request, Resize, Restoration, Revoked, Status, Termination, Title,
+    OptionalText, Progress, Request, Resize, Restoration, Revoked, SetAnnotations, Status,
+    Termination, Title,
 };
 use climon2_link::{
     Advertisement, HubEnd, HubRecord, HubStream, Input as Step, Link, OpenStream, RelayEnd,
@@ -105,6 +106,10 @@ pub fn session_with(id: [u8; 16]) -> Session {
 pub fn advertise(advertisement: Advertisement) -> RelayRecord {
     RelayRecord::Advertisement(advertisement)
 }
+
+/// The least first credit an Open stream may give, in bytes: room for the
+/// largest annotations record with its framing (#862).
+pub const LEAST_CREDIT: u32 = 16_384;
 
 /// The Open stream page's example: session `0123…cdef`, generation 3 and
 /// 1,048,576 bytes of credit.
@@ -285,6 +290,36 @@ pub fn requests() -> Vec<(Request, Vec<u8>)> {
             request(Arguments::Break(authority())),
             format!("4b {REQUEST_ID} {AUTHORITY}"),
         ),
+        (
+            // The Request page's example: request 12 clears the name and
+            // sets the colour to cyan (6).
+            Request {
+                id: 12,
+                arguments: Arguments::SetAnnotations(SetAnnotations {
+                    fields: 3,
+                    color: 6,
+                    name: Vec::new(),
+                    note: Vec::new(),
+                }),
+            },
+            "4c 00 00 00 00 00 00 00 0c 00 00 00 03 00 00 00
+             06 00 00 00 00 00 00 00 00"
+                .to_owned(),
+        ),
+        (
+            // Bytes that are not UTF-8 cross unchanged: the client library
+            // and the daemon check values, the link only layouts.
+            request(Arguments::SetAnnotations(SetAnnotations {
+                fields: 5,
+                color: 0,
+                name: b"api".to_vec(),
+                note: vec![0xff, b'\n'],
+            })),
+            format!(
+                "4c {REQUEST_ID} 00 00 00 05 00 00 00 00 00 00 00 03 61 70 69
+                 00 00 00 02 ff 0a"
+            ),
+        ),
     ]
     .into_iter()
     .map(|(request, bytes)| (request, hex(&bytes)))
@@ -427,6 +462,7 @@ pub fn responses() -> Vec<(Event, Vec<u8>)> {
             ),
         ),
         (Answer::BreakSent, format!("00 00 00 0c {NO_ERROR}")),
+        (Answer::Annotations(1), format!("00 00 00 0d {NO_ERROR} 01")),
     ]
     .into_iter()
     .map(|(answer, rest)| (response(answer), hex(&format!("{RESPONSE} {rest}"))))
@@ -610,6 +646,40 @@ pub fn events() -> Vec<(Event, Vec<u8>)> {
                 bytes: Vec::new(),
             })),
             format!("8f {GENERATION} 00 00 00 02 00 00 00 00"),
+        ),
+        (
+            event(Data::Annotations(Annotations {
+                color: 6,
+                name: AnnotationText {
+                    present: 1,
+                    value: b"api".to_vec(),
+                },
+                note: AnnotationText {
+                    present: 0,
+                    value: Vec::new(),
+                },
+            })),
+            format!("90 {GENERATION} 00 00 00 06 00 00 00 01 00 00 00 03 61 70 69 {ABSENT}"),
+        ),
+        (
+            // A value that breaks the annotations limits, or is not UTF-8,
+            // still has its layout: the hub monitor checks it, not the
+            // link code, so it ends only its stream (HOS-06).
+            event(Data::Annotations(Annotations {
+                color: 15,
+                name: AnnotationText {
+                    present: 0,
+                    value: vec![0xff],
+                },
+                note: AnnotationText {
+                    present: 7,
+                    value: b"\x1b[2J".to_vec(),
+                },
+            })),
+            format!(
+                "90 {GENERATION} 00 00 00 0f 00 00 00 00 00 00 00 01 ff
+                 00 00 00 07 00 00 00 04 1b 5b 32 4a"
+            ),
         ),
     ]
     .into_iter()
