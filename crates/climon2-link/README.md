@@ -26,7 +26,8 @@ when this crate:
 - depends on a crate outside its allowlist, whatever the kind of dependency.
   It never holds `climon2-platform`, an operating-system or socket crate, an
   async runtime or a source of randomness. Today it holds the cryptography
-  of pairing, listed [below](#the-cryptography-of-pairing), and `snow` (see
+  of pairing, listed [below](#the-cryptography-of-pairing), and
+  `curve25519-dalek` and `ml-kem` for the handshake (see
   [Cryptography](#cryptography));
 - has a dependency for one platform only, or a build script;
 - writes a `cfg` that names a platform: `unix`, `windows` or any `target_`
@@ -42,24 +43,68 @@ test, where a reviewer sees it.
 
 ## Cryptography
 
-The [Noise](../../docs/for-humans/protocol/TERMS.md#noise) handshake and the
-units use the `snow` crate, pinned to exactly 0.10.0 in `Cargo.toml`. It is
-built without default features: only X25519, ChaCha20-Poly1305 and SHA-256,
-from the pure-Rust RustCrypto and `curve25519-dalek` crates, and none of
-`snow`'s own randomness. Each ephemeral key is drawn from the caller's
-`Randomness`.
+The pinned-key handshake and the unit encryption are this crate's own code,
+in `src/noise.rs`. The handshake is the
+[Noise](../../docs/for-humans/protocol/TERMS.md#noise) pattern `IK` with
+hybrid forward secrecy, `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256`: an
+X25519 exchange and an
+[ML-KEM](../../docs/for-humans/protocol/TERMS.md#ml-kem)-768 exchange on
+every connection. It is written straight through from the
+[link protocol's "Pinned-key handshake" section](../../docs/for-humans/protocol/monitor-link/README.md#pinned-key-handshake),
+which is its only specification. The
+[hybrid link handshake ADR, ADR 0015](../../docs/adr/0015-hybrid-link-handshake.md)
+records why.
 
-`snow` has had no formal audit, and says so. Using it is an accepted risk,
-chosen in the
-[cryptography survey](https://github.com/jackgeek/climon2/blob/research/monitor-link-pake/docs/research/monitor-link-pake.md):
-it implements Noise revision 34, has been released since 2017, and its one
-advisory, RUSTSEC-2024-0011, was fixed in 0.9.5. The crates beneath it are
-pinned only by `Cargo.lock`. Two known-answer tests catch any replacement or
-upgrade that changes the bytes (SEC-08): the published cacophony vector for
-`Noise_IK_25519_ChaChaPoly_SHA256` in `src/noise.rs`, and climon2's frozen
-vector of a whole link connection in `tests/handshake.rs`. An implementation
-of the pattern that shares no code with `snow`, `tests/vectors/noise_ik.py`,
-reproduces the cacophony vector and computed the frozen one.
+The code is written over `curve25519-dalek` 5.1.0 for X25519, `ml-kem` 0.3.7,
+`chacha20poly1305`, `hkdf` and `sha2`, each pinned exactly in `Cargo.toml`.
+None draws randomness of its own. Each end draws twice from the caller's
+`Randomness`, each draw one `fill`:
+
+- the hub monitor, when it builds the initiation: 32 bytes of X25519
+  ephemeral private key, then the 64-byte ML-KEM key seed;
+- the relay, before it reads the initiation: 32 bytes of X25519 ephemeral
+  private key, then 32 bytes of encapsulation randomness.
+
+Both handshake payloads are empty and must stay empty. The initiation's
+payload is encrypted before any ML-KEM secret exists, so anything placed
+there would be protected by X25519 alone.
+
+The accepted risk: this handshake code has had no formal audit, nor has
+`ml-kem`, and the hybrid forward secrecy draft the two ML-KEM steps come
+from has no published security analysis. The crates beneath the pinned ones
+are pinned only by `Cargo.lock`.
+
+Known-answer tests catch any change to the code, and any replacement or
+upgrade of a crate, that changes a byte (SEC-08). No published vector exists
+for the hybrid handshake, so outside authority reaches this code in two
+steps:
+
+- `tests/vectors/handshake_reference.py` is an independent reference in
+  standard-library Python, run as `python3 -I`. It shares no code with this
+  crate or with `ml-kem`. It first proves itself against the published
+  cacophony vector for `Noise_IK_25519_ChaChaPoly_SHA256`, with the two
+  ML-KEM steps switched off, and against all 80 of NIST's ACVP cases for
+  ML-KEM-768. It then computes climon2's frozen vectors.
+- `tests/vectors/handshake_vectors.txt` holds the four frozen vectors and
+  their inputs. `python3 -I handshake_reference.py --write` rewrites it. The
+  Rust tests read it:
+  - the handshake alone, in `src/noise.rs`;
+  - a whole link connection, in `tests/handshake.rs`, which also freezes the
+    order of the draws;
+  - an initiation whose encapsulation key fails the FIPS 203 check, which
+    the relay answers with nothing;
+  - a reply whose ML-KEM ciphertext is altered, which fails the dial on the
+    payload's tag.
+- `tests/vectors/ml_kem_768_acvp.txt` is NIST's cases, vendored. Its header
+  names the upstream commit and the licence position.
+  `ml_kem_768_acvp_vendor.py` made it. `tests/ml_kem_acvp.rs` holds the
+  pinned `ml-kem` crate to them, through the calls the handshake makes.
+- CI runs the reference on Linux. It fails if the cacophony vector or a NIST
+  case fails, or if the vector file is not what the script computes.
+- The link peers carry a second handshake that shares no code with this one
+  (`crates/climon2-link-peers/src/handshake.rs`), held to the same vector
+  file. The wire tests here include that file, and the hostile relay uses
+  it, so this crate's handshake is always checked from outside.
 
 ## Public boundary
 
@@ -508,8 +553,8 @@ until every published revision has one. `cargo test -p climon2-link --test
 transcripts -- --ignored` records only the transcripts that have no file,
 and fails if recording again would change one that exists.
 
-The handshake, refusal and link transcripts use the keys and ephemeral keys
-of climon2's frozen Noise vector, and the pairing transcripts the frozen
+The handshake, refusal and link transcripts use the keys and the draws of
+climon2's frozen whole-connection vector, and the pairing transcripts the frozen
 pairing seeds, so their handshake and pairing bytes were computed by the
 reference scripts in `tests/vectors/`, which share no code with this crate.
 The opening bytes are the protocol pages' examples.
@@ -583,7 +628,7 @@ curve arithmetic made them take half a minute.
 | PAIR-06 and REV-03 on a pairing connection: edited openings, reflected and spliced messages and flipped bits fail the key exchange, count and pin nothing | `tests/pairing.rs`: the `pair_06_` tests |
 | PAIR-07: a hub monitor that stops after the relay checked its confirmation leaves the relay paired and itself not | `tests/pairing.rs`: `pair_07_a_hub_monitor_that_stops_at_the_end_leaves_the_relay_paired` |
 | PAIR-08, the Link layer: an invitation changes nothing for a connection opened to link until a second hub monitor pairs | `tests/pairing.rs`: `pair_08_an_invitation_leaves_link_connections_alone_until_a_second_pairing` |
-| SEC-01: Noise `IK` over X25519, ChaCha20-Poly1305 and SHA-256; fresh ephemeral keys, so two connections share no ciphertext | `tests/handshake.rs`: the `sec_01_` tests and `sec_08_a_link_connection_gives_climon2s_frozen_bytes` |
+| SEC-01: Noise `IK` over X25519, ChaCha20-Poly1305 and SHA-256, with ML-KEM-768 added to every connection's keys; fresh ephemeral keys, so two connections share no ciphertext | `tests/handshake.rs`: the `sec_01_` tests and `sec_08_a_link_connection_gives_climon2s_frozen_bytes` |
 | SEC-02: no altered, repeated or out-of-order unit is delivered, and the link ends | `tests/attacks.rs`: the `sec_02_` tests |
 | SEC-03: a replayed initiation or connection links nothing and delivers nothing | `tests/attacks.rs`: the `sec_03_` tests |
 | SEC-04, the opening half: a malformed, partial or late opening request is closed without a byte in reply, at 10 seconds at the latest | `tests/opening.rs`: the `sec_04_` tests |
@@ -596,7 +641,7 @@ curve arithmetic made them take half a minute.
 | LIM-10, the Link-layer parts: credit counts the bytes of Event records and nothing else, the relay holds no Event past its credit, and advertisement never waits for it | `tests/credit.rs`: the `lim_10_` tests |
 | LIM-12, the Link-layer parts: a per-stream breach ends only that stream; an oversized unit, a record past the ceiling, an advertisement flood and too many unprocessed stream-0 records close the link with "protocol violation" | `tests/violations.rs`: the `lim_12_` tests |
 | LOSS-01: a keepalive after 5 seconds of sending nothing, a lost link after 15 seconds of receiving no unit, each unit resetting that time and unauthenticated bytes not, with the time supplied | `tests/liveness.rs`: the `loss_01_` tests |
-| SEC-08: the published Noise vector, and climon2's frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_published_noise_ik_vector_gives_its_bytes`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes` |
+| SEC-08: climon2's frozen vectors for the hybrid handshake, computed by an independent reference, and the frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_handshake_gives_the_module_level_frozen_vector`, `sec_08_both_ends_finish_with_the_vectors_handshake_hash`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes`, `sec_08_a_bad_encapsulation_key_ends_the_connection_with_no_reply`, `sec_08_an_altered_ciphertext_fails_the_dial_on_the_payloads_tag`; `tests/ml_kem_acvp.rs`: the `sec_08_` tests, `ml-kem` against NIST's ML-KEM-768 cases; `crates/climon2-link-peers/tests/handshake_vectors.rs`: the `sec_08_` tests, the peers' handshake against the same vectors |
 | SEC-08, for pairing: the published CPace vectors and climon2's frozen key schedule and pairing connection | `src/pairing/cpace.rs` and `src/pairing/keys.rs`: the `sec_08_` tests; `tests/pairing_vectors.rs` |
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |

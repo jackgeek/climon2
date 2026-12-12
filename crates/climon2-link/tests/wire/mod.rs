@@ -5,16 +5,20 @@
 // Each test binary compiles this module for itself and uses its own part.
 #![allow(dead_code)]
 
+/// The link peers' own handshake: a second one, written over the primitive
+/// crates, that shares no code with the handshake under test. The file
+/// stands alone, so it is included here; the link crate cannot depend on
+/// the link peers.
+#[path = "../../../climon2-link-peers/src/handshake.rs"]
+pub mod peers_handshake;
+
 use crate::support::Seeded;
 use crate::support::pairing::uninvited;
 use climon2_link::{
     End, Hello, HubEnd, Input, MonitorInstance, Output, PublicKey, Randomness, RelayEnd, Revisions,
     StaticKey, Time,
 };
-use snow::params::{CipherChoice, DHChoice, HashChoice};
-use snow::resolvers::{CryptoResolver, DefaultResolver};
-use snow::types::{Cipher, Dh, Hash, Random};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 pub const SECOND: Duration = Duration::from_secs(1);
@@ -39,8 +43,8 @@ pub const INSTANCE: [u8; 16] = [
 ];
 /// The size on the wire of a handshake initiation and of a handshake reply,
 /// lengths included.
-pub const INITIATION: usize = 98;
-pub const HANDSHAKE_REPLY: usize = 50;
+pub const INITIATION: usize = 2 + 1296;
+pub const HANDSHAKE_REPLY: usize = 2 + 1152;
 
 pub fn hex(text: &str) -> Vec<u8> {
     let text: String = text.split_whitespace().collect();
@@ -122,6 +126,66 @@ impl Randomness for Fixed {
     }
 }
 
+/// One of climon2's frozen vectors for the pinned-key handshake, by its
+/// title in `vectors/handshake_vectors.txt`: each name's bytes. The
+/// independent reference `vectors/handshake_reference.py` computed them,
+/// not the crate under test. The layout is in the file's header.
+pub fn frozen(title: &str) -> BTreeMap<String, Vec<u8>> {
+    let text = include_str!("../vectors/handshake_vectors.txt");
+    let mut vector: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut name = String::new();
+    let start = format!("[{title}]");
+    let lines = text.lines().skip_while(|line| *line != start).skip(1);
+    for line in lines.take_while(|line| !line.starts_with('[')) {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with(' ') {
+            vector
+                .get_mut(&name)
+                .expect("a name before its bytes")
+                .extend(hex(line));
+        } else {
+            name = line.trim().to_owned();
+            vector.insert(name.clone(), Vec::new());
+        }
+    }
+    assert!(!vector.is_empty(), "no vector called {title}");
+    vector
+}
+
+/// The randomness of one end of the frozen whole connection: its two draws
+/// in order, `who` being `hub` or `relay`.
+pub fn frozen_draws(who: &str) -> Fixed {
+    let vector = frozen("connection");
+    let draws = [
+        &vector[&format!("{who}_draw_1")][..],
+        &vector[&format!("{who}_draw_2")],
+    ];
+    Fixed::new(&draws.concat())
+}
+
+/// Randomness that gives out a [`Fixed`]'s bytes and writes down the size
+/// of each draw, so that a test can hold an end to the order of its draws.
+pub struct Counted {
+    pub fixed: Fixed,
+    pub draws: Vec<usize>,
+}
+
+impl Counted {
+    pub fn new(fixed: Fixed) -> Self {
+        let draws = Vec::new();
+        Self { fixed, draws }
+    }
+}
+
+impl Randomness for Counted {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        self.draws.push(bytes.len());
+        self.fixed.fill(bytes);
+    }
+}
+
 /// Steps `end` once at the time `at`, with randomness of no interest.
 pub fn step(end: &mut impl End, at: Duration, input: Input<'_>) -> Output {
     end.step(
@@ -198,43 +262,6 @@ pub fn units(mut bytes: &[u8]) -> Vec<Vec<u8>> {
     units
 }
 
-/// The Noise suite of link revision 1 as `snow` builds it, with a fixed
-/// ephemeral private key.
-struct Suite([u8; 32]);
-
-struct Ephemeral([u8; 32]);
-
-impl Random for Ephemeral {
-    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), snow::Error> {
-        bytes.copy_from_slice(&self.0);
-        Ok(())
-    }
-}
-
-impl CryptoResolver for Suite {
-    fn resolve_rng(&self) -> Option<Box<dyn Random>> {
-        Some(Box::new(Ephemeral(self.0)))
-    }
-    fn resolve_dh(&self, choice: &DHChoice) -> Option<Box<dyn Dh>> {
-        DefaultResolver.resolve_dh(choice)
-    }
-    fn resolve_hash(&self, choice: &HashChoice) -> Option<Box<dyn Hash>> {
-        DefaultResolver.resolve_hash(choice)
-    }
-    fn resolve_cipher(&self, choice: &CipherChoice) -> Option<Box<dyn Cipher>> {
-        DefaultResolver.resolve_cipher(choice)
-    }
-}
-
-fn builder<'a>(private: &'a [u8; 32], prologue: &'a [u8], ephemeral: u8) -> snow::Builder<'a> {
-    let name = "Noise_IK_25519_ChaChaPoly_SHA256".parse().expect("a name");
-    snow::Builder::with_resolver(name, Box::new(Suite([ephemeral; 32])))
-        .local_private_key(private)
-        .expect("a private key")
-        .prologue(prologue)
-        .expect("a prologue")
-}
-
 fn framed(message: &[u8]) -> Vec<u8> {
     let mut bytes = (message.len() as u16).to_be_bytes().to_vec();
     bytes.extend(message);
@@ -244,7 +271,7 @@ fn framed(message: &[u8]) -> Vec<u8> {
 /// The link peer stand-in: it runs the opening exchange and the handshake
 /// against one real end, then sends and reads whatever units a test asks.
 pub struct StandIn {
-    transport: snow::TransportState,
+    transport: peers_handshake::Transport,
     /// What the real end sent in the step that completed the handshake.
     pub first: Output,
 }
@@ -256,22 +283,14 @@ impl StandIn {
         step(relay, Duration::ZERO, Input::Tick);
         let reply = step(relay, Duration::ZERO, Input::Bytes(&REQUEST)).bytes;
         let prologue = [&REQUEST[..], &reply].concat();
-        let mut handshake = builder(&own, &prologue, 0x33)
-            .remote_public_key(pinned.as_bytes())
-            .expect("a public key")
-            .build_initiator()
-            .expect("an initiator");
-        let mut message = [0; 96];
-        handshake
-            .write_message(&[], &mut message)
-            .expect("an initiation");
+        let (hub, message) =
+            peers_handshake::Hub::begin(&prologue, own, *pinned.as_bytes(), [0x33; 32], [0x34; 64]);
         let first = step(relay, Duration::ZERO, Input::Bytes(&framed(&message)));
         assert_eq!(first.bytes.len(), HANDSHAKE_REPLY, "a handshake reply");
-        handshake
-            .read_message(&first.bytes[2..], &mut [])
-            .expect("a reply that decrypts");
         Self {
-            transport: handshake.into_transport_mode().expect("a transport"),
+            transport: hub
+                .finish(&first.bytes[2..])
+                .expect("a reply that decrypts"),
             first,
         }
     }
@@ -284,17 +303,17 @@ impl StandIn {
         let initiation = step(hub, Duration::ZERO, Input::Bytes(&REPLY)).bytes;
         assert_eq!(initiation.len(), INITIATION, "a handshake initiation");
         let prologue = [&request[..], &REPLY].concat();
-        let mut handshake = builder(&identity, &prologue, 0x44)
-            .build_responder()
-            .expect("a responder");
-        handshake
-            .read_message(&initiation[2..], &mut [])
-            .expect("an initiation that decrypts");
-        let mut message = [0; 48];
-        handshake.write_message(&[], &mut message).expect("a reply");
-        let first = step(hub, Duration::ZERO, Input::Bytes(&framed(&message)));
+        let answered = peers_handshake::answer(
+            &prologue,
+            identity,
+            [0x44; 32],
+            [0x45; 32],
+            &initiation[2..],
+        )
+        .expect("an initiation that decrypts");
+        let first = step(hub, Duration::ZERO, Input::Bytes(&framed(&answered.reply)));
         let mut stand_in = Self {
-            transport: handshake.into_transport_mode().expect("a transport"),
+            transport: answered.transport,
             first,
         };
         let hello = stand_in.open(&stand_in.first.bytes.clone());
@@ -310,21 +329,13 @@ impl StandIn {
     /// the handshake initiation `initiation`, length included, over
     /// `prologue`.
     pub fn can_read(initiation: &[u8], identity: [u8; 32], prologue: &[u8]) -> bool {
-        let mut handshake = builder(&identity, prologue, 0x44)
-            .build_responder()
-            .expect("a responder");
-        handshake
-            .read_message(&initiation[2..], &mut [0; 96])
-            .is_ok()
+        peers_handshake::answer(prologue, identity, [0x44; 32], [0x45; 32], &initiation[2..])
+            .is_some()
     }
 
     /// The next unit this end sends, holding `plaintext` whatever it is.
     pub fn seal(&mut self, plaintext: &[u8]) -> Vec<u8> {
-        let mut ciphertext = vec![0; plaintext.len() + 16];
-        self.transport
-            .write_message(plaintext, &mut ciphertext)
-            .expect("a transport message");
-        framed(&ciphertext)
+        framed(&self.transport.seal(plaintext))
     }
 
     /// The next unit this end sends: one fragment on `stream`.
@@ -358,13 +369,9 @@ impl StandIn {
     /// The plaintext of every unit in `bytes`, which the real end sent.
     pub fn open(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let open = |unit: Vec<u8>| {
-            let mut plaintext = vec![0; unit.len()];
-            let size = self
-                .transport
-                .read_message(&unit[2..], &mut plaintext)
-                .expect("a unit that decrypts");
-            plaintext.truncate(size);
-            plaintext
+            self.transport
+                .open(&unit[2..])
+                .expect("a unit that decrypts")
         };
         units(bytes).into_iter().map(open).collect()
     }

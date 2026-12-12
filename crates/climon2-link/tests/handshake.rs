@@ -1,8 +1,8 @@
-//! The pinned-key handshake at the Link layer (#494): Noise `IK` bound to
+//! The pinned-key handshake at the Link layer (#494): hybrid Noise `IK` bound to
 //! the opening exchange, then Hello each way. The expected bytes come from
-//! the protocol pages and from climon2's frozen vector, which an
-//! independent implementation of the Noise pattern computed
-//! (`vectors/noise_ik.py`), not the crate under test.
+//! the protocol pages and from climon2's frozen vectors
+//! (`vectors/handshake_vectors.txt`), which an independent reference
+//! computed (`vectors/handshake_reference.py`), not the crate under test.
 
 mod samples;
 mod support;
@@ -17,63 +17,44 @@ use std::time::Duration;
 use support::pairing::{invited, uninvited};
 use support::{Harness, Seeded};
 use wire::{
-    Fixed, HANDSHAKE_REPLY, INITIATION, OnPath, REPLY, REQUEST, SECOND, StandIn, Way, hello, hex,
-    hub_end, hub_key, paired, relay_end, relay_key, revision_1, step,
+    Counted, HANDSHAKE_REPLY, INITIATION, OnPath, REPLY, REQUEST, SECOND, StandIn, Way, frozen,
+    frozen_draws, hello, hub_end, hub_key, paired, relay_end, relay_key, revision_1, step,
 };
 
-/// climon2's frozen vector: the hub monitor's static private key is 32
-/// bytes of `0x11` and its ephemeral private key the bytes `0x40` to
-/// `0x5f`; the relay's identity private key is 32 bytes of `0x22` and its
-/// ephemeral private key the bytes `0x60` to `0x7f`. The prologue is the
-/// opening exchange of the protocol pages' examples, and the Hellos are the
-/// Hello page's example and `2.5.1`, `forge`, 4,096 with a relay's monitor
-/// instance of 16 zero bytes.
-const HUB_PUBLIC: &str = "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13";
-const RELAY_PUBLIC: &str = "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20";
-const FROZEN_INITIATION: &str = "0060
-    79a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a
-    7536e8c1c5cf4b1269f1abdaa6fe74555b166c90b6048f0df7c788d9f6d261e7
-    ed4f93dc50c8bd2ed307a78e1c3b8cd8fc8b9a23d268fcc725acf0b695fe7d29";
-const FROZEN_REPLY: &str = "0030
-    675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f
-    01c346d64d43de31bbfdf4884b7f2414";
-const FROZEN_HUB_HELLO: &str = "0040
-    4b9941a3d6b7fea4e0b57423f85ec4c368511337274a7903f48468196c9bd02d
-    995d2c144c7732a9a67249e52c730dbec746fc340275c51b6276c2fc1fe2425f";
-const FROZEN_RELAY_HELLO: &str = "0040
-    732fc751f438812b4e770092722580afa9451cb18a240c830d7d6155666e1c77
-    74d146dfaed0d8288edfb07765a26f73258fadcf16a0fe00b5bb9dbdb0392e85";
-
-fn fixed(from: u8) -> Fixed {
-    Fixed::new(&(from..from + 32).collect::<Vec<_>>())
-}
-
 /// SEC-08: a link connection run with the frozen vector's keys and
-/// randomness puts exactly the vector's bytes on the wire, so replacing or
-/// upgrading the cryptographic crate cannot change them unnoticed. The
-/// prologue is the opening transcript, so the vector also freezes how the
-/// opening exchange is bound into the handshake.
+/// randomness puts exactly the vector's bytes on the wire, so changing the
+/// handshake code, or replacing or upgrading a cryptographic crate, cannot
+/// change them unnoticed. The prologue is the opening transcript, so the
+/// vector also freezes how the opening exchange is bound into the
+/// handshake. Each end draws twice, in the vector's order: 32 then 64 bytes
+/// for the hub monitor, 32 then 32 for the relay.
 #[test]
 fn sec_08_a_link_connection_gives_climon2s_frozen_bytes() {
+    let vector = frozen("connection");
     let (mut hub, mut relay) = paired();
-    let (mut hub_randomness, mut relay_randomness) = (fixed(0x40), fixed(0x60));
+    let mut hub_randomness = Counted::new(frozen_draws("hub"));
+    let mut relay_randomness = Counted::new(frozen_draws("relay"));
     let now = Time::since_start(Duration::ZERO);
     let mut hub_step = |input| hub.step(now, input, &mut hub_randomness);
     let mut relay_step = |input| relay.step(now, input, &mut relay_randomness);
 
-    assert_eq!(hub_key().public().as_bytes()[..], hex(HUB_PUBLIC));
-    assert_eq!(relay_key().public().as_bytes()[..], hex(RELAY_PUBLIC));
+    assert_eq!(hub_key().public().as_bytes()[..], vector["hub_public"]);
+    assert_eq!(relay_key().public().as_bytes()[..], vector["relay_public"]);
+    assert_eq!(
+        (&REQUEST[..], &REPLY[..]),
+        (&vector["request"][..], &vector["reply"][..])
+    );
     assert_eq!(hub_step(Input::Tick).bytes, REQUEST);
     relay_step(Input::Tick);
     assert_eq!(relay_step(Input::Bytes(&REQUEST)).bytes, REPLY);
     let initiation = hub_step(Input::Bytes(&REPLY)).bytes;
-    assert_eq!(initiation, hex(FROZEN_INITIATION));
+    assert_eq!(initiation, vector["initiation"]);
     let reply = relay_step(Input::Bytes(&initiation)).bytes;
-    assert_eq!(reply, hex(FROZEN_REPLY));
+    assert_eq!(reply, vector["handshake_reply"]);
     let hub_hello = hub_step(Input::Bytes(&reply)).bytes;
-    assert_eq!(hub_hello, hex(FROZEN_HUB_HELLO));
+    assert_eq!(hub_hello, vector["hub_hello"]);
     let relay_hello = relay_step(Input::Bytes(&hub_hello)).bytes;
-    assert_eq!(relay_hello, hex(FROZEN_RELAY_HELLO));
+    assert_eq!(relay_hello, vector["relay_hello"]);
     let last = hub_step(Input::Bytes(&relay_hello));
     assert!(last.bytes.is_empty() && !last.close);
 
@@ -91,23 +72,66 @@ fn sec_08_a_link_connection_gives_climon2s_frozen_bytes() {
             hello: hello(),
         })
     );
+    assert_eq!(hub_randomness.draws, [32, 64]);
+    assert_eq!(relay_randomness.draws, [32, 32]);
+}
+
+/// SEC-08, frozen vector 3: every part of this initiation decrypts, but its
+/// ML-KEM encapsulation key fails the check FIPS 203 requires. The relay
+/// ends the connection with no reply, as for an initiation that does not
+/// decrypt, and has made both its draws.
+#[test]
+fn sec_08_a_bad_encapsulation_key_ends_the_connection_with_no_reply() {
+    let vector = frozen("bad encapsulation key");
+    let (_, mut relay) = paired();
+    let mut randomness = Counted::new(frozen_draws("relay"));
+    let now = Time::since_start(Duration::ZERO);
+    let mut step = |input| relay.step(now, input, &mut randomness);
+    step(Input::Tick);
+    assert_eq!(step(Input::Bytes(&REQUEST)).bytes, REPLY);
+    assert_eq!(vector["initiation"].len(), INITIATION);
+    let output = step(Input::Bytes(&vector["initiation"]));
+    assert!(output.bytes.is_empty() && output.close);
+    assert_eq!(relay.link(), &Link::Ended(Ended::Failed));
+    assert_eq!(randomness.draws, [32, 32]);
+}
+
+/// SEC-08, frozen vector 4: this reply's ML-KEM ciphertext was altered
+/// before the relay encrypted it, so that part decrypts. The hub monitor
+/// decapsulates another secret, the payload's tag fails and the dial fails:
+/// the ML-KEM secret entered the key.
+#[test]
+fn sec_08_an_altered_ciphertext_fails_the_dial_on_the_payloads_tag() {
+    let connection = frozen("connection");
+    let vector = frozen("altered ciphertext");
+    let (mut hub, _) = paired();
+    let mut randomness = frozen_draws("hub");
+    let now = Time::since_start(Duration::ZERO);
+    let mut step = |input| hub.step(now, input, &mut randomness);
+    step(Input::Tick);
+    assert_eq!(step(Input::Bytes(&REPLY)).bytes, connection["initiation"]);
+    assert_eq!(vector["handshake_reply"].len(), HANDSHAKE_REPLY);
+    // Only the ciphertext's part and the payload's tag differ from the
+    // reply the hub monitor accepts.
+    let good = &connection["handshake_reply"];
+    assert_eq!(vector["handshake_reply"][..34], good[..34]);
+    assert_ne!(vector["handshake_reply"][34..], good[34..]);
+    let output = step(Input::Bytes(&vector["handshake_reply"]));
+    assert!(output.bytes.is_empty() && output.close);
+    assert_eq!(hub.link(), &Link::Ended(Ended::Failed));
 }
 
 /// REV-07: the handshake transcript is this frozen vector, and every
 /// refusal transcript and the short link start with its handshake, so
-/// their handshake bytes were computed by `vectors/noise_ik.py`.
+/// their handshake bytes were computed by the independent reference.
 #[test]
 fn rev_07_the_link_transcripts_hold_the_frozen_handshake() {
-    let from_hub = [
-        &REQUEST[..],
-        &hex(FROZEN_INITIATION),
-        &hex(FROZEN_HUB_HELLO),
-    ]
-    .concat();
-    let from_relay = [&REPLY[..], &hex(FROZEN_REPLY)].concat();
+    let vector = frozen("connection");
+    let from_hub = [&REQUEST[..], &vector["initiation"], &vector["hub_hello"]].concat();
+    let from_relay = [&REPLY[..], &vector["handshake_reply"]].concat();
     let handshake = transcript::load(1, "handshake");
     assert_eq!(handshake.sent_by(transcript::Side::Hub), from_hub);
-    let relay_hello = [&from_relay[..], &hex(FROZEN_RELAY_HELLO)].concat();
+    let relay_hello = [&from_relay[..], &vector["relay_hello"]].concat();
     assert_eq!(handshake.sent_by(transcript::Side::Relay), relay_hello);
     let names = [
         "refusal-not-paired",
@@ -138,7 +162,7 @@ fn linked() -> Harness<HubEnd, OnPath<RelayEnd>> {
 }
 
 /// The handshake messages have the layouts of the handshake pages: a
-/// length of 96 and of 48, then that many bytes. The Hello that follows is
+/// length of 1296 and of 1152, then that many bytes. The Hello that follows is
 /// one unit: the Hello page's 43-byte example behind the 5 bytes of stream
 /// and flags, and a 16-byte tag.
 #[test]
@@ -146,11 +170,11 @@ fn the_handshake_messages_have_the_published_layout() {
     let harness = linked();
 
     let from_hub = &harness.sent_by_hub()[REQUEST.len()..];
-    assert_eq!(from_hub[..2], [0x00, 0x60]);
+    assert_eq!(from_hub[..2], 1296u16.to_be_bytes());
     assert_eq!(from_hub.len(), INITIATION + 2 + 5 + 43 + 16);
     assert_eq!(from_hub[INITIATION..INITIATION + 2], [0x00, 0x40]);
     let from_relay = &harness.sent_by_relay()[REPLY.len()..];
-    assert_eq!(from_relay[..2], [0x00, 0x30]);
+    assert_eq!(from_relay[..2], 1152u16.to_be_bytes());
     assert_eq!(
         from_relay[HANDSHAKE_REPLY..HANDSHAKE_REPLY + 2],
         [0x00, 0x40]

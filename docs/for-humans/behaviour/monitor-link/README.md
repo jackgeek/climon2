@@ -40,9 +40,18 @@ tells integrators.
 - **An administrator is outside the threat model.** Administrator or root on
   either machine can read everything climon2 holds there, and on Windows can
   bypass the protections of the `links/` folder (#192, item 7).
-- **The cryptographic crates are pinned and unaudited, an accepted risk.** The
-  published constructions are built on crates pinned to exact versions, and
-  at least one, `snow`, has had no formal audit (#192, item 12).
+- **A quantum computer is defended against in one way only.** Someone who
+  records a link and later gets a quantum computer cannot read what the link
+  carried (#192, goal 19). Nothing else is defended against that attacker.
+  With the computer in hand they can impersonate a paired end, and from a
+  recording they can learn which hub monitor linked to which relay and what
+  a pairing exchanged (#192, items 20 to 22).
+- **The cryptographic code is unaudited, an accepted risk.** The code that
+  authenticates and encrypts a link is climon2's own, built on crates pinned
+  to exact versions. Neither that code nor the crate that defends against a
+  quantum computer has had a formal audit, and the way the two key exchanges
+  are combined has no published security analysis (#192, item 12;
+  [hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md)).
 - **`links/` holds secrets.** It holds each end's private key and its
   remembered pairings in plain owner-only files, with no keychain or
   passphrase, so anyone who reads them can impersonate that end until the
