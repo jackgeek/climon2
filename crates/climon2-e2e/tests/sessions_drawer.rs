@@ -320,7 +320,7 @@ fn moves_between_small_and_large(colours: &'static [(usize, [u8; 3])]) {
     terminal.send(ESCAPE).unwrap();
     terminal.send("q").unwrap();
     shows(&terminal, "the small drawer again", |screen| {
-        drawer(screen) && support::drawer::large(screen).is_none()
+        drawer(screen) && !support::drawer::any(screen)
     });
     sized(&package, &terminal, "Alpha", COLS - SMALL);
     assert_eq!(sizes(&package, "Alpha").len(), before, "never resized");
@@ -362,7 +362,7 @@ fn chr_12_the_large_drawer_covers_the_session_and_uncovers_it() {
     terminal.send(ESCAPE).unwrap();
     let size = format!("size {SESSION_ROWS} {COLS}");
     shows(&terminal, "the session uncovered", |screen| {
-        support::drawer::large(screen).is_none() && screen.contains(&size)
+        !support::drawer::any(screen) && screen.contains(&size)
     });
     assert_eq!(sizes(&package, "Alpha").len(), before, "never resized");
     assert!(!got(&package, "Alpha").contains(&b'z'));

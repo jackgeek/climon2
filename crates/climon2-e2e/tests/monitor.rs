@@ -811,7 +811,7 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
 /// Waits until a whole frame shows no large sessions drawer.
 fn drawer_closed(terminal: &Terminal) {
     whole_frame_shows(terminal, "no large drawer", |screen| {
-        support::drawer::large(screen).is_none()
+        !support::drawer::any(screen)
     });
 }
 
@@ -4071,7 +4071,7 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     });
     read_alone(&mut terminal, monitor, b"\x1d?");
     whole_frame_shows(&terminal, "the key introduction alone", |screen| {
-        support::drawer::large(screen).is_none() && screen.contains("Exit the monitor")
+        !support::drawer::any(screen) && screen.contains("Exit the monitor")
     });
     for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x1dg"] {
         read_alone(&mut terminal, monitor, read);

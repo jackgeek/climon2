@@ -96,6 +96,17 @@ pub fn large(screen: &str) -> Option<Large> {
 /// host's first column, `─` (or `├` on a border) then more of them, the
 /// divider's `┬` among them, ending in `┤` at the drawer's edge, or, on
 /// the tint, a cell of another kind; never the small drawer's `│` edge.
+/// Whether `screen` shows any of a large drawer, drawn whole or still
+/// sliding in or out (#911): its separator line, or a sliver of it ending
+/// at the drawer's `┤` edge.
+pub fn any(screen: &str) -> bool {
+    screen.lines().any(|line| {
+        let line: Vec<char> = line.chars().collect();
+        let sliver = matches!(line.first(), Some('─' | '├')) && line.get(run(&line)) == Some(&'┤');
+        separates(&line) || sliver
+    })
+}
+
 fn separates(line: &[char]) -> bool {
     let edge = run(line);
     matches!(line.first(), Some('─' | '├')) && edge >= 8 && line.get(edge) != Some(&'│')
@@ -159,7 +170,7 @@ pub fn wait_open(terminal: &mut Terminal) {
 
 /// Waits until `terminal` shows no large drawer.
 pub fn wait_closed(terminal: &mut Terminal) {
-    let closed = |screen: &str| large(screen).is_none();
+    let closed = |screen: &str| !any(screen);
     if terminal.wait_for_screen(super::TIMEOUT, closed).is_err() {
         panic!("the large drawer stayed:\n{}", terminal.screen());
     }

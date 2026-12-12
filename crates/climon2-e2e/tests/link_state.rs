@@ -202,7 +202,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
             .map(|line| line.chars().take(32).collect())
             .collect();
         let said = |label: &&str| left.iter().any(|line| line.contains(*label));
-        support::drawer::large(screen).is_none() && labels.iter().all(said)
+        !support::drawer::any(screen) && labels.iter().all(said)
     };
     if monitor.wait_for_screen(TIMEOUT, small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());
