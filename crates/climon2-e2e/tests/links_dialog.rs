@@ -519,13 +519,18 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         &format!("{} {}\r", &digits[..4], &digits[4..]),
     );
     let suggests = format!("Paired. The relay suggests the name {host}.");
-    let named = shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
+    shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
     let print = relay_print(&hub, 1);
-    assert!(
-        named.contains(&format!("Its key fingerprint is {print}:")),
-        "{named:?}"
+    let print_line = format!("Its key fingerprint is {print}:");
+    let name_row = format!("Name    {host}");
+    // Waits for the whole form: its message can be painted before its field.
+    let named = shows(
+        &mut monitor,
+        LINKS,
+        &["Name the relay", &suggests, &print_line, &name_row],
     );
-    assert!(named.contains(&format!("Name    {host}")), "{named:?}");
+    assert!(named.contains(&print_line), "{named:?}");
+    assert!(named.contains(&name_row), "{named:?}");
     assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
     monitor.send("\r").unwrap();
     let refused = format!("another relay is already named {host}");
