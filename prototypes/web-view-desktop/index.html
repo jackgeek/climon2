@@ -1,0 +1,473 @@
+<!doctype html>
+<!--
+PROTOTYPE, throwaway. Ticket: "Shape the web view's layout in a desktop browser" (#916).
+Three layouts of the web view on a wide screen, switchable with ?variant=A|B|C and the yellow
+pill on the right edge. Real xterm.js 6.0.0 (shared with ../web-view-mobile/vendor); everything
+else is fake: sessions, the "shell" (it echoes the bytes it receives), events. No persistence.
+Run: python3 -m http.server -d prototypes 8916   then open /web-view-desktop/  (see README.md)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE: web view on a wide screen</title>
+<link rel="stylesheet" href="../web-view-mobile/vendor/xterm.css">
+<style>
+:root{--bg:#14161b;--fg:#d8dae0;--tint:#22252d;--line:#5c6370;
+ --red:#e06c75;--green:#98c379;--yellow:#e5c07b;--blue:#61afef;--magenta:#c678dd;--cyan:#56b6c2;--white:#abb2bf;
+ --bred:#ff8b94;--bgreen:#b5e890;--byellow:#ffd98a;--bblue:#8cc8ff;--bmagenta:#e2a0f5;--bcyan:#7fdbe6;--bwhite:#ffffff;
+ --sc:var(--line);--topH:0px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.35 system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit;background:#0d0e12;border:1px solid var(--line);border-radius:5px;padding:6px 8px;outline:0}
+input:focus,textarea:focus{border-color:var(--fg)}
+#app{position:absolute;inset:0;display:flex;flex-direction:column}
+.termwrap{flex:1;min-width:0;min-height:0;position:relative;background:var(--bg)}
+#term{position:absolute;inset:4px 0 0 6px}
+.placeholder{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:#14161bee;z-index:3}
+.banner{position:absolute;left:0;right:0;top:0;text-align:center;background:var(--tint);padding:2px;z-index:3;font-size:12px}
+.big{border:1px solid var(--fg);border-radius:6px;padding:6px 14px}
+.chip{position:absolute;right:12px;bottom:12px;z-index:4;background:var(--fg);color:var(--bg);border-radius:6px;padding:4px 10px;display:none}
+.stl{font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:1px 6px;white-space:nowrap}
+.st-Running{background:var(--green);color:#000}.st-Needs{background:var(--yellow);color:#000}
+.st-Idle{color:var(--white)}.st-Succeeded{color:var(--green)}.st-Link{color:var(--red)}
+.lab{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.lab .t{font-weight:400}
+.hint{cursor:pointer;white-space:nowrap}
+.err{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;opacity:.8}
+/* session rows, shared markup */
+.row{padding:6px 8px 6px 10px;border-bottom:1px solid #5c637055;border-left:3px solid transparent;cursor:pointer}
+.row.sel{border-left-color:var(--rc)}.row.sel .tt{font-weight:700}
+.row.hi{background:var(--fg);color:var(--bg)}
+.row .mach{float:right;font-size:12px}.row .nm{color:var(--rc2)}.row.hi .nm{color:inherit}
+.row .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* key row (touch-primary only) */
+#keyrow{display:none;gap:4px;padding:5px;overflow-x:auto;background:var(--tint);white-space:nowrap;flex:none}
+body.touch #keyrow{display:flex}
+.k{border:1px solid var(--line);border-radius:5px;padding:7px 11px;font-size:13px;flex:none}
+.k.m1{background:var(--yellow);color:#000}.k.m2{background:var(--fg);color:#000}
+/* overlays */
+#back{position:absolute;inset:0;z-index:20}
+.ov{position:absolute;z-index:21;background:var(--tint);border:1px solid var(--sc);border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 30px #0009}
+.ov h3{margin:0;padding:8px 12px;font-size:13px;font-weight:600;border-bottom:1px solid #5c637055}
+.ov .q{margin:8px;flex:none}
+.ov .list{overflow:auto;flex:1;min-height:0}
+.it{display:flex;justify-content:space-between;gap:16px;padding:5px 12px;cursor:pointer}
+.it.hi{background:var(--fg);color:var(--bg)}.it.un{opacity:.5}
+.kk{font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:nowrap}
+.tabs{display:flex;border-bottom:1px solid #5c637055;flex:none}.tabs button{padding:8px 16px}.tabs .on{border-bottom:2px solid var(--fg)}
+.msg{padding:6px 12px;font-size:12px;background:#0d0e12;flex:none}
+.form{display:grid;grid-template-columns:70px 1fr;gap:8px 10px;padding:12px;align-items:center}
+.sw{display:flex;gap:3px;flex-wrap:wrap}.sw button{width:20px;height:20px;border-radius:4px;border:2px solid transparent}.sw .on{border-color:var(--fg)}
+.btns{display:flex;gap:8px;justify-content:flex-end;padding:10px 12px;flex:none}
+.split{display:flex;flex:1;min-height:0}.split .list{flex:1}.split .pane{flex:1;border-left:1px solid var(--line);padding:12px;white-space:pre-wrap;overflow:auto}
+.ov.confirm{left:50%;top:40%;transform:translate(-50%,-50%);padding:16px;gap:12px;width:360px;z-index:30}
+.ov.composer,.ov.copybox{left:15%;right:15%;top:12%;bottom:18%}
+.ov.composer textarea,.ov.copybox textarea{flex:1;margin:8px;font-family:ui-monospace,Menlo,monospace;resize:none}
+/* toasts */
+#toasts{position:absolute;z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{pointer-events:auto;cursor:pointer;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;max-width:340px}
+.toast.attention{border-color:var(--yellow)}
+
+/* ---------- A: the TUI's shape ---------- */
+.vA #top.on{border:1px solid var(--sc);border-radius:8px;margin:10px 6px 0;position:relative;padding:9px 12px 6px;flex:none}
+.vA #top.on .bt{position:absolute;top:-.75em;left:10px;right:10px;display:flex;justify-content:space-between;gap:12px}
+.vA #top.on .bt span{background:var(--bg);padding:0 6px}
+.vA #top .in,.vA #top.bar{display:flex;gap:22px;align-items:center}
+.vA #top.bar{background:var(--tint);padding:4px 10px;flex:none}
+.vA #top .ctl{width:110px}.vA #top .km{width:130px}
+.vA.hid #top,.vA.hid #side{display:none!important}
+.vA .mid{flex:1;min-height:0;display:flex}
+.vA #side{width:230px;flex:none;overflow:auto;border:1px solid var(--sc);border-radius:8px;margin:4px 0 6px 6px;display:none}
+.vA #side.open{display:block}.vA #side.focus{box-shadow:inset 0 0 0 1px var(--fg)}
+.vA.off #side{border:0;border-radius:0;margin:0;background:var(--tint)}
+.vA .ov.palette{top:var(--topH);left:50%;transform:translateX(-50%);width:min(640px,90%);max-height:60%}
+.vA .ov.large,.vA .ov.keys{top:var(--topH);left:6px;right:6px;bottom:6px}
+.vA .ov.ann{top:calc(var(--topH) - 1px);left:6px;right:6px;border-top:0;border-radius:0 0 8px 8px;background:var(--bg)}
+.vA.annopen #top.on{border-radius:8px 8px 0 0;border-bottom-color:transparent}
+.vA:not(.off) .ov.ann h3{display:none}
+.vA.off .ov.ann{left:0;right:0;border:0;border-radius:0;background:var(--tint)}
+.vA.off .ov{border-color:transparent}
+.vA #toasts{right:14px;bottom:14px}
+
+/* ---------- B: the phone's layout, widened ---------- */
+.vB #strip{display:flex;gap:18px;align-items:center;padding:6px 12px;background:var(--tint);border-top:2px solid var(--sc);flex:none}
+.vB.hid #strip{display:none}
+.vB .ov{left:50%;transform:translateX(-50%);bottom:0;width:min(760px,100%);max-height:70%;border-radius:12px 12px 0 0;border-bottom:0;flex-direction:column}
+.vB .ov.confirm{bottom:auto}
+.vB .ov.composer,.vB .ov.copybox{height:70%}
+.vB .ov .q{order:9}
+.vB #back{background:#0006}
+.vB #toasts{top:10px;left:50%;transform:translateX(-50%)}
+
+/* ---------- C: a desktop app ---------- */
+.vC .crow{flex:1;min-height:0;display:flex}
+.vC .ccol{flex:1;min-width:0;display:flex;flex-direction:column}
+.vC #side{width:250px;flex:none;background:var(--tint);overflow:auto;display:flex;flex-direction:column}
+.vC #side.rail{width:44px}.vC #side.focus{box-shadow:inset -2px 0 0 var(--fg)}
+.vC #side .hd{display:flex;justify-content:space-between;padding:8px 10px;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.vC #side .dot{width:20px;height:20px;border-radius:50%;margin:8px auto;display:block;background:var(--rc);border:2px solid transparent}
+.vC #side .dot.sel{border-color:var(--fg)}.vC #side .dot.att{outline:2px solid var(--yellow)}
+.vC #top{display:flex;gap:14px;align-items:center;padding:6px 12px;border-bottom:1px solid #5c637055;flex:none}
+.vC #top .tb{display:flex;gap:4px}.vC #top .tb button{border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:12px}
+.vC.off #top,.vC.hid #top,.vC.hid #side{display:none}
+.vC .ov.palette{top:14%;left:50%;transform:translateX(-50%);width:min(560px,90%);max-height:60%}
+.vC .ov.keys{top:10%;bottom:10%;left:50%;transform:translateX(-50%);width:min(680px,92%)}
+.vC .ov.large{left:0;top:0;bottom:0;width:min(940px,85%);border-radius:0 8px 8px 0}
+.vC .ov.ann{position:static;width:300px;flex:none;border:0;border-left:1px solid var(--line);border-radius:0;box-shadow:none}
+.vC .ov.ann .form{grid-template-columns:1fr}
+.vC #back{background:#0007}
+.vC #toasts{top:12px;right:14px}
+
+/* ---------- prototype controls, not part of any design ---------- */
+#proto{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:99;background:#ffd400;color:#000;border-radius:10px 0 0 10px;padding:6px;display:flex;flex-direction:column;gap:4px;align-items:center;font:12px system-ui;box-shadow:0 2px 10px #000a;max-width:92px;text-align:center}
+#proto button{background:#0002;border-radius:6px;padding:3px 7px;width:100%}
+#state{display:none;position:fixed;right:100px;top:10%;z-index:99;background:#000e;color:#ffd400;border:1px solid #ffd400;border-radius:8px;padding:10px;font:11px/1.4 ui-monospace,monospace;white-space:pre;max-height:80%;overflow:auto}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="proto"><button id="pv">◀</button><b id="vl"></b><button id="nx">▶</button><button id="tch" title="Pretend this device is touch-primary (a tablet)"></button><button id="zap" title="Raise a toast">⚡</button><button id="stb" title="Show state">ⓘ</button></div>
+<pre id="state"></pre>
+<script src="../web-view-mobile/vendor/xterm.js"></script>
+<script src="../web-view-mobile/vendor/addon-fit.js"></script>
+<script>
+// ---------------------------------------------------------------- fake data
+const E='\x1b', C=(n,s)=>`${E}[${n}m${s}${E}[0m`;
+const log=Array.from({length:240},(_,i)=>`${C(90,'12:0'+(i%10)+':'+String(i%60).padStart(2,'0'))} ${i%17==0?C(33,'WARN'):C(32,'INFO')} request ${1000+i} handled in ${(i*7)%93}ms`).join('\r\n');
+const S=[
+ {name:'api',colour:'cyan',title:'vim notes.txt',status:'Running',ctl:true,note:'Deploys from main.\nAsk Sam before killing it.',buf:`$ ls\r\n${C(34,'src')}  ${C(34,'docs')}  Cargo.toml  README.md\r\n$ `},
+ {name:'',colour:'',title:'cargo test --workspace',status:'Running',ctl:true,note:'',buf:`   ${C(32,'Compiling')} climon2-vt v0.1.0\r\n   ${C(32,'Compiling')} climon2-monitor v0.1.0\r\n     ${C(32,'Running')} unittests src/lib.rs\r\n\r\nrunning 412 tests\r\n`+'.'.repeat(60)+'\r\n'},
+ {name:'web',colour:'magenta',title:'npm run dev',status:'Running',ctl:false,machine:'laptop',note:'Port 5173.',buf:`  ${C(35,'VITE')} v6.0.1  ready in 212 ms\r\n\r\n  ➜  Local:   http://localhost:5173/\r\n`},
+ {name:'logs',colour:'yellow',title:'tail -f server.log',status:'Idle',ctl:true,note:'Long scrollback: wheel to scroll.',buf:log+'\r\n'},
+ {name:'deploy',colour:'green',title:'./deploy.sh staging',status:'Succeeded',ctl:false,final:true,note:'',buf:`Uploading… done\r\nMigrating… done\r\n${C(32,'Deployed staging in 48s')}\r\n`},
+ {name:'',colour:'',title:'ssh buildbox',status:'Link lost',ctl:false,machine:'buildbox',down:true,note:'',buf:''},
+];
+const COLOURS=['','red','green','yellow','blue','magenta','cyan','white','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite'];
+const st={sel:0,hi:0,mode:'Direct',mods:{Ctrl:0,Alt:0},prefix:false,bell:true,overlay:null,last:'',hidden:false,chrome:true,
+  drawer:'hidden',focus:'session',touch:false,hw:false,font:13,cap:null,size:''};
+const V=(new URLSearchParams(location.search).get('variant')||'A').toUpperCase();
+const NAMES={A:"The TUI's shape",B:"The phone's sheets, widened",C:'A desktop app'};
+document.body.classList.add('v'+V);
+const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const app=document.getElementById('app');app.className='v'+V;
+const cur=()=>S[st.sel];
+const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
+const labelHtml=s=>`${s.machine?esc(s.machine)+': ':''}${s.name?esc(s.name)+' • ':''}<span class="t">${esc(s.title)}</span>`;
+const labelText=s=>`${s.machine?s.machine+': ':''}${s.name?s.name+' • ':''}${s.title}`;
+const ctlText=s=>s.final||s.down?'':s.ctl?'Controlling':'Not controlling';
+const colVar=c=>c?`var(--${c})`:'var(--line)';
+const labVar=c=>c?`var(--${c})`:'var(--fg)';
+const stl=s=>`<span class="stl ${stClass(s)}">${esc(s.status)}</span>`;
+const slots=()=>{const s=cur();return `${stl(s)}<span class="ctl">${ctlText(s)}</span><span class="km">${st.mode}${st.prefix?' · prefix…':''}</span><span class="err">${st.last?'sent '+esc(st.last):''}</span>`};
+const lab=()=>{const s=cur();return `<span class="lab" data-run="session.annotations" title="Edit annotations" style="color:${labVar(s.colour)}">${labelHtml(s)}</span>`};
+const hintText=()=>(keysFor('palette')||'')+': commands';
+
+// ---------------------------------------------------------------- terminal
+const tw=$('<div class="termwrap"><div id="term"></div><div id="toasts"></div><button class="chip">Copy selection</button></div>');
+const term=new Terminal({fontSize:st.font,fontFamily:'ui-monospace,Menlo,monospace',scrollback:2000,cursorBlink:true,disableStdin:true,theme:{background:'#14161b',foreground:'#d8dae0'}});
+const fit=new FitAddon.FitAddon();term.loadAddon(fit);
+function show(){term.reset();term.write(cur().buf,()=>{term.scrollToBottom();render()})}
+function fakeShell(s,data){
+  const nm={'[A':'Up','[B':'Down','[C':'Right','[D':'Left','[H':'Home','[F':'End','[5~':'PgUp','[6~':'PgDn','[3~':'Del','[1;3A':'Alt+Up','[1;3B':'Alt+Down','[1;5C':'Ctrl+Right','[1;5D':'Ctrl+Left','[Z':'Shift+Tab'};
+  let out='';
+  for(const t of data.match(/\x1b\[[0-9;]*[A-Za-z~]|\x1b[^\x1b]|[\s\S]/g)||[]){
+    if(t=='\r')out+='\r\n$ ';
+    else if(t=='\x7f')out+='\b \b';
+    else if(t=='\t')out+=C(36,'⟨Tab⟩');
+    else if(t=='\x1b')out+=C(36,'⟨Esc⟩');
+    else if(t[0]=='\x1b'&&t[1]=='[')out+=C(36,'⟨'+(nm[t.slice(1)]||'ESC'+t.slice(1))+'⟩');
+    else if(t[0]=='\x1b')out+=C(36,'⟨Alt+'+(t.charCodeAt(1)<32?'Ctrl+'+String.fromCharCode(t.charCodeAt(1)+64):t[1])+'⟩');
+    else if(t.charCodeAt(0)<32)out+=C(33,'^'+String.fromCharCode(t.charCodeAt(0)+64));
+    else out+=t;
+  }
+  s.buf+=out;term.write(out);term.scrollToBottom();
+}
+function sendBytes(b){const s=cur();st.last=JSON.stringify(b);if(s.ctl&&!s.final&&!s.down)fakeShell(s,b);render()}
+
+// ---------------------------------------------------------------- keys and routing (keys.md)
+const SPECIAL={Esc:'\x1b',Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:'A',Down:'B',Right:'C',Left:'D',Home:'H',End:'F',PgUp:'5~',PgDn:'6~',Del:'3~'};
+function bytes(k,m){
+  if(k in SPECIAL){const v=SPECIAL[k];
+    if(v.length==1&&v<' '||v=='\x7f')return (m.Alt?E:'')+v;
+    const mod=1+(m.Alt?2:0)+(m.Ctrl?4:0);
+    if(v.endsWith('~'))return E+'['+v[0]+(mod>1?';'+mod:'')+'~';
+    return E+'['+(mod>1?'1;'+mod:'')+v;}
+  let c=k; if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);
+  return (m.Alt?E:'')+c;
+}
+const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
+const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',R:'session.rename',C:'session.colour',N:'session.note',H:'drawers.toggle','?':'keys.list',L:'links.open'};
+const PFX='Ctrl+]';
+const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
+function keysFor(id){
+  const d=Object.keys(DIRECT).filter(k=>DIRECT[k]==id),p=Object.keys(PREFIX).filter(k=>PREFIX[k]==id).map(k=>PFX+' then '+k);
+  if(id=='session.take_control')return 'T';
+  return (st.mode=='Direct'?d.concat(p):p.concat(d.map(k=>PFX+' then '+k)))[0]||'';
+}
+function press(k,m){
+  m=m||{};const id=keyId(k,m);
+  if(st.prefix){st.prefix=false;
+    if(id==PFX)return sendBytes('\x1d');
+    if(PREFIX[id])return run(PREFIX[id]);
+    if(DIRECT[id])return st.mode=='Direct'?sendBytes(bytes(k,m)):run(DIRECT[id]);
+    return sendBytes('\x1d'+bytes(k,m));}
+  if(id==PFX){st.prefix=true;return render()}
+  if(st.mode=='Direct'&&DIRECT[id])return run(DIRECT[id]);
+  const s=cur(); if(!s.ctl&&!s.final&&!s.down&&id=='T')return run('session.take_control');
+  sendBytes(bytes(k,m));
+}
+function takeMods(e){const m={Ctrl:!!st.mods.Ctrl||!!(e&&e.ctrlKey),Alt:!!st.mods.Alt||!!(e&&e.altKey)};for(const n in st.mods)if(st.mods[n]==1)st.mods[n]=0;return m}
+const KEYNAMES={Escape:'Esc',ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',Backspace:'Bksp',PageUp:'PgUp',PageDown:'PgDn',Delete:'Del',Enter:'Enter',Tab:'Tab',Home:'Home',End:'End'};
+const keyName=e=>e.key.length==1?e.key:KEYNAMES[e.key]||null;
+// Keys a browser tab never hands to a page, and keys it hands over but uses itself.
+const NEVER=['Ctrl+T','Ctrl+N','Ctrl+W','Ctrl+Tab','Ctrl+PgUp','Ctrl+PgDn'];
+const BROWSER={'Ctrl+R':'reloads the page','Ctrl+L':'focuses the address bar','Ctrl+F':'finds in the page','Ctrl+D':'bookmarks the page','Ctrl+H':'opens history','Ctrl+J':'opens downloads','Ctrl+O':'opens a file','Ctrl+U':'shows the page source','Ctrl+K':'focuses the search box','Alt+Left':'goes back','Alt+Right':'goes forward','Alt+D':'focuses the address bar'};
+document.addEventListener('keydown',e=>{
+  if(e.metaKey)return;
+  const k=keyName(e);if(!k)return;
+  st.hw=true;
+  if(st.overlay){
+    if(st.ovKey&&st.ovKey(e,k)){e.preventDefault();return}
+    if(k=='Esc'){e.preventDefault();closeOv();return}
+    if(e.ctrlKey&&'psg'.includes(k.toLowerCase()))e.preventDefault();
+    return}
+  if(st.focus=='drawer'){e.preventDefault();return drawerKey(e,k)}
+  if(e.ctrlKey&&k.toLowerCase()=='v')return;            // let the browser's paste event happen
+  if(e.ctrlKey&&e.shiftKey&&k.toLowerCase()=='c'){e.preventDefault();return copySel()}
+  e.preventDefault();press(k,takeMods(e));render();
+},true);
+document.addEventListener('paste',e=>{if(st.overlay)return;const t=e.clipboardData.getData('text');if(t){e.preventDefault();sendBytes(t.replace(/\n/g,'\r'))}});
+function drawerKey(e,k){
+  const n=S.length,id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey});
+  if(k=='Down')st.hi=(st.hi+1)%n; else if(k=='Up')st.hi=(st.hi+n-1)%n;
+  else if(k=='Enter'){st.focus='session';return switchTo(st.hi)}
+  else if(k=='Esc')st.focus='session';
+  else if(k=='Del')return run('session.delete');
+  else if(DIRECT[id])return run(DIRECT[id]);
+  render();
+}
+function copySel(){const t=term.getSelection();if(!t)return;navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});term.clearSelection();toast(`Copied ${t.length} characters`,'notice')}
+term.onSelectionChange(()=>{tw.querySelector('.chip').style.display=term.hasSelection()?'block':'none'});
+tw.querySelector('.chip').onclick=copySel;
+tw.addEventListener('mousedown',()=>{if(st.focus!='session'){st.focus='session';render()}});
+
+// ---------------------------------------------------------------- commands
+const CMDS=[
+ ['palette','Command palette'],['mode.direct','Direct keys mode'],['mode.prefixed','Prefixed keys mode'],
+ ['sessions.focus','Open sessions drawer'],['sessions.large','Open sessions list'],
+ ['sessions.next','Next session'],['sessions.previous','Previous session'],
+ ['attention.jump','Jump to session needing attention'],['clipboard.copy','Copy session clipboard'],
+ ['session.take_control','Take control'],['session.delete','Delete session'],
+ ['session.annotations','Edit annotations'],['session.rename','Rename session'],['session.colour','Colour session'],['session.note','Edit session note'],
+ ['drawers.toggle','Hide all drawers'],['chrome.toggle','Toggle chrome'],['bell.toggle','Toggle bell'],
+ ['keys.list','Key bindings'],['links.open','Monitor links'],
+ ['web.composer','Compose text (web view)'],['web.select','Select and copy (web view)'],['web.font+','Larger font (web view)'],['web.font-','Smaller font (web view)'],
+];
+const cmdName=id=>(CMDS.find(c=>c[0]==id)||[])[1];
+function unavailable(id){const s=cur();
+  if(id=='session.take_control'&&(s.ctl||s.final||s.down))return 'Not on the placeholder';
+  if(id=='links.open')return 'Not in this prototype';
+  if(id=='chrome.toggle'&&V=='B')return 'This layout has no chrome to toggle';
+  return ''}
+const target=()=>st.focus=='drawer'||st.overlay=='large'?st.hi:st.sel;
+function run(id){
+  if(unavailable(id)){toast(unavailable(id),'notice');return}
+  const n=S.length;
+  if(st.hidden&&/^(sessions\.(focus|large)|session\.(annotations|rename|colour|note))$/.test(id))st.hidden=false;
+  switch(id){
+   case 'palette':return openOv('palette');
+   case 'mode.direct':st.mode='Direct';break; case 'mode.prefixed':st.mode='Prefixed';break;
+   case 'sessions.focus':
+     if(V=='B')return openOv('large');
+     if(st.drawer=='hidden'){st.drawer='small';st.focus='drawer';st.hi=st.sel}
+     else if(st.focus!='drawer'){st.focus='drawer';st.hi=st.sel}
+     else{st.drawer='hidden';st.focus='session'}
+     break;
+   case 'sessions.large':st.hi=st.sel;return openOv('large');
+   case 'sessions.next':return switchTo((st.sel+1)%n);
+   case 'sessions.previous':return switchTo((st.sel+n-1)%n);
+   case 'attention.jump':{const i=S.findIndex(s=>s.status=='Needs attention');if(i<0){toast('No session needs attention','notice');break}
+     S[i].status='Running';return switchTo(i)}
+   case 'clipboard.copy':toast('Copied 42 characters from '+(cur().name||cur().title),'notice');break;
+   case 'session.take_control':cur().ctl=true;break;
+   case 'session.delete':{const i=target();return confirmBox(`Delete “${labelText(S[i])}”?`,'Delete',()=>{S.splice(i,1);st.sel=Math.min(st.sel,S.length-1);st.hi=st.sel;show()})}
+   case 'session.annotations':case 'session.rename':return openOv('ann',{i:target(),field:'name'});
+   case 'session.colour':return openOv('ann',{i:target(),field:'colour'});
+   case 'session.note':return openOv('ann',{i:target(),field:'note'});
+   case 'drawers.toggle':st.hidden=!st.hidden;if(st.hidden){st.focus='session';toast(`Drawers hidden: ${keysFor('drawers.toggle')} shows them`,'notice')}break;
+   case 'chrome.toggle':st.chrome=!st.chrome;if(st.hidden)toast(st.chrome?'Chrome on':'Chrome off','notice');break;
+   case 'bell.toggle':st.bell=!st.bell;toast(st.bell?'Bell on':'Bell off','notice');break;
+   case 'keys.list':return openOv('keys');
+   case 'web.composer':return openOv('composer');
+   case 'web.select':return openOv('copybox');
+   case 'web.font+':st.font++;term.options.fontSize=st.font;break;
+   case 'web.font-':st.font=Math.max(8,st.font-1);term.options.fontSize=st.font;break;
+  }
+  render();
+}
+function switchTo(i){closeOv(true);st.sel=i;st.hi=i;show()}
+
+// ---------------------------------------------------------------- overlays
+let ovEl=null,backEl=null,draft='';
+function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.overlay=null;st.ovKey=null;st.cap=null;if(!quiet)render()}
+function openOv(kind,opt){
+  closeOv(true);st.overlay=kind;st.focus='session';
+  const inFlow=V=='C'&&kind=='ann';     // C's annotations are an inspector beside the session, not over it
+  if(!inFlow){backEl=$('<div id="back"></div>');backEl.onmousedown=()=>closeOv();app.append(backEl)}  // web view rule: a click outside closes
+  ovEl=BUILD[kind](opt||{});ovEl.classList.add('ov',kind);ovEl.style.setProperty('--sc',colVar(cur().colour));
+  (inFlow?app.querySelector('.crow'):app).append(ovEl);
+  render();const f=ovEl.querySelector('[data-focus]')||ovEl.querySelector('input,textarea');if(f)f.focus();
+}
+const tabs=on=>V!='B'?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}</div>`;
+function listOv(html,items,rowHtml,onPick,onMove){
+  const el=$(`<div>${html}</div>`),q=el.querySelector('.q'),list=el.querySelector('.list');let idx=0,shown=[];
+  const fill=()=>{const w=q.value.toLowerCase();shown=items().filter(x=>x.text.toLowerCase().includes(w));idx=Math.min(idx,Math.max(0,shown.length-1));
+    list.innerHTML=shown.map((x,i)=>rowHtml(x,i==idx,i)).join('');const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'});if(onMove&&shown[idx])onMove(shown[idx],el)};
+  q.oninput=()=>{idx=0;fill()};
+  list.onclick=e=>{const r=e.target.closest('[data-i]');if(r)onPick(shown[+r.dataset.i],e)};
+  st.ovKey=(e,k)=>{if(k=='Down'){idx=Math.min(shown.length-1,idx+1);fill();return true}
+    if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
+    if(k=='Enter'){if(shown[idx])onPick(shown[idx],e);return true}
+    if(k=='Del'&&el.classList.contains('large')&&!q.value){st.hi=shown[idx].i;run('session.delete');return true}
+    return false};
+  el.fill=fill;setTimeout(fill);return el;
+}
+const BUILD={
+ palette(){return listOv(`${tabs('palette')}<input class="q" placeholder="Type a command"><div class="list"></div>`,
+   ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
+   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)?'un':''}" data-i="${i}"><span>${esc(x.text)}</span><span class="kk">${esc(unavailable(x.id)||keysFor(x.id))}</span></div>`,
+   x=>{closeOv(true);run(x.id);render()})},
+ large(){const wide=V!='B';
+   return listOv(`${tabs('large')}<input class="q" placeholder="Search sessions"><div class="split"><div class="list"></div>${wide?'<div class="pane"></div>':''}</div>`,
+   ()=>S.map((s,i)=>({i,s,text:labelText(s)+' '+s.status})),
+   (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="border-left:3px solid ${x.i==st.sel?colVar(x.s.colour):'transparent'}"><span>${stl(x.s)} &nbsp;<span style="color:${hi?'inherit':labVar(x.s.colour)}">${labelHtml(x.s)}</span></span><span class="kk" data-more>⋯</span></div>`,
+   (x,e)=>{if(e.target&&e.target.dataset&&'more' in e.target.dataset){st.hi=x.i;return openOv('ann',{i:x.i,field:'name'})}switchTo(x.i)},
+   (x,el)=>{st.hi=x.i;const p=el.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
+ keys(){
+   const el=$(`<div>${tabs('keys')}<h3>Key bindings</h3><div class="msg"></div><div class="list"></div></div>`),list=el.querySelector('.list'),msg=el.querySelector('.msg');let idx=0,note='';
+   const ro=st.touch;
+   const fill=()=>{
+     msg.innerHTML=st.cap?`<b>Press the new key for “${esc(cmdName(st.cap))}”.</b> Esc cancels. With Ctrl or Alt it becomes a direct key; alone, a key after the prefix.<br>If nothing happens, the browser or the OS kept that key and never showed it to this page: ${NEVER.join(', ')} are kept by every browser tab.`
+       :ro?'View only on a touch device.':(note||'Enter or a click changes a key. Prefix: '+PFX+'.');
+     list.innerHTML=CMDS.map((c,i)=>`<div class="it ${i==idx?'hi':''}" data-i="${i}"><span>${esc(c[1])}</span><span class="kk">${st.cap==c[0]?'press a key…':esc(keysFor(c[0])||'—')}</span></div>`).join('');
+     const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'})};
+   list.onclick=e=>{const r=e.target.closest('[data-i]');if(!r||ro)return;idx=+r.dataset.i;st.cap=CMDS[idx][0];fill()};
+   st.ovKey=(e,k)=>{
+     if(!st.cap){if(k=='Down'){idx=Math.min(CMDS.length-1,idx+1);fill();return true}if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
+       if(k=='Enter'&&!ro){st.cap=CMDS[idx][0];fill();return true}return false}
+     if(k=='Esc'){st.cap=null;fill();return true}
+     const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey}),direct=e.ctrlKey||e.altKey,map=direct?DIRECT:PREFIX;
+     if(id==PFX){note=`${PFX} is the prefix and cannot be a command's key.`;st.cap=null;fill();return true}
+     const was=map[id];for(const m of [map])for(const kk in m)if(m[kk]==st.cap)delete m[kk];
+     map[id]=st.cap;
+     note=`${cmdName(st.cap)}: ${direct?id:PFX+' then '+id}.`+(was&&was!=st.cap?` It was ${cmdName(was)}'s key, which now has none of that kind.`:'')
+       +(BROWSER[id]?` <b>${id} ${BROWSER[id]} in a browser; while the web view has focus it now runs this command instead.</b>`:'')
+       +(NEVER.includes(id)?` <b>${id} reached this page here, but a browser tab normally keeps it.</b>`:'');
+     st.cap=null;fill();render();return true};
+   setTimeout(fill);return el},
+ ann(o){const s=S[o.i];
+   const el=$(`<div><h3>annotations: ${labelHtml(s)}</h3><div class="form"><label>Name</label><input id="an" value="${esc(s.name)}"><label>Colour</label><div class="sw"></div><label>Note</label><textarea id="at" rows="4">${esc(s.note)}</textarea></div></div>`);
+   const sw=el.querySelector('.sw'),fillSw=()=>{sw.innerHTML=COLOURS.map(c=>`<button data-c="${c}" title="${c||'none'}" class="${c==s.colour?'on':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':'∅'}</button>`).join('')};fillSw();
+   sw.onclick=e=>{const b=e.target.closest('[data-c]');if(b){s.colour=b.dataset.c;fillSw();render()}};
+   el.querySelector('#an').oninput=e=>{s.name=e.target.value;render()};
+   el.querySelector('#at').oninput=e=>{s.note=e.target.value};
+   el.querySelector(o.field=='note'?'#at':o.field=='colour'?'.sw button':'#an').dataset.focus=1;
+   return el},
+ composer(){const el=$(`<div><h3>Compose</h3><textarea placeholder="Text to insert, without a trailing Enter"></textarea><div class="btns"><button class="big" data-x="c">Cancel</button><button class="big" data-x="i">Insert</button></div></div>`),ta=el.querySelector('textarea');ta.value=draft;
+   el.onclick=e=>{const x=e.target.dataset.x;if(!x)return;draft=x=='i'?'':ta.value;const v=ta.value;closeOv();if(x=='i'&&v)sendBytes(v.replace(/\n/g,'\r'))};return el},
+ copybox(){const b=term.buffer.active,lines=[];for(let i=0;i<b.length;i++)lines.push(b.getLine(i).translateToString(true));
+   const el=$(`<div><h3>Select and copy</h3><textarea readonly></textarea><div class="btns"><button class="big" data-x="c">Close</button><button class="big" data-x="k">Copy</button></div></div>`),ta=el.querySelector('textarea');ta.value=lines.join('\n').trimEnd();
+   setTimeout(()=>ta.scrollTop=ta.scrollHeight);
+   el.onclick=e=>{const x=e.target.dataset.x;if(!x)return;if(x=='k'){const t=ta.value.slice(ta.selectionStart,ta.selectionEnd)||ta.value;navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});toast(`Copied ${t.length} characters`,'notice')}closeOv()};return el},
+};
+function confirmBox(text,yes,fn){
+  closeOv(true);st.overlay='confirm';backEl=$('<div id="back"></div>');
+  ovEl=$(`<div class="ov confirm"><div>${esc(text)}</div><div class="btns"><button class="big" data-focus>Cancel</button><button class="big" style="border-color:var(--red);color:var(--red)">${yes}</button></div></div>`);
+  const [c,y]=ovEl.querySelectorAll('button');c.onclick=()=>closeOv();y.onclick=()=>{closeOv(true);fn()};
+  app.append(backEl,ovEl);c.focus();render();
+}
+function toast(text,kind,i){
+  const t=$(`<div class="toast ${kind||''}">${text}</div>`);
+  t.onclick=e=>{e.stopPropagation();t.remove();if(i!=null&&S[i]){if(S[i].status=='Needs attention')S[i].status='Running';switchTo(i)}};   // web view rule: a click jumps
+  tw.querySelector('#toasts').append(t);setTimeout(()=>t.remove(),7000);
+}
+function keyrow(){
+  const r=$('<div id="keyrow"></div>');
+  const keys=[['☰','palette'],'Esc','Tab','Ctrl','Alt','Left','Down','Up','Right','PgUp','PgDn','Home','End','Del',['Prefix','pfx'],['✎','web.composer'],['⧉','web.select'],['A−','web.font-'],['A+','web.font+']];
+  for(const x of keys){const k=Array.isArray(x)?x[0]:x,cmd=Array.isArray(x)?x[1]:null,b=$(`<button class="k" data-k="${k}">${k}</button>`);
+    b.onmousedown=e=>e.preventDefault();
+    b.onclick=()=>{if(k=='Ctrl'||k=='Alt'){st.mods[k]=(st.mods[k]+1)%3;return render()}
+      if(cmd=='pfx')return press(']',{Ctrl:true});if(cmd)return run(cmd);press(k,takeMods());render()};
+    r.append(b)}
+  return r;
+}
+const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''} ${i==st.hi&&st.focus=='drawer'?'hi':''}" data-sel="${i}" style="--rc:${s.colour?`var(--${s.colour})`:'var(--magenta)'};--rc2:${labVar(s.colour)}">${stl(s)}<span class="mach">${esc(s.machine||'')}</span>${s.name?`<div class="nm">${esc(s.name)}</div>`:''}<div class="tt">${esc(s.title)}</div></div>`).join('');
+
+// ---------------------------------------------------------------- the three layouts
+let renderVariant=()=>{};
+const LAYOUT={
+ // A: the TUI's shape. Status drawer (or bar) on top, a small sessions drawer that narrows the
+ // session, a large one that covers it, the palette under the drawer, annotations as the drawer grown.
+ A(){const top=$('<div id="top"></div>'),mid=$('<div class="mid"><div id="side"></div></div>'),side=mid.firstChild;mid.append(tw);app.append(top,mid,keyrow());
+   renderVariant=()=>{const s=cur();
+     app.classList.toggle('off',!st.chrome);app.classList.toggle('annopen',st.overlay=='ann');
+     top.className=st.chrome?'on':'bar';top.style.setProperty('--sc',colVar(s.colour));side.style.setProperty('--sc',colVar(s.colour));
+     const hint=`<span class="hint" data-run="palette">${esc(hintText())}</span>`;
+     top.innerHTML=st.chrome?`<div class="bt">${st.overlay=='ann'?`<span>annotations: ${labelHtml(s)}</span>`:lab()+hint}</div><div class="in">${slots()}</div>`:lab()+slots()+(st.overlay=='ann'?'':hint);
+     side.className=(st.drawer=='small'?'open ':'')+(st.focus=='drawer'?'focus':'');side.innerHTML=smallRows();
+     app.style.setProperty('--topH',(top.offsetHeight+(st.chrome?10:0))+'px')}},
+ // B: the phone layout (#241 variant B) on a wide screen: everything at the bottom, every panel
+ // a bottom sheet, one covering sessions list, no small drawer, no chrome.
+ B(){const strip=$('<div id="strip"></div>');app.append(tw,strip,keyrow());
+   renderVariant=()=>{const s=cur();strip.style.setProperty('--sc',colVar(s.colour));
+     strip.innerHTML=`<button class="k" data-run="sessions.large">☰ sessions</button><button class="k" data-run="palette">commands</button>${lab()}${slots()}`}},
+ // C: a desktop app. A permanent sessions sidebar that collapses to a rail, a header with a
+ // toolbar, the palette as a centred dialog, annotations as an inspector beside the session.
+ C(){const row=$('<div class="crow"><div id="side"></div><div class="ccol"><div id="top"></div></div></div>'),side=row.firstChild,col=row.lastChild,top=col.firstChild;
+   col.append(tw,keyrow());app.append(row);st.drawer='small';
+   renderVariant=()=>{const s=cur();app.classList.toggle('off',!st.chrome);
+     top.innerHTML=`${lab()}${slots()}<span class="tb"><button data-run="palette" title="${esc(keysFor('palette'))}">⌕ Commands</button><button data-run="web.composer">✎ Compose</button><button data-run="web.select">⧉ Copy</button><button data-run="web.font-">A−</button><button data-run="web.font+">A+</button><button data-run="keys.list">⌨ Keys</button></span>`;
+     const rail=st.drawer=='hidden';side.className=(rail?'rail ':'')+(st.focus=='drawer'?'focus':'');
+     side.innerHTML=rail?`<button data-run="sessions.focus" title="Show sessions" style="padding:8px">»</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
+       :`<div class="hd"><span>Sessions</span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-rail title="Collapse">«</button></span></div>`+smallRows()}},
+};
+app.addEventListener('click',e=>{
+  const r=e.target.closest('[data-run]');if(r)return run(r.dataset.run);
+  const o=e.target.closest('[data-ov]');if(o)return openOv(o.dataset.ov);
+  if(e.target.closest('[data-rail]')){st.drawer='hidden';st.focus='session';return render()}
+  const s=e.target.closest('[data-sel]');if(s)return switchTo(+s.dataset.sel);
+});
+function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur();
+  if(s.down)tw.append($('<div class="placeholder">No terminal content is available.</div>'));
+  else if(s.final)tw.append($('<div class="banner">The session has ended: read-only history</div>'));
+  else if(!s.ctl)tw.append($('<div class="placeholder"><div>Another monitor controls this session.</div><button class="big" data-run="session.take_control">Take control (T)</button></div>'))}
+function detect(){const mm=q=>matchMedia(q).matches,w=innerWidth;
+  return {width:w,'(pointer: coarse)':mm('(pointer: coarse)'),'(hover: none)':mm('(hover: none)'),'(any-pointer: fine)':mm('(any-pointer: fine)'),maxTouchPoints:navigator.maxTouchPoints,
+    'hardware key seen this visit':st.hw,
+    'rule 1, width >= 700':w>=700?'wide layout':'phone layout','rule 2, climon1: coarse and no hover':mm('(pointer: coarse) and (hover: none)')?'touch-primary: key row, view-only keys':'keyboard: no key row'}}
+function render(){
+  const s=cur();document.body.classList.toggle('touch',st.touch);app.classList.toggle('hid',st.hidden);
+  renderVariant();renderTermExtras();
+  document.title=labelText(s)+' — climon2 PROTOTYPE';
+  app.querySelectorAll('#keyrow .k').forEach(b=>{const m=st.mods[b.dataset.k];b.className='k'+(m?' m'+m:'')+(b.dataset.k=='Prefix'&&st.prefix?' m1':'')});
+  document.getElementById('tch').textContent=st.touch?'☝ touch':'⌨ keyboard';
+  (()=>{try{fit.fit()}catch(e){}st.size=term.cols+'x'+term.rows;
+    document.getElementById('state').textContent=JSON.stringify({variant:V+' '+NAMES[V],selected:labelText(s),session:st.size,state:{...st,ovKey:undefined},device:detect()},null,1)})();
+}
+// ---------------------------------------------------------------- prototype controls
+const order=['A','B','C'],go=d=>{location.search='?variant='+order[(order.indexOf(V)+d+3)%3]};
+document.getElementById('vl').textContent=V+': '+NAMES[V];
+document.getElementById('pv').onclick=()=>go(-1);document.getElementById('nx').onclick=()=>go(1);
+document.getElementById('tch').onclick=()=>{st.touch=!st.touch;render()};
+document.getElementById('zap').onclick=()=>{const i=S.findIndex((s,j)=>j!=st.sel&&!s.final&&!s.down);S[i].status='Needs attention';toast(labelHtml(S[i]),'attention',i);render()};
+document.getElementById('stb').onclick=()=>{const s=document.getElementById('state');s.style.display=s.style.display=='block'?'none':'block'};
+addEventListener('resize',render);
+(LAYOUT[V]||LAYOUT.A)();term.open(tw.querySelector('#term'));show();
+// ?do=a,b runs commands after load, for screenshots: ?variant=A&do=sessions.focus,palette
+setTimeout(()=>(new URLSearchParams(location.search).get('do')||'').split(',').filter(Boolean).forEach(c=>c.startsWith('key:')?document.dispatchEvent(new KeyboardEvent('keydown',{key:c.slice(4).split('+').pop(),ctrlKey:c.includes('Ctrl+'),altKey:c.includes('Alt+'),bubbles:true,cancelable:true})):c=='touch'?(st.touch=true,render()):c=='zap'?document.getElementById('zap').click():run(c)),100);
+</script>
+</body>
+</html>
