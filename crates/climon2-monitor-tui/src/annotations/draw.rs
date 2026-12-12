@@ -277,15 +277,15 @@ impl Editor {
         layout: &Layout,
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
-        let area = Rect::new(0, 0, buffer.area.width, layout.rows);
-        clear(look, layout, area, buffer);
+        let width = buffer.area.width;
+        clear(look, layout, width, buffer);
         let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
         if let Some(y) = layout.separator {
             rule(layout, y, line, buffer);
         }
         if let Some(y) = layout.edge {
-            let edge = Rect::new(0, y, area.width, 1);
-            buffer.set_stringn(0, y, "─".repeat(edge.width.into()), edge.width.into(), line);
+            let cells = usize::from(width);
+            buffer.set_stringn(0, y, "─".repeat(cells), cells, line);
         }
         if let (Some(y), Some(message)) = (layout.message, look.message) {
             let width = usize::from(layout.width);
@@ -443,27 +443,28 @@ fn cursor(
     })
 }
 
-/// Clears the editor's rows below the status drawer's or bar's own, on
-/// the tint with chrome off, and with chrome on draws the border's sides
-/// down them and its bottom on the last.
-fn clear(look: &Look<'_>, layout: &Layout, area: Rect, buffer: &mut Buffer) {
+/// Clears the editor's rows, `width` cells wide, below the status
+/// drawer's or bar's own, on the tint with chrome off, and with chrome on
+/// draws the border's sides down them and its bottom on the last.
+fn clear(look: &Look<'_>, layout: &Layout, width: u16, buffer: &mut Buffer) {
     let first = [1, 2][usize::from(layout.bordered)];
     let base = look
         .tint
         .filter(|_| !layout.bordered)
         .map_or(Style::reset(), |tint| Style::reset().bg(tint));
-    for y in first..area.bottom() {
-        buffer.set_stringn(0, y, " ".repeat(area.width.into()), area.width.into(), base);
+    let cells = usize::from(width);
+    for y in first..layout.rows {
+        buffer.set_stringn(0, y, " ".repeat(cells), cells, base);
     }
     if !layout.bordered {
         return;
     }
     let line = Style::new().fg(look.theme.colour(look.border));
     let border = ratatui::symbols::border::ROUNDED;
-    let inner = usize::from(area.width.saturating_sub(2));
-    for y in 1..area.bottom() {
+    let inner = usize::from(width.saturating_sub(2));
+    for y in 1..layout.rows {
         buffer.set_string(0, y, border.vertical_left, line);
-        buffer.set_string(area.width - 1, y, border.vertical_right, line);
+        buffer.set_string(width - 1, y, border.vertical_right, line);
     }
     let bottom = format!(
         "{}{}{}",
@@ -471,7 +472,7 @@ fn clear(look: &Look<'_>, layout: &Layout, area: Rect, buffer: &mut Buffer) {
         border.horizontal_bottom.repeat(inner),
         border.bottom_right
     );
-    buffer.set_stringn(0, area.bottom() - 1, bottom, area.width.into(), line);
+    buffer.set_stringn(0, layout.rows - 1, bottom, cells, line);
 }
 
 /// The separator across the fields' columns.
@@ -680,6 +681,66 @@ mod tests {
             assert_eq!(buffer[(1, y)].symbol(), " ", "row {y}");
             assert_eq!(buffer[(1, y)].bg, Color::Reset, "row {y}");
         }
+    }
+
+    /// The editor on `focus` for a session noted `note`, drawn with chrome
+    /// off and no tint on a host 20 cells wide and `rows` tall: its
+    /// layout, cells and cursor.
+    fn noted(rows: u16, note: &str, focus: Part) -> (Layout, Buffer, Option<HostCursor>) {
+        let values = Annotations {
+            note: climon2_monitor::annotations::Note::new(note.to_owned()),
+            ..Annotations::default()
+        };
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000e1".parse().unwrap(),
+        );
+        let editor = Editor::open(id, focus, &values);
+        let look = Look {
+            values: &values,
+            message: None,
+            theme: Theme::new(None),
+            tint: None,
+            border: Color::Reset,
+        };
+        let lines = editor.note_lines(&values);
+        let layout = Layout::new((20, rows), false, false, (false, lines, focus));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, layout.rows));
+        let cursor = editor.render(&look, &layout, &mut buffer);
+        (layout, buffer, cursor)
+    }
+
+    /// ANN-05 (pure supplement): a note the cursor is not in shows from
+    /// its first line, and with chrome off and no tint the `─` edge under
+    /// the editor spans the host from its first column.
+    #[test]
+    fn ann_05_an_unfocused_note_shows_from_its_first_line() {
+        let (layout, buffer, cursor) = noted(6, "first\nsecond", Part::Name);
+        assert_eq!(layout.note, Some((4, 1)));
+        assert_eq!(row(&buffer, 4), format!(" first{:14}", ""));
+        assert_eq!(cursor.map(|cursor| cursor.row), Some(1), "on the name");
+        let (layout, buffer, _) = noted(30, "first", Part::Name);
+        let edge = layout.edge.unwrap();
+        assert_eq!(row(&buffer, edge), "─".repeat(20));
+    }
+
+    /// ANN-05 (pure supplement): in a focused note longer than its rows
+    /// the view follows the cursor, which sits on its line and column,
+    /// at most the last cell of the row.
+    #[test]
+    fn ann_05_a_focused_note_follows_its_cursor() {
+        let note = "a\nb\nc\nabcdefghijklmnopqrstuvwxyz";
+        let (layout, buffer, cursor) = noted(14, note, Part::Note);
+        assert_eq!(layout.note, Some((4, 2)));
+        assert_eq!(row(&buffer, 4), format!(" c{:18}", ""));
+        assert_eq!(row(&buffer, 5), " abcdefghijklmnopq… ");
+        assert_eq!(
+            cursor,
+            Some(HostCursor {
+                column: 18,
+                row: 5,
+                style: 0
+            })
+        );
     }
 
     /// ANN-04 (pure supplement): a name draft longer than its room shows
