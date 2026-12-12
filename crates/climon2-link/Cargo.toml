@@ -23,18 +23,11 @@ hkdf = { version = "=0.13.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 sha2 = { version = "=0.11.2", default-features = false }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
-# The Noise framework for the pinned-key handshake and the units (#494). An
-# accepted risk (README.md). No default features: only X25519,
-# ChaCha20-Poly1305 and SHA-256 are built, and the crate's own source of
-# randomness is not.
-snow = { version = "=0.10.3", default-features = false, features = [
-    "use-chacha20poly1305",
-    "use-curve25519",
-    "use-sha2",
-] }
-
-[dev-dependencies]
-# ML-KEM-768 (FIPS 203), which the hybrid pinned-key handshake will take. Until
-# it does, only the test that holds this release to NIST's ACVP known answers
-# uses it (tests/ml_kem_acvp.rs).
-ml-kem = { version = "=0.3.7", default-features = false }
+# The pinned-key handshake and the units (#494, #919), which this crate
+# writes itself over these and the crates above (src/noise.rs). An accepted
+# risk (README.md). X25519, as clamped Montgomery multiplication.
+curve25519-dalek = { version = "=5.1.0", default-features = false }
+# ML-KEM-768 (FIPS 203), the handshake's second key exchange. It draws no
+# randomness: the caller's draws are its seed and its encapsulation
+# randomness. tests/ml_kem_acvp.rs holds it to NIST's ACVP known answers.
+ml-kem = { version = "=0.3.7", default-features = false, features = ["zeroize"] }

@@ -6,7 +6,7 @@
 use crate::backlog::Backlog;
 use crate::keys::{KEY_SIZE, PublicKey, StaticKey};
 use crate::liveness::Liveness;
-use crate::noise::{self, Initiator, Transport};
+use crate::noise::{self, INITIATION_SIZE, Initiator, REPLY_SIZE, Transport};
 use crate::opening::{Opening, Transcript};
 use crate::record::{
     CLOSE, HELLO, HELLO_MOST, Hello, HubClose, MonitorInstance, Reason, RelayClose,
@@ -17,10 +17,6 @@ use crate::unit::{Allowed, CONTROL, Fault, Received, Units};
 use crate::{Input, Output, Randomness, Time};
 use std::time::Duration;
 
-/// The size of a handshake initiation behind its length.
-const INITIATION_SIZE: usize = 96;
-/// The size of a handshake reply behind its length.
-const REPLY_SIZE: usize = 48;
 /// How long a relay allows from accepting a connection to receiving the hub
 /// monitor's Hello, and a hub monitor from dialling to receiving the
 /// relay's Hello or Close.
@@ -254,6 +250,11 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         }
         if !bytes.is_empty() {
             self.liveness.sent(now);
+        }
+        // The counter rule: an end that has sent its last unit ends the
+        // connection. It can send no Close.
+        if self.units.spent() && !self.over() {
+            self.cut_off();
         }
         bytes
     }
@@ -532,11 +533,11 @@ fn in_time<R: Run>(
     }
 }
 
-/// An ephemeral private key, drawn from the caller's randomness.
-fn ephemeral(randomness: &mut dyn Randomness) -> [u8; KEY_SIZE] {
-    let mut key = <[u8; KEY_SIZE]>::default();
-    randomness.fill(&mut key);
-    key
+/// One draw of `N` bytes from the caller's randomness: one `fill`.
+fn draw<const N: usize>(randomness: &mut dyn Randomness) -> [u8; N] {
+    let mut bytes = [0; N];
+    randomness.fill(&mut bytes);
+    bytes
 }
 
 /// What a hub monitor needs to link: its static key for this relay, the
@@ -615,16 +616,17 @@ impl HubRun {
     ) -> Output {
         let deadline = Time::since_start(dialled.elapsed().saturating_add(HELLO_WAIT));
         self.deadline = deadline;
-        let begun = Initiator::begin(
+        // The hub monitor's two draws, in this order: its X25519 ephemeral
+        // private key, then its ML-KEM key seed.
+        let ephemeral = draw::<KEY_SIZE>(randomness);
+        let seed = draw(randomness);
+        let (initiator, initiation) = Initiator::begin(
             transcript.as_bytes(),
             &self.own,
             &self.relay,
-            ephemeral(randomness),
-            &[],
+            ephemeral,
+            seed,
         );
-        let Some((initiator, initiation)) = begun else {
-            return self.fail();
-        };
         self.stage = HubStage::Replying(Box::new(initiator), Message(Vec::new()));
         Output {
             bytes: framed(&initiation),
@@ -672,7 +674,7 @@ impl HubRun {
 
     /// Completes the handshake with the relay's reply and sends Hello.
     fn finish(&mut self, initiator: Initiator, reply: &[u8], now: Time) -> Output {
-        let Some((_, transport)) = initiator.finish(reply) else {
+        let Some(transport) = initiator.finish(reply) else {
             return self.fail();
         };
         let mut conversation =
@@ -877,21 +879,27 @@ impl RelayRun {
     }
 
     /// Answers a whole handshake initiation: the reply to any message that
-    /// decrypts, whether or not its key is remembered.
+    /// decrypts and passes the key check, whether or not its key is
+    /// remembered.
     fn answer(
         &mut self,
         transcript: &Transcript,
         initiation: &[u8],
         randomness: &mut dyn Randomness,
     ) -> Output {
+        // The relay's two draws, in this order and before it reads the
+        // initiation: its X25519 ephemeral private key, then its
+        // encapsulation randomness. An initiation it rejects has used both.
+        let ephemeral = draw::<KEY_SIZE>(randomness);
+        let encapsulation = draw(randomness);
         let answered = noise::answer(
             transcript.as_bytes(),
             &self.identity,
-            ephemeral(randomness),
+            ephemeral,
+            encapsulation,
             initiation,
-            &[],
         );
-        let Some((_, answered)) = answered else {
+        let Some(answered) = answered else {
             return self.fail();
         };
         let role = Role::Relay {
