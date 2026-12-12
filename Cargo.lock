@@ -354,13 +354,17 @@ dependencies = [
 name = "climon2-link-peers"
 version = "0.1.0-rc.1"
 dependencies = [
+ "chacha20poly1305",
  "climon2-core",
  "climon2-embed",
  "climon2-link",
  "climon2-platform",
  "climon2-test-term",
+ "curve25519-dalek",
  "libc",
+ "ml-kem",
  "serde_json",
+ "sha2 0.11.2",
  "snow",
  "windows-sys 0.61.2",
 ]
