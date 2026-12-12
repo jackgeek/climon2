@@ -6,7 +6,7 @@
 //! `invalid_record` fails its connection; the value is never truncated.
 use climon2_core::wire::{Name, Note};
 use climon2_embed::instance::OPEN_ID;
-use climon2_link::client::{AnnotationText, Annotations, Answer, Data};
+use climon2_link::client::{AnnotationText, Annotations, Answer, Data, Response};
 
 /// The family whose records are checked here.
 const ANNOTATIONS: &str = "annotations-v1";
@@ -28,16 +28,26 @@ impl Checked {
     /// hub monitor checks; it is noted for the records after it.
     pub(super) fn admits(&mut self, data: &Data) -> bool {
         match data {
-            Data::Response(response) if response.request_id == OPEN_ID => {
-                self.selected = selects(&response.answer);
-            }
+            Data::Response(response) => self.answered(response),
             Data::InitialMetadata(_) => self.described = true,
-            Data::Annotations(values) => {
-                return self.selected && self.described && within_limits(values);
-            }
+            Data::Annotations(values) => return self.annotated(values),
             _ => {}
         }
         true
+    }
+
+    /// Notes whether monitor Open's `response` selected `annotations-v1`.
+    fn answered(&mut self, response: &Response) {
+        if response.request_id == OPEN_ID {
+            self.selected = selects(&response.answer);
+        }
+    }
+
+    /// Whether an Annotations record of `values` may come now: the family
+    /// was selected, Initial metadata has arrived, and its values are
+    /// within the limits.
+    fn annotated(&self, values: &Annotations) -> bool {
+        self.selected && self.described && within_limits(values)
     }
 }
 
