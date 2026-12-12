@@ -32,3 +32,9 @@ snow = { version = "=0.10.3", default-features = false, features = [
     "use-curve25519",
     "use-sha2",
 ] }
+
+[dev-dependencies]
+# ML-KEM-768 (FIPS 203), which the hybrid pinned-key handshake will take. Until
+# it does, only the test that holds this release to NIST's ACVP known answers
+# uses it (tests/ml_kem_acvp.rs).
+ml-kem = { version = "=0.3.7", default-features = false }

@@ -1,8 +1,9 @@
 //! The pinned-key handshake at the Link layer (#494): Noise `IK` bound to
 //! the opening exchange, then Hello each way. The expected bytes come from
 //! the protocol pages and from climon2's frozen vector, which an
-//! independent implementation of the Noise pattern computed
-//! (`vectors/noise_ik.py`), not the crate under test.
+//! independent implementation of the Noise pattern computed, not the crate
+//! under test. `vectors/handshake_reference.py` has replaced that script
+//! and computes the hybrid handshake's vectors, which these become.
 
 mod samples;
 mod support;
@@ -95,7 +96,7 @@ fn sec_08_a_link_connection_gives_climon2s_frozen_bytes() {
 
 /// REV-07: the handshake transcript is this frozen vector, and every
 /// refusal transcript and the short link start with its handshake, so
-/// their handshake bytes were computed by `vectors/noise_ik.py`.
+/// their handshake bytes were computed by the same independent script.
 #[test]
 fn rev_07_the_link_transcripts_hold_the_frozen_handshake() {
     let from_hub = [

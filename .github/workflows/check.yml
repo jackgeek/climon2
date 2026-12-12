@@ -120,6 +120,12 @@ jobs:
       - uses: ./.github/actions/controlled-bash
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
+      # SEC-08: the independent reference reproduces the published Noise
+      # vector and NIST's ML-KEM-768 cases, and the frozen vector file is
+      # byte for byte what it computes.
+      - name: Check the pinned-key handshake's reference and frozen vectors
+        if: runner.os == 'Linux'
+        run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
       - name: Run formatting, lint and real-terminal tests
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence

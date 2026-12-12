@@ -550,6 +550,9 @@ const LINK_ALLOWLIST: &[&str] = &[
     // and the units. The link crate builds it without default features, so
     // it brings no source of randomness: the caller's randomness reaches it.
     "snow",
+    // The hybrid pinned-key handshake: ML-KEM-768 of FIPS 203. Until the
+    // handshake takes it, only the test against NIST's known answers does.
+    "ml-kem",
 ];
 
 /// The modules of the standard library the link code never names (ONE-01).
