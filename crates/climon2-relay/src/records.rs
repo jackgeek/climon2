@@ -14,9 +14,10 @@ use climon2_core::{
 };
 use climon2_embed::instance::{slice, text};
 use climon2_link::client::{
-    AnnotationText, Annotations, AvailableProgress, AvailableStatus, Barrier, Clipboard, CommandResult, Data, Display, Error,
-    Event, Final, Geometry, GeometryChange, Granted, Metadata, Notification, OptionalCommand,
-    OptionalText, Progress, Response, Restoration, Revoked, Status, Title,
+    AnnotationText, Annotations, AvailableProgress, AvailableStatus, Barrier, Clipboard,
+    CommandResult, Data, Display, Error, Event, Final, Geometry, GeometryChange, Granted, Metadata,
+    Notification, OptionalCommand, OptionalText, Progress, Response, Restoration, Revoked, Status,
+    Title,
 };
 pub(crate) use requests::submitted;
 

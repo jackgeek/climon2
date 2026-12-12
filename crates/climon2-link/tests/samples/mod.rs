@@ -9,11 +9,11 @@
 
 use crate::wire::{self, SECOND, StandIn, hex, hub_end, hub_key, relay_end, relay_key, step};
 use climon2_link::client::{
-    AnnotationText, Annotations, Answer, Arguments, Authority, AuthorityResult, AvailableProgress, AvailableStatus, Barrier,
-    Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag, FlagResult, Geometry,
-    GeometryChange, Granted, Input, Metadata, Notification, Open, Opened, OptionalCommand,
-    OptionalText, Progress, Request, Resize, Restoration, Revoked, SetAnnotations, Status,
-    Termination, Title,
+    AnnotationText, Annotations, Answer, Arguments, Authority, AuthorityResult, AvailableProgress,
+    AvailableStatus, Barrier, Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag,
+    FlagResult, Geometry, GeometryChange, Granted, Input, Metadata, Notification, Open, Opened,
+    OptionalCommand, OptionalText, Progress, Request, Resize, Restoration, Revoked, SetAnnotations,
+    Status, Termination, Title,
 };
 use climon2_link::{
     Advertisement, HubEnd, HubRecord, HubStream, Input as Step, Link, OpenStream, RelayEnd,

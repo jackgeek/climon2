@@ -384,7 +384,10 @@ mod tests {
         }));
         let held = submitted(&annotate);
         let native = *held.request();
-        assert_eq!((native.tag, native.request_id), (native::SET_ANNOTATIONS, 9));
+        assert_eq!(
+            (native.tag, native.request_id),
+            (native::SET_ANNOTATIONS, 9)
+        );
         let set = unsafe { native.args.set_annotations };
         assert_eq!((set.fields, set.color), (5, 3));
         assert_eq!(copied(set.name), b"api");

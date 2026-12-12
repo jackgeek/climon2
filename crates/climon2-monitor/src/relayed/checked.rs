@@ -99,12 +99,12 @@ mod tests {
     use crate::registry::ClientEvent;
     use climon2_core::{SessionId, native};
     use climon2_embed::instance::{Drain, Instance, Stop};
+    use climon2_link::client::{
+        AvailableProgress, AvailableStatus, CommandResult, Error, Metadata, Opened,
+        OptionalCommand, OptionalText, Progress, Response, Status, Title,
+    };
     use climon2_link::{HubRecord, RelayStream, StreamOpened, client::Event};
     use std::sync::{Arc, Mutex};
-    use climon2_link::client::{
-        AvailableProgress, AvailableStatus, CommandResult, Error, Metadata, OptionalCommand,
-        OptionalText, Opened, Progress, Response, Status, Title,
-    };
 
     fn opened(selected: &[&str]) -> Data {
         response(
@@ -218,21 +218,54 @@ mod tests {
     fn hos_06_values_outside_the_limits_are_refused() {
         let note = "n".repeat(4_097);
         let refused = [
-            ("a long name", annotations(0, value(1, "n".repeat(65).as_bytes()), absent())),
+            (
+                "a long name",
+                annotations(0, value(1, "n".repeat(65).as_bytes()), absent()),
+            ),
             ("an empty name", annotations(0, value(1, b""), absent())),
             ("an empty note", annotations(0, absent(), value(1, b""))),
-            ("a long note", annotations(0, absent(), value(1, note.as_bytes()))),
-            ("an escape in the name", annotations(0, value(1, b"a\x1b[2J"), absent())),
-            ("a tab in the name", annotations(0, value(1, b"a\tb"), absent())),
-            ("a C1 in the name", annotations(0, value(1, "a\u{9b}".as_bytes()), absent())),
-            ("an escape in the note", annotations(0, absent(), value(1, b"a\x1b]0;x\x07"))),
-            ("a return in the note", annotations(0, absent(), value(1, b"a\rb"))),
+            (
+                "a long note",
+                annotations(0, absent(), value(1, note.as_bytes())),
+            ),
+            (
+                "an escape in the name",
+                annotations(0, value(1, b"a\x1b[2J"), absent()),
+            ),
+            (
+                "a tab in the name",
+                annotations(0, value(1, b"a\tb"), absent()),
+            ),
+            (
+                "a C1 in the name",
+                annotations(0, value(1, "a\u{9b}".as_bytes()), absent()),
+            ),
+            (
+                "an escape in the note",
+                annotations(0, absent(), value(1, b"a\x1b]0;x\x07")),
+            ),
+            (
+                "a return in the note",
+                annotations(0, absent(), value(1, b"a\rb")),
+            ),
             ("colour 15", annotations(15, absent(), absent())),
             ("present 2", annotations(0, value(2, b"api"), absent())),
-            ("an absent name with a value", annotations(0, value(0, b"api"), absent())),
-            ("an absent note with a value", annotations(0, absent(), value(0, b"x"))),
-            ("a name not UTF-8", annotations(0, value(1, b"a\xff"), absent())),
-            ("a note not UTF-8", annotations(0, absent(), value(1, b"\xc3"))),
+            (
+                "an absent name with a value",
+                annotations(0, value(0, b"api"), absent()),
+            ),
+            (
+                "an absent note with a value",
+                annotations(0, absent(), value(0, b"x")),
+            ),
+            (
+                "a name not UTF-8",
+                annotations(0, value(1, b"a\xff"), absent()),
+            ),
+            (
+                "a note not UTF-8",
+                annotations(0, absent(), value(1, b"\xc3")),
+            ),
         ];
         for (what, record) in refused {
             assert!(!described().admits(&record), "{what}");
@@ -265,7 +298,10 @@ mod tests {
 
         let mut other = described();
         assert!(other.admits(&response(7, Answer::Annotations(1))));
-        assert!(other.admits(&valid), "another request's answer changes nothing");
+        assert!(
+            other.admits(&valid),
+            "another request's answer changes nothing"
+        );
     }
 
     /// What the reader makes of a record here: its tag.
@@ -343,7 +379,11 @@ mod tests {
         heard(&relayed, connection, metadata());
         let valid = annotations(6, value(1, b"api"), absent());
         heard(&relayed, connection, valid);
-        let read = [native::RESPONSE, native::INITIAL_METADATA, native::ANNOTATIONS];
+        let read = [
+            native::RESPONSE,
+            native::INITIAL_METADATA,
+            native::ANNOTATIONS,
+        ];
         assert_eq!(drained(&remote), read.map(|tag| tag.to_string()));
         assert_eq!(relayed.outgoing().len(), 3, "three credits");
         assert!(relayed.violations().is_empty());

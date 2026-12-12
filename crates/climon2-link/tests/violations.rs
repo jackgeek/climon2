@@ -450,6 +450,9 @@ fn hos_06_the_hub_monitor_may_end_a_stream_whose_content_breaks_a_rule() {
     hub.violate(7);
     let output = step(&mut hub, LATER, Input::Tick);
     assert!(output.bytes.is_empty() && !output.close);
-    assert!(hub.violations().is_empty(), "an ended stream and one never begun");
+    assert!(
+        hub.violations().is_empty(),
+        "an ended stream and one never begun"
+    );
     assert!(matches!(hub.link(), Link::Established(_)));
 }

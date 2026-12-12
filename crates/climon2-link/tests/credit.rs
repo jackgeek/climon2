@@ -78,7 +78,9 @@ fn relay_with_credit(credit: u32) -> (RelayEnd, StandIn) {
         .send(&from_relay(1, samples::stream_opened()))
         .expect("Stream opened");
     let spent = (LEAST_CREDIT - credit) as usize;
-    relay.send(&display(spent - 29)).expect("the spending event");
+    relay
+        .send(&display(spent - 29))
+        .expect("the spending event");
     let output = step(&mut relay, LATER, Input::Tick);
     assert!(stand_in.open(&output.bytes).len() >= 2, "opened and spent");
     (relay, stand_in)

@@ -7,8 +7,8 @@ mod requests;
 
 use climon2_core::native::{self, Bytes};
 use climon2_link::client::{
-    AnnotationText, Answer, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry, OptionalCommand,
-    OptionalText, Progress, Status, Title,
+    AnnotationText, Answer, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry,
+    OptionalCommand, OptionalText, Progress, Status, Title,
 };
 use std::ptr;
 
@@ -334,8 +334,8 @@ mod tests {
     //! of the protocol's record pages and the native header (#480).
     use super::*;
     use climon2_link::client::{
-        AnnotationText, Annotations, AvailableProgress, Clipboard, Display, Final, GeometryChange, Granted, Metadata,
-        Notification, Restoration, Revoked,
+        AnnotationText, Annotations, AvailableProgress, Clipboard, Display, Final, GeometryChange,
+        Granted, Metadata, Notification, Restoration, Revoked,
     };
 
     fn bytes(bytes: Bytes) -> String {

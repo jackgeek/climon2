@@ -42,7 +42,10 @@ fn set_annotations(change: &Change) -> SetAnnotations {
     let bytes = |text: Option<&str>| text.unwrap_or_default().as_bytes().to_vec();
     SetAnnotations {
         fields,
-        color: change.color().flatten().map_or(native::COLOR_NONE, Color::number),
+        color: change
+            .color()
+            .flatten()
+            .map_or(native::COLOR_NONE, Color::number),
         name: bytes(change.name().flatten().map(Name::as_str)),
         note: bytes(change.note().flatten().map(Note::as_str)),
     }
