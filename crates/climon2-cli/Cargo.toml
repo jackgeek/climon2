@@ -28,6 +28,8 @@ climon2-test-term = { path = "../climon2-test-term" }
 climon2-link-peers = { path = "../climon2-link-peers" }
 # Only to work out a relay's key fingerprint independently of the link code.
 sha2.workspace = true
+# Writes the configurations tests build as values (#849).
+toml = "1.2.3"
 
 [lints]
 workspace = true

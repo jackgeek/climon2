@@ -180,8 +180,8 @@ fn pull_requests_never_qualify() {
 
 /// #319: the Windows Dist job builds the zip on `windows-2025`. Unlike the
 /// Windows Test and Quality jobs it does not wait for the Windows scope, so
-/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links pull
-/// request that runs no Windows job (#488, #544) does.
+/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links or TUI
+/// redo pull request that runs no Windows job (#488, #544, #845) does.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -219,10 +219,12 @@ fn the_platforms_job_asks_the_platforms_script() {
     ] {
         assert!(platforms.contains(&line), "{line}: {platforms:#?}");
     }
-    assert!(
-        !check.contains("monitor-links"),
-        "the script alone names the feature's branches"
-    );
+    for feature in ["monitor-links", "monitor-ui-redo"] {
+        assert!(
+            !check.contains(feature),
+            "the script alone names the {feature} feature's branches"
+        );
+    }
     // The Windows Test, Quality and Archive jobs need the scope, so they skip with it.
     for name in ["windows-scope", "windows-dist"] {
         let lines = job(&check, name);
@@ -903,10 +905,12 @@ fn the_base_job_asks_the_scope_script() {
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
     }
-    assert!(
-        !quality.contains("monitor-links"),
-        "the script alone names the feature's branches"
-    );
+    for feature in ["monitor-links", "monitor-ui-redo"] {
+        assert!(
+            !quality.contains(feature),
+            "the script alone names the {feature} feature's branches"
+        );
+    }
 }
 
 /// #442: the look-up requires every gate job by the name quality.yml gives it,

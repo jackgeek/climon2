@@ -79,14 +79,14 @@ pub fn hub_end(own: StaticKey, relay: PublicKey) -> HubEnd {
 
 /// The Hello of the relays of most tests: the smallest ceiling allowed.
 pub fn relay_hello() -> Hello {
-    Hello::new("2.5.1", "forge", 4_096).expect("a valid Hello")
+    Hello::new("2.5.1", "forge", 16_384).expect("a valid Hello")
 }
 
 /// That Hello's record, tag included: a relay's monitor instance is 16
 /// zero bytes.
 pub fn relay_hello_record() -> Vec<u8> {
     [
-        &b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0"[..],
+        &b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x40\0"[..],
         &[0; 16],
     ]
     .concat()

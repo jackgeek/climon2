@@ -88,7 +88,7 @@ the implementation obligations below.
 ## Configuration and communication of limits
 
 Operational settings live in the existing
-[climon2-home](../../../../GLOSSARY.md#installation) [JSONC](../../protocol/TERMS.md#jsonc)
+[climon2-home](../../../../GLOSSARY.md#installation) [TOML](../../protocol/TERMS.md#toml)
 configuration, under `monitor.limits`. Read and validate one snapshot before
 changing the [host](../../../../GLOSSARY.md#sessions) terminal. No live reload is implied.
 Tables below name fields relative to `monitor.limits`; omitted fields use their
@@ -431,6 +431,30 @@ the completed notification must also fit its text and metadata-record ceilings.
 Charge serialized daemon parsing allocations to the client budget; this does not
 prescribe a serialized monitor-client parser.
 
+## Annotations
+
+**Status: implemented in the session daemon and the client library
+([#607](https://github.com/jackgeek/climon2/issues/607),
+[#850](https://github.com/jackgeek/climon2/issues/850)).** A session's
+[annotations](../../../../GLOSSARY.md#annotations) have fixed bounds, the same
+in every release and not configurable:
+
+| Value | Bound |
+|---|---:|
+| Name | 64 [Unicode scalar values](../../protocol/TERMS.md#unicode-scalar-value), so at most 256 [UTF-8](../../protocol/TERMS.md#unicode-and-utf-8) bytes |
+| Note | 4096 UTF-8 bytes |
+| [Annotations changed](../../protocol/daemon-client/event-annotations-changed.md) body | 8494 bytes |
+
+The event body limit is the worst case. A full name and note that need no
+escaping take 4,398 bytes; 8,494 bytes is reached when
+[JSON](../../protocol/TERMS.md#json) doubles every quote, backslash, line
+feed and tab of a full note. A value over its bound is rejected, never
+clamped or truncated. Annotations travel in their own record, never inside
+Initial metadata, so they add nothing to that record, and every annotations
+record fits the default `payload.metadata_record_bytes` alone. The session
+daemon and the client library never log annotation values, as they never
+log titles.
+
 ## Discovery, loading and start scheduling
 
 | Field | Default |
@@ -611,7 +635,7 @@ Budgeting does not invent plugin configuration or alter the detector machines.
 A [relay](../../../../GLOSSARY.md#monitor-links) is the program `c2 relay`
 runs so that a hub monitor on another machine can reach this machine's
 sessions; the [monitor link behaviour](../monitor-link/README.md) describes
-it. It reads its own `relay.limits` section of the same `config.jsonc`
+it. It reads its own `relay.limits` section of the same `config.toml`
 ([#514](https://github.com/jackgeek/climon2/issues/514); resolution
 [#412](https://github.com/jackgeek/climon2/issues/412), items 5 to 8). Each
 machine governs its own resources: neither end sends the other a limit, and
@@ -627,10 +651,17 @@ the one number a link states is the largest record each end accepts, its own
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
-| `payload` | every field | `wire_frame_bytes` must be at least 4096, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
+| `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
 | `scheduling` | every field | None. |
 | `discovery` | every field | None. |
 | `deadlines` | every field | None. |
+
+The least record ceiling, and the least first credit of a session stream,
+are 16,384 bytes, so every link carries the largest annotations record,
+8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). The hub monitor
+credits each stream its whole `queues.event_bytes`, so it also refuses a
+`monitor.limits.queues.event_bytes` below 16384 at start.
 
 The relay has no terminal models, history or interface of the monitor's
 kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,

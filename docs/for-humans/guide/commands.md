@@ -246,8 +246,7 @@ This session is being viewed elsewhere.
 Press Ctrl+T to take control
 ```
 
-Press the take-control key (Ctrl+T) in a placeholder to take control. If
-`take_control_key` is `null`, the placeholder shows only its first line. Other
+Press the take-control key (Ctrl+T) in a placeholder to take control. Other
 keys typed in a placeholder are thrown away, and the escape prefix still
 detaches. When you are in control, Ctrl+T goes to your command as usual.
 

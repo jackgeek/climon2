@@ -1,0 +1,193 @@
+//! The permanent top row: a selected session's label, status, control, key
+//! mode and hint, or why nothing is shown.
+use super::*;
+
+/// The top row's error slot: prefix+j's `notice` while it shows (owner
+/// decision on #114), otherwise the session's own error, otherwise, while
+/// the initial collection's late sessions still start, that discovery is
+/// incomplete (owner decision, 2026-11-16).
+pub(crate) fn error<'a>(
+    notice: Option<&'a str>,
+    own: Option<&'a str>,
+    late: bool,
+) -> Option<&'a str> {
+    notice.or(own).or(late.then_some(LATE_INCOMPLETE))
+}
+
+/// The reversed top row: `text` from the left, clipped by display cell.
+pub(super) fn top_row(buffer: &mut Buffer, top: Rect, text: &str) {
+    let style = Style::new().reversed();
+    buffer.set_string(top.x, top.y, " ".repeat(top.width.into()), style);
+    buffer.set_stringn(top.x, top.y, text, top.width.into(), style);
+}
+
+/// The key mode's name in the status drawer (KEY-06).
+pub(super) fn mode_name(mode: KeyMode) -> &'static str {
+    match mode {
+        KeyMode::Direct => "Direct",
+        KeyMode::Prefixed => "Prefixed",
+    }
+}
+
+/// The label the status drawer shows: a remote session's starts with its
+/// `machine` and `: ` (chrome.md, "The top border").
+pub(crate) fn labelled(machine: Option<&str>, label: &str) -> String {
+    machine.map_or_else(|| label.to_owned(), |machine| format!("{machine}: {label}"))
+}
+
+/// A session's label with its name (#861; chrome.md, "The top border"):
+/// `name • title`, or the title alone for an unnamed session.
+pub(crate) fn named(
+    annotations: &climon2_monitor::annotations::Annotations,
+    label: &str,
+) -> String {
+    annotations.name.as_ref().map_or_else(
+        || label.to_owned(),
+        |name| format!("{} \u{2022} {label}", name.as_str()),
+    )
+}
+
+/// The control slot (chrome.md, "In each monitor state"): `History` while
+/// scrolled back, blank for a session not connected or ended, otherwise
+/// the control held.
+pub(super) fn control_slot<'a>(session: &Session<'a>) -> &'a str {
+    let shown = control(session);
+    let inactive = matches!(session.canvas, Canvas::NoContent(..) | Canvas::Retained(..))
+        || session.control == climon2_monitor::Control::Ended.label();
+    if inactive && shown != HISTORY {
+        ""
+    } else {
+        shown
+    }
+}
+
+/// The control slot: `History` while the canvas is scrolled back into the
+/// session's history, otherwise the control held.
+fn control<'a>(session: &Session<'a>) -> &'a str {
+    let scrolled = session
+        .canvas
+        .painted()
+        .is_some_and(|view| view.scrolled() > 0);
+    if scrolled { HISTORY } else { session.control }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{id, model};
+    use super::*;
+    const EMPTY: climon2_monitor::annotations::Annotations =
+        climon2_monitor::annotations::Annotations {
+            name: None,
+            color: None,
+            note: None,
+        };
+    use climon2_monitor::{Control, SessionState};
+    use climon2_vt::Model;
+
+    fn session<'a>(id: &'a SessionAt, control: &'a str, canvas: Canvas<'a>) -> Session<'a> {
+        Session {
+            id,
+            label: "vim",
+            annotations: &EMPTY,
+            status: "Running",
+            state: SessionState::Running,
+            control,
+            error: None,
+            canvas,
+        }
+    }
+
+    /// CHR-01 (pure supplement; chrome.md, "In each monitor state"): the
+    /// control slot shows the control held while acquiring, restoring,
+    /// controlling or on the placeholder, `History` once scrolled back, and
+    /// is blank for a session not connected, its retained history or a
+    /// final one.
+    #[test]
+    fn chr_01_the_control_slot_is_blank_unless_the_session_is_connected() {
+        fn shown(control: &str, canvas: Canvas<'_>) -> String {
+            control_slot(&session(&id(), control, canvas)).to_owned()
+        }
+        let mut model = model(4, 1, b"a\r\nb");
+        for control in [Control::Acquiring, Control::Restoring, Control::Controlling] {
+            assert_eq!(shown(control.label(), Canvas::Nothing), control.label());
+        }
+        let placeholder = Canvas::Placeholder(Placeholder::NotControlled);
+        assert_eq!(shown("Not controlling", placeholder), "Not controlling");
+        assert_eq!(
+            shown("Not controlling", Canvas::NoContent("Starting", None)),
+            ""
+        );
+        assert_eq!(
+            shown("Not controlling", Canvas::Retained(model.view(), None)),
+            ""
+        );
+        assert_eq!(
+            shown(Control::Ended.label(), Canvas::View(model.view())),
+            ""
+        );
+        model.scroll(1);
+        assert_eq!(
+            shown("Not controlling", Canvas::Retained(model.view(), None)),
+            HISTORY
+        );
+        assert_eq!(
+            shown(Control::Ended.label(), Canvas::View(model.view())),
+            HISTORY
+        );
+    }
+
+    /// CHR-01 and LNK-09 (pure supplement): a remote session's label starts
+    /// with its machine; a local one's has none.
+    #[test]
+    fn a_remote_sessions_label_starts_with_its_machine() {
+        assert_eq!(
+            labelled(Some("laptop"), "web • npm run dev"),
+            "laptop: web • npm run dev"
+        );
+        assert_eq!(labelled(None, "vim"), "vim");
+    }
+
+    /// The owner's decision of 2026-11-16 on #266 (pure supplement): while
+    /// the initial collection's late sessions still start, the top row's
+    /// error slot says discovery is incomplete with a row selected too,
+    /// unless the session has its own error, which it never hides.
+    /// Prefix+j's notice shows there first while it shows (NOT-03, owner
+    /// decision on #114).
+    #[test]
+    fn a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own() {
+        let late = "Discovery incomplete: some sessions are still starting";
+        assert_eq!(error(None, None, false), None);
+        assert_eq!(error(None, None, true), Some(late));
+        assert_eq!(error(None, Some("timed out"), true), Some("timed out"));
+        assert_eq!(error(None, Some("timed out"), false), Some("timed out"));
+        let notice = "No sessions need attention";
+        assert_eq!(error(Some(notice), Some("timed out"), true), Some(notice));
+        assert_eq!(error(Some(notice), None, false), Some(notice));
+    }
+
+    /// TRM-05 (pure supplement; owner decision on #112): while the canvas is
+    /// scrolled back into history the control slot says `History`; live, it
+    /// says the control held.
+    #[test]
+    fn while_scrolled_back_the_control_slot_says_history() {
+        let mut model = model(4, 1, b"a\r\nb");
+        let id = id();
+        let slot = |model: &Model| {
+            let view = model.view();
+            let session = Session {
+                id: &id,
+                label: "",
+                annotations: &EMPTY,
+                status: "",
+                state: SessionState::Idle,
+                control: "Controlling",
+                error: None,
+                canvas: Canvas::View(view),
+            };
+            control(&session).to_owned()
+        };
+        assert_eq!(slot(&model), "Controlling");
+        model.scroll(1);
+        assert_eq!(slot(&model), "History");
+    }
+}

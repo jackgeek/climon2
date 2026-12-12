@@ -3,6 +3,8 @@
 //! standalone Kills, their requests, their control and terminal records and
 //! their core metadata: the title, the effective status, notifications and
 //! progress.
+mod annotations;
+
 use super::{Session, delivery::Delivery};
 use crate::{
     connection::{Connection, frame_limit},
@@ -42,26 +44,26 @@ const EMPTY_INPUT: &str = "Input carries no bytes";
 const CLEANUP_INCOMPLETE: &str = "the session's termination or cleanup did not complete";
 
 /// What hello advertises: only the families this daemon implements, Break's
-/// only where its platform has Ctrl+Break (#326).
+/// only where its platform has Ctrl+Break (#326), less any it withholds
+/// (#943).
 pub(super) fn advertisement() -> Advertisement {
     let limits = FrameLimits {
         max_request_frame_bytes: frame_limit(),
         max_server_frame_bytes: frame_limit(),
     };
-    Advertisement::new(
-        [
-            Family::MonitorV1,
-            Family::TitleV1,
-            Family::StatusV1,
-            Family::NotificationV1,
-            Family::ProgressV1,
-            Family::FocusV1,
-            Family::ClipboardV1,
-        ]
-        .into_iter()
-        .chain(crate::pty::BREAK),
-        limits,
-    )
+    let families = [
+        Family::MonitorV1,
+        Family::TitleV1,
+        Family::StatusV1,
+        Family::NotificationV1,
+        Family::ProgressV1,
+        Family::FocusV1,
+        Family::ClipboardV1,
+        Family::AnnotationsV1,
+    ]
+    .into_iter()
+    .chain(crate::pty::BREAK);
+    Advertisement::new(crate::withheld::offered(families), limits)
 }
 
 /// A revision-1 connection after its successful Open: the families it
@@ -177,6 +179,13 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         match request {
             Request::SetViewing(viewing) => self.set_viewing(id, viewing),
             Request::Acknowledge(acknowledge) => self.acknowledge(id, acknowledge),
+            other => self.annotations_request(id, other),
+        }
+    }
+
+    fn annotations_request(&mut self, id: u64, request: Request) {
+        match request {
+            Request::SetAnnotations(request) => self.set_annotations(id, &request),
             Request::Open(_)
             | Request::Leave(_)
             | Request::Acquire(_)
@@ -185,7 +194,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             | Request::Input(_)
             | Request::Resize(_)
             | Request::Focus(_)
-            | Request::Break(_) => unreachable!("dispatched earlier in the chain"),
+            | Request::Break(_)
+            | Request::SetViewing(_)
+            | Request::Acknowledge(_) => unreachable!("dispatched earlier in the chain"),
         }
     }
 
@@ -327,6 +338,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.respond(id, request_id, Outcome::Ok(success));
         let metadata = initial_metadata(title, status, progress, self.command_result.clone());
         self.send_wire(id, &metadata.to_frame());
+        self.initial_annotations(id);
     }
 
     /// Leave removes the role in one step and reports whether an attachment

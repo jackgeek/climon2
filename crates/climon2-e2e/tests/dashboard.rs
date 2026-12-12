@@ -13,12 +13,17 @@ mod support;
 
 use support::{
     Package,
-    pair::{RelayHome, fingerprint, host_name, hub_monitor, leave, links_file, pair},
+    pair::{RelayHome, fingerprint, host_name, hub_monitor, leave, links_file, pair, says},
 };
 
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// What forgetting does, as the forget boxes say it.
 const FORGETTING: &str = "Forgetting closes its link now. It needs a new PIN to pair again.";
+/// How the hub monitor's log says a relay forgot it.
+const NOT_PAIRED: &str = "why=\"the relay no longer remembers this monitor\"";
+/// The lines one dial answered "not paired" gives the hub monitor's log:
+/// how its link ended, and that the relay is not dialled again.
+const ONE_DIAL: usize = 2;
 
 /// Today in UTC, as `2026-11-28`.
 fn today() -> String {
@@ -91,6 +96,10 @@ fn rly_05_stop_asks_while_linked_and_forgetting_closes_the_link() {
     relay.wait_for("│None yet: p pairs a hub monitor");
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert!(remembered["hub_monitors"].as_array().unwrap().is_empty());
+    // The hub monitor has heard its link end before it is asked to leave:
+    // one asked first would judge the departure of a client the forget
+    // ended (#947), as log_03 and home_11 wait for the cut.
+    says(&hub, "monitor", NOT_PAIRED, ONE_DIAL);
     leave(monitor);
     relay.stop();
     hub.assert_clean();

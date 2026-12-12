@@ -47,7 +47,7 @@ const RELAYED: &str = "/bin/bash -c until";
 const LEAVE_CONFIRMED: u32 = 2;
 
 fn relay_limits(limits: Value) -> String {
-    json!({"relay": {"limits": limits}}).to_string()
+    toml::to_string(&json!({"relay": {"limits": limits}})).unwrap()
 }
 
 /// The contents of every general log of `package` whose name starts with

@@ -13,7 +13,9 @@
 //! streams and drains them. Its one notifier is raised while any of its
 //! streams has something to drain, so a relay's streams cost the monitor
 //! no descriptor of their own (resolution #412, item 2).
+mod checked;
 mod inert;
+mod loss;
 mod record;
 
 use crate::registry::ClientEvent;
@@ -29,6 +31,10 @@ use climon2_link::{
     client::{self, Arguments, Event},
 };
 use climon2_platform::notifier::Notifier;
+#[cfg(test)]
+pub(crate) use loss::ENDED_BY_RELAY;
+use loss::lost;
+pub(crate) use loss::{Loss, ended_by_relay};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -125,6 +131,9 @@ struct State {
     next: u32,
     /// Records for the link thread to send on this connection.
     outbox: VecDeque<HubRecord>,
+    /// The streams on this connection whose relay broke a rule the hub
+    /// monitor checks itself, for the link thread to end (#862).
+    violations: Vec<u32>,
     /// The length of each advertised session's Session record, by its ID.
     listings: BTreeMap<[u8; 16], usize>,
     streams: BTreeMap<(u64, u32), Stream>,
@@ -142,6 +151,8 @@ struct Stream {
     closed: bool,
     /// What there is to drain, in order.
     items: VecDeque<Item>,
+    /// What its records so far allow of its Annotations records (#862).
+    checked: checked::Checked,
     /// Whether it has ended, and whether its end has been drained.
     end: End,
 }
@@ -162,11 +173,11 @@ impl Stream {
         !self.closed && matches!(self.end, End::Running)
     }
 
-    /// Its link connection has ended: one that has ended already keeps its
-    /// report, one not yet answered never started and is gone, and any
-    /// other ends as a lost connection. What its owner is told goes into
-    /// `told`; whether it stays to be drained.
-    fn lose(&mut self, told: &mut Vec<(Tell, Said)>) -> bool {
+    /// Its link connection has ended as `loss` says: one that has ended
+    /// already keeps its report, one not yet answered never started and is
+    /// gone, and any other ends with its link. What its owner is told goes
+    /// into `told`; whether it stays to be drained.
+    fn lose(&mut self, loss: Loss, told: &mut Vec<(Tell, Said)>) -> bool {
         if !matches!(self.end, End::Running) {
             return true;
         }
@@ -180,7 +191,7 @@ impl Stream {
             return false;
         }
         told.push((tell(), Said::Stopped(Ok(()), Ok(()))));
-        self.end = End::Ended(Ended::Lost);
+        self.end = End::Ended(Ended::Lost(loss));
         true
     }
 
@@ -213,7 +224,8 @@ enum Item {
 
 enum Ended {
     Report(StreamEnded),
-    Lost,
+    /// Its link ended first, as this says.
+    Lost(Loss),
     /// Given up at the shutdown deadline with no Stream ended (#516).
     Unanswered,
 }
@@ -253,6 +265,7 @@ impl Relayed {
             opened: false,
             closed: false,
             items: VecDeque::new(),
+            checked: checked::Checked::default(),
             end: End::Running,
         };
         state.streams.insert((connection, number), stream);
@@ -268,6 +281,7 @@ impl Relayed {
         state.connection = Some(connection);
         state.next = 1;
         state.outbox.clear();
+        state.violations.clear();
         state.listings.clear();
         connection
     }
@@ -292,6 +306,13 @@ impl Relayed {
         self.state().outbox.drain(..).collect()
     }
 
+    /// The streams of the established connection whose relay broke a rule
+    /// the hub monitor checks itself, since the last call: the link
+    /// thread ends each as a stream violation (#862).
+    pub(crate) fn violations(&self) -> Vec<u32> {
+        std::mem::take(&mut self.state().violations)
+    }
+
     /// The relay sent `record` on `stream` of `connection`. Its error
     /// texts are made inert here, where they enter (#516); an Event uses
     /// the credit of the record as it was sent.
@@ -302,12 +323,27 @@ impl Relayed {
             return;
         }
         let length = client_length(&record);
-        match inert::record(record) {
+        self.received(state, key, (inert::record(record), length));
+    }
+
+    /// `record`, made inert, on `key`'s live stream; an Event uses the
+    /// credit `length`.
+    fn received(
+        self: &Arc<Self>,
+        state: MutexGuard<'_, State>,
+        key: (u64, u32),
+        (record, length): (RelayStream, u32),
+    ) {
+        match record {
             record @ (RelayStream::Opened(_) | RelayStream::Refused(_)) => {
                 self.answered(state, key, record);
             }
             RelayStream::Ended(ended) => self.ended(state, key, ended),
-            queued => self.queue(state, key, queued, length),
+            RelayStream::Event(event) => self.queue(state, key, Item::Event(event, length)),
+            RelayStream::RequestRefused(refused) => {
+                let why = refused_why(&refused.error);
+                self.queue(state, key, Item::Refused(refused.request_id, why));
+            }
         }
     }
 
@@ -369,34 +405,24 @@ impl Relayed {
         self.notifier.set(true);
     }
 
-    /// An Event `length` bytes long, or a Request refused, waits on
-    /// `key`'s stream to be drained.
-    fn queue(
-        &self,
-        mut state: MutexGuard<'_, State>,
-        key: (u64, u32),
-        record: RelayStream,
-        length: u32,
-    ) {
-        let item = match record {
-            RelayStream::Event(event) => Item::Event(event, length),
-            RelayStream::RequestRefused(refused) => {
-                Item::Refused(refused.request_id, refused_why(&refused.error))
-            }
-            other => unreachable!("{other:?} is not drained"),
-        };
+    /// `item`, an Event or a Request refused, waits on `key`'s stream to
+    /// be drained.
+    fn queue(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), item: Item) {
+        if !state.admitted(key, &item) {
+            return;
+        }
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.items.push_back(item);
         self.notifier.set(true);
     }
 
-    /// The link connection `connection` has ended, and every stream with
-    /// it, as a lost connection. Each owner is told before the lock is
+    /// The link connection `connection` has ended, as `loss` says, and
+    /// every stream with it. Each owner is told before the lock is
     /// released: the supervisor hears that a run is over before any drain
     /// can give its end, as a local owner's Stopped comes before its Done.
     /// Otherwise the release that drain leads to could tell it the owner
     /// is done first, and a shutdown would lose the run's report.
-    pub(crate) fn lost(&self, connection: u64) {
+    pub(crate) fn lost(&self, connection: u64, loss: Loss) {
         let mut state = self.state();
         if state.connection == Some(connection) {
             state.connection = None;
@@ -405,7 +431,7 @@ impl Relayed {
         let mut told = Vec::new();
         state
             .streams
-            .retain(|(on, _), live| *on != connection || live.lose(&mut told));
+            .retain(|(on, _), live| *on != connection || live.lose(loss, &mut told));
         for (tell, said) in told {
             tell(said);
         }
@@ -422,8 +448,8 @@ impl Relayed {
 
 /// The first request a stream's client submits once it is opened:
 /// monitor Open, with the families a local monitor asks for (clipboard
-/// copies cross a link as ordinary records, #517), or a Kill-only
-/// client's Kill.
+/// copies and annotations cross a link as ordinary records, #517, #862),
+/// or a Kill-only client's Kill.
 fn first(kill_only: bool) -> client::Request {
     if kill_only {
         return client::Request {
@@ -631,7 +657,7 @@ impl Remote {
     fn stop(&self, ended: &Ended) -> Stop {
         match ended {
             Ended::Report(report) => reported(report),
-            Ended::Lost => lost(self.generation),
+            Ended::Lost(loss) => lost(self.generation, *loss),
             Ended::Unanswered => unanswered(self.generation),
         }
     }
@@ -677,25 +703,6 @@ fn reported(ended: &StreamEnded) -> Stop {
     };
     // SAFETY: the error texts point into `ended`, which outlives the read.
     unsafe { instance::terminal(&terminal) }
-}
-
-/// A stream whose link ended before its Stream ended: a lost connection,
-/// which proves nothing of its Leave. Its relay's next advertisement, not
-/// a retry, opens the next stream.
-fn lost(generation: u64) -> Stop {
-    let terminal = instance::Terminal {
-        failed: Some(LOST.to_owned()),
-        leave: instance::Leave::Indeterminate,
-        detached: false,
-        closed: false,
-        generation,
-        error: instance::Error {
-            origin: native::ORIGIN_TRANSPORT,
-            code: String::new(),
-            message: LOST.to_owned(),
-        },
-    };
-    Stop::Terminal(LOST.to_owned(), Retry::None, terminal)
 }
 
 /// A stream given up at the shutdown deadline because its relay never
@@ -1056,6 +1063,7 @@ mod tests {
                     "progress-v1",
                     "focus-v1",
                     "clipboard-v1",
+                    "annotations-v1",
                 ]
                 .map(String::from)
                 .to_vec(),
@@ -1074,7 +1082,7 @@ mod tests {
         );
         assert_eq!(remote.notification(), Ok(relayed.notifier.descriptor()));
 
-        relayed.lost(first);
+        relayed.lost(first, Loss::Lost);
         let second = relayed.linked();
         assert_ne!(first, second);
         relays.open(&relay, opening(&told, false)).unwrap();
@@ -1271,10 +1279,22 @@ mod tests {
         let remote = answered(&told);
         relayed.outgoing();
         remote.submit(5, &Request::Acquire).unwrap();
+        // Set annotations crosses as any request does (#862).
+        let change = climon2_core::wire::Change::new(None, Some(None), None).unwrap();
+        remote.submit(9, &Request::Annotate(change)).unwrap();
         remote.kill(6).unwrap();
         let take = client::Request {
             id: 5,
             arguments: Arguments::TakeControl(3),
+        };
+        let annotate = client::Request {
+            id: 9,
+            arguments: Arguments::SetAnnotations(client::SetAnnotations {
+                fields: native::ANNOTATION_COLOR,
+                color: native::COLOR_NONE,
+                name: Vec::new(),
+                note: Vec::new(),
+            }),
         };
         let kill = client::Request {
             id: 6,
@@ -1284,6 +1304,7 @@ mod tests {
             relayed.outgoing(),
             [
                 record(1, HubStream::Request(take)),
+                record(1, HubStream::Request(annotate)),
                 record(1, HubStream::Request(kill))
             ]
         );
@@ -1320,7 +1341,7 @@ mod tests {
             remote.submit(8, &Request::Acquire),
             Err(NOT_CONNECTED.to_owned())
         );
-        relayed.lost(connection);
+        relayed.lost(connection, Loss::Lost);
         assert!(told.quiet(), "a drained end is not lost again");
         remote.clone().release(&id()).unwrap();
         assert!(relayed.state().streams.is_empty());
@@ -1419,10 +1440,10 @@ mod tests {
         let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
         relayed.heard(connection, 3, RelayStream::Ended(report));
         assert_eq!(over.next(), Heard::Stopped(Ok(()), Ok(())));
-        relayed.lost(connection + 1);
+        relayed.lost(connection + 1, Loss::Lost);
         assert!(waiting.quiet());
         assert!(!relayed.outgoing().is_empty(), "still linked");
-        relayed.lost(connection);
+        relayed.lost(connection, Loss::Lost);
         assert!(raised(&relayed), "a lost stream's end waits to be drained");
         assert_eq!(
             relayed.state().streams.len(),
@@ -1462,7 +1483,7 @@ mod tests {
                 let report = ended(native::RETRY_NONE, native::CLEANUP_COMPLETE);
                 relayed.heard(connection, 1, RelayStream::Ended(report));
             },
-            |relayed, connection| relayed.lost(connection),
+            |relayed, connection| relayed.lost(connection, Loss::Lost),
         ];
         for end in ends {
             let relayed = relayed();
@@ -1487,6 +1508,74 @@ mod tests {
             relayed.heard(connection, 1, opened());
             end(&relayed, connection);
             assert_eq!(drainable.try_recv(), Ok(false), "told while drainable");
+        }
+    }
+
+    /// EXT-01 and EXT-02 (#118; owner decision on #947), pure: shutdown
+    /// has begun, Close stream is on its way, and only then does the hub
+    /// monitor hear that its link ended. A link the relay ended on purpose
+    /// (a cut, a forget, a replacing pairing) leaves the session's Leave
+    /// needing no confirmation, so the exit is clean. A link that ended any
+    /// other way in the same window still fails the exit, naming the lost
+    /// Leave, the failed client and the unconfirmed closure.
+    #[test]
+    fn a_link_the_relay_ends_on_purpose_just_after_shutdown_begins_leaves_cleanly() {
+        use crate::shutdown::{Evidence, Report, Verdict};
+        use climon2_core::monitor_status::Cause;
+        let at = crate::machine::SessionAt::local(id());
+        let verdict = |cause: Cause| {
+            let relayed = relayed();
+            let connection = relayed.linked();
+            let told = told();
+            relayed.open(opening(&told, false)).unwrap();
+            relayed.heard(connection, 1, opened());
+            let remote = answered(&told);
+            relayed.outgoing();
+            remote.shutdown();
+            assert_eq!(relayed.outgoing(), [record(1, HubStream::Close)]);
+            relayed.lost(connection, Loss::of(cause));
+            assert_eq!(told.next(), Heard::Stopped(Ok(()), Ok(())));
+            let Drain::Stop(Stop::Terminal(message, retry, terminal)) = remote.drain(&id()) else {
+                panic!("{cause:?}: the link's end");
+            };
+            assert_eq!((message.as_str(), retry), (LOST, Retry::None), "{cause:?}");
+            let evidence = Evidence {
+                current: true,
+                published: true,
+                terminal: Some(terminal),
+                workers: Some(Ok(())),
+                released: true,
+                destroyed: Some(Ok(())),
+                joined: true,
+            };
+            let report = Report {
+                instances: vec![(at.clone(), evidence)],
+                unfinished: Vec::new(),
+            };
+            report.verdict()
+        };
+        for cause in [Cause::Cut, Cause::NotPaired, Cause::Replaced] {
+            assert_eq!(verdict(cause), Verdict::Clean, "{cause:?}");
+        }
+        let lost = Verdict::Failed(format!(
+            "monitor shutdown unconfirmed: session {at}: Leave unconfirmed, \
+             client failed: {LOST}, connection closure unconfirmed"
+        ));
+        for cause in [
+            Cause::LinkLost,
+            Cause::RelayStopping,
+            Cause::RelayRestarting,
+            Cause::OnHold,
+            Cause::Busy,
+            Cause::ProtocolViolation,
+            Cause::RelayFull,
+            Cause::Incompatible,
+            Cause::Disconnected,
+            Cause::Forgotten,
+            Cause::Stopped,
+            Cause::Unknown,
+        ] {
+            assert_eq!(verdict(cause), lost, "{cause:?}");
         }
     }
 
@@ -1523,7 +1612,7 @@ mod tests {
         assert_eq!(told.next(), Heard::Done);
 
         let stranded = relays.open(&relay, opening(&told, false)).unwrap();
-        relayed.lost(connection + 1);
+        relayed.lost(connection + 1, Loss::Lost);
         let _ = relayed.linked();
         relayed.outgoing();
         stranded.abandon("stopping", Retry::None);

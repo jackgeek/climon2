@@ -13,9 +13,11 @@
 //! client library loader and the climon2 home as inputs.
 
 mod action;
+pub mod annotations;
 mod attention;
 mod cadence;
 mod clipboard;
+pub mod command;
 mod consumer;
 mod delete;
 mod discovery;
@@ -36,17 +38,19 @@ mod relayed;
 mod relays;
 pub mod remembered;
 mod remote;
+pub mod saved;
 pub mod search;
 mod session;
 mod shutdown;
 mod startup;
+mod state;
 mod status;
 mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
 
-pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste};
+pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
@@ -59,7 +63,7 @@ pub use climon2_link::{Pin, PublicKey};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
-pub use consumer::Consumer;
+pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;
 pub use machine::{Machine, SessionAt};
@@ -70,6 +74,7 @@ pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
 pub use shutdown::Verdict;
 pub use startup::{Startup, baseline, own_session};
+pub use state::SessionState;
 pub use terminal::{Authority, Control};
 
 /// What a piece of the monitor writes to its log, for its tests (#515): the

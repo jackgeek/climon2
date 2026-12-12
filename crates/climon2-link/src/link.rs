@@ -710,6 +710,12 @@ impl HubRun {
         }
     }
 
+    pub(crate) fn violate(&mut self, stream: u32) {
+        if let HubStage::Talking(conversation) = &mut self.stage {
+            conversation.violated(stream);
+        }
+    }
+
     pub(crate) fn quiet(&self) -> Option<Duration> {
         match &self.stage {
             HubStage::Talking(conversation) => conversation.quiet(),

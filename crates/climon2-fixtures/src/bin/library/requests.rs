@@ -6,7 +6,7 @@
 //!
 //! A request is JSON: `tag` (a number or a name: `"open"`, `"leave"`,
 //! `"acquire"`, `"input"`, `"resize"`, `"ready"`, `"viewing"`,
-//! `"acknowledge"`, `"focus"` or `"kill"`),
+//! `"acknowledge"`, `"focus"`, `"break"`, `"set_annotations"` or `"kill"`),
 //! `request_id`, optional `reserved`, `fill` (a byte written over the whole
 //! request first, so inactive storage holds it), and the active member:
 //! `open` (`mode`, `reserved`, `geometry` `[cols, rows]`, token lists
@@ -14,7 +14,9 @@
 //! `required` token list (#96), or an
 //! `authority` (`[generation, period, restoration_id]`) with, for Input,
 //! `bytes` (a buffer, see `startup`), for Resize, `geometry`, and for Focus
-//! and Set viewing, `value` and optional `flag_reserved`. A token list is an array of
+//! and Set viewing, `value` and optional `flag_reserved`. Set annotations
+//! (#607) has `fields`, `color`, and buffers `name` and `note` (null and
+//! zero when left out). A token list is an array of
 //! buffers, `{"null": count}` or `{"dangling": count}`.
 
 use super::startup::Arena;
@@ -39,6 +41,7 @@ fn tag(spec: &Value) -> u32 {
         Some("acknowledge") => native::ACKNOWLEDGE,
         Some("focus") => native::FOCUS,
         Some("break") => native::BREAK,
+        Some("set_annotations") => native::SET_ANNOTATIONS,
         Some("kill") => native::KILL,
         _ => number(spec, 0),
     }
@@ -142,6 +145,21 @@ pub fn build(arena: &mut Arena, spec: &Value) -> *const native::Request {
                 authority: authority(&spec["authority"]),
                 value: number(&spec["value"], 0),
                 reserved: [reserved; 7],
+            };
+        }
+        native::SET_ANNOTATIONS => {
+            let text = |arena: &mut Arena, spec: &Value| match spec {
+                Value::Null => Bytes {
+                    data: ptr::null(),
+                    length: 0,
+                },
+                spec => arena.bytes(spec),
+            };
+            request.args.set_annotations = native::SetAnnotations {
+                fields: number(&spec["fields"], 0),
+                color: number(&spec["color"], 0),
+                name: text(arena, &spec["name"]),
+                note: text(arena, &spec["note"]),
             };
         }
         _ => {}

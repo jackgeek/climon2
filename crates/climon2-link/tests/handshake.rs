@@ -26,7 +26,7 @@ use wire::{
 /// `0x5f`; the relay's identity private key is 32 bytes of `0x22` and its
 /// ephemeral private key the bytes `0x60` to `0x7f`. The prologue is the
 /// opening exchange of the protocol pages' examples, and the Hellos are the
-/// Hello page's example and `2.5.1`, `forge`, 4,096 with a relay's monitor
+/// Hello page's example and `2.5.1`, `forge`, 16,384 with a relay's monitor
 /// instance of 16 zero bytes.
 const HUB_PUBLIC: &str = "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13";
 const RELAY_PUBLIC: &str = "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20";
@@ -41,8 +41,8 @@ const FROZEN_HUB_HELLO: &str = "0040
     4b9941a3d6b7fea4e0b57423f85ec4c368511337274a7903f48468196c9bd02d
     995d2c144c7732a9a67249e52c730dbec746fc340275c51b6276c2fc1fe2425f";
 const FROZEN_RELAY_HELLO: &str = "0040
-    732fc751f438812b4e770092722580afa9451cb18a240c830d7d6155666e1c77
-    74d146dfaed0d8288edfb07765a26f73258fadcf16a0fe00b5bb9dbdb0392e85";
+    732fc751f438812b4e770092722580afa9451cb18a240c830d7d6155666e4c77
+    74d146dfaed0d8288edfb07765a26f7308d02c831d95bcffec2ff2db9c13803e";
 
 fn fixed(from: u8) -> Fixed {
     Fixed::new(&(from..from + 32).collect::<Vec<_>>())
@@ -466,7 +466,7 @@ fn a_relay_reached_to_pair_starts_no_handshake() {
 /// (SEL-08), cross the wire in the clear.
 fn run_with_releases(hub_release: &str, relay_release: &str) -> (String, String, Vec<String>) {
     let hub_hello = climon2_link::Hello::new(hub_release, "atlas", 1_048_576).unwrap();
-    let relay_hello = climon2_link::Hello::new(relay_release, "forge", 4_096).unwrap();
+    let relay_hello = climon2_link::Hello::new(relay_release, "forge", 16_384).unwrap();
     let hub = HubEnd::dialling(revision_1(), hub_key(), relay_key().public(), hub_hello);
     let relay = RelayEnd::new(revision_1(), uninvited()).linking(
         relay_key(),

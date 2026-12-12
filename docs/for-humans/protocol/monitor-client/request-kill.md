@@ -4,7 +4,7 @@
 [client library](../../../../GLOSSARY.md#sessions) implements it
 ([#96](https://github.com/jackgeek/climon2/issues/96)) as its
 [implemented behavior](README.md#implemented-behavior) details; the
-monitor submits it for selector Delete ([#117](https://github.com/jackgeek/climon2/issues/117)).**
+monitor submits it for sessions drawer Delete ([#117](https://github.com/jackgeek/climon2/issues/117)).**
 The [monitor](../../../../GLOSSARY.md#sessions) requests
 [Kill](../../../../GLOSSARY.md#attachment-and-control) through its
 [client](../../../../GLOSSARY.md#sessions). Use the [overview](../README.md),
@@ -34,14 +34,14 @@ Success `CM1_TERMINATION` requires a present authoritative command result and
 complete daemon cleanup, not exit zero or local thread join. Failed/indeterminate
 termination may expose a known command and incomplete/unknown cleanup;
 initial rejection may expose `CM1_KNOWN_FINAL`. Loss never authorizes replay.
-Default-Cancel selector Delete pins GUID identity, retains failed/uncertain rows
+Default-Cancel sessions drawer Delete pins GUID identity, retains failed/uncertain rows
 and removes only after definitive termination plus local cleanup/join.
-The monitor submits it this way for a confirmed selector Delete
+The monitor submits it this way for a confirmed sessions drawer Delete
 ([#117](https://github.com/jackgeek/climon2/issues/117)): through the open
 instance, or a kill-only instance when none is open, with an empty
 `args.required`.
 See [wire Kill](../daemon-client/request-kill.md),
 [results/errors](README.md#requests-and-result-mapping) and
-[lifecycle](../../behaviour/monitor/lifecycle.md#selector-delete-terminate-and-remove).
+[lifecycle](../../behaviour/monitor/lifecycle.md#sessions-drawer-delete-terminate-and-remove).
 [#67](https://github.com/jackgeek/climon2/issues/67) owns termination;
 [#71](https://github.com/jackgeek/climon2/issues/71) owns native fields.

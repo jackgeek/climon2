@@ -8,7 +8,7 @@ use std::ptr;
 type AnswerBuilder = fn(&Answer, &[Bytes]) -> Option<(u32, native::ResponseResult)>;
 
 /// How each answer becomes the result its tag selects.
-const ANSWERS: [AnswerBuilder; 13] = [
+const ANSWERS: [AnswerBuilder; 14] = [
     |answer, _| matches!(answer, Answer::None).then(|| (native::RESULT_NONE, zero())),
     |answer, selected| {
         let Answer::Opened(opened) = answer else {
@@ -96,6 +96,14 @@ const ANSWERS: [AnswerBuilder; 13] = [
         Some((native::KNOWN_FINAL, native::ResponseResult { known_final }))
     },
     |answer, _| matches!(answer, Answer::BreakSent).then(|| (native::BREAK_SENT, zero())),
+    |answer, _| {
+        let Answer::Annotations(changed) = answer else {
+            return None;
+        };
+        let changed = *changed;
+        let result = native::ResponseResult { changed };
+        Some((native::ANNOTATIONS_RESULT, result))
+    },
 ];
 
 /// The result tag that selects `answer`, and the result member it
@@ -210,6 +218,7 @@ mod tests {
                 "11 2/0/timeout/no answer [2/9/1:0:KILL]",
             ),
             (Answer::BreakSent, "12 2/0/timeout/no answer []"),
+            (Answer::Annotations(1), "13 2/0/timeout/no answer [1]"),
         ];
         for (answer, expected) in cases {
             let data = Data::Response(Response {

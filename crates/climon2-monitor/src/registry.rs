@@ -8,6 +8,7 @@
 use crate::{
     down::Label,
     machine::{Machine, SessionAt},
+    state::SessionState,
     subject::Subject,
     terminal::Presentation,
 };
@@ -67,6 +68,9 @@ pub(crate) enum ClientEvent {
     Removed,
     /// A clipboard copy the session reported (#476): never row state.
     Copy(crate::clipboard::Copy),
+    /// What the session reported of its annotations (#861): never row
+    /// state.
+    Annotations(crate::annotations::Annotating),
 }
 
 /// A request's answer, as the library reported it.
@@ -134,10 +138,10 @@ impl Deleting {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn state(self) -> SessionState {
         match self {
-            Self::Terminating => "Terminating",
-            Self::Removing => "Removing",
+            Self::Terminating => SessionState::Terminating,
+            Self::Removing => SessionState::Removing,
         }
     }
 }
@@ -184,12 +188,12 @@ pub(crate) enum State {
 }
 
 impl State {
-    fn label(self) -> &'static str {
+    fn state(self) -> SessionState {
         match self {
-            Self::NeedsAttention => "Needs attention",
-            Self::Acknowledged => "Acknowledged",
-            Self::Running => "Running",
-            Self::Idle => "Idle",
+            Self::NeedsAttention => SessionState::NeedsAttention,
+            Self::Acknowledged => SessionState::Acknowledged,
+            Self::Running => SessionState::Running,
+            Self::Idle => SessionState::Idle,
         }
     }
 }
@@ -217,7 +221,11 @@ impl Status {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum News {
     Attention(u64),
-    Final,
+    /// The final outcome, which succeeded (exit zero) or failed (#859:
+    /// its toast's border says which).
+    Final {
+        succeeded: bool,
+    },
 }
 
 /// The command's authoritative result: exit 143 is not signal 15.
@@ -230,11 +238,15 @@ pub(crate) enum Outcome {
 impl Outcome {
     /// Its ordering group and display status: Succeeded for exit zero
     /// (`completed`), otherwise Failed with the exact code or signal.
-    fn shown(self) -> (Group, String) {
+    fn shown(self) -> (Group, Labelled) {
+        let failed = |state: SessionState, number: u32| Labelled {
+            state,
+            text: format!("{}{number})", state.text()),
+        };
         match self {
-            Self::Exit(0) => (Group::Completed, "Succeeded".to_owned()),
-            Self::Exit(code) => (Group::Failed, format!("Failed (exit {code})")),
-            Self::Signal(number) => (Group::Failed, format!("Failed (signal {number})")),
+            Self::Exit(0) => (Group::Completed, SessionState::Succeeded.into()),
+            Self::Exit(code) => (Group::Failed, failed(SessionState::FailedExit, code)),
+            Self::Signal(number) => (Group::Failed, failed(SessionState::FailedSignal, number)),
         }
     }
 }
@@ -245,6 +257,23 @@ impl Outcome {
 pub(crate) struct Final {
     pub(crate) outcome: Outcome,
     pub(crate) changed: Option<SystemTime>,
+}
+
+/// A row's status label and the state it shows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Labelled {
+    state: SessionState,
+    text: String,
+}
+
+impl From<SessionState> for Labelled {
+    /// The label of a state whose text is all of it.
+    fn from(state: SessionState) -> Self {
+        Self {
+            state,
+            text: state.text().to_owned(),
+        }
+    }
 }
 
 /// The ordering groups, in order (spec #73, Session registry, Ordering).
@@ -288,12 +317,16 @@ impl Connection {
     /// The not-connected label of a row with no current status and no final
     /// outcome. A client opened with `status-v1` is still Starting until its
     /// Initial metadata reports the status; one without it is Unavailable.
-    fn label(&self) -> &'static str {
+    fn state(&self) -> SessionState {
         match self {
-            Self::Starting | Self::LoadingSlowly | Self::Connected { status: true } => "Starting",
-            Self::AwaitingResources(_) => "Awaiting resources",
-            Self::Disconnected => "Disconnected",
-            Self::None | Self::Connected { status: false } | Self::Unavailable(_) => "Unavailable",
+            Self::Starting | Self::LoadingSlowly | Self::Connected { status: true } => {
+                SessionState::Starting
+            }
+            Self::AwaitingResources(_) => SessionState::AwaitingResources,
+            Self::Disconnected => SessionState::Disconnected,
+            Self::None | Self::Connected { status: false } | Self::Unavailable(_) => {
+                SessionState::Unavailable
+            }
         }
     }
 }
@@ -382,15 +415,15 @@ impl Row {
 
     /// The row's ordering group, the time it sorts by within it, and its
     /// display status, which a confirmed Delete under way replaces (#117).
-    fn standing(&self) -> (Group, SystemTime, String) {
+    fn standing(&self) -> (Group, SystemTime, Labelled) {
         self.standing_while(None)
     }
 
     /// [`Row::standing`], while the row's relay may be down: what its rows
     /// say, and since when, if it is.
-    fn standing_while(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, String) {
+    fn standing_while(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
         let (group, at, status) = self.undeleted(down);
-        let deleting = self.deleting.map(|deleting| deleting.label().to_owned());
+        let deleting = self.deleting.map(|deleting| deleting.state().into());
         (group, at, deleting.unwrap_or(status))
     }
 
@@ -400,25 +433,23 @@ impl Row {
     /// otherwise its not-connected condition since the monitor recorded
     /// entering it. A down relay's rows sort where Disconnected rows sort
     /// (#199, item 2).
-    fn undeleted(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, String) {
+    fn undeleted(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
         let connected = matches!(self.connection, Connection::Connected { .. });
         match (self.ended, down, self.status.filter(|_| connected)) {
             (Some((outcome, at)), ..) => {
                 let (group, label) = outcome.shown();
                 (group, at, label)
             }
-            (None, Some((label, since)), _) => {
-                (Group::Disconnected, since, label.text().to_owned())
-            }
+            (None, Some((label, since)), _) => (Group::Disconnected, since, label.state().into()),
             (None, None, Some(status)) => (
                 Group::Status(status.state),
                 status.changed,
-                status.state.label().to_owned(),
+                status.state.state().into(),
             ),
             (None, None, None) => (
                 Group::Disconnected,
                 self.since,
-                self.connection.label().to_owned(),
+                self.connection.state().into(),
             ),
         }
     }
@@ -516,8 +547,9 @@ impl Row {
     fn finish(&mut self, known: Final, now: SystemTime) -> Option<News> {
         let first = self.ended.is_none();
         let at = known.changed.unwrap_or(now);
-        self.ended.get_or_insert((known.outcome, at));
-        (first && self.running).then_some(News::Final)
+        let (outcome, _) = *self.ended.get_or_insert((known.outcome, at));
+        let succeeded = outcome == Outcome::Exit(0);
+        (first && self.running).then_some(News::Final { succeeded })
     }
 
     /// The attention episode of a connected row that is not final and
@@ -612,6 +644,9 @@ pub(crate) enum Kind {
 pub struct View {
     pub id: SessionAt,
     pub status: String,
+    /// The state its status label shows (#848): a consumer draws the label
+    /// by it, and never parses the label.
+    pub state: SessionState,
     /// The machine column (#199, item 1): `local`, or the relay's name, the
     /// one this hub monitor remembers it by. None while the monitor
     /// remembers no relay, so it has no machine column.
@@ -620,6 +655,9 @@ pub struct View {
     pub label: String,
     /// When the monitor recorded the row's current connection status.
     pub since: SystemTime,
+    /// Its name, colour and note as last reported (#861): unset for a
+    /// session whose daemon never reported them.
+    pub annotations: crate::annotations::Annotations,
 }
 
 /// The machine column's name for this machine's sessions.
@@ -817,6 +855,13 @@ impl Registry {
         self.rows.get(id).map(Row::kind)
     }
 
+    /// Whether `id`'s client is connected now.
+    pub(crate) fn connected(&self, id: &SessionAt) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|row| matches!(row.connection, Connection::Connected { .. }))
+    }
+
     /// Whether `id`'s final outcome is known.
     pub(crate) fn finished(&self, id: &SessionAt) -> bool {
         self.rows.get(id).is_some_and(|row| row.ended.is_some())
@@ -919,12 +964,14 @@ impl Registry {
                 let (group, at, status) = row.standing_while(self.down_since(id.machine));
                 let view = View {
                     id: id.clone(),
-                    status,
+                    status: status.text,
+                    state: status.state,
                     machine: self.machine(id.machine),
                     label: row.label(),
                     // A not-connected row's status holds since it sorts by:
                     // its relay's link going down, when that names it.
                     since: [row.since, at][usize::from(group == Group::Disconnected)],
+                    annotations: crate::annotations::Annotations::default(),
                 };
                 ((group, Reverse(at)), view)
             })
@@ -1022,6 +1069,7 @@ pub(crate) fn clip(text: &str, cells: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::labels;
     use std::time::Duration;
 
     const OWN: &str = "00000000-0000-4000-8000-0000000000aa";
@@ -1048,13 +1096,14 @@ mod tests {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
     }
 
-    /// Each row as `status|label`, in order.
+    /// Each row as `status|label`, in order, each status a label of the
+    /// state the row carries (#848).
     fn shown(registry: &Registry) -> Vec<String> {
-        registry
-            .rows()
-            .into_iter()
-            .map(|row| format!("{}|{}", row.status, row.label))
-            .collect()
+        let labelled = |row: View| {
+            assert!(labels(row.state, &row.status), "{row:?}");
+            format!("{}|{}", row.status, row.label)
+        };
+        registry.rows().into_iter().map(labelled).collect()
     }
 
     /// Finds `suffix`'s live session, with `command` as its label, at
@@ -1229,7 +1278,8 @@ mod tests {
     /// knew no final outcome. A final that the first Initial metadata
     /// already knew, at startup or first connection, is never announced.
     /// The pending episodes are those of connected rows that still need
-    /// attention, never an acknowledged, final or disconnected one.
+    /// attention, never an acknowledged, final or disconnected one. A final
+    /// says whether it succeeded, exit zero, or failed (#859).
     #[test]
     fn attention_episodes_and_finals_learned_while_running_are_announced() {
         let mut registry = Registry::new(None);
@@ -1253,7 +1303,13 @@ mod tests {
         registry.client(&beta, episode(State::NeedsAttention, 1), at(2));
         let finished = ended(Outcome::Exit(0), None);
         let first = registry.client(&beta, finished.clone(), at(6));
-        assert_eq!(first, Some(News::Final));
+        assert_eq!(first, Some(News::Final { succeeded: true }));
+        for (number, outcome) in [(5, Outcome::Exit(2)), (6, Outcome::Signal(9))] {
+            let failing = opened(&mut registry, (number, "failing"), false, 1);
+            registry.client(&failing, ClientEvent::Report(Report::Unfinished), at(2));
+            let failed = registry.client(&failing, ended(outcome, None), at(6));
+            assert_eq!(failed, Some(News::Final { succeeded: false }));
+        }
         assert_eq!(registry.client(&beta, finished.clone(), at(7)), None);
         assert_eq!(registry.client(&beta, ClientEvent::Ended, at(8)), None);
         assert_eq!(registry.pending(), []);
@@ -1537,6 +1593,7 @@ mod tests {
         registry.client(&lost, ClientEvent::Ended, at(3));
         registry.client(&lost, retrying("reset"), at(3));
         assert_eq!(shown(&registry), ["Disconnected|lost"]);
+        assert_eq!(registry.rows()[0].state, SessionState::Disconnected);
         assert_eq!(registry.kind(&lost), Some(Kind::Retained));
         registry.client(&lost, ClientEvent::Starting, at(4));
         assert_eq!(shown(&registry), ["Starting|lost"]);
@@ -2099,13 +2156,41 @@ mod tests {
                     .collect()
             };
             let rejected = Recovery::Rejected("buildbox: disconnected".to_owned());
-            for (label, text, now, recovery) in [
-                (Label::LinkLost, "Link lost", 10, &retrying),
-                (Label::OnHold, "On hold", 11, &retrying),
-                (Label::RelayFull, "Relay full", 12, &retrying),
-                (Label::Disconnected, "Disconnected", 13, &rejected),
+            for (label, text, state, now, recovery) in [
+                (
+                    Label::LinkLost,
+                    "Link lost",
+                    SessionState::LinkLost,
+                    10,
+                    &retrying,
+                ),
+                (
+                    Label::OnHold,
+                    "On hold",
+                    SessionState::OnHold,
+                    11,
+                    &retrying,
+                ),
+                (
+                    Label::RelayFull,
+                    "Relay full",
+                    SessionState::RelayFull,
+                    12,
+                    &retrying,
+                ),
+                (
+                    Label::Disconnected,
+                    "Disconnected",
+                    SessionState::LinkDisconnected,
+                    13,
+                    &rejected,
+                ),
             ] {
                 registry.down(FIRST, recovery, label, at(now));
+                let rows = registry.rows();
+                let down = rows.iter().filter(|row| row.status == text);
+                let states: Vec<_> = down.map(|row| row.state).collect();
+                assert_eq!(states, [state; 2], "{text}");
                 let down = format!("{text}|{now}");
                 let terminating = format!("Terminating|{now}");
                 assert_eq!(
