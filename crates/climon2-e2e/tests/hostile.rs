@@ -10,6 +10,7 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_link::HubStream;
 use climon2_test_term::Terminal;
 use std::{collections::BTreeMap, fs};
 use support::{
@@ -448,6 +449,100 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     let screen = monitor.screen();
     assert!(!screen.contains("COPY-SECRET"), "{screen}");
+    leave(monitor);
+    relay.finish();
+    hub.assert_clean();
+}
+
+/// The titles of the sessions of HOS-06, one for each case of
+/// [`annotated`], in its order.
+const ANNOTATED_TITLES: [&[u8]; 10] = [
+    b"at-limits",
+    b"long-name",
+    b"long-note",
+    b"escaped-name",
+    b"escaped-note",
+    b"colour-15",
+    b"empty-name",
+    b"not-utf8",
+    b"early",
+    b"unselected",
+];
+
+/// HOS-06 (Link, Monitor, Fault; AN5, T9): a hostile relay sends
+/// Annotations records that break the annotations limits one way each, one
+/// before Initial metadata and one on a stream whose Open did not select
+/// the family, beside one at the limits. The hub monitor closes each bad
+/// record's stream as a stream violation, logged as one, and reads nothing
+/// of it: no bad name reaches the screen and no escape the log. The link
+/// carries on, and the record at the limits is read: its name reaches the
+/// drawer as text.
+#[test]
+fn hos_06_bad_annotations_end_only_their_own_stream() {
+    let hub = Package::new();
+    let cases = annotated().len();
+    assert_eq!(cases, ANNOTATED_TITLES.len());
+    let ids: Vec<[u8; 16]> = (1..=cases as u8).map(id).collect();
+    let played = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .enumerate()
+        .map(|(case, (id, title))| (*id, Played::Annotated(title, case)))
+        .collect();
+    let advertised = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .map(|(id, title)| advertised(*id, title, &[], b"/"))
+        .collect();
+    let relay = HostileRelay::start(
+        "evil",
+        vec![Plan::Held {
+            advertised,
+            answer: answering(played),
+        }],
+    );
+    paired(&hub, &relay);
+    let mut monitor = framed_monitor(&hub);
+    let named = |screen: &str| screen.contains(ANNOTATED_NAME);
+    if monitor.wait_for_screen(TIMEOUT, named).is_err() {
+        panic!("the valid name never shown:\n{}", monitor.screen());
+    }
+    let logged = |package: &Package| {
+        logs(package)
+            .matches("relay broke the rules of a session stream")
+            .count()
+    };
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while logged(&hub) < cases - 1 {
+        assert!(std::time::Instant::now() < deadline, "{}", logs(&hub));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let screen = monitor.screen();
+    assert!(!screen.contains("PWNED-NAME"), "{screen}");
+    assert!(!screen.contains("unselected •"), "{screen}");
+
+    relay.move_on();
+    let Heard::Held(records) = relay.heard() else {
+        panic!("a held connection");
+    };
+    let mut sessions = BTreeMap::new();
+    let mut closed = Vec::new();
+    for record in &records {
+        match &record.record {
+            HubStream::Open(open) => {
+                sessions.insert(record.stream, open.session);
+            }
+            HubStream::Close => closed.push(sessions[&record.stream]),
+            _ => {}
+        }
+    }
+    for (case, id) in ids.iter().enumerate() {
+        assert_eq!(closed.contains(id), case != 0, "case {case}");
+    }
+    let logs = logs(&hub);
+    assert!(!logs.contains("protocol violation"), "{logs}");
+    assert!(!logs.contains("PWNED-NAME"), "{logs}");
+    assert!(!logs.contains('\x1b'), "{logs}");
     leave(monitor);
     relay.finish();
     hub.assert_clean();

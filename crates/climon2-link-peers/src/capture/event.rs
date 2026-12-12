@@ -5,9 +5,9 @@
 
 use climon2_core::native;
 use climon2_link::client::{
-    AnnotationText, Answer, AvailableProgress, AvailableStatus, Barrier, CommandResult, Data, Error, Event,
-    Geometry, Metadata, Notification, OptionalCommand, OptionalText, Progress, Response, Status,
-    Title,
+    AnnotationText, Answer, AvailableProgress, AvailableStatus, Barrier, CommandResult, Data,
+    Error, Event, Geometry, Metadata, Notification, OptionalCommand, OptionalText, Progress,
+    Response, Status, Title,
 };
 use serde_json::{Value, json};
 
