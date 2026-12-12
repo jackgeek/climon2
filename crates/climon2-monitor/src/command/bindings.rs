@@ -3,12 +3,13 @@
 //! docs/for-humans/behaviour/monitor/saved-files.md, "The saved key
 //! bindings file"; docs/for-humans/behaviour/monitor/keys.md, "Key
 //! bindings screen"). It is read once, at start-up: an entry that is not
-//! a list of up to two bindable keys, that names `session.take_control`,
-//! or that shares a key with another entry is ignored, with one problem
-//! to show, and a saved key that is the prefix is dropped. A change is
-//! written at once: the file is read again, only the entries that changed
-//! change, keeping comments, layout and anything this release does not
-//! know, and a private temporary file is renamed over it.
+//! a bindable key or a list of up to two (#959), that names
+//! `session.take_control`, or that shares a key with another entry is
+//! ignored, with one problem to show, and a saved key that is the prefix
+//! is dropped. A change is written at once: the file is read again, only
+//! the entries that changed change, keeping comments, layout and anything
+//! this release does not know, and a private temporary file is renamed
+//! over it.
 use super::{Command, Key, Keymap, LibraryCommand, keymap::clash};
 use crate::saved;
 use climon2_core::{
@@ -341,8 +342,8 @@ fn shared(kept: &mut Entries, command: Command, keys: Vec<Key>) -> Option<String
     ))
 }
 
-/// The keys one saved entry gives `command`: a list of up to two keys,
-/// without repeats or the prefix.
+/// The keys one saved entry gives `command`: a key or a list of up to two
+/// keys, without repeats or the prefix.
 fn entry(command: Command, item: &Item, prefix: Key) -> Result<Vec<Key>, String> {
     let id = command.id();
     if command == TAKE {
@@ -366,9 +367,12 @@ fn distinct(keys: Vec<Key>, prefix: Key) -> Vec<Key> {
     kept
 }
 
-/// The key strings an entry holds: a list of up to two.
+/// The key strings an entry holds: one, or a list of up to two.
 fn texts<'a>(id: &str, item: &'a Item) -> Result<Vec<&'a str>, String> {
-    let shape = || format!("{id} must be a list of up to two keys");
+    if let Some(text) = item.as_str() {
+        return Ok(vec![text]);
+    }
+    let shape = || format!("{id} must be a key or a list of up to two keys");
     let list = item
         .as_array()
         .filter(|list| list.len() <= 2)
