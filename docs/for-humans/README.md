@@ -36,6 +36,7 @@ line saying how much of it is implemented, and links the issue that settled it.
 | [development.md](development.md) | How to build, test, check and release climon2. |
 | [distribution.md](distribution.md) | Supported platforms, release archives and how a release is built. |
 | [quality-runners.md](quality-runners.md) | How the CRAP and mutation gates run on the owner's own machines, and how to set them up. |
+| [threat-model.md](threat-model.md) | Who climon2 defends the user against, who it trusts and its security goals, for the planned web monitor. |
 | [behaviour/](behaviour/README.md) | Specifications of what sessions and the monitor do. |
 | [protocol/](protocol/README.md) | The interfaces between climon2's programs, for plugin and client authors. |
 | [architecture/](architecture/README.md) | Diagrams of climon2's executables, libraries and crates. |
