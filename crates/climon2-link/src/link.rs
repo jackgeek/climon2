@@ -251,12 +251,16 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         if !bytes.is_empty() {
             self.liveness.sent(now);
         }
-        // The counter rule: an end that has sent its last unit ends the
-        // connection. It can send no Close.
+        self.end_when_spent();
+        bytes
+    }
+
+    /// The counter rule: an end that has sent its last unit ends the
+    /// connection. It can send no Close.
+    fn end_when_spent(&mut self) {
         if self.units.spent() && !self.over() {
             self.cut_off();
         }
-        bytes
     }
 
     /// A keepalive, when the link is established and this end has sent
@@ -971,3 +975,6 @@ impl Run for RelayRun {
         silent_close()
     }
 }
+
+#[cfg(test)]
+mod tests;

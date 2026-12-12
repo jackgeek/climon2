@@ -178,6 +178,11 @@ impl Handshake {
         Some(plaintext)
     }
 
+    /// The plaintext of `ciphertext` when it decrypts to exactly `N` bytes.
+    fn decrypt_exact<const N: usize>(&mut self, ciphertext: &[u8]) -> Option<[u8; N]> {
+        self.decrypt(ciphertext)?.try_into().ok()
+    }
+
     /// The two unit keys: the first encrypts the hub monitor's units, the
     /// second the relay's.
     fn split(&self) -> (Cipher, Cipher) {
@@ -236,20 +241,16 @@ impl Initiator {
     /// altered ML-KEM ciphertext needs no check of its own: it decapsulates
     /// to another secret, and the payload's tag then fails.
     pub(crate) fn finish(mut self, reply: &[u8]) -> Option<Transport> {
-        let (relay_ephemeral, rest) = reply.split_first_chunk::<KEY_SIZE>()?;
-        let (ciphertext, payload) = rest.split_at_checked(CIPHERTEXT_SIZE + TAG_SIZE)?;
-        if payload.len() != TAG_SIZE {
-            return None;
-        }
+        let (relay_ephemeral, rest) = ephemeral_and_rest::<REPLY_SIZE>(reply)?;
+        let (ciphertext, payload) = rest.split_at(CIPHERTEXT_SIZE + TAG_SIZE);
         let handshake = &mut self.handshake;
         // e
         handshake.mix_hash(relay_ephemeral);
         // ee
         handshake.mix_key(&exchange(&self.ephemeral, relay_ephemeral));
         // ekem1
-        let ciphertext = handshake.decrypt(ciphertext)?;
-        let ciphertext = ciphertext[..].try_into().ok()?;
-        handshake.mix_key(&self.decapsulation.decapsulate(&ciphertext));
+        let ciphertext: [u8; CIPHERTEXT_SIZE] = handshake.decrypt_exact(ciphertext)?;
+        handshake.mix_key(&self.decapsulation.decapsulate(&ciphertext.into()));
         // se
         handshake.mix_key(&exchange(self.own.private(), relay_ephemeral));
         handshake.decrypt(payload)?;
@@ -282,6 +283,8 @@ pub(crate) fn answer(
     initiation: &[u8],
 ) -> Option<Answered> {
     let (mut handshake, hub, encapsulation) = read_initiation(prologue, own, initiation)?;
+    // The whole message decrypted. Only now is the key checked.
+    let encapsulation = EncapsulationKey768::new(&encapsulation.into()).ok()?;
     // e
     let mut reply = public_of(&ephemeral).to_vec();
     handshake.mix_hash(&reply);
@@ -302,6 +305,13 @@ pub(crate) fn answer(
     })
 }
 
+/// The ephemeral public key that starts a handshake message of `N` bytes,
+/// and what follows it. Nothing when `message` has another size.
+fn ephemeral_and_rest<const N: usize>(message: &[u8]) -> Option<(&[u8; KEY_SIZE], &[u8])> {
+    let message: &[u8; N] = message.try_into().ok()?;
+    message.split_first_chunk()
+}
+
 /// The hub monitor's two X25519 public keys, as its initiation gave them.
 struct HubKeys {
     ephemeral: [u8; KEY_SIZE],
@@ -309,32 +319,27 @@ struct HubKeys {
 }
 
 /// The relay's handshake once it has read `initiation`, with the hub
-/// monitor's keys and its checked encapsulation key.
+/// monitor's keys and its encapsulation key, which is not yet checked.
 fn read_initiation(
     prologue: &[u8],
     own: &StaticKey,
     initiation: &[u8],
-) -> Option<(Handshake, HubKeys, EncapsulationKey768)> {
-    let (ephemeral, rest) = initiation.split_first_chunk::<KEY_SIZE>()?;
-    let (encapsulation, rest) = rest.split_at_checked(ENCAPSULATION_KEY_SIZE + TAG_SIZE)?;
-    let (hub_static, payload) = rest.split_at_checked(KEY_SIZE + TAG_SIZE)?;
-    if payload.len() != TAG_SIZE {
-        return None;
-    }
+) -> Option<(Handshake, HubKeys, [u8; ENCAPSULATION_KEY_SIZE])> {
+    let (ephemeral, rest) = ephemeral_and_rest::<INITIATION_SIZE>(initiation)?;
+    let (encapsulation, rest) = rest.split_at(ENCAPSULATION_KEY_SIZE + TAG_SIZE);
+    let (hub_static, payload) = rest.split_at(KEY_SIZE + TAG_SIZE);
     let mut handshake = Handshake::start(prologue, own.public().as_bytes());
     // e
     handshake.mix_hash(ephemeral);
     // es
     handshake.mix_key(&exchange(own.private(), ephemeral));
     // e1
-    let encapsulation = handshake.decrypt(encapsulation)?;
+    let encapsulation = handshake.decrypt_exact(encapsulation)?;
     // s
-    let public: [u8; KEY_SIZE] = handshake.decrypt(hub_static)?.try_into().ok()?;
+    let public: [u8; KEY_SIZE] = handshake.decrypt_exact(hub_static)?;
     // ss
     handshake.mix_key(&exchange(own.private(), &public));
     handshake.decrypt(payload)?;
-    // The whole message decrypted. Only now is the key checked.
-    let encapsulation = EncapsulationKey768::new(&encapsulation[..].try_into().ok()?).ok()?;
     let hub = HubKeys {
         ephemeral: *ephemeral,
         public,
@@ -509,6 +514,7 @@ mod tests {
         let ephemeral: [u8; KEY_SIZE] = fixed(&vector, "relay_ephemeral");
         relay.mix_hash(&public_of(&ephemeral));
         relay.mix_key(&exchange(&ephemeral, &hub.ephemeral));
+        let encapsulation = EncapsulationKey768::new(&encapsulation.into()).expect("a valid key");
         let randomness: [u8; 32] = fixed(&vector, "ml_kem_randomness");
         let (ciphertext, secret) = encapsulation.encapsulate_deterministic(&randomness.into());
         relay.encrypt(&ciphertext);
