@@ -150,6 +150,12 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&terminal, "the hint", |screen| {
         row(screen, 0).contains("commands")
     });
+    // The session records its size on its own clock: the count is taken
+    // once it has recorded the monitor's.
+    let size = format!("{} {COLS}", ROWS - 3);
+    give_up::wait_for("the session sized by the monitor", || {
+        (sizes(&package, "editee").last() == Some(&size)).then_some(())
+    });
     let before = sizes(&package, "editee").len();
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor on the name", |screen| {
@@ -194,7 +200,6 @@ fn ann_01_each_field_is_saved_and_shown() {
         got(&package, "editee").is_empty(),
         "nothing typed reached the session"
     );
-    assert_eq!(sizes(&package, "editee").len(), before, "never resized");
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
     assert_eq!(other.cells(0)[0].foreground, Color::Ansi(AnsiColor::Green));
@@ -205,6 +210,12 @@ fn ann_01_each_field_is_saved_and_shown() {
             && row(screen, 6).starts_with("│ second")
     });
     other.send(ESCAPE).unwrap();
+    shows(&other, "the second editor closed", |screen| {
+        labelled(screen, "api • editee")
+    });
+    // Long after the editor opened and closed, the session has had time
+    // to record any resize: there was none.
+    assert_eq!(sizes(&package, "editee").len(), before, "never resized");
     exited(other);
     exited(terminal);
     finished(&package);
