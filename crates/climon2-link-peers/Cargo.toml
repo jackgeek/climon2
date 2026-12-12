@@ -34,6 +34,13 @@ snow = { version = "=0.10.3", default-features = false, features = [
     "use-curve25519",
     "use-sha2",
 ] }
+# Only for the peers' own pinned-key handshake (src/handshake.rs), which
+# shares no handshake code with the link crate: the four primitives it is
+# written over, each pinned to the version the link crate's tree holds.
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+curve25519-dalek = { version = "=5.1.0", default-features = false }
+ml-kem = { version = "=0.3.7", default-features = false }
+sha2 = { version = "=0.11.2", default-features = false }
 
 # Only for a reading stand-in hub monitor's small receive buffer (#550).
 [target.'cfg(unix)'.dependencies]
