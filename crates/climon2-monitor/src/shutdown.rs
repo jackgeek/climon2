@@ -334,6 +334,44 @@ mod tests {
         );
     }
 
+    /// EXT-01 (#118; #947): each instance's evidence is logged, content
+    /// free, each kind on its own, saying whether the relay ended its link
+    /// on purpose; an instance with no terminal evidence logs none of it,
+    /// and unfinished work is logged as an error.
+    #[test]
+    fn the_evidence_log_says_each_kind_alone_and_whether_the_relay_ended_the_link() {
+        let mut ended = left(Leave::Indeterminate, None);
+        let error = &mut ended.terminal.as_mut().unwrap().error;
+        error.origin = climon2_core::native::ORIGIN_TRANSPORT;
+        error.code = relayed::ENDED_BY_RELAY.to_owned();
+        let bare = Evidence {
+            terminal: None,
+            ..left(Leave::Confirmed, None)
+        };
+        let shown = report(
+            vec![ended, left(Leave::Confirmed, None), bare],
+            &["discovery pass"],
+        );
+        let log = crate::tests::logged(|| shown.log());
+        for (index, said) in [
+            "leave=Some(Indeterminate) detached=Some(false) closed=Some(true) failed=Some(false) \
+             ended_by_relay=Some(true) workers=Some(true)",
+            "leave=Some(Confirmed) detached=Some(false) closed=Some(true) failed=Some(false) \
+             ended_by_relay=Some(false)",
+            "leave=None detached=None closed=None failed=None ended_by_relay=None",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = format!("session={} {said}", id(index as u8 + 1));
+            assert!(log.contains(&line), "{line}\n{log}");
+        }
+        assert!(
+            log.contains("shutdown work unfinished work=discovery pass"),
+            "{log}"
+        );
+    }
+
     /// EXT-02 and LIB-06 (pure supplement): any unconfirmed cleanup, of a
     /// current instance or an old one, and any unfinished shared work, is a
     /// fail-stop that names each piece: never a claimed join or release.
