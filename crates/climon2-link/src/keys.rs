@@ -52,7 +52,7 @@ impl StaticKey {
     /// The key pair whose private key is `private`: 32 random bytes the
     /// caller drew once and stores.
     pub fn from_private(private: [u8; KEY_SIZE]) -> Self {
-        let public = noise::public_of(&private).expect("X25519 is always built");
+        let public = noise::public_of(&private);
         Self {
             private,
             public: PublicKey(public),

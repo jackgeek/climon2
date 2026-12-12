@@ -546,12 +546,10 @@ const LINK_ALLOWLIST: &[&str] = &[
     "hkdf",
     "hmac",
     "sha2",
-    // The pinned-key handshake (#494): the Noise framework of the handshake
-    // and the units. The link crate builds it without default features, so
-    // it brings no source of randomness: the caller's randomness reaches it.
-    "snow",
-    // The hybrid pinned-key handshake: ML-KEM-768 of FIPS 203. Until the
-    // handshake takes it, only the test against NIST's known answers does.
+    // The pinned-key handshake (#494, #919), which the link crate writes
+    // itself: X25519, and ML-KEM-768 of FIPS 203. Neither draws randomness
+    // as the link crate builds it: the caller's randomness reaches both.
+    "curve25519-dalek",
     "ml-kem",
 ];
 

@@ -31,7 +31,7 @@ use support::pairing::{invited, pairing_hub, pairing_relay, pin, revisions, unin
 use transcript::{
     Cue, Entry, Scenario, Side, Transcript, folder, record, replay_hub, replay_relay,
 };
-use wire::{Fixed, hub_key, paired, relay_end, relay_key};
+use wire::{frozen_draws, hub_key, paired, relay_end, relay_key};
 
 /// The published link revisions, each with the scenarios of its
 /// transcripts.
@@ -49,20 +49,14 @@ fn seeded(seed: u64) -> Box<dyn Randomness> {
     Box::new(Seeded::new(seed))
 }
 
-/// Randomness that gives the 32 bytes `from`, `from + 1` and so on: an
-/// ephemeral private key of climon2's frozen vector.
-fn ephemeral(from: u8) -> Box<dyn Randomness> {
-    Box::new(Fixed::new(&(from..from + 32).collect::<Vec<_>>()))
-}
-
-/// The frozen vector's ephemeral key of the hub monitor.
+/// The frozen whole connection's draws of the hub monitor.
 fn hub_ephemeral() -> Box<dyn Randomness> {
-    ephemeral(0x40)
+    Box::new(frozen_draws("hub"))
 }
 
-/// The frozen vector's ephemeral key of the relay.
+/// The frozen whole connection's draws of the relay.
 fn relay_ephemeral() -> Box<dyn Randomness> {
-    ephemeral(0x60)
+    Box::new(frozen_draws("relay"))
 }
 
 fn seed_1() -> Box<dyn Randomness> {

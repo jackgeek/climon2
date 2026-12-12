@@ -237,6 +237,15 @@ architecture.
 
 A mebibyte: 1,048,576 bytes. This unit is distinct from a decimal megabyte.
 
+## ML-KEM
+
+The Module-Lattice-Based Key-Encapsulation Mechanism of FIPS 203: a way for
+two ends to agree a secret that is believed to resist a quantum computer. One
+end makes a key pair and sends its encapsulation key. The other end uses that
+key to make a shared secret and a ciphertext, and sends the ciphertext. The
+first end recovers the same secret from the ciphertext. ML-KEM-768 is the
+middle of its three parameter sets.
+
 ## Monotonic clock
 
 A clock for measuring elapsed time that does not go backwards when wall-clock
@@ -258,7 +267,10 @@ non-[UTF-8](#unicode-and-utf-8) bytes on Unix or native code units on Windows.
 The Noise Protocol Framework: a family of key-exchange handshakes followed by
 an encrypted transport. A pattern name such as `IK` says which long-term keys
 each end knows beforehand and when each key is sent. X25519 is the
-Diffie-Hellman function used here, with 32-byte public keys.
+Diffie-Hellman function used here, with 32-byte public keys. The hybrid
+forward secrecy extension adds a key encapsulation mechanism to a pattern,
+marked by `hfs` after the pattern name, so that the keys depend on both
+exchanges.
 
 ## NUL
 

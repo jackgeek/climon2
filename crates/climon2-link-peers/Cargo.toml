@@ -27,16 +27,11 @@ climon2-platform = { path = "../climon2-platform" }
 climon2-test-term = { path = "../climon2-test-term" }
 # Only for a content fixture's event lines, which are JSON (#518, #552).
 serde_json.workspace = true
-# Only for the hostile relay, which builds a broken link connection's units
-# itself (#516): the link code's own pinned Noise crate and features.
-snow = { version = "=0.10.3", default-features = false, features = [
-    "use-chacha20poly1305",
-    "use-curve25519",
-    "use-sha2",
-] }
 # Only for the peers' own pinned-key handshake (src/handshake.rs), which
 # shares no handshake code with the link crate: the four primitives it is
-# written over, each pinned to the version the link crate's tree holds.
+# written over, each pinned to the version the link crate's tree holds. The
+# hostile relay builds a broken link connection's units on it (#516), and
+# the link crate's wire tests include the file.
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 curve25519-dalek = { version = "=5.1.0", default-features = false }
 ml-kem = { version = "=0.3.7", default-features = false }

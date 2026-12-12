@@ -7,14 +7,12 @@
 //! the handshake, so that it can send what the link code never would.
 //! Neither ships.
 
+use crate::handshake::{self, Transport};
 use crate::stand_in::{Seeded, run};
 use climon2_link::{
     Advertisement, Carrier, Hello, HubRecord, Introduction, Invitation, Invitations, Link, Next,
     PublicKey, Randomness, RelayEnd, RelayRecord, RelayStream, Revisions, StaticKey, Time, drive,
 };
-use snow::params::{CipherChoice, DHChoice, HashChoice};
-use snow::resolvers::{CryptoResolver, DefaultResolver};
-use snow::types::{Cipher, Dh, Hash, Random};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -270,15 +268,19 @@ impl Server {
         let prologue = [&request[..], &REPLY].concat();
         let mut ephemeral = [0; 32];
         randomness.fill(&mut ephemeral);
-        let mut handshake = builder(&self.private, &prologue, ephemeral)
-            .build_responder()
-            .unwrap();
+        let mut encapsulation = [0; 32];
+        randomness.fill(&mut encapsulation);
         let initiation = framed_read(&mut stream).unwrap();
-        handshake.read_message(&initiation, &mut [0; 96]).unwrap();
-        let mut reply = [0; 48];
-        handshake.write_message(&[], &mut reply).unwrap();
-        stream.write_all(&framed(&reply)).unwrap();
-        let mut transport = handshake.into_transport_mode().unwrap();
+        let answered = handshake::answer(
+            &prologue,
+            self.private,
+            ephemeral,
+            encapsulation,
+            &initiation,
+        )
+        .unwrap();
+        stream.write_all(&framed(&answered.reply)).unwrap();
+        let mut transport = answered.transport;
         let hello = open(&mut transport, &framed_read(&mut stream).unwrap());
         assert_eq!(hello[..6], [0, 0, 0, 0, 0, 0x01], "the hub monitor's Hello");
         let own = hello_record(RELEASE, &self.name, 1_048_576);
@@ -338,47 +340,6 @@ impl Carrier for Quick {
     }
 }
 
-/// The Noise suite of link revision 1 as `snow` builds it, with the
-/// ephemeral private key the stand-in drew.
-struct Suite([u8; 32]);
-
-struct Ephemeral([u8; 32]);
-
-impl Random for Ephemeral {
-    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), snow::Error> {
-        bytes.copy_from_slice(&self.0);
-        Ok(())
-    }
-}
-
-impl CryptoResolver for Suite {
-    fn resolve_rng(&self) -> Option<Box<dyn Random>> {
-        Some(Box::new(Ephemeral(self.0)))
-    }
-    fn resolve_dh(&self, choice: &DHChoice) -> Option<Box<dyn Dh>> {
-        DefaultResolver.resolve_dh(choice)
-    }
-    fn resolve_hash(&self, choice: &HashChoice) -> Option<Box<dyn Hash>> {
-        DefaultResolver.resolve_hash(choice)
-    }
-    fn resolve_cipher(&self, choice: &CipherChoice) -> Option<Box<dyn Cipher>> {
-        DefaultResolver.resolve_cipher(choice)
-    }
-}
-
-fn builder<'a>(
-    private: &'a [u8; 32],
-    prologue: &'a [u8],
-    ephemeral: [u8; 32],
-) -> snow::Builder<'a> {
-    let name = "Noise_IK_25519_ChaChaPoly_SHA256".parse().unwrap();
-    snow::Builder::with_resolver(name, Box::new(Suite(ephemeral)))
-        .local_private_key(private)
-        .unwrap()
-        .prologue(prologue)
-        .unwrap()
-}
-
 /// `message` behind its big-endian `u16` length.
 fn framed(message: &[u8]) -> Vec<u8> {
     let mut bytes = (message.len() as u16).to_be_bytes().to_vec();
@@ -397,21 +358,14 @@ fn framed_read(stream: &mut TcpStream) -> Option<Vec<u8>> {
 
 /// The unit that carries `record` whole on `stream`, as the units section
 /// lays it out.
-fn seal(transport: &mut snow::TransportState, stream: u32, record: &[u8]) -> Vec<u8> {
+fn seal(transport: &mut Transport, stream: u32, record: &[u8]) -> Vec<u8> {
     let mut plaintext = stream.to_be_bytes().to_vec();
     plaintext.push(0);
     plaintext.extend(record);
-    let mut ciphertext = vec![0; plaintext.len() + 16];
-    transport
-        .write_message(&plaintext, &mut ciphertext)
-        .unwrap();
-    framed(&ciphertext)
+    framed(&transport.seal(&plaintext))
 }
 
 /// The plaintext of one unit's ciphertext.
-fn open(transport: &mut snow::TransportState, ciphertext: &[u8]) -> Vec<u8> {
-    let mut plaintext = vec![0; ciphertext.len()];
-    let size = transport.read_message(ciphertext, &mut plaintext).unwrap();
-    plaintext.truncate(size);
-    plaintext
+fn open(transport: &mut Transport, ciphertext: &[u8]) -> Vec<u8> {
+    transport.open(ciphertext).unwrap()
 }
