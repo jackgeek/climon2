@@ -45,7 +45,6 @@ mod backlog;
 pub(crate) mod backoff;
 mod client;
 mod queue;
-mod vanished;
 
 use crate::registry::{Answer, Final, Outcome, Recovery, Report, Termination, Verdict};
 use crate::{
@@ -1641,24 +1640,10 @@ impl State {
         let id = subject.at();
         self.admitted.free(&Holder::Instance(id.clone()));
         self.tell(&id, ClientEvent::Unavailable(why.clone()));
-        let retry = self.unless_vanished(&id, retry);
         self.recover(&id, why, retry);
         if retry == Retry::Passive {
             self.backoff(subject);
         }
-    }
-
-    /// `retry`, unless it is passive and `id`'s metadata is gone (#293):
-    /// then the session is over, so it is forgotten, as if discovery had
-    /// proved it gone, and its row is told so.
-    fn unless_vanished(&mut self, id: &SessionAt, retry: Retry) -> Retry {
-        if retry != Retry::Passive || !vanished::vanished(&self.context.home, id) {
-            return retry;
-        }
-        tracing::info!(session = %id, "session metadata gone: not retried");
-        self.forget(id.clone());
-        self.tell(id, ClientEvent::Recovery(Recovery::Gone));
-        Retry::None
     }
 
     /// Tells the row whether its client is retried, if it is or never is.
@@ -1844,10 +1829,23 @@ impl State {
         match stop {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
+                let gone = client::gone(&terminal.error);
                 self.evidence(id, |evidence| evidence.terminal = Some(terminal));
                 self.terminal(id, message, retry);
+                if gone {
+                    self.vanished(id);
+                }
             }
             Stop::Failed(error) => self.fail(id, format!("cannot drain the client: {error}")),
+        }
+    }
+
+    /// `id`'s session metadata is gone, so the session is over (#293,
+    /// #985): its row, if it follows this instance, is told so. Nothing
+    /// retries it, as the library's evidence says.
+    fn vanished(&self, id: &SessionAt) {
+        if self.follows(id) {
+            self.tell(id, ClientEvent::Recovery(Recovery::Gone));
         }
     }
 
@@ -1941,18 +1939,13 @@ impl State {
     /// Decides once whether the instance that is over is retried, and
     /// tells its row: never once its final outcome is known.
     fn decide(&mut self, id: &SessionAt, why: String, retry: Retry) {
-        let Some(instance) = self.instances.get(id) else {
+        let Some(instance) = self.instances.get_mut(id) else {
             return;
         };
         if instance.retry.is_some() {
             return;
         }
         let retry = [retry, Retry::None][usize::from(instance.finished)];
-        let retry = self.unless_vanished(id, retry);
-        let instance = self
-            .instances
-            .get_mut(id)
-            .expect("an instance not yet decided");
         instance.retry = Some(retry);
         instance.awaiting = (retry == Retry::Admission).then(|| why.clone());
         self.recover(id, why, retry);
@@ -2365,6 +2358,8 @@ mod tests {
         /// Run ends at once, before Open's response, with terminal evidence
         /// carrying this message.
         ends_unopened: Option<&'static [u8]>,
+        /// The terminal evidence's error has library origin and this code.
+        code: Option<&'static [u8]>,
         /// Run ends with terminal evidence right after Open's success (and
         /// any presentation): the connection is lost.
         drops: bool,
@@ -2688,7 +2683,14 @@ mod tests {
                 connection_closed: 1,
                 reserved: [0; 2],
                 error: Error {
-                    code: bytes_of(script.client_fails.map_or(b"", |_| b"timeout")),
+                    origin: [native::ORIGIN_NONE, native::ORIGIN_LIBRARY]
+                        [usize::from(script.code.is_some())],
+                    code: bytes_of(
+                        script
+                            .code
+                            .or(script.client_fails.map(|_| &b"timeout"[..]))
+                            .unwrap_or_default(),
+                    ),
                     message: bytes_of(
                         script
                             .client_fails
@@ -3274,16 +3276,6 @@ mod tests {
         }
     }
 
-    /// Gives each of `ids` metadata in `home`, as a live session's daemon
-    /// does: a client of a session without it is never retried (#293).
-    fn list(home: &tempfile::TempDir, ids: &[&SessionAt]) {
-        let sessions = home.path().join("sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        for id in ids {
-            std::fs::write(sessions.join(format!("{}.pty", id.id)), b"{}").unwrap();
-        }
-    }
-
     /// A backoff so long that no retry starts within a test.
     const NEVER: Backoff = Backoff {
         initial_ms: 3_600_000,
@@ -3427,7 +3419,6 @@ mod tests {
         let (doomed, healthy) = (session(test, 1), session(test, 2));
         script(&doomed, failing);
         let mut supervised = supervisor(1, 20_000, fake_library());
-        list(&supervised.directory, &[&doomed, &healthy]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&doomed, "2026-11-13T10:00:02.000Z"));
         supervisor.start_client(metadata(&healthy, "2026-11-13T10:00:01.000Z"));
@@ -4145,7 +4136,6 @@ mod tests {
             ..
         } = supervisor(4, 20_000, refuse);
         let sessions = [session(4, 1), session(4, 2), session(4, 3)];
-        list(&_home, &sessions.iter().collect::<Vec<_>>());
         for (second, id) in sessions.iter().enumerate() {
             supervisor.start_client(metadata(id, &format!("2026-11-13T10:00:0{second}.000Z")));
         }
@@ -4791,7 +4781,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(1, 20_000, fake_library(), (limits, backoff));
-        list(&supervised.directory, &[&id]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let opened = ClientEvent::Opened { status: false };
@@ -4904,12 +4893,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(7, 20_000, fake_library(), (limits, quick));
-        list(
-            &supervised.directory,
-            &[
-                &rejected, &limited_, &finished, &unclean, &scarce, &unpolled, &refusing,
-            ],
-        );
         let supervisor = &mut supervised.supervisor;
         let all = [
             &rejected, &limited_, &finished, &unclean, &scarce, &unpolled, &refusing,
@@ -5042,7 +5025,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(1, 20_000, repaired, (limits, quick));
-        list(&supervised.directory, &[&id, &wrong]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(versioned(&wrong, "2026-11-13T10:00:01.000Z", "0.0.2"));
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
@@ -5093,7 +5075,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(1, 20_000, fake_library(), (limits, backoff));
-        list(&supervised.directory, &[&id]);
         supervised
             .supervisor
             .start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
@@ -5116,87 +5097,62 @@ mod tests {
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
     }
 
-    /// A client whose handshake could not read its session's metadata
-    /// ends unopened, asking for a passive retry, as the library's does.
-    fn unreadable_script() -> Script {
-        Script {
-            ends_unopened: Some(b"library io_error: the session metadata cannot be read"),
-            retry: native::RETRY_PASSIVE,
-            ..Script::default()
-        }
-    }
-
-    /// `id`'s client fails as [`unreadable_script`] says, in a home that
-    /// holds its metadata when `listed`: every report, and every retry
-    /// scheduled, once the supervisor has stopped.
-    fn unreadable(id: &SessionAt, listed: bool) -> (Vec<ClientEvent>, Vec<u64>) {
-        script(id, unreadable_script());
-        let mut supervised = supervisor(1, 20_000, fake_library());
-        if listed {
-            list(&supervised.directory, &[id]);
-        }
-        let supervisor = &mut supervised.supervisor;
-        supervisor.start_client(metadata(id, "2026-11-13T10:00:00.000Z"));
-        until(|world| world.seen.contains(&(guid(id), Seen::OwnerExited)));
-        supervisor.stop();
-        let reports = supervisor.reports.try_iter().map(|(_, event)| event);
-        (reports.collect(), scheduled(&supervised.log(), id))
-    }
-
-    /// #293: the daemon removes a session's metadata only once the session
-    /// is over, so a client that ends while its metadata is missing is
-    /// never retried: its row hears that the session is gone, without
-    /// waiting for discovery to stop listing it.
+    /// #293, #985: a client whose session metadata is gone ends with the
+    /// library's `metadata_gone`, which calls for no retry: its row hears
+    /// that the session is gone, without waiting for discovery to stop
+    /// listing it. Metadata that exists but cannot be read is `io_error`,
+    /// retried passively.
     #[test]
-    fn a_client_whose_session_metadata_is_gone_is_not_retried() {
-        let (reports, scheduled) = unreadable(&session(0x71, 1), false);
-        let why = "library io_error: the session metadata cannot be read";
+    fn a_client_whose_session_metadata_is_gone_says_so_and_is_not_retried() {
+        let [gone, unreadable] = [session(0x71, 1), session(0x71, 2)];
+        let why = |message: &'static [u8]| Script {
+            ends_unopened: Some(message),
+            ..Script::default()
+        };
+        let metadata_gone = Script {
+            code: Some(native::METADATA_GONE.as_bytes()),
+            retry: native::RETRY_NONE,
+            ..why(b"the session metadata is gone: the session is over")
+        };
+        let io_error = Script {
+            code: Some(b"io_error"),
+            retry: native::RETRY_PASSIVE,
+            ..why(b"the session metadata cannot be read")
+        };
+        script(&gone, metadata_gone);
+        script(&unreadable, io_error);
+        let mut supervised = supervisor(2, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&gone, "2026-11-13T10:00:01.000Z"));
+        supervisor.start_client(metadata(&unreadable, "2026-11-13T10:00:00.000Z"));
+        for id in [&gone, &unreadable] {
+            until(|world| world.seen.contains(&(guid(id), Seen::OwnerExited)));
+        }
+        supervisor.stop();
+        let reports: Vec<_> = supervisor.reports.try_iter().collect();
+        let of = |id: &SessionAt| -> Vec<_> {
+            let mine = reports.iter().filter(|(at, _)| at == id);
+            mine.map(|(_, event)| event.clone()).collect()
+        };
+        let over = "the session metadata is gone: the session is over";
         assert_eq!(
-            reports,
+            of(&gone),
             [
-                ClientEvent::Unavailable(why.into()),
+                ClientEvent::Unavailable(over.into()),
                 ClientEvent::Recovery(Recovery::Gone),
             ]
         );
-        assert_eq!(scheduled, Vec::<u64>::new());
-    }
-
-    /// #293: a session whose client cannot even start is not retried once
-    /// its metadata is gone: its row hears that the session is gone.
-    #[test]
-    fn a_session_whose_client_cannot_start_is_not_retried_once_its_metadata_is_gone() {
-        let refuse: Load =
-            Box::new(|_| Err(Refusal::Library(Failure::MissingLibrary, "missing".into())));
-        let mut supervised = supervisor(1, 20_000, refuse);
-        let id = session(0x71, 3);
-        let supervisor = &mut supervised.supervisor;
-        supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
-        let reports = [next(supervisor), next(supervisor)];
-        supervisor.stop();
+        let unread = "the session metadata cannot be read";
         assert_eq!(
-            reports,
+            of(&unreadable),
             [
-                (id.clone(), ClientEvent::Unavailable("missing".into())),
-                (id.clone(), ClientEvent::Recovery(Recovery::Gone)),
+                ClientEvent::Unavailable(unread.into()),
+                ClientEvent::Recovery(Recovery::Retrying(unread.into())),
             ]
         );
-        assert_eq!(scheduled(&supervised.log(), &id), Vec::<u64>::new());
-    }
-
-    /// #293: metadata that still exists but could not be read proves
-    /// nothing, so the client is retried passively.
-    #[test]
-    fn a_client_whose_session_metadata_still_exists_is_retried() {
-        let (reports, scheduled) = unreadable(&session(0x71, 2), true);
-        let why = "library io_error: the session metadata cannot be read";
-        assert_eq!(
-            reports,
-            [
-                ClientEvent::Unavailable(why.into()),
-                ClientEvent::Recovery(Recovery::Retrying(why.into())),
-            ]
-        );
-        assert_eq!(scheduled.len(), 1);
+        let log = supervised.log();
+        assert_eq!(scheduled(&log, &gone), Vec::<u64>::new());
+        assert_eq!(scheduled(&log, &unreadable).len(), 1);
     }
 
     /// Waits until `id`'s connection generations are `expected`.
@@ -5232,7 +5188,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(2, 20_000, fake_library(), (limits, slow));
-        list(&supervised.directory, &[&failing, &live]);
         let created = "2026-11-13T10:00:00.000Z";
         let supervisor = &supervised.supervisor;
         supervisor.start_client(metadata(&failing, created));
@@ -5287,7 +5242,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(1, 20_000, fake_library(), (limits, quick));
-        list(&supervised.directory, &[&id]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let opened = ClientEvent::Opened { status: false };
@@ -5348,7 +5302,6 @@ mod tests {
             ..Identifiers::default()
         };
         let mut supervised = starting_at(1, 20_000, fake_library(), (limits, quick), near);
-        list(&supervised.directory, &[&id]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let exhausted = "connection generations are exhausted";
@@ -5436,7 +5389,6 @@ mod tests {
         limits.event_bytes = one_report(&id);
         limits.delivery_stall_ms = 200;
         let mut supervised = limited(1, 20_000, fake_library(), limits);
-        list(&supervised.directory, &[&id]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let opened = ClientEvent::Opened { status: false };
@@ -5600,7 +5552,6 @@ mod tests {
         };
         let limits = climon2_core::config::Limits::default().library();
         let mut supervised = retrying(2, 20_000, fake_library(), (limits, quick));
-        list(&supervised.directory, &[&gone, &other]);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&gone, "2026-11-13T10:00:00.000Z"));
         let id = guid(&gone);
@@ -6475,10 +6426,6 @@ mod tests {
         };
         scripts(&ignored, &[refusing, ignoring]);
         let supervised = supervisor(1, 20_000, fake_library());
-        list(
-            &supervised.directory,
-            &[&open, &unstarted, &stuck, &ignored, &held, &scheduled_retry],
-        );
         let Supervised { supervisor, .. } = &supervised;
         let opened = ClientEvent::Opened { status: false };
         supervisor.start_client(metadata(&open, "2026-11-13T10:00:00.000Z"));

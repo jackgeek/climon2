@@ -85,12 +85,13 @@ Use automatic exponential backoff for uncertain transport loss, recoverable
 startup failures (including a missing library), and safely contained worker
 panics. A repaired installation can recover automatically. Confirmed permanent
 protocol/interface rejection and invalid configuration remain explicit errors
-and stop automatic retries; definitive completion also stops retry. So does a
-local session's missing metadata: its daemon removes the metadata only once the
-session is over, so a client that ends while it is missing is not retried, and
-its row says the session no longer exists, or shows its known outcome
-([#293](https://github.com/jackgeek/climon2/issues/293)). Metadata that exists
-but cannot be read proves nothing and keeps the retry. Numerical
+and stop automatic retries; definitive completion also stops retry. So does
+missing session metadata: its daemon removes the metadata only once the session
+is over, so the client library ends the client with `metadata_gone` and no
+retry, and its row says the session no longer exists
+([#293](https://github.com/jackgeek/climon2/issues/293),
+[#985](https://github.com/jackgeek/climon2/issues/985)). Metadata that exists
+but cannot be read proves nothing and keeps the passive retry. Numerical
 initial delay, cap and any jitter belong to operational limits.
 
 Each fresh client attempt waits for the preceding instance's deliveries, handles,

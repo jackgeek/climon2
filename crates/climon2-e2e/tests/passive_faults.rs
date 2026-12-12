@@ -95,11 +95,13 @@ fn outcome<'a>(report: &'a Value, index: usize, name: &str) -> (&'a Value, Vec<V
 /// without `monitor-v1`, malformed revision-1 limits, or not a family the
 /// Open requires; when hello names another session, release or protocol;
 /// when the metadata names another release, another session, or a socket
-/// nobody serves, or cannot be read; when the reply is not a hello, or
-/// never comes within `start_ms`. Each rejection carries its error, as the
-/// diagnostic and the terminal evidence do, with the retry it calls for:
-/// none possible for missing support or a mismatch, passive for what can
-/// recover.
+/// nobody serves, is gone, or cannot be read; when the reply is not a
+/// hello, or never comes within `start_ms`. Each rejection carries its
+/// error, as the diagnostic and the terminal evidence do, with the retry it
+/// calls for: none possible for missing support or a mismatch, none for
+/// metadata that is gone, since its daemon removes it only once the session
+/// is over (#985), passive for what can recover, such as metadata that
+/// exists but cannot be read (a directory here).
 #[test]
 fn installed_library_rejects_an_open_the_session_cannot_honour_before_any_role() {
     let package = Package::new();
@@ -225,9 +227,20 @@ fn installed_library_rejects_an_open_the_session_cannot_honour_before_any_role()
         ),
         (
             case(
-                "unreadable",
+                "gone",
                 json!({}),
                 json!({ "metadata_path": { "bytes": root.join("absent.pty").to_str().unwrap() } }),
+                &request,
+            ),
+            library("metadata_gone"),
+            RETRY_NONE,
+            0,
+        ),
+        (
+            case(
+                "unreadable",
+                json!({}),
+                json!({ "metadata_path": { "bytes": root.to_str().unwrap() } }),
                 &request,
             ),
             library("io_error"),
