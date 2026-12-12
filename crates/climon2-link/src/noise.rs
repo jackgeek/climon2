@@ -57,7 +57,7 @@ fn exchange(private: &[u8; KEY_SIZE], public: &[u8; KEY_SIZE]) -> [u8; KEY_SIZE]
 
 /// Noise's HKDF over HMAC-SHA-256 with two outputs.
 fn derive(chaining: &[u8; 32], input: &[u8]) -> ([u8; 32], [u8; 32]) {
-    let mut output = [0; 64];
+    let mut output = [u8::default(); 64];
     Hkdf::<Sha256>::new(Some(chaining), input)
         .expand(&[], &mut output)
         .expect("64 bytes is a length HKDF-SHA-256 gives");

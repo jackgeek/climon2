@@ -539,7 +539,7 @@ fn in_time<R: Run>(
 
 /// One draw of `N` bytes from the caller's randomness: one `fill`.
 fn draw<const N: usize>(randomness: &mut dyn Randomness) -> [u8; N] {
-    let mut bytes = [0; N];
+    let mut bytes = [u8::default(); N];
     randomness.fill(&mut bytes);
     bytes
 }
