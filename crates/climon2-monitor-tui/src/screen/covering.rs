@@ -61,26 +61,37 @@ impl Covering {
         now: Instant,
         (times, fading): (Times, bool),
     ) {
-        let Some((was, was_width)) = self.seen.replace((form, width)) else {
+        let Some(was) = self.seen.replace((form, width)) else {
             return;
         };
-        if was == form {
-            return;
+        if was.0 != form {
+            self.change = self.start(was, (form, width), now, (times, fading));
         }
+    }
+
+    /// The change from the drawer `was` to `form`, `width` wide, from
+    /// `now`, if it is one that animates: to or from large, with times, and
+    /// not during a move between small and large. A slide turned back
+    /// starts from where it shows.
+    fn start(
+        &mut self,
+        was: (Form, u16),
+        (form, width): (Form, u16),
+        now: Instant,
+        (times, fading): (Times, bool),
+    ) -> Option<Change> {
         let running = self.change.take();
-        let large = was == Form::Large || form == Form::Large;
-        let slides = was == Form::Closed || form == Form::Closed;
+        let slides = was.0 == Form::Closed || form == Form::Closed;
         let moving = running.as_ref().is_some_and(|change| !change.slides);
-        if !large || moving || times.is_zero() {
-            return;
+        if !large(was.0, form) || moving || times.is_zero() {
+            return None;
         }
-        let from = running.map_or(was_width, |change| change.timeline.shown(now));
-        let times = [times, times.slide()][usize::from(slides || !fading)];
-        self.change = Some(Change {
-            timeline: Timeline::new((from, width), now, times),
+        let from = running.map_or(was.1, |change| change.timeline.shown(now));
+        Some(Change {
+            timeline: Timeline::new((from, width), now, steps(times, slides, fading)),
             slides,
             old: self.drawn.take(),
-        });
+        })
     }
 
     /// Where the change is at `now`, ending it once it is over.
@@ -335,6 +346,18 @@ impl Screen {
     fn old(&self) -> Option<&Drawn> {
         self.covering.change.as_ref()?.old.as_ref()
     }
+}
+
+/// Whether a change from `was` to `form` is to or from the large drawer.
+fn large(was: Form, form: Form) -> bool {
+    was == Form::Large || form == Form::Large
+}
+
+/// The steps a change takes: a slide alone when the drawer appears or
+/// leaves, or when nothing fades; otherwise its text fades out, it moves,
+/// and its new text fades in.
+fn steps(times: Times, slides: bool, fading: bool) -> Times {
+    [times, times.slide()][usize::from(slides || !fading)]
 }
 
 /// `rect`, from a drawer whose top was at row `from`, for one at `to`.

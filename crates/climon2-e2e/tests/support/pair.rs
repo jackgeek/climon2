@@ -4,7 +4,7 @@
 //! the relay. Each home is a [`Package`] of the one installed release.
 
 use super::{Package, TIMEOUT, scripted};
-use climon2_test_term::{Terminal, give_up, process_command};
+use climon2_test_term::{Terminal, process_command};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -189,21 +189,13 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     };
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
-    // dialog prefix+g does nothing. A drawer that closed as the dialog
-    // opened may still be sliding out (#911): prefix+g is sent once no
-    // drawer shows.
-    let mut sent = false;
-    give_up::wait_for(&format!("the large drawer to list {wanted:?}"), || {
-        let screen = terminal.screen();
-        if listed(&screen) {
-            return Some(());
-        }
-        if drawn(&screen).is_none() && !sent {
-            terminal.send("\x1dg").unwrap();
-            sent = true;
-        }
-        None
-    });
+    // dialog prefix+g does nothing.
+    if drawn(&terminal.screen()).is_none() {
+        terminal.send("\x1dg").unwrap();
+    }
+    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
+    }
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,

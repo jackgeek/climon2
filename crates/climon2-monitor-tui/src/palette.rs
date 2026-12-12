@@ -105,12 +105,17 @@ impl Palette {
         match colour {
             Color::Rgb(r, g, b) => Some([r, g, b]),
             Color::Reset => [self.foreground, self.background][ground as usize],
-            Color::Indexed(index) => *self.indexes.get(usize::from(index))?,
-            colour => {
-                let index = crate::paint::ANSI.iter().position(|ansi| *ansi == colour)?;
-                self.indexes[index]
-            }
+            colour => self.indexes.get(index(colour)?).copied().flatten(),
         }
+    }
+}
+
+/// The palette index `colour` names: an indexed colour's, or a named ANSI
+/// colour's.
+fn index(colour: ratatui::style::Color) -> Option<usize> {
+    match colour {
+        ratatui::style::Color::Indexed(index) => Some(usize::from(index)),
+        colour => crate::paint::ANSI.iter().position(|ansi| *ansi == colour),
     }
 }
 

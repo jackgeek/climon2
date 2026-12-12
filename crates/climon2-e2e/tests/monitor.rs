@@ -3759,7 +3759,12 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Taken");
     top_row_is(&mut terminal, &controlling);
-    assert_eq!(terminal.row(1).trim_end(), "CHANGED");
+    // The large drawer slides out over the canvas before it shows whole
+    // (#911).
+    let uncovered = |screen: &str| screen.lines().nth(1).map(str::trim_end) == Some("CHANGED");
+    if terminal.wait_for_screen(TIMEOUT, uncovered).is_err() {
+        panic!("the canvas stayed covered:\n{}", terminal.screen());
+    }
     assert_eq!(terminal.row(2).trim_end(), "");
     attach
         .wait_for_text("This session is being viewed elsewhere.", TIMEOUT)
