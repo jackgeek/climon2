@@ -2,7 +2,8 @@
 //! evidence points, the scenarios each runs and the fixed output rates each
 //! scenario's sessions write at; and LIM-13's relay flood
 //! (docs/for-humans/behaviour/monitor-link/acceptance.md), the same job with
-//! remote sessions in place of half the local ones.
+//! remote sessions in place of half the local ones; and #860's drawer fades
+//! (CHR-12's Measure case, #946) at the boundary geometry.
 
 use std::{fmt, str::FromStr};
 
@@ -120,6 +121,9 @@ pub enum Scenario {
     /// LIM-13: half the sessions are remote, behind a relay, and flood it
     /// while the hub monitor reads the link slowly.
     RelayFlood,
+    /// #860: the sessions drawer moves between small and large, fading its
+    /// text and the session's cells, at the frame cap.
+    DrawerFades,
 }
 
 /// Every scenario, in the order PERF-01 lists them.
@@ -146,6 +150,7 @@ impl fmt::Display for Scenario {
             Self::ContinuousArrivals => "continuous-arrivals",
             Self::StalledNewerStarts => "stalled-newer-starts",
             Self::RelayFlood => "relay-flood",
+            Self::DrawerFades => "drawer-fades",
         })
     }
 }
@@ -173,6 +178,7 @@ impl Scenario {
             Self::BackgroundOutput => (BACKGROUND_RATE, 0, 0),
             Self::SustainedOutput => (0, SUSTAINED_RATE, 0),
             Self::RelayFlood => (BACKGROUND_RATE, 0, SUSTAINED_RATE),
+            Self::DrawerFades => (BACKGROUND_RATE, BACKGROUND_RATE, 0),
             Self::PassiveIdle
             | Self::Loading
             | Self::Switching
@@ -210,12 +216,16 @@ impl Case {
 }
 
 impl fmt::Display for Case {
-    /// The case's stable ID: a relay flood is LIM-13's, of one release.
+    /// The case's stable ID: a relay flood is LIM-13's and the drawer fades
+    /// CHR-12's, each of one release.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (geometry, population) = (self.geometry, self.population);
         match self.scenario {
             Scenario::RelayFlood => {
                 write!(formatter, "LIM-13/{geometry}/{population}/relay-flood")
+            }
+            Scenario::DrawerFades => {
+                write!(formatter, "CHR-12/{geometry}/{population}/drawer-fades")
             }
             scenario => write!(
                 formatter,
@@ -239,7 +249,9 @@ fn populations(geometry: Geometry) -> [Population; 3] {
 
 /// Every case at the given geometries, in matrix order: geometry, then
 /// population, then releases, then scenario; after each geometry's PERF-01
-/// cases, its LIM-13 relay floods of many sessions, 10 and the largest.
+/// cases, its LIM-13 relay floods of many sessions, 10 and the largest;
+/// last, at the boundary geometry, #860's drawer fades with its largest
+/// population.
 pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
     let mut cases = Vec::new();
     for &geometry in geometries {
@@ -262,6 +274,14 @@ pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
                 population: *population,
                 releases: Releases::One,
                 scenario: Scenario::RelayFlood,
+            });
+        }
+        if geometry == BOUNDARY {
+            cases.push(Case {
+                geometry,
+                population: populations[2],
+                releases: Releases::One,
+                scenario: Scenario::DrawerFades,
             });
         }
     }
@@ -290,7 +310,7 @@ mod tests {
     #[test]
     fn the_matrix_runs_every_evidence_point_and_capacity_at_the_boundary() {
         let cases = matrix(&GEOMETRIES);
-        assert_eq!(cases.len(), 3 * (3 * 2 * 8 + 2));
+        assert_eq!(cases.len(), 3 * (3 * 2 * 8 + 2) + 1);
         let ids: HashSet<_> = cases.iter().map(ToString::to_string).collect();
         assert_eq!(ids.len(), cases.len(), "every ID is unique");
         for id in [
@@ -357,10 +377,10 @@ mod tests {
             .iter()
             .filter(|case| case.scenario == Scenario::RelayFlood);
         assert!(floods.clone().all(|case| case.releases == Releases::One));
-        assert_eq!(floods.count(), 6);
+        assert_eq!(floods.clone().count(), 6);
         let three = Case {
             population: Population::Sessions(3),
-            ..cases[cases.len() - 1]
+            ..*floods.clone().next_back().unwrap()
         };
         assert_eq!(three.remote(), 1);
     }
@@ -399,6 +419,32 @@ mod tests {
         assert!("".parse::<Geometry>().is_err());
     }
 
+    /// #860's drawer fades (#946): one case, at 500x200 with the 100
+    /// sessions its largest population offers, after its relay floods;
+    /// none at the other geometries.
+    #[test]
+    fn the_drawer_fades_run_once_at_the_boundary_geometry() {
+        let fades = |geometry: Geometry| {
+            let cases = matrix(&[geometry]);
+            let fading = cases
+                .iter()
+                .filter(|case| case.scenario == Scenario::DrawerFades);
+            fading.map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fades(GEOMETRIES[2]),
+            ["CHR-12/500x200/capacity/drawer-fades"]
+        );
+        assert!(fades(GEOMETRIES[0]).is_empty());
+        assert!(fades(GEOMETRIES[1]).is_empty());
+        let last = *matrix(&[GEOMETRIES[2]]).last().unwrap();
+        assert_eq!(last.scenario, Scenario::DrawerFades);
+        assert_eq!(last.population.offered(), 100);
+        assert_eq!(last.remote(), 0);
+        let only = selected(&GEOMETRIES, Some("drawer-fades"), false);
+        assert_eq!(only, [last]);
+    }
+
     /// The capacity case offers 100 sessions, as many as the others' largest.
     #[test]
     fn a_population_offers_its_sessions() {
@@ -418,6 +464,7 @@ mod tests {
         assert_eq!(rates(Scenario::BackgroundOutput), (720, 0, 0));
         assert_eq!(rates(Scenario::SustainedOutput), (0, 262_144, 0));
         assert_eq!(rates(Scenario::RelayFlood), (720, 0, 262_144));
+        assert_eq!(rates(Scenario::DrawerFades), (720, 720, 0));
         for scenario in SCENARIOS {
             if !matches!(
                 scenario,

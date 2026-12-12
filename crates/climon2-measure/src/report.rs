@@ -10,6 +10,7 @@ use crate::{
         Distribution, Finding, Latencies, Probe, Requirement, latency_findings,
         requirement_findings,
     },
+    fades::Fades,
     matrix::{Case, Population},
     relay::Relayed,
     sample::{Components, Usage},
@@ -57,6 +58,8 @@ pub struct Run {
     pub backlog_max: Option<u32>,
     /// The relay of a LIM-13 relay flood.
     pub relay: Option<Relayed>,
+    /// The drawer's fades, in #860's Measure case.
+    pub fades: Option<Fades>,
     pub notes: Vec<String>,
 }
 
@@ -70,15 +73,20 @@ pub enum Outcome {
     NotRun(String),
 }
 
-/// The outcome `runs` show: the monitor's findings, or a relay flood's
-/// relay findings alone, as LIM-13 sets no latency or throughput target.
-/// Standalone runs are the comparison and set no target.
+/// The outcome `runs` show: the monitor's findings, with its fades' in
+/// #860's Measure case, or a relay flood's relay findings alone, as LIM-13
+/// sets no latency or throughput target. Standalone runs are the
+/// comparison and set no target.
 pub fn outcome(case: &Case, runs: &[Run]) -> Outcome {
     let monitors = runs.iter().filter(|run| run.mode == Mode::Monitor);
     let findings: Vec<Finding> = monitors
         .flat_map(|run| match &run.relay {
             Some(relayed) => relayed.findings(),
-            None => monitor_findings(case, run),
+            None => {
+                let mut findings = monitor_findings(case, run);
+                findings.extend(run.fades.iter().flat_map(Fades::findings));
+                findings
+            }
         })
         .collect();
     if findings.is_empty() {
@@ -192,6 +200,16 @@ fn relay_json(relayed: &Relayed) -> Value {
     })
 }
 
+fn fades_json(fades: &Fades) -> Value {
+    json!({
+        "fps": fades.fps,
+        "colour_replies": fades.colour_replies,
+        "changes": fades.changes,
+        "faded": fades.faded,
+        "overran": fades.overran,
+    })
+}
+
 fn run_json(run: &Run) -> Value {
     let latencies: serde_json::Map<String, Value> = run
         .latencies
@@ -210,6 +228,7 @@ fn run_json(run: &Run) -> Value {
         "display_bytes": run.display_bytes,
         "backlog_max": run.backlog_max,
         "relay": run.relay.as_ref().map(relay_json),
+        "fades": run.fades.as_ref().map(fades_json),
         "notes": run.notes,
     })
 }
@@ -309,12 +328,26 @@ impl Report {
             }
         }
         text.push_str(&self.qualification_markdown());
-        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Selector p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        text.push_str("\n## Runs\n\n| Case | Mode | Configuration | Admitted | Client CPU % | Client RSS mean/max MiB | Daemon CPU % | Daemon RSS mean MiB | Input p50/p99 ms | Sessions list p99 ms | Attention p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for record in &self.records {
             text.push_str(&record_rows(record));
         }
         text.push_str(&self.relays_markdown());
+        text.push_str(&self.fades_markdown());
         text
+    }
+
+    /// One row per run of #860's Measure case, if any ran.
+    fn fades_markdown(&self) -> String {
+        let rows: String = self.records.iter().flat_map(fades_rows).collect();
+        if rows.is_empty() {
+            return rows;
+        }
+        "\n## Drawer fades (#860: no overrun at the default frame cap with colour replies)\n\n\
+         | Case | Frame cap fps | Colour replies | Changes | Faded | Overran | Client CPU % | \
+         Change p50/p99 ms | Outcome |\n|---|---|---|---|---|---|---|---|---|\n"
+            .to_owned()
+            + &rows
     }
 
     /// One row per relay flood's relay, if any ran.
@@ -368,8 +401,13 @@ fn p99(run: &Run, probe: Probe) -> String {
 }
 
 fn input(run: &Run) -> String {
+    percentiles(run, Probe::Input)
+}
+
+/// `probe`'s p50 and p99 in `run`, in milliseconds.
+fn percentiles(run: &Run, probe: Probe) -> String {
     run.latencies
-        .get(&Probe::Input)
+        .get(&probe)
         .and_then(|latencies| Distribution::of(&latencies.samples))
         .map_or_else(
             || "-".to_owned(),
@@ -383,6 +421,27 @@ fn outcome_cell(outcome: &Outcome) -> String {
         Outcome::Failed(_) => "**failed**".to_owned(),
         Outcome::NotRun(reason) => format!("not run: {reason}"),
     }
+}
+
+fn fades_rows(record: &Record) -> Vec<String> {
+    let runs = record.runs.iter();
+    let fading = runs.filter_map(|run| Some((run, run.fades.as_ref()?)));
+    fading
+        .map(|(run, fades)| {
+            format!(
+                "| `{}` | {} | {} | {} | {} | {} | {:.1} | {} | {} |\n",
+                record.case,
+                fades.fps,
+                if fades.colour_replies { "yes" } else { "no" },
+                fades.changes,
+                fades.faded,
+                fades.overran,
+                run.clients.cpu_percent,
+                percentiles(run, Probe::DrawerChange),
+                outcome_cell(&record.outcome)
+            )
+        })
+        .collect()
 }
 
 fn relay_rows(record: &Record) -> Vec<String> {
@@ -441,7 +500,7 @@ fn record_rows(record: &Record) -> String {
             run.daemons.cpu_percent,
             mib(run.daemons.resident_mean),
             input(run),
-            p99(run, Probe::Selector),
+            p99(run, Probe::SessionsList),
             p99(run, Probe::Attention),
             outcome_cell(&record.outcome)
         );
@@ -486,6 +545,7 @@ mod tests {
             display_bytes: 0,
             backlog_max: None,
             relay: None,
+            fades: None,
             notes: Vec::new(),
         }
     }
@@ -703,5 +763,101 @@ mod tests {
                 "streams": {"opened": 7, "fell_behind": 2, "ended": 3},
             })
         );
+    }
+
+    fn fading() -> Case {
+        Case {
+            geometry: GEOMETRIES[2],
+            scenario: Scenario::DrawerFades,
+            ..case(Population::Capacity)
+        }
+    }
+
+    fn fades(fps: u32, overran: u32) -> Fades {
+        Fades {
+            fps,
+            colour_replies: true,
+            changes: 20,
+            faded: 20 - overran,
+            overran,
+        }
+    }
+
+    /// #860's Measure case: a run is held to its latencies and to its
+    /// fades' findings; an overrun at the default cap fails the case, one
+    /// at the highest cap does not.
+    #[test]
+    fn a_fades_run_is_held_to_its_latencies_and_its_fades() {
+        let cheap = Run {
+            fades: Some(fades(30, 0)),
+            ..run(Mode::Monitor, Some(100), &[20])
+        };
+        let capped = Run {
+            fades: Some(fades(120, 7)),
+            ..cheap.clone()
+        };
+        assert_eq!(outcome(&fading(), &[cheap.clone(), capped]), Outcome::Met);
+        let overran = Run {
+            fades: Some(fades(30, 2)),
+            ..run(Mode::Monitor, Some(100), &[300])
+        };
+        assert_eq!(
+            outcome(&fading(), &[cheap, overran]),
+            Outcome::Failed(vec![
+                Finding::TargetMissed {
+                    probe: Probe::Input,
+                    p99: Duration::from_millis(300)
+                },
+                Finding::Stalls {
+                    probe: Probe::Input,
+                    count: 1,
+                    worst: Duration::from_millis(300)
+                },
+                Finding::FadesOverran {
+                    overran: 2,
+                    changes: 20,
+                    fps: 30
+                }
+            ])
+        );
+    }
+
+    /// The report gives each fades run a row and keeps its fades in the
+    /// JSON; a report with none has no such section.
+    #[test]
+    fn the_report_shows_each_fades_run() {
+        let mut changes = run(Mode::Monitor, Some(100), &[20]);
+        changes.latencies = BTreeMap::from([(
+            Probe::DrawerChange,
+            Latencies {
+                samples: vec![Duration::from_millis(360), Duration::from_millis(380)],
+                timeouts: 0,
+            },
+        )]);
+        let report = Report {
+            records: vec![Record {
+                case: fading(),
+                runs: vec![Run {
+                    fades: Some(fades(120, 3)),
+                    ..changes
+                }],
+                outcome: Outcome::Met,
+            }],
+            ..Report::default()
+        };
+        let markdown = report.to_markdown();
+        for line in [
+            "## Drawer fades (#860: no overrun at the default frame cap with colour replies)",
+            "| `CHR-12/500x200/capacity/drawer-fades` | 120 | yes | 20 | 17 | 3 | 0.0 | 360.0/380.0 | met |",
+            "| Sessions list p99 ms |",
+        ] {
+            assert!(markdown.contains(line), "{line}\n{markdown}");
+        }
+        assert_eq!(
+            report.to_json()["cases"][0]["runs"][0]["fades"],
+            json!({"fps": 120, "colour_replies": true, "changes": 20, "faded": 17, "overran": 3})
+        );
+        let none = Report::default().to_markdown();
+        assert!(!none.contains("Drawer fades"), "{none}");
     }
 }

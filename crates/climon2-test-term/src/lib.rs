@@ -11,6 +11,8 @@
 
 pub mod blanket;
 mod cell;
+pub mod dialog;
+pub mod drawer;
 #[cfg(unix)]
 mod exit;
 pub mod give_up;

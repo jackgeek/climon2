@@ -13,11 +13,15 @@ use std::{fmt, time::Duration};
 pub enum Probe {
     /// A typed key until the session's echo is painted.
     Input,
-    /// Prefix+s until the selector is painted.
-    Selector,
-    /// A global action (closing the selector) until it is painted.
+    /// Prefix+g until the large sessions drawer, which replaced the
+    /// selector (#858), starts to show.
+    SessionsList,
+    /// A global action (Escape closing the large sessions drawer) until it
+    /// starts to leave.
     GlobalAction,
-    /// An attention-bearing report until the host bell of its toast.
+    /// Prefix+l until a hub monitor's links dialog is painted (#946).
+    LinksDialog,
+    /// An attention-bearing report until its toast starts to show.
     Attention,
     /// Prefix+x until the monitor releases the host.
     ExitStart,
@@ -29,28 +33,39 @@ pub enum Probe {
     Arrival,
     /// Every daemon resumed from a stall until typed input echoes again.
     Recovery,
-    /// A toast's host bell until its text is shown (NOT-02).
+    /// A toast's first frame until its text is shown (NOT-02).
     ToastText,
-    /// A toast's host bell until its text is gone again (NOT-02).
+    /// A toast's first frame until its text is gone again (NOT-02).
     ToastGone,
     /// A heuristic session's title change until its attention toast is
     /// shown: the daemon's status sampler under load (STA-02).
     Sampler,
+    /// The sessions drawer's change between small and large until its end
+    /// state shows, its text faded in or out (#860's Measure case, #946).
+    DrawerChange,
 }
 
 impl Probe {
     /// Whether its latency is a designed timing (NOT-02's 400 ms draw and
-    /// 2700 ms to the end of the fade, STA-02's ten quiet seconds), recorded
-    /// beside that timing instead of checked for stalls.
+    /// 2700 ms to the end of the fade, STA-02's ten quiet seconds, a drawer
+    /// change's 350 ms), recorded beside that timing instead of checked for
+    /// stalls.
     pub fn paced(self) -> bool {
-        matches!(self, Self::ToastText | Self::ToastGone | Self::Sampler)
+        matches!(
+            self,
+            Self::ToastText | Self::ToastGone | Self::Sampler | Self::DrawerChange
+        )
     }
 
     /// Whether PERF-01 sets the 100 ms 99th-percentile target for it.
     pub fn targeted(self) -> bool {
         matches!(
             self,
-            Self::Input | Self::Selector | Self::GlobalAction | Self::Attention
+            Self::Input
+                | Self::SessionsList
+                | Self::GlobalAction
+                | Self::LinksDialog
+                | Self::Attention
         )
     }
 }
@@ -59,8 +74,9 @@ impl fmt::Display for Probe {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Input => "input",
-            Self::Selector => "selector",
+            Self::SessionsList => "sessions-list",
             Self::GlobalAction => "global-action",
+            Self::LinksDialog => "links-dialog",
             Self::Attention => "attention",
             Self::ExitStart => "exit-start",
             Self::Switch => "switch",
@@ -70,6 +86,7 @@ impl fmt::Display for Probe {
             Self::ToastText => "toast-text",
             Self::ToastGone => "toast-gone",
             Self::Sampler => "status-sampler",
+            Self::DrawerChange => "drawer-change",
         })
     }
 }
@@ -138,6 +155,17 @@ pub enum Finding {
     /// LIM-13: no remote session had a client once the hub monitor was
     /// ready, so nothing remote was measured.
     NoRemote { offered: u32 },
+    /// #860's Measure case: at the default frame cap, with colour replies,
+    /// frames of `overran` of `changes` drawer changes overran, so their
+    /// fades were skipped.
+    FadesOverran {
+        overran: u32,
+        changes: u32,
+        fps: u32,
+    },
+    /// #860's Measure case: with colour replies, none of `changes` drawer
+    /// changes showed a faded cell.
+    Unfaded { changes: u32 },
 }
 
 impl fmt::Display for Finding {
@@ -185,6 +213,20 @@ impl fmt::Display for Finding {
             Self::NoRemote { offered } => write!(
                 formatter,
                 "none of the {offered} remote sessions had a client once the hub monitor was ready"
+            ),
+            Self::FadesOverran {
+                overran,
+                changes,
+                fps,
+            } => write!(
+                formatter,
+                "a frame of {overran} of {changes} drawer changes overran the {fps} fps frame \
+                 interval, so their fades were skipped"
+            ),
+            Self::Unfaded { changes } => write!(
+                formatter,
+                "none of {changes} drawer changes showed a faded cell, though the host answered \
+                 the colour queries"
             ),
         }
     }
@@ -299,8 +341,9 @@ mod tests {
     }
 
     /// PERF-01 targets: a p99 of exactly 100 ms meets the target and one
-    /// millisecond more misses it, for input, selector, global actions and
-    /// attention only.
+    /// millisecond more misses it, for input, the sessions list (the
+    /// selector's successor), global actions, the links dialog (a prefix
+    /// action) and attention only.
     #[test]
     fn a_targeted_probe_misses_only_above_100_ms_at_the_99th_percentile() {
         let at: Vec<u64> = vec![100; 100];
@@ -308,8 +351,9 @@ mod tests {
         let past: Vec<u64> = vec![101; 100];
         for probe in [
             Probe::Input,
-            Probe::Selector,
+            Probe::SessionsList,
             Probe::GlobalAction,
+            Probe::LinksDialog,
             Probe::Attention,
         ] {
             assert_eq!(
@@ -329,6 +373,7 @@ mod tests {
             Probe::ToastText,
             Probe::ToastGone,
             Probe::Sampler,
+            Probe::DrawerChange,
         ] {
             assert_eq!(latency_findings(probe, &latencies(&past)), [], "{probe}");
         }
@@ -340,12 +385,15 @@ mod tests {
     fn any_stall_of_250_ms_or_more_needs_diagnosis() {
         let mut samples = vec![5; 399];
         samples.push(249);
-        assert_eq!(latency_findings(Probe::Selector, &latencies(&samples)), []);
+        assert_eq!(
+            latency_findings(Probe::SessionsList, &latencies(&samples)),
+            []
+        );
         samples.extend([250, 400]);
         assert_eq!(
-            latency_findings(Probe::Selector, &latencies(&samples)),
+            latency_findings(Probe::SessionsList, &latencies(&samples)),
             [Finding::Stalls {
-                probe: Probe::Selector,
+                probe: Probe::SessionsList,
                 count: 2,
                 worst: Duration::from_millis(400)
             }]
@@ -360,11 +408,18 @@ mod tests {
         );
     }
 
-    /// Toast animation and status sampling take their designed time, which
-    /// is not a stall; a try of theirs that never completed still counts.
+    /// Toast animation, status sampling and drawer changes take their
+    /// designed time, which is not a stall; a try of theirs that never
+    /// completed still counts.
     #[test]
     fn designed_timings_are_not_stalls() {
-        for probe in [Probe::ToastText, Probe::ToastGone, Probe::Sampler] {
+        let paced = [
+            Probe::ToastText,
+            Probe::ToastGone,
+            Probe::Sampler,
+            Probe::DrawerChange,
+        ];
+        for probe in paced {
             assert_eq!(latency_findings(probe, &latencies(&[407, 2709, 11110])), []);
             let timed_out = Latencies {
                 samples: Vec::new(),

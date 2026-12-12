@@ -161,10 +161,20 @@ impl super::Screen {
         }
     }
 
-    /// The last frame took longer than the frame interval: fades are
-    /// skipped until every change under way is over (#911).
-    pub(crate) fn overran(&mut self) {
-        self.overran = true;
+    /// The last frame took `took`, longer than the frame interval: while a
+    /// change is under way, fades are skipped until every change under way
+    /// is over (#911). The monitor's log says so once per change, for
+    /// #860's Measure case (#946).
+    pub(crate) fn overran(&mut self, took: Duration) {
+        let changing = self.covering.changing() || self.growing.changing();
+        if changing && !self.overran {
+            let took_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+            tracing::info!(
+                took_ms,
+                "frame overran; fades skipped until the change ends"
+            );
+        }
+        self.overran |= changing;
     }
 
     /// Each drawer heads for where the layout now puts it: sliding from

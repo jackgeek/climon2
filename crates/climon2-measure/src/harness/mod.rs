@@ -2,32 +2,45 @@
 //! sessions of the workload, measured once under one `c2 monitor` and
 //! once under N `c2 attach` clients in N terminals (the owner's
 //! baseline, #121). A LIM-13 relay flood puts remote sessions, behind a
-//! relay, in place of half the local ones, and runs the monitor alone.
-//! Every wait is bounded; a probe that outlives its bound is recorded as a
-//! timeout, never retried into a sample.
+//! relay, in place of half the local ones, and runs the monitor alone;
+//! #860's drawer fades run the monitor alone too, with and without the
+//! host's colour replies. Every wait is bounded; a probe that outlives its
+//! bound is recorded as a timeout, never retried into a sample.
+//!
+//! The monitor's own side is in `monitor`, the standalone baseline in
+//! `standalone`, the drawer fades in `fades`, the requirements in
+//! `qualify`; the sessions drawer and the links dialog are driven as the
+//! packaged suites find them (`drawer`, `links`).
 
 pub mod candidate;
+mod drawer;
+mod environment;
+mod fades;
 pub mod forward;
 #[cfg_attr(unix, path = "host/unix.rs")]
 #[cfg_attr(windows, path = "host/windows.rs")]
 mod host;
+mod links;
+mod monitor;
+mod qualify;
 pub mod remote;
-mod rows;
 pub mod sampler;
+mod standalone;
 
 use crate::{
     args,
-    evaluate::{Latencies, Probe, Requirement},
+    evaluate::Latencies,
+    evaluate::Probe,
+    fades::Fades,
     matrix::{Case, Population, Releases, Scenario, selected},
     relay::Relayed,
-    report::{Environment, Mode, Outcome, Qualification, Record, Report, Run, outcome},
+    report::{Mode, Outcome, Qualification, Record, Report, Run, outcome},
     sample,
 };
 use candidate::{Candidate, Session, User};
-use climon2_platform::library::Loader;
-use climon2_test_term::{HostSignal, Mouse, MouseButton, Options, Terminal};
+use climon2_test_term::{Options, Terminal};
 use remote::Remote;
-use sampler::{Baseline, Sampler, Streaks, Watched};
+use sampler::{Baseline, Streaks};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -40,23 +53,20 @@ use std::{
 
 /// The default escape prefix, Ctrl+].
 const PREFIX: &str = "\x1d";
-/// The host leaving the alternate screen: the monitor releasing it.
-const ALTERNATE_OFF: &[u8] = b"\x1b[?1049l";
-/// The selector's top-left corner.
-const SELECTOR: &[u8] = "╔".as_bytes();
-/// What every attention toast's text holds with the default prefix, even
-/// ellipsized in a 32-column toast.
-const TOAST_HINT: &str = "then j: jump";
 /// A bound for starting, readiness and exit.
 const SETUP: Duration = Duration::from_secs(60);
 /// A probe that takes longer than this is a timeout.
 const PROBE: Duration = Duration::from_secs(5);
 /// Readiness ends once no further client connects for this long.
 const SETTLE: Duration = Duration::from_secs(5);
-/// A STA-02 sampler probe's bound: ten quiet seconds and the sampling.
-const SAMPLER: Duration = Duration::from_secs(30);
 /// How long a reconnect storm stalls every daemon.
 const STORM: Duration = Duration::from_secs(3);
+/// The colours a host answers the colour queries with: each palette
+/// index, 256 the default foreground and 257 the default background.
+type Replies = &'static [(usize, [u8; 3])];
+/// A host that answers no colour query: the PERF-01 and LIM-13 hosts, and
+/// #860's baseline without fades.
+const NO_COLOURS: &[(usize, [u8; 3])] = &[];
 /// A sufficient configuration, disclosed, for exact populations the
 /// defaults cannot admit (an owner question on #121).
 fn sufficient() -> Value {
@@ -97,10 +107,12 @@ pub(crate) fn bounded(mut command: Command, bound: Duration) -> io::Result<Outpu
     child.wait_with_output()
 }
 
-fn options() -> Options {
+/// The emulated host: it answers queries, with `colours` for the colour
+/// queries, and keeps no scrollback.
+fn options(colours: Replies) -> Options {
     Options {
         replies: true,
-        colours: &[],
+        colours,
         kitty: false,
         alt_sends_escape_reset: false,
         history: 0,
@@ -160,13 +172,6 @@ fn ready_for_input(terminal: &mut Terminal, tokens: &mut Tokens) -> io::Result<(
     )))
 }
 
-fn bells(signals: &[HostSignal]) -> usize {
-    signals
-        .iter()
-        .filter(|signal| **signal == HostSignal::Bell)
-        .count()
-}
-
 /// Writes `line` to a workload's attention channel.
 fn ask(session: &Session, line: &str) -> io::Result<()> {
     session
@@ -218,6 +223,35 @@ fn disconnected(baseline: &Baseline, daemons: &[i32]) -> io::Result<()> {
     Ok(())
 }
 
+/// Every log below `home`'s `logs` whose file name starts with `prefix`,
+/// read and joined: a relay's are `relay-...`, the monitor's the others.
+fn logs(home: &Path, prefix: &str) -> String {
+    let mut files = Vec::new();
+    collect(&home.join("logs"), &mut files);
+    files.retain(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with(prefix)
+    });
+    files
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .collect()
+}
+
+/// The files below `directory`, recursively.
+fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        if path.is_dir() {
+            collect(&path, files);
+        } else {
+            files.push(path);
+        }
+    }
+}
+
 /// Sleeps until `at`, if it is still ahead.
 fn until(at: Instant) {
     thread::sleep(at.saturating_duration_since(Instant::now()));
@@ -237,6 +271,20 @@ struct Fleet {
 }
 
 impl Fleet {
+    /// No sessions yet, of `user`, whose daemons hold `baseline`'s
+    /// descriptors without a client.
+    fn of(user: User, baseline: Baseline) -> Self {
+        Self {
+            user,
+            sessions: Vec::new(),
+            stalled: Vec::new(),
+            baseline,
+            notes: Vec::new(),
+            attended: 0,
+            remote: None,
+        }
+    }
+
     fn live(&self) -> Vec<i32> {
         let mut live: Vec<i32> = self
             .sessions
@@ -296,15 +344,7 @@ impl Bench {
     /// stopped.
     fn fleet(&self, case: &Case, limits: Option<&Value>) -> io::Result<Fleet> {
         let user = User::new(&self.candidate, limits)?;
-        let mut fleet = Fleet {
-            user,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline: Baseline::default(),
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
+        let mut fleet = Fleet::of(user, Baseline::default());
         let rates = case.scenario.rates();
         let offered = case.population.offered();
         let local = offered - case.remote();
@@ -366,7 +406,8 @@ impl Bench {
 
     /// One case: the monitor at the default limits, again with a disclosed
     /// sufficient configuration if the defaults admit fewer than an exact
-    /// population, and the standalone clients.
+    /// population, and the standalone clients; or #860's drawer fades'
+    /// runs.
     pub fn case(&self, case: Case) -> (Record, Option<String>) {
         if case.releases == Releases::Mixed {
             let reason = "no ten-release mixed-version fixture exists yet (owner question on #121)";
@@ -380,23 +421,10 @@ impl Bench {
             );
         }
         let mut runs = Vec::new();
-        let result = (|| {
-            let defaults = self.run(&case, Mode::Monitor, None)?;
-            let short = defaults
-                .admitted
-                .is_some_and(|admitted| admitted < defaults.offered);
-            runs.push(defaults);
-            if case.remote() > 0 {
-                // LIM-13 sets no target, and a remote session has no
-                // standalone client to compare.
-                return Ok(());
-            }
-            if short && matches!(case.population, Population::Sessions(_)) {
-                runs.push(self.run(&case, Mode::Monitor, Some(sufficient()))?);
-            }
-            runs.push(self.run(&case, Mode::Standalone, None)?);
-            io::Result::Ok(())
-        })();
+        let result = match case.scenario {
+            Scenario::DrawerFades => self.fading(&case, &mut runs),
+            _ => self.measured(&case, &mut runs),
+        };
         let (outcome, error) = match result {
             Ok(()) => (outcome(&case, &runs), None),
             Err(error) => {
@@ -414,7 +442,45 @@ impl Bench {
         )
     }
 
-    fn run(&self, case: &Case, mode: Mode, limits: Option<Value>) -> io::Result<Run> {
+    /// A PERF-01 or LIM-13 case's runs, into `runs`.
+    fn measured(&self, case: &Case, runs: &mut Vec<Run>) -> io::Result<()> {
+        let defaults = self.run(case, Mode::Monitor, None, NO_COLOURS)?;
+        let short = defaults
+            .admitted
+            .is_some_and(|admitted| admitted < defaults.offered);
+        runs.push(defaults);
+        if case.remote() > 0 {
+            // LIM-13 sets no target, and a remote session has no
+            // standalone client to compare.
+            return Ok(());
+        }
+        if short && matches!(case.population, Population::Sessions(_)) {
+            runs.push(self.run(case, Mode::Monitor, Some(sufficient()), NO_COLOURS)?);
+        }
+        runs.push(self.run(case, Mode::Standalone, None, NO_COLOURS)?);
+        Ok(())
+    }
+
+    /// #860's drawer fades, into `runs`: the monitor on a host that
+    /// answers the colour queries, at the default frame cap and at the
+    /// highest, then on one that does not, at the default.
+    fn fading(&self, case: &Case, runs: &mut Vec<Run>) -> io::Result<()> {
+        for (limits, colours) in fades::runs() {
+            runs.push(self.run(case, Mode::Monitor, limits, colours)?);
+        }
+        Ok(())
+    }
+
+    /// One run of `case` by `mode`, with `limits` as `monitor.limits` (or
+    /// the defaults), on hosts answering the colour queries with
+    /// `colours`.
+    fn run(
+        &self,
+        case: &Case,
+        mode: Mode,
+        limits: Option<Value>,
+        colours: Replies,
+    ) -> io::Result<Run> {
         let start = Instant::now();
         let mut fleet = self.fleet(case, limits.as_ref())?;
         eprintln!(
@@ -425,6 +491,10 @@ impl Bench {
         );
         let mut probes = Probes::default();
         let mut measured = match (mode, case.scenario) {
+            (Mode::Monitor, Scenario::DrawerFades) => {
+                let host = fades::Host::of(limits.as_ref(), colours);
+                self.fades(case, &mut fleet, &mut probes, host)
+            }
             (Mode::Monitor, Scenario::Loading) => {
                 self.monitor_loading(case, &mut fleet, &mut probes)
             }
@@ -452,446 +522,31 @@ impl Bench {
             display_bytes: measured.display_bytes,
             backlog_max: Some(measured.sampled.backlog_max),
             relay: measured.relay,
+            fades: measured.fades,
             notes: measured.notes,
         })
     }
 
     fn spawn(&self, case: &Case, fleet: &Fleet, args: &[&str]) -> io::Result<Terminal> {
+        self.spawn_on(case, fleet, args, NO_COLOURS)
+    }
+
+    /// [`Bench::spawn`] on a host answering the colour queries with
+    /// `colours`.
+    fn spawn_on(
+        &self,
+        case: &Case,
+        fleet: &Fleet,
+        args: &[&str],
+        colours: Replies,
+    ) -> io::Result<Terminal> {
         let geometry = case.geometry;
         Terminal::spawn_with(
             fleet.user.terminal_command(args),
             geometry.rows,
             geometry.cols,
-            options(),
+            options(colours),
         )
-    }
-
-    /// The monitor started, ready, s001 selected and taking input.
-    fn monitor(&self, case: &Case, fleet: &mut Fleet, probes: &mut Probes) -> io::Result<Measured> {
-        let spawned = Instant::now();
-        let mut terminal = self.spawn(case, fleet, &["monitor"])?;
-        let live = fleet.live();
-        let (admitted, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
-        probes.record(Probe::Readiness, Some(ready));
-        let baseline = &fleet.baseline;
-        let remote_admitted = fleet.remote.as_mut().map(|remote| remote.settle(baseline));
-        let remote = fleet.remote.as_ref();
-        let mut tokens = Tokens::default();
-        let (selected, silent) = match remote.and_then(|remote| remote.targets.first()) {
-            // A relay flood controls a remote session, as only the
-            // controller's display crosses the link.
-            Some(session) => (session.title.as_str(), false),
-            None => ("s001", case.scenario.rates().selected == 0),
-        };
-        select(&mut terminal, selected, silent)?;
-        if silent {
-            // Under sustained output the echo scrolls away between frames.
-            ready_for_input(&mut terminal, &mut tokens)?;
-        }
-        let sampler = Sampler::start(
-            Watched {
-                clients: vec![host::pid(&terminal)],
-                daemons: fleet.daemons(),
-                relays: remote.iter().map(|remote| remote.pid()).collect(),
-                expected: live.len() as u32,
-            },
-            fleet.baseline.clone(),
-        );
-        let mark = terminal.received_total();
-        let mut notes = Vec::new();
-        let start = Instant::now();
-        let mut second = 0u32;
-        while start.elapsed() < self.window {
-            until(start + Duration::from_secs(second.into()));
-            self.monitor_step(
-                case,
-                fleet,
-                &sampler,
-                &mut terminal,
-                probes,
-                &mut tokens,
-                second,
-            )?;
-            second += 1;
-        }
-        if case.scenario == Scenario::SustainedOutput {
-            notes.push(
-                "input is not probed under sustained scrolling output: its echo scrolls away \
-                 between frames; the selector and global actions are"
-                    .to_owned(),
-            );
-        }
-        let display_bytes = terminal.received_total() - mark;
-        let components = sample::components(host::client(&terminal));
-        let remote = fleet.remote.as_ref().zip(remote_admitted);
-        let relay = remote.map(|(remote, admitted)| remote.relayed(admitted));
-        probes.record(Probe::ExitStart, exit(&mut terminal));
-        let sampled = sampler.finish();
-        Ok(Measured {
-            admitted: Some(admitted),
-            relay: relay.map(|relayed| Relayed {
-                usage: sample::usage(&sampled.relays),
-                ..relayed
-            }),
-            sampled,
-            components,
-            display_bytes,
-            notes,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn monitor_step(
-        &self,
-        case: &Case,
-        fleet: &mut Fleet,
-        sampler: &Sampler,
-        terminal: &mut Terminal,
-        probes: &mut Probes,
-        tokens: &mut Tokens,
-        second: u32,
-    ) -> io::Result<()> {
-        match case.scenario {
-            Scenario::PassiveIdle | Scenario::Loading => {}
-            Scenario::BackgroundOutput => {
-                probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
-                if second % 5 == 1 {
-                    selector(terminal, probes);
-                }
-                if second % 5 == 3
-                    && let Some(session) = fleet.unattended()
-                {
-                    attention(terminal, &session, probes)?;
-                }
-            }
-            Scenario::SustainedOutput => {
-                if second == 0 {
-                    let sampled = status_sampler(self, fleet, sampler, terminal)?;
-                    probes.record(Probe::Sampler, sampled);
-                }
-                selector(terminal, probes);
-            }
-            Scenario::Switching => {
-                let target = &fleet.sessions[second as usize % fleet.sessions.len()];
-                let switched = switch(terminal, &target.title, true, probes);
-                probes.record(Probe::Switch, switched);
-                if second % 5 == 4 {
-                    selector(terminal, probes);
-                }
-            }
-            Scenario::ReconnectStorm => {
-                storm_or_input(fleet, terminal, probes, tokens, second, true);
-            }
-            Scenario::ContinuousArrivals => {
-                if second.is_multiple_of(2) {
-                    arrive(self, fleet, sampler, probes, second)?;
-                }
-                probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
-            }
-            Scenario::RelayFlood => {
-                if let Some(remote) = &fleet.remote {
-                    remote::step(remote, terminal, probes, second);
-                }
-            }
-            Scenario::StalledNewerStarts => {
-                probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
-                if second % 5 == 1 {
-                    selector(terminal, probes);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// N attach clients, each on its own terminal, ready; s001's taking
-    /// input.
-    fn standalone(
-        &self,
-        case: &Case,
-        fleet: &mut Fleet,
-        probes: &mut Probes,
-    ) -> io::Result<Measured> {
-        let spawned = Instant::now();
-        let mut terminals = Vec::new();
-        for session in &fleet.sessions {
-            terminals.push(self.spawn(case, fleet, &["attach", &session.id])?);
-        }
-        let live = fleet.live();
-        let (_, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
-        probes.record(Probe::Readiness, Some(ready));
-        let mut tokens = Tokens::default();
-        ready_for_input(&mut terminals[0], &mut tokens)?;
-        let sampler = Sampler::start(
-            Watched {
-                clients: terminals.iter().map(host::pid).collect(),
-                daemons: fleet.daemons(),
-                relays: Vec::new(),
-                expected: live.len() as u32,
-            },
-            fleet.baseline.clone(),
-        );
-        let marks: u64 = terminals.iter().map(Terminal::received_total).sum();
-        let start = Instant::now();
-        let mut second = 0u32;
-        while start.elapsed() < self.window {
-            until(start + Duration::from_secs(second.into()));
-            match case.scenario {
-                Scenario::BackgroundOutput | Scenario::StalledNewerStarts => {
-                    probes.record(
-                        Probe::Input,
-                        input(&mut terminals[0], &tokens.next(), PROBE),
-                    );
-                }
-                Scenario::ReconnectStorm => {
-                    storm_or_input(fleet, &mut terminals[0], probes, &mut tokens, second, false);
-                }
-                Scenario::ContinuousArrivals => {
-                    if second.is_multiple_of(2) {
-                        let start = Instant::now();
-                        let session = new_arrival(self, fleet, &sampler, second)?;
-                        let terminal = self.spawn(case, fleet, &["attach", &session.id])?;
-                        sampler.add_client(host::pid(&terminal));
-                        terminals.push(terminal);
-                        probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
-                    }
-                    probes.record(
-                        Probe::Input,
-                        input(&mut terminals[0], &tokens.next(), PROBE),
-                    );
-                }
-                _ => {}
-            }
-            second += 1;
-        }
-        let display_bytes = terminals.iter().map(Terminal::received_total).sum::<u64>() - marks;
-        for terminal in &mut terminals {
-            let _ = terminal.send(format!("{PREFIX}d"));
-        }
-        for terminal in &mut terminals {
-            let _ = terminal.wait_exit(PROBE);
-        }
-        Ok(Measured {
-            admitted: None,
-            relay: None,
-            sampled: sampler.finish(),
-            components: None,
-            display_bytes,
-            notes: vec![
-                "standalone clients are the comparison: no selector, switching or toasts".into(),
-            ],
-        })
-    }
-
-    /// The monitor started cold, then warm, until the window ends: each
-    /// start until every session is connected, then prefix+x.
-    fn monitor_loading(
-        &self,
-        case: &Case,
-        fleet: &mut Fleet,
-        probes: &mut Probes,
-    ) -> io::Result<Measured> {
-        let live = fleet.live();
-        let sampler = Sampler::start(
-            Watched {
-                clients: Vec::new(),
-                daemons: fleet.daemons(),
-                relays: Vec::new(),
-                expected: live.len() as u32,
-            },
-            fleet.baseline.clone(),
-        );
-        let (mut admitted, mut display_bytes, mut components) = (0, 0, None);
-        let mut readiness = Vec::new();
-        let start = Instant::now();
-        while readiness.len() < 2 || start.elapsed() < self.window {
-            let spawned = Instant::now();
-            let mut terminal = self.spawn(case, fleet, &["monitor"])?;
-            sampler.add_client(host::pid(&terminal));
-            let (count, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
-            admitted = count;
-            readiness.push(ready);
-            probes.record(Probe::Readiness, Some(ready));
-            components = sample::components(host::client(&terminal)).or(components);
-            probes.record(Probe::ExitStart, exit(&mut terminal));
-            display_bytes += terminal.received_total();
-            disconnected(&fleet.baseline, &live)?;
-        }
-        Ok(Measured {
-            admitted: Some(admitted),
-            relay: None,
-            sampled: sampler.finish(),
-            components,
-            display_bytes,
-            notes: vec![format!(
-                "{} starts: cold readiness {} ms, then warm",
-                readiness.len(),
-                readiness[0].as_millis()
-            )],
-        })
-    }
-
-    /// N attach clients started at once, cold then warm, until every one
-    /// is connected, then detached, until the window ends.
-    fn standalone_loading(
-        &self,
-        case: &Case,
-        fleet: &mut Fleet,
-        probes: &mut Probes,
-    ) -> io::Result<Measured> {
-        let live = fleet.live();
-        let sampler = Sampler::start(
-            Watched {
-                clients: Vec::new(),
-                daemons: fleet.daemons(),
-                relays: Vec::new(),
-                expected: live.len() as u32,
-            },
-            fleet.baseline.clone(),
-        );
-        let mut display_bytes = 0;
-        let mut readiness = Vec::new();
-        let start = Instant::now();
-        while readiness.len() < 2 || start.elapsed() < self.window {
-            let spawned = Instant::now();
-            let mut terminals = Vec::new();
-            for session in &fleet.sessions {
-                let terminal = self.spawn(case, fleet, &["attach", &session.id])?;
-                sampler.add_client(host::pid(&terminal));
-                terminals.push(terminal);
-            }
-            let (_, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
-            readiness.push(ready);
-            probes.record(Probe::Readiness, Some(ready));
-            for (terminal, session) in terminals.iter_mut().zip(&fleet.sessions) {
-                let _ = host::input_ready(terminal, &session.title, PROBE);
-                let _ = terminal.send(format!("{PREFIX}d"));
-            }
-            for terminal in &mut terminals {
-                let _ = terminal.wait_exit(PROBE);
-                display_bytes += terminal.received_total();
-            }
-            drop(terminals);
-            disconnected(&fleet.baseline, &live)?;
-        }
-        Ok(Measured {
-            admitted: None,
-            relay: None,
-            sampled: sampler.finish(),
-            components: None,
-            display_bytes,
-            notes: vec![format!(
-                "{} starts: cold readiness {} ms, then warm",
-                readiness.len(),
-                readiness[0].as_millis()
-            )],
-        })
-    }
-
-    /// Measures this platform's requirements in the monitor: descriptors
-    /// and threads with no session, one and eleven, each once every session
-    /// is connected and a second has passed.
-    pub fn qualify(&self, case: &Case) -> io::Result<Qualification> {
-        // Sessions no client ever sees, in a home of their own, give the
-        // descriptors a daemon holds without a client.
-        let unseen = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline: Baseline::default(),
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
-        // Two: on Windows the first daemon in a home holds more handles
-        // than those after it, and the fleet's daemons all come after the
-        // monitor; the mode's tie goes to the fewer (#388).
-        let sessions =
-            ["b001", "b002"].map(|title| unseen.user.start(&self.measure, title, 0, false, false));
-        let sessions: Vec<Session> = sessions.into_iter().collect::<io::Result<_>>()?;
-        let daemons: Vec<i32> = sessions.iter().map(|session| session.daemon).collect();
-        let mode = Baseline::of(&daemons).mode;
-        let baseline = Baseline::from_counts(&[(0, mode)], false);
-        unseen.user.end(&sessions);
-        let mut fleet = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline,
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
-        let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
-        terminal.wait_for_text("No sessions to show.", SETUP)?;
-        let mut counts = Vec::new();
-        for target in [0, 1, 11] {
-            while fleet.sessions.len() < target {
-                let title = format!("s{:03}", fleet.sessions.len() + 1);
-                let session = fleet.user.start(&self.measure, &title, 0, false, false)?;
-                fleet.sessions.push(session);
-            }
-            let daemons = fleet.daemons();
-            let (count, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
-            if count < target as u32 {
-                return Err(io::Error::other(format!(
-                    "{count} of {target} sessions connected"
-                )));
-            }
-            thread::sleep(Duration::from_secs(1));
-            let own = sample::sample(host::client(&terminal))
-                .ok_or_else(|| io::Error::other("the monitor is gone"))?;
-            counts.push((own.descriptors, own.threads));
-        }
-        let _ = exit(&mut terminal);
-        let embedded = *Loader::new(self.candidate.home.clone())
-            .load(&self.candidate.version)
-            .map_err(io::Error::other)?
-            .requirements();
-        let [(fd0, th0), (fd1, th1), (fd11, th11)] = counts[..] else {
-            unreachable!("three counts")
-        };
-        let per = |more: u32, fewer: u32| u64::from(more.saturating_sub(fewer)).div_ceil(10);
-        let instance_descriptors = per(fd11, fd1);
-        let threads = per(th11, th1);
-        let load_descriptors =
-            u64::from(fd1.saturating_sub(fd0)).saturating_sub(instance_descriptors);
-        Ok(Qualification {
-            requirements: vec![
-                Requirement {
-                    field: "workers",
-                    measured: threads.saturating_sub(1),
-                    embedded: embedded.workers.into(),
-                },
-                Requirement {
-                    field: "instance_descriptors",
-                    measured: instance_descriptors,
-                    embedded: embedded.instance_descriptors.into(),
-                },
-                Requirement {
-                    field: "load_descriptors",
-                    measured: load_descriptors,
-                    embedded: embedded.load_descriptors.into(),
-                },
-            ],
-            evidence: vec![
-                format!(
-                    "Monitor at {}: descriptors {fd0}/{fd1}/{fd11} and threads {th0}/{th1}/{th11} \
-                     with 0/1/11 connected sessions. Per session: the 10-session difference over \
-                     10, rounded up; workers are threads per session less the owner thread; load \
-                     descriptors are the first session's increase less one session's.",
-                    case.geometry
-                ),
-                format!(
-                    "Not measured from outside the monitor (owner question on #121): release_bytes \
-                     {}, instance_bytes {}, owner_stack_bytes {}, worker_stack_bytes {} stay as \
-                     embedded.",
-                    embedded.release_bytes,
-                    embedded.instance_bytes,
-                    embedded.owner_stack_bytes,
-                    embedded.worker_stack_bytes
-                ),
-            ],
-        })
     }
 }
 
@@ -899,282 +554,11 @@ impl Bench {
 struct Measured {
     admitted: Option<u32>,
     relay: Option<Relayed>,
+    fades: Option<Fades>,
     sampled: sampler::Sampled,
     components: Option<sample::Components>,
     display_bytes: u64,
     notes: Vec<String>,
-}
-
-/// Prefix+s until the selector is painted, then Escape (a global action)
-/// until it is gone.
-fn selector(terminal: &mut Terminal, probes: &mut Probes) {
-    probes.record(Probe::Selector, open_selector(terminal));
-    let start = Instant::now();
-    let closed = host::escape(terminal).is_ok()
-        && terminal
-            .wait_for_screen(PROBE, |screen| !screen.contains('║'))
-            .is_ok();
-    probes.record(Probe::GlobalAction, closed.then(|| start.elapsed()));
-}
-
-fn open_selector(terminal: &mut Terminal) -> Option<Duration> {
-    let mark = terminal.received_total();
-    let start = Instant::now();
-    terminal.send(format!("{PREFIX}s")).ok()?;
-    terminal.wait_for_bytes_since(mark, SELECTOR, PROBE).ok()?;
-    Some(start.elapsed())
-}
-
-/// Whether the screen shows session `title` selected: its title leads the
-/// chrome and, for a silent session, its start line is restored (output
-/// scrolls a writing session's away).
-fn shows(screen: &str, title: &str, silent: bool) -> bool {
-    screen.starts_with(&format!("{title} "))
-        && (!silent || screen.contains(&format!("started {title}")))
-}
-
-/// Selects `title` through the selector's search, a click on its row and
-/// Enter. Searching alone cannot single the row out: the search is fuzzy and
-/// keeps the highlight on a selected row that still matches, such as a
-/// stalled session whose label is its command line (`... --title n001`
-/// matches `s001`), so Enter would select that row again and again.
-fn switch(
-    terminal: &mut Terminal,
-    title: &str,
-    silent: bool,
-    probes: &mut Probes,
-) -> Option<Duration> {
-    probes.record(Probe::Selector, open_selector(terminal));
-    terminal.send(title).ok()?;
-    terminal
-        .wait_for_screen(PROBE, |screen| screen.contains(&format!("║{title} ")))
-        .ok()?;
-    let (row, column) = rows::find(terminal, title)?;
-    for action in [
-        Mouse::Press(MouseButton::Left),
-        Mouse::Release(MouseButton::Left),
-    ] {
-        terminal.mouse(action, row, column).ok()?;
-    }
-    let start = Instant::now();
-    terminal.send("\r").ok()?;
-    terminal
-        .wait_for_screen(PROBE, |screen| {
-            shows(screen, title, silent) && !screen.contains('║')
-        })
-        .ok()?;
-    Some(start.elapsed())
-}
-
-fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::Result<()> {
-    let deadline = Instant::now() + SETUP;
-    let mut ignored = Probes::default();
-    while switch(terminal, title, silent, &mut ignored).is_none() {
-        if Instant::now() >= deadline {
-            return Err(io::Error::other(format!(
-                "{title} was never selected:\n{}",
-                terminal.screen()
-            )));
-        }
-        let _ = host::escape(terminal);
-    }
-    Ok(())
-}
-
-/// Prefix+x until the host is released, then the monitor's exit.
-fn exit(terminal: &mut Terminal) -> Option<Duration> {
-    let mark = terminal.received_total();
-    let start = Instant::now();
-    terminal.send(format!("{PREFIX}x")).ok()?;
-    let released = terminal
-        .wait_for_bytes_since(mark, ALTERNATE_OFF, PROBE)
-        .ok()
-        .map(|()| start.elapsed());
-    let _ = terminal.wait_exit(SETUP);
-    released
-}
-
-/// An unselected session reports attention: until the host bell of its toast (attention
-/// presentation), until the toast's text shows and until it is gone
-/// (NOT-02); then it works again.
-fn attention(terminal: &mut Terminal, session: &Session, probes: &mut Probes) -> io::Result<()> {
-    let before = bells(&terminal.host_signals());
-    let start = Instant::now();
-    ask(session, "attention")?;
-    let rang = terminal
-        .wait_for_host_signals(PROBE, |signals| bells(signals) > before)
-        .ok()
-        .map(|()| start.elapsed());
-    probes.record(Probe::Attention, rang);
-    if rang.is_some() {
-        let bell = Instant::now();
-        let shown = terminal
-            .wait_for_screen(PROBE, |screen| screen.contains(TOAST_HINT))
-            .ok()
-            .map(|()| bell.elapsed());
-        probes.record(Probe::ToastText, shown);
-        let gone = terminal
-            .wait_for_screen(Duration::from_secs(10), |screen| {
-                !screen.contains(TOAST_HINT)
-            })
-            .ok()
-            .map(|()| bell.elapsed());
-        probes.record(Probe::ToastGone, gone);
-    }
-    ask(session, "working")
-}
-
-/// A new heuristic session, h001, titles itself and falls silent: from its
-/// creation until its attention toast shows, ten quiet seconds and the
-/// daemon's sampling later (STA-02, the sampler under load).
-fn status_sampler(
-    bench: &Bench,
-    fleet: &mut Fleet,
-    sampler: &Sampler,
-    terminal: &mut Terminal,
-) -> io::Result<Option<Duration>> {
-    let start = Instant::now();
-    let session = fleet.user.start(&bench.measure, "h001", 0, false, true)?;
-    sampler.add_session(session.daemon);
-    fleet.sessions.push(session);
-    fleet
-        .notes
-        .push("a heuristic session, h001, arrives at the window's start for STA-02".into());
-    Ok(terminal
-        .wait_for_screen(SAMPLER, |screen| {
-            screen.contains(TOAST_HINT) && screen.contains("h001")
-        })
-        .ok()
-        .map(|()| start.elapsed()))
-}
-
-/// Every 15 s from the fifth: every daemon stopped for [`STORM`], the
-/// monitor's selector probed meanwhile, then resumed, until typed input
-/// echoes again (recovery). Typed input every other second.
-fn storm_or_input(
-    fleet: &Fleet,
-    terminal: &mut Terminal,
-    probes: &mut Probes,
-    tokens: &mut Tokens,
-    second: u32,
-    monitor: bool,
-) {
-    if second % 15 != 5 {
-        probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
-        return;
-    }
-    let daemons = fleet.daemons();
-    let resume = Instant::now() + STORM;
-    host::stop(&daemons);
-    if monitor {
-        selector(terminal, probes);
-    }
-    until(resume);
-    host::resume(&daemons);
-    probes.record(Probe::Recovery, input(terminal, &tokens.next(), SETUP));
-}
-
-/// A new session, a{second}, at the background rate.
-fn new_arrival(
-    bench: &Bench,
-    fleet: &mut Fleet,
-    sampler: &Sampler,
-    second: u32,
-) -> io::Result<Session> {
-    let session = fleet
-        .user
-        .start(&bench.measure, &format!("a{second:03}"), 0, false, false)?;
-    sampler.add_session(session.daemon);
-    fleet.sessions.push(session.clone());
-    Ok(session)
-}
-
-/// From `start` until a client is connected to `session`.
-fn arrival(baseline: &Baseline, session: &Session, start: Instant) -> Option<Duration> {
-    let (count, began) = connected(baseline, &[session.daemon], 1, start);
-    (count == 1).then_some(began)
-}
-
-fn arrive(
-    bench: &Bench,
-    fleet: &mut Fleet,
-    sampler: &Sampler,
-    probes: &mut Probes,
-    second: u32,
-) -> io::Result<()> {
-    let start = Instant::now();
-    let session = new_arrival(bench, fleet, sampler, second)?;
-    probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
-    Ok(())
-}
-
-/// The declared environment.
-fn environment(candidate: &Candidate, window: Duration) -> Environment {
-    let window = if window == args::WINDOW {
-        "60 s per scenario (the owner's decision)".to_owned()
-    } else {
-        format!(
-            "{} s per scenario: REDUCED from the decided 60 s, not qualification evidence",
-            window.as_secs()
-        )
-    };
-    let runner = ["RUNNER_NAME", "ImageOS", "ImageVersion", "GITHUB_SHA"]
-        .map(|name| format!("{name}={}", std::env::var(name).unwrap_or_default()))
-        .join(" ");
-    Environment {
-        entries: vec![
-            ("os", host::os()),
-            ("architecture", std::env::consts::ARCH.to_owned()),
-            ("hardware", host::hardware()),
-            (
-                "processors",
-                thread::available_parallelism()
-                    .map_or(0, usize::from)
-                    .to_string(),
-            ),
-            ("runner", runner),
-            (
-                "candidate",
-                format!("{} (sha256 {})", candidate.archive, candidate.sha256),
-            ),
-            ("release", candidate.version.to_string()),
-            (
-                "configuration",
-                format!(
-                    "monitor defaults; a repeat with {} is disclosed per run; {}",
-                    sufficient(),
-                    host::descriptor_limit()
-                ),
-            ),
-            (
-                "workload",
-                "sessions of climon2-measure's workload: background output 720 B/s per \
-                 unselected session, selected sustained output 262144 B/s, otherwise silent; \
-                 all report OSC 7501 working except the heuristic h001 (STA-02); LIM-13 puts \
-                 remote sessions behind a relay in place of half the local ones, each writing \
-                 262144 B/s, with the link carrying the relay's bytes at 65536 B/s"
-                    .to_owned(),
-            ),
-            ("duration", window),
-            (
-                "sampling",
-                format!(
-                    "every {} ms: {} of the client process trees and the daemons; a session \
-                     counts as connected while its daemon holds more descriptors (handles on \
-                     Windows) than with no client",
-                    sampler::INTERVAL.as_millis(),
-                    host::SAMPLING
-                ),
-            ),
-            (
-                "latency",
-                "from the probe's keys or trigger to the first host bytes or screen state that \
-                 show its result, on an emulated host terminal (climon2-test-term); input is the \
-                 echo round trip, an upper bound on dispatch"
-                    .to_owned(),
-            ),
-        ],
-    }
 }
 
 /// Whether this process was started as the relay that runs the harness
@@ -1193,7 +577,7 @@ pub fn measure(options: &args::Run) -> io::Result<bool> {
     host::raise_descriptor_limit();
     let measure = std::env::current_exe()?;
     let candidate = Candidate::install(&options.archive)?;
-    let environment = environment(&candidate, options.window);
+    let environment = environment::environment(&candidate, options.window);
     let bench = Bench::new(candidate, measure, options.window);
     let only = options.only.as_deref();
     let cases = selected(&options.geometries, only, host::RELAY_FLOOD);

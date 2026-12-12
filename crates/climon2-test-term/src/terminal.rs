@@ -562,6 +562,19 @@ impl Terminal {
         self.wait(timeout, |screen| screen.text().contains(text))
     }
 
+    /// Waits until `condition` holds for the visible screen text and the
+    /// cells of row `row`, asked again whenever the screen changes.
+    pub fn wait_for_screen_and_row(
+        &mut self,
+        timeout: Duration,
+        row: usize,
+        condition: impl Fn(&str, &[Cell]) -> bool,
+    ) -> io::Result<()> {
+        self.wait(timeout, |screen| {
+            condition(&screen.text(), &screen.cells(row as i32))
+        })
+    }
+
     /// Waits until `condition` holds for the visible screen text.
     pub fn wait_for_screen(
         &mut self,
