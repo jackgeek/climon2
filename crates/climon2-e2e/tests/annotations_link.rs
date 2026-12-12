@@ -286,8 +286,13 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
     selected(&mut monitor, "Delta");
 
     let quotes = "\"".repeat(4_096);
+    let shown = "\"".repeat(100);
     monitor.send("\x1dn").unwrap();
+    waits(&monitor, "the editor on the note", |screen| {
+        screen.contains("Colour")
+    });
     monitor.send(&quotes).unwrap();
+    waits(&monitor, "the note typed", |screen| screen.contains(&shown));
     monitor.send(ESCAPE).unwrap();
     waits(&monitor, "the note saved", |screen| {
         !screen.contains("Colour") && !screen.contains("Not saved")
@@ -296,9 +301,19 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
     waits(&local, "the session on the relay's machine", |screen| {
         row(screen, 0).contains("Delta")
     });
-    local.send("\x1dn").unwrap();
+    // With the name focused, the note updates in place once the session
+    // daemon's record of it arrives; a focused note would keep its draft.
+    local.send("\x1dr").unwrap();
     waits(&local, "the note stored whole", |screen| {
-        screen.contains(&"\"".repeat(100))
+        screen.contains(&shown)
+    });
+    local.send(ESCAPE).unwrap();
+    waits(&local, "the editor closed", |screen| {
+        !screen.contains("Colour")
+    });
+    local.send("\x1dn").unwrap();
+    waits(&local, "the editor on the stored note", |screen| {
+        screen.contains("Colour") && screen.contains(&shown)
     });
     // The note is at its limit: its first quote becomes `!`.
     local.send(format!("\x1b[H\x1b[3~!{ESCAPE}")).unwrap();
