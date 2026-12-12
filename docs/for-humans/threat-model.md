@@ -144,7 +144,7 @@ usable form.
 Decided on
 [Define transport security and reachability for the web monitor](https://github.com/jackgeek/climon2/issues/235)
 and recorded in
-[ADR 0015](../adr/0015-web-monitor-serves-plain-http-on-loopback.md):
+[ADR 0016](../adr/0016-web-monitor-serves-plain-http-on-loopback.md):
 
 - The web monitor listens on loopback only and serves plain HTTP. It never
   terminates TLS; the transport supplies HTTPS.
@@ -165,7 +165,7 @@ and recorded in
 Decided on
 [Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236)
 and recorded in
-[ADR 0016](../adr/0016-web-credential-is-a-non-exportable-signing-key.md):
+[ADR 0017](../adr/0017-web-credential-is-a-non-exportable-signing-key.md):
 
 - The credential is a signing key that the browser generates and cannot
   export. The web monitor stores only its public key and has the browser sign
