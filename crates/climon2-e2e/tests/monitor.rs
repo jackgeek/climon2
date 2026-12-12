@@ -7099,11 +7099,16 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
     terminal.send("\x1b[<0;4;4M").unwrap();
     expected.extend(b"\x1b[<0;4;3M");
     received_by(&package, "Mouse", &expected);
+    // Each close widens Mouse again, and input waits for the restoration
+    // that brings (#858).
+    let sizes = package.isolation.home().join("Mouse.sizes");
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, "║Running Mouse");
+    narrowed(&sizes, 1);
     terminal.send("\x1b[<32;5;5M").unwrap();
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &sizes, ("Mouse", 1));
     terminal
         .send("\x1b[<32;6;6M\x1b[<0;6;6m\x1b[<0;9;9M\x1b[<0;9;9m")
         .unwrap();
@@ -7111,9 +7116,11 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
     received_by(&package, "Mouse", &expected);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, "║Running Mouse");
+    narrowed(&sizes, 2);
     terminal.send("\x1b[<0;10;3M\x1b[<0;10;3m").unwrap();
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &sizes, ("Mouse", 2));
     terminal.send("c").unwrap();
     expected.extend(b"c");
     received_by(&package, "Mouse", &expected);
@@ -7756,7 +7763,7 @@ fn frames_painted(terminal: &Terminal) -> usize {
 /// painted (its later ticks show); the large drawer opens, closes and prefix+x
 /// exits while it ticks.
 #[test]
-fn rendering_keeps_to_its_frame_rate_while_input_the_selector_and_exit_respond() {
+fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, json!({"ui": {"fps": 5}}));
@@ -8685,6 +8692,11 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
 fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session() {
     let package = Package::new();
     without_first_run_toast(&package);
+    // The large drawer narrows Alpha to the small width (#858), and until
+    // the restoration that widens it again arrives its canvas is that
+    // narrow: the narrowest small width keeps the toast over it then.
+    let narrowest = format!("{SUPPRESSED}small_width = 8\n");
+    fs::write(preferences_file(&package), narrowest).unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     kept(&package, &watched("Alpha"), "finish");
@@ -9499,8 +9511,11 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     not_asking(&terminal);
     listed_with(&terminal, RUNNING, "Bravo");
     assert!(terminal.modes().cursor_visible);
+    let sizes = package.isolation.home().join("Bravo.sizes");
+    narrowed(&sizes, 1);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &sizes, ("Bravo", 1));
     terminal.send("after").unwrap();
     received_by(&package, "Bravo", b"after");
 

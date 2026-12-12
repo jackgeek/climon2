@@ -244,7 +244,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   pass cannot be interrupted, and it changes nothing; only shutdown joins
   the thread, once its current pass ends (#118).
 - **The registry** (`registry.rs`) is pure and the single owner of row state,
-  keyed by machine and full session ID ([remote sessions](#remote-sessions-in-the-selector-502)): the discovery outcome and metadata, the connection
+  keyed by machine and full session ID ([remote sessions](#remote-sessions-in-the-large-sessions-drawer-502)): the discovery outcome and metadata, the connection
   status with the time the monitor entered it, the latest nonempty daemon
   title, and from its client the latest daemon status (`status-v1`: state
   and the daemon's stored change time) and the final outcome (exit code or
@@ -1152,11 +1152,11 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Host too small | `Terminal too small` | `screen.rs` |
 | Placeholder | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400), then `Press <key> to take control` (`Press T to take control` by default) | `screen.rs` |
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
-| Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
+| Large sessions drawer machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
 | Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Relay full` (#708), `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
-| Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Large sessions drawer status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
+| Large sessions drawer status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
 | Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
@@ -1284,7 +1284,7 @@ and 9).
 `tests/forget.rs` and `tests/pair.rs` drive these against relays built from
 the link code; the Pair layer is in `climon2-e2e/tests/forget.rs`.
 
-## Remote sessions in the selector (#502)
+## Remote sessions in the large sessions drawer (#502)
 
 A hub monitor lists the sessions each relay advertises beside its local
 ones ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md);
@@ -1460,7 +1460,7 @@ silence threshold, both fixed by link revision 1, and redials by itself
   `Recovery::Rejected` with why. Input typed and a Kill sent during the gap
   are never replayed. Every row without a final outcome says why its
   relay is down, `Upgrade` for one sharing no link revision (#508), until a
-  link is established again ([below](#link-state-in-the-selector-511)).
+  link is established again ([below](#link-state-in-the-large-sessions-drawer-511)).
   The monitor log records changes of link state, not every dial (#515;
   resolution #479, R14-15): a link established, with its link revision,
   the release the relay stated and how many dials it took; a link ended
@@ -1520,7 +1520,7 @@ gap is not seen, and control is taken back (owner decision, 2026-11-28).
 Local sessions never take part. `tests/streams.rs` proves LOSS-06 through
 the library; the Pair layer is in `climon2-e2e/tests/loss.rs`.
 
-## Link state in the selector (#511)
+## Link state in the large sessions drawer (#511)
 
 A down relay's rows say why, a status strip says what happens next, and a
 selected down row opens read-only with the reason (the selector resolution
@@ -2084,7 +2084,7 @@ library through its own interface.
 | LIM-03 (Monitor, Fault: rejected updates), LIM-01 (Monitor: the budget split), REC-01, REC-02 (#119): a session over its model's share is dropped Unavailable, its cache read-only, retried passively; others go on | `a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried` (e2e, Fault peers) |
 | LIM-03 (pure supplement, #119): refused output or restoration drops the client once with the error shown, keeping the last safe cache; a dropped client is reported Unavailable and retried passively in a fresh generation once destroyed | `refused_output_drops_the_client_once_and_keeps_the_last_safe_cache`, `a_restoration_over_the_model_limit_is_an_error_without_ready` (`src/terminal.rs`), `a_client_dropped_at_its_memory_limit_is_retried_passively` (`src/supervisor.rs`) |
 | LIM-03 (Monitor: history bounded by bytes, explicit truncation, the newest page; #119) | `history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice` (e2e) |
-| LIM-06 (Monitor: render cadence, input, selector and exit respond; #119) | `rendering_keeps_to_its_frame_rate_while_input_the_selector_and_exit_respond` (e2e) |
+| LIM-06 (Monitor: render cadence, input, large sessions drawer and exit respond; #119) | `rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond` (e2e) |
 | LIM-06 (Monitor: notification work), NOT-02 (#119): a storm of 200 episodes from eight sessions stays within the toast bound while the large sessions drawer and exit respond | `a_notification_storm_stays_within_the_toast_bound_while_input_responds` (e2e, Fault peers) |
 | LIM-06 (Monitor: a host that stops reading, #285): the backed-up host receives only the newest frame once it drains; keys, records and exit within its deadline go on while it reads nothing | `a_backed_up_host_receives_only_the_newest_frame_once_it_drains`, `a_host_that_stops_reading_stalls_only_its_own_output` (e2e) |
 | LIM-06 (pure supplement, #285): queued host output is written in order as the host takes it, refusals wait and other failures are returned; only the newest frame waits for the host, one it was handed last cancels a waiting one, and a frame showing a toast's full title is told once it has been handed over and taken (#115) | `queued_bytes_are_written_in_order_as_the_host_takes_them`, `a_failed_host_write_is_returned` (`../climon2-monitor-tui/src/host.rs`), `only_the_newest_frame_waits_for_the_host`, `a_frame_showing_a_title_is_told_once_it_is_written` (`../climon2-monitor-tui/src/screen/mod.rs`) |

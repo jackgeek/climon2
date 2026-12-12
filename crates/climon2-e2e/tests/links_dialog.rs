@@ -18,13 +18,17 @@ use std::fs;
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_with, host_name, kept,
-        leave, links, links_file, lists, pair, pair_piped, rename,
+        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
+        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
     },
     proxy::Proxy,
     remote::RELAYED,
     stand_in::StandInRelay,
 };
+
+/// The host width DLG-01's table layout is written for: the dialog's
+/// columns grow with the host.
+const DIALOG_COLS: u16 = 160;
 
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -186,7 +190,7 @@ fn names(hub: &Package) -> Vec<String> {
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
     let local = kept(&hub, &["/bin/sleep", "123"]);
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
     let empty = open(&mut monitor);
     assert_eq!(
@@ -241,7 +245,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     };
     let addresses: Vec<_> = (0..5).map(address).collect();
 
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(
         &mut monitor,
         &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],

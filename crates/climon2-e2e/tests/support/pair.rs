@@ -28,6 +28,12 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// those labels whole.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 300;
+
+/// The line a [`super::remote`] session prints once sized to a hub
+/// monitor's whole host but its status bar.
+pub fn hub_size() -> String {
+    format!("SIZE {} {HUB_COLS}", HUB_ROWS - 1)
+}
 /// The preference file a release writes once Don't show again is checked,
 /// with chrome off, or on for a framed hub monitor.
 const SUPPRESSED: [&str; 2] = [
@@ -89,7 +95,13 @@ pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
 
 /// [`hub_monitor_in`] with chrome on.
 pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, monitor, env, true)
+    spawn_hub(hub, (monitor, env), (true, HUB_COLS))
+}
+
+/// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
+/// grow with the host.
+pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), &[]), (true, cols))
 }
 
 /// How long a hub monitor here lets its clients take to shut down, unless a test
@@ -99,12 +111,16 @@ const SHUTDOWN_MS: u32 = 300_000;
 
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, monitor, env, false)
+    spawn_hub(hub, (monitor, env), (false, HUB_COLS))
 }
 
 /// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
-/// hints on if `chrome`.
-fn spawn_hub(hub: &Package, mut monitor: Value, env: &[(&str, &str)], chrome: bool) -> Terminal {
+/// hints on if `chrome`, on a host `cols` wide.
+fn spawn_hub(
+    hub: &Package,
+    (mut monitor, env): (Value, &[(&str, &str)]),
+    (chrome, cols): (bool, u16),
+) -> Terminal {
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
     fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
@@ -120,7 +136,7 @@ fn spawn_hub(hub: &Package, mut monitor: Value, env: &[(&str, &str)], chrome: bo
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let mut terminal = Terminal::spawn(command, HUB_ROWS, cols).unwrap();
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));

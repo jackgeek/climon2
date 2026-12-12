@@ -45,8 +45,8 @@ use support::{
     library::{archive, install_second_release},
     pair::{
         RelayHome, command_line, fingerprint, framed_monitor, framed_monitor_in,
-        framed_monitor_with, hub_monitor_in, leave, links_file, lists, pair, piped, rename, rows,
-        says, times,
+        framed_monitor_with, hub_monitor_in, hub_size, leave, links_file, lists, pair, piped,
+        rename, rows, says, times,
     },
     remote::{
         enter, finish, logged, past_restoration, received_by, sessions_until, shows, watched,
@@ -256,7 +256,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
     let mut typed = Vec::new();
 
     take(&relay, &mut first, "Alpha", "LIVE-1");
-    shows(&mut first, "SIZE 29 160");
+    shows(&mut first, &hub_size());
     types(&relay, &mut first, "Alpha", "one", &mut typed);
 
     // The most recent takeover wins, from either monitor.
