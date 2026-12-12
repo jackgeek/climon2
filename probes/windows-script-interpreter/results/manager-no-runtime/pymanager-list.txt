@@ -1,0 +1,11 @@
+Python install manager was successfully updated to 26.5.
+
+Configuration and runtime tags have been hardened, which may cause some unusual
+(and likely incorrect) settings to fail.
+Please see https://github.com/python/pymanager/releases/tag/26.5 for all changes.
+
+Tag      Name                  Managed By  Version  Alias
+-- No runtimes. Use 'py install <version>' to install one. --
+
+* These runtimes were found, but cannot be updated or uninstalled. *
+3.13  *  Python 3.13 (64-bit)  PythonCore  3.13.17       

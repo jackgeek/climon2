@@ -1,0 +1,37 @@
+# Temporary: measurement 14 of issue #980. Removed in the branch's last commit.
+name: Probe 980
+on:
+  push:
+    branches: [research/windows-script-interpreter]
+permissions:
+  contents: read
+jobs:
+  pathwalk:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the probe
+        working-directory: probes/windows-script-interpreter
+        run: cargo build --release
+      - name: Walk PATH and start what it finds
+        shell: pwsh
+        working-directory: probes/windows-script-interpreter
+        run: |
+          $env:PATH -split ';' | Set-Content process-path.txt
+          ./scripts/pathwalk.ps1 -Install hosted-windows-2025
+          Move-Item process-path.txt results/hosted-windows-2025/
+          cmd /c ver > results/hosted-windows-2025/env.txt
+          Get-AppxPackage Microsoft.DesktopAppInstaller | ForEach-Object { "App Installer $($_.Version)" } >> results/hosted-windows-2025/env.txt
+          foreach ($name in 'python', 'python3', 'py', 'node') {
+            $hit = Get-Command "$name.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            "$name -> $($hit.Source)" >> results/hosted-windows-2025/env.txt
+            if ($hit) {
+              $kind = if ($name -eq 'node') { 'node' } else { 'python' }
+              ./scripts/measure.ps1 -Install hosted-windows-2025 -Label $name -Exe $hit.Source -Kind $kind
+            }
+          }
+          Get-Content results/hosted-windows-2025/env.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-windows-2025
+          path: probes/windows-script-interpreter/results/hosted-windows-2025

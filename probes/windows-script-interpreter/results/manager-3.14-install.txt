@@ -1,0 +1,12 @@
+The signature for https://www.python.org/ftp/python/index-windows.json was successfully verified.
+Installing Python 3.14.11.
+Extracting: ...................................................................Γ£à
+
+Global shortcuts directory is not on PATH. Add it for easy access to global Python aliases.
+Directory to add: C:\Users\jack\AppData\Local\Python\bin
+
+Tag           Name                  Managed By  Version  Alias                                
+3.14[-64]  *  Python 3.14.11        PythonCore  3.14.11  python3[-64].exe, python3.14[-64].exe
+
+* These runtimes were found, but cannot be updated or uninstalled. *
+3.13          Python 3.13 (64-bit)  PythonCore  3.13.17                                       
