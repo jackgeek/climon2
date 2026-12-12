@@ -2,7 +2,10 @@
 //! dial, a refusal, a link left for the store, and an established link's
 //! end with its counters (R14, R15).
 use super::{Linked, Linking, Wire, abandoned};
-use crate::redial::{self, Ending};
+use crate::{
+    redial::{self, Ending},
+    relayed::Loss,
+};
 use climon2_core::pairing::Relay;
 use climon2_link::{Ended, HubClose, HubEnd, Link, Opening, Revisions};
 use std::time::Duration;
@@ -40,7 +43,7 @@ impl Linking {
             return abandoned(relay, withdrawn);
         };
         self.refused.set(None);
-        self.relayed.lost(linked.connection);
+        self.relayed.lost(linked.connection, Loss::Lost);
         let why = withdrawn.why();
         tracing::info!(target: HOLD, relay = relay.name, why, "relay link ended");
         self.counted(relay, linked, wire, 0);
@@ -65,7 +68,7 @@ impl Linking {
             return (ending, Duration::ZERO);
         };
         self.refused.set(None);
-        self.relayed.lost(linked.connection);
+        self.relayed.lost(linked.connection, Loss::of(ending.cause));
         tracing::info!(target: HOLD, relay = relay.name, why = ending.why, "relay link ended");
         super::super::counted::lost(&relay.name, end.link(), cause);
         let broke = u64::from(*end.link() == Link::Ended(Ended::Left(HubClose::ProtocolViolation)));
