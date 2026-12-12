@@ -188,7 +188,8 @@ toast, while the preferences file keeps its notice toast; KEY-10, so that the
 first-run toast counts as shown once its title has been drawn, not after its
 hold; and KEY-05, so that Send prefix to session and Send next key to session
 stay available with the small sessions drawer focused and act on the selected
-session, not the highlighted row.
+session, not the highlighted row. A further decision the same day amended ANN-10: at 4 rows the
+editor shows the status bar, the field being edited and the message line.
 
 ## Entry and discovery
 
@@ -420,7 +421,7 @@ Sources: [annotations editor](annotations.md), as amended by the
 | ANN-07 | Change the focused field and other fields from another monitor; save and revert. | The focused draft stays with `Changed on another monitor`; saving overwrites; Revert restores the new value; other fields update in place. | Contract, Library, Monitor |
 | ANN-08 | Open on a session without the family, an ended one and a disconnected one; lose the connection while editing; jump and exit with a draft. | Read-only with the matching reason; a draft after loss cannot be saved and is discarded on close; jump and exit save first, then close, collapsing the editor back to the status drawer or bar; acknowledgement waits for ready, unobstructed presentation. | Library, Monitor, Fault |
 | ANN-09 | With key hints on, chrome on and off, and a draft in each field in turn, shrink the host from 5 rows to 4, and from 5 rows to 3, while the editor is open. | The editor closes as Escape closes it, saving the focused field's draft, and the palette hint returns; a `Host too small` notice toast says why, waiting in the queue while the too-small screen shows. | Monitor |
-| ANN-10 | Make a save fail and press Escape once, so `Not saved. Esc again discards it` shows; shrink the host from 5 rows to 4, then to 3, then grow it back to 5; repeat, pressing Escape again at 4 rows; repeat, letting a later save succeed at 4 rows. | The editor stays open with the draft, the focus and the message, and no `Host too small` toast is raised; under 4 rows the too-small screen covers everything; grown back, the editor shows again with the draft. The second Escape discards the draft and closes the editor with no toast. Once the draft is saved, the editor closes as ANN-09 says, with the `Host too small` toast. | Monitor, Fault |
+| ANN-10 | Make a save fail and press Escape once, so `Not saved. Esc again discards it` shows; shrink the host from 5 rows to 4, then to 3, then grow it back to 5; repeat, pressing Escape again at 4 rows; repeat, letting a later save succeed at 4 rows. | The editor stays open with the draft, the focus and the message, and no `Host too small` toast is raised; at 4 rows it shows the status bar, the field being edited and the message line; under 4 rows the too-small screen covers everything; grown back, the editor shows again with the draft. The second Escape discards the draft and closes the editor with no toast. Once the draft is saved, the editor closes as ANN-09 says, with the `Host too small` toast. | Monitor, Fault |
 
 
 ## Links dialog (redesigned interface)

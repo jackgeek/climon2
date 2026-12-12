@@ -121,7 +121,10 @@ why.
 shrinks under 5 rows while the editor holds a draft whose save failed, the
 state in which the first Escape only warns (see
 [a failed save](#saving)), the editor does not close: it stays
-open, modal, with the draft, the focus and the message. The `Host too small`
+open, modal, with the draft, the focus and the message. On a 4-row host it
+shows the status bar, then only the field being edited, then the message line
+(`Not saved. Esc again discards it`), which is enough to save again or
+discard. The `Host too small`
 toast is held back while that draft is pending. Under 4 rows the
 [too-small screen](chrome.md#status-drawer-or-status-bar) covers everything, the editor included, as
 usual; when the host grows back, the editor shows again with the draft. Only
