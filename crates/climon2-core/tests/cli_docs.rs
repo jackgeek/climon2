@@ -18,7 +18,7 @@ fn command_row(path: &str, syntax: &Syntax) -> String {
 
 /// The guide's row for one flag of a command or verb.
 fn flag_row(path: &str, flag: &flags::Flag) -> String {
-    format!("| `{path}` | `{}` | {} |", flag.both(), flag.help)
+    format!("| `{path}` | `{}` | {} |", flag.both(), flag.description())
 }
 
 fn expected_rows() -> Vec<String> {

@@ -58,7 +58,7 @@ fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Re
     let served = start::Startup::read(arguments, home).and_then(|startup| {
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
-            listen = %startup.address(),
+            listen = %crate::start::listed(startup.addresses()),
             revisions = %Revisions::published(),
             advertised_sessions_most = crate::advertise::SESSIONS_MOST,
             pairings_most = climon2_core::pairing::MAX_PAIRINGS,
@@ -85,7 +85,7 @@ fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Endin
     let serving = startup.serve();
     let (mut host, size) = Host::enter()?;
     let mut relay = Relay {
-        address: serving.address,
+        addresses: serving.addresses.clone(),
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         over: Over::Nothing,
@@ -124,7 +124,8 @@ fn ended(
 /// What the screen is drawn from, what its keys act on, and what decides
 /// when the relay restarts.
 struct Relay<'a> {
-    address: SocketAddr,
+    /// The addresses the relay listens on, in the order given.
+    addresses: Vec<SocketAddr>,
     desk: Desk,
     links: &'a dyn Control,
     /// The box open over the panes, besides the pair box.
@@ -208,14 +209,17 @@ impl Relay<'_> {
             self.links.note(line);
         }
         screen::View {
-            address: self.address,
+            addresses: self.addresses.clone(),
             invitation: self.desk.shown(links::now()),
             links: self.links.shown(),
             remembered: self.links.remembered(),
             over: self.over.clone(),
             wall: clock::wall().as_secs(),
             upgrade: self.upgrade.shown(),
-            firewall: crate::native::firewall_may_block(self.address),
+            firewall: self
+                .addresses
+                .iter()
+                .any(|address| crate::native::firewall_may_block(*address)),
         }
     }
 
@@ -403,7 +407,7 @@ mod tests {
     fn relay(links: &Asked) -> Relay<'_> {
         let introduction = Introduction::new([7; 32], "buildbox").unwrap();
         Relay {
-            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+            addresses: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))],
             desk: Desk::new(Invitations::new(introduction)),
             links,
             over: Over::Nothing,
@@ -438,7 +442,7 @@ mod tests {
         let mut relay = relay(&links);
         relay.over = Over::Forget { chosen: 0 };
         let view = relay.view();
-        assert_eq!(view.address, relay.address);
+        assert_eq!(view.addresses, relay.addresses);
         assert_eq!(view.invitation, None);
         assert_eq!(view.links, links.shown());
         assert_eq!(view.remembered, links.remembered());
@@ -559,7 +563,7 @@ mod tests {
     /// A relay's links serving from a fresh home, on any loopback port.
     fn serving(climon2_home: &tempfile::TempDir) -> start::Serving {
         let arguments = RelayArgs {
-            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
         };
         let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
         startup.serve()
@@ -604,7 +608,7 @@ mod tests {
         let climon2_home = tempfile::tempdir().unwrap();
         for signal in crate::native::STOPPING_SIGNALS {
             let serving = serving(&climon2_home);
-            let address = serving.address;
+            let address = serving.addresses[0];
             let ending = ended(restart(&climon2_home), serving, || {
                 Some(Ending::Signal(signal))
             });

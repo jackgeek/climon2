@@ -43,7 +43,7 @@ pub(crate) fn restarted(
     command.arg("relay").args(serving.arguments.arguments());
     let handover = serving
         .restart()
-        .map(|(listener, lock)| Handover::new(listener, lock));
+        .map(|(listeners, lock)| Handover::new(listeners, lock));
     if let Some(ending) = release() {
         tracing::info!(
             status = ending.status(),
@@ -80,9 +80,9 @@ pub(crate) fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> 
     Some(value)
 }
 
-/// The listener and the lock at `lock` that `value` hands over to this
+/// The listeners and the lock at `lock` that `value` hands over to this
 /// relay from the one it replaces.
-pub(crate) fn take_over(value: &OsString, lock: &Path) -> io::Result<(LinkListener, Held)> {
+pub(crate) fn take_over(value: &OsString, lock: &Path) -> io::Result<(Vec<LinkListener>, Held)> {
     Handover::take(value, lock).map(Handover::into_parts)
 }
 
