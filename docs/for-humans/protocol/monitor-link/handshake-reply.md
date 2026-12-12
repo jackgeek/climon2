@@ -1,7 +1,7 @@
 # Handshake reply
 
 **Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements it, amended by the
-[hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md); no released program speaks it yet.**
+[hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) completes the pinned-key
 handshake. It is the second and last message of the
 [Noise](../TERMS.md#noise) pattern `IK` with hybrid forward secrecy begun by
@@ -48,4 +48,4 @@ bytes of encapsulation randomness, and the handshake hash and four units
 that follow.
 
 Owned by [#480](https://github.com/jackgeek/climon2/issues/480) and the
-[hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md).
+[hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md).

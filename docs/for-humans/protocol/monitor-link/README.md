@@ -23,7 +23,7 @@ forgotten hub monitor's live link with "not paired", and the hub monitor
 closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
 relay runs within `relay.limits`, holding at most 8 connections that have
 not authenticated (#514). The pinned-key handshake is amended by the
-[hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md).** No climon2 release
+[hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md).** No climon2 release
 contains a relay or speaks any part of this protocol. The
 [acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
 automated evidence shows the protocol is met.
@@ -449,7 +449,7 @@ Link capabilities are separate from the client library's capabilities, which
 |---|---|
 | The relay is a client of its own daemons; the link carries client interface records | [ADR 0009](../../../adr/0009-relay-terminates-daemon-wire.md) |
 | Frozen link revisions and the opening exchange | [ADR 0010](../../../adr/0010-frozen-link-revisions-and-opening-exchange.md) |
-| The hybrid pinned-key handshake, and climon2's own handshake code | [Hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md) |
+| The hybrid pinned-key handshake, and climon2's own handshake code | [ADR 0015](../../../adr/0015-hybrid-link-handshake.md) |
 | Threat model | [#192](https://github.com/jackgeek/climon2/issues/192) |
 | Pairing ceremony | [#193](https://github.com/jackgeek/climon2/issues/193) |
 | Advertisement and session streams | [#195](https://github.com/jackgeek/climon2/issues/195) |

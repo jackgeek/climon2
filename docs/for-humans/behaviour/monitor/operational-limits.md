@@ -644,7 +644,7 @@ payloads hold; the client library's share (its queues, one wire frame and
 its 1,048,576-byte instance allocation) fits `memory.total_bytes`, as the
 relay has no client budget.
 
-The relay reads the section once, at its start, with `relay.listen`, and logs
+The relay reads the section once, at its start, and logs
 the effective values on its "relay started" line. A changed file takes effect
 at the next start; an invalid one refuses that start with status 125.
 

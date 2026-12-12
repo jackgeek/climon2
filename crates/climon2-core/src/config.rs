@@ -17,7 +17,7 @@ use serde::{
     de::{DeserializeOwned, Error as _},
 };
 use serde_json::error::Category;
-use std::{fmt, io, net::SocketAddr};
+use std::{fmt, io};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConfigError {
@@ -235,8 +235,6 @@ fn optional_key_name<S: Serializer>(
 /// section only. It is read once; nothing reloads it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RelayConfig {
-    /// `relay.listen`: the address to listen on, when the file sets one.
-    pub listen: Option<SocketAddr>,
     /// `relay.limits`.
     pub limits: RelayLimits,
 }
@@ -244,7 +242,6 @@ pub struct RelayConfig {
 impl RelayConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<RelayFile>(text).map(|file| Self {
-            listen: file.relay.listen,
             limits: file.relay.limits,
         })
     }
@@ -323,20 +320,8 @@ struct RelayFile {
 
 #[derive(Default, Deserialize)]
 struct RelaySettings {
-    #[serde(default, deserialize_with = "listen")]
-    listen: Option<SocketAddr>,
     #[serde(default, deserialize_with = "object")]
     limits: RelayLimits,
-}
-
-const LISTEN: &str = "relay.listen must be an IP address and a port, such as \"127.0.0.1:7222\"";
-
-/// A listen value in the form `--listen` takes; anything else, `null`
-/// included, is refused by the setting's name.
-fn listen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocketAddr>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    let address = value.as_str().and_then(crate::relay::listen_address);
-    address.map(Some).ok_or_else(|| D::Error::custom(LISTEN))
 }
 
 #[derive(Deserialize)]

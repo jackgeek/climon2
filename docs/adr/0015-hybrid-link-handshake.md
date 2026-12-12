@@ -4,8 +4,6 @@ A monitor link crosses networks its users do not control, and anyone on the path
 
 Link revision 1 is amended in place. No climon2 release contains a relay or speaks any part of the link protocol, so the revision has not shipped, and [ADR 0010](0010-frozen-link-revisions-and-opening-exchange.md) freezes a link revision once it has. ADR 0010 is neither superseded nor edited. Once link revision 1 ships, changing anything below needs a new link revision.
 
-This file carries a placeholder name. It takes the next free ADR number when `feature/quantum-ready` lands on `main` ([#920](https://github.com/jackgeek/climon2/issues/920)).
-
 ## The decisions
 
 1. **The hybrid handshake.** The pinned-key handshake is Noise pattern `IK` with the hybrid forward secrecy extension (`hfs`): X25519 plus ML-KEM-768 on every connection, with no classical-only form. Its name is `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` ([#891](https://github.com/jackgeek/climon2/issues/891)). The name follows the extension's naming rule and says honestly what is computed, so an independent `IKhfs` implementation with ML-KEM-768 produces the same bytes. The handshake is designed so that the content of a recorded link connection stays confidential while either X25519 or ML-KEM-768 holds. That is the design's intent, and this is what it rests on: the X25519 half is Noise `IK`, and the ML-KEM half rests on how the `hfs` draft of 2018 mixes the ML-KEM secret into the key schedule, which has no published analysis. The [link protocol](../for-humans/protocol/monitor-link/README.md#pinned-key-handshake) states the whole computation, the two message layouts and the failure rules ([#892](https://github.com/jackgeek/climon2/issues/892), [#912](https://github.com/jackgeek/climon2/issues/912)).

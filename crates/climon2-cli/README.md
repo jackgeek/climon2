@@ -1,12 +1,14 @@
 # climon2-cli
 
-CLI orchestration for `exec [--force] [--keep] [--detached] [--nested] COMMAND [ARG...]`, `attach SESSION-ID`,
-`kill SESSION-ID`, `list [--json]`, `monitor`, `relay` and `home [release]`. Each command has a
-single-letter shortcut that is a pure synonym (`x`, `a`, `k`, `l`, `m`, `r`, `h`), `-n` is the short form of
-`--nested` (#139), and help has only `--help` (#287). exec's options come
-before the command, in any order, each at most once. `--force` (ADR 0014) is one of exec's options and the first argument of
-attach, kill, list, monitor and relay. The usage string is
-`usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]`.
+CLI orchestration for `exec`, `attach`, `kill`, `list`, `monitor`, `relay` and
+`home`. Each command, and each verb that has one, also works under its
+one-letter shortcut (`e`, `a`, `k`, `l`, `m`, `r`, `h`); a name is never
+matched by prefix. Every flag has a one-letter short form, and short forms
+cluster (`-kd`). exec's options come before the command, in any order, each
+at most once. `--force` (ADR 0014) is one of exec's options and the first
+argument of attach, kill, list, monitor and relay. Commands, verbs and flags
+are declared once, in `climon2_core::cli`, which also renders `c2 --help`,
+`c2 -h <command>` and the usage hint a usage error prints.
 
 `run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error>`
 excludes argv[0]. `Error` exposes `code`, `message`, and optional absolute `logs`.
@@ -248,13 +250,14 @@ release and is not frozen. If that fails it reports
 `cannot start the climon2 <version> monitor: …` with 125. The monitor resolves
 the home and reads its configuration itself.
 
-Relay (#499) takes one flag, `--listen <ip>:<port>`, whose value is an IP
-literal and a port; anything else is a usage error (2). After the common
+Relay (#499) takes one flag, `--listen <ip>:<port>` (`-l`), which can be
+repeated. Each value is an IP literal and a port, IPv4 or IPv6. Anything else,
+or an address given twice, is a usage error (2). After the common
 general log is opened, it finds `<executable home>/<own version>/climon2-relay`
-the same way and replaces the CLI with it, passing the flag on as it was
+the same way and replaces the CLI with it, passing the flags on as they were
 parsed. If that fails it reports `cannot start the climon2 <version> relay: …`
-with 125. The relay reads `relay.listen`, needs a terminal and takes the
-home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
+with 125. The relay falls back to the addresses it last listened on, needs a
+terminal and takes the home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
 Tested by `tests/relay.rs`, with a recording relay in a version folder.
 
 Kill never reads configuration. It selects one live session the same way,
@@ -346,8 +349,9 @@ The `monitor`/`m` hand-off is proven through the installed launcher, `c2`, by `c
 `installed_monitor_and_m_open_the_same_monitor` (ENT-01),
 `installed_monitor_arguments_are_a_usage_error` (derived argument refusal) and
 `missing_installed_monitor_fails_naming_its_version`.
-`tests/scaffold.rs` checks the exact usage line, and that the removed
-`exec --headless` and `exec -h` are usage errors (#423).
+`tests/scaffold.rs` checks the exact help and version output, each usage
+error's problem line and hint, and that help anywhere but alone after a
+command is an unknown option.
 
 `tests/list.rs` covers discovery, stale cleanup and presentation, including
 `list_shows_version_state_and_clients_only_when_advertised`,

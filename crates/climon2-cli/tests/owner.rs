@@ -67,7 +67,7 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
         &["l", "--force", "--json"],
         &["exec", "--force", "--", "climon2-no-such-command"],
         &[
-            "x",
+            "e",
             "--force",
             "--detached",
             "--",

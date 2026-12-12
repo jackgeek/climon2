@@ -186,20 +186,21 @@ filesystem access is `config::ConfigSource::read`, one read of `config.jsonc`.
   `Ordinary` (#423); and a
   `nested` start: `--nested` or `-n` selects `session::NestedStart::Deliberate`,
   otherwise `Warned` (#139). exec's options (`--keep`, `--detached`,
-  `--nested`, `--force`) come first, in any order, each at most once; a
-  repeated one is the command, and any other argument starting with `-`
-  there, `--headless` and `-h` included, is a usage error. An
+  `--nested`, `--force`, each with a one-letter short form that clusters)
+  come first, in any order, each at most once; a repeated one is the
+  command, and any other argument starting with `-` there, `-h` included,
+  is a usage error. An
   optional `--` then separates exec from a command, so `exec -- --detached`
   runs a command named `--detached`. Attach and kill take exactly one
   `selector::Selector`. List permits only `--json`; `monitor` takes nothing
   or one of its verbs (`monitor::MonitorArgs`: `pair`, `list`, `edit`,
   `disconnect`, `reconnect` and `forget`, each with a one-letter shortcut,
   their flags in any order and each once; `edit` needs `--name`,
-  `--address` or both, as `monitor::Edit`); top-level help (`--help` only)
-  and version take no arguments. Every command also
-  parses under its single-letter shortcut (`x`, `a`, `k`, `l`, `m`), listed
-  by `cli::commands()`; `r` is reserved for `relay` (#287).
-  `UsageError::exit_code` returns 2; `cli::USAGE` is the usage line.
+  `--address` or both, as `monitor::Edit`); `-h <command>` is that command's
+  help, and version takes no arguments. Every command also parses under its
+  one-letter shortcut (`e`, `a`, `k`, `l`, `m`, `r`, `h`), listed by
+  `cli::commands()`; names never match by prefix. `Usage::exit_code` returns
+  2; `cli::help` renders help and `Usage::hint` the usage hint.
 - `lifetime::Lifetime`: a session's [lifetime policy](../../GLOSSARY.md#sessions), `Ordinary` or `Kept`
   (zero clients allowed until command completion or Kill). `name`/`FromStr`
   spell the daemon's `--lifetime ordinary|kept` startup argument.
@@ -417,8 +418,10 @@ Integration tests call only these public boundaries:
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
 | #105 home layout: the monitor preference file at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
-| #287 shortcuts are pure synonyms, unique and named in the usage line; `-h` alone is not help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
-| #423 any other flag before exec's command is a usage error: the removed `--headless` and `-h` have no alias | `exec_rejects_any_other_flag_before_the_command` |
+| commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
+| #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
+| any other flag before exec's command is a usage error | `exec_rejects_any_other_flag_before_the_command` |
+| every flag has a one-letter short form equal to its long one; short flags cluster; help is help only alone; a usage error names its problem and command; help shows every command, verb and flag | `tests/cli_flags.rs` |
 | CFG-01 (Contract): missing file, objects and fields mean every documented default; `show_key_hints` and `bell` are independent booleans; every setting's range at its limit and one past it, overflow of its native type included, a range refusal naming its setting; null, wrong types and duplicates at every level; unknown and unrelated settings, the removed toast limits included, ignored; the client library's share within a client's budget; the cross-field rules at their limit and one past, the daemon's assembly limits in no monitor total; one read of the home's file | `cfg01_missing_objects_and_fields_mean_every_documented_default`, `cfg01_hints_and_bell_are_independent_booleans`, `cfg01_every_setting_accepts_the_lower_limit_of_its_range`, `cfg01_every_setting_accepts_the_upper_limit_of_its_range`, `cfg01_one_past_every_range_is_rejected`, `cfg01_null_is_an_error_for_every_known_setting`, `cfg01_wrong_types_are_errors`, `cfg01_duplicate_known_fields_are_errors`, `cfg01_unknown_and_unrelated_settings_are_ignored`, `cfg01_sub_budgets_fit_their_totals`, `cfg01_reservations_fit_the_total`, `cfg01_other_monitor_byte_budgets_fit_the_total`, `cfg01_the_removed_toast_limits_are_ignored`, `cfg01_daemon_owned_assembly_limits_are_outside_the_total`, `cfg01_client_queues_fit_the_queue_and_client_budgets`, `lim01_the_client_library_share_fits_the_client_budget`, `cfg01_progress_reserves_leave_room_in_their_event_allowances`, `cfg01_the_largest_chunk_fits_usable_capacity`, `cfg01_the_largest_record_fits_usable_capacity`, `cfg01_quanta_and_retry_delays_are_ordered`, `cfg01_the_snapshot_is_one_read_of_the_home_configuration` |
 | LIM-01 (Monitor, #108, #119, #120): the monitor reads its library, model, discovery, scheduling, UI and admission limits from the snapshot, the library's share of the client budget apart from the model's | `the_monitor_reads_its_library_discovery_and_scheduling_limits` |
 | CFG-01 (Contract, exec and attach cases): exec validates the `monitor` section, attach ignores it, and neither refuses a null escape prefix | `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` |
