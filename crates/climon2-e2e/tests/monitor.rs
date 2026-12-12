@@ -6909,8 +6909,8 @@ fn the_host_mirrors_the_application_mouse_tracking_level() {
 /// tracking in SGR form, a click below the top row reaches the application
 /// one row up, a drag that strays onto the top row is reported at the
 /// application's first row, and the wheel reaches it at the bottom row. A
-/// gesture that begins on the top row stays the monitor's over the
-/// application. When the large drawer opens in the middle of a drag, the rest
+/// gesture that begins on the top row, off its label, hint and links slot,
+/// stays the monitor's over the application. When the large drawer opens in the middle of a drag, the rest
 /// of the drag is discarded through its release, even once the large drawer
 /// has closed, and clicks in the large drawer reach no application. In the
 /// single-byte encoding a click and its release arrive as button 0 and 3,
@@ -6937,8 +6937,10 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
         .unwrap();
     expected.extend(b"\x1b[<0;7;3M\x1b[<32;8;1M\x1b[<0;8;1m\x1b[<65;2;29M");
     received_by(&package, "Mouse", &expected);
+    // The press is on the status bar's status slot, right of the label:
+    // a click on the label opens the annotations editor (CHR-06, #861).
     terminal
-        .send("\x1b[<0;3;1M\x1b[<32;3;5M\x1b[<0;3;5ma")
+        .send("\x1b[<0;20;1M\x1b[<32;20;5M\x1b[<0;20;5ma")
         .unwrap();
     expected.extend(b"a");
     received_by(&package, "Mouse", &expected);
