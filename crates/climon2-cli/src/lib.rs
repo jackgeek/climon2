@@ -15,7 +15,7 @@ mod ownership;
 mod sibling;
 
 use climon2_core::{
-    cli::{CliArgs, CommandArgs},
+    cli::{CliArgs, CommandArgs, Problem},
     layout::{ExecutableLayout, VersionBinary},
     lifetime::Start,
     monitor::MonitorArgs,
@@ -39,9 +39,7 @@ pub use climon2_core::failure::Failure as Error;
 /// version's client, and monitor and relay, which replace it with this
 /// version's monitor and relay.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
-    let arguments =
-        CliArgs::parse(arguments).map_err(|error| Error::new(error.exit_code(), error))?;
-    let (arguments, force) = arguments.unforced();
+    let (arguments, force) = parsed(arguments)?.unforced();
     if let Some(action) = home_command(&arguments) {
         return unowned(|home, _, _| ownership::run(home, action));
     }
@@ -51,6 +49,26 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
             println!("{text}");
             Ok(0)
         }
+    }
+}
+
+/// The arguments as parsed, or their usage error, after saying which
+/// session bare `c2` runs within.
+fn parsed(arguments: impl IntoIterator<Item = OsString>) -> Result<CliArgs, Error> {
+    CliArgs::parse(arguments).map_err(|usage| {
+        if usage.problem == Problem::NoCommand {
+            warn_if_nested();
+        }
+        Error::from(usage)
+    })
+}
+
+/// Bare `c2` inside a session first says which session it is within, then
+/// shows its usage error.
+fn warn_if_nested() {
+    let inherited: Vec<_> = std::env::vars_os().collect();
+    if let Some(warning) = climon2_core::session::within_session(&inherited) {
+        eprintln!("{warning}");
     }
 }
 
@@ -114,7 +132,8 @@ fn sibling(arguments: CliArgs) -> Result<Handoff, String> {
 fn presentation(arguments: &CliArgs) -> String {
     match arguments {
         CliArgs::Version => format!("climon2 {}", env!("CARGO_PKG_VERSION")),
-        _ => climon2_core::cli::USAGE.to_owned(),
+        CliArgs::Help(command) => climon2_core::cli::help(*command),
+        other => unreachable!("{other:?} is carried out, not presented"),
     }
 }
 
