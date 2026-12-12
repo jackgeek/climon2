@@ -16,7 +16,7 @@ state and what this device reports for the layout tests.
 |---|---|
 | A | The TUI's shape: status drawer on top (status bar with chrome off), a small sessions drawer that narrows the session, a large one that covers it, the palette under the drawer, annotations as the drawer grown downward, toasts bottom right |
 | B | The phone layout, widened: status strip at the bottom, every panel a bottom sheet with its search at the bottom, one covering sessions list, toasts at the top, no chrome to toggle |
-| C | A desktop app: a permanent sessions sidebar that collapses to a rail of dots, a header with a toolbar, the palette as a centred dialog, annotations as an inspector beside the session (not modal, narrows the session), toasts top right |
+| C | A desktop app: a permanent sessions sidebar that collapses to a rail of dots, a header with a toolbar, the palette as a centred dialog, annotations as a drawer under the session (not modal, shortens the session; the note fills the drawer and cannot be resized), toasts top right |
 
 Real: xterm.js 6.0.0 (from `../web-view-mobile/vendor`), key routing in Direct
 and Prefixed mode from the hardware keyboard, capturing a key on the key

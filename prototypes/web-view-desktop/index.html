@@ -115,8 +115,9 @@ body.touch #keyrow{display:flex}
 .vC .ov.palette{top:14%;left:50%;transform:translateX(-50%);width:min(560px,90%);max-height:60%}
 .vC .ov.keys{top:10%;bottom:10%;left:50%;transform:translateX(-50%);width:min(680px,92%)}
 .vC .ov.large{left:0;top:0;bottom:0;width:min(940px,85%);border-radius:0 8px 8px 0}
-.vC .ov.ann{position:static;width:300px;flex:none;border:0;border-left:1px solid var(--line);border-radius:0;box-shadow:none}
-.vC .ov.ann .form{grid-template-columns:1fr}
+.vC .ov.ann{position:static;height:240px;flex:none;border:0;border-top:1px solid var(--sc);border-radius:0;box-shadow:none}
+.vC .ov.ann .form{flex:1;min-height:0;grid-template-rows:auto auto 1fr;align-items:stretch}
+.vC .ov.ann textarea{resize:none;height:100%}
 .vC #back{background:#0007}
 .vC #toasts{top:12px;right:14px}
 
@@ -315,10 +316,10 @@ let ovEl=null,backEl=null,draft='';
 function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.overlay=null;st.ovKey=null;st.cap=null;if(!quiet)render()}
 function openOv(kind,opt){
   closeOv(true);st.overlay=kind;st.focus='session';
-  const inFlow=V=='C'&&kind=='ann';     // C's annotations are an inspector beside the session, not over it
+  const inFlow=V=='C'&&kind=='ann';     // C's annotations are a drawer under the session, not over it
   if(!inFlow){backEl=$('<div id="back"></div>');backEl.onmousedown=()=>closeOv();app.append(backEl)}  // web view rule: a click outside closes
   ovEl=BUILD[kind](opt||{});ovEl.classList.add('ov',kind);ovEl.style.setProperty('--sc',colVar(cur().colour));
-  (inFlow?app.querySelector('.crow'):app).append(ovEl);
+  if(inFlow)app.querySelector('.ccol').insertBefore(ovEl,app.querySelector('#keyrow'));else app.append(ovEl);
   render();const f=ovEl.querySelector('[data-focus]')||ovEl.querySelector('input,textarea');if(f)f.focus();
 }
 const tabs=on=>V!='B'?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}</div>`;
@@ -425,7 +426,7 @@ const LAYOUT={
    renderVariant=()=>{const s=cur();strip.style.setProperty('--sc',colVar(s.colour));
      strip.innerHTML=`<button class="k" data-run="sessions.large">☰ sessions</button><button class="k" data-run="palette">commands</button>${lab()}${slots()}`}},
  // C: a desktop app. A permanent sessions sidebar that collapses to a rail, a header with a
- // toolbar, the palette as a centred dialog, annotations as an inspector beside the session.
+ // toolbar, the palette as a centred dialog, annotations as a bottom drawer under the session.
  C(){const row=$('<div class="crow"><div id="side"></div><div class="ccol"><div id="top"></div></div></div>'),side=row.firstChild,col=row.lastChild,top=col.firstChild;
    col.append(tw,keyrow());app.append(row);st.drawer='small';
    renderVariant=()=>{const s=cur();app.classList.toggle('off',!st.chrome);
