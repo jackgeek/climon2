@@ -7,6 +7,19 @@ The last part, [Integrating a new design](#integrating-a-new-design), tells a fu
 It was written on 2026-11-29 from `origin/main` at `83d662f8`, `origin/feature/monitor-links` at `b21a9a99` and the open issues and PRs on that date.
 It was refreshed on 2026-12-10 against `origin/main` at `6520459e`, after monitor links (spec #488, amended by spec #705) landed there through PR #835 ([#617](https://github.com/jackgeek/climon2/issues/617)); [What changed in the 2026-12-10 refresh](#what-changed-in-the-2026-12-10-refresh) lists the differences.
 
+**This page records the interface before the redesign.** The redesign
+(spec [#845](https://github.com/jackgeek/climon2/issues/845)) was built on
+`feature/monitor-ui-redo` from this inventory and replaces most of what it
+lists: the selector, the top row, the key introduction, the prefix letters,
+the old links dialog and the old toasts. For the redesigned interface the
+specifications under
+[`docs/for-humans/behaviour/monitor/`](../for-humans/behaviour/monitor/README.md)
+are the authority, and the design record is the rest of
+[`docs/tui/`](README.md). [What the redesign replaced](#what-the-redesign-replaced)
+says which specification now covers each part. Items keep their IDs and their
+pre-redesign text, so the specifications that cite them stay readable; only
+the items the redesign changed in place say so in their text.
+
 Terms follow [GLOSSARY.md](../../GLOSSARY.md).
 
 ## How to read the inventory
@@ -40,6 +53,7 @@ Each item has an ID, made of its type and a number within that type, and gives:
 - `main`: shipped on `origin/main`.
 - `planned #N`: an open ticket.
 - `removed`: shipped once and since taken out; the item stays so its ID keeps its meaning.
+- `feature/monitor-ui-redo`: changed by the redesign, as the item's text says; on `main` once that branch merges.
 
 The 2026-11-29 inventory also had `links`, for items built only on `origin/feature/monitor-links`. Monitor links are on `main` now, so every such item is `main`.
 
@@ -64,6 +78,25 @@ Monitor links reached `main` through PR #835, after spec #705 amended how a home
 - **Sources.** The `tui/`, `lib/` and `core/` paths now point at `main`. Line ranges were moved with the code; `lib/monitor.rs` was split into `lib/monitor/` (`attending.rs`, `copying.rs`, `heard.rs`, `input.rs`, `leaving.rs`, `linking.rs`), `lib/holder.rs` and the Windows stubs `tui/pair/windows.rs` and `tui/commands/windows.rs` are gone, and the e2e and `xtask` line references in [Integrating a new design](#integrating-a-new-design) were moved too.
 - **Integration guide.** The split, the six-key table and the `Consumer::highlighted` and `Event::Clipboard` seams are on `main`; the Windows link tests are listed; open questions 1 to 3 are settled.
 
+## What the redesign replaced
+
+The redesign keeps every capability the inventory lists, unless its
+specification drops one, but draws and keys it differently. Where an item
+below and a specification disagree, the specification holds.
+
+| Part of the old interface | Items | Now specified in |
+|---|---|---|
+| The selector, its search, footer and status strip | key-03, key-13, key-19 to key-26, key-31, key-32, dlg-05 to dlg-07, the selector's view and row items | [Sessions drawer](../for-humans/behaviour/monitor/sessions-drawer.md): a small and a large drawer; the large one keeps the search and the links status strip |
+| The top row | view (top row) | [Chrome](../for-humans/behaviour/monitor/chrome.md): the status drawer, or the status bar with chrome off |
+| The prefix letters and the key introduction as help | key-01 to key-09, key-27 to key-30, dlg-01 to dlg-04 | [Keys](../for-humans/behaviour/monitor/keys.md): every action is a command with default keys, the command palette, the key bindings screen and the two key modes; the first-run hint is a [toast](../for-humans/behaviour/monitor/toasts.md) |
+| The links dialog and its forms | key-33 to key-47, dlg-08 to dlg-20 | [Links dialog](../for-humans/behaviour/monitor/links-dialog.md): a full panel with its forms inside it and the relay commands |
+| Toasts | toast | [Toasts](../for-humans/behaviour/monitor/toasts.md) |
+| Names, colours and notes | none: new | [Annotations](../for-humans/behaviour/monitor/annotations.md) |
+| Host queries and the kitty keyboard flag | term-12, key-15 | [Terminal queries](terminal-queries.md) and [keyboard](keyboard.md) |
+| Settings and the preference file | cfg | [`config.toml`'s `tui` section and `monitor-preferences.toml`](../for-humans/guide/configuration.md) (#849) |
+
+The scenarios are in the [acceptance matrix](../for-humans/behaviour/monitor/acceptance.md).
+
 ## Inventory
 
 ### key: keys
@@ -82,7 +115,7 @@ Monitor links reached `main` through PR #835, after spec #705 amended how a home
 - **key-12 Escape is classified by the next byte, with no timer.** A lone Escape waits for the byte after it to tell a key sequence (`[`, `O`, `]`, `P`, `_`, `^`) from Escape. In the selector and dialogs, Escape acts when the next key arrives, and that key is then routed as itself. A cursor key split across reads never closes the selector. For a session taking input, a lone Escape that ends a read is sent at once (unless the prefix is Escape or a prefix is pending). Status: `main`. Source: `tui/router.rs:7-16, 205-214, 299-315`; MON INP-02; owner decision on #109.
 - **key-13 `Ctrl+[` as the prefix.** A bare Escape is then the prefix, so it cannot cancel the selector and there is no other cancel key (an accepted limitation). The selector footer and help leave out `Esc: cancel`; the links dialog names cancel as `{prefix} then {prefix}`. Legacy Alt+s, Alt+x, Alt+j and Alt+? may trigger the actions. Status: `main`. Source: `tui/router.rs:255-263`, `tui/selector.rs:599-602`; `configuration.md`; MON INP-02, SEL-03.
 - **key-14 `Ctrl+M` as the prefix.** Selecting is then spelled `{prefix} then {prefix}` in the footer, help and links forms. Status: `main`. Source: `tui/selector.rs:590-597`.
-- **key-15 Every other key reaches the viewed session unchanged.** Including Ctrl+C, which is not an exit. Unmodified arrows, Home and End are re-encoded as `ESC O x` under application cursor mode (DECCKM), else `ESC [ x`. Application keypad keys are sent as such in application keypad mode, else as their characters. All other keys pass as the host's exact bytes. No new keyboard protocol is negotiated. Status: `main`. Source: `tui/router.rs:145-168, 479-509`; `terminal-integration.md`; MON INP-02, EXT-03.
+- **key-15 Every other key reaches the viewed session as the host would have sent it.** Including Ctrl+C, which is not an exit. Unmodified arrows, Home and End are re-encoded as `ESC O x` under application cursor mode (DECCKM), else `ESC [ x`. Application keypad keys are sent as such in application keypad mode, else as their characters. On a host that answers `CSI ? u`, the monitor pushes the kitty keyboard flag 1 (disambiguate) and turns each key it reports back into the legacy bytes the host would have sent without it (`Ctrl+Shift+S` becomes `0x13`, Escape becomes `ESC`), honouring the session's cursor and keypad modes; it pops the flag on every release. Where the host reports mode 1036 reset, the monitor sets it so a session gets `Alt` keys as Escape and the key. Sessions never get the kitty protocol. All other keys pass as the host's exact bytes. Status: `feature/monitor-ui-redo`. Source: `tui/router/`; [terminal queries](terminal-queries.md) "The kitty flag" and "Alt sends Escape"; `terminal-integration.md`; MON INP-02, EXT-03, TRM-07 to TRM-09.
 - **key-16 Host replies never become keys.** OSC, DCS, APC and PM strings and CSI replies (private markers `<=>?`, finals `c n t y`, a stray `201~`) are dropped. Sequences over 64 bytes are skipped through their final byte. Status: `main`. Source: `tui/router.rs:138-178, 374-382, 421-436`; MON TRM-02.
 - **key-17 Typed bytes keep their order; actions split them.** Bytes for the session in one read are submitted before any action in that read acts. Typing returns a scrolled-back view to live (view-15). Input to a session that is not ready is dropped, never buffered for later. Status: `main`. Source: `tui/lib.rs:672-688, 821-828`; `terminal-integration.md`; MON CTL-05.
 - **key-18 Take-control key.** An unprefixed key. While the selected session shows the placeholder (view-11) and no dialog is open, it takes control of that session and is consumed, even on a too-small host. Inside any dialog it does nothing. While the monitor controls the session it is an ordinary key for the application. Exact: `Ctrl+T` by default, `client.take_control_key` (cfg-02). Status: `main`. Source: `tui/lib.rs:917-934`, `lib/monitor.rs:585-594`; MON INP-05, CTL-02.
@@ -326,7 +359,7 @@ Monitor links reached `main` through PR #835, after spec #705 amended how a home
 - **term-09 Host attention (OSC 7501).** The monitor's own reports, never a session's: `\x1b]7501;state=blocked:kind=question:app=climon2-monitor\x1b\\` when any connected session needs attention, `\x1b]7501;state=working:app=climon2-monitor\x1b\\` otherwise. The first after the first frame, then only on change, after the frame showing it; no heartbeat; `\x1b]7501;state=clear\x1b\\` after release on every exit. Status: `main`. Source: `tui/attention.rs:1-15`, `lib/attention.rs:22-29`; `protocol/monitor-host/`; MON NOT-04.
 - **term-10 Bell.** One BEL (`0x07`) per toast, once the frame first showing its full title has been written, while the saved `bell` preference is on (cfg-07); none for a toast dismissed before its title showed; never a session's BEL passed through. Status: `main`. Source: `lib/monitor.rs:429-434`; `protocol/monitor-host/bell.md`; MON NOT-02.
 - **term-11 Session output is filtered before it reaches the model.** OSC 52, OSC 8 (hyperlinks become plain text), other OSC, DCS, APC, PM and SOS are stripped; Kitty keyboard and modifyOtherKeys are removed; sequences over 4096 bytes are dropped. This limits what the monitor can show. Status: `main`. Source: ADR 0007 "Live output policy"; `terminals.md`; MON TRM-01.
-- **term-12 Session bytes never reach the host, and the host is never queried.** Sessions are parsed into models and painted; the daemon answers every terminal query; the monitor sends no duplicate replies and writes no in-band requests. Status: `main`. Source: ADR 0007; `terminal-integration.md` "Ownership"; MON TRM-02.
+- **term-12 Session bytes never reach the host, and the monitor asks the host only its own queries.** Sessions are parsed into models and painted; the daemon answers every terminal query a session makes; the monitor sends no duplicate replies. Once per run, at start, it sends its own [host queries](terminal-queries.md): OSC 4 for colours 0 to 15, OSC 10, OSC 11, `CSI ? u`, `CSI ? 1036 $ p`, then primary device attributes, never on a session's behalf. Nothing waits for the replies: the first frame paints at once, and waiting ends at the attributes reply or after 1 second. A reply that comes after that turns nothing on, and no reply, however late, reaches a session or a shortcut. Status: `feature/monitor-ui-redo`. Source: `tui/queries.rs`, `tui/interface/input.rs`; ADR 0007; `terminal-integration.md` "Ownership"; MON TRM-02, TRM-07, CHR-09.
 - **term-13 Keypad mode follows the viewed application.** `ESC =` or `ESC >` is written when the viewed application's keypad mode changes; dialogs and other screens use the numeric keypad. Status: `main`. Source: `tui/screen.rs:369-380, 565-572`.
 - **term-14 Mouse tracking follows the viewed application.** While a session's canvas shows uncovered, the host tracks at its level (1000, 1002 or 1003); otherwise at the monitor's own 1002. On a change the old mode is reset, then the new one set. Status: `main`. Source: `tui/screen.rs:369-380, 542-563`; owner decision on #111.
 - **term-15 Cursor.** Hidden while a frame is written (`\x1b[?25l`), then placed, styled with DECSCUSR (`CSI <n> q`) and shown (`\x1b[?25h`). The shown cursor is the search's while the selector is open, else the session's while it fits and is in view; none under the key introduction or Delete confirmation; never in the top row. Status: `main`. Source: `tui/paint.rs:45-79`, `tui/screen.rs:441-455, 776-786`; MON TRM-01.
@@ -570,7 +603,7 @@ What to do with them:
 
 **Library tests that pin UI strings** (`crates/climon2-monitor/src/registry.rs`, `down.rs`, `relays.rs`, `terminal.rs`, `attention.rs`, `toast.rs`, `search.rs`, and `tests/dialog.rs`, `tests/listing.rs`) stay as they are.
 
-**Windows.** `crates/climon2-cli/tests/monitor_windows.rs` (11 tests, Windows CI only) reads selector rows between ` ║` and `║`, skips the `Enter: select` footer, waits for `| Controlling` in the top row and for `│` in toasts. Since links landed, about 15 more `crates/climon2-cli/tests/*_windows.rs` files (`monitor_links_windows.rs`, `pair_windows.rs`, `remote_windows.rs`, `shared_home_windows.rs` and others) drive the hub monitor through their own `support/pair.rs`. Change them with any layout change; a Linux gate will not catch the break.
+**Windows.** `crates/climon2-cli/tests/monitor_windows.rs` and about 15 more `crates/climon2-cli/tests/*_windows.rs` files (`monitor_links_windows.rs`, `dialog_windows.rs`, `commands_windows.rs`, `shared_home_windows.rs` and others) drive the monitor and the hub monitor through their own `support/hub.rs` and `support/remote.rs`. Since #954 they read the large sessions drawer and the links dialog with the same readers as the packaged suites, `climon2_test_term::drawer` and `climon2_test_term::dialog`. Change them with any layout change: the redesign branch's pull requests run Linux CI only, so only a Windows run catches the break.
 
 **Acceptance scenarios.** The UI-facing ones are MON TRM-01..06, INP-01..05, FOC-01..02, SEL-01..03, HLP-01..02, NOT-01..04, CFG-01, CLP-01..03, STA-07..08, REC-01..02, DEL-01..02, EXT-01..04, LIM-01, LIM-03..06, and LINK SEL-01..06, DLG-01..03, PAIR-01, PAIR-04, PAIR-09, STR-01, STR-06, STR-07, LOSS-05, LOSS-06, LOSS-08, AUTH-04, AUTH-05, STO-03..07, HOS-01..04, HOME-01 and CMD-01..04. Name the document with the ID in new tests, because `SEL-`, `LIM-` and `DOC-` mean different things in the two documents.
 

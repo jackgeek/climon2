@@ -116,8 +116,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing a
 /// hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    support::drawer::open(monitor);
     monitor.send(ECHO).unwrap();
     lists(monitor, &[&["Idle", "local", ECHO]]);
     monitor.send("\r").unwrap();

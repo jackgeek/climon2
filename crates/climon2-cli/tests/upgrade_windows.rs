@@ -366,7 +366,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         support::hub::escape(&mut monitor);
         for title in ["Alpha", "Gamma"] {
             enter(&mut monitor, title);
-            shows(&mut monitor, "SIZE 29 120");
+            shows(&mut monitor, &support::hub::hub_size());
         }
         shows(&mut attached, VIEWED_ELSEWHERE);
 
