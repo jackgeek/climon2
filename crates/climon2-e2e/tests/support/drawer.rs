@@ -41,6 +41,12 @@ pub fn large(screen: &str) -> Option<Large> {
     let separator = lines.iter().position(|line| separates(line))?;
     let line = &lines[separator];
     let bordered = line[0] == '├';
+    // With chrome on the drawer is bordered: a separator without its `├`
+    // is a drawer sliding in or out, not yet drawn whole (#911).
+    let chrome = lines.first().and_then(|top| top.first()) == Some(&'╭');
+    if chrome && !bordered {
+        return None;
+    }
     let edge = run(line);
     let edged = line.get(edge) == Some(&'┤');
     let divider = line.iter().position(|cell| *cell == '┬');

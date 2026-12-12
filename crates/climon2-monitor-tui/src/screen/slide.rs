@@ -437,9 +437,10 @@ mod tests {
         assert_eq!(after, ((48, 7), "╭─ sessions╮top".to_owned(), false));
     }
 
-    /// DRW-11 (pure supplement, #858): the large drawer is not animated
-    /// yet, so opened while the small drawer still slides in it is drawn
-    /// whole at once, from the host's left edge across its own width.
+    /// DRW-11 (pure supplement, #858, #911): the large drawer opened
+    /// before any frame showed the small one is drawn whole at once, from
+    /// the host's left edge across its own width: a change starts only
+    /// from what a frame drew.
     #[test]
     fn the_large_drawer_opened_during_a_slide_is_drawn_whole() {
         let start = epoch();
