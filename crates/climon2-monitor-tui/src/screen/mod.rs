@@ -23,8 +23,11 @@ use std::{io, num::NonZeroU16, time::Instant};
 use unicode_width::UnicodeWidthStr;
 
 mod canvas;
+mod covering;
 mod editing;
+mod fade;
 mod frame;
+mod growing;
 mod slide;
 mod status;
 mod top;
@@ -257,6 +260,16 @@ pub(crate) struct Screen {
     slide_time: std::time::Duration,
     /// Where the last frame drew the annotations editor, while it is open.
     edited: Option<crate::annotations::Layout>,
+    /// How long the drawer's text takes to fade out and in between small
+    /// and large: none with animations off (#911).
+    text_fades: (std::time::Duration, std::time::Duration),
+    /// The sessions drawer's changes to and from large (#911).
+    covering: covering::Covering,
+    /// The annotations editor's opening and closing slides (#911).
+    growing: growing::Growing,
+    /// A frame took longer than the frame interval during a fade: fades are
+    /// skipped until every change is over (#911).
+    overran: bool,
 }
 
 /// A session's canvas as painted from a coherent view, at one host size.
@@ -306,6 +319,10 @@ impl Screen {
             drawer_slide: slide::Extent::rest(0),
             slide_time: std::time::Duration::ZERO,
             edited: None,
+            text_fades: (std::time::Duration::ZERO, std::time::Duration::ZERO),
+            covering: covering::Covering::default(),
+            growing: growing::Growing::default(),
+            overran: false,
         };
         screen.retarget(None);
         screen.rehint(keymap);
@@ -386,6 +403,8 @@ impl Screen {
     pub(crate) fn resize(&mut self, size: TerminalSize) {
         self.size = size;
         self.retarget(None);
+        self.covering.rest();
+        self.growing.rest();
         self.repaint();
     }
 

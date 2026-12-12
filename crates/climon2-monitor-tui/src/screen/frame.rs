@@ -24,10 +24,10 @@ impl Screen {
         let tinted = scene.tint.is_some();
         let edited =
             (scene.editing.as_ref()).and_then(|editing| self.editor_layout(editing, tinted));
-        let below_editor = edited.map_or(slid.0, |layout| slid.0.max(layout.rows));
+        let below_editor = slid.0.max(self.grow(scene.now, edited.as_ref()));
         let search = self.sessions_drawer(scene, &mut buffer, (below_editor, slid.1));
         self.clear = Vec::new();
-        let editing = self.editor(scene, edited, &mut buffer);
+        let editing = self.editor(scene, edited, (session, &mut buffer));
         let theme = scene.theme;
         let mut clear = std::mem::take(&mut self.clear);
         if let Some(asking) = &scene.asking {
@@ -50,6 +50,7 @@ impl Screen {
         self.clear = clear;
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
+        self.overran &= self.covering.changing() || self.growing.changing();
         Frame {
             buffer,
             cursor: shown_cursor(
@@ -85,42 +86,6 @@ impl Screen {
                 None
             }
         }
-    }
-
-    /// The sessions drawer, while it is open or slides: small beside the
-    /// session, or large over it, below the status drawer or bar as they
-    /// show now, `slid`. A sliding small drawer is drawn whole, and only
-    /// its right part that shows is put on the host's left edge (#860).
-    /// Returns the large drawer's search cursor.
-    fn sessions_drawer(
-        &self,
-        scene: &Scene<'_>,
-        buffer: &mut Buffer,
-        (top, left): (u16, u16),
-    ) -> Option<HostCursor> {
-        // The large drawer is not animated yet: it is drawn whole.
-        let sliding = self.drawer_slide.sliding(scene.now) && !scene.drawer.is_large();
-        let place = self.drawer_place(scene.drawer, sliding, top)?;
-        let look = crate::drawer::Look {
-            rows: scene.rows,
-            theme: scene.theme,
-            tint: scene.tint,
-            selected: scene.selected,
-            strip: scene.strip.as_deref(),
-        };
-        if !sliding {
-            return scene.drawer.render(&look, place, buffer);
-        }
-        let mut drawn = Buffer::empty(place.area);
-        scene.drawer.drawn(&look, place, &mut drawn);
-        let width = place.area.width;
-        let shows = Rect {
-            x: width - left.min(width),
-            width: left.min(width),
-            ..place.area
-        };
-        shifted(&drawn, shows, buffer, (0, top));
-        None
     }
 
     /// The status drawer, the status bar or, while the drawers are hidden,
@@ -709,12 +674,23 @@ pub(super) mod tests {
         drawer: &crate::drawer::SessionsDrawer,
         now: Instant,
     ) -> Frame {
+        let colours = crate::theme::Colours::new(None);
+        framed_in(screen, (model, drawer, &[]), now, (&colours, None))
+    }
+
+    /// [`framed`], the host's colours known as `colours` say, and any
+    /// annotations editor open as `editing`.
+    pub(in crate::screen) fn framed_in(
+        screen: &mut Screen,
+        (model, drawer, rows): (&Model, &crate::drawer::SessionsDrawer, &[View]),
+        now: Instant,
+        (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
+    ) -> Frame {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let id = id();
         let toasts = Toasts::default();
-        let colours = crate::theme::Colours::new(None);
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -730,7 +706,7 @@ pub(super) mod tests {
             },
             links: &links,
             relays: &[],
-            rows: &[],
+            rows,
             drawer,
             selected: None,
             strip: None,
@@ -740,7 +716,7 @@ pub(super) mod tests {
             late: false,
             notice: None,
             toasts: &toasts,
-            colours: &colours,
+            colours,
             now,
             session: Some(Session {
                 id: &id,
@@ -757,7 +733,7 @@ pub(super) mod tests {
             machine: Some("laptop"),
             links_slot: Some("●".to_owned()),
             tint: None,
-            editing: None,
+            editing,
         };
         screen.frame(&scene)
     }

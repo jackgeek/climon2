@@ -42,16 +42,31 @@ impl Screen {
         self.size.rows
     }
 
-    /// Draws the open editor over what is drawn, keeping toasts clear of
-    /// its focused field; returns its cursor.
+    /// Draws the editor over what is drawn, open or sliding (#911), keeping
+    /// toasts clear of its focused field; returns its cursor once it is at
+    /// rest. The session's cells in `session` fade as it slides over them.
     pub(super) fn editor(
         &mut self,
         scene: &Scene<'_>,
         layout: Option<Layout>,
-        buffer: &mut Buffer,
+        (session, buffer): (Rect, &mut Buffer),
     ) -> Option<HostCursor> {
         self.edited = layout;
-        let (editing, layout) = scene.editing.as_ref().zip(layout)?;
+        let open = scene.editing.as_ref().zip(layout);
+        let drawn = open.map(|(editing, layout)| self.drawn_editor(scene, editing, layout));
+        let (drawn, cursor) = drawn.unzip();
+        self.grown(scene, drawn, (session, buffer));
+        cursor.flatten().filter(|_| !self.growing.changing())
+    }
+
+    /// The open editor drawn whole on its own rows, whether inside the
+    /// status drawer's border, and its cursor.
+    fn drawn_editor(
+        &mut self,
+        scene: &Scene<'_>,
+        editing: &Editing<'_>,
+        layout: Layout,
+    ) -> ((Buffer, bool), Option<HostCursor>) {
         let editor = editing.editor;
         let border = editor
             .border(editing.values)
@@ -64,7 +79,9 @@ impl Screen {
             border,
         };
         self.clear.extend(layout.focused(editor.focus()));
-        editor.render(&look, &layout, buffer)
+        let mut drawn = Buffer::empty(Rect::new(0, 0, self.size.cols, layout.rows));
+        let cursor = editor.render(&look, &layout, &mut drawn);
+        ((drawn, layout.bordered), cursor)
     }
 
     /// What the status drawer shows while the editor is open: no palette

@@ -41,6 +41,12 @@ pub fn large(screen: &str) -> Option<Large> {
     let separator = lines.iter().position(|line| separates(line))?;
     let line = &lines[separator];
     let bordered = line[0] == '├';
+    // With chrome on the drawer is bordered: a separator without its `├`
+    // is a drawer sliding in or out, not yet drawn whole (#911).
+    let chrome = lines.first().and_then(|top| top.first()) == Some(&'╭');
+    if chrome && !bordered {
+        return None;
+    }
     let edge = run(line);
     let edged = line.get(edge) == Some(&'┤');
     let divider = line.iter().position(|cell| *cell == '┬');
@@ -90,6 +96,19 @@ pub fn large(screen: &str) -> Option<Large> {
 /// host's first column, `─` (or `├` on a border) then more of them, the
 /// divider's `┬` among them, ending in `┤` at the drawer's edge, or, on
 /// the tint, a cell of another kind; never the small drawer's `│` edge.
+/// Whether `screen` shows any of a large drawer, drawn whole or still
+/// sliding in or out (#911): its separator line, or a sliver of it ending
+/// at the drawer's `┤` edge, down to the edge alone in the host's first
+/// column.
+pub fn any(screen: &str) -> bool {
+    screen.lines().any(|line| {
+        let line: Vec<char> = line.chars().collect();
+        let edge = line.first() == Some(&'┤');
+        let sliver = matches!(line.first(), Some('─' | '├')) && line.get(run(&line)) == Some(&'┤');
+        separates(&line) || sliver || edge
+    })
+}
+
 fn separates(line: &[char]) -> bool {
     let edge = run(line);
     matches!(line.first(), Some('─' | '├')) && edge >= 8 && line.get(edge) != Some(&'│')
@@ -153,7 +172,7 @@ pub fn wait_open(terminal: &mut Terminal) {
 
 /// Waits until `terminal` shows no large drawer.
 pub fn wait_closed(terminal: &mut Terminal) {
-    let closed = |screen: &str| large(screen).is_none();
+    let closed = |screen: &str| !any(screen);
     if terminal.wait_for_screen(super::TIMEOUT, closed).is_err() {
         panic!("the large drawer stayed:\n{}", terminal.screen());
     }

@@ -11,7 +11,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
+use climon2_test_term::{Mouse, MouseButton, Options, Terminal, give_up};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -260,6 +260,112 @@ fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
     assert_eq!(resized, expected, "once per change");
     assert!(!got(&package, "Alpha").contains(&b'a'));
     assert!(!got(&package, "Alpha").contains(&b'b'));
+    exited(terminal);
+    finished(&package);
+}
+
+/// Escape for a modal, then a focus report that nothing takes: a lone
+/// Escape waits for the byte after it.
+const ESCAPE: &str = "\x1b\x1b[I";
+/// A host that answers the colour queries: a grey foreground on black.
+const REPLIES: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [0, 0, 0])];
+
+/// Makes every change of the drawers last seconds: a one-second slide and
+/// half-second text fades.
+fn slow(package: &Package) {
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    let slow = "drawer_slide = 1000\ndrawer_text_fade_out = 500\ndrawer_text_fade_in = 500\n";
+    fs::write(&path, format!("{config}[tui.animation_ms]\n{slow}")).unwrap();
+}
+
+/// [`monitor`] on a host that answers the colour queries with `colours`.
+fn monitor_with(package: &Package, colours: &'static [(usize, [u8; 3])]) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    let options = Options {
+        colours,
+        ..Options::default()
+    };
+    Terminal::spawn_with(command, ROWS, COLS, options).unwrap()
+}
+
+/// Whether the large drawer shows, whole, with `search` typed.
+fn searched(screen: &str, search: &str) -> bool {
+    support::drawer::large(screen).is_some_and(|large| large.search.ends_with(search))
+}
+
+/// DRW-11 (Monitor, #911) on a host that answers the colour queries with
+/// `colours`: with the drawers' changes lasting seconds, `/` moves the
+/// focused small drawer to large and the keys typed during the move go to
+/// its search; Escape moves it back to small, the focus still in it, and
+/// keys typed then reach nothing. Neither move resizes the session, and
+/// none of the keys reaches it. The frames in between, faded or clipped,
+/// are proven by the monitor's pure tests.
+fn moves_between_small_and_large(colours: &'static [(usize, [u8; 3])]) {
+    let package = Package::new();
+    configure(&package, "");
+    slow(&package);
+    session(&package, "Alpha");
+    let mut terminal = monitor_with(&package, colours);
+    sized(&package, &terminal, "Alpha", COLS);
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    shows(&terminal, "the small drawer", drawer);
+    let before = sizes(&package, "Alpha").len();
+    terminal.send("/zz").unwrap();
+    shows(&terminal, "the large drawer searching", |screen| {
+        searched(screen, "zz")
+    });
+    terminal.send(ESCAPE).unwrap();
+    terminal.send("q").unwrap();
+    shows(&terminal, "the small drawer again", |screen| {
+        drawer(screen) && !support::drawer::any(screen)
+    });
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    assert_eq!(sizes(&package, "Alpha").len(), before, "never resized");
+    let got = got(&package, "Alpha");
+    assert!(!got.contains(&b'z') && !got.contains(&b'q'), "{got:?}");
+    exited(terminal);
+    finished(&package);
+}
+
+#[test]
+fn drw_11_moving_between_small_and_large_never_resizes_with_colour_replies() {
+    moves_between_small_and_large(REPLIES);
+}
+
+#[test]
+fn drw_11_moving_between_small_and_large_never_resizes_without_colour_replies() {
+    moves_between_small_and_large(&[]);
+}
+
+/// CHR-12 and DRW-11 (Monitor, #911; owner decision Q13 on #858): with
+/// the drawers' changes lasting seconds, prefix+g opens the large drawer
+/// over the hidden drawer's full-width session, keys typed while it slides
+/// in going to its search, and Escape slides it out: the session is never
+/// resized and gets none of the keys, and once it is out the session's
+/// cells show again.
+#[test]
+fn chr_12_the_large_drawer_covers_the_session_and_uncovers_it() {
+    let package = Package::new();
+    configure(&package, "");
+    slow(&package);
+    session(&package, "Alpha");
+    let mut terminal = monitor_with(&package, REPLIES);
+    sized(&package, &terminal, "Alpha", COLS);
+    let before = sizes(&package, "Alpha").len();
+    terminal.send("\x1dgzz").unwrap();
+    shows(&terminal, "the large drawer searching", |screen| {
+        searched(screen, "zz")
+    });
+    terminal.send(ESCAPE).unwrap();
+    let size = format!("size {SESSION_ROWS} {COLS}");
+    shows(&terminal, "the session uncovered", |screen| {
+        !support::drawer::any(screen) && screen.contains(&size)
+    });
+    assert_eq!(sizes(&package, "Alpha").len(), before, "never resized");
+    assert!(!got(&package, "Alpha").contains(&b'z'));
     exited(terminal);
     finished(&package);
 }

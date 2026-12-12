@@ -263,8 +263,9 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     }
 
     let mut local = local_monitor(&relay.package);
+    // Enter closes the large drawer: no Escape is needed, and one typed
+    // now would reach the session.
     enter(&mut local, "Alpha");
-    local.send("\x1b\x1b[I").unwrap();
     shows(&mut local, "SIZE 27 110");
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
