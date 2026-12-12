@@ -7834,8 +7834,8 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     let confirmed = |detached: bool| {
         format!(
             "leave=Some(Confirmed) detached=Some({detached}) closed=Some(true) \
-             failed=Some(false) workers=Some(true) released=true destroyed=Some(true) \
-             joined=true"
+             failed=Some(false) ended_by_relay=Some(false) workers=Some(true) released=true \
+             destroyed=Some(true) joined=true"
         )
     };
     assert_eq!(evidence(&package, &flood), confirmed(true));
@@ -9896,8 +9896,8 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
     let confirmed = |detached: bool| {
         format!(
             "leave=Some(Confirmed) detached=Some({detached}) closed=Some(true) \
-             failed=Some(false) workers=Some(true) released=true destroyed=Some(true) \
-             joined=true"
+             failed=Some(false) ended_by_relay=Some(false) workers=Some(true) released=true \
+             destroyed=Some(true) joined=true"
         )
     };
     assert_eq!(evidence(&package, PASSIVE), confirmed(false));
@@ -9978,8 +9978,8 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     assert_eq!(requests_by_turn(&ear, HELD), [[LEAVE]]);
     assert_eq!(
         evidence(&package, HELD),
-        "leave=None detached=None closed=None failed=None workers=None released=false \
-         destroyed=None joined=false"
+        "leave=None detached=None closed=None failed=None ended_by_relay=None workers=None \
+         released=false destroyed=None joined=false"
     );
     drop(fake);
     package.assert_clean();
@@ -10025,7 +10025,8 @@ fn unconfirmed_worker_cleanup_fail_stops_without_claiming_it() {
     assert_eq!(
         evidence(&package, STUCK),
         "leave=Some(Confirmed) detached=Some(false) closed=Some(true) failed=Some(false) \
-         workers=Some(false) released=true destroyed=Some(false) joined=true"
+         ended_by_relay=Some(false) workers=Some(false) released=true destroyed=Some(false) \
+         joined=true"
     );
     drop(fake);
     package.assert_clean();
