@@ -1,0 +1,26 @@
+{"end":"hostkill","ev":"setup","exe":"C:\\Users\\jack\\AppData\\Local\\Microsoft\\WindowsApps\\python3.exe","handle_list":true,"host_in_a_job":false,"host_pid":2960,"job":"assign","label":"no-python/stub-python3-assign-hostkill-raw","mode":"raw","script":"D:\\git\\climon2.worktrees\\windows-script-interpreter\\probes\\windows-script-interpreter\\scripts\\python\\climon2-transport-probe","user_sid":"S-1-5-21-3136582874-1446151765-165054940-1000"}
+{"command_line":"\"C:\\Users\\jack\\AppData\\Local\\Microsoft\\WindowsApps\\python3.exe\" \"D:\\git\\climon2.worktrees\\windows-script-interpreter\\probes\\windows-script-interpreter\\scripts\\python\\climon2-transport-probe\" serve","cwd":"C:\\Users\\jack\\AppData\\Local\\Temp\\climon2-probe-home","ev":"start","ok":true,"pid":3220,"win32_error":null}
+{"ev":"assign","ok":true,"resume_thread_returned":1,"win32_error":null}
+{"ev":"request-written","ok":true}
+{"ev":"out","hex":"50","stream":"stderr","t_ms":114,"text":"P"}
+{"ev":"out","hex":"79 74 68 6f 6e 20 77 61 73 20 6e 6f 74 20 66 6f 75 6e 64 3b 20 72 75 6e 20 77 69 74 68 6f 75 74 20 61 72 67 75 6d 65 6e 74 73 20 74 6f 20 69 6e 73 74 61 6c 6c 20 66 72 6f 6d 20 74 68 65 20 4d 69 63 72 6f 73 6f 66 74 20 53 74 6f 72 65 2c 20 6f 72 20 64 69 73 61 62 6c 65 20 74 68 69 73 20 73 68 6f 72 74 63 75 74 20 66 72 6f 6d","stream":"stderr","t_ms":114,"text":"ython was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":114,"text":" "}
+{"ev":"out","hex":"53 65","stream":"stderr","t_ms":114,"text":"Se"}
+{"ev":"out","hex":"74 74 69 6e 67 73 20 3e 20","stream":"stderr","t_ms":114,"text":"ttings > "}
+{"ev":"out","hex":"41","stream":"stderr","t_ms":114,"text":"A"}
+{"ev":"out","hex":"70 70 73 20 3e 20 41 64 76 61 6e 63 65 64 20 61 70 70 20 73 65 74 74 69 6e 67 73 20","stream":"stderr","t_ms":114,"text":"pps > Advanced app settings "}
+{"ev":"out","hex":"3e","stream":"stderr","t_ms":114,"text":">"}
+{"ev":"out","hex":"20 41 70 70 20 65 78 65 63 75 74 69 6f 6e 20 61 6c 69 61 73 65 73","stream":"stderr","t_ms":114,"text":" App execution aliases"}
+{"ev":"out","hex":"2e","stream":"stderr","t_ms":114,"text":"."}
+{"ev":"out","hex":"0d 0a","stream":"stderr","t_ms":114,"text":"\r\n"}
+{"ev":"stream-closed","stream":"stdout","t_ms":118}
+{"ev":"conversation","line_endings":[],"lines_hex":[],"timed_out":false,"whole_lines":0}
+{"answering_is_the_started_process":null,"answering_pid":null,"ev":"who-answers","grandchild_pid":null,"new_processes_outside_the_tree":[],"started_pid":3220,"tree":[]}
+{"ev":"job-membership","in_any_job":[{"in_job":true,"label":"started","pid":3220}],"in_the_hosts_job":[{"in_job":true,"label":"started","pid":3220}]}
+{"ev":"windows","new_visible_windows":[],"visible_windows_of_the_tree":0}
+{"ev":"handles","marker":[{"label":"started","pid":3220,"result":{"handles_examined":0,"handles_to_the_marker":[]}}]}
+{"b_at_the_real_path":false,"b_in_a_package_folder":[],"ev":"files","script_says":null}
+{"alive":[{"label":"started","pid":3220,"state":"ended, exit code 9009"}],"ev":"before-end"}
+{"ev":"ready-to-be-killed","pids":[{"label":"started","pid":3220}]}
+{"alive_after_1s":[{"label":"started","pid":3220,"state":"ended, exit code 9009"}],"ev":"end","kind":"the host is ended with TerminateProcess"}
+{"alive":[{"label":"started","pid":3220,"state":"ended, exit code 9009"}],"ev":"cleanup"}

@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# Probe script for issue #980: stands in for a transport plugin written in Python.
+import json
+import os
+import subprocess
+import sys
+
+if os.environ.get("PROBE_MODE") == "reconfigure":
+    sys.stdin.reconfigure(encoding="utf-8", newline="\n")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+
+request = sys.stdin.readline()
+print(json.dumps({
+    "request": request,
+    "argv": sys.argv,
+    "cwd": os.getcwd(),
+    "executable": sys.executable,
+    "base_executable": getattr(sys, "_base_executable", None),
+    "path0": sys.path[0],
+    "stdout_encoding": sys.stdout.encoding,
+    "stdin_encoding": sys.stdin.encoding,
+    "utf8_mode": sys.flags.utf8_mode,
+    "version": sys.version,
+    "pid": os.getpid(),
+    "ppid": os.getppid(),
+}), flush=True)
+
+try:
+    print("é→", flush=True)
+except Exception as error:  # the line could not be encoded
+    print(json.dumps({"line2_error": repr(error)}), flush=True)
+
+files = {}
+folder = os.path.join(os.environ.get("LOCALAPPDATA", ""), "climon2-probe")
+try:
+    with open(os.path.join(folder, "a.txt"), encoding="utf-8") as handle:
+        files["a_read"] = handle.read()
+    with open(os.path.join(folder, "b.txt"), "w", encoding="utf-8") as handle:
+        handle.write("written by the probe script\n")
+    files["b_written"] = os.path.join(folder, "b.txt")
+    files["b_realpath"] = os.path.realpath(os.path.join(folder, "b.txt"))
+except Exception as error:
+    files["error"] = repr(error)
+
+grandchild = subprocess.Popen(
+    ["ping", "-n", "120", "127.0.0.1"],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+print(json.dumps({"grandchild": grandchild.pid, "files": files}), flush=True)
+
+while sys.stdin.readline():
+    pass
+print(json.dumps({"eof": True}), flush=True)
+os._exit(0)

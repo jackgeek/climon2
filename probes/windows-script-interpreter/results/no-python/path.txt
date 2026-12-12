@@ -1,0 +1,49 @@
+SYSTEM PATH
+C:\WINDOWS\system32
+C:\WINDOWS
+C:\WINDOWS\System32\Wbem
+C:\WINDOWS\System32\WindowsPowerShell\v1.0\
+C:\WINDOWS\System32\OpenSSH\
+C:\Program Files\Git\cmd
+C:\Program Files\GitHub CLI\
+C:\Program Files\Microsoft VS Code\bin
+C:\Program Files\Microsoft VS Code\bin\copilot-shim
+C:\Program Files\nodejs\
+C:\Program Files\Tailscale\
+
+USER PATH
+C:\Users\jack\AppData\Local\Programs\Python\Python313\Scripts\
+C:\Users\jack\AppData\Local\Programs\Python\Python313\
+C:\Users\jack\AppData\Local\Programs\Python\Launcher\
+C:\Users\jack\.cargo\bin
+C:\Users\jack\AppData\Local\Microsoft\WindowsApps
+C:\Users\jack\.local\bin
+C:\Users\jack\AppData\Roaming\npm
+C:\Users\jack\AppData\Local\Programs\Microsoft VS Code\bin
+C:\Users\jack\AppData\Local\Programs\Microsoft VS Code\bin\copilot-shim
+C:\Users\jack\AppData\Local\climon2
+C:\Users\jack\AppData\Local\GitHubCopilotCLI\
+
+C:\Program Files\Vim
+
+PATH WALKED
+C:\WINDOWS\system32
+C:\WINDOWS
+C:\WINDOWS\System32\Wbem
+C:\WINDOWS\System32\WindowsPowerShell\v1.0\
+C:\WINDOWS\System32\OpenSSH\
+C:\Program Files\Git\cmd
+C:\Program Files\GitHub CLI\
+C:\Program Files\Microsoft VS Code\bin
+C:\Program Files\Microsoft VS Code\bin\copilot-shim
+C:\Program Files\nodejs\
+C:\Program Files\Tailscale\
+C:\Users\jack\.cargo\bin
+C:\Users\jack\AppData\Local\Microsoft\WindowsApps
+C:\Users\jack\.local\bin
+C:\Users\jack\AppData\Roaming\npm
+C:\Users\jack\AppData\Local\Programs\Microsoft VS Code\bin
+C:\Users\jack\AppData\Local\Programs\Microsoft VS Code\bin\copilot-shim
+C:\Users\jack\AppData\Local\climon2
+C:\Users\jack\AppData\Local\GitHubCopilotCLI\
+C:\Program Files\Vim

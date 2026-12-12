@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+// Probe script for issue #980: stands in for a transport plugin written for Node.
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+
+let buffered = "";
+let answered = false;
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffered += chunk;
+  if (answered || !buffered.includes("\n")) return;
+  answered = true;
+  process.stdout.write(JSON.stringify({
+    request: buffered,
+    argv: process.argv,
+    cwd: process.cwd(),
+    executable: process.execPath,
+    version: process.version,
+    pid: process.pid,
+    ppid: process.ppid,
+  }) + "\n");
+  process.stdout.write("é→\n");
+
+  const files = {};
+  const folder = path.join(process.env.LOCALAPPDATA || "", "climon2-probe");
+  try {
+    files.a_read = fs.readFileSync(path.join(folder, "a.txt"), "utf8");
+    fs.writeFileSync(path.join(folder, "b.txt"), "written by the probe script\n");
+    files.b_written = path.join(folder, "b.txt");
+    files.b_realpath = fs.realpathSync(path.join(folder, "b.txt"));
+  } catch (error) {
+    files.error = String(error);
+  }
+  const grandchild = spawn("ping", ["-n", "120", "127.0.0.1"], { stdio: "ignore" });
+  grandchild.unref();
+  process.stdout.write(JSON.stringify({ grandchild: grandchild.pid, files }) + "\n");
+});
+process.stdin.on("end", () => {
+  process.stdout.write(JSON.stringify({ eof: true }) + "\n", () => process.exit(0));
+});

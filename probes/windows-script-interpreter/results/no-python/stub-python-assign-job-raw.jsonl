@@ -1,0 +1,71 @@
+{"end":"job","ev":"setup","exe":"C:\\Users\\jack\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe","handle_list":true,"host_in_a_job":false,"host_pid":13360,"job":"assign","label":"no-python/stub-python-assign-job-raw","mode":"raw","script":"D:\\git\\climon2.worktrees\\windows-script-interpreter\\probes\\windows-script-interpreter\\scripts\\python\\climon2-transport-probe","user_sid":"S-1-5-21-3136582874-1446151765-165054940-1000"}
+{"command_line":"\"C:\\Users\\jack\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe\" \"D:\\git\\climon2.worktrees\\windows-script-interpreter\\probes\\windows-script-interpreter\\scripts\\python\\climon2-transport-probe\" serve","cwd":"C:\\Users\\jack\\AppData\\Local\\Temp\\climon2-probe-home","ev":"start","ok":true,"pid":10352,"win32_error":null}
+{"ev":"assign","ok":true,"resume_thread_returned":1,"win32_error":null}
+{"ev":"request-written","ok":true}
+{"ev":"out","hex":"50","stream":"stderr","t_ms":257,"text":"P"}
+{"ev":"out","hex":"79 74 68 6f 6e 20 77 61 73 20 6e 6f 74 20 66 6f 75 6e 64 3b 20 72 75 6e 20 77 69 74 68 6f 75 74 20 61 72 67 75 6d 65 6e 74 73 20 74 6f 20 69 6e 73 74 61 6c 6c 20 66 72 6f 6d 20 74 68 65 20 4d","stream":"stderr","t_ms":257,"text":"ython was not found; run without arguments to install from the M"}
+{"ev":"out","hex":"69","stream":"stderr","t_ms":257,"text":"i"}
+{"ev":"out","hex":"63","stream":"stderr","t_ms":257,"text":"c"}
+{"ev":"out","hex":"72 6f","stream":"stderr","t_ms":257,"text":"ro"}
+{"ev":"out","hex":"73 6f 66","stream":"stderr","t_ms":257,"text":"sof"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"53","stream":"stderr","t_ms":257,"text":"S"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"6f","stream":"stderr","t_ms":257,"text":"o"}
+{"ev":"out","hex":"72","stream":"stderr","t_ms":257,"text":"r"}
+{"ev":"out","hex":"65","stream":"stderr","t_ms":257,"text":"e"}
+{"ev":"out","hex":"2c","stream":"stderr","t_ms":257,"text":","}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"6f","stream":"stderr","t_ms":257,"text":"o"}
+{"ev":"out","hex":"72","stream":"stderr","t_ms":257,"text":"r"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"64","stream":"stderr","t_ms":257,"text":"d"}
+{"ev":"out","hex":"69","stream":"stderr","t_ms":257,"text":"i"}
+{"ev":"out","hex":"73","stream":"stderr","t_ms":257,"text":"s"}
+{"ev":"out","hex":"61","stream":"stderr","t_ms":257,"text":"a"}
+{"ev":"out","hex":"62","stream":"stderr","t_ms":257,"text":"b"}
+{"ev":"out","hex":"6c","stream":"stderr","t_ms":257,"text":"l"}
+{"ev":"out","hex":"65","stream":"stderr","t_ms":257,"text":"e"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"74 68 69 73 20 73 68 6f","stream":"stderr","t_ms":257,"text":"this sho"}
+{"ev":"out","hex":"72","stream":"stderr","t_ms":257,"text":"r"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"63","stream":"stderr","t_ms":257,"text":"c"}
+{"ev":"out","hex":"75","stream":"stderr","t_ms":257,"text":"u"}
+{"ev":"out","hex":"74 20 66","stream":"stderr","t_ms":257,"text":"t f"}
+{"ev":"out","hex":"72","stream":"stderr","t_ms":257,"text":"r"}
+{"ev":"out","hex":"6f","stream":"stderr","t_ms":257,"text":"o"}
+{"ev":"out","hex":"6d","stream":"stderr","t_ms":257,"text":"m"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"53","stream":"stderr","t_ms":257,"text":"S"}
+{"ev":"out","hex":"65","stream":"stderr","t_ms":257,"text":"e"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"69 6e 67 73 20 3e 20 41 70 70 73 20 3e 20 41 64 76 61 6e","stream":"stderr","t_ms":257,"text":"ings > Apps > Advan"}
+{"ev":"out","hex":"63 65 64","stream":"stderr","t_ms":257,"text":"ced"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"61","stream":"stderr","t_ms":257,"text":"a"}
+{"ev":"out","hex":"70","stream":"stderr","t_ms":257,"text":"p"}
+{"ev":"out","hex":"70 20","stream":"stderr","t_ms":257,"text":"p "}
+{"ev":"out","hex":"73","stream":"stderr","t_ms":257,"text":"s"}
+{"ev":"out","hex":"65","stream":"stderr","t_ms":257,"text":"e"}
+{"ev":"out","hex":"74","stream":"stderr","t_ms":257,"text":"t"}
+{"ev":"out","hex":"74 69 6e 67 73 20 3e 20 41 70 70","stream":"stderr","t_ms":257,"text":"tings > App"}
+{"ev":"out","hex":"20","stream":"stderr","t_ms":257,"text":" "}
+{"ev":"out","hex":"65 78","stream":"stderr","t_ms":257,"text":"ex"}
+{"ev":"out","hex":"65","stream":"stderr","t_ms":257,"text":"e"}
+{"ev":"out","hex":"63","stream":"stderr","t_ms":257,"text":"c"}
+{"ev":"out","hex":"75","stream":"stderr","t_ms":257,"text":"u"}
+{"ev":"out","hex":"74 69 6f 6e 20 61 6c 69 61 73 65 73 2e","stream":"stderr","t_ms":257,"text":"tion aliases."}
+{"ev":"out","hex":"0d 0a","stream":"stderr","t_ms":257,"text":"\r\n"}
+{"ev":"stream-closed","stream":"stdout","t_ms":266}
+{"ev":"conversation","line_endings":[],"lines_hex":[],"timed_out":false,"whole_lines":0}
+{"answering_is_the_started_process":null,"answering_pid":null,"ev":"who-answers","grandchild_pid":null,"new_processes_outside_the_tree":[],"started_pid":10352,"tree":[]}
+{"ev":"job-membership","in_any_job":[{"in_job":true,"label":"started","pid":10352}],"in_the_hosts_job":[{"in_job":true,"label":"started","pid":10352}]}
+{"ev":"windows","new_visible_windows":[],"visible_windows_of_the_tree":0}
+{"ev":"handles","marker":[{"label":"started","pid":10352,"result":{"handles_examined":0,"handles_to_the_marker":[]}}]}
+{"b_at_the_real_path":false,"b_in_a_package_folder":[],"ev":"files","script_says":null}
+{"alive":[{"label":"started","pid":10352,"state":"ended, exit code 9009"}],"ev":"before-end"}
+{"alive_after_1s":[{"label":"started","pid":10352,"state":"ended, exit code 9009"}],"call_ok":true,"ev":"end","kind":"the host terminates the job"}
+{"alive":[{"label":"started","pid":10352,"state":"ended, exit code 9009"}],"ev":"cleanup"}

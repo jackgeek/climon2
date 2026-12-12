@@ -1,0 +1,11 @@
+# Throwaway Windows probe for issue #980. Not part of the main workspace.
+[package]
+name = "scriptprobe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
