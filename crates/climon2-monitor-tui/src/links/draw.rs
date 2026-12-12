@@ -16,7 +16,7 @@ use super::{
     field::Field,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
-use crate::{paint::HostCursor, selector::select_key, theme::Theme};
+use crate::{keys::select_key, paint::HostCursor, theme::Theme};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{RelayView, command::ConsumerCommand, truncate};
 use ratatui::{

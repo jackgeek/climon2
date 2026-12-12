@@ -1,6 +1,9 @@
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
+/// The large sessions drawer as a host shows it (#858).
+#[allow(dead_code)]
+pub mod drawer;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;

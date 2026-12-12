@@ -317,7 +317,7 @@ There are no selector create/rename actions.
 
 ## Delete: terminate and remove
 
-The [lifecycle decision](lifecycle.md#selector-delete-terminate-and-remove)
+The [lifecycle decision](lifecycle.md#sessions-drawer-delete-terminate-and-remove)
 explicitly reopens the planning map's earlier selector killing/removal exclusion.
 [#117](https://github.com/jackgeek/climon2/issues/117) implements this section
 with these owner decisions: only forward Delete (`CSI 3 ~`) opens the

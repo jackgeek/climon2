@@ -25,7 +25,10 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
-    pair::{RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename, rows},
+    pair::{
+        HUB_COLS, HUB_ROWS, RelayHome, hub_monitor, hub_monitor_with, hub_size, leave, lists, pair,
+        rename, rows,
+    },
     proxy::{Direction, Proxy},
     remote::*,
 };
@@ -48,12 +51,15 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
     );
     monitor.send("\x1b\x1b[I").unwrap();
     enter(&mut monitor, "Alpha");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     shows(&mut monitor, "Controlling");
     monitor.send("typed here").unwrap();
     received_by(&relay.package, "Alpha", b"typed here");
     monitor.resize(25, 100).unwrap();
     shows(&mut monitor, "SIZE 24 100");
+    // Back to the whole host, so the large drawer shows the labels whole.
+    monitor.resize(HUB_ROWS, HUB_COLS).unwrap();
+    shows(&mut monitor, &hub_size());
 
     report_state(&relay.package, "Alpha", "idle");
     monitor.send("\x1dg").unwrap();
@@ -241,7 +247,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     enter(&mut monitor, "Alpha");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
 
     let mut attach = relay.package.command("c2");
     attach.args(["attach", &alpha]);
@@ -249,7 +255,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     shows(&mut attach, "SIZE 24 80");
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     shows(&mut attach, VIEWED_ELSEWHERE);
     let screen = attach.screen().to_lowercase();
     for remote in ["relay", "remote", "hub", "yak"] {
@@ -262,7 +268,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     shows(&mut local, "SIZE 27 110");
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     shows(&mut local, VIEWED_ELSEWHERE);
 
     silent.store(true, Ordering::Relaxed);
@@ -397,7 +403,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     );
     monitor.send("\x1b\x1b[I").unwrap();
     enter(&mut monitor, "Beta");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     shows(&mut monitor, "Controlling");
     monitor.send("through the flood").unwrap();
     received_by(&relay.package, "Beta", b"through the flood");

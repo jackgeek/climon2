@@ -171,12 +171,14 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
     }
 }
 
-/// Opens the selector, searches for `text` and selects its one row once
+/// Opens the large sessions drawer, searches for `text` and selects its
+/// one row once
 /// it is Running: Enter acquires only a row whose client is connected,
 /// and a row shows its status only then. A title can come before.
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    let open = |screen: &str| super::drawer::large(screen).is_some();
+    monitor.wait_for_screen(TIMEOUT, open).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\r").unwrap();
@@ -216,7 +218,7 @@ pub fn library_logs(package: &Package, id: &str) -> Vec<String> {
     logs
 }
 
-/// A relay home with a paired hub and its hub monitor's selector open.
+/// A relay home with a paired hub.
 pub fn linked(names: &[&str]) -> (Package, RelayHome) {
     let hub = Package::new();
     let mut relay = RelayHome::start();

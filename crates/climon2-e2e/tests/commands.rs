@@ -216,7 +216,7 @@ fn no_retired_files(hub: &Package) {
     }
 }
 
-/// A local session in `hub`'s home, which the selector lists as `local`
+/// A local session in `hub`'s home, which the sessions drawer lists as `local`
 /// while the home remembers a relay, and with no machine column while it
 /// remembers none. The test kills it at its end: the hour only ends a
 /// session that a failed test left, long after any wait has given up.

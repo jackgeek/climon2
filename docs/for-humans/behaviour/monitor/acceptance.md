@@ -191,6 +191,13 @@ stay available with the small sessions drawer focused and act on the selected
 session, not the highlighted row. A further decision the same day amended ANN-10: at 4 rows the
 editor shows the status bar, the field being edited and the message line.
 
+The owner's decision of 2026-12-12 on
+[#858](https://github.com/jackgeek/climon2/issues/858) amended DRW-01 and
+DRW-11: the large sessions drawer opened while the drawers are hidden covers
+the full-width session and does not narrow it, so neither opening nor closing
+it resizes the session. Before, opening large from hidden first narrowed the
+session to its small-drawer width and closing widened it again.
+
 ## Entry and discovery
 
 Sources: [planning map and command spelling](https://github.com/jackgeek/climon2/issues/57),
@@ -356,7 +363,7 @@ replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
-| DRW-01 | Move between hidden, small and large by every key and command, from each state; exit from each; restart. | Opening goes to the last state used, small at first; large returns to the state it came from; small and large never resize the session; only `hidden` or `small` is saved, a large drawer saving its origin; a saved small drawer starts at the narrowed width, slides in with the status drawer, and leaves focus in the session. | Monitor |
+| DRW-01 | Move between hidden, small and large by every key and command, from each state; exit from each; restart. | Opening goes to the last state used, small at first; large returns to the state it came from; small and large never resize the session, and large opened from hidden covers the full-width session and closes back to hidden without resizing it; only `hidden` or `small` is saved, a large drawer saving its origin; a saved small drawer starts at the narrowed width, slides in with the status drawer, and leaves focus in the session. | Monitor |
 | DRW-02 | Render both layouts with named, unnamed, local, remote, link-down, pending-Delete, long and Unicode rows, chrome on and off. | Small rows are status, title and separator lines, with a name line between status and title when named and the machine name right-aligned on the status line, one space from the border, only for remote sessions; the highlighted row reversed on all its lines except the status label; inverted labels take only their width plus a space each side; large rows match the selector's columns with `name • title` in the left half and the highlighted row's name and note (or `Unnamed`, `No note`, or the unsupported reason) in the right half, dropped under 60 inner cells, the search first and the links strip last across both, no footer; inverted labels padded a space each side; cell-safe `…` cuts; highlight and `▌` marker styles as specified. | Monitor |
 | DRW-03 | Press every key in the [keys table](sessions-drawer.md#keys) in each layout, with and without a session selected. | Each key does exactly what the table says; typed characters in the small drawer reach no session; the highlight never wraps and never switches sessions; with `Ctrl+[` as prefix, bare Escape cannot close. | Monitor |
 | DRW-04 | Click rows, the session while the small drawer has focus, and outside the large drawer; wheel over the drawer with and without focus. | A row click switches; the session click moves focus and reaches no program; an outside click does nothing; the wheel scrolls without moving the highlight. | Monitor |
@@ -366,7 +373,7 @@ replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 | DRW-08 | Delete from the small and large drawers and by command, with the target and others selected; cancel and confirm. | The selector's Delete rules hold; pending labels show in both layouts; focus returns to the drawer after either answer. | Monitor, Fault |
 | DRW-09 | Change the small width with `+`, `-` and a drag across the limits; restart. | The width stays within its limits, the session is resized once per change (once at the drag's end), and the width survives restarts. | Monitor |
 | DRW-10 | Jump to attention from a focused small drawer and from a large drawer; lose a relay's link with the small drawer open. | The jump returns focus or closes the large drawer first, then jumps; a down relay shows in its rows' labels and the status drawer's error slot, and the links strip only in the large drawer. | Monitor, Fault |
-| DRW-11 | With animations on, open and close the small drawer, move between small and large, and press keys during each, on hosts with and without the colour replies. | Opening resizes the session once, when the drawer stops; closing resizes it to full width first, then the drawer leaves; small and large never resize it; keys during a move act on its end state; without the colour replies the text is not faded but clipped, and the new text appears when the drawer stops. | Monitor |
+| DRW-11 | With animations on, open and close the small drawer, move between small and large, and press keys during each, on hosts with and without the colour replies. | Opening resizes the session once, when the drawer stops; closing resizes it to full width first, then the drawer leaves; small and large never resize it, nor does large opened from or closed to hidden; keys during a move act on its end state; without the colour replies the text is not faded but clipped, and the new text appears when the drawer stops. | Monitor |
 
 ## Keys and commands (redesigned interface)
 

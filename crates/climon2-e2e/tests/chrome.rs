@@ -246,7 +246,8 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     terminal.send("\x07").unwrap();
     give_up::wait_for("the sessions list over the drawer", || {
         let screen = terminal.screen();
-        (screen.contains('║') && screen.starts_with("╭─ Alpha")).then_some(())
+        let large = support::drawer::large(&screen).is_some();
+        (large && screen.starts_with("╭─ Alpha")).then_some(())
     });
     terminal.send("\x1b\x1b[I").unwrap();
     rows_are(&terminal, &drawer());

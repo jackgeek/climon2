@@ -10,7 +10,7 @@ impl Screen {
     }
 
     /// The status drawer or bar, then the selected session's canvas or the
-    /// body below it, under the selector and the other modal elements while
+    /// body below it, under the sessions drawer and the modal elements while
     /// they are open, and any toast over them all. Too small a host shows
     /// only why, in its top row.
     pub(super) fn frame(&mut self, scene: &Scene<'_>) -> Frame {
@@ -21,12 +21,8 @@ impl Screen {
         let slid = self.slid(scene.now);
         let session = self.slid_area(slid);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), session);
-        self.sessions_drawer(scene, &mut buffer, slid);
-        let strip = scene.strip.as_deref();
+        let search = self.sessions_drawer(scene, &mut buffer, slid);
         let theme = scene.theme;
-        let search = scene
-            .selector
-            .render((scene.rows, theme), strip, self.menu(), &mut buffer);
         let mut clear = Vec::new();
         if let Some(asking) = &scene.asking {
             clear.push(asking.render(below, theme, &mut buffer));
@@ -84,20 +80,26 @@ impl Screen {
         }
     }
 
-    /// The small sessions drawer, while it is open or slides, beside the
-    /// session and below the status drawer or bar as they show now, `slid`.
-    /// A sliding drawer is drawn whole, and only its right part that shows
-    /// is put on the host's left edge (#860).
-    fn sessions_drawer(&self, scene: &Scene<'_>, buffer: &mut Buffer, (top, left): (u16, u16)) {
-        let sliding = self.drawer_slide.sliding(scene.now);
-        let Some(place) = self.drawer_place(scene.drawer, sliding, top) else {
-            return;
-        };
+    /// The sessions drawer, while it is open or slides: small beside the
+    /// session, or large over it, below the status drawer or bar as they
+    /// show now, `slid`. A sliding small drawer is drawn whole, and only
+    /// its right part that shows is put on the host's left edge (#860).
+    /// Returns the large drawer's search cursor.
+    fn sessions_drawer(
+        &self,
+        scene: &Scene<'_>,
+        buffer: &mut Buffer,
+        (top, left): (u16, u16),
+    ) -> Option<HostCursor> {
+        // The large drawer is not animated yet: it is drawn whole.
+        let sliding = self.drawer_slide.sliding(scene.now) && !scene.drawer.is_large();
+        let place = self.drawer_place(scene.drawer, sliding, top)?;
         let look = crate::drawer::Look {
             rows: scene.rows,
             theme: scene.theme,
             tint: scene.tint,
             selected: scene.selected,
+            strip: scene.strip.as_deref(),
         };
         if !sliding {
             return scene.drawer.render(&look, place, buffer);
@@ -111,6 +113,7 @@ impl Screen {
             ..place.area
         };
         shifted(&drawn, shows, buffer, (0, top));
+        None
     }
 
     /// The status drawer, the status bar or, while the drawers are hidden,
@@ -259,16 +262,16 @@ impl Screen {
 }
 
 /// The host cursor: the palette query's while it is open, a links dialog
-/// form's focused field's while one is open, the search's while the
-/// selector is open, otherwise the selected session's while the host has
-/// room for it; none while the key bindings screen or the Delete
+/// form's focused field's while one is open, the search's while the large
+/// sessions drawer is open, otherwise the selected session's while the
+/// host has room for it; none while the key bindings screen or the Delete
 /// confirmation covers them.
 fn shown_cursor(
     scene: &Scene<'_>,
     session: Option<HostCursor>,
     search: Option<HostCursor>,
 ) -> Option<HostCursor> {
-    let modal = scene.selector.is_open() || scene.palette.is_open() || scene.links.is_open();
+    let modal = scene.drawer.is_large() || scene.palette.is_open() || scene.links.is_open();
     let cursor = if modal {
         search
     } else {
@@ -555,21 +558,22 @@ pub(super) mod tests {
 
     /// What a host `cols` by 4 receives of `model`'s session in one frame:
     /// whether its keypad is in application mode, and the cursor, under the
-    /// selector or the key bindings screen when they are open.
+    /// large sessions drawer or the key bindings screen when they are open.
     fn received(
         cols: u16,
         model: &Model,
-        selector: bool,
+        large: bool,
         screen_open: bool,
     ) -> (bool, Option<HostCursor>) {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let mut screen = Screen::new(TerminalSize { cols, rows: 4 }, &keymap("t"), false);
-        let mut list = Selector::new(prefix, false, 4096);
-        if selector {
-            list.open(&[], None, screen.overlay());
+        let mut drawer = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+        if large {
+            drawer.enlarge(&[], None);
         }
+        screen.sessions(drawer.committed());
         let id = id();
         let toasts = Toasts::default();
         let colours = crate::theme::Colours::new(None);
@@ -591,11 +595,7 @@ pub(super) mod tests {
             links: &links,
             relays: &[],
             rows: &[],
-            selector: &list,
-            drawer: &crate::drawer::SessionsDrawer::new(
-                false,
-                climon2_core::config::tui::Width::Percent(20),
-            ),
+            drawer: &drawer,
             selected: None,
             strip: None,
             asking: None,
@@ -664,7 +664,6 @@ pub(super) mod tests {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let list = Selector::new(prefix, false, 4096);
         let id = id();
         let toasts = Toasts::default();
         let colours = crate::theme::Colours::new(None);
@@ -683,7 +682,6 @@ pub(super) mod tests {
             links: &links,
             relays: &[],
             rows: &[],
-            selector: &list,
             drawer,
             selected: None,
             strip: None,

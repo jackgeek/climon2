@@ -18,13 +18,17 @@ use std::fs;
 use support::{
     Package, TIMEOUT, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_with, host_name, kept,
-        leave, links, links_file, lists, pair, pair_piped, rename,
+        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
+        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
     },
     proxy::Proxy,
     remote::RELAYED,
     stand_in::StandInRelay,
 };
+
+/// The host width DLG-01's table layout is written for: the dialog's
+/// columns grow with the host.
+const DIALOG_COLS: u16 = 160;
 
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -174,8 +178,8 @@ fn names(hub: &Package) -> Vec<String> {
         .collect()
 }
 
-/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over the
-/// selector and over a session; with no relays it says how to get a PIN.
+/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over a session;
+/// with no relays it says how to get a PIN.
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
@@ -186,7 +190,7 @@ fn names(hub: &Package) -> Vec<String> {
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
     let local = kept(&hub, &["/bin/sleep", "123"]);
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(&mut monitor, &[&["/bin/sleep 123"]]);
     let empty = open(&mut monitor);
     assert_eq!(
@@ -241,7 +245,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     };
     let addresses: Vec<_> = (0..5).map(address).collect();
 
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(
         &mut monitor,
         &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
@@ -351,10 +355,10 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         LINKS,
         &[&print(0), "link lost; redialling, next attempt "],
     );
-    // The dialog opened with the selector closed (KEY-04, #851), so
+    // The dialog opened with the large drawer closed (KEY-04, #851), so
     // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
-    let uncovered = |screen: &str| !screen.contains('╟');
+    let uncovered = |screen: &str| support::drawer::large(screen).is_none();
     monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
     open(&mut monitor);
     row(
@@ -362,7 +366,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         &["held", "On hold", "-", &addresses[1], &linked_on],
     );
     close(&mut monitor);
-    assert!(!monitor.screen().contains('╟'), "{}", monitor.screen());
+    let screen = monitor.screen();
+    assert!(support::drawer::large(&screen).is_none(), "{screen}");
 
     leave(monitor);
     for stand_in in [held, newer, gone, forgot] {

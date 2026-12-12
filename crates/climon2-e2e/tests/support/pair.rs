@@ -23,9 +23,17 @@ const COLS: u16 = 120;
 const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal: wide enough that its status bar shows the
 /// control beside a remote session's machine and long command label
-/// (#855: a bar too narrow drops its items from the end).
+/// (#855: a bar too narrow drops its items from the end), and that its
+/// large sessions drawer's list, left of the annotations (#858), shows
+/// those labels whole.
 pub const HUB_ROWS: u16 = 30;
-pub const HUB_COLS: u16 = 160;
+pub const HUB_COLS: u16 = 300;
+
+/// The line a [`super::remote`] session prints once sized to a hub
+/// monitor's whole host but its status bar.
+pub fn hub_size() -> String {
+    format!("SIZE {} {HUB_COLS}", HUB_ROWS - 1)
+}
 /// The preference file a release writes once Don't show again is checked,
 /// with chrome off, or on for a framed hub monitor.
 const SUPPRESSED: [&str; 2] = [
@@ -63,8 +71,8 @@ pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
 }
 
 /// The packaged hub monitor in a terminal of its own, without its
-/// first-run toast, with chrome and key hints off, and with its selector
-/// open.
+/// first-run toast, with chrome and key hints off, and with its large
+/// sessions drawer open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
     hub_monitor_with(hub, serde_json::json!({}))
 }
@@ -87,7 +95,13 @@ pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
 
 /// [`hub_monitor_in`] with chrome on.
 pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, monitor, env, true)
+    spawn_hub(hub, (monitor, env), (true, HUB_COLS))
+}
+
+/// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
+/// grow with the host.
+pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), &[]), (true, cols))
 }
 
 /// How long a hub monitor here lets its clients take to shut down, unless a test
@@ -97,12 +111,16 @@ const SHUTDOWN_MS: u32 = 300_000;
 
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, monitor, env, false)
+    spawn_hub(hub, (monitor, env), (false, HUB_COLS))
 }
 
 /// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
-/// hints on if `chrome`.
-fn spawn_hub(hub: &Package, mut monitor: Value, env: &[(&str, &str)], chrome: bool) -> Terminal {
+/// hints on if `chrome`, on a host `cols` wide.
+fn spawn_hub(
+    hub: &Package,
+    (mut monitor, env): (Value, &[(&str, &str)]),
+    (chrome, cols): (bool, u16),
+) -> Terminal {
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
     fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
@@ -118,84 +136,37 @@ fn spawn_hub(hub: &Package, mut monitor: Value, env: &[(&str, &str)], chrome: bo
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let mut terminal = Terminal::spawn(command, HUB_ROWS, cols).unwrap();
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1dg").unwrap();
-    terminal.wait_for_text("╟", TIMEOUT).unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| drawn(screen).is_some())
+        .unwrap();
     terminal
 }
 
-/// The selector's rows on `screen`: what lies between the side borders of
-/// each line below its separator; none while the selector is half drawn.
+/// The large sessions drawer's rows on `screen`; none while it is closed
+/// or half drawn.
 pub fn rows(screen: &str) -> Vec<String> {
     drawn(screen).unwrap_or_default()
 }
 
-/// The selector's rows on `screen` once it is drawn whole: a line between
-/// its separator and its bottom border with one side border only, or no
-/// bottom border yet, is a frame the terminal has only begun to receive.
-/// A hub monitor's status strip (#511) is not a row.
+/// The large drawer's rows on `screen` once it is drawn whole. A hub
+/// monitor's status strip (#511) is not a row.
 fn drawn(screen: &str) -> Option<Vec<String>> {
-    let lines = interior(screen)?;
-    Some(
-        lines
-            .into_iter()
-            .filter(|row| !row.is_empty() && !is_strip(row) && !is_footer(row))
-            .collect(),
-    )
+    super::drawer::large(screen).map(|large| large.texts())
 }
 
-/// The status strip of a hub monitor's selector on `screen`, once it is
-/// drawn whole: the line that starts with a relay's state mark (#511).
+/// The status strip of a hub monitor's large drawer on `screen`, once it
+/// is drawn whole: its last line, which starts with a relay's state mark
+/// (#511).
 pub fn strip(screen: &str) -> Option<String> {
-    interior(screen)?.into_iter().find(|line| is_strip(line))
+    super::drawer::large(screen)?.strip
 }
 
-/// Whether a line inside the selector is its footer of key hints, which
-/// ends naming help after the prefix.
-fn is_footer(line: &str) -> bool {
-    line.trim_end().ends_with("then ?: help")
-}
-
-/// Whether a line inside the selector is its status strip: each starts
-/// with a relay's state mark, which no status does.
-fn is_strip(line: &str) -> bool {
-    line.starts_with(['●', '○'])
-}
-
-/// What lies inside the selector's side borders on each line between its
-/// separator and its bottom border, once it is drawn whole.
-fn interior(screen: &str) -> Option<Vec<String>> {
-    let below = screen
-        .lines()
-        .skip_while(|line| !line.contains('╟'))
-        .skip(1);
-    let mut lines = Vec::new();
-    for line in below {
-        if line.contains('╚') {
-            return Some(lines);
-        }
-        if let Some(row) = inside(line)? {
-            lines.push(row);
-        }
-    }
-    None
-}
-
-/// What lies between `line`'s side borders, if it has any; none once it
-/// has one only.
-fn inside(line: &str) -> Option<Option<String>> {
-    let Some(start) = line.find('║') else {
-        return Some(None);
-    };
-    let start = start + '║'.len_utf8();
-    let end = line[start..].rfind('║')? + start;
-    Some(Some(line[start..end].trim_end().to_owned()))
-}
-
-/// Waits until the selector lists exactly one row with each of `wanted`'s
+/// Waits until the large drawer lists exactly one row with each of `wanted`'s
 /// texts, each row's texts in order, and no other row.
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     let matches = |row: &str, texts: &[&str]| {
@@ -216,8 +187,8 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
                     .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
         })
     };
-    // The links dialog no longer opens over the selector (KEY-04, #851), so
-    // once it closes the selector is opened again; over an open selector or
+    // The links dialog does not open over the large drawer (KEY-04, #851),
+    // so once it closes the drawer is opened again; over an open drawer or
     // dialog prefix+g does nothing.
     if drawn(&terminal.screen()).is_none() {
         terminal.send("\x1dg").unwrap();

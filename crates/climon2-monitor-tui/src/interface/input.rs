@@ -96,7 +96,7 @@ impl Interface {
     /// A paste is data for the target that took input when it began, which
     /// the library sends with that target's markers while it still takes
     /// input (spec #73, "Paste rules", "Target changes"). A modal owns a
-    /// paste: the selector's search takes it (#113), the key introduction
+    /// paste: the large sessions drawer's search takes it (#113), the key introduction
     /// discards it; a paste a modal covers part-way is cut, and the search
     /// ignores the rest of it, which it never saw begin. A prefix the paste
     /// discarded reaches its target as one literal prefix first.
@@ -359,15 +359,15 @@ impl Interface {
         }
     }
 
-    /// Opens the selector, which stands for the large sessions drawer
-    /// until #858 replaces it, bringing back any hidden drawer first.
+    /// Opens the sessions drawer large over the state it is in, bringing
+    /// back any hidden drawer first; from hidden the session is narrowed
+    /// to the small width first, once (DRW-01).
     pub(super) fn session_list(&mut self) {
         self.unhide();
-        let area = self.device.screen.menu();
         let rows = self.monitor.rows();
-        self.device
-            .selector
-            .open(&rows, self.monitor.selected(), area);
+        let selected = self.monitor.selected().cloned();
+        self.device.drawer.enlarge(&rows, selected.as_ref());
+        self.reveal();
     }
 
     /// Sends one prefix to the selected session.
@@ -411,7 +411,7 @@ impl Interface {
     }
 
     /// Input no application takes goes to the open key bindings screen,
-    /// links dialog or selector; outside them the take-control
+    /// links dialog or large sessions drawer; outside them the take-control
     /// key takes control, and anything else is discarded, never kept for
     /// later. Inside a modal the take-control key does nothing.
     fn under_palette(&mut self, input: &Routed) -> Option<Ending> {
@@ -426,8 +426,8 @@ impl Interface {
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.links.is_open() {
             return self.links_input(input);
-        } else if self.device.selector.is_open() {
-            self.selector_input(input);
+        } else if self.device.drawer.is_large() {
+            self.large_input(input);
         } else {
             return self.below_dialogs(input);
         }
@@ -475,25 +475,6 @@ impl Interface {
         self.keymap = keymap;
     }
 
-    /// Input for the open selector: the Delete confirmation takes it while
-    /// open, and Delete opens it (#117).
-    fn selector_input(&mut self, input: &Routed) {
-        if self.device.deleting.is_some() {
-            return self.confirmation_input(input);
-        }
-        if delete::requested(input) {
-            return self.ask_delete();
-        }
-        self.list_input(input);
-    }
-
-    /// Delete opens the confirmation on the highlighted row.
-    fn ask_delete(&mut self) {
-        let rows = self.monitor.rows();
-        let highlighted = self.device.selector.highlighted(&rows);
-        self.confirm_delete(highlighted);
-    }
-
     /// Opens the Delete confirmation on `target`, unless a Delete of it is
     /// already under way: repeating it sends nothing.
     pub(super) fn confirm_delete(&mut self, target: Option<library::SessionAt>) {
@@ -502,7 +483,7 @@ impl Interface {
     }
 
     /// Input for the open confirmation. Either decision returns to the
-    /// selector; cancelling sends nothing and never acknowledges attention
+    /// sessions drawer or session it was opened over; cancelling sends nothing and never acknowledges attention
     /// (Confirmed 2026-11-08), and confirming asks the library to Delete
     /// the row.
     pub(super) fn confirmation_input(&mut self, input: &Routed) {
@@ -513,21 +494,6 @@ impl Interface {
             if let Decision::Confirm(id) = decision {
                 self.ask(library::Action::Choose(Choice::Delete(id)));
             }
-        }
-    }
-
-    /// Input for the selector's list; Enter acts on the row it chose, and
-    /// cancelling back to the selected session acknowledges its attention
-    /// once viewed (Confirmed 2026-11-08; #114).
-    fn list_input(&mut self, input: &Routed) {
-        let area = self.device.screen.menu();
-        let rows = self.monitor.rows();
-        match self.device.selector.input(input, &rows, area) {
-            Some(id) => self.ask(library::Action::Choose(Choice::Select(id))),
-            None if !self.device.selector.is_open() => {
-                self.ask(library::Action::Look(Look::Acknowledge))
-            }
-            None => {}
         }
     }
 }
@@ -682,9 +648,9 @@ mod tests {
             assert_eq!((interface.mode, saved(interface)), (mode, Some(mode)));
         }
         interface.input(b"\x1dg").unwrap();
-        assert!(interface.device.selector.is_open());
+        assert!(interface.device.drawer.is_large());
         interface.input(b"\x1b\x1b[I\x1d?").unwrap();
-        assert!(!interface.device.selector.is_open());
+        assert!(!interface.device.drawer.is_large());
         assert!(interface.device.bindings.is_open());
         interface.input(b"\x1b\x1b[I\x1dl").unwrap();
         assert!(interface.device.links.is_open());
@@ -772,7 +738,7 @@ mod tests {
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);
         interface.input(b"\x1dg").unwrap();
-        assert!(interface.device.selector.is_open());
+        assert!(interface.device.drawer.is_large());
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);
         assert_eq!(state(interface).0, Top::Bar, "unavailable under a modal");
@@ -826,7 +792,7 @@ mod tests {
     /// it runs as its key does, on what it was opened over: Monitor links
     /// opens the links dialog, over which the palette opens again and its
     /// commands are those of the dialog; Exit the monitor ends it. Over the
-    /// selector the palette does not open.
+    /// large sessions drawer the palette does not open.
     #[test]
     fn the_palette_runs_a_command_as_its_key_does() {
         use climon2_monitor::command::Modal;
@@ -886,7 +852,7 @@ mod tests {
 
     /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
     /// dialog, which owns what is typed while it is open: prefix+g opens no
-    /// selector under it and prefix+? no help over it, and Escape closes
+    /// large sessions drawer under it and prefix+? no help over it, and Escape closes
     /// what is on top. A selection closes it, the library's link news
     /// reaches it, and inside a Delete confirmation prefix+l does nothing.
     #[test]
@@ -905,7 +871,7 @@ mod tests {
             super::Presence::Covered
         );
         interface.input(b"\x1dg").unwrap();
-        assert!(!interface.device.selector.is_open(), "the dialog owns keys");
+        assert!(!interface.device.drawer.is_large(), "the dialog owns keys");
         interface.input(b"\x1d?").unwrap();
         assert!(
             !interface.device.bindings.is_open(),
@@ -933,11 +899,16 @@ mod tests {
         let id = climon2_monitor::SessionAt::local(
             "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
         );
-        interface.device.deleting = Some(super::Confirmation::new(id));
+        interface.device.deleting = Some(super::Confirmation::new(id.clone()));
         let links = Command::Consumer(ConsumerCommand::Links);
         assert_eq!(interface.command(links), None);
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
+        // A removed row moves only the sessions drawer's highlight.
+        interface.input(b"\x1dg").unwrap();
+        let (before, after) = (Vec::new(), Vec::new());
+        interface.deliver(vec![Event::Removed { id, before, after }]);
+        assert!(interface.device.drawer.is_large());
         interface.collected();
         interface.show().unwrap();
     }

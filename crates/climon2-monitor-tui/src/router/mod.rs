@@ -9,7 +9,7 @@
 //! brings it. A lone Escape, which also begins every sequence, waits for
 //! the byte after it too (owner decision on #109): `[`, `O`, `]`, `P`, `_`
 //! or `^` begins a sequence, and anything else makes it a bare Escape
-//! followed by that key. So in the selector and the key introduction
+//! followed by that key. So in the large sessions drawer and the key introduction
 //! Escape takes effect when the next key arrives. A lone Escape bound for an
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that

@@ -255,7 +255,9 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
     terminal.send("\x1b\x1b[I").unwrap();
     let controlled = |screen: &str, label: &str| {
         let top = screen.lines().next().unwrap_or_default();
-        top.starts_with(label) && top.contains("Controlling") && !screen.contains('║')
+        top.starts_with(label)
+            && top.contains("Controlling")
+            && support::drawer::large(screen).is_none()
     };
     terminal
         .wait_for_screen(TIMEOUT, |screen| {

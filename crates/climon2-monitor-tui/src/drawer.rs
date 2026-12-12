@@ -16,8 +16,11 @@ use climon2_monitor::{SessionAt, View};
 use ratatui::layout::{Position, Rect};
 
 mod draw;
+mod large;
 
 pub(crate) use draw::Look;
+use draw::{BRIGHT_BLACK, frame, marker};
+use large::{Large, Said};
 
 /// Each row's lines: its status, its title and a separator.
 const LINES: u16 = 3;
@@ -43,6 +46,9 @@ pub(crate) enum Asked {
     Nothing,
     /// Switch to this row; the focus is back in the session.
     Switch(SessionAt),
+    /// Enter on this row in the large drawer: the library acts on its
+    /// condition, acquiring a connected row even when it is selected.
+    Enter(SessionAt),
     /// The focus is back in the session.
     Returned,
     /// The small width is now this many cells: save it and resize the
@@ -82,10 +88,20 @@ impl Place {
     }
 }
 
-/// The sessions drawer, hidden or small.
+/// The sessions drawer, hidden, small or large.
 pub(crate) struct SessionsDrawer {
+    /// Small, or, while large, whether it came from small.
     open: bool,
+    /// The small drawer has the focus, or, while large, had it before.
     focused: bool,
+    /// The large drawer, while it is open over the small state it came
+    /// from (#858).
+    large: Option<Large>,
+    /// The large width setting, and the large search's limit in bytes.
+    large_width: Width,
+    limit: usize,
+    /// Whether the large drawer keeps a line for a hub monitor's strip.
+    strip: bool,
     /// The highlighted row's identity, kept while rows reorder.
     highlight: Option<SessionAt>,
     /// The first row in view.
@@ -103,10 +119,87 @@ impl SessionsDrawer {
         Self {
             open,
             focused: false,
+            large: None,
+            large_width: Width::Percent(80),
+            limit: 4096,
+            strip: false,
             highlight: None,
             top: 0,
             width,
             dragging: None,
+        }
+    }
+
+    /// This drawer, opening large at the `large` width setting with a
+    /// search of at most `limit` bytes.
+    pub(crate) fn with_large(self, large: Width, limit: usize) -> Self {
+        Self {
+            large_width: large,
+            limit,
+            ..self
+        }
+    }
+
+    /// Whether the large drawer is open.
+    pub(crate) fn is_large(&self) -> bool {
+        self.large.is_some()
+    }
+
+    /// Keeps a line in the large drawer for a hub monitor's status strip
+    /// while `strip` says there is one (#511, #513).
+    pub(crate) fn keep_strip(&mut self, strip: bool) {
+        self.strip = strip;
+        if let Some(large) = &mut self.large {
+            large.keep_strip(strip);
+        }
+    }
+
+    /// Opens the drawer large over the state it is in, the highlight on the
+    /// selected session's row or the first; [`SessionsDrawer::reveal`]
+    /// brings it into view once the drawer has its place. An open large
+    /// drawer stays as it is.
+    pub(crate) fn enlarge(&mut self, rows: &[View], selected: Option<&SessionAt>) {
+        if self.large.is_none() {
+            self.dragging = None;
+            self.large = Some(Large::new((self.limit, self.strip), rows, selected));
+        }
+    }
+
+    /// Closes the large drawer back to the state it came from, the focus
+    /// in the session.
+    pub(crate) fn close_large(&mut self) {
+        if self.large.take().is_some() {
+            self.focused = false;
+        }
+    }
+
+    /// Input for the open large drawer in `place`: Enter or a click on a
+    /// row switches to it, the drawer back in the state it came from and
+    /// the focus in the session; Escape closes it back to that state and
+    /// its focus; Delete asks for the confirmation.
+    pub(crate) fn large_input(&mut self, input: &Routed, rows: &[View], place: Place) -> Asked {
+        let Some(large) = &mut self.large else {
+            return Asked::Nothing;
+        };
+        match large.input(input, rows, place) {
+            Said::Nothing => Asked::Nothing,
+            Said::Delete => Asked::Delete,
+            Said::Switch(id) => {
+                self.close_large();
+                Asked::Enter(id)
+            }
+            Said::Closed => self.closed_large(),
+        }
+    }
+
+    /// The large drawer closed back to the state it came from: back in the
+    /// session, unless that is the focused small drawer.
+    fn closed_large(&mut self) -> Asked {
+        self.large = None;
+        if self.focused {
+            Asked::Nothing
+        } else {
+            Asked::Returned
         }
     }
 
@@ -119,27 +212,44 @@ impl SessionsDrawer {
         self.focused
     }
 
+    /// The highlighted row: the large drawer's while it is open.
     pub(crate) fn highlight(&self) -> Option<&SessionAt> {
-        self.highlight.as_ref()
+        match &self.large {
+            Some(large) => large.highlight(),
+            None => self.highlight.as_ref(),
+        }
+    }
+
+    /// Whether the session gives the drawer its small width: while it is
+    /// small, a large drawer over it included. A large drawer opened from
+    /// hidden covers the full-width session (owner decision of 2026-12-12
+    /// on #858).
+    fn narrows(&self) -> bool {
+        self.open
     }
 
     /// The columns the session gives the drawer on a host `cols` wide:
     /// none while it is hidden, and its width once a drag ends.
     pub(crate) fn cells(&self, cols: u16) -> u16 {
-        [0, clamped(self.width, cols)][usize::from(self.open)]
+        [0, clamped(self.width, cols)][usize::from(self.narrows())]
     }
 
-    /// The columns it is drawn across: the dragged width during a drag.
+    /// The columns it is drawn across: the dragged width during a drag;
+    /// the large width while large, never less than the small one, opened
+    /// from hidden too.
     pub(crate) fn shown(&self, cols: u16) -> u16 {
         let cells = self.cells(cols);
+        if self.large.is_some() {
+            return clamped(self.large_width, cols).max(cells);
+        }
         self.dragging
             .filter(|_| cells > 0)
             .map_or(cells, |width| clamped(Width::Cells(width), cols))
     }
 
-    /// The small width while the drawer is open.
+    /// The small width while the session gives it to the drawer.
     pub(crate) fn committed(&self) -> Option<Width> {
-        self.open.then_some(self.width)
+        self.narrows().then_some(self.width)
     }
 
     /// Whether its border is being dragged.
@@ -221,8 +331,12 @@ impl SessionsDrawer {
         Asked::Switch(id)
     }
 
-    /// The highlighted row's identity, while it is listed.
+    /// The highlighted row's identity, while it is listed (and, in the
+    /// large drawer, matches its search).
     pub(crate) fn highlighted(&self, rows: &[View]) -> Option<SessionAt> {
+        if let Some(large) = &self.large {
+            return large.highlighted(rows);
+        }
         let id = self.highlight.as_ref()?;
         rows.iter().any(|row| &row.id == id).then(|| id.clone())
     }
@@ -268,6 +382,9 @@ impl SessionsDrawer {
 
     /// Scrolls the list so the highlighted row is in view.
     pub(crate) fn reveal(&mut self, rows: &[View], place: Place) {
+        if let Some(large) = &mut self.large {
+            return large.reveal(rows, place);
+        }
         if let Some(index) = self.index(rows) {
             let visible = place.visible();
             self.top = self.top.min(index).max((index + 1).saturating_sub(visible));
@@ -283,12 +400,21 @@ impl SessionsDrawer {
     /// After rows changed: a highlighted row that is gone loses the
     /// highlight until the user moves it or clicks a row.
     pub(crate) fn update(&mut self, rows: &[View]) {
-        self.highlight = self.highlighted(rows);
+        if let Some(large) = &mut self.large {
+            large.update(rows);
+        }
+        let id = self.highlight.as_ref();
+        self.highlight = id
+            .filter(|id| rows.iter().any(|row| &row.id == *id))
+            .cloned();
     }
 
     /// A confirmed Delete removed `id` (#117): a highlight on it falls back
     /// to the row now at its place, else the one before it.
     pub(crate) fn dismissed(&mut self, id: &SessionAt, before: &[View], after: &[View]) {
+        if let Some(large) = &mut self.large {
+            large.dismissed(id, before, after);
+        }
         if self.highlight.as_ref() == Some(id) {
             let before: Vec<_> = before.iter().map(|row| &row.id).collect();
             let after: Vec<_> = after.iter().map(|row| &row.id).collect();
@@ -499,6 +625,61 @@ mod tests {
 
     fn highlighted(drawer: &SessionsDrawer) -> Option<SessionAt> {
         drawer.highlight().cloned()
+    }
+
+    /// DRW-01 (pure supplement; owner decision of 2026-12-12 on #858): the
+    /// large drawer takes no columns from the session, so opened from
+    /// hidden it leaves the session its full width and opened from small
+    /// it keeps the small width's; it is drawn at its own width either way,
+    /// never less than the small one.
+    #[test]
+    fn the_large_drawer_never_takes_the_session_s_columns() {
+        let rows = letters(1);
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.enlarge(&rows, None);
+        assert_eq!((drawer.cells(120), drawer.shown(120)), (0, 96));
+        assert_eq!(drawer.committed(), None);
+        drawer.close_large();
+        let mut small = SessionsDrawer::new(true, Width::Cells(100));
+        small.enlarge(&rows, None);
+        assert_eq!((small.cells(120), small.shown(120)), (100, 100));
+        assert_eq!(small.committed(), Some(Width::Cells(100)));
+    }
+
+    /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large
+    /// drawer's input asks nothing while it is closed; open, a move asks
+    /// nothing, Delete asks for the confirmation, Enter closes it and asks
+    /// to enter the highlighted row, and Escape closes it back to the
+    /// session, or to the small drawer's focus when it came from there.
+    #[test]
+    fn the_large_drawer_asks_for_delete_enter_and_its_return() {
+        let rows = letters(3);
+        let large = |bytes: &[u8]| Routed::Key(Key::Bytes(bytes.to_vec()));
+        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
+        let input =
+            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, PLACE);
+        assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Nothing);
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Cursor(b'B'))),
+            Asked::Nothing
+        );
+        assert_eq!(input(&mut drawer, &large(b"\x1b[3~")), Asked::Delete);
+        assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Enter(id(2)));
+        assert!(!drawer.is_large());
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Escape)),
+            Asked::Returned
+        );
+        assert!(!drawer.is_large());
+        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Escape)),
+            Asked::Nothing
+        );
+        assert!(drawer.is_focused());
     }
 
     /// DRW-01 (pure supplement): `Ctrl+S` opens the hidden drawer with the
@@ -741,6 +922,7 @@ mod tests {
             theme: Theme::new(None),
             tint,
             selected,
+            strip: None,
         };
         drawer.render(&look, place, &mut buffer);
         buffer

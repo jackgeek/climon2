@@ -15,7 +15,7 @@ mod field;
 mod forms;
 mod toasts;
 
-use crate::selector::DELETE_KEY;
+use crate::delete::DELETE_KEY;
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 

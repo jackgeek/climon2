@@ -34,8 +34,8 @@ use support::{
     Package, TIMEOUT,
     library::archive,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_in, leave, links_file, lists, pair,
-        pair_piped, rename, strip,
+        RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
+        pair, pair_piped, rename, strip,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -171,19 +171,20 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
 /// Escape, then a focus report, which settles the lone Escape at once.
 const ESCAPE: &str = "\x1b\x1b[I";
 
-/// Selects the one row titled `title` in `terminal`'s selector, until its
-/// top row names it. An Enter the selector did not act on is tried again
-/// from a fresh selector, closed with Escape first.
+/// Selects the one row titled `title` in `terminal`'s large sessions
+/// drawer, until its top row names it. An Enter the drawer did not act on
+/// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| support::drawer::large(screen).is_some();
     for _ in 0..5 {
-        if terminal.screen().contains('╟') {
+        if open(&terminal.screen()) {
             terminal.send(ESCAPE).unwrap();
-            hides(terminal, "╟");
+            support::drawer::wait_closed(terminal);
         }
         enter(terminal, title);
         let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
             let top = screen.lines().next().unwrap_or_default();
-            support::names(top, title) && !screen.contains('╟')
+            support::names(top, title) && !open(screen)
         });
         if settled.is_ok() {
             return;
@@ -430,7 +431,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     chosen(&mut monitor, "Alpha");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     let linked = format!(" Linked with {}", host_name());
     relay.wait_for(&linked);
 
@@ -447,7 +448,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
         RECONNECTING,
         || {},
     );
-    assert!(monitor.screen().contains("SIZE 29 160"), "history kept");
+    assert!(monitor.screen().contains(&hub_size()), "history kept");
     monitor.send("in the gap").unwrap();
     let lost = format!(" Link lost, waiting for {}", host_name());
     relay.wait_for(&lost);
@@ -505,7 +506,7 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     chosen(&mut monitor, "Alpha");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     relay.wait_for(&format!(" Linked with {}", host_name()));
 
     cutting.proxy.refuse(true);
@@ -580,7 +581,7 @@ impl Controlled {
     fn taken_by(&mut self, monitor: &mut Terminal) {
         for title in ["Alpha", "Beta", "Gamma"] {
             chosen(monitor, title);
-            shows(monitor, "SIZE 29 160");
+            shows(monitor, &hub_size());
         }
         shows(&mut self.attach, VIEWED_ELSEWHERE);
         shows(&mut self.local, VIEWED_ELSEWHERE);
@@ -693,7 +694,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     lists(&mut monitor, &running());
     for title in ["Alpha", "Beta", "Gamma"] {
         chosen(&mut monitor, title);
-        shows(&mut monitor, "SIZE 29 160");
+        shows(&mut monitor, &hub_size());
     }
     shows(&mut attach, VIEWED_ELSEWHERE);
 
@@ -1048,7 +1049,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     lists(&mut monitor, &rows());
     for title in ["Beta", "Alpha"] {
         chosen(&mut monitor, title);
-        shows(&mut monitor, "SIZE 29 160");
+        shows(&mut monitor, &hub_size());
     }
     controlled_until(&relay.package, &alpha, true);
     controlled_until(&relay.package, &beta, true);
@@ -1126,7 +1127,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     let mut monitor = gapped(&hub, &clocks);
     lists(&mut monitor, &rows());
     chosen(&mut monitor, "Alpha");
-    shows(&mut monitor, "SIZE 29 160");
+    shows(&mut monitor, &hub_size());
     let mut command = relay.package.command("c2");
     command.args(["attach", &alpha]);
     let mut local = Terminal::spawn(command, 24, 80).unwrap();

@@ -87,13 +87,15 @@ fn top_row(terminal: &mut Terminal, mode: &str, hint: &str) {
 
 /// Waits until the open session list shows Alpha, then closes it.
 fn listed_then_closed(terminal: &mut Terminal) {
+    let shows = |screen: &str| {
+        let large = support::drawer::large(screen);
+        large.is_some_and(|large| large.texts().iter().any(|row| row.contains("Alpha")))
+    };
     terminal
-        .wait_for_screen(TIMEOUT, |screen| screen.contains('║'))
+        .wait_for_screen(TIMEOUT, shows)
         .unwrap_or_else(|_| panic!("no session list:\n{}", terminal.screen()));
     terminal.send("\x1b\x1b[I").unwrap();
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains('║'))
-        .unwrap_or_else(|_| panic!("the session list stayed:\n{}", terminal.screen()));
+    support::drawer::wait_closed(terminal);
 }
 
 /// Ends the recording session, waits until it has ended, and checks the

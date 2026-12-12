@@ -2,9 +2,9 @@
 //! packaged hub monitor holds links to a packaged relay and to link peer
 //! stand-ins, and each link goes down for its own reason: the relay is
 //! killed, a stand-in cuts the link, another shares no link revision, and
-//! the hub monitor's user disconnects the last. The selector's rows say
-//! why, its status strip names the relay, the reason and what happens
-//! next, and a selected down row's history opens read-only under the
+//! the hub monitor's user disconnects the last. The large sessions
+//! drawer's rows say why (LNK-10), its status strip names the relay, the
+//! reason and what happens next, and a selected down row's history opens read-only under the
 //! overlay its relay's state calls for. Expectations come from the
 //! selector resolution of #199, items 2 to 6.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -91,7 +91,7 @@ fn cutting(advertised: Advertisement, cut: &Arc<AtomicBool>) -> StandInRelay {
     })
 }
 
-/// Searches the open selector for `text`, until it lists the one row
+/// Searches the open large drawer for `text`, until it lists the one row
 /// with `row`'s texts, and waits until the strip starts with one of
 /// `said`; then clears the search.
 fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
@@ -115,11 +115,11 @@ fn redialled(relay: &StandInRelay, dials: usize) {
     }
 }
 
-/// Selects the one row `text` finds from a fresh selector, and waits until
+/// Selects the one row `text` finds from a freshly opened large drawer, and waits until
 /// its top row holds each of `top` and the screen `overlay`.
 fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
     monitor.send("\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    support::drawer::wait_open(monitor);
     monitor.send(text).unwrap();
     monitor.wait_for_text(text, TIMEOUT).unwrap();
     monitor.send("\r").unwrap();
@@ -133,8 +133,9 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 }
 
 /// SEL-05, SEL-06 and SEL-07 at the Monitor and Fault layers (#199, items
-/// 2 to 4): four relays' links go down, each for its own reason. A killed
-/// relay's rows say `Link lost`, a cut stand-in's `On hold`, one sharing
+/// 2 to 4) and LNK-10 (Monitor and Fault): four relays' links go down,
+/// each for its own reason. In the large and the small sessions drawer a
+/// killed relay's rows say `Link lost`, a cut stand-in's `On hold`, one sharing
 /// no link revision `Upgrade`, and one its user disconnected
 /// `Disconnected`. Over each row the strip names the relay, the reason and
 /// what happens next; over a row whose link is up it marks each relay.
@@ -192,6 +193,22 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         &["Disconnected", "gone", "gone-cmd"],
     ];
     lists(&mut monitor, &down);
+    // LNK-10: the small drawer's rows, beside the session, say the same.
+    monitor.send("\x1b\x1b[I\x13").unwrap();
+    let labels = ["Link lost", "On hold", "Upgrade", "Disconnected"];
+    let small = |screen: &str| {
+        let left: Vec<String> = screen
+            .lines()
+            .map(|line| line.chars().take(32).collect())
+            .collect();
+        let said = |label: &&str| left.iter().any(|line| line.contains(*label));
+        support::drawer::large(screen).is_none() && labels.iter().all(said)
+    };
+    if monitor.wait_for_screen(TIMEOUT, small).is_err() {
+        panic!("the small drawer never said why:\n{}", monitor.screen());
+    }
+    monitor.send("\x13\x1dg").unwrap();
+    support::drawer::wait_open(&mut monitor);
     // A minute after the cut the relay is dialled again and refuses the
     // link as on hold, which a slow runner may reach first.
     let on_hold = "○ held: on hold; retrying every minute, next attempt in ";
@@ -311,12 +328,12 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_cho
     hub.assert_clean();
 }
 
-/// SEL-09 at the Monitor layer (#199, item 6): the selector gains no link
-/// action. The key bindings screen lists the command that opens the links
-/// dialog, and the letters of the links dialog's actions typed in the
-/// selector only search: the relay stays linked and its record unchanged.
+/// SEL-09 at the Monitor layer (#199, item 6): the large sessions drawer
+/// gains no link action. The key bindings screen lists the command that
+/// opens the links dialog, and the letters of the links dialog's actions
+/// typed in the drawer only search: the relay stays linked and its record unchanged.
 #[test]
-fn sel_09_the_selector_has_no_link_actions() {
+fn sel_09_the_sessions_drawer_has_no_link_actions() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
@@ -327,17 +344,20 @@ fn sel_09_the_selector_has_no_link_actions() {
 
     // The key bindings screen opens only with no modal element open
     // (KEY-04, #851), and lists the command that opens the links dialog,
-    // which is not the selector (#512, #853).
+    // which is not the sessions drawer (#512, #853).
+    // The screen replaces the large drawer: its title can show before its
+    // lines do, so wait for the line.
     monitor.send("\x1b\x1b[I\x1d?").unwrap();
     shows(&mut monitor, " key bindings ");
-    let screen = monitor.screen();
-    let links = screen.lines().find(|line| line.contains("Monitor links"));
-    assert!(
-        links.is_some_and(|line| line.contains("Ctrl+5 then L")),
-        "{screen}"
-    );
+    let listed = |screen: &str| {
+        let links = screen.lines().find(|line| line.contains("Monitor links"));
+        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+    };
+    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("{}", monitor.screen());
+    }
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    support::drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);
     monitor.send("\x7f".repeat(6)).unwrap();

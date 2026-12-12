@@ -220,7 +220,8 @@ impl super::Screen {
         sliding: bool,
         top: u16,
     ) -> Option<crate::drawer::Place> {
-        let open = (self.left() > 0).then(|| drawer.shown(self.size.cols));
+        let placed = drawer.is_large() || self.left() > 0;
+        let open = placed.then(|| drawer.shown(self.size.cols));
         let width = if sliding {
             self.drawer_slide.full()
         } else {
@@ -411,6 +412,22 @@ mod tests {
         assert_eq!(stopped, ((48, 7), "╭─ sessions╮top".to_owned(), true));
         let after = at(&mut screen, &open, (start, 200), 3);
         assert_eq!(after, ((48, 7), "╭─ sessions╮top".to_owned(), false));
+    }
+
+    /// DRW-11 (pure supplement, #858): the large drawer is not animated
+    /// yet, so opened while the small drawer still slides in it is drawn
+    /// whole at once, from the host's left edge across its own width.
+    #[test]
+    fn the_large_drawer_opened_during_a_slide_is_drawn_whole() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let mut open = crate::drawer::SessionsDrawer::new(true, Width::Cells(12))
+            .with_large(Width::Cells(40), 64);
+        screen.sessions_at(open.committed(), start);
+        open.enlarge(&[], None);
+        let (_, row, _) = at(&mut screen, &open, (start, 50), 3);
+        assert!(row.starts_with('╭'), "{row}");
+        assert_eq!(row.chars().position(|cell| cell == '╮'), Some(39), "{row}");
     }
 
     /// DRW-11 (pure supplement, #860): closing gives the session all 60

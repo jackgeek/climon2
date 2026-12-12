@@ -34,10 +34,12 @@ drawer already open it moves focus into it; with focus already in it, it closes
 the drawer. `Ctrl+G`, or prefix `G`, opens it large. Any state can move
 to any other. Opening goes to the state last used, or small on first use.
 
-The large drawer keeps the small state's narrowing, so moving between small and
-large never resizes the session. Opening large from hidden first narrows the
-session to its small-drawer width. Closing the large drawer returns it to the
-state it was opened from, small or hidden.
+The large drawer never resizes the session. Opened from small, it keeps the
+small state's narrowing, so moving between small and large leaves the session
+as it was. Opened from hidden, it covers the full-width session without
+narrowing it: the drawer is modal, so the session cannot be seen while it is
+open. Closing the large drawer returns it to the state it was opened from,
+small or hidden, again without resizing the session.
 
 The drawer's state is saved in `<climon2 home>/monitor-preferences.toml`,
 written each time it changes: only `hidden` or `small`. A large drawer saves

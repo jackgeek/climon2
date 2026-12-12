@@ -61,15 +61,15 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
-        (background, small): (
+        (background, widths): (
             climon2_core::config::tui::Background,
-            climon2_core::config::tui::Width,
+            climon2_core::config::tui::DrawerWidths,
         ),
     ) -> Self {
         let keymap = &bindings.keymap().clone();
         let mut screen = Screen::new(size, keymap, hints);
         screen.chrome(chrome(&preferences));
-        let drawer = sessions_drawer(&preferences, small);
+        let drawer = sessions_drawer(&preferences, widths.small).with_large(widths.large, search);
         screen.sessions(drawer.committed());
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
@@ -78,7 +78,6 @@ impl Device {
             palette: command_palette::CommandPalette::new(offered.collect(), search),
             preferences,
             links: links::LinksDialog::new(prefix, keymap, hints),
-            selector: Selector::new(prefix, hints, search),
             drawer,
             deleting: None,
             host_focused: true,
@@ -147,7 +146,7 @@ impl Interface {
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
-        let small = config.tui().session_drawer.small;
+        let widths = config.tui().session_drawer;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
         let slide = slide_time(config.tui());
@@ -169,7 +168,7 @@ impl Interface {
                 (size, prefix, bindings),
                 preferences,
                 (hints, search),
-                (background, small),
+                (background, widths),
             ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,
@@ -288,8 +287,8 @@ impl Interface {
     }
 
     /// What follows the rows the library collected: a Delete confirmation
-    /// whose row went closes, and the selector keeps its highlight on the
-    /// rows as they are now.
+    /// whose row went closes, and the sessions drawer keeps its highlight
+    /// on the rows as they are now.
     fn collected(&mut self) {
         let monitor = &self.monitor;
         self.device.deleting = self
@@ -305,16 +304,15 @@ impl Interface {
                 (machine != library::LOCAL).then(|| (row.id.clone(), machine.to_owned()))
             })
             .collect();
-        self.device.selector.update(&rows);
         self.device.drawer.update(&rows);
         let hub = self.monitor.strip(None).is_some();
-        self.device.selector.keep_strip(hub);
+        self.device.drawer.keep_strip(hub);
     }
 
     /// Delivers the library's `events` to the host and to what the
     /// interface shows: attention reports and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
-    /// selector's highlight.
+    /// sessions drawer's highlight.
     fn deliver(&mut self, events: Vec<library::Event>) {
         for event in events {
             self.delivered(event);
@@ -382,10 +380,10 @@ impl Interface {
         }
     }
 
-    /// Each step's frame: at once after a host read, so input, the
-    /// selector and exit respond without waiting, and otherwise once one is
-    /// due (at most `ui.fps` a second, #119): one not due is skipped, and a
-    /// later step's paints the scene as it is then. Frames an action needs
+    /// Each step's frame: at once after a host read, so input, the large
+    /// sessions drawer and exit respond without waiting, and otherwise once
+    /// one is due (at most `ui.fps` a second, #119): one not due is
+    /// skipped, and a later step's paints the scene as it is then. Frames an action needs
     /// at once (a revealed canvas that the rest of a read may type into, a
     /// resize) are painted when they happen: their state (readiness,
     /// routing, Viewing and Acknowledge) is in force at once, though on a
@@ -423,8 +421,8 @@ impl Interface {
         // (#511).
         let strip = self
             .monitor
-            .strip(device.selector.highlighted(&rows).as_ref());
-        device.selector.show_strip(strip.is_some());
+            .strip(device.drawer.highlighted(&rows).as_ref());
+        device.drawer.keep_strip(strip.is_some());
         let monitor = &self.monitor;
         let (keymap, mode) = (&self.keymap, self.mode);
         let available = |command, context: &Context| monitor.available(command, context);
@@ -441,7 +439,6 @@ impl Interface {
             links: &device.links,
             relays: &relays,
             rows: &rows,
-            selector: &device.selector,
             drawer: &device.drawer,
             selected: self.monitor.selected(),
             strip,
