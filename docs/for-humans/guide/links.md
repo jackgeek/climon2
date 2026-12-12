@@ -296,19 +296,28 @@ Links are built to be safe on a network you do not trust, within limits. Read
 these before you rely on them.
 
 - **What is defended.** Someone on the network path can read nothing, change
-  nothing and replay nothing, and every connection uses fresh keys. Anyone on
-  the path counts, including an SSH or Tailscale service and its operator. A
-  stranger who finds the relay's port learns nothing from it and cannot cut an
-  existing link, but can use up an invitation.
+  nothing and replay nothing, and every connection uses fresh keys. A
+  recording of the network cannot be decrypted later, even with a quantum
+  computer. Anyone on the path counts, including an SSH or Tailscale service
+  and its operator. A stranger who finds the relay's port learns nothing from
+  it and cannot cut an existing link, but can use up an invitation.
 - **Traffic analysis is not defended.** Someone watching the network can still
   see that a link exists, when it carries data, how much, and when you type.
 - **An administrator is outside the threat model.** A person with administrator
   or root access to either machine can read your sessions, keys and
   memory. climon2 does not try to stop them.
-- **The cryptographic crates are pinned and unaudited.** climon2 uses
-  published constructions, but the library it builds the handshake on, `snow`,
-  has had no formal audit and is pinned to one version. This is an accepted
-  risk, recorded with the tests that guard it in the
+- **A quantum computer is defended against in one way only.** The promise
+  above covers a recording that is decrypted later. Someone who has a quantum
+  computer at the time could still impersonate either end, or tell from a
+  recording which machines link. Pairing is not covered: from a recording of
+  a pairing, someone who later has a quantum computer learns the names and
+  public keys it exchanged.
+- **The cryptographic code is unaudited.** The code that authenticates and
+  encrypts a link is climon2's own, built on libraries pinned to exact
+  versions. Neither that code nor the library that defends against a quantum
+  computer has had a formal audit, and the way the two are combined has no
+  published security analysis. This is an accepted risk, recorded with the
+  tests that guard it in the
   [crate's README](../../../crates/climon2-link/README.md#cryptography).
 - **`links/` holds secrets.** The `links/` folder of the climon2 home holds each
   end's private key and its remembered pairings, in plain owner-only files.
@@ -331,7 +340,8 @@ these before you rely on them.
   relay forgets it.
 
 The [specifications](../behaviour/monitor-link/README.md#promises-to-the-reader)
-state the same promises.
+state the same promises. These points are items 12 and 19 to 22 of the
+[threat model](https://github.com/jackgeek/climon2/issues/192).
 
 ## On Windows
 
