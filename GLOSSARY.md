@@ -129,7 +129,7 @@ A monitor's connection that receives the session's core metadata, such as its ti
 _Avoid_: Observer-only attachment, read-only viewer
 
 **Successor**:
-A passive monitor connection eligible to become an attachment when control has no remaining attached recipient.
+A passive monitor connection eligible to become an attachment when the controller departs, other than by a yield, and control has no remaining attached recipient.
 _Avoid_: Backup controller, observer
 
 **Controller**:
@@ -157,8 +157,20 @@ The grant that returns control, when the controller leaves, to the most recently
 _Avoid_: Failover, fallback
 
 **Promotion**:
-The grant that makes the newest successor an attachment and the controller when the controller leaves and no other attachment remains.
+The grant that makes the newest successor an attachment and the controller when the controller leaves, other than by a yield, and no other attachment remains.
 _Avoid_: Automatic takeover, failover
+
+**Shown session**:
+A session a monitor presents to its user: the selected session of a monitor with a terminal interface, or a session at least one connected web view is showing. A menu over it does not stop it being shown, which distinguishes it from viewing.
+_Avoid_: Viewed session, active session, foreground session
+
+**Yield**:
+A monitor's deliberate giving up of a session it no longer shows: it stops being an attachment and stays a successor, and no successor is promoted in its place.
+_Avoid_: Release, background, detach
+
+**Retake**:
+A monitor's taking back of control it yielded, granted only if nobody has controlled the session since.
+_Avoid_: Automatic takeover, resume, reacquire
 
 **Detach**:
 End one client's attachment without ending the session or its command; it is deliberate only once the session daemon accepts the request.
