@@ -14,9 +14,10 @@ use climon2_core::{
 };
 use climon2_embed::instance::{slice, text};
 use climon2_link::client::{
-    AvailableProgress, AvailableStatus, Barrier, Clipboard, CommandResult, Data, Display, Error,
-    Event, Final, Geometry, GeometryChange, Granted, Metadata, Notification, OptionalCommand,
-    OptionalText, Progress, Response, Restoration, Revoked, Status, Title,
+    AnnotationText, Annotations, AvailableProgress, AvailableStatus, Barrier, Clipboard,
+    CommandResult, Data, Display, Error, Event, Final, Geometry, GeometryChange, Granted, Metadata,
+    Notification, OptionalCommand, OptionalText, Progress, Response, Restoration, Revoked, Status,
+    Title,
 };
 pub(crate) use requests::submitted;
 
@@ -41,7 +42,7 @@ type DataReader = unsafe fn(&native::RecordData) -> Option<Data>;
 /// The data of each record kind the client interface defines, by tag.
 // SAFETY (every reader): its caller holds a record whose tag is the one
 // beside it, so it reads the active member, whose counted data is readable.
-const DATA: [(u32, DataReader); 15] = [
+const DATA: [(u32, DataReader); 16] = [
     (native::RESPONSE, |data| unsafe {
         Some(Data::Response(response(&data.response)?))
     }),
@@ -86,6 +87,9 @@ const DATA: [(u32, DataReader); 15] = [
     }),
     (native::CLIPBOARD, |data| unsafe {
         Some(Data::Clipboard(clipboard(&data.clipboard)))
+    }),
+    (native::ANNOTATIONS, |data| unsafe {
+        Some(Data::Annotations(annotations(&data.annotations)))
     }),
 ];
 
@@ -268,6 +272,32 @@ unsafe fn clipboard(copy: &native::Clipboard) -> Clipboard {
         kind: copy.kind,
         // SAFETY: as the caller promises.
         bytes: unsafe { bytes(copy.bytes) },
+    }
+}
+
+/// A session's annotations (#862), passed on as the library gave them,
+/// bytes and all: the hub monitor checks them against the annotations
+/// limits, and the relay's own screen never shows them.
+unsafe fn annotations(annotations: &native::Annotations) -> Annotations {
+    // SAFETY (both): as the caller promises.
+    let (name, note) = unsafe {
+        (
+            annotation_text(annotations.name),
+            annotation_text(annotations.note),
+        )
+    };
+    Annotations {
+        color: annotations.color,
+        name,
+        note,
+    }
+}
+
+unsafe fn annotation_text(text: native::OptionalText) -> AnnotationText {
+    AnnotationText {
+        present: text.present,
+        // SAFETY: as the caller promises.
+        value: unsafe { bytes(text.value) },
     }
 }
 
@@ -690,6 +720,32 @@ mod tests {
                     bytes: Vec::new(),
                 }),
             ),
+            // Annotations pass unchanged, bytes and all (#862): the hub
+            // monitor checks them against the limits, the relay does not.
+            (
+                record(
+                    native::ANNOTATIONS,
+                    native::RecordData {
+                        annotations: native::Annotations {
+                            color: 6,
+                            reserved: 0,
+                            name: text(1, b"api \xff"),
+                            note: text(0, b""),
+                        },
+                    },
+                ),
+                Data::Annotations(Annotations {
+                    color: 6,
+                    name: AnnotationText {
+                        present: 1,
+                        value: b"api \xff".to_vec(),
+                    },
+                    note: AnnotationText {
+                        present: 0,
+                        value: Vec::new(),
+                    },
+                }),
+            ),
         ];
         for (record, expected) in cases {
             assert_eq!(event(&record), Some(expected), "{}", record.tag);
@@ -716,13 +772,13 @@ mod tests {
     #[test]
     fn an_unknown_record_kind_or_result_carries_nothing() {
         let unknown = record(
-            16,
+            17,
             native::RecordData {
                 diagnostic: native_error(),
             },
         );
         assert_eq!(event(&unknown), None);
-        let unknown = response(13, native::ResponseResult { changed: 0 });
+        let unknown = response(14, native::ResponseResult { changed: 0 });
         assert_eq!(event(&unknown), None);
     }
 }

@@ -261,7 +261,7 @@ fn receivable(limits: &RelayLimits) -> io::Result<()> {
         Some(_) => Ok(()),
         None => Err(io::Error::other(format!(
             "config.toml is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
-             must be at least 4096, the least record ceiling a link allows"
+             must be at least 16384, the least record ceiling a link allows"
         ))),
     }
 }

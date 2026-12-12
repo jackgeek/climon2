@@ -520,7 +520,7 @@ fn an_end_refuses_a_record_longer_than_the_other_end_accepts() {
         }
         from_hub(1, HubStream::Request(request))
     };
-    let most = 4_096 - (1 + 8 + 24 + 4);
+    let most = 16_384 - (1 + 8 + 24 + 4);
     assert_eq!(harness.hub.send(&input(most)), Ok(()));
     assert_eq!(harness.hub.send(&input(most + 1)), Err(Refused::TooLong));
     harness.run();

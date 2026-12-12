@@ -1,6 +1,6 @@
 # Event — `0x81` to `0x90`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517). Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616) and is not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517). Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the relay forwards it unchanged and the hub monitor checks each one against the annotations limits before it reads it ([#862](https://github.com/jackgeek/climon2/issues/862)).**
 The [relay](../../../../GLOSSARY.md#monitor-links) sends one client interface
 [event](../TERMS.md#event) on a
 [session stream](../../../../GLOSSARY.md#monitor-links), exactly as the

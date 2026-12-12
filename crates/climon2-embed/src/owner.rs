@@ -23,20 +23,10 @@ use std::{
 };
 
 /// Monitor Open's families: required, then requested as optional. A hub
-/// monitor asks for the same across a link (#503).
+/// monitor asks for the same across a link (#503), `annotations-v1`
+/// included (#861, #862).
 pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-pub const OPTIONAL: [&str; 6] = [
-    "title-v1",
-    "status-v1",
-    "notification-v1",
-    "progress-v1",
-    "focus-v1",
-    "clipboard-v1",
-];
-/// What a monitor's own Open of a local session asks for as optional:
-/// [`OPTIONAL`] and `annotations-v1` (#861). A hub monitor's Open across a
-/// link leaves it out until links carry it (#862).
-pub const LOCAL_OPTIONAL: [&str; 7] = [
+pub const OPTIONAL: [&str; 7] = [
     "title-v1",
     "status-v1",
     "notification-v1",
@@ -194,7 +184,7 @@ fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()
     };
     let required = tokens(&REQUIRED);
-    let optional = tokens(&LOCAL_OPTIONAL);
+    let optional = tokens(&OPTIONAL);
     let request = Request {
         tag: native::OPEN,
         reserved: 0,
