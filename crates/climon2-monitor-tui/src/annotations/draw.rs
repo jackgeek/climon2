@@ -159,8 +159,10 @@ fn room(rows: u16) -> u16 {
 /// editor's other rows `fixed`: at least 3 on a host of 8 rows or more, and
 /// as many as the note has up to the cap; one under 8 rows; never none.
 fn note_rows(rows: u16, lines: usize, fixed: u16) -> u16 {
-    let wanted = u16::try_from(lines).unwrap_or(u16::MAX).max(NOTE_LINES);
-    let wanted = [1, wanted][usize::from(rows >= DRAWER_HOST_ROWS)];
+    let wanted = match rows {
+        ..DRAWER_HOST_ROWS => return 1,
+        _ => u16::try_from(lines).unwrap_or(u16::MAX).max(NOTE_LINES),
+    };
     wanted.min(room(rows).saturating_sub(fixed)).max(1)
 }
 
@@ -446,21 +448,20 @@ fn cursor(
 /// down them and its bottom on the last.
 fn clear(look: &Look<'_>, layout: &Layout, area: Rect, buffer: &mut Buffer) {
     let first = [1, 2][usize::from(layout.bordered)];
-    let below = Rect::new(0, first, area.width, area.height.saturating_sub(first));
     let base = look
         .tint
         .filter(|_| !layout.bordered)
         .map_or(Style::reset(), |tint| Style::reset().bg(tint));
-    for y in below.top()..below.bottom() {
+    for y in first..area.bottom() {
         buffer.set_stringn(0, y, " ".repeat(area.width.into()), area.width.into(), base);
     }
-    if !layout.bordered || area.height < 3 {
+    if !layout.bordered {
         return;
     }
     let line = Style::new().fg(look.theme.colour(look.border));
     let border = ratatui::symbols::border::ROUNDED;
     let inner = usize::from(area.width.saturating_sub(2));
-    for y in 1..area.bottom() - 1 {
+    for y in 1..area.bottom() {
         buffer.set_string(0, y, border.vertical_left, line);
         buffer.set_string(area.width - 1, y, border.vertical_right, line);
     }
@@ -526,7 +527,9 @@ mod tests {
     /// ANN-02 (pure supplement): with chrome off the fields sit below the
     /// status bar, above a `─` edge without the tint; under 8 rows the
     /// editor takes at most the host less a row and the note is one line;
-    /// on a 5-row host the message takes the note line's place.
+    /// on a 5-row host the message takes the note line's place, and from
+    /// 6 rows both show; at 8 rows the cap of half the host leaves the
+    /// note one line and no room for the edge.
     #[test]
     fn ann_02_below_the_bar_and_on_small_hosts() {
         let off = Layout::new((80, 30), false, false, (false, 1, Part::Name));
@@ -548,6 +551,13 @@ mod tests {
         );
         let said = layout(5, true, true, 3);
         assert_eq!((said.note, said.message, said.rows), (None, Some(4), 5));
+        let both = layout(6, true, true, 3);
+        assert_eq!((both.note, both.message), (Some((4, 1)), Some(5)));
+        let eight = Layout::new((80, 8), false, false, (false, 3, Part::Name));
+        assert_eq!(
+            (eight.note, eight.edge, eight.rows),
+            (Some((4, 1)), None, 5)
+        );
         let edged = Layout::new((80, 7), true, false, (false, 1, Part::Name));
         assert_eq!((edged.edge, edged.rows), (Some(5), 6));
         let unedged = Layout::new((80, 6), true, false, (false, 1, Part::Name));
@@ -577,6 +587,7 @@ mod tests {
             let cramped = Layout::new((80, 4), true, true, (true, 1, focus));
             assert_eq!((cramped.name, cramped.colour, cramped.note), rows);
             assert_eq!((cramped.message, cramped.rows), (Some(2), 3));
+            assert_eq!((cramped.x, cramped.width), (1, 78));
             assert!(cramped.focused(focus).is_some());
         }
     }
@@ -599,6 +610,108 @@ mod tests {
         assert_eq!(tall.at((0, 2)), None, "the border");
         assert_eq!(tall.at((10, 9)), None, "below the editor");
         assert_eq!(tall.focused(Part::Note), Some(Rect::new(2, 5, 76, 3)));
+    }
+
+    /// The editor on `focus` drawn over a host `cols` wide full of `X`,
+    /// with chrome `on`, the drawer tint blue, and the session named `nm`.
+    fn over_x(cols: u16, on: bool, focus: Part) -> (Layout, Buffer) {
+        let values = Annotations {
+            name: climon2_monitor::annotations::Name::new("nm".to_owned()),
+            ..Annotations::default()
+        };
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000e1".parse().unwrap(),
+        );
+        let editor = Editor::open(id, focus, &values);
+        let look = Look {
+            values: &values,
+            message: None,
+            theme: Theme::new(None),
+            tint: Some(Color::Blue),
+            border: Color::Reset,
+        };
+        let layout = Layout::new((cols, 30), on, true, (false, 1, focus));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, cols, layout.rows));
+        for cell in buffer.content.iter_mut() {
+            cell.set_symbol("X");
+        }
+        editor.render(&look, &layout, &mut buffer);
+        (layout, buffer)
+    }
+
+    fn row(buffer: &Buffer, y: u16) -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect()
+    }
+
+    /// ANN-02 (pure supplement): with chrome off the editor clears its
+    /// rows below the status bar, which it leaves alone, on the drawer
+    /// tint, from the host's first column; the name shows after its
+    /// label.
+    #[test]
+    fn ann_02_below_the_bar_the_rows_are_cleared_on_the_tint() {
+        let (layout, buffer) = over_x(20, false, Part::Colour);
+        assert_eq!(layout.rows, 7);
+        assert_eq!(row(&buffer, 0), "X".repeat(20), "the status bar");
+        assert_eq!(row(&buffer, 1), format!(" Name   nm{:10}", ""));
+        for y in 1..7 {
+            assert_eq!(buffer[(0, y)].symbol(), " ", "row {y}");
+            assert_eq!(buffer[(0, y)].bg, Color::Blue, "row {y}");
+            assert_eq!(buffer[(19, y)].bg, Color::Blue, "row {y}");
+        }
+    }
+
+    /// ANN-02 (pure supplement): with chrome on the editor clears its rows
+    /// below the status drawer's own, with no tint, and draws the
+    /// border's sides from that row down and its bottom on the last.
+    #[test]
+    fn ann_02_inside_the_drawer_the_border_comes_down() {
+        let (layout, buffer) = over_x(20, true, Part::Colour);
+        assert_eq!(layout.rows, 9);
+        assert_eq!(row(&buffer, 0), "X".repeat(20), "the drawer's top");
+        assert_eq!(row(&buffer, 1), format!("│{}│", "X".repeat(18)));
+        assert_eq!(row(&buffer, 8), format!("╰{}╯", "─".repeat(18)));
+        for y in 2..8 {
+            assert_eq!(
+                (buffer[(0, y)].symbol(), buffer[(19, y)].symbol()),
+                ("│", "│")
+            );
+            assert_eq!(buffer[(1, y)].symbol(), " ", "row {y}");
+            assert_eq!(buffer[(1, y)].bg, Color::Reset, "row {y}");
+        }
+    }
+
+    /// ANN-04 (pure supplement): a name draft longer than its room shows
+    /// from where its cursor is the last cell.
+    #[test]
+    fn ann_04_a_long_name_scrolls_to_its_cursor() {
+        let name = Text::holding("abcdefgh");
+        assert_eq!(shown(&name, 5), ("efgh".to_owned(), 4));
+        assert_eq!(shown(&name, 9), ("abcdefgh".to_owned(), 8));
+    }
+
+    /// ANN-03 (pure supplement): on a narrow host the picker's swatches
+    /// stop at the fields' right edge, never drawn past it.
+    #[test]
+    fn ann_03_swatches_stop_at_the_right_edge() {
+        let values = Annotations::default();
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000e1".parse().unwrap(),
+        );
+        let editor = Editor::open(id, Part::Name, &values);
+        let look = Look {
+            values: &values,
+            message: None,
+            theme: Theme::new(None),
+            tint: None,
+            border: Color::Reset,
+        };
+        let layout = Layout::new((16, 30), false, true, (false, 1, Part::Name));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 16, layout.rows));
+        editor.render(&look, &layout, &mut buffer);
+        let row: String = (0..16).map(|x| buffer[(x, 2)].symbol()).collect();
+        assert_eq!(row, " Colour [∅] ▌   ");
     }
 
     /// ANN-03 (pure supplement): each session colour is drawn as its ANSI

@@ -75,9 +75,10 @@ impl Large {
         selected: Option<&SessionAt>,
     ) -> Self {
         let row = rows.iter().find(|row| Some(&row.id) == selected);
+        let highlight = row.or(rows.first()).map(|row| row.id.clone());
         Self {
             search: Search::new(limit),
-            highlight: row.or(rows.first()).map(|row| row.id.clone()),
+            highlight,
             top: 0,
             strip,
             refused: false,
@@ -704,6 +705,60 @@ mod tests {
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         assert_eq!(lines(&buffer)[5], "│Search is limited to 4 …│");
+    }
+
+    /// DRW-03 (pure supplement, large layout): opened on the first row,
+    /// it lists from the top, and its last line says nothing of the
+    /// search until an edit is refused.
+    #[test]
+    fn it_opens_listing_from_the_top_with_no_refusal() {
+        let rows = letters(7);
+        let large = Large::new((4096, false), &rows, None);
+        let (buffer, _) = drawn(&large, &rows, PLACE, (None, None));
+        let shown = lines(&buffer);
+        assert!(shown[3].contains(" a"), "{shown:?}");
+        assert!(shown[5].contains(" c"), "{shown:?}");
+        assert!(
+            shown.iter().all(|line| !line.contains("Search")),
+            "{shown:?}"
+        );
+    }
+
+    /// DRW-02 (pure supplement, large layout): with a hub monitor's strip
+    /// on its last line the list keeps to the rows above it.
+    #[test]
+    fn the_strip_takes_the_last_line_from_the_list() {
+        let rows = letters(7);
+        let large = Large::new((4096, true), &rows, None);
+        let (buffer, _) = drawn(&large, &rows, PLACE, (None, Some("● hub")));
+        let shown = lines(&buffer);
+        assert!(shown[3].contains(" a"), "{shown:?}");
+        assert!(shown[4].contains(" b"), "{shown:?}");
+        assert_eq!(shown[5], format!("│● hub{:13}│", ""));
+        assert_eq!(shown[6], format!("╰{}╯", "─".repeat(18)));
+    }
+
+    /// DRW-06 (pure supplement, large layout): a search edit that changes
+    /// the matches scrolls the list back to its top, as far as the
+    /// highlighted row allows.
+    #[test]
+    fn a_changed_search_scrolls_back_to_the_top() {
+        let rows = rows(&[
+            ("Idle", None, "xa"),
+            ("Idle", None, "xb"),
+            ("Idle", None, "c"),
+            ("Idle", None, "d"),
+            ("Idle", None, "xe"),
+            ("Idle", None, "xf"),
+        ]);
+        let mut large = opened(&rows, Some(4));
+        let before = lines(&drawn(&large, &rows, PLACE, (None, None)).0);
+        assert!(before[3].contains("c"), "{before:?}");
+        typed(&mut large, "x", &rows);
+        assert_eq!(large.highlighted(&rows), Some(id(4)));
+        let after = lines(&drawn(&large, &rows, PLACE, (None, None)).0);
+        assert!(after[3].contains("xa"), "{after:?}");
+        assert!(after[5].contains("xe"), "{after:?}");
     }
 
     /// DRW-02 (pure supplement, large layout): with one row inside its

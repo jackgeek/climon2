@@ -161,40 +161,41 @@ impl Screen {
             top,
         };
         let phase = self.covering.phase(scene.now);
-        self.phased(&drawing, (place, phase), (sliding, left), buffer)
+        let sliding = sliding.then_some(left);
+        self.phased(&drawing, (place, phase), sliding, buffer)
     }
 
     /// Which drawer `place` shows, and how wide: none while the session
     /// keeps every column and the large drawer is shut.
     fn form_of(&self, drawer: &SessionsDrawer, place: Option<Place>) -> (Form, u16) {
-        let width = place.map_or(0, |place| place.area.width);
+        let width = place.map(|place| place.area.width).unwrap_or_default();
         if drawer.is_large() {
             (Form::Large, width)
-        } else if self.left() > 0 {
+        } else if self.left() != 0 {
             (Form::Small, width)
         } else {
             (Form::Closed, 0)
         }
     }
 
-    /// The drawer at rest, or the small drawer sliding: its right part that
-    /// shows, `left` columns, on the host's left edge.
+    /// The drawer at rest, or the small drawer `sliding` with `Some` of the
+    /// columns that show: its right part on the host's left edge.
     fn at_rest(
         &mut self,
         drawing: &Drawing<'_, '_>,
         place: Option<Place>,
-        (sliding, left): (bool, u16),
+        sliding: Option<u16>,
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
         let place = place?;
         let mut drawn = Buffer::empty(place.area);
-        let cursor = if sliding {
+        let cursor = if sliding.is_some() {
             drawing.drawer.drawn(drawing.look, place, &mut drawn);
             None
         } else {
             drawing.drawer.render(drawing.look, place, &mut drawn)
         };
-        let width = [place.area.width, left.min(place.area.width)][usize::from(sliding)];
+        let width = sliding.map_or(place.area.width, |left| left.min(place.area.width));
         let shows = Rect {
             x: place.area.right() - width,
             width,
@@ -214,14 +215,14 @@ impl Screen {
         &mut self,
         drawing: &Drawing<'_, '_>,
         (place, phase): (Option<Place>, Phase),
-        rest: (bool, u16),
+        sliding: Option<u16>,
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
         match phase {
             Phase::Out(share) => self.fading_out(drawing, share, buffer),
             Phase::Moving(edge) => self.moving(drawing, (place, edge), buffer),
             Phase::In(share) => self.fading_in(drawing, place, share, buffer),
-            Phase::Done => return self.at_rest(drawing, place, rest, buffer),
+            Phase::Done => return self.at_rest(drawing, place, sliding, buffer),
         }
         None
     }
@@ -250,7 +251,7 @@ impl Screen {
         let Some(place) = place else {
             return;
         };
-        self.at_rest(drawing, Some(place), (false, 0), buffer);
+        self.at_rest(drawing, Some(place), None, buffer);
         if drawing.fading {
             fade::all(buffer, place.list(), share, drawing.colours);
         }
@@ -570,6 +571,50 @@ mod tests {
         assert_eq!(turned.edge(3), Some(19), "closing from 20 columns");
         let back = shot(&mut screen, &drawer, (start, 550), &colours);
         assert_eq!(back.edge(3), Some(9));
+    }
+
+    /// DRW-11 (pure supplement, #860, #911): the small drawer sliding out
+    /// is no change of the covering drawer: nothing of the session fades
+    /// as it goes.
+    #[test]
+    fn the_small_drawers_own_slide_fades_nothing() {
+        let start = instant();
+        let colours = replied();
+        let (mut screen, open) = (screen(), drawer(true));
+        screen.sessions(open.committed());
+        shot(&mut screen, &open, (start, 0), &colours);
+        let closed = drawer(false);
+        screen.sessions_at(closed.committed(), start);
+        let closing = shot(&mut screen, &closed, (start, 75), &colours);
+        assert!(
+            closing.row(3).starts_with("sions╮top"),
+            "{}",
+            closing.row(3)
+        );
+        for cell in (6..12).flat_map(|x| (3..10).map(move |y| (x, y))) {
+            assert_eq!(closing.fg(cell), Color::Reset, "{cell:?}");
+        }
+    }
+
+    /// DRW-11 (pure supplement, #911): a change between small and large
+    /// made while the drawer moves is immediate: closing the large drawer
+    /// mid-move shows the small one at once.
+    #[test]
+    fn a_change_during_a_move_is_immediate() {
+        let start = instant();
+        let colours = replied();
+        let (mut screen, mut drawer) = (screen(), drawer(true));
+        screen.sessions(drawer.committed());
+        shot(&mut screen, &drawer, (start, 0), &colours);
+        drawer.enlarge(&rows(), None);
+        shot(&mut screen, &drawer, (start, 0), &colours);
+        let moving = shot(&mut screen, &drawer, (start, 150), &colours);
+        assert_eq!(moving.edge(3), Some(20));
+        drawer.close_large();
+        let back = shot(&mut screen, &drawer, (start, 150), &colours);
+        assert_eq!(back.edge(3), Some(11));
+        assert_eq!(back.row(5).chars().nth(2), Some('a'));
+        assert_eq!(back.fg((2, 5)), Color::Reset);
     }
 
     /// CHR-12 (pure supplement, #911): a host resize ends a change at
