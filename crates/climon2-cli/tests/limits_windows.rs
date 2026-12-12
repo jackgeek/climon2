@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::{env, thread, time::Duration};
 use support::{
     TIMEOUT,
-    hub::{Hub, lists, rows},
+    hub::{Hub, hub_size, lists, rows},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
 };
@@ -200,7 +200,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
         );
         support::hub::escape(&mut monitor);
         enter(&mut monitor, "Beta");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut monitor, "Controlling");
         monitor.send("through the flood").unwrap();
         received_by(&relay, "Beta", "through the flood");

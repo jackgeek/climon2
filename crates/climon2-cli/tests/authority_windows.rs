@@ -98,7 +98,7 @@ fn initially_controls_printer(monitor: &mut Terminal) -> bool {
         let top = screen.lines().next().unwrap_or_default();
         printer.set(top.contains("Printer"));
         let named = printer.get() || top.contains(RELAYED);
-        named && top.contains("| Controlling")
+        named && top.contains("   Controlling")
     };
     if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
@@ -153,8 +153,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         ));
 
         support::hub::escape(&mut monitor);
-        monitor.send("\x1dg").unwrap();
-        monitor.wait_for_text("╟", TIMEOUT).unwrap();
+        support::drawer::open(&mut monitor);
         monitor.send("Printer").unwrap();
         lists(&mut monitor, &[&["Printer"]]);
         monitor.send("\r").unwrap();

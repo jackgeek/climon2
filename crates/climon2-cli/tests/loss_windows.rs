@@ -35,8 +35,8 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
-    hub::{Hub, escape, lists, strip},
+    TIMEOUT, drawer,
+    hub::{Hub, escape, hub_size, lists, names, strip},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
 };
@@ -348,19 +348,20 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
     records.iter().map(key).collect()
 }
 
-/// Selects the one row titled `title` in `terminal`'s selector, until its
-/// top row names it. An Enter the selector did not act on is tried again
-/// from a fresh selector, closed with Escape first.
+/// Selects the one row titled `title` in `terminal`'s large sessions
+/// drawer, until its top row names it. An Enter the drawer did not act on
+/// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| drawer::large(screen).is_some();
     for _ in 0..5 {
-        if terminal.screen().contains('╟') {
+        if open(&terminal.screen()) {
             escape(terminal);
-            hides(terminal, "╟");
+            drawer::wait_closed(terminal);
         }
         enter(terminal, title);
         let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
             let top = screen.lines().next().unwrap_or_default();
-            top.starts_with(title) && !screen.contains('╟')
+            names(top, title) && !open(screen)
         });
         if settled.is_ok() {
             return;
@@ -420,7 +421,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         chosen(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         let linked = format!(" Linked with {}", host_name());
         relay.wait_for(&linked);
 
@@ -436,7 +437,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             || monitor.screen(),
             RECONNECTING,
         );
-        assert!(monitor.screen().contains("SIZE 29 120"), "history kept");
+        assert!(monitor.screen().contains(&hub_size()), "history kept");
         monitor.send("in the gap").unwrap();
         let lost = format!(" Link lost, waiting for {}", host_name());
         relay.wait_for(&lost);
@@ -505,7 +506,7 @@ impl Controlled {
     fn taken_by(&mut self, monitor: &mut Terminal) {
         for title in ["Alpha", "Beta", "Gamma"] {
             chosen(monitor, title);
-            shows(monitor, "SIZE 29 120");
+            shows(monitor, &hub_size());
         }
         shows(&mut self.attach, VIEWED_ELSEWHERE);
         shows(&mut self.local, VIEWED_ELSEWHERE);
@@ -616,7 +617,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
         lists(&mut monitor, &running());
         for title in ["Alpha", "Beta", "Gamma"] {
             chosen(&mut monitor, title);
-            shows(&mut monitor, "SIZE 29 120");
+            shows(&mut monitor, &hub_size());
         }
         shows(&mut attach, VIEWED_ELSEWHERE);
 

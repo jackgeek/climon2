@@ -25,7 +25,7 @@ use std::{
 };
 use support::{
     TIMEOUT,
-    hub::{Hub, escape, lists},
+    hub::{Hub, escape, hub_size, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     remote::*,
 };
@@ -65,12 +65,16 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
         );
         escape(&mut monitor);
         enter(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut monitor, "Controlling");
         monitor.send("typed here").unwrap();
         received_by(&relay, "Alpha", "typed here");
         monitor.resize(25, 100).unwrap();
         shows(&mut monitor, "SIZE 24 100");
+        // Back to the whole host, so the large drawer shows the labels whole.
+        let (rows, cols) = whole_host();
+        monitor.resize(rows, cols).unwrap();
+        shows(&mut monitor, &hub_size());
 
         report_state(&relay, "Alpha", "idle");
         monitor.send("\x1dg").unwrap();
@@ -262,13 +266,13 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         enter(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
 
         let mut attach = attach(&relay, &alpha);
         shows(&mut attach, "SIZE 24 80");
         shows(&mut monitor, VIEWED_ELSEWHERE);
         monitor.send(TAKE_CONTROL).unwrap();
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut attach, VIEWED_ELSEWHERE);
         let screen = attach.screen().to_lowercase();
         for remote in ["relay", "remote", "hub", "yak"] {
@@ -276,12 +280,13 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         }
 
         let mut local = local_monitor(&relay);
+        // Enter closes the large drawer: no Escape is needed, and one typed
+        // now would reach the session.
         enter(&mut local, "Alpha");
-        escape(&mut local);
         shows(&mut local, "SIZE 27 110");
         shows(&mut monitor, VIEWED_ELSEWHERE);
         monitor.send(TAKE_CONTROL).unwrap();
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut local, VIEWED_ELSEWHERE);
 
         silent.store(true, Ordering::Relaxed);
@@ -290,8 +295,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         shows(&mut attach, "SIZE 24 80");
         assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
-        // The local monitor's Escape may have reached Alpha if control
-        // came first; from here only the attachment types.
+        // From here only the attachment types.
         forget_received(&relay, "Alpha");
         attach.send("from the relay's machine").unwrap();
         received_by(&relay, "Alpha", "from the relay's machine");
@@ -480,4 +484,16 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
         hub.leave(monitor);
         relay.stop();
     });
+}
+
+/// A hub monitor's whole host, as [`hub_size`] names its session's size
+/// with the status bar's row added back.
+fn whole_host() -> (u16, u16) {
+    let size = hub_size();
+    let mut numbers = size
+        .split(' ')
+        .skip(1)
+        .map(|number| number.parse::<u16>().unwrap());
+    let rows = numbers.next().unwrap() + 1;
+    (rows, numbers.next().unwrap())
 }
