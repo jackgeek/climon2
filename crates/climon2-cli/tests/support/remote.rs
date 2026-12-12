@@ -13,8 +13,8 @@ use std::{
 };
 
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The take-control key, Ctrl+T.
-pub const TAKE_CONTROL: &str = "\x14";
+/// The take-control key, T.
+pub const TAKE_CONTROL: &str = "t";
 
 /// A session on `relay`'s machine titled `title` that reports `working`,
 /// writes each key it receives to `<title>.got` in the work folder, shows
@@ -252,8 +252,8 @@ pub fn library_logs(relay: &RelayHome, id: &str) -> Vec<String> {
     logs
 }
 
-/// Opens the selector, searches for `text` and selects its one row once
-/// it is Running: Enter acquires only a row whose client is connected.
+/// Opens the large sessions drawer, searches for `text` and selects its
+/// one row once it is Running: Enter acquires only a row whose client is connected.
 ///
 /// A search highlights the first row it matches when typed, and a row that
 /// comes to match later is not highlighted: in a monitor still starting, a
@@ -261,8 +261,7 @@ pub fn library_logs(relay: &RelayHome, id: &str) -> Vec<String> {
 /// nothing. Down highlights the one match when nothing is, and moves no
 /// highlight that is on it, so Enter waits for the row to be highlighted.
 pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1ds").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    super::drawer::open(monitor);
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\x1b[B").unwrap();
@@ -278,19 +277,14 @@ pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\r").unwrap();
 }
 
-/// Whether the open selector's row naming `text` is highlighted: its cells
-/// are reversed.
+/// Whether the open large drawer's row naming `text` is highlighted: it
+/// is reversed in the list's last column, which no status label reaches.
 fn highlighted(monitor: &Terminal, text: &str) -> bool {
-    monitor.screen().lines().enumerate().any(|(row, line)| {
-        line.contains('║')
-            && line.find(text).is_some_and(|at| {
-                let column = line[..at].chars().count();
-                monitor
-                    .cells(row)
-                    .get(column)
-                    .is_some_and(|cell| cell.rendition.inverse)
-            })
-    })
+    let Some(large) = climon2_test_term::drawer::open(monitor) else {
+        return false;
+    };
+    let texts = climon2_test_term::drawer::highlighted_texts(monitor, &large);
+    texts.iter().any(|row| row.contains(text))
 }
 
 /// Waits until `terminal` shows `text`.
@@ -342,27 +336,19 @@ pub fn attach(relay: &RelayHome, id: &str) -> Terminal {
 }
 
 /// The packaged monitor on `relay`'s machine, in a terminal of 28 by 110,
-/// without its key introduction or key hints, with its selector open.
+/// without its first-run toast, with chrome and key hints off, and with
+/// its large sessions drawer open.
 pub fn local_monitor(relay: &RelayHome) -> Terminal {
     let home = relay.home.home();
-    let suppressed = "{\"version\":1,\"suppress_key_introduction\":true}\n";
-    fs::write(home.join("monitor-preferences.json"), suppressed).unwrap();
-    fs::write(
-        home.join("config.jsonc"),
-        "{\"monitor\":{\"show_key_hints\":false}}",
-    )
-    .unwrap();
+    let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
+    fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
+    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
-    let opened = terminal.wait_for_screen(TIMEOUT, |screen| {
-        screen.lines().next().is_some_and(|row| {
-            row.starts_with("No session selected") || row.trim_end().ends_with("s: sessions")
-        })
-    });
+    let opened = terminal.wait_for_screen(TIMEOUT, super::hub::owns_the_console);
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", relay.home.logs());
     }
-    terminal.send("\x1ds").unwrap();
-    wait(&mut terminal, &relay.home, "╟");
+    super::drawer::open(&mut terminal);
     terminal
 }
 

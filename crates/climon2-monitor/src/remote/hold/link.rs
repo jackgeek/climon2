@@ -146,6 +146,11 @@ impl Linking {
         for record in end.records() {
             self.record(connection, record, counters);
         }
+        // A stream whose records broke a rule only the hub monitor checks,
+        // the annotations limits (#862), ends as any stream violation.
+        for stream in self.relayed.violations() {
+            end.violate(stream);
+        }
         // The link code has closed each stream the relay broke a rule of,
         // and sends nothing more on it; its Stream ended, or Stream
         // refused, still ends it here. Each is logged (R14).

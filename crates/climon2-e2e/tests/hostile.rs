@@ -10,13 +10,14 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_link::HubStream;
 use climon2_test_term::Terminal;
 use std::{collections::BTreeMap, fs};
 use support::{
     Package, TIMEOUT,
     hostile::{Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
+    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
     played::*,
     type_until,
 };
@@ -30,8 +31,8 @@ fn paired(hub: &Package, relay: &HostileRelay) -> String {
 }
 
 /// The packaged hub monitor, redialling a lost link soon.
-fn hub_monitor(hub: &Package) -> Terminal {
-    hub_monitor_with(
+fn framed_monitor(hub: &Package) -> Terminal {
+    framed_monitor_with(
         hub,
         serde_json::json!({"limits": {"retry": {"initial_ms": 200}}}),
     )
@@ -54,7 +55,7 @@ fn controls(text: &str) -> Vec<char> {
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
 /// diagnostic. `c2 monitor pair`
-/// reports its name without them. The selector lists its sessions with
+/// reports its name without them. The sessions drawer lists its sessions with
 /// each control character shown as text, and a toast announces one by
 /// that text. The host terminal acts on none of them: its title is never
 /// set, it stays on its alternate screen, and it is asked for no reply,
@@ -89,7 +90,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(
         &mut monitor,
         &[
@@ -109,23 +110,23 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
         panic!("no toast:\n{}", monitor.screen());
     }
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
 
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1dl").unwrap();
-    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…";
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
     // Each bare Escape is taken once a focus report follows it.
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     monitor.wait_for_screen(TIMEOUT, closed).unwrap();
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
     leave(monitor);
 
@@ -187,8 +188,8 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1ds").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    monitor.send("\x1dg").unwrap();
+    support::drawer::wait_open(monitor);
     monitor.send("LOCAL-CONTENT").unwrap();
     lists(monitor, &[&["Idle", "local", LOCAL_COMMAND]]);
     monitor.send("\r").unwrap();
@@ -222,7 +223,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     lists(
@@ -288,7 +289,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let all: [&[&str]; 4] = [
         &["Idle", "local", LOCAL_COMMAND],
         &["Idle", "yak", RELAYED],
@@ -302,7 +303,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     assert!(matches!(relay.heard(), Heard::Held(_)));
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    monitor.send("\x1ds").unwrap();
+    monitor.send("\x1dg").unwrap();
     lists(
         &mut monitor,
         &[
@@ -351,7 +352,7 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
         "retry": {"initial_ms": 200},
         "deadlines": {"shutdown_ms": 2000}
     }});
-    let mut monitor = hub_monitor_with(&hub, limits);
+    let mut monitor = framed_monitor_with(&hub, limits);
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
     monitor.send("\x1dx").unwrap();
@@ -409,7 +410,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         }],
     );
     paired(&hub, &relay);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
     let toasted = |screen: &str| screen.contains("copier on evil: cop");
@@ -425,7 +426,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
 
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last] {
@@ -436,7 +437,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last, last] {
         assert!(
@@ -448,6 +449,98 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     let screen = monitor.screen();
     assert!(!screen.contains("COPY-SECRET"), "{screen}");
+    leave(monitor);
+    relay.finish();
+    hub.assert_clean();
+}
+
+/// The titles of the sessions of HOS-06, one for each case of
+/// [`annotated`], in its order.
+const ANNOTATED_TITLES: [&[u8]; 10] = [
+    b"at-limits",
+    b"long-name",
+    b"long-note",
+    b"escaped-name",
+    b"escaped-note",
+    b"colour-15",
+    b"empty-name",
+    b"not-utf8",
+    b"early",
+    b"unselected",
+];
+
+/// HOS-06 (Link, Monitor, Fault; AN5, T9): a hostile relay sends
+/// Annotations records that break the annotations limits one way each, one
+/// before Initial metadata and one on a stream whose Open did not select
+/// the family, beside one at the limits. The hub monitor closes each bad
+/// record's stream as a stream violation, logged as one, and reads nothing
+/// of it: no bad name reaches the screen and no escape the log. The link
+/// carries on, and the record at the limits is read: its name reaches the
+/// drawer as text.
+#[test]
+fn hos_06_bad_annotations_end_only_their_own_stream() {
+    let hub = Package::new();
+    let cases = annotated().len();
+    assert_eq!(cases, ANNOTATED_TITLES.len());
+    let ids: Vec<[u8; 16]> = (1..=cases as u8).map(id).collect();
+    let played = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .enumerate()
+        .map(|(case, (id, title))| (*id, Played::Annotated(title, case)))
+        .collect();
+    let advertised = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .map(|(id, title)| advertised(*id, title, &[], b"/"))
+        .collect();
+    let relay = HostileRelay::start(
+        "evil",
+        vec![Plan::Held {
+            advertised,
+            answer: answering(played),
+        }],
+    );
+    paired(&hub, &relay);
+    let mut monitor = framed_monitor(&hub);
+    let named = |screen: &str| screen.contains(ANNOTATED_NAME);
+    if monitor.wait_for_screen(TIMEOUT, named).is_err() {
+        panic!("the valid name never shown:\n{}", monitor.screen());
+    }
+    let logged = |package: &Package| {
+        logs(package)
+            .matches("relay broke the rules of a session stream")
+            .count()
+    };
+    climon2_test_term::give_up::wait_for("every bad stream logged", || {
+        (logged(&hub) >= cases - 1).then_some(())
+    });
+    let screen = monitor.screen();
+    assert!(!screen.contains("PWNED-NAME"), "{screen}");
+    assert!(!screen.contains("unselected •"), "{screen}");
+
+    relay.move_on();
+    let Heard::Held(records) = relay.heard() else {
+        panic!("a held connection");
+    };
+    let mut sessions = BTreeMap::new();
+    let mut closed = Vec::new();
+    for record in &records {
+        match &record.record {
+            HubStream::Open(open) => {
+                sessions.insert(record.stream, open.session);
+            }
+            HubStream::Close => closed.push(sessions[&record.stream]),
+            _ => {}
+        }
+    }
+    for (case, id) in ids.iter().enumerate() {
+        assert_eq!(closed.contains(id), case != 0, "case {case}");
+    }
+    let logs = logs(&hub);
+    assert!(!logs.contains("protocol violation"), "{logs}");
+    assert!(!logs.contains("PWNED-NAME"), "{logs}");
+    assert!(!logs.contains('\x1b'), "{logs}");
     leave(monitor);
     relay.finish();
     hub.assert_clean();

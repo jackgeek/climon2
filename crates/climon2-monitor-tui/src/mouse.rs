@@ -91,27 +91,27 @@ impl Mouse {
 
     /// The application cell under the report, from 1, when it falls inside
     /// `area` (the application's columns and rows the host shows) below
-    /// the top row.
+    /// the status drawer or bar.
     fn inside(self, area: Area) -> Option<Cell> {
-        let row = self.row.checked_sub(1).filter(|row| *row >= 1)?;
-        (self.column <= area.cols && row <= area.rows).then_some(Cell {
-            column: self.column,
-            row,
-        })
+        let host = self.row.checked_sub(1)?;
+        let row = host.checked_sub(area.top)? + 1;
+        let column = self.column.checked_sub(area.left.saturating_add(1))? + 1;
+        (column <= area.cols && row <= area.rows).then_some(Cell { column, row })
     }
 
     /// The application cell nearest the report, for a gesture the
     /// application owns that strays outside its area.
     fn clamped(self, area: Area) -> Cell {
         Cell {
-            column: self.column.clamp(1, area.cols),
-            row: self.row.saturating_sub(1).clamp(1, area.rows),
+            column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1)
+                .clamp(1, area.cols),
+            row: (self.row.saturating_sub(1).saturating_sub(area.top) + 1).clamp(1, area.rows),
         }
     }
 }
 
-/// What a report means to the monitor's own overlays (#113): the selector
-/// takes left clicks and wheel notches.
+/// What a report means to the monitor's own overlays (#113): the large
+/// sessions drawer takes left clicks and wheel notches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Gesture {
     /// The left button went down.
@@ -144,6 +144,12 @@ impl Mouse {
 pub(crate) struct Area {
     pub(crate) cols: u16,
     pub(crate) rows: u16,
+    /// The host row, from 0, the application's first row is drawn on:
+    /// below the status drawer or bar, if either shows.
+    pub(crate) top: u16,
+    /// The host column, from 0, its first column is drawn in: right of the
+    /// small sessions drawer, while it is open.
+    pub(crate) left: u16,
 }
 
 /// An application cell, from 1.
@@ -379,7 +385,12 @@ mod tests {
         Some(Cell { column, row })
     }
 
-    const AREA: Area = Area { cols: 10, rows: 5 };
+    const AREA: Area = Area {
+        cols: 10,
+        rows: 5,
+        top: 1,
+        left: 0,
+    };
 
     fn modes(reporting: MouseReporting, encoding: MouseEncoding) -> Modes {
         Modes {
@@ -442,6 +453,46 @@ mod tests {
             let released = expected.and(cell(1, 1));
             assert_eq!(gestures.route(mouse(0, 1, 2, true), target), released);
         }
+    }
+
+    /// INP-05 and TRM-03 (pure supplement; chrome.md, "Mouse"): under the
+    /// three-row status drawer the application's first row is the host's
+    /// fourth, and with the drawers hidden its first; a press on the drawer
+    /// stays the monitor's, and a drag onto it reaches the nearest row.
+    #[test]
+    fn the_applications_cells_start_below_the_status_drawer() {
+        let under = Area { top: 3, ..AREA };
+        let mut gestures = Gestures::default();
+        let target = Some((&1, under));
+        for (host, expected) in [(press(1, 3), None), (press(1, 4), cell(1, 1))] {
+            assert_eq!(gestures.route(host, target), expected, "{host:?}");
+            gestures.route(release(1, 4), target);
+        }
+        assert_eq!(gestures.route(press(2, 8), target), cell(2, 5));
+        assert_eq!(gestures.route(drag(2, 1), target), cell(2, 1));
+        gestures.route(release(2, 1), target);
+        let hidden = Some((&1, Area { top: 0, ..AREA }));
+        assert_eq!(gestures.route(press(1, 1), hidden), cell(1, 1));
+        assert_eq!(gestures.route(release(1, 5), hidden), cell(1, 5));
+    }
+
+    /// DRW-04 and INP-05 (pure supplement, #857): right of the small
+    /// sessions drawer the application's first column is the host's column
+    /// after the drawer; a press on the drawer stays the monitor's, and a
+    /// drag onto it reaches the nearest column.
+    #[test]
+    fn the_applications_cells_start_right_of_the_sessions_drawer() {
+        let beside = Area { left: 24, ..AREA };
+        let mut gestures = Gestures::default();
+        let target = Some((&1, beside));
+        assert_eq!(gestures.route(press(24, 2), target), None);
+        gestures.route(release(24, 2), target);
+        assert_eq!(gestures.route(press(25, 2), target), cell(1, 1));
+        assert_eq!(gestures.route(drag(3, 2), target), cell(1, 1));
+        assert_eq!(gestures.route(release(40, 2), target), cell(10, 1));
+        assert_eq!(gestures.route(press(34, 6), target), cell(10, 5));
+        gestures.route(release(34, 6), target);
+        assert_eq!(gestures.route(press(35, 2), target), None);
     }
 
     /// INP-05 (pure supplement): a gesture belongs to the target its press

@@ -193,6 +193,25 @@ accounts every model against its limits
 Never write session bytes directly to the [host](../../../GLOSSARY.md#sessions).
 The monitor parser must not send duplicate query replies; host replies remain
 monitor-local and bypass shortcut detection and real-user application input.
+The monitor's only queries to the host are its own start-up ones: OSC 4 for
+indexes 0 to 15, OSC 10 and OSC 11 (the colours), the
+[kitty keyboard protocol](TERMS.md#kitty-keyboard-protocol) query `CSI ? u`,
+the Alt-sends-Escape mode report request `CSI ? 1036 $ p`, and last
+[primary device attributes](TERMS.md#primary-device-attributes)
+(`CSI c`), sent once per run and never on a session's behalf. The monitor
+recognises their replies at any time and drops them, so a late reply never
+reaches a session or a shortcut. Nothing waits for the replies: the first
+frame paints at once and typed keys are routed at once. The primary device
+attributes reply ends the wait; without it the wait ends after 1 second,
+which is not configurable, and a feature whose reply has not arrived by then
+stays off for the rest of the run. A kitty flag the monitor pushed is popped,
+and a mode 1036 it set is reset, on every exit path: orderly exit, a signal,
+a panic and every screen that hands the terminal back. Ordinary attach sends
+no host query. Acceptance scenarios TRM-02 and TRM-07 to TRM-10 in the
+[monitor acceptance matrix](../behaviour/monitor/acceptance.md#actual-terminal-and-input-integration)
+cover these rules. The
+[design](../../tui/terminal-queries.md) gives the timing and what each reply
+turns on.
 There is no arbitrary terminal-reply injection operation.
 
 Preserve supported normal/alternate-screen storage, wide/combining characters,
@@ -418,19 +437,29 @@ through host-mode management or encoding as appropriate. Every ordinary key
 outside agreed monitor actions/UI routing reaches the application with expected
 encoding. Preserve literal/control/unrecognized bytes when encodings match;
 do not invent distinctions between identical host encodings.
-Supported legacy semantics do not imply new keyboard protocols.
+Supported legacy semantics do not imply new keyboard protocols for sessions:
+a session always receives the bytes its host would send in legacy encoding,
+and a session's request for another keyboard protocol never reaches the host.
+The monitor alone may switch on the kitty keyboard protocol's disambiguate
+flag on its host, when the host answers `CSI ? u`; it then re-encodes every
+key a session receives into exactly the legacy bytes that host would have sent
+without the flag, honouring the session's cursor and keypad modes. Likewise,
+when the host reports Alt-sends-Escape (mode 1036) reset, the monitor alone
+sets it, and restores it wherever it pops the flag; a session then receives
+Alt keys as Escape and the key. Ordinary attach never queries the host and
+never switches the flag or the mode on.
 
 Use the shared `client.escape_prefix` and `client.take_control_key`, existing
 defaults and [C0](TERMS.md#c0)-key vocabulary from
 [#64's resolution](https://github.com/jackgeek/climon2/issues/64#issuecomment-6599174136).
-The monitor rejects a null prefix before entering the terminal; null takeover is
-allowed. Ordinary attach semantics are unchanged.
-Lowercase prefix+s opens the selector (no-op if already open);
+Both keys always exist; a missing one takes its default. Ordinary attach semantics are unchanged.
+Keys run commands from the monitor's command registry
+([keys](../behaviour/monitor/keys.md), [#851](https://github.com/jackgeek/climon2/issues/851)):
+by default `Ctrl+G` or prefix+g opens the selector (no-op if already open);
 prefix+x requests exit; prefix+? opens the
 [key introduction/help dialog](../behaviour/monitor/selector.md#key-introduction-and-help),
 even when startup help or implicit hints are disabled (no-op if already open).
 Prefix+d has no monitor detach meaning.
-No prefix+h/prefix+r or additional history/retry binding is added.
 Prefix twice emits one literal prefix; unknown suffixes emit prefix+suffix without
 second interpretation, including a prefixed take-control key.
 A lone prefix waits indefinitely; Escape is not cancellation.
@@ -441,7 +470,7 @@ Empty, revoked, restoring, stale-inspection, and too-small targets do not buffer
 application input for later.
 
 Ctrl+[ remains allowed as prefix: bare Escape waits, and legacy
-Alt+s/Alt+x/Alt+j/Alt+? can be identical to prefix+s/x/j/?.
+Alt+g/Alt+x/Alt+j/Alt+? can be identical to prefix+g/x/j/?.
 Identical encodings receive identical treatment.
 Recognized mouse reports, host replies, and non-key terminal events bypass
 shortcut detection. Unbracketed paste remains indistinguishable from typing.
@@ -531,7 +560,7 @@ prefix+j is data; s/x behavior is unchanged.
 
 Needs-attention toasts hint the actual configured prefix and lowercase j.
 The hint describes a dynamic jump to the most recent attention, not necessarily
-the toast's own session. `monitor.show_key_hints` is a boolean setting,
+the toast's own session. `tui.show_key_hints` is a boolean setting,
 default `true`, controlling **all implicit monitor hints** in toast, chrome,
 selector, and empty UI. It changes neither bindings nor application text.
 The monitor honors it in its empty state, top row, placeholder, selector

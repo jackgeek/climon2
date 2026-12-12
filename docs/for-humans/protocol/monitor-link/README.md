@@ -108,8 +108,8 @@ Records on a session stream:
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4b` | Hub monitor -> relay | One client interface request. |
-| [Event](event.md) | `0x81` to `0x8f` | Relay -> hub monitor | One client interface event. |
+| [Request](request.md) | `0x41` to `0x4c` | Hub monitor -> relay | One client interface request. |
+| [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
 
@@ -297,13 +297,16 @@ Events that wait for room. Stream 0 never waits for a session stream.
 |---|---|---|
 | Ciphertext of one unit | 16,384 bytes | Protocol violation. |
 | Hello record | 4,096 bytes | Protocol violation. |
+| Hello ceiling, the least an end may state | 16,384 bytes | Protocol violation. |
 | Any other record | The receiver's Hello ceiling | Protocol violation. |
+| First credit of a stream, the least | 16,384 bytes | Protocol violation. |
 | Advertised sessions per link connection | 128 | Protocol violation. |
 | Queued stream-0 records | 1,048,576 bytes and 1,024 records | Protocol violation. |
 | Credit held by one stream | 4,294,967,295 bytes | That stream ends. |
 | Name | 64 bytes | Protocol violation. |
 | Release version | 64 bytes | Protocol violation. |
 | Capability tokens | 64 tokens of at most 64 bytes | Protocol violation. |
+| [Annotations](../../../../GLOSSARY.md#annotations) record | The [annotations limits](../../behaviour/monitor/operational-limits.md#annotations), checked again by the hub monitor | That stream ends. |
 | Hub monitors a relay remembers | 64 | A new pairing is refused with the answer "full" in the relay's [pairing confirmation](pairing-confirmation.md). |
 | Linked monitors of one hub home | 8 | One more is refused with [Close](close.md) reason 10, "relay full". |
 
@@ -312,7 +315,13 @@ An honest relay stays far below its bound, because it keeps at most one
 pending advertisement change for each session.
 
 These are release constants except the Hello ceiling, which each end takes
-from its own configuration. The
+from its own configuration, and a stream's first credit, which the hub
+monitor takes from its event queue. Both least values, 16,384 bytes, leave
+room for the largest [annotations](../../../../GLOSSARY.md#annotations)
+record, 8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). They are part of
+link revision 1, which has not shipped; the frozen opening exchange states
+neither. The
 [operational limits](../../behaviour/monitor/operational-limits.md) own the
 configured values.
 
@@ -349,7 +358,13 @@ way to add a record without a new link revision. Link revision 1 publishes
 none.
 
 Link capabilities are separate from the client library's capabilities, which
-[Stream opened](stream-opened.md) passes through for each session.
+[Stream opened](stream-opened.md) passes through for each session. A
+client interface family travels as that interface's own records, so it needs
+no link capability: the planned
+[`annotations-v1`](../monitor-client/event-annotations.md) family joined link
+revision 1 in place, before any release, as the Set annotations
+[request](request.md) `0x4c` and the Annotations [event](event.md) `0x90`
+([#616](https://github.com/jackgeek/climon2/issues/616)).
 
 ## Owning decisions
 
@@ -366,3 +381,4 @@ Link capabilities are separate from the client library's capabilities, which
 | Limits | [#412](https://github.com/jackgeek/climon2/issues/412) |
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
+| Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |

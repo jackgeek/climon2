@@ -6,6 +6,8 @@
 //! as the Windows Test job builds it, or else from this build's binaries in
 //! the same layout. It writes the `current` file the launcher reads itself;
 //! installing with `install.ps1` is the Windows Archive job's (#329).
+/// The large sessions drawer as a host shows it (#858).
+pub mod drawer;
 /// A hub monitor paired with link peer stand-ins (#549).
 pub mod hub;
 /// A packaged relay in a home of its own, for the Pair layer (#550).

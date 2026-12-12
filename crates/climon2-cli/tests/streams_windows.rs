@@ -25,7 +25,7 @@ use std::{
 };
 use support::{
     TIMEOUT,
-    hub::{Hub, escape, lists},
+    hub::{Hub, escape, hub_size, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     remote::*,
 };
@@ -65,15 +65,19 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
         );
         escape(&mut monitor);
         enter(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut monitor, "Controlling");
         monitor.send("typed here").unwrap();
         received_by(&relay, "Alpha", "typed here");
         monitor.resize(25, 100).unwrap();
         shows(&mut monitor, "SIZE 24 100");
+        // Back to the whole host, so the large drawer shows the labels whole.
+        let (rows, cols) = whole_host();
+        monitor.resize(rows, cols).unwrap();
+        shows(&mut monitor, &hub_size());
 
         report_state(&relay, "Alpha", "idle");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
         lists(
             &mut monitor,
@@ -94,7 +98,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
             .cloned()
             .collect();
         assert_eq!(sessions(&relay), left, "no session started");
-        assert!(!relay.home.home().join("config.jsonc").exists());
+        assert!(!relay.home.home().join("config.toml").exists());
 
         hub.leave(monitor);
         relay.press_stop();
@@ -262,13 +266,13 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         enter(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
 
         let mut attach = attach(&relay, &alpha);
         shows(&mut attach, "SIZE 24 80");
         shows(&mut monitor, VIEWED_ELSEWHERE);
         monitor.send(TAKE_CONTROL).unwrap();
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut attach, VIEWED_ELSEWHERE);
         let screen = attach.screen().to_lowercase();
         for remote in ["relay", "remote", "hub", "yak"] {
@@ -276,12 +280,13 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         }
 
         let mut local = local_monitor(&relay);
+        // Enter closes the large drawer: no Escape is needed, and one typed
+        // now would reach the session.
         enter(&mut local, "Alpha");
-        escape(&mut local);
         shows(&mut local, "SIZE 27 110");
         shows(&mut monitor, VIEWED_ELSEWHERE);
         monitor.send(TAKE_CONTROL).unwrap();
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         shows(&mut local, VIEWED_ELSEWHERE);
 
         silent.store(true, Ordering::Relaxed);
@@ -290,8 +295,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         shows(&mut attach, "SIZE 24 80");
         assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
-        // The local monitor's Escape may have reached Alpha if control
-        // came first; from here only the attachment types.
+        // From here only the attachment types.
         forget_received(&relay, "Alpha");
         attach.send("from the relay's machine").unwrap();
         received_by(&relay, "Alpha", "from the relay's machine");
@@ -388,11 +392,12 @@ fn controlling(monitor: &mut Terminal, title: &str) {
 
 /// STR-07 at the Pair layer (C11): a copy made in a remote session raises a
 /// toast that names the session, its machine and the size, never the text;
-/// nothing reaches the host clipboard until prefix+c, which sends the copy
-/// exactly. The hub monitor's bound is its own: a copy of 65,536 bytes is
-/// offered, one of 65,537 is too large and keeps the previous copy.
+/// nothing reaches the host clipboard until the copy command (Ctrl+Y), which
+/// sends the copy exactly. The hub monitor's bound is its own: a copy of
+/// 65,536 bytes is offered, one of 65,537 is too large and keeps the previous
+/// copy.
 #[test]
-fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
+fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -405,7 +410,7 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
         shows(&mut monitor, "Alpha on yak: copied 5 B");
         assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         assert!(!monitor.screen().contains("Hello"), "{}", monitor.screen());
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello")]);
         shows(&mut monitor, "Sent to your terminal's clipboard");
         gone(&mut monitor, "Alpha on yak: copied 5 B");
@@ -417,7 +422,7 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
         print(&relay, "Alpha", &osc52(&[b'y'; 65_537]));
         shows(&mut monitor, "Alpha on yak: copy too large to offer");
         shows(&mut monitor, "the previous copy is still available");
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
         assert!(!monitor.screen().contains("xxxxxxxx"));
 
@@ -433,8 +438,8 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c() {
 
 /// STR-07 at the Fault layer: a copy made while the link is down, its relay
 /// killed outright with `TerminateProcess`, is lost. When the link returns
-/// the hub monitor offers nothing for it, prefix+c writes nothing, and the
-/// next copy made after the link returns crosses as usual.
+/// the hub monitor offers nothing for it, the copy command (Ctrl+Y) writes
+/// nothing, and the next copy made after the link returns crosses as usual.
 #[test]
 fn str_07_a_copy_made_during_a_link_gap_is_lost() {
     outside(|| {
@@ -455,7 +460,7 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             thread::sleep(Duration::from_millis(20));
         }
         relay.start_again();
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -467,16 +472,28 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             assert!(!screen.contains("copied"), "{screen}");
             thread::sleep(Duration::from_millis(100));
         }
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         thread::sleep(Duration::from_millis(500));
         assert_eq!(stores(&monitor), Vec::<String>::new(), "the copy is lost");
 
         print(&relay, "Alpha", &osc52(b"After"));
         shows(&mut monitor, "Alpha on yak: copied 5 B");
-        monitor.send("\x1dc").unwrap();
+        monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("After")]);
 
         hub.leave(monitor);
         relay.stop();
     });
+}
+
+/// A hub monitor's whole host, as [`hub_size`] names its session's size
+/// with the status bar's row added back.
+fn whole_host() -> (u16, u16) {
+    let size = hub_size();
+    let mut numbers = size
+        .split(' ')
+        .skip(1)
+        .map(|number| number.parse::<u16>().unwrap());
+    let rows = numbers.next().unwrap() + 1;
+    (rows, numbers.next().unwrap())
 }

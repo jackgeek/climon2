@@ -67,6 +67,11 @@ layout used to call functions across a native-library seam.
 The control-byte range `00` through `1f`. Several key chords can have the same
 encoding in a legacy terminal; their spelling does not make them distinguishable.
 
+## C1 and DEL
+
+DEL is the control character U+007F. C1 is the control range U+0080 through
+U+009F. With [C0](#c0) they make up Unicode's control characters.
+
 ## Canonical decimal string
 
 An [unsigned integer](#unsigned-integer) written as decimal digits in one unambiguous form:
@@ -221,10 +226,20 @@ JavaScript Object Notation, a text format for objects, arrays, strings, numbers,
 booleans, and null. JSON wire examples in this reference show message bodies,
 not their length prefixes or type bytes.
 
-## JSONC
+## TOML
 
-JSON with `//` and `/* */` comments and trailing commas. Comments separate tokens
-but never join them. It is used for local startup configuration, not daemon wire bodies.
+[Tom's Obvious Minimal Language](https://toml.io/en/v1.0.0), a text format of
+tables and key-value pairs with `#` comments. It is used for local startup
+configuration and the monitor's saved files, not daemon wire bodies.
+
+## Kitty keyboard protocol
+
+A terminal keyboard encoding, first from the kitty terminal, that reports keys
+legacy encoding cannot tell apart, such as `Ctrl+Shift+S` from `Ctrl+S` or
+Escape from Alt. A program asks for it with `CSI ? u`, switches it on by
+pushing flags with `CSI > <flags> u` and off by popping them with `CSI < u`;
+flag 1 is "disambiguate". See the
+[specification](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
 
 ## Mach-O and slices
 
@@ -296,6 +311,12 @@ A library-owned operating-system notification resource that the monitor can
 include in its event wait. Readiness signals possible drain progress or stream
 closure, not the number of records. The interface drain operation, not direct
 descriptor [I/O](#io), consumes deliveries and manages notification state.
+
+## Primary device attributes
+
+The query `CSI c`, which every terminal answers. Sent after other queries, its
+reply shows that the terminal has answered everything before it that it is
+going to answer.
 
 ## Pseudo-terminal (PTY)
 
@@ -402,6 +423,12 @@ User interface: a program's user-facing presentation and controls.
 Unicode represents text, including non-Latin writing and emoji.
 UTF-8 encodes Unicode text as bytes; one character may require several bytes.
 Arbitrary terminal bytes need not be valid UTF-8.
+
+## Unicode scalar value
+
+One Unicode character number other than a surrogate: the unit
+[UTF-8](#unicode-and-utf-8) encodes, in one to four bytes. Counting scalar
+values counts characters, not bytes or display cells.
 
 ## Unsigned integer
 

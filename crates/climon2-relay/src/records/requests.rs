@@ -43,7 +43,7 @@ pub(crate) fn submitted(request: &Request) -> Submitted<'_> {
 type Builder = fn(&Arguments, &mut [Vec<Bytes>; 2]) -> Option<(u32, native::RequestArgs)>;
 
 /// How each request kind becomes its native request.
-const BUILDERS: [Builder; 11] = [
+const BUILDERS: [Builder; 12] = [
     |arguments, tokens| {
         let Arguments::Open(open) = arguments else {
             return None;
@@ -142,6 +142,19 @@ const BUILDERS: [Builder; 11] = [
         };
         Some(authorized(native::BREAK, authority))
     },
+    |arguments, _| {
+        let Arguments::SetAnnotations(set) = arguments else {
+            return None;
+        };
+        let set_annotations = native::SetAnnotations {
+            fields: set.fields,
+            color: set.color,
+            name: counted(&set.name),
+            note: counted(&set.note),
+        };
+        let args = native::RequestArgs { set_annotations };
+        Some((native::SET_ANNOTATIONS, args))
+    },
 ];
 
 /// The tag and arguments of `arguments`; token lists go into `tokens`,
@@ -213,7 +226,7 @@ fn listed(tokens: &[Bytes]) -> native::Tokens {
 mod tests {
     use super::*;
     use climon2_embed::instance::slice;
-    use climon2_link::client::Open;
+    use climon2_link::client::{Open, SetAnnotations};
 
     fn copied(bytes: Bytes) -> Vec<u8> {
         // SAFETY: the request's bytes outlive the read.
@@ -363,6 +376,33 @@ mod tests {
             tokens(unsafe { native.args.required }),
             [b"kill-v1".to_vec()]
         );
+        let annotate = request(Arguments::SetAnnotations(SetAnnotations {
+            fields: native::ANNOTATION_NAME | native::ANNOTATION_NOTE,
+            color: 3,
+            name: b"api".to_vec(),
+            note: vec![0xff, b'\n'],
+        }));
+        let held = submitted(&annotate);
+        let native = *held.request();
+        assert_eq!(
+            (native.tag, native.request_id),
+            (native::SET_ANNOTATIONS, 9)
+        );
+        let set = unsafe { native.args.set_annotations };
+        assert_eq!((set.fields, set.color), (5, 3));
+        assert_eq!(copied(set.name), b"api");
+        assert_eq!(copied(set.note), [0xff, b'\n']);
+        let clear = request(Arguments::SetAnnotations(SetAnnotations {
+            fields: native::ANNOTATION_NAME,
+            color: 0,
+            name: Vec::new(),
+            note: Vec::new(),
+        }));
+        let held = submitted(&clear);
+        let set = unsafe { held.request().args.set_annotations };
+        assert!(set.name.data.is_null() && set.name.length == 0);
+        assert!(set.note.data.is_null() && set.note.length == 0);
+
         let bare = request(Arguments::Kill(Vec::new()));
         let held = submitted(&bare);
         let required = unsafe { held.request().args.required };

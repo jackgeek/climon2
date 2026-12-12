@@ -381,8 +381,8 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 30000, "cap_ms": 30000, "admission_ms": 200}}}}"#;
+    let config =
+        "monitor.limits.retry = { initial_ms = 30000, cap_ms = 30000, admission_ms = 200 }";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
@@ -426,19 +426,21 @@ fn settled(total_bytes: u64) -> Vec<String> {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = serde_json::json!({"monitor": {"limits": {
-        "memory": {
-            "total_bytes": total_bytes,
-            "client_bytes": 36_200_000,
-            "history_bytes_total": 16_777_216,
-            "history_bytes_per_session": 16_777_216,
-            "queue_bytes_total": 33_554_432,
-        },
-        "queues": {"event_bytes": 16_777_216},
-        "resources": {"release_bytes": 1_048_576},
-        "retry": {"admission_ms": 100},
-    }}});
-    let mut monitor = started_with(&root, &config.to_string());
+    let config = format!(
+        "[monitor.limits]
+queues.event_bytes = 16_777_216
+resources.release_bytes = 1_048_576
+retry.admission_ms = 100
+
+[monitor.limits.memory]
+total_bytes = {total_bytes}
+client_bytes = 36_200_000
+history_bytes_total = 16_777_216
+history_bytes_per_session = 16_777_216
+queue_bytes_total = 33_554_432
+"
+    );
+    let mut monitor = started_with(&root, &config);
     served.say(session(1, &"a".repeat(1000)));
     served.say(session(2, &"b".repeat(1000)));
     let statuses = |monitor: &Monitor| -> Vec<String> {
@@ -524,9 +526,10 @@ fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 200, "cap_ms": 200},
-        "deadlines": {"start_ms": 1500}}}}"#;
+    let config = "[monitor.limits]
+retry = { initial_ms = 200, cap_ms = 200 }
+deadlines.start_ms = 1500
+";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     let deadline = Instant::now() + WAIT;
@@ -572,9 +575,10 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let config = r#"{"monitor": {"limits": {
-        "retry": {"initial_ms": 200},
-        "deadlines": {"shutdown_ms": 1500}}}}"#;
+    let config = "[monitor.limits]
+retry.initial_ms = 200
+deadlines.shutdown_ms = 1500
+";
     let mut monitor = started_with(&root, config);
     served.say(session(1, "vim"));
     until(&mut monitor, running);
@@ -839,13 +843,14 @@ fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
             .any(|event| matches!(event, Event::Clipboard(_)))
     );
     let shown = monitor.toasts().shown().unwrap();
-    (shown.label.clone(), shown.hint.clone())
+    (shown.label.clone(), shown.detail.clone())
 }
 
-/// STR-02 (C11): a hub monitor asks for `clipboard-v1` over a link, as it
-/// does for a local session, so the relay's client reports copies.
+/// STR-02 (C11) and STR-08 (AN1): a hub monitor asks for `clipboard-v1`
+/// and `annotations-v1` over a link, as it does for a local session, so the
+/// relay's client reports copies and annotations.
 #[test]
-fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
+fn str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families() {
     let Playing {
         _directory,
         mut monitor,
@@ -865,7 +870,8 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
             "notification-v1",
             "progress-v1",
             "focus-v1",
-            "clipboard-v1"
+            "clipboard-v1",
+            "annotations-v1"
         ]
     );
     assert_eq!(leave(&mut monitor), Verdict::Clean);
@@ -876,7 +882,8 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
 /// session, its machine and the size, never the text. The hub monitor
 /// applies its own 65,536-byte bound: the largest copy is offered and one
 /// byte more is too large, with the previous copy kept. Nothing is sent to
-/// the user's clipboard until prefix+c, which then sends the copy exactly.
+/// the user's clipboard until the copy command (#851), which then sends
+/// the copy exactly.
 #[test]
 fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
     let cases: [(&[u8], &str, bool); 4] = [
@@ -904,12 +911,7 @@ fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
         copying(&served, native::COPIED, bytes);
         let (shown, hint) = toasted(&mut monitor);
         assert_eq!(shown, label);
-        let hint = hint.unwrap_or_default();
-        assert_eq!(
-            hint.contains("then c sends it to your clipboard"),
-            held,
-            "{hint}"
-        );
+        assert_eq!(hint, None, "the copy key is the consumer's to name");
         let copy = Action::Choose(Choice::Copy);
         let sent = monitor.act(copy, Instant::now(), &Fake);
         let expected: Vec<Event> = if held {
@@ -1005,7 +1007,7 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
         while Instant::now() < deadline {
             events.extend(round(&mut monitor));
             if let Some(toast) = monitor.toasts().shown() {
-                let text = format!("{} {:?}", toast.label, toast.hint);
+                let text = format!("{} {:?}", toast.label, toast.detail);
                 assert!(!text.contains("SECRET"), "{text}");
             }
             thread::sleep(Duration::from_millis(5));

@@ -7,8 +7,8 @@ mod requests;
 
 use climon2_core::native::{self, Bytes};
 use climon2_link::client::{
-    Answer, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry, OptionalCommand,
-    OptionalText, Progress, Status, Title,
+    AnnotationText, Answer, AvailableStatus, Barrier, CommandResult, Data, Error, Event, Geometry,
+    OptionalCommand, OptionalText, Progress, Status, Title,
 };
 use std::ptr;
 
@@ -43,7 +43,7 @@ fn selected(answer: &Answer) -> Vec<Bytes> {
 type DataBuilder = fn(&Data, &[Bytes]) -> Option<(u32, native::RecordData)>;
 
 /// How each record kind becomes its native record.
-const DATA: [DataBuilder; 15] = [
+const DATA: [DataBuilder; 16] = [
     |data, selected| {
         let Data::Response(response) = data else {
             return None;
@@ -203,6 +203,18 @@ const DATA: [DataBuilder; 15] = [
         };
         Some((native::CLIPBOARD, native::RecordData { clipboard }))
     },
+    |data, _| {
+        let Data::Annotations(values) = data else {
+            return None;
+        };
+        let annotations = native::Annotations {
+            color: values.color,
+            reserved: 0,
+            name: annotation_text(&values.name),
+            note: annotation_text(&values.note),
+        };
+        Some((native::ANNOTATIONS, native::RecordData { annotations }))
+    },
 ];
 
 /// The record's tag and data; an Opened answer's tokens are `selected`.
@@ -245,6 +257,14 @@ fn optional_text(optional: &OptionalText) -> native::OptionalText {
         present: optional.present,
         reserved: 0,
         value: text(&optional.value),
+    }
+}
+
+fn annotation_text(text: &AnnotationText) -> native::OptionalText {
+    native::OptionalText {
+        present: text.present,
+        reserved: 0,
+        value: counted(&text.value),
     }
 }
 
@@ -314,8 +334,8 @@ mod tests {
     //! of the protocol's record pages and the native header (#480).
     use super::*;
     use climon2_link::client::{
-        AvailableProgress, Clipboard, Display, Final, GeometryChange, Granted, Metadata,
-        Notification, Restoration, Revoked,
+        AnnotationText, Annotations, AvailableProgress, Clipboard, Display, Final, GeometryChange,
+        Granted, Metadata, Notification, Restoration, Revoked,
     };
 
     fn bytes(bytes: Bytes) -> String {
@@ -490,6 +510,16 @@ mod tests {
                     let copy = data.clipboard;
                     format!("{}/{}/{}", copy.kind, copy.reserved, bytes(copy.bytes))
                 }
+                native::ANNOTATIONS => {
+                    let annotations = data.annotations;
+                    format!(
+                        "{}/{} {} {}",
+                        annotations.color,
+                        annotations.reserved,
+                        optional(annotations.name),
+                        optional(annotations.note)
+                    )
+                }
                 other => panic!("no record kind {other}"),
             }
         };
@@ -532,7 +562,7 @@ mod tests {
                         flag.changed, flag.value, flag.reserved, flag.accepted_bytes
                     )
                 }
-                native::ACKNOWLEDGEMENT => result.changed.to_string(),
+                native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => result.changed.to_string(),
                 native::LEFT => result.attachment_detached.to_string(),
                 native::TERMINATION => {
                     let termination = result.termination;
@@ -752,6 +782,20 @@ mod tests {
                     bytes: Vec::new(),
                 }),
                 "15 gen 41 res 0: 2/0/",
+            ),
+            (
+                Data::Annotations(Annotations {
+                    color: 6,
+                    name: AnnotationText {
+                        present: 1,
+                        value: b"api".to_vec(),
+                    },
+                    note: AnnotationText {
+                        present: 0,
+                        value: Vec::new(),
+                    },
+                }),
+                "16 gen 41 res 0: 6/0 1:0:api 0:0:",
             ),
         ];
         for (data, expected) in cases {

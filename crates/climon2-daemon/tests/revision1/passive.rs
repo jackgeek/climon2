@@ -107,7 +107,7 @@ fn hello_advertises_revision1_beside_the_frozen_tokens_and_state() {
             r#"{{"session_id":"{}","climon2_version":"{}","protocol":1,"#,
             r#""capabilities":["attach","kill","state-v1","client-startup-v1","#,
             r#""daemon-wire-v1","monitor-v1","title-v1","status-v1","notification-v1","#,
-            r#""progress-v1","focus-v1","clipboard-v1"],"#,
+            r#""progress-v1","focus-v1","clipboard-v1","annotations-v1"],"#,
             r#""state":{{"lifecycle":"starting","attachments":0,"controlled":false}},"#,
             r#""daemon_wire_v1":{{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}}}}"#
         ),
@@ -485,7 +485,7 @@ fn revision1_traffic_that_breaks_the_rules_is_connection_fatal() {
         (vec![0, 0, 0, 0], "invalid_frame_length"),
         (vec![0, 0x10, 0, 1], "frame_too_large"),
         (raw_frame(0x41, b"{}"), "wrong_direction"),
-        (raw_frame(0x3b, b"{}"), "unknown_message_type"),
+        (raw_frame(0x3c, b"{}"), "unknown_message_type"),
         (
             raw_frame(0x10, br#"{"cols":80,"rows":24}"#),
             "unknown_message_type",

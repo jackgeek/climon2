@@ -274,8 +274,8 @@ fn receivable(limits: &RelayLimits) -> io::Result<()> {
     match Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
         Some(_) => Ok(()),
         None => Err(io::Error::other(format!(
-            "config.jsonc is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
-             must be at least 4096, the least record ceiling a link allows"
+            "config.toml is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
+             must be at least 16384, the least record ceiling a link allows"
         ))),
     }
 }
@@ -689,9 +689,9 @@ mod tests {
     #[test]
     fn bad_configuration_refuses_the_start_before_anything_is_locked_or_bound() {
         let home = home();
-        fs::write(home.path().join("config.jsonc"), r#"{"relay": []}"#).unwrap();
+        fs::write(home.path().join("config.toml"), "relay = []").unwrap();
         let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
-        assert!(text.starts_with("config.jsonc is invalid: "), "{text}");
+        assert!(text.starts_with("config.toml is invalid: "), "{text}");
         assert!(!home.path().join("links").exists());
     }
 

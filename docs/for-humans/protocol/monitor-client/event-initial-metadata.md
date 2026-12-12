@@ -30,6 +30,13 @@ example.data.metadata.title.state = CM1_UNSET;
 return (cm1_call){0};
 ```
 
+`cm1_metadata` has no annotations member, and the `annotations-v1`
+family ([#607](https://github.com/jackgeek/climon2/issues/607)) adds none:
+when it is selected, the
+[annotations](../../../../GLOSSARY.md#annotations) record follows this one
+directly and the two form the barrier, as [Annotations](event-annotations.md)
+describes.
+
 This example requires selected title support, but no status/progress support.
 Unavailable is never supported-empty, idle, cleared or no-progress. Available
 terminal status and command result must agree. Open success precedes this
@@ -40,6 +47,6 @@ content or acknowledges attention.
 
 See [wire Initial metadata](../daemon-client/event-initial-metadata.md),
 [ownership](README.md#function-calls-and-ownership) and
-[title](event-title.md)/[status](event-session-status.md)/[progress](event-progress.md).
+[title](event-title.md)/[status](event-session-status.md)/[progress](event-progress.md)/[annotations](event-annotations.md).
 [#67](https://github.com/jackgeek/climon2/issues/67) owns the barrier;
 [#71](https://github.com/jackgeek/climon2/issues/71) owns its native declaration.

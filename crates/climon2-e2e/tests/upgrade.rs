@@ -48,7 +48,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// A relay of the release under test, paired with `hub` as `yak`, with
-/// the hub monitor's selector listing its session.
+/// the hub monitor's sessions drawer listing its session.
 fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
     let mut relay = RelayHome::start_private();
     pair(hub, &mut relay);
@@ -234,15 +234,15 @@ fn wrong_pin(pin: &str) -> String {
 fn rev_08_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_back() {
     let hub = Package::new();
     let (mut relay, monitor) = linked_relay(&hub);
-    let config = relay.package.isolation.climon2_home().join("config.jsonc");
-    fs::write(&config, r#"{"relay": []}"#).unwrap();
+    let config = relay.package.isolation.climon2_home().join("config.toml");
+    fs::write(&config, "relay = []").unwrap();
 
     install_second_release(&relay.package);
     let (status, screen) = relay.exited();
     assert_eq!(status, 125, "{screen}");
     assert!(screen.contains(&restarting_line()), "{screen}");
     assert!(
-        screen.contains("climon2: error: config.jsonc is invalid: "),
+        screen.contains("climon2: error: config.toml is invalid: "),
         "{screen}"
     );
 

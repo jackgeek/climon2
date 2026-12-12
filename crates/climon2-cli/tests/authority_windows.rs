@@ -82,7 +82,7 @@ fn take_control(monitor: &mut Terminal) {
     while !monitor.screen().contains("Controlling") {
         assert!(std::time::Instant::now() < deadline, "{}", monitor.screen());
         if monitor.screen().contains("Not controlling") {
-            monitor.send("\x14").unwrap();
+            monitor.send("t").unwrap();
         }
         let controlling = |screen: &str| screen.contains("Controlling");
         let _ = monitor.wait_for_screen(Duration::from_secs(2), controlling);
@@ -98,7 +98,7 @@ fn initially_controls_printer(monitor: &mut Terminal) -> bool {
         let top = screen.lines().next().unwrap_or_default();
         printer.set(top.contains("Printer"));
         let named = printer.get() || top.contains(RELAYED);
-        named && top.contains("| Controlling")
+        named && top.contains("   Controlling")
     };
     if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
@@ -153,12 +153,11 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         ));
 
         support::hub::escape(&mut monitor);
-        monitor.send("\x1ds").unwrap();
-        monitor.wait_for_text("╟", TIMEOUT).unwrap();
+        support::drawer::open(&mut monitor);
         monitor.send("Printer").unwrap();
         lists(&mut monitor, &[&["Printer"]]);
         monitor.send("\r").unwrap();
-        // Only once the top row names the chosen session does Ctrl+T
+        // Only once the top row names the chosen session does T
         // take control of it, not of the one selected before.
         let chosen = |screen: &str| {
             let top = screen.lines().next().unwrap_or_default();

@@ -10,7 +10,9 @@
 mod common;
 
 use climon2_link::{PublicKey, RelayClose};
-use climon2_monitor::{Action, Canvas, Choice, Monitor, Recovery, SessionAt, System as Clock};
+use climon2_monitor::{
+    Action, Canvas, Choice, Monitor, Recovery, SessionAt, SessionState, System as Clock,
+};
 use common::*;
 use std::{
     sync::Arc,
@@ -19,8 +21,8 @@ use std::{
 };
 
 /// No jitter and a first delay of 1 second, so every wait is exact.
-const STEADY: &str = r#"{"monitor": {"limits": {"retry":
-    {"initial_ms": 1000, "cap_ms": 8000, "jitter_percent": 0}}}}"#;
+const STEADY: &str =
+    "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
 const SECOND: Duration = Duration::from_secs(1);
 
 /// A hub monitor that remembers one relay, `buildbox`, which plays its
@@ -98,10 +100,10 @@ impl Hub {
         self.monitor.strip(None)
     }
 
-    /// Steps the monitor until the selected row shows `status` and the
-    /// error `error` on its top row, and its retained history read-only
-    /// under `recovery`'s overlay.
-    fn shows(&mut self, status: &str, error: &str, recovery: &Recovery) {
+    /// Steps the monitor until the selected row shows `status`, in
+    /// `state`, and the error `error` on its top row, and its retained
+    /// history read-only under `recovery`'s overlay.
+    fn shows(&mut self, (status, state): (&str, SessionState), error: &str, recovery: &Recovery) {
         self.until(|monitor| {
             let rows = monitor.rows();
             monitor.session(&rows).is_some_and(|session| {
@@ -109,7 +111,8 @@ impl Hub {
                     session.canvas,
                     Canvas::Retained(_, Some(shown)) if shown == recovery
                 );
-                retained && session.status == status && session.error == Some(error)
+                let labelled = (session.status, session.state) == (status, state);
+                retained && labelled && session.error == Some(error)
             })
         });
     }
@@ -164,6 +167,7 @@ fn sel_05_and_sel_06_each_reason_is_labelled_and_explained() {
     hub.rows(&["Relay full|buildbox|remote-title"]);
     let listed = hub.monitor.relays().remove(0);
     assert_eq!(listed.state, "Relay full", "the links dialog's state");
+    assert_eq!(listed.value, Some(SessionState::RelayFull));
     hub.clock.advance(59 * SECOND);
     hub.strip(
         "○ buildbox: relay full (see c2 monitor list); retrying every minute, next attempt in 1s",
@@ -199,7 +203,8 @@ fn sel_07_a_down_row_shows_its_history_under_its_relays_state() {
 
     served.drop_link();
     let lost = Recovery::Retrying("buildbox: link lost".to_owned());
-    hub.shows("Link lost", "buildbox: link lost", &lost);
+    let link_lost = ("Link lost", SessionState::LinkLost);
+    hub.shows(link_lost, "buildbox: link lost", &lost);
 
     hub.clock.advance(SECOND);
     let served = hub.linked();
@@ -209,7 +214,8 @@ fn sel_07_a_down_row_shows_its_history_under_its_relays_state() {
     remember(&hub.root, std::slice::from_ref(&hub.stored));
     drop(served.ended());
     let over = Recovery::Rejected("buildbox: disconnected".to_owned());
-    hub.shows("Disconnected", "buildbox: disconnected", &over);
+    let disconnected = ("Disconnected", SessionState::LinkDisconnected);
+    hub.shows(disconnected, "buildbox: disconnected", &over);
     hub.strip("○ buildbox: disconnected; not dialling until you reconnect it");
     let local = SessionAt::local(id(9));
     assert_eq!(

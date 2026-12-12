@@ -27,7 +27,8 @@ fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
     events
 }
 
-/// The one relay `monitor` lists, once it is in `state`.
+/// The one relay `monitor` lists, once it is in `state`, its state value
+/// checked against its state (#848): none only while it is `Linked`.
 fn listed(monitor: &mut Monitor, state: &str) -> RelayView {
     until(monitor, |monitor| {
         monitor
@@ -35,7 +36,12 @@ fn listed(monitor: &mut Monitor, state: &str) -> RelayView {
             .first()
             .is_some_and(|relay| relay.state == state)
     });
-    monitor.relays().remove(0)
+    let relay = monitor.relays().remove(0);
+    let valued = relay
+        .value
+        .map_or(relay.state == "Linked", |value| labels(value, relay.state));
+    assert!(valued, "{relay:?}");
+    relay
 }
 
 fn ask(monitor: &mut Monitor, linking: Linking) -> Vec<Event> {
@@ -74,6 +80,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
             relay: relay.identity.public(),
             name: "buildbox".to_owned(),
             state: "Linked",
+            value: None,
             release: Some("1.2.3-[31mred".to_owned()),
             address: relay.address.to_string(),
             last_linked: today.clone(),
@@ -102,6 +109,10 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     // which this monitor's own write asks for at once (#788).
     let disconnected = listed(&mut monitor, "Disconnected");
     assert_eq!(disconnected.state, "Disconnected");
+    assert_eq!(
+        disconnected.value,
+        Some(climon2_monitor::SessionState::LinkDisconnected)
+    );
     assert_eq!(
         disconnected.down.as_deref(),
         Some("disconnected; not dialling until you reconnect it")
@@ -156,7 +167,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
 }
 
 /// A retry backoff of a minute, so that a dial at once stands out.
-const SLOW: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 60000, "cap_ms": 60000}}}}"#;
+const SLOW: &str = "monitor.limits.retry = { initial_ms = 60000, cap_ms = 60000 }";
 
 /// DLG-02 and LOSS-08 (#474, items 9 and 11; #477, item 11): an edit
 /// changes the name and the address with no PIN. The machine column takes
@@ -326,7 +337,7 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
     let relay = TestRelay::answering(Streams::Withhold);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
-    let config = r#"{"monitor": {"limits": {"deadlines": {"shutdown_ms": 1500}}}}"#;
+    let config = "monitor.limits.deadlines.shutdown_ms = 1500";
     let mut monitor = started_with(&root, config);
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));

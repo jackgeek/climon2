@@ -1,0 +1,281 @@
+//! The toasts about no session this interface raises (#859; toasts.md,
+//! "Toasts not about a session"): the first-run toast naming the command
+//! palette's key, `Drawers hidden` at start-up, a problem with a saved
+//! file, `Bell on` and `Bell off`, `Chrome on` and `Chrome off` while the
+//! drawers are hidden, and, while they are, each notice the status
+//! drawer's error slot would have shown (CHR-05), and the link toasts
+//! (LNK-08). Each goes through the
+//! library's queue, which merges identical ones.
+use super::*;
+use library::toast::Kind;
+use preferences::{Choice, Switch};
+
+impl Interface {
+    /// Raises a toast of `kind` saying `text`, about no session.
+    pub(super) fn notice(&mut self, kind: Kind, text: String) {
+        let notice = library::Toasting::Notice(kind, text);
+        self.ask(library::Action::Look(library::Look::Toast(notice)));
+    }
+
+    /// Makes `choice` and saves it; a failed save is a notice (saved-files.md,
+    /// "Writing"), and the choice holds for the rest of the run.
+    pub(super) fn choose(&mut self, choice: Choice) {
+        self.device.preferences.choose(choice);
+        if let Some(problem) = self.device.preferences.problem() {
+            let problem = problem.to_owned();
+            self.notice(Kind::Notice, problem);
+        }
+    }
+
+    /// The toasts a start raises: the first-run toast while key `hints`
+    /// are on and it has not shown before (KEY-10), `Drawers hidden` when
+    /// the drawers start hidden with key hints on, and the first problem of
+    /// each saved file, the key bindings' `bindings` problem included.
+    pub(super) fn started(&mut self, hints: bool, bindings: Option<String>) {
+        if hints {
+            self.hints();
+        }
+        let problem = self.device.preferences.problem().map(str::to_owned);
+        for problem in problem.into_iter().chain(bindings) {
+            self.notice(Kind::Notice, problem);
+        }
+    }
+
+    /// The first-run toast until it has shown, and the drawers-hidden
+    /// notice while they are hidden.
+    fn hints(&mut self) {
+        let choices = self.device.preferences.choices();
+        let palette = self.first_key(Command::Consumer(ConsumerCommand::Palette));
+        if let Some(key) = palette.filter(|_| !choices.first_run_hint_shown) {
+            self.notice(Kind::Hint, format!("Press {key} for commands"));
+        }
+        let hide = Command::Consumer(ConsumerCommand::HideDrawers);
+        let keys = self.keymap.spelled(hide, self.mode).join(", ");
+        if choices.drawers_hidden && !keys.is_empty() {
+            self.notice(Kind::Notice, format!("Drawers hidden: {keys} shows them"));
+        }
+    }
+
+    /// The first key of `command`, spelled for the key mode.
+    fn first_key(&self, command: Command) -> Option<String> {
+        self.keymap.spelled(command, self.mode).into_iter().next()
+    }
+
+    /// Once the first-run toast's title has been written, it has shown:
+    /// `first_run_hint_shown` is saved, so it never shows again (KEY-10).
+    pub(super) fn hinted(&mut self) {
+        let shown = self.monitor.toasts().shown().map(|toast| toast.kind);
+        let saved = self.device.preferences.choices().first_run_hint_shown;
+        if shown == Some(Kind::Hint) && !saved {
+            self.choose(Choice::Switch(Switch::FirstRunHintShown, true));
+        }
+    }
+
+    /// "Toggle bell": turns the bell on or off, saves it, and says so
+    /// (TST-07).
+    pub(super) fn toggle_bell(&mut self) {
+        let bell = !self.device.preferences.choices().bell;
+        self.choose(Choice::Switch(Switch::Bell, bell));
+        let said = ["Bell off", "Bell on"][usize::from(bell)];
+        self.notice(Kind::Notice, said.to_owned());
+    }
+
+    /// "Toggle chrome" while the drawers are hidden says what it chose
+    /// (chrome.md, "Hiding every drawer").
+    pub(super) fn chrome_toggled(&mut self) {
+        let chrome = self.device.chrome();
+        if chrome.hidden {
+            let said = ["Chrome off", "Chrome on"][usize::from(chrome.on)];
+            self.notice(Kind::Notice, said.to_owned());
+        }
+    }
+
+    /// A notice for each relay whose link went down, or that marked this
+    /// home as no longer remembered, and for the store notice when it
+    /// starts (toasts.md, "Link toasts").
+    pub(super) fn link_toasts(&mut self) {
+        let relays = self.monitor.relays();
+        let notice = self.monitor.store_notice();
+        let toasts = self.watch.heard(&relays, notice.as_deref());
+        toasts
+            .into_iter()
+            .for_each(|toast| self.notice(Kind::Notice, toast));
+    }
+
+    /// While the drawers are hidden, a notice the error slot would show,
+    /// `slot`, is a toast instead, once each time it appears (CHR-05).
+    pub(super) fn slot_notice(&mut self, slot: Option<String>) {
+        let hidden = self.device.chrome().hidden;
+        let slot = slot.filter(|_| hidden);
+        if slot != self.said {
+            self.said.clone_from(&slot);
+            if let Some(text) = slot {
+                self.notice(Kind::Notice, text);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Runtime, Stopping, started_with};
+    use super::{Choice, Kind, Switch};
+    use climon2_monitor::command::{Command, ConsumerCommand};
+
+    /// The toasts shown and waiting, each kind and text.
+    fn toasts(interface: &super::Interface) -> Vec<(Kind, String)> {
+        let toasts = interface.monitor.toasts();
+        let all = toasts.shown().into_iter().chain(toasts.waiting());
+        all.map(|toast| (toast.kind, toast.label.clone())).collect()
+    }
+
+    /// A home whose preferences file says `saved`, if anything.
+    fn home(saved: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        if let Some(saved) = saved {
+            std::fs::write(home.join("monitor-preferences.toml"), saved).unwrap();
+        }
+        (directory, home)
+    }
+
+    /// The saved choices in `home`.
+    fn saved(home: &std::path::Path) -> crate::preferences::Choices {
+        let layout = climon2_core::layout::HomeLayout::at(home).unwrap();
+        crate::preferences::Preferences::read(&layout).choices()
+    }
+
+    /// With every toast step immediate, a frame drawn and written to the
+    /// host shows the toast's whole title at once.
+    const INSTANT: &[u8] = b"[tui.animation_ms]\ntoast_border = 0\ntoast_fade = 0\n";
+
+    /// Draws a frame, and the host takes it whole.
+    fn written(interface: &mut super::Interface) {
+        interface.output = crate::host::Output::default();
+        interface.show().unwrap();
+        interface.hand_on().unwrap();
+        interface.output = crate::host::Output::default();
+        interface.hand_on().unwrap();
+    }
+
+    /// KEY-10 (Monitor supplement): a fresh home with key hints on raises
+    /// one first-run toast naming the palette's key for the key mode, the
+    /// prefix as its digit; once its title has been written the preference
+    /// is saved and a restart raises none. With key hints off, or the
+    /// preference saved, there is none.
+    #[test]
+    fn key_10_the_first_run_toast_shows_once_while_hints_are_on() {
+        let (_directory, home) = home(None);
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, INSTANT), runtime);
+        let interface = &mut stopping.0;
+        let hint = (Kind::Hint, "Press Ctrl+P for commands".to_owned());
+        assert_eq!(toasts(interface), [hint]);
+        assert!(!saved(&home).first_run_hint_shown);
+        written(interface);
+        assert!(saved(&home).first_run_hint_shown);
+        drop(stopping);
+        let runtime = Runtime::prepared(&home);
+        let again = Stopping(started_with(&home, INSTANT), runtime);
+        assert_eq!(toasts(&again.0), []);
+        drop(again);
+        let prefixed = "version = 1\nkey_mode = \"prefixed\"\n";
+        let (_directory, home) = home_with(prefixed);
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started_with(&home, b""), runtime);
+        let hint = (Kind::Hint, "Press Ctrl+5 then P for commands".to_owned());
+        assert_eq!(toasts(&stopping.0), [hint]);
+        drop(stopping);
+        let (_directory, home) = home_with("version = 1\n");
+        let runtime = Runtime::prepared(&home);
+        let off = b"[tui]\nshow_key_hints = false\n";
+        let stopping = Stopping(started_with(&home, off), runtime);
+        assert_eq!(toasts(&stopping.0), []);
+    }
+
+    /// TST-04 (Monitor supplement): a toast showing when the host narrows
+    /// too far to hold it is erased and put back in the queue, to show
+    /// again in full later.
+    #[test]
+    fn tst_04_a_toast_the_host_has_no_room_for_goes_back_to_the_queue() {
+        let (_directory, home) = home(None);
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, INSTANT), runtime);
+        let interface = &mut stopping.0;
+        let hint = (Kind::Hint, "Press Ctrl+P for commands".to_owned());
+        let shown = |interface: &super::Interface| {
+            let toasts = interface.monitor.toasts();
+            toasts.shown().map(|toast| toast.label.clone())
+        };
+        written(interface);
+        assert_eq!(shown(interface), Some(hint.1.clone()));
+        let narrow = climon2_core::protocol::TerminalSize { cols: 8, rows: 12 };
+        interface.device.screen.resize(narrow);
+        written(interface);
+        assert_eq!(shown(interface), None);
+        assert_eq!(toasts(interface), [hint]);
+    }
+
+    fn home_with(saved: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        home(Some(saved))
+    }
+
+    /// TST-07 (Monitor supplement): "Toggle bell" turns the bell off and
+    /// on, saves it and says `Bell off` and `Bell on`; with it off a toast's
+    /// bell is not rung.
+    #[test]
+    fn tst_07_toggle_bell_saves_the_choice_and_says_it() {
+        let (_directory, home) = home_with("version = 1\nfirst_run_hint_shown = true\n");
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        let bell = Command::Consumer(ConsumerCommand::Bell);
+        interface.command(bell);
+        assert!(!saved(&home).bell);
+        interface.output = crate::host::Output::default();
+        interface.delivered(climon2_monitor::Event::Bell);
+        assert!(!interface.output.pending().contains(&0x07));
+        interface.command(bell);
+        assert!(saved(&home).bell);
+        interface.delivered(climon2_monitor::Event::Bell);
+        assert!(interface.output.pending().ends_with(b"\x07"));
+        let said = |text: &str| (Kind::Notice, text.to_owned());
+        assert_eq!(toasts(interface), [said("Bell off"), said("Bell on")]);
+    }
+
+    /// CHR-04, CHR-05 (Monitor supplement): a monitor starting with its
+    /// drawers hidden and key hints on says how to show them; while hidden
+    /// each notice the error slot would show is a toast, once each time it
+    /// appears, and Toggle chrome says what it chose; shown, none is.
+    #[test]
+    fn chr_05_while_hidden_notices_are_toasts() {
+        let hidden = "version = 1\nfirst_run_hint_shown = true\ndrawers_hidden = true\n";
+        let (_directory, home) = home_with(hidden);
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        let said = |text: &str| (Kind::Notice, text.to_owned());
+        assert_eq!(
+            toasts(interface),
+            [said("Drawers hidden: Ctrl+5 then H shows them")]
+        );
+        let jump = "No sessions need attention";
+        interface.slot_notice(Some(jump.to_owned()));
+        interface.slot_notice(Some(jump.to_owned()));
+        interface.command(Command::Consumer(ConsumerCommand::Chrome));
+        let expected = [
+            said("Drawers hidden: Ctrl+5 then H shows them"),
+            said(jump),
+            said("Chrome off"),
+        ];
+        assert_eq!(toasts(interface), expected);
+        interface.slot_notice(None);
+        interface.slot_notice(Some("x".to_owned()));
+        interface.choose(Choice::Switch(Switch::DrawersHidden, false));
+        interface.slot_notice(Some("y".to_owned()));
+        interface.command(Command::Consumer(ConsumerCommand::Chrome));
+        let mut expected = expected.to_vec();
+        expected.truncate(2);
+        assert_eq!(toasts(interface)[..2], expected);
+    }
+}

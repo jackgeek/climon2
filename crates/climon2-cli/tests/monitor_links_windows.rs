@@ -35,8 +35,8 @@ use std::{
     time::Duration,
 };
 use support::{
-    Home, Package, TIMEOUT,
-    hub::{Hub, boxed, escape, in_box, lists, shows, strip_says},
+    Home, Package, TIMEOUT, drawer,
+    hub::{Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, shows, strip_says},
     requests::{Baseline, untouched},
     wait,
 };
@@ -184,7 +184,7 @@ fn refusing(reason: RelayClose) -> StandInRelay {
     StandInRelay::refusing_after(1, reason, || Box::new(|_: &mut RelayEnd| Next::Wait))
 }
 
-/// Searches the open selector for `text`, until it lists the one row
+/// Searches the open large drawer for `text`, until it lists the one row
 /// with `row`'s texts, and waits until the strip starts with `said`; then
 /// clears the search.
 fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &str) {
@@ -194,11 +194,11 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &str) {
     monitor.send("\x7f".repeat(text.chars().count())).unwrap();
 }
 
-/// Selects the one row `text` finds from a fresh selector, and waits until
-/// its top row holds each of `top` and the screen `overlay`.
+/// Selects the one row `text` finds from a freshly opened large drawer,
+/// and waits until its top row holds each of `top` and the screen
+/// `overlay`.
 fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
-    monitor.send("\x1ds").unwrap();
-    shows(monitor, "╟");
+    drawer::open(monitor);
     monitor.send(text).unwrap();
     shows(monitor, text);
     monitor.send("\r").unwrap();
@@ -213,7 +213,9 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 
 /// SEL-04 at the Monitor layer: local sessions and the sessions of two
 /// relays share one list, with a machine column between status and title:
-/// `local`, or the relay's name. Search covers the machine.
+/// `local`, or the relay's name. Search covers a relay's name; a local
+/// row's search string names no machine, so `local` finds nothing (DRW-06)
+/// and the local session is found by its title.
 fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
@@ -236,7 +238,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     monitor.send("north").unwrap();
     lists(&mut monitor, &[&["north", "north-cmd"]]);
     monitor.send("\x7f".repeat(5)).unwrap();
-    monitor.send("local").unwrap();
+    monitor.send("Alpha").unwrap();
     lists(&mut monitor, &[&["local", "Alpha"]]);
 
     hub.leave(monitor);
@@ -411,11 +413,35 @@ fn unlinked(mut relays: serde_json::Value) -> serde_json::Value {
     relays
 }
 
-/// SEL-09 at the Monitor layer (#199, item 6): the selector gains no link
-/// action. Its help names none, past the binding that opens the links
-/// dialog, and the letters of the links dialog's actions typed in the
-/// selector only search: the relay stays linked and its record unchanged.
-fn sel_09_the_selector_has_no_link_actions(model: HostModel) {
+/// Closes whatever modal element is open with a bare Escape, then sends
+/// `keys`: a command such as the links dialog or the key bindings screen
+/// opens only with no modal element open (KEY-04, #851).
+fn unmodal_then(monitor: &mut Terminal, keys: &str) {
+    escape(monitor);
+    monitor.send(keys).unwrap();
+}
+
+/// Waits until the key bindings screen lists the command that opens the
+/// links dialog with its prefixed key (#853).
+fn lists_monitor_links(monitor: &mut Terminal) {
+    shows(monitor, " key bindings ");
+    // The screen replaces the large drawer: its title can show before its
+    // lines do, so wait for the line.
+    let listed = |screen: &str| {
+        let links = screen.lines().find(|line| line.contains("Monitor links"));
+        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+    };
+    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("no Monitor links binding:\n{}", monitor.screen());
+    }
+}
+
+/// SEL-09 at the Monitor layer (#199, item 6): the large sessions drawer
+/// gains no link action. The key bindings screen lists the command that
+/// opens the links dialog, and the letters of the links dialog's actions
+/// typed in the drawer only search: the relay stays linked and its record
+/// unchanged.
+fn sel_09_the_sessions_drawer_has_no_link_actions(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
@@ -425,35 +451,11 @@ fn sel_09_the_selector_has_no_link_actions(model: HostModel) {
     let mut monitor = hub.monitor(model);
     lists(&mut monitor, &[&["yak", "yak-cmd"]]);
 
-    monitor.send("\x1d?").unwrap();
-    let help = std::cell::RefCell::new(String::new());
-    let opened = |screen: &str| {
-        let whole = screen.contains("In the session list:")
-            && screen.contains("Ctrl+] then l  Open the links dialog");
-        if whole {
-            *help.borrow_mut() = screen.to_lowercase();
-        }
-        whole
-    };
-    if monitor.wait_for_screen(TIMEOUT, opened).is_err() {
-        panic!("no help:\n{}", monitor.screen());
-    }
-    let help = help.into_inner();
-    // The session list's keys end where the links dialog's keys begin.
-    let listed = help.split("in the session list:").nth(1).unwrap();
-    let listed = listed.split("in the links dialog:").next().unwrap();
-    for action in [
-        "pair",
-        "rename",
-        "disconnect",
-        "reconnect",
-        "forget",
-        "link",
-    ] {
-        assert!(!listed.contains(action), "{action}: {listed}");
-    }
-    monitor.send("\r").unwrap();
-    shows(&mut monitor, "╟");
+    // The links dialog is not the sessions drawer (#512, #853).
+    unmodal_then(&mut monitor, "\x1d?");
+    lists_monitor_links(&mut monitor);
+    unmodal_then(&mut monitor, "\x1dg");
+    drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);
     monitor.send("\x7f".repeat(6)).unwrap();
@@ -468,34 +470,38 @@ fn sel_09_the_selector_has_no_link_actions(model: HostModel) {
 }
 
 under_both_models!(
-    sel_09_the_selector_has_no_link_actions,
-    sel_09_the_selector_has_no_link_actions_under_windows_terminal,
-    sel_09_the_selector_has_no_link_actions_under_vs_code
+    sel_09_the_sessions_drawer_has_no_link_actions,
+    sel_09_the_sessions_drawer_has_no_link_actions_under_windows_terminal,
+    sel_09_the_sessions_drawer_has_no_link_actions_under_vs_code
 );
 
 /// The links dialog's lines on `screen`.
 fn dialog(screen: &str) -> Option<Vec<String>> {
-    boxed(screen, " Links ")
+    boxed(screen, LINKS)
 }
 
-/// Opens the links dialog with prefix+l.
+/// Opens the links dialog with prefix+l, once Escape has closed the large
+/// drawer, which the dialog does not open over (KEY-04, #851).
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    monitor.send("\x1dl").unwrap();
-    in_box(monitor, " Links ", &["p Pair"])
+    unmodal_then(monitor, "\x1dl");
+    in_box(monitor, LINKS, &["P Pair"])
 }
 
 /// Closes the links dialog with Escape, and waits until it has gone.
 fn close(monitor: &mut Terminal) {
     escape(monitor);
-    let gone = |screen: &str| !screen.contains("┌ Links ");
+    let gone = |screen: &str| !dialog_shown(screen);
     if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them.
+/// The table row whose cells are `cells`, padded as the dialog pads them
+/// on a hub monitor's host: NAME takes up to 20 cells, STATE 12, VERSION
+/// 14 and LAST LINKED 11, two apart, and ADDRESS the rest.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 16, 28, 11];
+    let address = dialog_room() - (20 + 12 + 14 + 11 + 4 * 2);
+    let widths = [20, 12, 14, address, 11];
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
@@ -506,7 +512,7 @@ fn table_row(cells: &[&str]) -> String {
 
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
-    in_box(monitor, " Links ", &[&table_row(cells)]);
+    in_box(monitor, LINKS, &[&table_row(cells)]);
 }
 
 /// The key fingerprint of the relay the hub remembers at `index`, as the
@@ -536,38 +542,39 @@ fn relay_print(hub: &Hub, index: usize) -> String {
     groups.join(":")
 }
 
-/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over the
-/// selector and over a session; with no relays it says how to get a PIN.
+/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over a session;
+/// with no relays it says how to get a PIN.
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
-/// down and what happens next; the key bar offers what applies. Help lists
-/// the binding, and Escape closes the dialog, back to what it covered.
+/// down and what happens next; the key bar offers what applies. The key
+/// bindings screen lists its command (#853), and Escape closes the
+/// dialog, back to what it covered.
 fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
     hub.local("Alpha");
-    let mut monitor = hub.monitor(model);
-    // With no relay remembered, the selector has no machine column.
-    lists(&mut monitor, &[&["Running Alpha"]]);
+    let mut monitor = hub.framed(model);
+    // With no relay remembered, the drawer has no machine column.
+    lists(&mut monitor, &[&["Running", "Alpha"]]);
     let empty = open(&mut monitor);
+    let separator = "─".repeat(dialog_room());
     assert_eq!(
         empty,
         [
             "No relays are remembered.",
             "A relay serves another machine's sessions to this monitor.",
             "To pair with one, run c2 relay on that machine and press p there",
-            "for a PIN, then press p here and type the relay's address and PIN.",
-            "",
-            "",
-            "p Pair  Esc Close",
+            "for a PIN, then press P here and type the relay's address and PIN.",
+            separator.as_str(),
+            "P Pair  Esc Close",
         ]
     );
     close(&mut monitor);
-    lists(&mut monitor, &[&["Running Alpha"]]);
-    monitor.send("\x1d?").unwrap();
-    shows(&mut monitor, "Ctrl+] then l  Open the links dialog");
+    lists(&mut monitor, &[&["Running", "Alpha"]]);
+    unmodal_then(&mut monitor, "\x1d?");
+    lists_monitor_links(&mut monitor);
     hub.leave(monitor);
 
     let lost = Arc::default();
@@ -588,10 +595,10 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         .map(|relay| relay.address().to_string())
         .collect();
 
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.framed(model);
     lists(&mut monitor, &[&["local", "Alpha"], &["yak", "yak-cmd"]]);
     open(&mut monitor);
-    let lines = in_box(&mut monitor, " Links ", &["yak                   Linked"]);
+    let lines = in_box(&mut monitor, LINKS, &["yak                   Linked"]);
     let linked_on = lines[1].rsplit(' ').next().unwrap().to_owned();
     assert_eq!(linked_on.len(), 10, "a day: {linked_on}");
     let release = "0.0.0-stand-in";
@@ -621,40 +628,40 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     );
     let print = |index| {
         format!(
-            "Key fingerprint {}  Paired {linked_on}",
+            "Fingerprint {} · paired {linked_on}",
             relay_print(&hub, index)
         )
     };
     in_box(
         &mut monitor,
-        " Links ",
-        &[&print(0), "p Pair  d Disconnect  e Edit  Del"],
+        LINKS,
+        &[&print(0), "P Pair  D Disconnect  E Edit  Del"],
     );
     let cases: [(usize, &str, &str); 4] = [
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            "p Pair  d Disconnect  r Reconnect  e Edit",
+            "P Pair  D Disconnect  R Reconnect  E Edit",
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            "p Pair  d Disconnect  r Reconnect  e Edit",
+            "P Pair  D Disconnect  R Reconnect  E Edit",
         ),
         (
             3,
             "disconnected; not dialling until you reconnect it",
-            "p Pair  r Reconnect  e Edit",
+            "P Pair  R Reconnect  E Edit",
         ),
         (
             4,
             "the relay no longer remembers this monitor; not dialling until you pair again",
-            "p Pair again  e Edit",
+            "P Pair again  E Edit",
         ),
     ];
     for (index, why, keys) in cases {
         monitor.send("\x1b[B").unwrap();
-        in_box(&mut monitor, " Links ", &[&print(index), why, keys]);
+        in_box(&mut monitor, LINKS, &[&print(index), why, keys]);
     }
 
     lost.store(true, Ordering::Relaxed);
@@ -667,22 +674,20 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     );
     in_box(
         &mut monitor,
-        " Links ",
+        LINKS,
         &[&print(0), "link lost; redialling, next attempt "],
     );
+    // The dialog opened with the large drawer closed (KEY-04, #851), so
+    // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
-    shows(&mut monitor, "╟");
-    // Escape closes the selector too; the dialog opens over what is left.
-    escape(&mut monitor);
-    let uncovered = |screen: &str| !screen.contains('╟');
-    assert!(monitor.wait_for_screen(TIMEOUT, uncovered).is_ok());
+    drawer::wait_closed(&mut monitor);
     open(&mut monitor);
     row(
         &mut monitor,
         &["held", "On hold", "-", &addresses[1], &linked_on],
     );
     close(&mut monitor);
-    let bare = |screen: &str| !screen.contains('╟') && !screen.contains("┌ Links ");
+    let bare = |screen: &str| !drawer::any(screen) && !dialog_shown(screen);
     assert!(
         monitor.wait_for_screen(TIMEOUT, bare).is_ok(),
         "{}",
@@ -725,21 +730,26 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
     let pi = StandInRelay::advertising(vec![advertised(2, "pi-cmd")]);
     paired(&hub, &pi, "pi");
     let address = yak.address().to_string();
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.framed(model);
     lists(&mut monitor, &[&["yak", "yak-cmd"], &["pi", "pi-cmd"]]);
     open(&mut monitor);
 
     monitor.send("e").unwrap();
     in_box(
         &mut monitor,
-        " Edit the relay ",
-        &["Name     yak", &format!("Address  {address}")],
+        LINKS,
+        &[
+            "Edit the relay",
+            "Name    yak",
+            &format!("Address {address}"),
+        ],
     );
     monitor.send("\x7f\x7f\x7fpi\r").unwrap();
     in_box(
         &mut monitor,
-        " Edit the relay ",
+        LINKS,
         &[
+            "Edit the relay",
             "another relay is already named pi",
             "Enter Save  Tab Next field  Esc Cancel",
         ],
@@ -747,7 +757,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
     assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
     monitor.send("\x7f\x7fbox\r").unwrap();
     row(&mut monitor, &["box", "Linked"]);
-    let saved = |screen: &str| !screen.contains("┌ Edit the relay ");
+    let saved = |screen: &str| !screen.contains("Edit the relay");
     assert!(monitor.wait_for_screen(TIMEOUT, saved).is_ok());
     assert_eq!(names(&hub), ["box", "pi"]);
     close(&mut monitor);
@@ -812,7 +822,7 @@ fn controls(text: &str) -> Vec<char> {
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
 /// diagnostic. `c2 monitor pair` reports its name without them. The
-/// selector lists its sessions with each control character shown as text,
+/// sessions drawer lists its sessions with each control character shown as text,
 /// and a toast announces one by that text. The host acts on none of them:
 /// no title of theirs is set, it stays on its alternate screen, and it is
 /// asked for nothing more. The hub monitor's log, at trace level, holds the
@@ -851,7 +861,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub.monitor_logging(model, Some("trace"));
+    let mut monitor = hub.framed_with(model, &[("CLIMON2_LOG", "trace")]);
     let baseline = Baseline::of(&monitor);
     lists(
         &mut monitor,
@@ -876,16 +886,16 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1dl").unwrap();
+    unmodal_then(&mut monitor, "\x1dl");
     shows(
         &mut monitor,
-        "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…",
+        "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…",
     );
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
     escape(&mut monitor);
     escape(&mut monitor);
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !dialog_shown(screen);
     assert!(monitor.wait_for_screen(TIMEOUT, closed).is_ok());
     untouched(&monitor, &baseline, &hub.home);
     hub.leave(monitor);
@@ -948,9 +958,9 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
         &from_env,
         "a PIN is 8 digits; hyphens and spaces are ignored",
     );
-    let config = hub.home.home().join("config.jsonc");
+    let config = hub.home.home().join("config.toml");
     let kept = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
+    std::fs::write(&config, format!("monitor.pin = \"{pin}\"\n")).unwrap();
     let configured = hub.c2(&["monitor", "pair", &typed], "");
     assert_eq!(configured.status.code(), Some(125), "{configured:?}");
     assert!(configured.stdout.is_empty(), "{configured:?}");

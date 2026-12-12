@@ -360,9 +360,9 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
             &from_env,
             "a PIN is 8 digits; hyphens and spaces are ignored",
         );
-        let config = hub.home.home().join("config.jsonc");
+        let config = hub.home.home().join("config.toml");
         let kept = std::fs::read_to_string(&config).unwrap();
-        std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
+        std::fs::write(&config, format!("monitor.pin = \"{pin}\"\n")).unwrap();
         let configured = pair_piped(&hub, &typed, "");
         assert_eq!(configured.status.code(), Some(125), "{configured:?}");
         assert!(configured.stdout.is_empty());

@@ -854,6 +854,8 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     rename(&home, &["yak"]);
     let mut monitor = common::started(home.root());
     assert_eq!(monitor.relays()[0].state, "Pair again");
+    let value = monitor.relays()[0].value;
+    assert_eq!(value, Some(climon2_monitor::SessionState::PairAgain));
     let identity = relay.identity.clone();
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);

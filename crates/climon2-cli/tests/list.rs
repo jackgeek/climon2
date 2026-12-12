@@ -397,7 +397,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let found = discover(&home).unwrap();
     assert_eq!(found.len(), 1);
     // Section 1.3: list never reads the configuration.
-    fs::write(home.join("config.jsonc"), "{ not jsonc").unwrap();
+    fs::write(home.join("config.toml"), "{ not toml").unwrap();
     let output = std::process::Command::new(bin_path("climon2-cli"))
         .env("HOME", isolation.home())
         .env("CLIMON2_HOME", &home)

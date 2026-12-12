@@ -1,5 +1,6 @@
 //! The Delete confirmation (selector document, "Delete: terminate and
-//! remove"; #117): Delete in the selector opens it on the highlighted row,
+//! remove"; #117): Delete in the sessions drawer opens it on the
+//! highlighted row,
 //! whose session ID it keeps however rows reorder. Its box, titled
 //! `Delete session`, shows the row's label and status as they are now and
 //! two buttons, Cancel first with the focus, then Terminate and remove, or
@@ -7,7 +8,10 @@
 //! focus, Enter activates it and Escape cancels (owner decision on #117);
 //! nothing else it receives, pastes and mouse reports included, does
 //! anything, so no input reaches a session.
-use crate::router::{Key, Routed};
+use crate::{
+    router::{Key, Routed},
+    theme::Theme,
+};
 use climon2_monitor::SessionAt;
 use climon2_monitor::{Offer, View, truncate};
 use ratatui::{
@@ -56,11 +60,13 @@ const KEYS: [(&[u8], Press); 2] = [
     (b"\r", Press::Activate),
 ];
 
-/// The key that opens the confirmation from the selector: forward Delete
-/// (`CSI 3 ~`) alone (owner decision on #117).
-pub(crate) fn requested(input: &Routed) -> bool {
-    *input == Routed::Key(Key::Bytes(b"\x1b[3~".to_vec()))
-}
+/// Forward Delete, as the Delete confirmation's key: on macOS the key
+/// most keyboards send it with (owner decision on #117).
+pub(crate) const DELETE_KEY: &str = if cfg!(target_os = "macos") {
+    "Del (fn+⌫)"
+} else {
+    "Del"
+};
 
 impl Confirmation {
     pub(crate) fn new(target: SessionAt) -> Self {
@@ -95,13 +101,23 @@ impl Confirmation {
     }
 
     /// Draws the confirmation for `row` with `offer`, centred in `area`
-    /// over whatever `buffer` holds there.
-    pub(crate) fn render(&self, row: &View, offer: Offer, area: Rect, buffer: &mut Buffer) {
+    /// over whatever `buffer` holds there, its status label in its state's
+    /// style as `theme` draws it (#848). Returns where it drew it, which a
+    /// toast keeps clear of (#859).
+    pub(crate) fn render(
+        &self,
+        (row, offer): (&View, Offer),
+        area: Rect,
+        theme: Theme,
+        buffer: &mut Buffer,
+    ) -> Rect {
         // Each side has a border and a column of space.
         let room = usize::from(area.width.saturating_sub(4));
+        let status = theme.label(row.state, &row.status);
+        let status = Span::styled(truncate(&status.content, room).into_owned(), status.style);
         let lines = vec![
             Line::from(truncate(&row.label, room).into_owned()),
-            Line::from(truncate(&row.status, room).into_owned()),
+            Line::from(status),
             Line::default(),
             self.buttons(offer),
         ];
@@ -115,6 +131,7 @@ impl Confirmation {
                     .padding(Padding::horizontal(1)),
             )
             .render(dialog, buffer);
+        dialog
     }
 
     /// Cancel, then the offer, the focused one reversed.
@@ -157,8 +174,9 @@ pub(crate) struct Asking<'a> {
 }
 
 impl Asking<'_> {
-    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer) {
-        self.confirmation.render(self.row, self.offer, area, buffer);
+    pub(crate) fn render(&self, area: Rect, theme: Theme, buffer: &mut Buffer) -> Rect {
+        let asked = (self.row, self.offer);
+        self.confirmation.render(asked, area, theme, buffer)
     }
 }
 
@@ -170,6 +188,7 @@ fn length(cells: usize) -> Constraint {
 mod tests {
     use super::*;
     use crate::{mouse::Mouse, router::Pasted};
+    use climon2_monitor::SessionState;
     use ratatui::style::Modifier;
     use std::time::SystemTime;
     use unicode_width::UnicodeWidthStr;
@@ -182,13 +201,15 @@ mod tests {
         Routed::Key(Key::Bytes(bytes.to_vec()))
     }
 
-    fn row(status: &str, label: &str) -> View {
+    fn row((status, state): (&str, SessionState), label: &str) -> View {
         View {
             id: id(),
             status: status.to_owned(),
+            state,
             machine: None,
             label: label.to_owned(),
             since: SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
         }
     }
 
@@ -226,29 +247,8 @@ mod tests {
         area: Rect,
     ) -> (Vec<String>, String) {
         let mut buffer = Buffer::empty(area);
-        confirmation.render(row, offer, area, &mut buffer);
+        confirmation.render((row, offer), area, Theme::new(None), &mut buffer);
         drawn(&buffer)
-    }
-
-    /// DEL-01 (pure supplement, #117): only forward Delete opens the
-    /// confirmation, never Backspace, DEL, a paste or another key.
-    #[test]
-    fn only_forward_delete_asks_for_a_confirmation() {
-        assert!(requested(&key(b"\x1b[3~")));
-        for other in [
-            key(b"\x7f"),
-            key(b"\x08"),
-            key(b"\x1b[3;5~"),
-            key(b"\x1b[2~"),
-        ] {
-            assert!(!requested(&other), "{other:?}");
-        }
-        let pasted = Routed::Paste(Pasted {
-            begin: crate::router::Begin::Started,
-            bytes: b"\x1b[3~".to_vec(),
-            ends: true,
-        });
-        assert!(!requested(&pasted));
     }
 
     /// DEL-01 (pure supplement, owner decision on #117): Cancel has the
@@ -311,13 +311,15 @@ mod tests {
     /// and centred, showing the row's label and status, then Cancel,
     /// focused first, and the offer: Terminate and remove, or Remove; the
     /// focus is reversed. A label too long for the host ends in `…`.
+    /// STA-09 (pure supplement, #848): the status is drawn in its state's
+    /// style, an inverted one with a space on each side.
     #[test]
     fn the_confirmation_shows_the_label_status_and_offer_with_cancel_focused() {
         let mut confirmation = Confirmation::new(id());
         let area = Rect::new(0, 0, 40, 8);
         let (lines, reversed) = rendered(
             &confirmation,
-            &row("Running", "Build"),
+            &row(("Running", SessionState::Running), "Build"),
             Offer::TerminateAndRemove,
             area,
         );
@@ -327,7 +329,7 @@ mod tests {
                 "",
                 "┌ Delete session ──────────────────────┐",
                 "│ Build                                │",
-                "│ Running                              │",
+                "│  Running                             │",
                 "│                                      │",
                 "│ [ Cancel ]  [ Terminate and remove ] │",
                 "└──────────────────────────────────────┘",
@@ -335,9 +337,21 @@ mod tests {
             ]
             .map(|line| format!("{line:<40}"))
         );
-        assert_eq!(reversed, "[ Cancel ]");
+        assert_eq!(reversed, " Running [ Cancel ]");
+        let mut buffer = Buffer::empty(area);
+        let running = row(("Running", SessionState::Running), "Build");
+        let asked = (&running, Offer::TerminateAndRemove);
+        confirmation.render(asked, area, Theme::new(None), &mut buffer);
+        let blue = |x| buffer[(x, 3)].fg == ratatui::style::Color::Blue;
+        assert_eq!(
+            (1..12).filter(|x| blue(*x)).collect::<Vec<_>>(),
+            (2..11).collect::<Vec<_>>()
+        );
         confirmation.input(&key(b"\t"));
-        let row = row("Succeeded", "日本語のとても長いラベルです");
+        let row = row(
+            ("Succeeded", SessionState::Succeeded),
+            "日本語のとても長いラベルです",
+        );
         let (lines, reversed) =
             rendered(&confirmation, &row, Offer::Remove, Rect::new(0, 0, 30, 8));
         assert_eq!(reversed, "[ Remove ]");

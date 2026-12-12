@@ -491,8 +491,62 @@ creation-time row ordering.
 Collect status passively with bounded progress before initial selection, then
 select the first row in this order. Unknown/unavailable status is not
 `cleared`; report incomplete discovery explicitly rather than fabricate a clean
-result. Compatibility and placement of unsupported/unknown rows still require
-the discovery/interface decisions.
+result. A row with no current daemon status and no final outcome, such as one
+whose daemon reports no status, sorts in the `disconnected` group under one of
+the [not-connected labels](../../../GLOSSARY.md#status-and-attention) in the
+table below.
+
+### States as the monitor shows them
+
+The monitor shows each row's state as one label, the same text in the status
+column of the [selector](../../../GLOSSARY.md#attachment-and-control) and in
+the status slot of the top row. The table lists every label, highest ordering
+group first. When several apply, a Delete under way wins over a
+[final outcome](../../../GLOSSARY.md#status-and-attention), which wins over a
+link-down label, which wins over a connected row's daemon status, which wins
+over a not-connected label. While a row is not connected, its last daemon
+status is kept only as stale detail: it neither labels nor sorts the row.
+
+Each state has an ID, `ST-` and a number, that stays with it when the table
+changes: a new state takes the next unused number, and a removed state's
+number is not reused.
+
+Rows marked **Future** are not on `main`. They are the link-down labels of
+[monitor links](../../../GLOSSARY.md#monitor-links), built on the
+`feature/monitor-links` branch
+([#511](https://github.com/jackgeek/climon2/issues/511)), which lands on `main`
+when the whole links specification
+([#488](https://github.com/jackgeek/climon2/issues/488)) is complete. A
+[hub monitor](../../../GLOSSARY.md#monitor-links) shows one of them, in place of
+the status, on every row of a [relay](../../../GLOSSARY.md#monitor-links) whose
+link is down, unless the row has a final outcome.
+
+| ID | Label shown | Availability | Ordering group | When the row shows it |
+|---|---|---|---|---|
+| ST-01 | `Needs attention` | Now | 1 `needs_attention` | Connected; the daemon's effective status is `needs_attention`. |
+| ST-02 | `Acknowledged` | Now | 2 `acknowledged` | Connected; the daemon's effective status is `acknowledged`. |
+| ST-03 | `Running` | Now | 3 `running` | Connected; activity is `agent_working` or `user_working` and attention is `cleared`. |
+| ST-04 | `Idle` | Now | 4 `idle` | Connected; activity is `idle` and attention is `cleared`. |
+| ST-05 | `Failed (exit <code>)` | Now | 5 `failed` | The command exited with a nonzero code. Kept after the connection closes. |
+| ST-06 | `Failed (signal <number>)` | Now | 5 `failed` | A signal ended the command. Exit 143 is not signal 15. Kept after the connection closes. |
+| ST-07 | `Succeeded` | Now | 6 `completed` | The command exited with code zero. Kept after the connection closes. |
+| ST-08 | `Starting` | Now | 7 `disconnected` | Its client is starting, its library is loading slowly (the top row's error slot then says `library loading slowly`), or it opened and awaits its first status. |
+| ST-09 | `Awaiting resources` | Now | 7 `disconnected` | The monitor cannot yet admit a client for it; the top row's error slot gives the reason. See [operational limits](monitor/operational-limits.md). |
+| ST-10 | `Unavailable` | Now | 7 `disconnected` | Its client cannot be reached, failed before opening, or opened without status support. |
+| ST-11 | `Disconnected` | Now | 7 `disconnected` | Its connection was lost after it was connected, with no final outcome. |
+| ST-12 | `Link lost` | **Future** | 7 `disconnected` | The relay's link was lost, a dial reached nothing, the relay is stopping or restarting for an upgrade, or either end broke the link protocol. The link is redialled. |
+| ST-13 | `On hold` | **Future** | 7 `disconnected` | The relay refuses this monitor for now: its user cut or holds the link, another hub monitor has it, or it was replaced. It is retried every minute. |
+| ST-14 | `Upgrade` | **Future** | 7 `disconnected` | The monitor and the relay share no [link revision](../../../GLOSSARY.md#monitor-links); the machine with the older one must upgrade. |
+| ST-15 | `Disconnected` | **Future** | 7 `disconnected` | The relay is not dialled: this monitor's user disconnected or forgot it, the monitor stopped, or the relay no longer remembers this monitor. Same text as the local `Disconnected`. |
+| ST-16 | `Dialling` | **Future** | 7 `disconnected` | A dial the user asked for, or a new pairing, is under way. |
+| ST-17 | `Terminating` | Now | Unchanged | A confirmed [Delete](monitor/selector.md#delete-terminate-and-remove) is ending the session. The row keeps the group and place it had. |
+| ST-18 | `Removing` | Now | Unchanged | A confirmed Delete is removing a final or gone row. The row keeps the group and place it had. |
+
+The `<code>` and `<number>` placeholders are the exact exit code and signal
+number. Recovery of a lost row adds an overlay to its view, not another label:
+`Reconnecting...` while a retry is scheduled or running,
+`Not reconnecting: <reason>` once a permanent rejection stops recovery, and
+`Session no longer exists` once discovery proves its daemon gone.
 
 Initial choice remains pinned while it starts. The later
 [lifecycle amendment](monitor/lifecycle.md#monitor-and-selection-lifetime)
@@ -506,6 +560,56 @@ Discovery still finds live sessions; final views retained within one monitor
 do not create a persisted startup archive. Eager all-session client creation
 and its existing bounded newest-first scheduling remain distinct from the
 revised status-based row ordering and initial selection.
+
+### How the labels are drawn
+
+**Agreed for the redesigned monitor interface**
+([#619](https://github.com/jackgeek/climon2/issues/619)); built with the
+defaults below for the selector's list, the top row, the Delete
+confirmation and the links dialog
+([#848](https://github.com/jackgeek/climon2/issues/848)), while the drawers
+and the settings are not built yet. The selector's list and the top row,
+which the drawers replace, keep each label's text without the spaces an
+inverted label otherwise has. Each label has a
+colour from the terminal's own palette, and may be bold or **inverted**:
+drawn in reverse video, the colour behind the text, with one space on each
+side in the same style (` Running `). Only the label's own cells take them,
+wherever the label appears: the sessions drawer, the status drawer or status
+bar, the Delete confirmation, and the links dialog's STATE column. A session's own colour never changes its
+status label. Live daemon statuses are inverted, so a live session, and above
+all one that needs attention, stands out.
+
+| ID | Colour | Style | Setting under `tui.theme.status` |
+|---|---|---|---|
+| ST-01 | yellow | bold, inverted | `needs_attention` |
+| ST-02 | cyan | inverted | `acknowledged` |
+| ST-03 | blue | inverted | `running` |
+| ST-04 | default | inverted | `idle` |
+| ST-05, ST-06 | red | | `failed` |
+| ST-07 | green | | `succeeded` |
+| ST-08 | bright black | | `starting` |
+| ST-09 | bright black | | `awaiting_resources` |
+| ST-10 | red | | `unavailable` |
+| ST-11 | bright black | | `disconnected` |
+| ST-12 | red | | `link_lost` |
+| ST-13 | bright black | | `on_hold` |
+| ST-14 | magenta | | `upgrade` |
+| ST-15 | bright black | | `link_disconnected` |
+| ST-16 | cyan | | `dialling` |
+| ST-17 | red | | `terminating` |
+| ST-18 | bright black | | `removing` |
+| ST-19 | bright black | | `relay_full` |
+| ST-20 | bright black | | `pair_again` |
+
+Each setting takes `color`, `bold`, `inverted` and `italic`, and a missing
+one keeps the default above. ST-19 is the `Relay full` link-down label, drawn
+as `On hold` is; ST-20 is `Pair again`, shown only in the
+[links dialog](monitor/links-dialog.md)'s STATE column and drawn as
+`Disconnected` is
+([#838](https://github.com/jackgeek/climon2/issues/838)). A bright black label is drawn in the default
+foreground instead when its contrast with the background is too low, as the
+monitor's [chrome](monitor/chrome.md#colour) describes. Acceptance scenario
+STA-09 covers this table.
 
 ### Global attention jump and hints
 
@@ -524,7 +628,7 @@ prefix+j stays data and s/x stay unchanged.
 
 Needs-attention toasts hint the actual configured prefix plus lowercase j,
 describing the dynamic most-recent jump rather than guaranteeing their own session.
-`monitor.show_key_hints` is boolean, default true; it controls all implicit
+`tui.show_key_hints` is boolean, default true; it controls all implicit
 toast/chrome/selector/empty hints, not bindings or application text. Validate the
 startup snapshot before terminal changes; wrong type/duplicate known fields fail,
 missing fields default, no live reload, and no new monitor bindings. The monitor
@@ -576,8 +680,9 @@ Every fresh authoritative restoration replaces the whole model/history
 transactionally, not union/dedup; absent older local history may be discarded.
 Partial/superseded models never become current. Disconnected cache is read-only;
 selector Enter explicitly opens it without Acquire or acknowledgement. Overlay
-exactly `Reconnecting...` while recovery is scheduled or active, or an explicit
-disconnected/error overlay when permanent rejection stops recovery. Connected
+exactly `Reconnecting...` while recovery is scheduled or active,
+`Not reconnecting: <reason>` when permanent rejection stops recovery, or
+`Session no longer exists` when discovery proves the daemon gone. Connected
 revoked selection shows the takeover placeholder: no revoked-cache inspection
 route exists. Remove the reconnect overlay on recovery; a non-controller still
 shows the placeholder until explicit acquisition. Completed/failed content may
@@ -628,10 +733,17 @@ truncating overflowing label text statically, ending with `…` at a
 marquees); status/control/error remain stationary. Full details
 stay in the selector. Never change the host title.
 
-Users do not set terminal titles through climon2. Future user-assigned,
-persisted session names are separate and will appear alongside a non-empty
-terminal title. Naming remains deferred, including revisiting the
-[write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md).
+Users do not set terminal titles through climon2. A user-assigned
+[session name](../../../GLOSSARY.md#annotations) is separate and appears
+alongside a non-empty terminal title. It is one of the session's
+[annotations](../../../GLOSSARY.md#annotations), with its colour and note,
+which the session daemon holds for the session's life; the
+[write-once metadata rule](../../adr/0005-frozen-session-metadata-core.md)
+stands ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
+Their wire family, `annotations-v1`
+([#607](https://github.com/jackgeek/climon2/issues/607)), is
+[implemented](../protocol/daemon-client/request-set-annotations.md) in the
+session daemon and the client library.
 
 Show one [toast](../protocol/TERMS.md#toast) for an unviewed attention episode or a
 confirmed unviewed completion/failure. Acknowledgement and activity-only changes

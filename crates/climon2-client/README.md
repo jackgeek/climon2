@@ -27,7 +27,7 @@ The operation comes from the `CLIMON2_CLIENT_STARTUP` startup envelope (core
 `startup_envelope`, at most 4096 bytes), which the CLI sets: `attach` with the
 exact validated client settings, or `kill`. A present envelope is used exactly
 or rejected. Without one, a directly started client reads and validates the
-`client` section of `config.jsonc` and attaches.
+`client` section of `config.toml` and attaches.
 
 Both operations go through this release's own
 [client library](#client-library-libclimon2_clientdylib-libclimon2_clientso-climon2_clientdll)
@@ -216,9 +216,10 @@ until process exit, and the same pointer on every call:
 - `release`: the version folder name, compiled in (`CARGO_PKG_VERSION`). A copy
   placed in another version's folder still reports its own release.
 - `capabilities`: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-  `notification-v1`, `progress-v1`, `focus-v1`, `break-v1` and
-  `clipboard-v1`, exactly the families the library relays (#93, #94, #95,
-  #98, #326 and #476, `src/library/families.rs`): every revision-1 family.
+  `notification-v1`, `progress-v1`, `focus-v1`, `break-v1`, `clipboard-v1`
+  and `annotations-v1`, exactly the families the library relays (#93, #94,
+  #95, #98, #326, #476 and #850, `src/library/families.rs`): every
+  revision-1 family.
   An optional `clipboard-v1` is requested only when `drain_payload_bytes`
   holds a 65,536-byte copy.
 - `requirements`: bounded values. Each equals its default `monitor.limits`
@@ -571,6 +572,24 @@ copy fitting one delivery's `drain_payload_bytes`, not by
 `resource_limit` (`src/library/connection.rs`). One before the Initial
 metadata or without the family selected, and one the shared codec refuses,
 fail it with transport `invalid_record`.
+
+### Annotations (#850)
+
+`CM1_SET_ANNOTATIONS` is checked at `submit`
+(`src/library/request/annotations.rs`): a nonzero mask of the three field
+bits, members outside it zero, a name or note in it null and zero to clear
+or nonempty UTF-8 within its bound, a colour 0 to 14; anything else is
+`CM1_INVALID_ARGUMENT`. It names no generation, waits for the initial
+barrier, is rejected `unsupported_capability` without `annotations-v1`
+selected, and goes to the daemon with only the named members. Its success
+is `CM1_ANNOTATIONS_RESULT` with `changed`. With the family selected, the
+Annotations changed that must directly follow the Initial metadata is
+delivered as `CM1_ANNOTATIONS`, protected progress, and completes the
+barrier; any other record there, an annotations record out of place or
+unselected, and one the shared codec refuses fail the connection with
+transport `invalid_record`. Later changes are ordinary work. Each record is
+charged its record and its text (`src/library/stream.rs`,
+`src/library/records/annotations.rs`). Values are never logged.
 
 Loaders open the absolute `<executable home>/<version>/<library file>` with
 eager, local resolution (`RTLD_NOW | RTLD_LOCAL`); `current`, the working

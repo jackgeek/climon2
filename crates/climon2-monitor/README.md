@@ -17,14 +17,14 @@ monitor as its user meets it, so it covers both crates; each module named
 below lives in the crate [Two crates](#two-crates) assigns it.
 
 This is the #74 walking skeleton of spec #73, with its key introduction and
-help (#105), session discovery, passive clients and the basic selector
-(#106), row statuses, final outcomes and status order (#107), selection,
+help (#105), session discovery, passive clients and the basic session list
+(#106, the large sessions drawer since #858), row statuses, final outcomes and status order (#107), selection,
 control and painting of the selected session (#108), the input router that
 sends typed keys to it (#109), and switching, revocation, taking control back
 and Enter on Starting and Unavailable rows (#110), initial selection
 (#266), paste, mouse and focus (#111), history scrolling, faithful painting
-and static truncation (#112), the selector's search, navigation and footer (#113), viewing, acknowledgement, the prefix+j attention jump and the host attention reports (#114), toasts and the bell (#115), disconnection, read-only history
-and passive recovery (#116), Delete in the selector (#117), coordinated shutdown with a truthful exit
+and static truncation (#112), the session list's search and navigation (#113), viewing, acknowledgement, the prefix+j attention jump and the host attention reports (#114), toasts and the bell (#115), disconnection, read-only history
+and passive recovery (#116), Delete in the sessions drawer (#117), coordinated shutdown with a truthful exit
 status (#118), memory accounting, bounded history and the
 render and work cadence (#119), and admission, library loading and fair
 scheduling (#120). Every string the monitor shows is in [On-screen strings](#on-screen-strings).
@@ -39,9 +39,9 @@ host attention, a toast's bell, a selection, a removed row. `act` takes one
 `Action` and the time. The actions are one closed set, grouped by what they
 act on: `Choice` (select, the attention jump, Delete), `Drive` (take control,
 input, a paste, a resize) and `Look` (scroll, dismiss the toast,
-acknowledge). A `Consumer` reports only what the library cannot know: whether
-a modal of its own covers the selected session, whether the user's window has
-focus, the size it can show, and whether a toast fits and where it would
+acknowledge). A `Consumer` reports only what the library cannot know: its
+presence for the selected session (Presence below: covered by a modal of its
+own, glanced at, or viewed), whether the user's window has focus, the size it can show, and whether a toast fits and where it would
 cover the canvas. The consumer reads rows, toasts, the selected `Session` and
 its read-only views straight from the monitor. The library never reads or
 writes the process's terminal; its tests in `tests/monitor.rs` drive a whole
@@ -50,7 +50,7 @@ monitor on a home of their own with no terminal.
 | Crate | Modules |
 | --- | --- |
 | `climon2-monitor` (this crate) | `monitor` (the stepped monitor and its shutdown rounds), `action`, `consumer`, `session` (what the top row and canvas show of the selected session), `registry`, `discovery`, `initial`, `supervisor`, `terminal`, `pressure`, `cadence` (the work quanta), `attention` (deferred acknowledgement, the jump's notice, which attention state the host last heard), `toast` (the queue, its ledger and timing), `search`, `delete` (where a Delete leaves the selection), `shutdown`, `startup` (the home, the install layout and the configuration), `links` (the hub monitor's side of monitor links: pairing, #501), `remembered` (edit, disconnect and reconnect a remembered relay, #513), `listing` (what `c2 monitor list` shows: the store and each running monitor's status file, #513, #793), `status` (this monitor's status file and its lock, #792), `remote` (its links to the relays it remembers, #502),  `machine` (a session by its machine and session ID, #502), `relayed` (a remote session's client: a session stream of its relay's link, #503), `subject` (what a client is started for, local or remote, #503), `redial` (when a relay is dialled again, #504), `down` (what a down relay's rows and the status strip say, #511) |
-| [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `selector` (navigation, its search box and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
+| [`climon2-monitor-tui`](../climon2-monitor-tui/README.md) | `lib` (the host loop, which steps the monitor and delivers its events), `host`, `router`, `keys`, `mouse`, `drawer` (the small and large sessions drawers, their search and drawing), `introduction`, `preference`, `screen`, `paint`, `frames` (the render cadence), `toast` (placement, hit-testing and drawing), `delete` (the confirmation), `attention` (the host attention reports' bytes), `failstop` |
 
 ## Startup, before the host terminal changes
 
@@ -63,10 +63,11 @@ monitor on a home of their own with no terminal.
    path through `ExecutableLayout::from_binary_path`, exactly as the CLI finds
    its own; outside an install layout this fails.
 4. One configuration snapshot is read, `ConfigSource::monitor()`: the
-   `client` bindings with their defaults, refusing a null
-   `client.escape_prefix`, and the `monitor` section (`show_key_hints`, `bell`
-   and `monitor.limits` with the ranges and rules the
-   [configuration guide](../../docs/for-humans/guide/configuration.md) lists). Nothing
+   `client` bindings with their defaults, the `monitor` section
+   (`monitor.limits` with the ranges and rules the
+   [configuration guide](../../docs/for-humans/guide/configuration.md) lists)
+   and the `tui` section (`climon2_core::config::tui`), of which the library
+   reads only `tui.show_key_hints`. Nothing
    reads the file again, so editing it changes nothing until the next start.
    Its limits must then hold one session's mandatory allocation at the
    largest geometry a session can have, `climon2-vt`'s `Geometry::LARGEST`
@@ -80,12 +81,13 @@ monitor on a home of their own with no terminal.
    staged beside it, at least 33,932,174 bytes in the model's share of a
    client's budget (36,029,326 in the total, with the parser) at 500x200,
    which follows every monitor-mode geometry change (#89).
-5. The key introduction's preference is read from
-   `<climon2 home>/monitor-preferences.json` (`HomeLayout::monitor_preferences`,
-   schema `climon2_core::preferences`). A missing file saves nothing; an
-   unreadable or malformed one means not suppressed and keeps its reason
-   (`cannot read monitor-preferences.json: …` or `monitor-preferences.json is
-   malformed: …`) for the screen. It never refuses the monitor.
+5. The preferences are read from `<climon2 home>/monitor-preferences.toml`
+   (`HomeLayout::monitor_preferences`, `climon2-monitor-tui`'s
+   `preferences.rs`). A missing file means every default; an unreadable one,
+   or one without a valid `version`, counts as missing, and a bad field takes
+   its default. Either keeps the problem
+   (`Monitor preferences: <problem>; using defaults`) for the screen. It never
+   refuses the monitor.
 
 Every failure prints one escaped line, with the general-log suffix once that log
 exists, and exits 125 before raw mode, the alternate screen or any OSC output.
@@ -114,10 +116,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   90-97 (and backgrounds), which Ratatui's crossterm backend would rewrite as
   palette entries, and SGR 58 underline colours are kept. Nothing is erased
   first, the cursor is hidden while cells are written and shown only for a
-  selected session (below), and the host is never queried. With nothing
+  selected session (below), and a frame asks the host nothing: the monitor's
+  only queries are its own start-up ones (#854, below). With nothing
   selected, the permanent top row reads `No session selected`; below it the centred empty state reads
-  `No sessions to show.` and, unless `monitor.show_key_hints` is false, the key
-  hint `Press <prefix> then x to exit.` with the configured prefix; while
+  `No sessions to show.` and, unless `tui.show_key_hints` is false, the key
+  hint `Press <prefix> then X to exit.`, the exit command's key spelled
+  as the [command registry](#command-registry) gives it; while
   the initial collection lasts, the startup progress takes the empty
   state's place (below, #266). Hiding the
   hint changes no binding. With it false, any problem with the key
@@ -125,13 +129,14 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   hint. SIGWINCH repaints the whole frame at the new size over the old one,
   so no blank screen or cursor flashes between them.
 - The key introduction (`introduction.rs`) opens at startup only when
-  `monitor.show_key_hints` is true and **Don't show again** is not saved, and
+  `tui.show_key_hints` is true and **Don't show again** is not saved, and
   on prefix+? whatever either says (a no-op while open). It is a box titled
   `Keys`, one column of space inside its border, centred in the rows below the
   top row (an odd spare row falls above it, an odd spare column to its left):
-  `<prefix> then x  Exit the monitor`, `… s  Open
-  the session list`, `… j  Jump to the session that needs attention`,
-  `… ?  Show this dialog`, a blank line, the selector's
+  each command the interface offers with a key that works everywhere, in the
+  registry's order, its keys spelled for the key mode (`Ctrl+Y  Copy session
+  clipboard`, `Ctrl+5 then X  Exit the monitor`, #851), the take-control
+  key (`T  Take control`), a blank line, the large sessions drawer's
   keys under `In the session list:` (owner decision on #113: the footer names
   only select, cancel and help, and help lists the rest; see
   [On-screen strings](#on-screen-strings)), a blank line, `[ ] Don't show
@@ -139,10 +144,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   blank line and `Continue (Enter)`. With key hints off, the empty state shows
   the same problem, until a save succeeds. The screen repaints only when its
   frame changes, and a resize always repaints it.
-- One table of prefix actions (`keys.rs`, `BINDINGS`: key, action, label)
-  completes the actions after the prefix and gives the key introduction its
-  lines and the empty state's hint its key. Prefix+s opens the selector
-  (below).
+- Keys run commands from the library's [command registry](#command-registry)
+  (#851): the router decodes each key (`keys.rs`) and asks the registry's
+  resolver what it does in the key mode, Direct or Prefixed, which the top
+  row shows and prefix+1 and prefix+2 switch and save. `Ctrl+G` (or
+  prefix+g) opens the large sessions drawer (below); a command whose element a later
+  ticket of spec #845 builds does nothing yet.
 - Host input is read as raw bytes and classified by the pure input router
   (`router.rs`), never as lossy key events, and never depending on how the
   host splits its reads, with no timer anywhere (owner decision on #109): a
@@ -150,7 +157,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   lone Escape, which begins every sequence: the byte after it decides (`[`
   or `O` begins a key sequence; `]`, `P`, `_` or `^` a host reply's string;
   anything else makes it Escape then that key, as Alt and that key are). So
-  in the selector and the key introduction Escape takes effect when the
+  in the large sessions drawer and the key introduction Escape takes effect when the
   next key arrives. A lone Escape that ends a read bound for the selected
   session is released to it at once instead (`Router::release`), since
   applications time Escape themselves; if a sequence follows, only its rest
@@ -167,7 +174,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   final; and any control sequence longer than 64 bytes. CSI `R` stays a key
   (modified F3 sends it, and the monitor never asks the host for its cursor
   position). Prefix+s, x, j and ? (lowercase) are the global
-  actions from every screen, the selector and the too-small host; prefix+j
+  actions from every screen, the large sessions drawer and the too-small host; prefix+j
   is recognised and never forwarded, and jumps as [below](#viewing-acknowledgement-and-attention-114). A
   doubled prefix is one literal prefix, a prefix and any other key (`d`,
   `h`, `r`, `J`, the take-control key, a whole cursor key) are both sent
@@ -189,7 +196,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   the top row then shows `Input not sent (N bytes; earlier input was
   accepted): <why>`, N counting the refused chunk and every byte after it.
 - Every other key goes to the key introduction while it is open, otherwise
-  to the open selector, and a prefix with a key that completes no action
+  to the open large sessions drawer, and a prefix with a key that completes no action
   reaches neither. When a key closes the last modal in the middle of a read,
   a frame is painted before the rest of that read is routed (owner decision
   on #109), so a key typed straight after Escape reaches the uncovered
@@ -198,20 +205,23 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `Ctrl+M` as the prefix Enter Enter continues. The key introduction acts
   only on Enter (close), a bare Escape (close; never the prefix's) and Space
   (reverse the saved choice).
-- Space saves the reversed choice (`preference.rs`). First it tries to remove
+- Space saves the reversed choice (`preferences.rs`), as
+  `first_run_hint_shown`. First it tries to remove
   the temporary files that saves interrupted before their rename left in the
-  climon2 home: each `monitor-preferences.json.<pid>.tmp` whose pid no process
+  climon2 home: each `monitor-preferences.toml.<pid>.tmp` whose pid no process
   runs as (`climon2_platform::process::start_time` finds none; a failed check
   keeps the file), and the one with its own pid, which only an earlier process
   with that pid can have left. Those of running processes stay: they may still
-  be saving. The new `MonitorPreferences` then goes to its own
-  `monitor-preferences.json.<pid>.tmp`, created afresh (`create_new`, mode
+  be saving. The file, edited with `toml_edit` so its comments and unknown
+  fields stay, with `version = 1` and the one changed field (a missing file
+  gets every current value), then goes to its own
+  `monitor-preferences.toml.<pid>.tmp`, created afresh (`create_new`, mode
   0600, so private under any umask) and synced, then renamed over the file.
   The preference file itself is therefore always whole, and a save interrupted
   before its rename leaves its temporary file only until a later save in the
   same climon2 home, once its process has ended. A failed save removes what it
-  wrote and shows `cannot save monitor-preferences.json: <error>` under the
-  box, which keeps the saved choice. Nothing else writes the file.
+  wrote and shows `Could not save preferences: <error>` under the box; the
+  new choice holds for the rest of the run. Nothing else writes the file.
 - A failed wait for host input, other than one a signal interrupts, and the
   end of host input (a hung-up host terminal) end the monitor through the exit
   path below with status 125: `cannot wait for host input: …` or
@@ -227,14 +237,14 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `batch_records`, `batch_bytes`, `metadata_file_bytes`, `metadata_depth`;
   `discovery.stall_ms` is not applied: an open owner question on #120). The pass deadline runs from the
   pass's start once it has reached an entry or started a probe. Opening the
-  selector requests nothing of discovery, so it can neither start a pass
+  large sessions drawer requests nothing of discovery, so it can neither start a pass
   early nor overlap one. Each batch reaches the UI thread as it is probed. It never deletes metadata.
   Invalid metadata is logged and adds no row; an incomplete pass shows
   `Discovery incomplete: <why>` under the body until a pass completes. A
   pass cannot be interrupted, and it changes nothing; only shutdown joins
   the thread, once its current pass ends (#118).
 - **The registry** (`registry.rs`) is pure and the single owner of row state,
-  keyed by machine and full session ID ([remote sessions](#remote-sessions-in-the-selector-502)): the discovery outcome and metadata, the connection
+  keyed by machine and full session ID ([remote sessions](#remote-sessions-in-the-large-sessions-drawer-502)): the discovery outcome and metadata, the connection
   status with the time the monitor entered it, the latest nonempty daemon
   title, and from its client the latest daemon status (`status-v1`: state
   and the daemon's stored change time) and the final outcome (exit code or
@@ -305,69 +315,64 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   session=<id>`, `client published`, `client failed`, `client stopped`,
   `client ended`, `client retry scheduled session=<id> delay_ms=<n>` and
   client diagnostics, content-free.
-- **The selector** (`selector.rs`, `search.rs`; #106, #113): prefix+s,
-  unless the modal key introduction is open, overlays the rows below the top
-  row above the toasts' four-row lane at the bottom of the host (owner
-  decision on #115), one cell in from each edge, with a captionless double
-  border. Its
-  first line is the search, always focused, with the host cursor at its
-  insertion point (scrolled so the cursor stays in view); a single separator
-  `╟──╢` joins the side borders below it. Then the rows the search matches,
-  in row order: each is its status, padded to the widest status of any row,
-  a space and its label, ending in `…` without splitting a wide character
-  when it does not fit (owner decision on #112); the highlighted row is
-  reversed across the list. With `monitor.show_key_hints` on, the last line
-  inside the border is the footer, `Enter: select  Esc: cancel  <prefix>
-  then ?: help` (owner decision on #113: only these three), with
-  `<prefix> then <prefix>` for Enter when Ctrl+M is the prefix and no Escape
-  hint when Ctrl+[ is, ending in `…` when too long; with hints off its row
-  goes to the list. Search, separator, footer and list each draw only while
-  the box has room, and the overlay never resizes an application.
-  It opens with an empty search on the selected session, scrolled into
-  view, or else on the first row; prefix+s while open does nothing.
-  - **Search** matches a row when every search character occurs in order in
-    its displayed status, a space and its label, both lowercased (so case
-    is ignored beyond ASCII), as `fuzzy-matcher`'s `SkimMatcherV2` finds
-    them; spaces count, scores are never used, and there is no cutoff.
+- **The large sessions drawer** (the terminal interface's
+  `drawer/large.rs`, `search.rs`; #858, replacing #106 and #113's
+  selector; docs/for-humans/behaviour/monitor/sessions-drawer.md):
+  `Ctrl+G`, prefix+g or `/` in the focused small drawer opens it over the
+  hidden or small drawer, unless the modal key introduction is open. From
+  hidden it narrows the selected session to the small drawer's width
+  first, one resize; it then covers the session at
+  `tui.chrome_dimensions.session_drawer.large` (80% by default, never less
+  than the small width) and is modal. Its first line is the search,
+  always focused, with the host cursor at its insertion point; a bright
+  black line under it; then the rows the search matches, in row order:
+  the selected row marked `▌`, each its status label (an inverted label
+  padded a space each side), its machine for a remote row and its title,
+  ending in `…` without splitting a wide character when it does not fit
+  (owner decision on #112); the highlighted row is reversed across the
+  list. With 60 cells inside, the highlighted row's annotations show right
+  of a `│`: its name in its colour and bold, or `Unnamed`, then its note
+  wrapped and cut with `…`, or `No note` (#861). A hub
+  monitor's status strip, or a refused search, takes its last line. It
+  opens with an empty search on the selected session, scrolled into view,
+  or else on the first row; `Ctrl+G` while open does nothing. Closing it
+  returns to the drawer state it was opened from; the saved state is never
+  large.
+  - **Search** matches a row when the search is an ordered subsequence of
+    its drawer search string, `search::text`: the displayed status, a
+    space, `machine: ` for a remote row, and the title, ignoring case, as
+    `fuzzy-matcher`'s `SkimMatcherV2` finds it; scores are never used.
     Typed characters insert at the cursor once their UTF-8 is complete
     (control characters, Tab included, and invalid bytes insert nothing);
     Backspace (DEL or BS) deletes before it; Left, Right, Home and End
-    (`ESC [ H`/`F`, `ESC O H`/`F`, `ESC [ 1 ~`/`4 ~`) move it. A bracketed
-    paste is inserted at its end as one line: CR, LF, CRLF and tab each one
-    space, other control characters and invalid UTF-8 discarded; it never
-    acts as keys. The search holds at most `ui.search_bytes` UTF-8 bytes: a
-    typed character or paste that would exceed them is refused whole, and
-    the footer's row (lent to it while hints are off) says `Search is
-    limited to <N> bytes` until the next key or paste.
+    move it. A bracketed paste is inserted as one line: CR, LF, CRLF and
+    tab each one space, other control characters and invalid UTF-8
+    discarded; it never acts as keys. The search holds at most
+    `ui.search_bytes` UTF-8 bytes: a typed character or paste that would
+    exceed them is refused whole, and the drawer's last line says `Search
+    is limited to <N> bytes` until the next key or paste.
   - **Highlight.** A search edit keeps a highlight that still matches,
-    otherwise highlights the first match (or nothing), and scrolls back to
-    the list's start as far as the highlight allows; clearing the search
-    never restores an older highlight. Up and Down (`ESC [ A`/`B` or
-    `ESC O A`/`B`) move it a row, PageUp and PageDown (`ESC [ 5 ~`/`6 ~`) a
-    list's height, never wrapping, scrolling to keep it in view; while
-    nothing is highlighted, each highlights the first match. Rows that
-    reorder keep the highlight on the same row; when an update removes the
-    highlighted row or it stops matching, the highlight is gone for good,
-    and Enter does nothing until the user navigates or clicks.
-  - **Mouse** (SGR reports, `mouse.rs`): a left press on a listed row only
-    highlights it; one elsewhere inside the box does nothing, and one
-    outside it cancels the selector (owner decision on #113). Each wheel
-    notch scrolls the list one row, as far as it goes, without moving the
-    highlight. Releases, motion and other buttons do nothing.
-  - **Keys** come from the input router (#109). A bare Escape closes it when
-    the next key arrives (the router has no timer); a cursor key split
-    across reads anywhere never closes it, and the key after the Escape is
-    routed once it has closed (INP-02). With Ctrl+[ as the prefix a bare
-    Escape waits as the prefix and cannot cancel (the accepted limitation).
-    Cancelling, by Escape or a click outside, changes neither the selection
-    nor control. Opening it never acquires anything. Enter (a typed CR)
-    acts on the highlighted row's condition (below, #108 and #110), and
-    forward Delete (`ESC [ 3 ~`) asks to terminate or remove it
-    ([below](#delete-in-the-selector-117)). Prefix+?
-    opens the key introduction over it, which takes every key, paste and
-    click until it closes, leaving the selector's search and highlight as
-    they were. While rows exist, nothing is selected and the selector is
-    closed, the body reads `No session selected.` above the key hint.
+    otherwise highlights the first match (or nothing). Up and Down move it
+    a row, PageUp and PageDown a list's height, Home and End to the ends,
+    never wrapping, scrolling to keep it in view; while nothing is
+    highlighted, each highlights the first match. Rows that reorder keep
+    the highlight on the same row; when an update removes the highlighted
+    row or it stops matching, the highlight is gone for good, and Enter
+    does nothing until the user navigates or clicks.
+  - **Mouse** (SGR reports, `mouse.rs`): a left click on a listed row
+    switches to it and closes the drawer; one elsewhere does nothing. Each
+    wheel notch scrolls the list one row, as far as it goes, without
+    moving the highlight.
+  - **Keys** come from the input router (#109). Escape closes it (a bare
+    Escape when the next key arrives, or at once on a kitty host); with
+    Ctrl+[ as the prefix a bare Escape waits as the prefix and cannot
+    close it. Closing changes neither the selection nor control. Enter
+    switches to the highlighted row (below, #108 and #110) and closes it;
+    forward Delete (`ESC [ 3 ~`) asks to terminate or remove the
+    highlighted row ([below](#delete-in-the-sessions-drawer-117)), the
+    drawer staying open behind the confirmation. Prefix+j closes it and
+    jumps (#114). While rows exist and nothing is selected, the body
+    reads `No session selected.` above the key hint.
 - **Exit** is the coordinated shutdown [below](#exit-and-coordinated-shutdown-118).
 
 ## Selection, control and painting (#108)
@@ -415,7 +420,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   (`Terminal::input`, which the input router checks). Painted is decided before each
   frame: true only for the selected session's terminal while nothing covers
   its canvas and the host has room, so selecting another session, opening
-  the selector or key introduction, or a too-small host closes input until a
+  the large sessions drawer or key introduction, or a too-small host closes input until a
   frame shows the restoration again. The control label ignores visibility
   (owner decision, 2026-11-14): `Controlling` once the restoration is applied
   and Ready accepted, even while the canvas is covered.
@@ -433,7 +438,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   form, since SGR 0 resets it and a host that does not know it skips the
   colon form whole). Its cursor is shown with its
   DECSCUSR shape and blink where the application left it, unless hidden, off
-  the host, scrolled out of view or covered by the selector or key
+  the host, scrolled out of view or covered by the large sessions drawer or key
   introduction; never in the top row. While its restoration is staged the
   last applied frame stays; before any, the canvas is blank. While the
   application's synchronized update (`CSI ? 2026 h`) is open, the canvas
@@ -467,18 +472,19 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   reaches the host's native scrollback.
 - **Top row** (owner decision, 2026-11-14). With a session selected,
   fixed-width slots at the right edge, each after ` | `, never move whatever
-  their values: its status as the selector shows it (Unavailable until
+  their values: its status as the large sessions drawer shows it (Unavailable until
   status reaches the monitor, #95, #107) in 18 cells, its control
   (`Acquiring`, `Restoring`, `Controlling` once its restoration is applied and ready, `Not
-  controlling`, or `Ended` once frozen) in 15, and, unless
-  `monitor.show_key_hints` is false, `<prefix> then s: sessions`. The label
+  controlling`, or `Ended` once frozen) in 15, the key mode (`Direct` or
+  `Prefixed`, #851) in 8, and, unless `tui.show_key_hints` is false,
+  `Ctrl+G: sessions` (`Ctrl+5 then G: sessions` in Prefixed mode). The label
   fills the cells they leave from the left; the latest error (a refused
   request, or the model's limit, until the next applied restoration) follows
   it after ` | ` in what the label leaves, so the error is clipped first and
   never squeezes out the label. A host narrower than the slots shows them
   from its left edge, clipped. A label that overflows its cells is
   truncated statically to end with `…` within them, never splitting a
-  wide character, and so is a selector row: nothing marquees (owner
+  wide character, and so is a sessions drawer row: nothing marquees (owner
   decision on #112, 2026-11-16). A request
   refused under a restoration since superseded is not an error; a Resize
   refused so is sent again under the current one.
@@ -507,7 +513,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   first eligible row in row order: connected, its status known and not
   final. Not-connected rows, a connected row without `status-v1`, final and
   disconnected rows are never eligible, and the own session has no row. An
-  open selector or key introduction stays open over it, its highlight
+  open large sessions drawer or key introduction stays open over it, its highlight
   unmoved. With nothing eligible then, nothing is selected, and the first
   row to become eligible later, a new arrival or a row that was still
   Starting, is selected and acquired once (owner decision, 2026-11-16).
@@ -546,7 +552,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   revoked the monitor's control on this connection, otherwise
   `This session is not controlled here.` (#400), and `Press <key> to
   take control` while a take-control key is bound and
-  `monitor.show_key_hints` is true; never its cached output. A row selected
+  `tui.show_key_hints` is true; never its cached output. A row selected
   without a connected client shows `No terminal content is available.` and its condition
   (`Starting` or `Unavailable`), unless it has retained history (#116,
   below). A connected session the monitor is acquiring, or before its first
@@ -554,7 +560,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
 - **The take-control key** (`client.take_control_key`), unprefixed, acquires
   the selected session while it shows the placeholder, and is consumed
   either way when nothing takes input, also on a host too small to show
-  the placeholder (owner decision on #110); inside the selector or key
+  the placeholder (owner decision on #110); inside the large sessions drawer or key
   introduction it does nothing, and for the ready controller it is
   ordinary input. Prefixed it is two literal bytes (#109).
 - **Automatic only once.** The monitor acquires on Enter, the take-control
@@ -687,7 +693,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `library loading slowly` in the top row's error slot; it is never aborted
   (owner decision on #120). On glibc a stalled load also holds up every new
   thread (the loader's TLS lock), so meanwhile no new client or discovery
-  probe starts, even of a loaded release; running clients, the selector and
+  probe starts, even of a loaded release; running clients, the large sessions drawer and
   exit carry on. Whether to keep threads ready for that is an open owner
   question on #120.
 - **Not yet:** `discovery.stall_ms` is not applied; mandatory identity
@@ -697,11 +703,11 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   admission; and the operating system's thread limit is met only as a
   failed thread start (Unavailable, retried passively).
 
-## Delete in the selector (#117)
+## Delete in the sessions drawer (#117)
 
 - **The confirmation** (`delete.rs`). Forward Delete (`ESC [ 3 ~`) alone,
-  never Backspace (owner decision on #117), opens it over the selector on
-  the highlighted row, unless a Delete of that row is already under way:
+  never Backspace (owner decision on #117), opens it over the sessions
+  drawer on the highlighted row, unless a Delete of that row is already under way:
   then it opens nothing, so a repeated Delete never sends a second Kill.
   It keeps that session's ID whatever the rows do. Its box, titled
   `Delete session`, centred below the top row, shows the row's label and
@@ -713,8 +719,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   nothing reaches a session, and the host cursor is hidden. Should
   discovery drop the row meanwhile (a session never connected, proven
   gone), the dialog closes. Inside it prefix+x exits the monitor, prefix+j
-  cancels it and jumps (#114), and prefix+s and prefix+? do nothing
-  (owner decision on #117). Either decision returns to the selector.
+  cancels it and jumps (#114), and `Ctrl+G` and prefix+? do nothing
+  (owner decision on #117). Either decision returns to the drawer.
   Cancelling sends nothing and never acknowledges attention (Confirmed
   2026-11-08). The key introduction lists `Del  Delete the highlighted
   session`, `Del (fn+⌫)` on macOS (owner decision on #117). The monitor's
@@ -744,7 +750,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   and nothing is persisted), and its terminal model and retained history
   are discarded; nothing else is deleted, its logs included. A selected
   row's selection falls to the row now at its place, else the one before
-  it, else none, and the open selector's highlight likewise among the
+  it, else none, and the open large sessions drawer's highlight likewise among the
   rows it lists; neither acquires anything or routes input.
 - **Short of removal.** A refused Kill ends the Delete: the row is back to
   its status with `Termination refused: <why>`, a retry it held is
@@ -771,7 +777,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   alone. A prefix pending when a paste begins reaches that target as one
   literal prefix first; with no target taking input the prefix and the
   paste are discarded. An open modal owns a paste and discards the prefix:
-  the selector's search takes the paste as one line (#113), the key
+  the large sessions drawer's search takes the paste as one line (#113), the key
   introduction discards it. A paste a modal covers part-way is cut (below),
   and the search ignores the rest of it, which it never saw begin. The supervisor submits a paste's parts as input in
   chunks of at most `transfer.chunk_bytes`, its markers in chunks of their
@@ -803,8 +809,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   selected session's canvas below the top row, within its geometry and the
   host, begins a gesture the application owns; one anywhere else (the top
   row, a margin, any report while a modal is open or nothing takes input)
-  begins a gesture the monitor keeps; while the selector is open, its
-  reports go to the selector (#113), and otherwise nowhere. Every later report of a gesture, until its release, goes to
+  begins a gesture the monitor keeps; while the large sessions drawer is open, its
+  reports go to the large sessions drawer (#113), and otherwise nowhere. Every later report of a gesture, until its release, goes to
   its owner, at the nearest application cell when it strays, or is
   discarded, with the rest of the gesture, once its owner stops taking
   input. Motion and the wheel outside a gesture go where they land. An
@@ -828,10 +834,11 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   on screen says so (owner decision on #111). Viewing, which host focus
   ends without dropping control, arrives with #114.
 - **Application focus.** A session is keyboard-focused while it is selected,
-  no modal covers it and the host has focus; every other session is not.
+  its consumer reports it `Viewed` (no modal covers it and the user's focus
+  is on its canvas) and the host has focus; every other session is not.
   Before each frame, each ready controller (Ready accepted) whose client
   opened with `focus-v1` is sent Focus for a desire it was not yet sent
-  under its current restoration: so opening the selector or the key
+  under its current restoration: so opening the large sessions drawer or the key
   introduction, switching away and the host's focus out send focus out to
   the session that had focus, closing them or the host's focus in send
   focus in, and a newly ready restoration (a grant, a hand-back, a new
@@ -857,7 +864,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   (owner decision on #114): while one of a kind is unanswered no other of
   that kind is sent, and once it is answered, accepted or refused, the
   latest desire goes if it differs from the one last sent. Toggling the
-  selector on a slow daemon so puts at most one Focus and one Set viewing
+  large sessions drawer on a slow daemon so puts at most one Focus and one Set viewing
   per session in the library's operation queue (`queues.operations`), not
   one per change, which had filled it and got typed keys refused with
   `queue_full`. The
@@ -867,7 +874,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   current control period, so the daemon never refuses it as not viewing
   while a coalesced viewing report is still held back.
 - **Acknowledgement.** Enter on a connected row, prefix+j, and closing or
-  cancelling the selector back to the selected session (Escape or a click
+  cancelling the large sessions drawer back to the selected session (Escape or a click
   outside) each defer one Acknowledge for that session. It is submitted,
   after the viewing report, once the session is viewed: an action made
   while the host is unfocused, the view scrolled back, the host too small
@@ -880,7 +887,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
 - **prefix+j.** From any screen, the connected row needing attention with
   the newest daemon change at the keypress (the lower full session ID on a
   tie); acknowledged, final, disconnected and not-connected rows never
-  qualify. It closes the selector and the key introduction, selects the
+  qualify. It closes the large sessions drawer and the key introduction, selects the
   session, acquires it only when the monitor neither controls nor is
   acquiring it, returns its view live and defers its acknowledgement. With
   none, the selection stays and `No sessions need attention` shows in the
@@ -927,7 +934,7 @@ bytes for its held copy beside the library's share
   the final outcome toast at most once per session for the whole run,
   whatever repeats or menus bring. An announcement toasts at once unless
   this monitor viewed the session when it arrived: an episode first seen
-  while viewed toasts once a menu (the selector or the key introduction)
+  while viewed toasts once a menu (the large sessions drawer or the key introduction)
   opens, while it still needs attention, and every frame with a menu open
   makes such episodes eligible; a final outcome learned while viewed never
   toasts. Another client's or monitor's viewing suppresses nothing.
@@ -936,10 +943,10 @@ bytes for its held copy beside the library's share
   list` toast after them, which every later one joins until it shows
   (owner decision on #115). Nothing fails a connection.
 - **Appearance.** One toast shows at a time, flush with the host's
-  bottom-right corner inside the four bottom rows the selector leaves free:
+  bottom-right corner inside the four bottom rows the large sessions drawer leaves free:
   a yellow single-line border around the session's label, as the row showed
   it when the toast was queued, after one blank cell, and, on a
-  needs-attention toast while `monitor.show_key_hints` is on, a row
+  needs-attention toast while `tui.show_key_hints` is on, a row
   `<prefix> then j: jump to attention`; each line ends in `…` when it does
   not fit. It is as wide as its widest line plus four cells, at most 40% of
   the host's width; a toast that has no room for one cell of text and its
@@ -963,11 +970,12 @@ bytes for its held copy beside the library's share
   waits until it has gone, yet keys still reach the session. A mouse report
   outside any gesture that lands on a toast is the toast's; a gesture begun
   before a toast appeared keeps its target over it through its release.
-- **Bell.** With `monitor.bell` on (the default), one BEL follows the frame
-  that first shows each toast's full title, once written, the overflow toast
-  included; never per frame, redraw, resize or coalesced announcement, and
-  never for a toast dismissed before its title showed. With it off only the
-  BEL is skipped.
+- **Bell.** With the saved `bell` preference on (the default), one BEL
+  follows the frame that first shows each toast's full title, once written,
+  the overflow toast included; never per frame, redraw, resize or coalesced
+  announcement, and never for a toast dismissed before its title showed. With
+  it off only the BEL is skipped: the library emits `Event::Bell` regardless
+  and the terminal interface does not ring it.
 
 ## Memory accounting, bounded history and cadence (#119)
 
@@ -999,7 +1007,7 @@ bytes for its held copy beside the library's share
   frames a second: a frame not due is skipped, never queued, and a later
   step paints the scene as it is then, so obsolete animation frames are
   dropped. A host read paints at once, as do a revealed canvas and a
-  resize, so input, the selector and exit never wait for the cadence; every
+  resize, so input, the large sessions drawer and exit never wait for the cadence; every
   frame counts toward it.
 - **Bounded history** (`pressure.rs`, `lib.rs`). After each turn, each
   session's history (what its model holds beyond its current model) is
@@ -1072,26 +1080,32 @@ Prefix+x and the catchable SIGINT, SIGTERM and SIGHUP take one path
 
 Each kind of evidence is kept on its own and logged per instance, content
 free (`client shutdown evidence session=<id> leave=… detached=… closed=…
-failed=… workers=… released=… destroyed=… joined=…`): the daemon's answer
-to Leave and whether it detached an attachment, connection closure and the
-client outcome from the library's terminal evidence, worker cleanup from
-run's report, handle release, destroy and the owner thread's join. None
-stands in for another.
+failed=… ended_by_relay=… workers=… released=… destroyed=… joined=…`): the
+daemon's answer to Leave and whether it detached an attachment, connection
+closure and the client outcome from the library's terminal evidence,
+whether the relay ended a relay session's link on purpose, worker cleanup
+from run's report, handle release, destroy and the owner thread's join.
+None stands in for another.
 
 **Exit statuses.** The monitor never returns a session's own exit status.
 
 - **0** after prefix+x, and **128 + signal** (130, 143, 129) after a
   catchable signal, only when every current Leave is confirmed or not
   required, every instance is cleaned up and joined, and the host is
-  restored. A session's command failing, a client error resolved on its
-  row and an earlier loss whose instance is already cleaned up do not
-  fail it.
+  restored. A relay session whose link the relay ended on purpose (a cut,
+  a forget, or a new pairing that replaces this hub monitor) needs no
+  Leave confirmation, even when the monitor hears of it only after
+  shutdown has begun: it knows why the session is over (owner decision on
+  #947, 2026-12-12; "Driving remote sessions", below). A session's
+  command failing, a client error resolved on its row and an earlier loss
+  whose instance is already cleaned up do not fail it.
 - **125**, the climon2 error code, with one diagnostic after the host is
   restored: a render, host input or host output failure (which also takes
   this path), and a client whose connection may have been active when
   shutdown began but whose Leave was rejected, failed or lost, whose client
   failed, or that ended with no terminal evidence: `monitor shutdown
-  unconfirmed: session <id>: <what>`.
+  unconfirmed: session <id>: <what>`. A link that times out, is lost or
+  ends any other way still leaves its sessions' Leave unconfirmed.
 - **125 by fail-stop** when cleanup cannot be confirmed: an instance not
   cleaned up and joined by the deadline, one whose worker cleanup or
   destroy failed (now or earlier in the run), a release load or discovery
@@ -1138,34 +1152,35 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Top row, nothing selected | `No session selected` | `screen.rs` |
 | Body, no rows | `No sessions to show.` | `screen.rs` |
 | Body, rows but nothing selected | `No session selected.` | `screen.rs` |
-| Body, key hint | `Press <prefix> then x to exit.` | `screen.rs` |
+| Body, key hint | `Press <exit key> to exit.` (`Press Ctrl+5 then X to exit.` by default) | `screen.rs` |
 | Body, startup progress while the initial collection lasts (#266, owner wording 2026-11-16) | `Connecting to <N> sessions (<M> ready)`; for one, `Connecting to 1 session (<M> ready)` | `initial.rs` |
 | Body, incomplete discovery pass | `Discovery incomplete: the pass deadline passed`, `Discovery incomplete: cannot list sessions: <error>` | `lib.rs`, `screen.rs` |
 | Body, or the top row's error slot with a row selected: initial collection ended with sessions still starting (#266) | `Discovery incomplete: some sessions are still starting` | `screen.rs` |
 | Host too small | `Terminal too small` | `screen.rs` |
-| Placeholder | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400), then `Press <key> to take control` | `screen.rs` |
+| Annotations editor, a command opening it on a host under 5 rows (#861) | `Host too small`, as the palette's reason and as the notice toast when the host shrinks under it | `command.rs`, `../climon2-monitor-tui/src/interface/annotations.rs` |
+| Annotations editor messages (#861) | `Names are at most 64 characters`, `Notes are at most 4096 bytes`, `Changed on another monitor`, `Not saved. Esc again discards it`, `<Name, Colour or Note> not saved: <why>`, `Not connected: changes not saved` | `../climon2-monitor-tui/src/annotations/mod.rs` |
+| Annotations editor read-only reasons (#861) | `This session's daemon cannot store a name, colour or note.`, `The session has ended`, `Not connected` | `annotations.rs` |
+| Large sessions drawer annotations pane (#861) | `Unnamed`, `No note` | `../climon2-monitor-tui/src/drawer/large/draw.rs` |
+| Placeholder | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400), then `Press <key> to take control` (`Press T to take control` by default) | `screen.rs` |
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
-| Selector machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
+| Large sessions drawer machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
 | Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Relay full` (#708), `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
-| Selector status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Selector status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
+| Large sessions drawer status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
+| Large sessions drawer status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
 | Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
 | Canvas, above the oldest history row kept once older rows were discarded (#112; the glossary's truncation notice, owner decision 2026-11-16) | `[climon2: older session scrollback was discarded]` | `screen.rs` |
-| Top-row label or selector row that overflows its cells (#112, owner decision 2026-11-16) | `<text, truncated>…` | `registry.rs` |
+| Top-row label or sessions drawer row that overflows its cells (#112, owner decision 2026-11-16) | `<text, truncated>…` | `registry.rs` |
 | Top row's error slot: a paste the input queue refused partway (#111, owner decision 2026-11-16) | `Paste truncated` | `terminal.rs` |
-| Selector footer, key hints on (#113, owner decision: only select, cancel and help) | `Enter: select  Esc: cancel  <prefix> then ?: help`; with Ctrl+[ as the prefix `Enter: select  <prefix> then ?: help`; with Ctrl+M as the prefix `<prefix> then <prefix>: select  Esc: cancel  <prefix> then ?: help` | `selector.rs` |
-| Key introduction (#105; prefix+j by owner decision on #114; prefix+l, #474, item 1; prefix+c, #476) | `<prefix> then x  Exit the monitor`, `<prefix> then s  Open the session list`, `<prefix> then j  Jump to the session that needs attention`, `<prefix> then l  Open the links dialog`, `<prefix> then c  Send the session's last copy to your clipboard`, `<prefix> then ?  Show this dialog`, `<key>  Take control of the session` when the take-control key is enabled, `[ ] Don't show again (Space)` (`[x]` once saved), `Continue (Enter)`, titled `Keys` | `keys.rs`, `introduction.rs` |
-| Key introduction, the selector's keys (#113, owner decision: help lists what the footer leaves out) | `In the session list:`, `Type or paste  Search by status, machine and title`, `Left, Right, Home, End, Backspace  Edit the search`, `Up, Down, PageUp, PageDown  Move the highlight`, `Enter  Select the highlighted session` (`<prefix> then <prefix>  …` with Ctrl+M as the prefix), `Esc  Cancel` (left out with Ctrl+[ as the prefix), `Click a row  Highlight it`, `Click outside  Cancel`, `Wheel  Scroll the list`, then `In the links dialog:`, `p Pair  d Disconnect  r Reconnect`, `e Edit  Del Forget  Esc Close` (the prefix twice for close with Escape as the prefix) | `selector.rs`, `links/draw.rs` |
-| Selector footer's row, search refused for its length (#113) | `Search is limited to <N> bytes` | `selector.rs` |
-| Selector rows and footer too long for the box (#113, owner decision on #112) | the text that fits, then `…` | `selector.rs` |
+| Key introduction (#105; listed from the command registry since #851) | `<keys>  <command name>` for each command offered with a key that works everywhere, its keys spelled for the key mode and joined by `, ` (`Ctrl+G, Ctrl+5 then G  Open sessions list`), then `<key>  Take control`, `[ ] Don't show again (Space)` (`[x]` once saved), `Continue (Enter)`, titled `Keys` | `introduction.rs` |
+| The large sessions drawer's last line, search refused for its length (#113, #858) | `Search is limited to <N> bytes` | `drawer/large/draw.rs` |
+| Sessions drawer rows too long for the drawer (#113, owner decision on #112) | the text that fits, then `…` | `drawer/draw.rs`, `drawer/large/draw.rs` |
 | Top row's error slot, or the body with nothing selected, for 3 seconds after prefix+j finds no session (#114, owner decision 2026-11-16) | `No sessions need attention` | `attention.rs` |
-| Toast, a needs-attention toast's hint row while key hints are on (#115) | `<prefix> then j: jump to attention` | `lib.rs` |
 | Toast standing for those a full queue left out (#115, owner wording 2026-11-16) | `More events occurred. Check sessions list` | `toast.rs` |
-| Toast for a clipboard copy (#476, owner wording 2026-11-29, split over the title and hint rows) | `<label>: copied <size>` over `<prefix> then c sends it to your clipboard` (the active session) or `select it and press <prefix> then c` (another); `<label>: copy too large to offer (over 64 KiB)` over `the previous copy is still available` when one is held | `clipboard.rs` |
-| Top row's error slot, or the body with nothing selected, for 3 seconds after prefix+c sent a copy (#476) | `Sent to your terminal's clipboard` | `clipboard.rs` |
+| Toast for a clipboard copy (#476, owner wording 2026-11-29; no key hint since #851) | `<label>: copied <size>`; `<label>: copy too large to offer (over 64 KiB)` over `the previous copy is still available` when one is held | `clipboard.rs` |
+| Top row's error slot, or the body with nothing selected, for 3 seconds after the copy command, `Ctrl+Y`, sent a copy (#476, #851) | `Sent to your terminal's clipboard` | `clipboard.rs` |
 | Over a not-connected row's retained history or its no-content state while a passive retry is scheduled or running (#116) | `Reconnecting...` | `screen.rs` |
 | Over the same once recovery is permanently rejected (#116) | `Not reconnecting: <diagnostic>` | `screen.rs` |
 | Over the same, and in the top row's error slot, once discovery proved the session's daemon gone (#116, owner decision 2026-11-16) | `Session no longer exists` | `screen.rs` |
@@ -1182,7 +1197,6 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Delete confirmation (#117, owner decision: Cancel first and focused) | titled `Delete session`; the row's label and status; `[ Cancel ]`, `[ Terminate and remove ]`, or `[ Remove ]` for a final or gone session | `delete.rs` |
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
-| Key introduction, Delete (#117, owner decision: fn+⌫ on macOS) | `Del  Delete the highlighted session`; on macOS `Del (fn+⌫)  Delete the highlighted session` | `selector.rs` |
 | Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's key bar (#474, item 4) | `p Pair` (`p Pair again` for a relay that forgot this monitor), `d Disconnect`, `r Reconnect`, `e Edit`, `Del Forget` (`Del (fn+⌫) Forget` on macOS), `Esc Close` (`<prefix> then <prefix> Close` with Ctrl+[ as the prefix), each only while it applies | the terminal interface's `links/draw.rs` |
@@ -1281,7 +1295,7 @@ and 9).
 `tests/forget.rs` and `tests/pair.rs` drive these against relays built from
 the link code; the Pair layer is in `climon2-e2e/tests/forget.rs`.
 
-## Remote sessions in the selector (#502)
+## Remote sessions in the large sessions drawer (#502)
 
 A hub monitor lists the sessions each relay advertises beside its local
 ones ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md);
@@ -1315,10 +1329,10 @@ Unix only, like the link seams.
   since the monitor first heard the refusal, until a link is established
   again.
 - **Machine column.** While the monitor remembers at least one relay, each
-  row's `View::machine` is `local` or the relay's name, the selector draws it
+  row's `View::machine` is `local` or the relay's name, the large sessions drawer draws it
   between status and title, as wide as the widest, and search matches the
   status, the machine, then the title. A monitor that remembers no relay
-  has no column, so its selector is unchanged.
+  has no column, so its drawer is unchanged.
 
 `tests/remote.rs` drives the library against relays made from the link code
 on loopback; the Pair layer is in `climon2-e2e/tests/remote.rs`, and
@@ -1373,7 +1387,13 @@ client is the client-instance interface's other adapter.
   unreturned run or unjoined thread, so a relay that withholds its answer
   delays the exit by the deadline at most and never makes it a fail-stop.
 - **Link loss.** When a link connection ends, every stream of it ends as a
-  lost connection that proves nothing of its Leave, and is not retried. A
+  lost connection that proves nothing of its Leave, and is not retried.
+  When the relay ended it on purpose, with a Close for a cut, a forget
+  (`not paired`) or a replacing pairing, the hub monitor knows why: each
+  stream's connection is closed, its client stopped rather than failed,
+  and its Leave, though unknown, needs no confirmation at exit (owner
+  decision on #947, 2026-12-12). Any other end, a Close or none, is a
+  loss that fails an exit already under way. A
   new link connection stops the supervisor retrying that relay's sessions;
   each one its fresh snapshot advertises starts again in the next
   generation, on stream 1 of the new connection.
@@ -1457,7 +1477,7 @@ silence threshold, both fixed by link revision 1, and redials by itself
   `Recovery::Rejected` with why. Input typed and a Kill sent during the gap
   are never replayed. Every row without a final outcome says why its
   relay is down, `Upgrade` for one sharing no link revision (#508), until a
-  link is established again ([below](#link-state-in-the-selector-511)).
+  link is established again ([below](#link-state-in-the-large-sessions-drawer-511)).
   The monitor log records changes of link state, not every dial (#515;
   resolution #479, R14-15): a link established, with its link revision,
   the release the relay stated and how many dials it took; a link ended
@@ -1517,7 +1537,7 @@ gap is not seen, and control is taken back (owner decision, 2026-11-28).
 Local sessions never take part. `tests/streams.rs` proves LOSS-06 through
 the library; the Pair layer is in `climon2-e2e/tests/loss.rs`.
 
-## Link state in the selector (#511)
+## Link state in the large sessions drawer (#511)
 
 A down relay's rows say why, a status strip says what happens next, and a
 selected down row opens read-only with the reason (the selector resolution
@@ -1540,9 +1560,8 @@ of #199, items 2 to 6).
   relay whose link is down it names the relay, the reason and what happens
   next, the next attempt counted in whole seconds rounded up on the links'
   clock; otherwise it marks each remembered relay, filled while linked.
-  The terminal interface draws it on the row above the footer, or on the
-  selector's last row without key hints; the footer has the first claim on
-  a box too small for both. A monitor that holds no relay's link has no
+  The terminal interface draws it on the large sessions drawer's last
+  line, which a refused search's message takes until the next key (#858). A monitor that holds no relay's link has no
   strip, unless another monitor holds the home's links (#513).
 - **Selecting a down row.** It opens read-only as a disconnected row does
   (#116): under `Reconnecting...` while its relay is redialled, otherwise
@@ -1550,7 +1569,7 @@ of #199, items 2 to 6).
   and its error slot `<relay>: <why>`.
 - **Names** (SEL-08). A relay's name defaults to the host name it suggests
   inside the encrypted pairing; the name the user gives it lives in
-  `relays.json` and never crosses the link. The selector gains no link
+  `relays.json` and never crosses the link. The large sessions drawer gains no link
   action (SEL-09).
 - **Dialling** (owner decision on #512, 2026-11-29). From the start, for
   each relay the monitor dials then (not a disconnected one, nor one that
@@ -1566,7 +1585,7 @@ of #199, items 2 to 6).
 `tests/link_state.rs` drives each reason, the strip's countdown on a
 hand-moved clock and a selected down row through the library;
 `src/down.rs`, `src/redial.rs` and `src/registry.rs` hold their pure
-supplements, and the terminal interface's `selector.rs` the strip's row.
+supplements, and the terminal interface's `drawer/large/draw.rs` the strip's row.
 The Monitor and Fault layers of SEL-05 to SEL-09 are in
 `climon2-e2e/tests/link_state.rs`, and SEL-08's Link layer in
 `climon2-link`'s `tests/pairing.rs` and `tests/handshake.rs`.
@@ -1804,6 +1823,197 @@ PAIR-04 and PAIR-09, REV-05 and LOSS-08 are in
 `climon2-e2e/tests/links_dialog.rs`, HOS-01's dialog part in
 `climon2-e2e/tests/hostile.rs`.
 
+## Seams for the redesigned TUI (#618): decided, not yet built
+
+The redesigned terminal interface ([`docs/tui/`](../../docs/tui/README.md))
+needs more from this library than the interface above offers. The owner
+decided each seam below on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618));
+each says under its heading whether it is built. Until one is, the sections
+above describe the code, and its names are the contract's words, not final
+Rust identifiers.
+[ADR 0011's amendment](../../docs/adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10)
+records which of them move work across the seam, and
+[Integrating a new design](../../docs/tui/monitor-ui.md#integrating-a-new-design)
+gives the terminal interface's side.
+
+### Presence
+
+Status: built (#847).
+
+`Consumer::presence()` reports a `Presence` for the selected session, one of
+three; it replaced `Consumer::covered()`:
+
+| Presence | Means | Viewing | The application | Toasts | History |
+|---|---|---|---|---|---|
+| `Covered` | Something modal hides the canvas | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Glanced` | The canvas is painted and input readiness is open, but the user's focus is elsewhere in the monitor | Not viewed | Gets focus-out | Eligible, as under a menu today | Available |
+| `Viewed` | The canvas has the user's focus | Viewed when painted, as today | Focus follows the host | As today | Available |
+
+`covered()` decided covering, focus, viewing, toast eligibility and history
+at once and could not say "shown but not focused"; `Glanced` is that state.
+A change of presence still drops a pending prefix. A toast over the canvas
+keeps the session from being viewed whatever the presence. `Covered` keeps
+what `covered()` did: the session takes no input, a paste it covers
+part-way is cut, a deferred acknowledgement is cancelled, and
+`Monitor::history` offers nothing, so a wheel notch under a modal scrolls
+nothing. Its "Available" means the library keeps the history, not that it
+is offered while covered. Under `Glanced` a deferred acknowledgement waits
+for the session to be viewed instead of being cancelled. `tests/presence.rs`
+drives the `Glanced` rules through a relay that plays the session's client.
+
+### Status state values
+
+Status: built (#848).
+
+Each row (`View::state`) and the selected `Session` (`Session::state`) carry,
+beside the status label, a closed state value, `SessionState`: one of the
+states `ST-01` to `ST-20` of
+[session status](../../docs/for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them),
+the link-down states and `Terminating` and `Removing` (Delete) included. A
+relay's links dialog row (`RelayView::value`) carries one too, `Pair again`
+included, and none while it is `Linked`. A row of a relay that is not
+dialled is `LinkDisconnected` (ST-15), apart from a local session's
+`Disconnected` (ST-11), though both read `Disconnected`. The library keeps
+the label text, which it writes from the state, and decides the state; the
+consumer's theme maps the state to a colour and style. A consumer never
+parses a label.
+
+### Toasts
+
+Status: built (#859) in `src/toast.rs`: `Toast` carries a `Kind` and its
+session, `Action::Toast` takes `Toasting::Notice` and `Toasting::Requeue`,
+and `Inputs::toasts` gives the timings.
+
+- **Kind and session.** Each toast carries a kind, one of `attention`,
+  `failed`, `succeeded`, `copy`, `overflow`, `notice` and `hint`, and the
+  session it is about, if any. The consumer reads that session's name, colour
+  and machine from its row, and picks the border colour from the kind.
+- **Notices.** A new action raises a toast that is about no session, with a
+  kind and its text: the first-run toast, `Drawers hidden`, `Bell on` and the
+  rest of
+  [Toasts not about a session](../../docs/for-humans/behaviour/monitor/toasts.md#toasts-not-about-a-session).
+  They share the one queue and count towards the overflow toast. A notice
+  with the same kind and text as one already queued or showing is dropped.
+- **Layout requeue.** A new action reports a layout change that erased the
+  showing toast because it no longer fits or has no clear spot. The library
+  puts that toast back at the front of the queue, to show again in full later,
+  and does not ring the bell for it a second time (TST-04).
+- **Timings.** The draw, hold, fade and erase durations come in `Inputs`, from
+  the consumer; the terminal interface passes its `tui.animation_ms` values.
+  The library keeps the schedule, the hold from the first frame showing the
+  full title, and dismissal.
+- **No key hints.** Built (#851): the library builds no hint text that
+  names a key, such as `{prefix} then j: jump to attention` and the
+  clipboard toast's `then c`; hints, where a design shows them, are the
+  consumer's.
+
+### The bell
+
+Status: built (#849).
+
+The library emits `Event::Bell` for every toast that rings, under the rules
+of [The bell](../../docs/for-humans/behaviour/monitor/toasts.md#the-bell),
+whatever the user's choice. The consumer rings it or not, by its saved
+"Toggle bell" choice. The library no longer reads `monitor.bell`, and the
+setting leaves the configuration file with no compatibility path, since no
+release has shipped it.
+
+### Command registry
+
+Status: built (#851) in `src/command.rs` and `src/command/keymap.rs`;
+`keybindings.toml` is loaded, checked and saved by `Bindings` in
+`src/command/bindings.rs` (#853), which also checks a key the key
+bindings screen captures and names the keys it marks.
+
+The library owns the table of
+[commands](../../docs/for-humans/behaviour/monitor/keys.md#terms) that both
+the terminal interface and the planned web monitor use.
+
+- **Key value.** A device-neutral key: a key plus any of Ctrl, Alt and Shift,
+  with the text form `keybindings.toml` and the `tui.keys.bindings` setting
+  use, parsed and written here. Each consumer decodes its own device into it:
+  the terminal interface from crossterm, the web monitor from
+  `KeyboardEvent`.
+- **Two closed command sets.** Every command has a stable ID, a name and
+  default keys for each [key mode](../../docs/for-humans/behaviour/monitor/keys.md#key-modes),
+  Direct and Prefixed. *Library commands* map to an `Action` through `act()`.
+  *Consumer commands* are the palette, the drawer toggles, chrome, hide all,
+  the bell and the key bindings screen; a consumer handles every one of them
+  in an exhaustive match, so a new consumer command fails each consumer's
+  build until it is handled. A consumer that cannot offer one shows it as
+  unavailable.
+- **Bindings.** The library loads `<climon2 home>/keybindings.toml` and the
+  `tui.keys.bindings` setting over the defaults, and reports each key's
+  source (`default`, `settings` or `saved`).
+- **Pure resolver.** Given the key mode, whether a prefix is pending, and a
+  key, the resolver answers one of: run a command, send to the session, or
+  await the next key. It keeps no state; the consumer keeps the router's
+  state, Escape classification and its own timeouts.
+- **Availability.** From its own state and a context the consumer gives (the
+  open modal element, if any, whether the sessions drawer has focus, and the
+  highlighted row), the library says whether each command can run and, if
+  not, why (`No session selected`). It applies "only exit and the attention
+  jump under a modal element"
+  ([Commands while a modal element is open](../../docs/for-humans/behaviour/monitor/keys.md#commands-while-a-modal-element-is-open)).
+- **KEY-05 target.** A session command acts on the highlighted row while the
+  sessions drawer has focus and on the selected session otherwise; the
+  library resolves that target from the same context.
+
+### Matching and the drawer search string
+
+Status: the matcher is built (#852) as `search::matched`, which the
+session search and the command palette's `command::ranked` use; the drawer
+search string is built (#858) as `search::text`, with the name since #861.
+
+`Search::matches` (a yes or no over `status machine label`) becomes a scored,
+ordered-subsequence matcher over any string, ignoring case, that both the
+command palette and the sessions drawer use. The library also builds each
+row's drawer search string: `status name • title` for a local session and
+`status machine: name • title` for a remote one, matching its label from
+#838 (DRW-06). Scores never reorder the drawer's rows; the palette sorts by
+them.
+
+### Annotations
+
+Status: built for local sessions (#861); remote sessions over links are
+[#862](https://github.com/jackgeek/climon2/issues/862).
+
+[Annotations](../../GLOSSARY.md#annotations), a session's name, colour and
+note, are on `View` and `Session`. `Action::Annotate` sets some or all of
+them (a partial set): `annotations::Store` (`src/annotations.rs`) keeps each
+session's values from its `annotations-v1` records and the saves under way,
+and `monitor/annotating.rs` sends a save as `Request::Annotate` or refuses it
+at once. `Event::Annotations` reports the result of a save
+(`Annotated::Saved`) and a change made on another monitor
+(`Annotated::Elsewhere`, naming the fields): a record that matches a save
+under way is the monitor's own and raises nothing. When annotations cannot
+be set, `Monitor::annotatable` gives the read-only reason
+(`annotations::ReadOnly`): the session's daemon lacks `annotations-v1`, the
+session has ended, or it is not connected. A local client asks for
+`annotations-v1` when it opens (`owner::LOCAL_OPTIONAL`); a relay does not
+yet carry it, so a remote session is read-only as its daemon's would be
+until [#862](https://github.com/jackgeek/climon2/issues/862).
+
+The terminal interface's editor (`../climon2-monitor-tui/src/annotations/`)
+keeps one draft, of the focused field, and its value at focus time for
+Revert field; it sends only that field, only when it differs from the value
+stored, when the focus leaves it or the editor closes. A failed save brings
+the focus back to its field with its draft; Escape then warns once before it
+discards. `screen/editing.rs` grows the status drawer, or opens below the
+status bar, for the host's size and chrome, and
+`interface/annotations.rs` runs its commands, keys, clicks and saves, and
+closes it when the host shrinks under 5 rows.
+
+### What stays out of the library
+
+Status: decided.
+
+Preferences (`monitor-preferences.toml`, the palette's recent list),
+animation, layers and the compositor, frame pacing, when to send `Resize`, and
+the canvas origin offset a drawer causes all stay in the terminal interface.
+`climon2-core` parses the `tui` section, `tui.theme` included, into a typed
+value that only the terminal interface reads.
+
 ## Specification mapping
 
 Monitor-layer tests drive the installed product from `climon2-e2e`'s
@@ -1815,10 +2025,9 @@ library through its own interface.
 |---|---|
 | ENT-01 (Monitor): `c2 monitor` and `c2 m` open the same installed monitor; top row, empty state, exact host modes; prefix+x exits 0 with the host released, the prefix read alone | `installed_monitor_and_m_open_the_same_monitor` (e2e) |
 | INP-01 (Monitor): configured prefix hint and exit; null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits | `installed_monitor_hints_and_exits_with_the_configured_prefix` (e2e) |
-| INP-01 (Monitor): null escape prefix and invalid keys refused before terminal changes | `installed_monitor_refuses_a_null_escape_prefix_and_invalid_keys` (e2e) |
+| INP-01 (Monitor): an escape prefix turned off and invalid keys refused before terminal changes | `installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys` (e2e) |
 | INP-01 (Monitor: takeover, #187): the placeholder names the configured take-control key, which takes control back | `the_placeholder_names_the_configured_take_control_key` (e2e) |
-| INP-01 (Monitor: takeover, #187): with a null take-control key the placeholder shows only its first line; the selector still takes control back | `without_a_take_control_key_the_placeholder_shows_only_its_first_line` (e2e) |
-| CFG-01 (Monitor): unreadable and malformed JSONC, null, wrong type, duplicate, overflow, out-of-range and inconsistent settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
+| CFG-01 and SET-01 (Monitor): unreadable and malformed TOML, wrong type, repeated key, overflow, out-of-range and inconsistent settings and bad `tui` settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
 | CFG-01 (Monitor): limits one byte short of the monitor's parser and one 500x200 session's current model and recent page (total), of the model and page (client budget) or of its recent page (history total, then per-session history budget) each refused with one diagnostic naming that limit and 125 before terminal changes; at those limits the monitor opens and prefix+x exits 0 (#167) | `installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model` (e2e) |
 | CFG-01 (Monitor): `show_key_hints` false hides the empty state's hint, prefix+x still exits; unknown and unrelated settings ignored | `installed_monitor_without_key_hints_shows_none_and_still_exits` (e2e) |
 | CFG-01 (Monitor): no live reload: after an edit, a repaint keeps the started settings and the edited prefix does not act | `editing_the_configuration_while_the_monitor_runs_changes_nothing` (e2e) |
@@ -1836,12 +2045,12 @@ library through its own interface.
 | DSC-03 (Monitor, including its selection case), empty start (confirmed 2026-11-08), CTL-01 (Monitor), COM-01 (Monitor), LIB-01 (Monitor, Linux maps), HDL-01 (Monitor rows): sessions created after an empty start appear unasked, one passive client and library log each, reused across passes; the first eligible arrival is the one-time initial selection, acquired, and a later arrival neither moves it nor is acquired; the daemon's Idle status, never a fabricated one; titles and command fallback; exactly the version's `libclimon2_client.so` | `sessions_appear_as_they_are_created_each_with_one_passive_client` (e2e) |
 | DSC-04 (Monitor, Fault): malformed and oversized metadata, mismatched hello, silent probe, inaccessible discovery, uncertain disappearance; no metadata deleted, no client torn down; a stale session nobody knew adds no row and gets no client (owner decision on #106); DSC-01 confirmed exclusion: with only not-connected rows and a connected row without `status-v1`, nothing is selected (#266) | `uncertain_discovery_is_explicit_and_never_deletes_metadata_or_clients` (e2e) |
 | DSC-01 (Monitor, start order): bounded starts newest created first, ascending ID ties, each after the previous one failed, as the fake daemons heard them | `clients_start_one_at_a_time_newest_first_with_ascending_id_ties` (e2e) |
-| DSC-03 (Monitor, cadence): immediate first pass, each later pass a second after the previous one ended, no overlap, the selector opened during a pass | `discovery_passes_start_a_second_after_the_previous_one_ends_without_overlap` (e2e) |
+| DSC-03 (Monitor, cadence): immediate first pass, each later pass a second after the previous one ended, no overlap, the large sessions drawer opened during a pass | `discovery_passes_start_a_second_after_the_previous_one_ends_without_overlap` (e2e) |
 | Client supervisor (Fault), LIB-05 (Monitor, Fault): a failed notification lookup, a run failing without terminal evidence, or a failed drain ends that instance cleanly (deliveries and handles released, destroyed) and frees its start slot | `a_failed_notification_lookup_ends_its_client_cleanly_and_frees_its_start_slot`, `a_failed_run_without_terminal_evidence_ends_its_client_cleanly_and_frees_its_start_slot`, `a_failed_drain_ends_its_client_cleanly_and_frees_its_start_slot` (`src/supervisor.rs`) |
 | Client supervisor (Fault), EXT-02 (Fault, #118): exit lasts until `deadlines.shutdown_ms` and no longer, apart from the 200 ms handover grace while the supervisor's report is late (#455), says whom it waits for, logs any client it could not confirm, and never destroys or claims an instance with unreleased handles; a refused release is loaded once and its sessions are Unavailable | `exit_is_bounded_and_never_destroys_an_instance_with_unreleased_handles`, `a_round_waits_no_further_than_the_shutdown_deadline`, `draining_stops_at_the_shutdown_deadline`, `a_flood_does_not_starve_the_shutdown_command`, `many_floods_still_let_the_exit_be_read_within_about_a_tick`, `a_flood_does_not_starve_a_busy_instance_after_it`, `an_idle_instance_is_drained_once_a_round`, `a_refused_release_is_loaded_once_and_its_sessions_are_unavailable` (`src/supervisor.rs`), `only_a_missing_report_is_waited_for_past_a_tick` (`src/monitor.rs`) |
 | EXT-01 (Monitor, Fault; #118): one shutdown asks passive, partially started, failing, stalled and unreleasable instances at once; each kind of evidence (Leave, client outcome, closure, worker cleanup, release, destroy, join) proven alone; a lost Leave fails the exit, unconfirmed cleanup fail-stops it, naming exactly what; an instance published only once shutdown has begun is asked before that round's poll, and a flooding instance starves no other (#462) | `shutdown_asks_every_instance_at_once_and_proves_each_kind_of_evidence_alone`, `an_instance_published_during_shutdown_is_asked_before_the_poll`, `a_flood_in_shutdown_does_not_starve_another_instance` (`src/supervisor.rs`) |
 | EXT-02 and LIB-06 (Fault, #118): a release load still running at the deadline is reported unfinished, never joined | `a_load_unfinished_at_the_deadline_is_reported_and_never_joined` (`src/supervisor.rs`) |
-| EXT-01, EXT-02, EXT-04 and LIB-06 (pure supplements, #118): the verdict over separate evidence (clean, failed, fail-stop) and its diagnostic; Leave codes; terminal evidence and run reports read each kind alone; an earlier failure leads the diagnostic; the exit screen's count | `confirmed_or_unneeded_leaves_with_complete_cleanup_are_clean`, `an_unconfirmed_current_leave_fails_the_exit_naming_it`, `unconfirmed_cleanup_or_unfinished_work_is_a_fail_stop_naming_each_piece` (`src/shutdown.rs`), `leave_codes_read_as_their_leave`, `terminal_evidence_proves_each_kind_of_departure_evidence_alone`, `only_a_successful_run_or_a_complete_report_confirms_worker_cleanup` (`../climon2-embed/src/instance.rs`), `a_shutdown_failure_follows_any_earlier_failure` (`../climon2-monitor-tui/src/lib.rs`), `the_exit_screen_counts_the_sessions_it_waits_for` (`../climon2-monitor-tui/src/screen.rs`) |
+| EXT-01, EXT-02, EXT-04 and LIB-06 (pure supplements, #118): the verdict over separate evidence (clean, failed, fail-stop) and its diagnostic; Leave codes; terminal evidence and run reports read each kind alone; an earlier failure leads the diagnostic; the exit screen's count | `confirmed_or_unneeded_leaves_with_complete_cleanup_are_clean`, `an_unconfirmed_current_leave_fails_the_exit_naming_it`, `unconfirmed_cleanup_or_unfinished_work_is_a_fail_stop_naming_each_piece`, `a_link_the_relay_ended_excuses_only_its_unknown_leave`, `the_evidence_log_says_each_kind_alone_and_whether_the_relay_ended_the_link` (`src/shutdown.rs`), `a_link_the_relay_ends_on_purpose_just_after_shutdown_begins_leaves_cleanly` (`src/relayed.rs`), `leave_codes_read_as_their_leave`, `terminal_evidence_proves_each_kind_of_departure_evidence_alone`, `only_a_successful_run_or_a_complete_report_confirms_worker_cleanup` (`../climon2-embed/src/instance.rs`), `a_shutdown_failure_follows_any_earlier_failure` (`../climon2-monitor-tui/src/lib.rs`), `the_exit_screen_counts_the_sessions_it_waits_for` (`../climon2-monitor-tui/src/screen/mod.rs`) |
 | EXT-01, EXT-03 (orderly exit) and EXT-04 (Monitor, #118): prefix+x leaves a passive and a controlling client on one path, each kind of evidence logged alone, the controlling Leave detaching; exit 0 with the host restored and cleared, nothing printed, though the command never exits 0 | `exit_leaves_every_client_and_records_each_kind_of_evidence_alone` (e2e) |
 | EXT-02 and LIB-06 (Monitor, Fault; #118): a Leave never answered stalls past the deadline; the exit screen counts the session; repeated prefix+x and signals neither restart the deadline nor reach the shell; the host is restored and cleared, then a fail-stop with 125 names what is unconfirmed, claiming no join | `a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated` (e2e) |
 | EXT-02 and LIB-06 (Fault; #118; hooked): worker cleanup past `cleanup_ms` and a busy destroy fail-stop without claiming them; a discovery pass that never ends fail-stops at the deadline; a host release that never ends exits 125 after `final_host_ms`, never described as restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` (e2e, hooked only) |
@@ -1849,21 +2058,21 @@ library through its own interface.
 | EXT-04 (Monitor, #118): an earlier transport loss, cleaned up and reconnected, does not fail the later clean exit | `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` (e2e) |
 | Client supervisor: `scheduling.starts` at its bound starts that many clients and holds the next session (no client, no log directory) until one opens | `client_starts_never_exceed_the_start_lane` (`src/supervisor.rs`) |
 | Client supervisor: terminal evidence before Open's response makes the row Unavailable with its message, or a stated reason when it is empty | `terminal_evidence_before_open_says_why_the_session_is_unavailable` (`src/supervisor.rs`) |
-| Own-session scenario (confirmed 2026-11-08; hidden, owner decision on #110), DSC-06 (Monitor), HDL-01 (Monitor rows), CTL-01 (controlled elsewhere), TRM-06 (wide labels), SEL-01 (cell-safe clipping): the own session is never listed and gets no client, while nested and controlled sessions appear | `the_own_session_is_hidden_while_nested_and_controlled_sessions_appear` (e2e) |
-| SEL-01 (Monitor, basic cases): border, search line, separator, columns, footer, highlight on the selected session, Up/Down without wrap, Escape, no application resize or acquisition (only the initial selection is acquired and resized, #266); many frames, so only the title itself is checked afterwards | `the_selector_lists_rows_moves_its_highlight_and_closes_without_resizing` (e2e) |
-| SEL-01 (Monitor: search line, separator, footer, empty matches), SEL-02 (Contract and Monitor: exact, subsequence, short, spaced, status-crossing, Unicode and wide queries in row order, never by score; edit keys; paste as one line, its prefix+x and CR inert; Enter) | `the_selector_search_filters_by_status_and_label_in_row_order` (e2e) |
-| SEL-01 (Monitor: narrow 40x14 and large 200x60 hosts, scrolling, `…` clipping of long and wide labels and the footer), SEL-02 (Monitor: Tab, Up, Down, PageUp, PageDown without wrapping, clicks, the wheel), INP-05 (Monitor, selector case: clicks inside and outside the box), TRM-03 (Monitor, overlay case) | `selector_navigation_mouse_and_wheel_on_narrow_and_large_hosts` (e2e) |
-| SEL-02 (Monitor: asynchronous title and status updates clear the highlight for good), SEL-03 (Monitor and Fault: Enter pins the highlighted session through a reorder and another client's takeover) | `async_updates_clear_the_highlight_and_enter_pins_the_highlighted_session` (e2e) |
-| SEL-03 (Monitor and Fault: loss): a highlighted session lost (its daemon killed) turns Disconnected and moves with the highlight; Enter there acquires neither it nor the row that took its place; Up then Enter acquires exactly that row | `enter_pins_the_highlighted_session_while_it_is_lost` (e2e) |
-| SEL-03 (Monitor: Escape and a click outside cancel, keeping selection and control; with Ctrl+[ as the prefix Escape cannot cancel, the footer omits it, prefix+x exits) | `cancelling_keeps_the_selection_and_an_escape_prefix_cannot_cancel` (e2e) |
-| HLP-02 (Monitor, over the selector): the key introduction lists the selector's keys (owner decision on #113); input isolation while the selected session writes output, search and highlight restored, cursor hidden then back in the search, prefix+x exits | `help_over_the_selector_isolates_input_and_restores_search_and_highlight` (e2e) |
-| Operational limits `ui.search_bytes` (Monitor): typed and pasted text at the limit taken, one byte past (single- and multi-byte) refused visibly, nothing reaching the session | `search_text_past_its_byte_limit_is_refused_visibly` (e2e) |
-| SEL-02 (Contract, pure supplement): `SkimMatcherV2` ordered-subsequence matching over status, space and label, ignoring case beyond ASCII; editing, control characters and invalid UTF-8; paste as one line; `ui.search_bytes` at 4096 and 4097 bytes, single- and multi-byte, typed and pasted; the search line keeps its cursor in view | `search_matches_ordered_subsequences_of_status_and_label`, `search_ignores_unicode_case_and_matches_wide_text`, `typing_backspace_and_cursor_keys_edit_at_the_cursor`, `control_characters_and_invalid_bytes_insert_nothing`, `typing_past_the_search_limit_is_refused`, `a_paste_is_inserted_as_one_line`, `a_paste_past_the_search_limit_is_refused_whole`, `the_search_line_keeps_the_cursor_in_view` (`src/search.rs`) |
-| SEL-01, SEL-02, DSC-05 (pure supplement): layout, footer variants and reclaimed row, navigation and scrolling, highlight rules for edits and live updates, opening, mouse, paste and refusals, search cursor, the smallest boxes, input other than keys, pastes and mouse reports | `the_selector_draws_search_separator_and_two_columns`, `the_footer_names_the_actual_bindings_and_its_row_is_reclaimed_without_hints`, `navigation_moves_without_wrapping_and_keeps_the_highlight_in_view`, `search_edits_keep_a_matching_highlight_or_take_the_first_match`, `a_highlighted_row_that_leaves_or_stops_matching_is_unhighlighted_for_good`, `opening_highlights_the_selected_session_or_the_first_row`, `clicks_highlight_rows_or_cancel_outside_and_the_wheel_scrolls`, `pastes_fill_the_search_and_refusals_show_in_the_footer`, `the_selector_takes_keys_pastes_and_mouse_reports_only`, `search_edits_and_reopening_scroll_back_to_the_start`, `the_search_cursor_follows_the_text`, `the_selector_draws_only_what_fits`, `help_lists_every_selector_key_with_the_actual_prefix` (`../climon2-monitor-tui/src/selector.rs`) |
+| Own-session scenario (confirmed 2026-11-08; hidden, owner decision on #110), DSC-06 (Monitor), HDL-01 (Monitor rows), CTL-01 (controlled elsewhere), TRM-06 (wide labels), DRW-02 (cell-safe clipping): the own session is never listed and gets no client, while nested and controlled sessions appear | `the_own_session_is_hidden_while_nested_and_controlled_sessions_appear` (e2e) |
+| DRW-01, DRW-03 (Monitor, basic cases; #858): prefix+g opens the large sessions drawer with its rows and the selected row highlighted; Up/Down without wrap, prefix+g while open changes nothing, Escape closes it; the drawer covers the selected session at its full width without resizing it (owner decision of 2026-12-12 on #858), and nothing is acquired or resized (only the initial selection is acquired and resized, #266); many frames, so only the title itself is checked afterwards | `drw_01_the_large_drawer_lists_rows_and_covers_the_session_without_resizing` (e2e) |
+| DRW-06 (Contract and Monitor, #858): exact, subsequence, short, spaced, status-crossing, Unicode and wide queries in row order, never by score; empty matches; edit keys and the search's cursor; paste as one line, its prefix+x and CR inert; Enter switches | `drw_06_the_search_filters_by_status_and_title_in_row_order` (e2e) |
+| DRW-02 (Monitor: narrow 40x9 and large 200x60 hosts, scrolling, `…` clipping of long and wide titles), DRW-03 (Monitor: Tab, Up, Down, PageUp, PageDown without wrapping), DRW-04 (Monitor: clicks on rows, the search line, the edge and outside, the right button, the wheel; #858), TRM-03 (Monitor, overlay case) | `drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts` (e2e) |
+| DRW-06 (Monitor: asynchronous title and status updates clear the highlight for good), DRW-07 (Monitor and Fault: Enter switches to the highlighted session through a reorder and another client's takeover; #858) | `drw_06_async_updates_clear_the_highlight_and_enter_pins_the_highlighted_session` (e2e) |
+| DRW-07 (Monitor and Fault: loss; #858): a highlighted session lost (its daemon killed) turns Disconnected and moves with the highlight; Enter there acquires neither it nor the row that took its place; Up then Enter acquires exactly that row | `drw_07_enter_pins_the_highlighted_session_while_it_is_lost` (e2e) |
+| DRW-03, DRW-04 (Monitor: Escape closes the large drawer keeping selection and control, a click outside it does nothing; with Ctrl+[ as the prefix Escape cannot close it, prefix+x exits; #858) | `drw_03_escape_closes_and_an_escape_prefix_cannot` (e2e) |
+| KEY-04 (Monitor, over the large sessions drawer, #851, #858): prefix+? does nothing under the large drawer, which keeps its search, highlight and cursor; the session keeps its output and control | `key_04_the_key_bindings_command_does_nothing_over_the_large_drawer` (e2e) |
+| Operational limits `ui.search_bytes` (Monitor): typed and pasted text at the limit taken, one byte past (single- and multi-byte) refused visibly on the large drawer's last line, nothing reaching the session | `search_text_past_its_byte_limit_is_refused_visibly` (e2e) |
+| DRW-06 (Contract, pure supplement; #858): the drawer search string is the status, a space, `machine: ` for a remote row, and the title; `SkimMatcherV2` ordered-subsequence matching over it, ignoring case beyond ASCII; editing, control characters and invalid UTF-8; paste as one line; `ui.search_bytes` at 4096 and 4097 bytes, single- and multi-byte, typed and pasted; the search line keeps its cursor in view | `drw_06_the_search_string_is_status_machine_and_title`, `search_matches_ordered_subsequences_of_status_and_label`, `search_ignores_unicode_case_and_matches_wide_text`, `typing_backspace_and_cursor_keys_edit_at_the_cursor`, `control_characters_and_invalid_bytes_insert_nothing`, `typing_past_the_search_limit_is_refused`, `a_paste_is_inserted_as_one_line`, `a_paste_past_the_search_limit_is_refused_whole`, `the_search_line_keeps_the_cursor_in_view` (`src/search.rs`) |
+| DRW-01 to DRW-04, DRW-06, DRW-07, DRW-08, DRW-10, KEY-05, LIM-01 (pure and Monitor supplement; #858): the large layout's search, line under it, rows, padded inverted labels, highlight, `▌` marker, strip and refusal line; the annotations pane split off at 60 cells, with or without a border or tint; keys move the highlight without wrapping, Enter and a click switch, Escape closes; the search filters in row order; updates keep the highlight until its row goes or stops matching; the wheel scrolls; `Ctrl+G` opens it over the hidden or small drawer, never resizing the session (owner decision of 2026-12-12 on #858), and closing returns to where it was, the saved state never large; Delete asks about its highlighted row; Enter asks to enter its row | `keys_move_the_highlight_and_enter_switches_and_escape_closes`, `the_search_filters_the_rows_in_order`, `updates_keep_the_highlight_until_its_row_goes_or_stops_matching`, `a_click_switches_and_the_wheel_scrolls`, `the_large_layout_draws_search_rows_and_strip`, `sixty_cells_split_off_the_highlighted_rows_annotations` (`../climon2-monitor-tui/src/drawer/large.rs`), `ctrl_g_opens_large_over_hidden_or_small_and_closes_back`, `the_large_drawer_opened_from_hidden_never_resizes_the_session` (`../climon2-monitor-tui/src/interface/drawer.rs`), `the_large_drawer_never_takes_the_session_s_columns`, `the_large_drawer_asks_for_delete_enter_and_its_return` (`../climon2-monitor-tui/src/drawer.rs`) |
 | INP-05 (pure supplement): SGR mouse reports parsed; clicks and wheel notches whatever the modifiers | `sgr_reports_parse_and_malformed_ones_do_not`, `left_presses_click_and_wheel_notches_scroll_with_any_modifiers` (`../climon2-monitor-tui/src/mouse.rs`) |
 | DSC-03 (pure registry supplement): one client request per live session; rows tied on their entry time in ascending full session ID | `live_sessions_need_one_client_each` (`src/registry.rs`) |
 | DSC-01 (Monitor, status order), COM-06 (Monitor labels), STA-07 (Monitor, hidden change), DSC-05 (Monitor, reorder case): real sessions at known daemon clock times show Needs attention, Running, Idle, Failed (signal 15), Failed (exit 143) and Succeeded in group and daemon-time order, finals kept after their sessions end; working under pending attention moves nothing, even with its daemon clock moved past a newer attention row's time; a reorder keeps the highlighted row | `real_sessions_show_their_effective_status_and_final_outcomes_in_order` (e2e) |
-| DSC-01 (Monitor, status order: every status group, a tied change time broken by ascending full session ID, never creation order, delayed Initial metadata Starting until it arrives; initial-selection case, #266: the startup progress `Connecting to 9 sessions (8 ready)` until the delayed Initial metadata, then the first eligible row, neither the newest created nor the first started, selected and acquired under the open selector), DSC-05 (Monitor, reorder case: a row moving in above the highlight, and the highlighted row's own status change) | `rows_order_by_status_group_daemon_change_time_and_full_session_id` (e2e, Fault peers) |
+| DSC-01 (Monitor, status order: every status group, a tied change time broken by ascending full session ID, never creation order, delayed Initial metadata Starting until it arrives; initial-selection case, #266: the startup progress `Connecting to 9 sessions (8 ready)` until the delayed Initial metadata, then the first eligible row, neither the newest created nor the first started, selected and acquired under the open large sessions drawer), DSC-05 (Monitor, reorder case: a row moving in above the highlight, and the highlighted row's own status change) | `rows_order_by_status_group_daemon_change_time_and_full_session_id` (e2e, Fault peers) |
 | Not-connected rows (confirmed 2026-11-08), final rows without a status time (derived), STA-07 (Monitor, disconnection case): the own session never listed; Unavailable (no `status-v1`, uncertain) and Disconnected after every status and final row, newest condition first; a lost connection never shows its stale status or a fabricated outcome; untimed finals from Initial metadata and Command final sort by when learned, between newer and older daemon times | `not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them` (e2e, Fault peers) |
 | DSC-01 status order, STA-07 (pure supplement): group, newest daemon change time, ascending full session ID; only a new change time moves a row; stale status of a disconnected row | `rows_order_by_group_then_newest_daemon_change_then_session_id` (`src/registry.rs`) |
 | COM-06 labels, final rows (pure supplement): exact exit and signal labels, daemon time or learned time, finals surviving disconnection, later statuses and repeats | `final_outcomes_are_labelled_exactly_and_sort_by_their_time` (`src/registry.rs`) |
@@ -1872,22 +2081,27 @@ library through its own interface.
 | Own-session scenario (pure supplement): no row and no client for the own session | `the_own_session_is_hidden_and_never_needs_a_client` (`src/registry.rs`) |
 | DSC-01 (initial-selection case, pure supplement), confirmed exclusion: only a connected row with a known nonfinal status is eligible, the first in row order; Starting until a client opened with `status-v1` reports its status | `only_a_connected_row_with_a_known_nonfinal_status_is_eligible` (`src/registry.rs`) |
 | DSC-01 (initial-selection case, bounded collection, pure supplement), empty start and the owner decisions of 2026-11-16: collection waits for the first pass and each of its clients until ready or `deadlines.start_ms` (at the limit and one nanosecond before), then takes the first eligible row once; with none, the first row to become eligible later, once; an explicit selection ends it; late clients reported while still starting | `collection_waits_for_the_first_pass_and_its_clients_then_takes_the_first_eligible_row`, `with_nothing_eligible_the_first_row_to_become_eligible_is_taken_once`, `an_explicit_selection_ends_initial_selection`, `a_client_past_its_start_deadline_no_longer_holds_collection_and_is_reported_late` (`src/initial.rs`) |
-| Startup progress and incompleteness (pure supplement): the body reads the progress while collecting, otherwise the empty or unselected state, then any incomplete pass and late collection; with a row selected, late collection fills the top row's error slot unless the session has its own error; one session in the singular (1 and 2) | `the_body_says_the_startup_progress_or_the_state_and_any_incompleteness`, `a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own` (`../climon2-monitor-tui/src/screen.rs`), `the_progress_says_one_session_in_the_singular` (`src/initial.rs`) |
+| Startup progress and incompleteness (pure supplement): the body reads the progress while collecting, otherwise the empty or unselected state, then any incomplete pass and late collection; with a row selected, late collection fills the top row's error slot unless the session has its own error; one session in the singular (1 and 2) | `the_body_says_the_startup_progress_or_the_state_and_any_incompleteness` (`../climon2-monitor-tui/src/screen/frame.rs`), `a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own` (`../climon2-monitor-tui/src/screen/top.rs`), `the_progress_says_one_session_in_the_singular` (`src/initial.rs`) |
 | DSC-04 (pure supplement): uncertainty never removes rows or tears down clients | `uncertainty_never_removes_rows_or_tears_down_clients` (`src/registry.rs`) |
 | Stale rows (owner decision on #106): a session proven gone drops its row unless it was ever connected | `a_session_proven_gone_drops_its_row_unless_it_was_ever_connected` (`src/registry.rs`) |
 | COM-01 and not-connected labels (pure supplement) | `connection_statuses_are_labelled_as_specified` (`src/registry.rs`) |
-| TRM-06 label cases (pure supplement): latest nonempty title, command fallback, literal, never IDs; static, cell-safe truncation with `…` at the limit and one past it, in the top row (beside its error) and the selector (owner decision on #112) | `labels_are_the_latest_nonempty_title_or_command_and_arguments_literally`, `overflowing_text_is_truncated_display_cell_safe_with_an_ellipsis` (`src/registry.rs`), `an_error_is_clipped_first_and_never_squeezes_out_the_label` (`../climon2-monitor-tui/src/screen.rs`), `the_selector_draws_search_separator_and_two_columns` (`../climon2-monitor-tui/src/selector.rs`) |
-| SEL-01 basic cases (pure supplement) | `the_selector_draws_search_separator_and_two_columns`, `navigation_moves_without_wrapping_and_keeps_the_highlight_in_view`, `opening_highlights_the_selected_session_or_the_first_row`, `the_selector_draws_only_what_fits` (`../climon2-monitor-tui/src/selector.rs`) |
-| CTL-05 (Monitor), TRM-01 (Monitor, basic cases), initial selection (#266): the one Idle session selected and acquired once collection ends; plain, ANSI-coloured, bold-on-blue, wide and combining text and the cursor painted as written, live; a later arrival never moves the selection; the open selector covers the canvas and the control still reads Controlling | `the_initial_selection_is_acquired_and_painted_live` (e2e) |
-| TRM-02 (Monitor): only the daemon answers session queries; no session byte or title reaches the host; the host is never queried | `only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host` (e2e) |
+| TRM-06 label cases (pure supplement): latest nonempty title, command fallback, literal, never IDs; static, cell-safe truncation with `…` at the limit and one past it, in the status drawer and bar (cut from its end, the hint dropped first, #855) and the large sessions drawer (owner decision on #112) | `labels_are_the_latest_nonempty_title_or_command_and_arguments_literally`, `overflowing_text_is_truncated_display_cell_safe_with_an_ellipsis` (`src/registry.rs`), `too_narrow_a_drawer_drops_the_hint_then_cuts_the_label` (`../climon2-monitor-tui/src/screen/status.rs`), `the_large_layout_draws_search_rows_and_strip` (`../climon2-monitor-tui/src/drawer/large.rs`) |
+| CTL-05 (Monitor), TRM-01 (Monitor, basic cases), initial selection (#266): the one Idle session selected and acquired once collection ends; plain, ANSI-coloured, bold-on-blue, wide and combining text and the cursor painted as written, live; a later arrival never moves the selection; the open large sessions drawer covers the canvas and the control still reads Controlling | `the_initial_selection_is_acquired_and_painted_live` (e2e) |
+| TRM-02 (Monitor): only the daemon answers session queries; no session byte or title reaches the host; the host is asked only the monitor's own start-up queries, once (#854) | `only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host` (e2e) |
+| TRM-07 (Monitor, #854): on a host answering fully, partly, late and not at all, the first frame paints and typed keys reach the session at once; primary device attributes end the wait, otherwise 1 second does (on a hook clock moved 1 s on in a test build); an answer after the wait turns nothing on and reaches no session and no shortcut, a pending prefix included | `trm_07_answers_after_the_wait_turn_nothing_on`, `trm_07_without_primary_device_attributes_the_wait_ends_after_one_second` (e2e, `tests/host_queries.rs`), `chr_09_an_unreadable_bright_black_label_takes_the_default_foreground` (e2e, `tests/colours.rs`, a colour answer after the wait) |
+| TRM-08 (Monitor, Fault, #854): on a kitty host reporting mode 1036 reset the flag is pushed and the mode set once, and prefix exit, SIGTERM, SIGINT, SIGHUP, a shared render failure and a panic (the faults in a test build) pop it and reset the mode before the alternate screen is left; on a legacy host nothing is pushed or set | `trm_08_every_exit_path_undoes_what_the_answers_turned_on` (e2e, `tests/host_queries.rs`) |
+| TRM-09, INP-02 (Monitor, #854): on a kitty host Escape, Alt+x, Ctrl+Shift+S, a cursor key and keypad keys reach the session as legacy bytes in its normal and application cursor and keypad modes; the session's kitty query and push never reach the host | `trm_09_a_kitty_hosts_keys_reach_a_session_as_legacy_bytes` (e2e, `tests/host_queries.rs`) |
+| TRM-10 (Monitor, #854): ordinary attach on a kitty host reporting mode 1036 reset and on a legacy host asks nothing, pushes no flag and sets no mode; the take-control key works on each | `ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host` (e2e, `tests/continuity.rs`) |
+| KEY-03 (Monitor, #854): with `Ctrl+[` as the prefix, on a legacy host Escape is the prefix and cannot close the session list; on a kitty host Escape closes the session list and the links dialog and `Ctrl+[` is the prefix | `key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one` (e2e, `tests/host_queries.rs`) |
+| TRM-02, TRM-07 to TRM-09, INP-02, KEY-03 (pure supplement, #854): the queries, colours only when something needs them; the answers recognised however split and whenever they come; the wait's end; what is pushed, set, popped and reset; kitty keys as legacy bytes, the lock keys dropped, in each cursor and keypad mode and however split; the keys commands resolve; Escape apart from `Ctrl+[`; no kitty reading without the flag | `the_queries_end_with_primary_device_attributes`, `colours_are_queried_only_when_something_needs_them`, `answers_during_the_wait_turn_on_what_they_report`, `the_wait_ends_with_primary_device_attributes_or_after_one_second` (`../climon2-monitor-tui/src/queries.rs`), `the_answers_to_the_monitors_queries_are_answers` (`../climon2-monitor-tui/src/router/scan.rs`), `trm_09_kitty_keys_reach_a_session_as_legacy_bytes`, `trm_09_kitty_cursor_and_keypad_keys_follow_the_sessions_modes`, `commands_resolve_the_keys_a_kitty_host_tells_apart`, `key_03_on_a_kitty_host_escape_is_not_the_ctrl_bracket_prefix`, `a_split_kitty_key_reaches_a_session_whole`, `without_the_flag_kitty_forms_are_the_hosts_bytes` (`../climon2-monitor-tui/src/router/kitty.rs`) |
 | TRM-03 (Monitor) at 80x24, 200x60, 500x200 and a larger host: one top row; the desired area is the host less one row; canonical bytes at the effective geometry with blank margins | `the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geometry` (e2e) |
 | CTL-05 (Monitor, resize), TRM-03 (real host resizes): Resize only to the selected controller, never to a background one | `host_resizes_reach_only_the_selected_controller` (e2e) |
 | TRM-04 (Monitor, too-small cases): 3 rows and 4 columns too small, 4 rows and 5 columns enough; the session reads its size while too small and was never resized; recovery; prefix+x still exits | `a_host_too_small_for_a_session_says_so_sends_no_resize_and_recovers` (e2e) |
-| Top-row key hints (#108): none with `monitor.show_key_hints` false | `without_key_hints_the_top_row_shows_no_hint` (e2e) |
+| Top-row key hints (#108): none with `tui.show_key_hints` false | `without_key_hints_the_top_row_shows_no_hint` (e2e) |
 | Spec #73 Enter, never exposing cached output; CTL-05 (revoked): a revoked session shows only the placeholder, never its cache; its screen changes while revoked, and Enter takes control again and paints only the new restoration | `a_revoked_session_shows_no_cached_output_until_enter_takes_control_again` (e2e) |
 | #94 rule for #108 and COM-06 (Monitor labels, #107): a finished session's view freezes at Command final, its top row showing `Failed (exit 3)` after its connection closes; Enter does not acquire a final row | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
-| CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the placeholder screen) (#110), titles: switching keeps background control and input reaches only the selection; titles update in the background, under the selector and after revocation; another client's takeover wins and the selection shows only the placeholder with its hint, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; prefix+s and prefix+? act from the placeholder | `a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key` (e2e) |
-| CTL-03 (Monitor, status-value case, moved from #107 to #266): effective status keeps updating for a background controller, a selected row covered by the open selector (and its top row once uncovered) and a row revoked by another client's takeover | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
+| CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the placeholder screen) (#110), titles: switching keeps background control and input reaches only the selection; titles update in the background, under the large sessions drawer and after revocation; another client's takeover wins and the selection shows only the placeholder with its hint, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; prefix+g and prefix+? act from the placeholder | `a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key` (e2e) |
+| CTL-03 (Monitor, status-value case, moved from #107 to #266): effective status keeps updating for a background controller, a selected row covered by the open large sessions drawer (and its top row once uncovered) and a row revoked by another client's takeover | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
 | DSC-01 (Monitor, bounded collection; uncertainty explicit), owner decisions of 2026-11-16, spec #73 initial selection: progress while two first-pass clients start; at `deadlines.start_ms` collection ends selecting nothing, and `Discovery incomplete: some sessions are still starting` shows while one still starts, in the top row's error slot once a row is selected; the late row, once eligible, is selected and acquired once; an explicit read-only selection made meanwhile prevents it | `a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible` (e2e, Fault peers) |
 | Spec #73 Enter on Starting and Unavailable rows without a connected client (derived scenarios), CTL-05 (Monitor: unavailable) (#110): selected without acquiring, with no terminal content and the condition, keys reach no session; once the client connects, the placeholder until the take-control key acquires | `enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires` (e2e) |
 | CTL-04 (Monitor) (#110): promotion keeps a background model live without selection, resize or input; Enter then shows it at once and only then resizes | `promotion_keeps_a_background_model_without_selection_resize_or_input` (e2e) |
@@ -1895,7 +2109,7 @@ library through its own interface.
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
-| CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the placeholder and takes the key; without a view, the placeholder, the condition or nothing; the placeholder's hint only with a bound key and hints on | `only_an_uncontrolled_connected_row_shows_the_placeholder`, `a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content` (`src/session.rs`), `the_placeholder_and_the_no_content_state_say_why_nothing_is_painted` (`../climon2-monitor-tui/src/screen.rs`) |
+| CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the placeholder and takes the key; without a view, the placeholder, the condition or nothing; the placeholder's hint only with a bound key and hints on | `only_an_uncontrolled_connected_row_shows_the_placeholder`, `a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content` (`src/session.rs`), `the_placeholder_and_the_no_content_state_say_why_nothing_is_painted` (`../climon2-monitor-tui/src/screen/frame.rs`) |
 | CTL-05, COM-05 (pure supplement): Ready only after the apply; applied, Ready accepted and painted distinct, input needs all three; only Ready for the applied restoration counts | `ready_applied_and_painted_stay_distinct_and_input_needs_all_three`, `only_ready_accepted_for_the_applied_restoration_opens_input` (`src/terminal.rs`) |
 | TRM-04, COM-05 (pure supplement): staged restorations replace the model whole once applied; superseded ones never become current; a cache is never shown | `a_restoration_replaces_the_model_whole_only_once_applied`, `a_cache_from_an_earlier_period_is_never_shown` (`src/terminal.rs`) |
 | Carried from #76 (owner decision 2026-11-13): a Display at a geometry the model lacks marks it stale until the next restoration | `a_display_at_a_geometry_the_model_lacks_marks_it_stale_until_restored` (`src/terminal.rs`) |
@@ -1905,62 +2119,83 @@ library through its own interface.
 | LIM-03 (Monitor, Fault: rejected updates), LIM-01 (Monitor: the budget split), REC-01, REC-02 (#119): a session over its model's share is dropped Unavailable, its cache read-only, retried passively; others go on | `a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried` (e2e, Fault peers) |
 | LIM-03 (pure supplement, #119): refused output or restoration drops the client once with the error shown, keeping the last safe cache; a dropped client is reported Unavailable and retried passively in a fresh generation once destroyed | `refused_output_drops_the_client_once_and_keeps_the_last_safe_cache`, `a_restoration_over_the_model_limit_is_an_error_without_ready` (`src/terminal.rs`), `a_client_dropped_at_its_memory_limit_is_retried_passively` (`src/supervisor.rs`) |
 | LIM-03 (Monitor: history bounded by bytes, explicit truncation, the newest page; #119) | `history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice` (e2e) |
-| LIM-06 (Monitor: render cadence, input, selector and exit respond; #119) | `rendering_keeps_to_its_frame_rate_while_input_the_selector_and_exit_respond` (e2e) |
-| LIM-06 (Monitor: notification work), NOT-02 (#119): a storm of 200 episodes from eight sessions stays within the toast bound while the selector and exit respond | `a_notification_storm_stays_within_the_toast_bound_while_input_responds` (e2e, Fault peers) |
+| LIM-06 (Monitor: render cadence, input, large sessions drawer and exit respond; #119) | `rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond` (e2e) |
+| LIM-06 (Monitor: notification work), NOT-02 (#119): a storm of 200 episodes from eight sessions stays within the toast bound while the large sessions drawer and exit respond | `a_notification_storm_stays_within_the_toast_bound_while_input_responds` (e2e, Fault peers) |
 | LIM-06 (Monitor: a host that stops reading, #285): the backed-up host receives only the newest frame once it drains; keys, records and exit within its deadline go on while it reads nothing | `a_backed_up_host_receives_only_the_newest_frame_once_it_drains`, `a_host_that_stops_reading_stalls_only_its_own_output` (e2e) |
-| LIM-06 (pure supplement, #285): queued host output is written in order as the host takes it, refusals wait and other failures are returned; only the newest frame waits for the host, one it was handed last cancels a waiting one, and a frame showing a toast's full title is told once it has been handed over and taken (#115) | `queued_bytes_are_written_in_order_as_the_host_takes_them`, `a_failed_host_write_is_returned` (`../climon2-monitor-tui/src/host.rs`), `only_the_newest_frame_waits_for_the_host`, `a_frame_showing_a_title_is_told_once_it_is_written` (`../climon2-monitor-tui/src/screen.rs`) |
+| LIM-06 (pure supplement, #285): queued host output is written in order as the host takes it, refusals wait and other failures are returned; only the newest frame waits for the host, one it was handed last cancels a waiting one, and a frame showing a toast's full title is told once it has been handed over and taken (#115) | `queued_bytes_are_written_in_order_as_the_host_takes_them`, `a_failed_host_write_is_returned` (`../climon2-monitor-tui/src/host.rs`), `only_the_newest_frame_waits_for_the_host`, `a_frame_showing_a_title_is_told_once_it_is_written` (`../climon2-monitor-tui/src/screen/mod.rs`) |
 | LIM-02 (pure supplement over the fake library, #119): reports charged by capacity per client; a client is drained while its unapplied reports are under `queues.event_bytes` (at the allowance and one past) and failed after `deadlines.delivery_stall_ms` of congestion | `each_report_is_charged_by_the_capacity_it_holds` (`src/supervisor/backlog.rs`), `deliveries_are_held_per_session_until_processed` (`../climon2-embed/src/backlog.rs`), `congestion_stalls_at_the_deadline_and_not_before`, `a_drain_ends_congestion_and_each_client_is_timed_apart` (`../climon2-embed/src/stall.rs`), `a_client_whose_reports_stay_unprocessed_is_failed_after_its_delivery_stall`, `reports_the_ui_processes_leave_room_to_drain_the_client` (`src/supervisor.rs`) |
 | LIM-06 (pure supplement, #119): frames at most once per interval at 1, 30 and 120 fps; fair turns within both quanta at their boundaries | `frames_are_due_at_most_once_per_frame_interval`, `an_earlier_instant_is_never_due` (`../climon2-monitor-tui/src/frames.rs`), `clients_take_fair_turns_within_both_quanta`, `a_lone_client_is_bounded_by_the_background_quantum` (`src/cadence.rs`) |
 | LIM-03 (pure supplement over real terminal models, #119): the pressure order; the per-session, history-total and total budgets at the limit and one past, caches yielding in order down to their newest page and connected ones never; a history shortened a chunk at a time down to its newest page; a connection's end ends its errors | `unselected_retained_caches_yield_first_least_recently_inspected_first`, `a_budget_is_exceeded_only_past_it`, `caches_yield_in_order_until_the_budgets_hold` (`src/pressure.rs`), `history_is_shortened_a_chunk_at_a_time_down_to_its_newest_page`, `the_end_of_the_connection_ends_its_errors` (`src/terminal.rs`) |
 | LIM-05 (Monitor, Fault: generation exhaustion; hooked only), REC-02 (#119): the protected cache survives and no attempt follows the last generation | `a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops` (e2e, Fault peers) |
 | LIM-05 (pure supplement over the fake library, #119): generations u64::MAX - 1 and u64::MAX, then rejected for good; request IDs u64::MAX - 1 and u64::MAX, then refused without submitting | `a_session_whose_generations_are_exhausted_is_never_attempted_again`, `requests_after_the_last_request_id_are_refused` (`src/supervisor.rs`) |
 | TRM-01 (pure supplement): exact SGR for the 16 ANSI, palette, direct and default colours, underline colour (colon form, underlined cells only) and renditions; wide and combining text; each cell covers its given width; the cursor | `colours_and_renditions_are_painted_with_their_own_sgr`, `wide_and_combining_text_and_the_cursor_are_painted_in_place`, `each_cell_covers_the_width_it_was_given`, `each_row_starts_with_its_own_cursor_position` (`../climon2-monitor-tui/src/paint.rs`) |
-| TRM-01 (pure supplement; #108's note on #112): each underline style with its own SGR 4 subparameter, single as plain 4, none on a cell not underlined; each style reaches its cell from the model | `each_underline_style_is_painted_with_its_own_sgr` (`../climon2-monitor-tui/src/paint.rs`), `each_underline_style_reaches_its_cell` (`../climon2-monitor-tui/src/screen.rs`) |
-| TRM-01 (pure supplement, synchronized updates): while the session's update is open the canvas painted before it stays, cursor and underline styles included, never for another session or host size; the whole update shows once it ends | `an_open_synchronized_update_keeps_the_last_coherent_canvas` (`../climon2-monitor-tui/src/screen.rs`) |
-| TRM-05, TRM-01 (pure supplement, #112): a scrolled canvas shows history rows above the screen's top rows; the cursor moves down and hides once scrolled out of view (the canvas's last row and one past it); the alternate screen shows its own rows; an evicted view shows the truncation notice, clipped to the session, above the oldest kept row; `History` in the control slot while scrolled back | `a_scrolled_canvas_shows_history_and_hides_the_cursor_out_of_view`, `an_evicted_view_shows_the_notice_above_the_oldest_kept_row`, `while_scrolled_back_the_control_slot_says_history` (`../climon2-monitor-tui/src/screen.rs`) |
+| TRM-01 (pure supplement; #108's note on #112): each underline style with its own SGR 4 subparameter, single as plain 4, none on a cell not underlined; each style reaches its cell from the model | `each_underline_style_is_painted_with_its_own_sgr` (`../climon2-monitor-tui/src/paint.rs`), `each_underline_style_reaches_its_cell` (`../climon2-monitor-tui/src/screen/canvas.rs`) |
+| TRM-01 (pure supplement, synchronized updates): while the session's update is open the canvas painted before it stays, cursor and underline styles included, never for another session or host size; the whole update shows once it ends | `an_open_synchronized_update_keeps_the_last_coherent_canvas` (`../climon2-monitor-tui/src/screen/frame.rs`) |
+| TRM-05, TRM-01 (pure supplement, #112): a scrolled canvas shows history rows above the screen's top rows; the cursor moves down and hides once scrolled out of view (the canvas's last row and one past it); the alternate screen shows its own rows; an evicted view shows the truncation notice, clipped to the session, above the oldest kept row; `History` in the control slot while scrolled back | `a_scrolled_canvas_shows_history_and_hides_the_cursor_out_of_view`, `an_evicted_view_shows_the_notice_above_the_oldest_kept_row` (`../climon2-monitor-tui/src/screen/canvas.rs`), `while_scrolled_back_the_control_slot_says_history` (`../climon2-monitor-tui/src/screen/top.rs`) |
 | TRM-05 (pure supplement, #112): a vertical notch scrolls history a row without mouse reporting, whatever its modifiers; on the alternate screen a cursor key with alternate scroll, nothing without; horizontal notches, presses, releases, motion and any report under mouse reporting are the application's; input returns the view live | `the_wheel_scrolls_history_or_sends_cursor_keys_only_without_mouse_reporting` (`../climon2-monitor-tui/src/mouse.rs`), `the_view_scrolls_into_history_and_input_returns_it_live` (`src/terminal.rs`) |
-| TRM-03, TRM-04 (pure supplement): the desired area; 4 rows and 5 columns enough, one fewer of either too small | `the_application_area_is_the_host_less_its_top_row_unless_too_small` (`../climon2-monitor-tui/src/screen.rs`) |
-| Top row (owner decision 2026-11-14, pure supplement): fixed slots for status, control and hint whatever the control word; the error clipped first, never squeezing out the label | `status_and_control_keep_their_slots_whatever_the_control`, `an_error_is_clipped_first_and_never_squeezes_out_the_label` (`../climon2-monitor-tui/src/screen.rs`) |
-| TRM-01 (pure supplement): the cursor only inside the host; a wide character the edge would cut left blank; each rendition reaches its cell; DECSCUSR for every shape | `the_cursor_shows_only_inside_the_host`, `a_wide_character_the_host_edge_would_cut_is_left_blank`, `each_rendition_reaches_its_cell`, `each_colour_reaches_its_cell_as_the_same_kind`, `each_cursor_shape_has_its_decscusr` (`../climon2-monitor-tui/src/screen.rs`) |
-| Spec #73 Enter (pure supplement, #108, #110): each row's kind by condition (connected, unconnected, retained, own); Enter chooses the highlighted row | `enter_kinds_follow_each_row_condition` (`src/registry.rs`), `search_edits_keep_a_matching_highlight_or_take_the_first_match` (`../climon2-monitor-tui/src/selector.rs`) |
+| TRM-03, TRM-04 and CHR-03 (pure supplement, #855): the desired area is the host less the status drawer's 3 rows, the status bar's 1 (chrome off or under 8 rows) or nothing while hidden; 4 rows and 5 columns enough, one fewer of either too small | `the_sessions_area_is_the_host_less_the_drawer_or_bar_unless_too_small` (`../climon2-monitor-tui/src/screen/mod.rs`) |
+| CHR-01, CHR-02, CHR-03, CHR-06, CHR-08, CHR-13 and LNK-09 (pure supplement, #855): the status drawer's label and hint in its bright black border, the inside row's status 18, control 15, key mode 8, error and links slots three apart; the bar's one row on the tint or reversed; items dropped from the end, the first cut with `…`; the control slot blank unless connected; a remote label after its machine; the canvas, cursor and mouse below the drawer or bar; where a click finds the label, links slot and hint; the tint's blend; the links slot's marks | `the_status_drawer_sets_the_label_and_hint_in_its_border`, `with_no_session_the_drawer_shows_only_the_label_and_the_key_mode`, `too_narrow_a_drawer_drops_the_hint_then_cuts_the_label`, `the_status_bar_shows_the_same_slots_on_one_row`, `the_status_bar_is_tinted_or_reversed`, `the_drawers_border_is_bright_black`, `the_label_links_and_hint_are_where_they_were_drawn`, `the_links_slot_marks_each_relay_and_names_the_first_down` (`../climon2-monitor-tui/src/screen/status.rs`), `chr_01_the_control_slot_is_blank_unless_the_session_is_connected`, `a_remote_sessions_label_starts_with_its_machine` (`../climon2-monitor-tui/src/screen/top.rs`), `the_canvas_starts_below_the_status_drawer_or_bar`, `the_palette_hint_follows_the_key_mode` (`../climon2-monitor-tui/src/screen/frame.rs`), `the_applications_cells_start_below_the_status_drawer` (`../climon2-monitor-tui/src/mouse.rs`), `the_tint_blends_the_background_toward_the_foreground` (`../climon2-monitor-tui/src/palette.rs`), `chr_08_the_tint_follows_the_setting_and_the_hosts_colours` (`../climon2-monitor-tui/src/theme.rs`) |
+| CHR-03 and CHR-04 (Monitor supplement, #855): Toggle chrome and Hide all drawers switch and save at once; Toggle chrome while hidden saves and stays hidden; a second hide or opening the sessions list brings the drawers back; hiding is unavailable under a modal | `chr_04_toggle_chrome_and_hide_all_drawers_are_saved` (`../climon2-monitor-tui/src/interface/input.rs`) |
+| DRW-01, DRW-03, DRW-05 (Monitor, #857): `Ctrl+S` opens the small sessions drawer, the session resized once to the host less 20% and given a focus-out, nothing typed or pasted reaching it; Escape gives the focus back with a focus-in; `Ctrl+S` focuses the open drawer, then closes it, resizing once; the open drawer is saved and a restart starts with it open, the session narrowed from the start and focused | `drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it` (e2e, `tests/sessions_drawer.rs`) |
+| DRW-03, DRW-04, DRW-09 (Monitor, #857): `+` and `-` change the width a cell, the session resized once each; a drag of the border resizes it once, at the release; the width is saved and kept; a click on the session while the drawer has the focus takes the focus back and never reaches the program | `drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept` (e2e, `tests/sessions_drawer.rs`) |
+| DRW-03, DRW-04, DRW-10 (Monitor, #857): `Alt+Up` and `Alt+Down` switch sessions; with the focus in the drawer Down moves the highlight and Enter switches and returns the focus; a click on a row switches; Delete session with the focus in the drawer asks about the highlighted row, and Escape cancels it | `drw_04_enter_a_click_and_alt_arrows_switch_sessions` (e2e, `tests/sessions_drawer.rs`) |
+| KEY-03 (Monitor, #857): with `Ctrl+[` as the prefix, on a legacy host Escape cannot take the focus from the small sessions drawer; on a kitty host it does | `key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one` (e2e, `tests/host_queries.rs`) |
+| DRW-08 (Monitor, #858): Delete in the large sessions drawer asks about its highlighted row; Cancel or a confirmed Delete returns to the drawer, which lists the rows left | `delete_terminates_or_removes_only_the_confirmed_session` (e2e) |
+| LNK-10 (Monitor and Fault, #858): with relays' links down, the small sessions drawer's rows beside the session say `Link lost`, `On hold`, `Upgrade` and `Disconnected` as the large drawer's do | `sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome` (e2e, `tests/link_state.rs`) |
+| DRW-01 to DRW-05, DRW-09, DRW-10, KEY-05 (pure and Monitor supplement, #857): the open, focus and close cycle; keys move the highlight without wrapping or switching, typed keys do nothing, `/` and Delete ask for the large drawer and the confirmation; the width's limits; a row click switches, the wheel scrolls without moving the highlight; a drag asks once at the release; the small layout, highlight, `▌` marker, border, tint and edge; the canvas, cursor and mouse right of the drawer; the session glanced at while the drawer has the focus; the state and width saved; the context tells the library the drawer has the focus and its highlight; the jump returns the focus | `ctrl_s_opens_focuses_then_closes_the_drawer`, `keys_move_the_highlight_without_wrapping_or_switching`, `the_width_stays_within_its_limits`, `a_click_switches_and_the_wheel_scrolls_without_moving_the_highlight`, `a_dragged_border_asks_for_its_width_once_at_the_release`, `drw_02_small_rows_are_status_title_and_separator`, `drw_02_the_highlight_and_the_selected_marker_are_styled`, `the_list_follows_the_highlight_and_a_delete_moves_it` (`../climon2-monitor-tui/src/drawer.rs`), `ctrl_s_opens_focuses_and_closes_the_drawer_and_it_is_saved`, `a_click_returns_the_focus_and_a_drag_resizes_once_at_the_release`, `commands_know_the_drawer_has_the_focus` (`../climon2-monitor-tui/src/interface/drawer.rs`), `the_canvas_starts_right_of_the_small_sessions_drawer` (`../climon2-monitor-tui/src/screen/frame.rs`), `the_applications_cells_start_right_of_the_sessions_drawer` (`../climon2-monitor-tui/src/mouse.rs`) |
+| CHR-07, CHR-12 and DRW-11 (pure supplement, #860): drawer slides by an injected clock: in proportion to the time elapsed, at once with animations off; only appearing and leaving slide, not the 8-row switch, a width change or a host resize; the small drawer slides in from the left, its right part first, the session's text sliding with it, the session resized once when it stops; closing and hiding resize first, then slide out; the status drawer slides down on restore; start-up slides in without a resize; a slide turned back starts where it shows. The small and large cross-fade and the covered cells' fade are in the #911 rows | `opening_slides_in_and_resizes_once_when_it_stops`, `closing_resizes_first_then_slides_out`, `a_slide_turned_back_starts_where_it_shows`, `arriving_slides_in_without_a_resize`, `a_slide_of_no_time_is_immediate`, `only_appearing_and_leaving_slide`, `the_small_drawer_slides_in_and_the_session_is_resized_when_it_stops`, `closing_the_small_drawer_resizes_first_then_slides_it_out`, `the_status_drawer_slides_down_on_restore_and_resizes_when_it_stops`, `hiding_resizes_first_then_both_drawers_slide_out`, `start_up_slides_without_a_resize_and_other_changes_never_slide` (`../climon2-monitor-tui/src/screen/slide.rs`) |
+| CHR-12, DRW-11 and #860's Measure case (pure supplement, #911): by an injected clock, between small and large the drawer's text fades out, the empty drawer moves and the new text fades in, the session's cells fading as its edge reaches them; without the colour replies the old text is clipped as it moves and the new text appears when it stops; the large drawer opened from hidden slides in from the left over the full-width session and out again, fading and unfading the cells it covers, and a close during the slide turns back from where it shows; the annotations editor slides down over the session, its bottom border first, the covered rows fading, and back up, with chrome on and off; none of these resizes the session; a host resize ends a change at once; a frame that overruns the frame interval during a change skips the fades until the change ends, and the monitor logs it once per change (#946), while one that overruns with no change under way skips nothing; with animations off every change is immediate; a cell fades its colours toward the background only once the host reported both default colours, and never in monochrome; the text fades follow `drawer_text_fade_out` and `drawer_text_fade_in` | `a_change_fades_out_then_moves_then_fades_in`, `a_cell_fades_as_the_edge_reaches_it` (`../climon2-monitor-tui/src/screen/fade.rs`), `small_to_large_fades_out_moves_and_fades_in_without_a_resize`, `large_to_small_without_colour_replies_clips_the_old_text`, `the_large_drawer_slides_over_the_hidden_drawers_session_fading_it`, `a_host_resize_ends_a_change_at_once`, `an_overrun_skips_the_fades_and_animations_off_are_immediate`, `the_first_overrun_of_a_change_is_logged` (`../climon2-monitor-tui/src/screen/covering.rs`), `the_editor_slides_down_over_the_session_and_back_up`, `with_chrome_off_the_fields_grow_below_the_bar` (`../climon2-monitor-tui/src/screen/growing.rs`), `a_cell_fades_toward_the_background_only_with_rgb_values` (`../climon2-monitor-tui/src/theme.rs`), `frames_are_due_at_most_once_per_frame_interval` (`../climon2-monitor-tui/src/frames.rs`), `the_drawers_text_fades_for_the_settings_unless_animations_are_off` (`../climon2-monitor-tui/src/interface.rs`) |
+| DRW-11 (Monitor, #911): with one-second moves and half-second text fades, on hosts with and without the colour replies, `/` moves the focused small drawer to large and keys typed during the move go to its search; Escape moves it back to small with the focus still in it; neither move resizes the session and no key reaches it | `drw_11_moving_between_small_and_large_never_resizes_with_colour_replies`, `drw_11_moving_between_small_and_large_never_resizes_without_colour_replies` (e2e, `tests/sessions_drawer.rs`) |
+| CHR-12 (Monitor, #911): with one-second slides on a host that answers the colour queries, prefix+g opens the large drawer over the hidden drawer's session and keys typed while it slides go to its search, and Escape slides it out, the session's cells showing again; prefix+r slides the annotations editor down and the name typed meanwhile goes to its field, and Escape saves it and slides it up; the session is never resized and gets none of the keys | `chr_12_the_large_drawer_covers_the_session_and_uncovers_it` (e2e, `tests/sessions_drawer.rs`), `chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state` (e2e, `tests/annotations_editor.rs`) |
+| CHR-07 (Monitor, #860): with animations on and off, start-up, Hide all drawers and bringing them back end with the status drawer in place or gone, the session resized once per change and never at start-up | `chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change` (e2e, `tests/chrome.rs`) |
+| DRW-11 (Monitor, #860): with a two-second slide, keys pressed while the small drawer opens go to the drawer and never reach the session; the session is resized once when the drawer stops and once when it closes. Moving between small and large is in the #911 rows | `drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change` (e2e, `tests/sessions_drawer.rs`) |
+| CHR-14 and CHR-15 (pure supplement, #856): with `tui.status_bar.items` the bar shows the items listed in list order three apart, left-out items hidden; a set width padded or cut with `…` to exactly its cells, a percentage of the row rounded down and at least 1; the drawer's label and hint in its top border, left and right, the rest inside; items dropped from the end of each list, the first cut; an empty list shows nothing | `the_bar_shows_the_items_listed_in_their_order`, `a_set_width_pads_or_cuts_its_item_to_exactly_its_cells`, `too_narrow_a_set_bar_drops_items_from_the_end`, `the_drawer_sets_the_label_and_hint_in_its_border_and_the_rest_inside`, `too_narrow_a_set_border_drops_the_items_listed_last` (`../climon2-monitor-tui/src/screen/status.rs`) |
+| CHR-14 (Monitor, #856): one `tui.status_bar.items` list drives the packaged monitor's status drawer and, after Toggle chrome, its status bar | `chr_14_the_status_bar_items_drive_the_drawer_and_the_bar` (e2e, `tests/chrome.rs`) |
+| CHR-16 (Monitor, #856): an unknown item, an item listed twice and a bad width each stop the packaged monitor with 125 and the message naming the entry; `exec` checks them and `attach` ignores them | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`), `the_status_bar_items_refuse_bad_entries_by_position` (`../climon2-core/tests/tui_config.rs`), `cfg01_exec_validates_the_monitor_section_and_attach_ignores_it` (`../climon2-core/tests/monitor_config.rs`) |
+| TRM-01 (pure supplement): the cursor only inside the host; a wide character the edge would cut left blank; each rendition reaches its cell; DECSCUSR for every shape | `the_cursor_shows_only_inside_the_host`, `a_wide_character_the_host_edge_would_cut_is_left_blank`, `each_rendition_reaches_its_cell`, `each_colour_reaches_its_cell_as_the_same_kind`, `each_cursor_shape_has_its_decscusr` (`../climon2-monitor-tui/src/screen/canvas.rs`) |
+| Spec #73 Enter (pure supplement, #108, #110): each row's kind by condition (connected, unconnected, retained, own); Enter chooses the highlighted row | `enter_kinds_follow_each_row_condition` (`src/registry.rs`), `keys_move_the_highlight_and_enter_switches_and_escape_closes` (`../climon2-monitor-tui/src/drawer/large.rs`) |
 | Client supervisor (#108): control and display records reach the terminal as delivered; Acquire, Ready and Resize submitted in order and answered as themselves; a request refused at submit is not pending and consumes no ID; the pending ledger is bounded; a request before the client opens is refused as not connected | `control_and_display_records_reach_the_terminal_as_delivered`, `requests_are_submitted_in_order_and_answered_as_themselves`, `a_request_before_the_client_opens_is_refused_as_not_connected`, `a_request_refused_at_submit_is_not_pending_and_consumes_no_id`, `the_pending_ledger_is_bounded_by_the_requests_the_library_may_hold` (`src/supervisor.rs`) |
-| SEL-01, DSC-05 (pure supplement): rows found after an empty open, or losing the highlighted row, leave nothing highlighted until Up or Down highlights the first row | `opening_highlights_the_selected_session_or_the_first_row`, `a_highlighted_row_that_leaves_or_stops_matching_is_unhighlighted_for_good` (`../climon2-monitor-tui/src/selector.rs`) |
-| HLP-01 (Monitor): at every start with hints on and nothing saved, the introduction lists the actual prefix with x, s and ? and an unchecked box; Enter continues, closing saves nothing, prefix+x exits from it | `the_key_introduction_opens_at_every_start_until_dont_show_again_is_saved` (e2e) |
-| HLP-01 (Monitor): hints off or the choice saved keep it closed; prefix+? opens it regardless, showing the saved choice; prefix+? while open is a no-op; a later version's file with unknown fields is honoured | `the_key_introduction_opens_on_prefix_question_mark_whatever_hints_and_the_saved_choice_say` (e2e) |
-| HLP-01 (Monitor): Space saves and reverses the choice per climon2 home, exact version 1 bytes, mode 0600 under umask 000, by rename (a hard link keeps the old bytes), nothing left behind, a file already under the temporary name replaced; restarts and another home | `dont_show_again_is_saved_privately_and_atomically_per_home_and_reversible` (e2e) |
-| HLP-01 (Monitor; derived scenario: a save interrupted before its rename): saving first removes the temporary files of processes no longer running and keeps those of running processes and any other file | `saving_removes_temporary_files_that_ended_processes_left_behind` (e2e) |
-| HLP-01 (Monitor; derived scenario: unreadable or malformed preference file): not suppressed, the reason under the box and in the log, the file never rewritten implicitly | `an_unreadable_or_malformed_preference_file_shows_why_beside_the_introduction` (e2e) |
-| HLP-01 (Monitor, Fault; derived scenario: unreadable or malformed preference file, key hints off): the introduction stays closed and the empty state shows the reason in place of the hint, a diagnostic; prefix+? shows it under the box; a failing save shows its failure in both places; a successful save over the file clears them | `without_key_hints_the_empty_state_shows_problems_with_the_saved_choice` (e2e) |
-| HLP-01 (Fault): a save that cannot create its temporary file or replace the preference file is reported in the key introduction and logged, saves nothing and leaves nothing behind | `a_failing_save_is_reported_in_the_key_introduction_and_saves_nothing` (e2e) |
-| HLP-02 (Monitor, over the empty monitor): the key introduction owns typed keys, prefixed keys, reports and pastes, none acts; Enter closes, prefix+? reopens, prefix+x exits | `the_key_introduction_is_modal_and_prefix_x_still_exits_from_it` (e2e) |
-| HLP-02 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key introduction and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_introduction_and_prefix_x_still_exits` (e2e) |
-| HLP-02 (Monitor, over the empty monitor): a doubled prefix reaches the key introduction as one literal prefix, so with Ctrl+M as the prefix Enter Enter continues; the prefix and a key it does not complete reach nothing; prefix+x still exits | `with_enter_as_the_prefix_a_doubled_enter_continues_from_the_key_introduction` (e2e) |
-| INP-01, INP-02, TRM-02 (Monitor), COM-04 (Monitor, typed), EXT-03 (Monitor, Ctrl+C): typed bytes reach the selected session exactly, binary, invalid UTF-8 and Ctrl+C included; one literal prefix for a doubled one, both bytes for d, h, r, J and the take-control key, nothing for prefix+j, replies and reports; identical when split into ten reads; cursor and keypad keys follow the application's modes and the host keypad follows it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split` (e2e) |
-| INP-01 (Monitor, live and too-small screens), spec #73 Routing: prefix+? and prefix+s from a live session, their keys never reach it; on a too-small host input is discarded, never buffered, prefix+s still opens the selector and prefix+x still exits | `global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered` (e2e) |
-| INP-02, HLP-02 (Monitor, Escape; owner decisions on #105, #106 and #109): a cursor key split right after its Escape or after its introducer never closes the selector or key introduction; a lone Escape closes it when the next key arrives, which reaches the session; Escape then a key in one read closes the selector or key introduction and the key reaches the session, painted first | `split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both` (e2e), `only_closing_the_last_modal_reveals_the_canvas` (`../climon2-monitor-tui/src/lib.rs`) |
+| DRW-06, DSC-05 (pure supplement; #858): a highlighted row that leaves or stops matching leaves nothing highlighted until Up or Down highlights the first match | `updates_keep_the_highlight_until_its_row_goes_or_stops_matching` (`../climon2-monitor-tui/src/drawer/large.rs`) |
+| KEY-10 and SET-06 (Monitor, amended by #859): hints off or `first_run_hint_shown` saved show no first-run toast; prefix+? opens the key bindings screen regardless; a later version's TOML file with unknown fields is honoured and kept | `no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept` (e2e) |
+| SET-04, SET-05 (Monitor, #859; was HLP-01's Don't show again): a choice saved per climon2 home, a new file of version 1 and every current value, mode 0600 under umask 000, by rename (a hard link keeps the old bytes), nothing left behind, a file already under the temporary name replaced; restarts and another home | `preferences_are_saved_privately_and_atomically_per_home` (e2e) |
+| SET-05 (Monitor; derived scenario: a save interrupted before its rename): saving first removes the temporary files of processes no longer running and keeps those of running processes and any other file | `saving_removes_temporary_files_that_ended_processes_left_behind` (e2e) |
+| SET-06 (Monitor, #859; derived scenario: unreadable or broken preferences file): defaults, a notice toast and the log naming the problem, the file never rewritten implicitly | `an_unreadable_or_malformed_preference_file_is_a_notice_toast` (e2e) |
+| SET-07 (Monitor, Fault, #859): a save that cannot create its temporary file or replace the preference file is a notice toast and logged, keeps the choice for the run only and leaves nothing behind; a later successful save replaces a broken file | `a_failing_save_is_a_notice_toast_and_saves_nothing` (e2e) |
+| KEY-03 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key bindings screen and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_still_exits` (e2e) |
+| TST-01 to TST-06, TST-08, NOT-02 (Library and pure supplement, #859): kinds and sessions; every kind in one queue with the overflow toast; identical notices merged; a requeued toast shown again first without a second bell; only attention and final outcomes ring; the consumer's timings, zero immediate; the nine spots with their margin, odd cells right and down, 40% wide; the margin shrinking, then waiting; moving a row at a time clear of kept cells, centre down then up; a remote session's machine; border colours by kind, never bold or inverted; the text fading to the background with RGB values, otherwise in one step | `tst_06_every_kind_shares_the_queue_and_only_session_news_rings`, `tst_06_an_identical_notice_is_not_queued_twice`, `tst_04_a_requeued_toast_shows_again_first_without_a_second_bell`, `the_timings_are_the_consumers` (`src/toast.rs`); `tst_01_a_toast_sits_at_its_spot_with_its_margin`, `tst_02_the_margin_shrinks_then_the_toast_waits`, `tst_03_a_toast_moves_away_from_its_edge_until_clear`, `tst_05_a_remote_sessions_toast_names_its_machine`, `tst_08_the_border_colour_shows_the_kind`, `tst_08_with_rgb_values_the_text_fades_to_the_background`, `the_timings_come_from_the_settings_and_zero_is_immediate` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`) |
+| KEY-10, TST-07, CHR-04, CHR-05 (Monitor supplement, #859): the first-run toast once per home, spelled for the key mode, saved once its title is written, none with hints off; Toggle bell saves, says Bell on or off and silences the bell, named with its state in the palette; Drawers hidden at start, Chrome on or off while hidden, and each error-slot notice once while hidden | `key_10_the_first_run_toast_shows_once_while_hints_are_on`, `tst_07_toggle_bell_saves_the_choice_and_says_it`, `chr_05_while_hidden_notices_are_toasts` (`../climon2-monitor-tui/src/interface/notices.rs`); `tst_07_toggle_bell_names_the_bells_state` (`../climon2-monitor-tui/src/command_palette.rs`) |
+| KEY-10, TST-01, TST-07, TST-08, CHR-04, CHR-05, SET-06 (Monitor, #859): the first-run toast magenta at the bottom-right with its margin, saved and not shown again, at top-left below the drawer, Prefixed naming `Ctrl+5 then P`, none with hints off; Toggle bell's notice and saved choice across a restart; Drawers hidden and Chrome off while hidden; a broken preferences file a cut notice toast | `key_10_the_first_run_toast_shows_once_at_its_spot`, `key_10_no_first_run_toast_with_key_hints_off_and_prefixed_names_the_prefix`, `tst_07_toggle_bell_says_and_saves_the_choice`, `chr_05_while_hidden_notices_are_toasts_and_a_broken_file_is_one` (e2e, `tests/toasts.rs`) |
+| LNK-03 (Library supplement, #863): outside the links dialog each relay command is unavailable with `Open the links dialog first`; in it Pair relay applies always, Edit and Forget need a highlighted relay, Disconnect needs it dialled and Reconnect needs it disconnected or waiting, each otherwise unavailable with its reason | `lnk_03_a_relay_command_that_does_not_apply_says_why`, `an_elements_commands_need_it_open_and_take_control_the_placeholder`, `key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it` (`src/command.rs`) |
+| LNK-01 to LNK-06 (pure supplement, #863): Escape closes the dialog and opening it again changes nothing; a centred box 80% wide below the top, at most the host's height minus 4, rounded bright black with ` links ` set into it, or with chrome off no frame on the tint; bold headings, each state but `Linked` in its state's style, the highlighted row reversed across the box but for its state; the detail strip and message line after a separator, the key bar naming the bound keys of the relay commands that apply after another, gone with key hints off; the table scrolling with Up, Down, PageUp, PageDown, Home and End, no wrapping; names cut with `…`; the relay a command acts on is the highlighted one while no pairing runs; forms inside the dialog with fields in a label column and the terminal's cursor in the focused one, Left, Right, Home and End moving it; the forget confirmation over it; a click on a row highlights it and nothing else does | `lnk_01_escape_closes_the_dialog_and_opening_it_again_changes_nothing`, `lnk_02_the_table_the_detail_strip_and_the_key_bar`, `lnk_02_key_hints_and_chrome_change_the_frame_and_the_key_bar`, `lnk_02_the_table_scrolls_to_keep_the_highlight_in_view`, `sta_09_the_state_column_takes_each_states_style`, `lnk_03_relay_commands_act_on_the_highlighted_relay`, `lnk_06_a_click_on_a_row_highlights_it` (`../climon2-monitor-tui/src/links/mod.rs`), `pair_04_the_pair_form_refuses_bad_input_and_says_why_a_pairing_failed`, `pair_09_a_new_relay_is_named_and_a_taken_name_is_asked_for_again`, `dlg_02_one_form_edits_the_name_and_the_address`, `dlg_02_forget_asks_first_with_cancel_focused` (`../climon2-monitor-tui/src/links/forms.rs`), `lnk_04_the_cursor_moves_and_text_goes_in_at_it` (`../climon2-monitor-tui/src/links/field.rs`) |
+| LNK-03 (Monitor supplement, #863): the relay commands' keys reach nothing outside the dialog; in it Pair relay's key opens its form without the prefix, as the palette opened over the dialog does; a command that does not apply does nothing by key or from the palette | `lnk_03_relay_commands_run_in_the_dialog_by_key_and_from_the_palette` (`../climon2-monitor-tui/src/interface/relays.rs`) |
+| LNK-08 (pure supplement, #863): a linked relay going down for each reason but its user's raises `<relay>: <label>`, one marked `Pair again` `<relay>: Pair again`, and the store notice itself as it starts; a disconnect, a forget, a link coming back, a failed redial and a notice that holds raise none | `lnk_08_a_link_going_down_and_the_store_notice_raise_toasts` (`../climon2-monitor-tui/src/links/toasts.rs`) |
+| LNK-02, LNK-03, LNK-04, LNK-05, LNK-08 (Monitor, #863): the packaged hub monitor's dialog, chrome and key hints on, lists every state with its key bar, edits, forgets, pairs and pairs again through its relay commands' keys, and a relay's lost link raises `yak: Link lost` | `dlg_01_the_dialog_lists_every_relay_in_its_state`, `dlg_02_one_form_edits_a_relay_and_forget_asks_first`, `pair_09_the_dialog_pairs_names_and_pairs_again`, `loss_08_an_address_edit_and_reconnect_dial_at_once` (e2e, `tests/links_dialog.rs`) |
+| INP-01, INP-02, TRM-02 (Monitor), COM-04 (Monitor, typed), EXT-03 (Monitor, Ctrl+C): typed bytes reach the selected session exactly, binary, invalid UTF-8 and Ctrl+C included; one literal prefix for a doubled one, both bytes for e, f, w, J and Ctrl+T, which no command binds, nothing for prefix+j, replies and reports; identical when split into ten reads; cursor and keypad keys follow the application's modes and the host keypad follows it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split` (e2e) |
+| INP-01 (Monitor, live and too-small screens), spec #73 Routing: prefix+? and prefix+g from a live session, their keys never reach it; on a too-small host input is discarded, never buffered, prefix+g still opens the large sessions drawer and prefix+x still exits | `global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered` (e2e) |
+| INP-02 (Monitor, Escape; owner decisions on #105, #106 and #109): a cursor key split right after its Escape or after its introducer never closes the large sessions drawer or a dialog; a lone Escape closes it when the next key arrives, which reaches the session; Escape then a key in one read closes the drawer or dialog and the key reaches the session, painted first | `split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both` (e2e), `only_closing_the_last_modal_reveals_the_canvas` (`../climon2-monitor-tui/src/interface/input.rs`) |
 | Spec #73 exit (owner decisions on #109 and #118): keys read with prefix+x reach the session before shutdown; a stuck session holds exit at most the operation deadline, inside the shutdown deadline; EXT-02 and EXT-04 (#118): its connection failing during shutdown with no confirmed Leave exits 125 naming it | `typed_bytes_reach_the_selected_session_exactly_however_reads_split`, `a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline` (e2e); `stopping_waits_for_accepted_input_at_most_the_operation_deadline` (`src/supervisor.rs`) |
 | COM-03 (Monitor, queue full), COM-04 (Monitor, chunks): a refused chunk is shown with the bytes not sent, earlier input accepted; only accepted input arrives | `a_full_input_queue_is_shown_and_only_accepted_input_arrives` (e2e) |
 | INP-03 (Monitor), COM-04 (Monitor, paste cases): pastes exact, binary, prefix commands, nested and broken markers included, with application markers only while it has bracketed paste on, off and on again; a pending prefix as one literal before the paste, none pending after it; markers split across reads | `pastes_reach_the_selected_session_exactly_with_markers_only_when_it_asks` (e2e) |
 | INP-03 (Monitor, Fault; owner decision on #111), COM-04 (Monitor, paste chunks): a paste refused partway shows `Paste truncated`, its later read is discarded, and the application gets the start marker, whole chunks and the end marker before the next key | `a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker` (e2e) |
 | INP-04 (Monitor, Fault): revocation in the middle of a paste (the rest discarded even once ready again after a hand-back), revocation with a prefix pending (the take-control key then takes control), a new restoration from a host resize in the middle of a paste (the end marker once that restoration is ready, before later keys; owner decision on #111), and a too-small host in the middle of a paste (the end marker at once; the rest discarded once there is room again) | `a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix` (e2e) |
 | INP-04 (Monitor, Fault: disconnect): the selected session's daemon killed with a prefix pending discards the prefix, so the next key is no exit and reaches no other session | `a_disconnect_discards_a_pending_prefix` (e2e) |
-| INP-05 (Monitor: application, chrome and selector cases), INP-04 (Monitor: a modal in the middle of a gesture): clicks, a drag onto the top row and the wheel translated; a gesture begun on the top row stays local; the selector opening mid-drag discards the rest; selector clicks reach no application; single-byte encoding; reporting off | `mouse_events_reach_the_application_translated_and_keep_their_gesture` (e2e) |
-| INP-05 (Monitor; owner decision on #111): the host mirrors the application's mouse tracking level (1003, 1000), back to the monitor's own (1002) while the application reports nothing, the selector covers it or another client's takeover has it, and again once it takes input | `the_host_mirrors_the_application_mouse_tracking_level` (e2e), `the_host_mouse_tracking_is_written_when_it_changes` (`../climon2-monitor-tui/src/screen.rs`) |
+| INP-05 (Monitor: application, chrome and large sessions drawer cases), INP-04 (Monitor: a modal in the middle of a gesture): clicks, a drag onto the top row and the wheel translated; a gesture begun on the top row stays local; the large sessions drawer opening mid-drag discards the rest; selector clicks reach no application; single-byte encoding; reporting off | `mouse_events_reach_the_application_translated_and_keep_their_gesture` (e2e) |
+| INP-05 (Monitor; owner decision on #111): the host mirrors the application's mouse tracking level (1003, 1000), back to the monitor's own (1002) while the application reports nothing, the large sessions drawer covers it or another client's takeover has it, and again once it takes input | `the_host_mirrors_the_application_mouse_tracking_level` (e2e), `the_host_mouse_tracking_is_written_when_it_changes` (`../climon2-monitor-tui/src/screen/mod.rs`) |
 | FOC-01 (Monitor: application focus): focus follows menus, host focus and switching, once per change, the current focus once when reporting is enabled | `application_focus_follows_selection_menus_and_host_focus_once_each` (e2e) |
 | FOC-02 (Monitor; owner decisions on #111): a host that never reports focus leaves sessions usable, and a session without `focus-v1` shows nothing about it in its top row | `without_focus_support_sessions_stay_usable_and_nothing_is_shown` (e2e) |
 | TRM-05 (Monitor; owner decisions on #112), FOC-01 (Monitor, history case): the wheel scrolls history a row a notch while the application does not report the mouse, `History` in the control slot, the cursor hidden out of view; output keeps the view anchored; typing returns it live and reaches the application with no focus change from scrolling; at the oldest row of an untruncated history no notice; 210 rows with 200 kept evict the anchor to the notice above the oldest kept row, one notch down leaving it; on the alternate screen the wheel sends nothing, then cursor keys (normal, then application cursor mode) with alternate scroll on; no native host scrollback | `the_wheel_scrolls_anchored_history_and_typing_returns_live` (e2e) |
-| TRM-06 (Monitor; owner decision on #112): a label filling its 55 cells exactly is whole and one a cell longer truncated with `…`; a wide character crossing the limit leaves a blank; combining marks stay with their base; an empty title keeps the latest nonempty one; a status change moves neither label nor slots | `overflowing_titles_are_truncated_statically_with_an_ellipsis` (e2e) |
+| TRM-06 (Monitor; owner decision on #112): a label as wide as the status bar is whole, every other item dropped, and one a cell longer truncated with `…`; a wide character crossing the limit leaves a blank; combining marks stay with their base; an empty title keeps the latest nonempty one; a status change does not move the label | `overflowing_titles_are_truncated_statically_with_an_ellipsis` (e2e) |
 | TRM-01 (Monitor; #108's note on #112): each underline style, cursor shape and blink, a hidden cursor, the 1049 alternate screen entered and left with the normal screen and cursor restored, and a synchronized update spanning two writes shown whole | `underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_host` (e2e) |
 | TRM-04 (Monitor): under continuous output, resizes to a narrower host, one too small and back show only coherent frames (the last frame clipped or padded, `Terminal too small` alone, the session at its new size), and the session gets each size sent and none while too small | `resizes_under_continuous_output_show_only_coherent_frames` (e2e) |
-| INP-01 (pure input-router supplement): the global actions with default and custom prefixes; a doubled prefix; unknown suffixes; a lone prefix waits | `the_prefix_and_lowercase_s_x_j_or_question_mark_are_the_global_actions`, `a_doubled_prefix_is_one_literal_prefix`, `an_unknown_suffix_is_the_prefix_and_that_key`, `a_lone_prefix_waits_indefinitely` (`../climon2-monitor-tui/src/router.rs`) |
-| INP-02 (pure input-router supplement): every split routes identically, and sends an application the same bytes even with a released Escape; a split cursor key is never an Escape; Escape and a key; a lone Escape waits for the next byte, and one bound for an application is released at once, once, never as or after a prefix; Ctrl+[ as the prefix; broken and overlong (64 and 65 bytes) sequences; cursor and keypad encodings | `every_split_of_the_reads_routes_identically`, `a_split_cursor_key_is_never_an_escape`, `escape_and_a_key_in_one_read_are_escape_then_that_key`, `a_lone_escape_waits_for_the_next_byte`, `a_lone_escape_for_an_application_is_released_at_once`, `an_application_receives_the_same_bytes_for_every_split`, `with_escape_as_the_prefix_bare_escape_waits_and_alt_keys_are_actions`, `a_broken_sequence_is_its_bytes`, `an_overlong_sequence_is_discarded`, `cursor_keys_follow_the_application_cursor_mode`, `keypad_keys_follow_the_application_keypad_mode` (`../climon2-monitor-tui/src/router.rs`); `the_host_keypad_mode_is_written_when_it_changes` (`../climon2-monitor-tui/src/screen.rs`) |
-| TRM-02, INP-03, INP-05, FOC-01 (pure input-router supplement): replies, mouse and focus reports and pastes are never keys and never complete a pending prefix; a paste discards one, as a prefix it begins after | `replies_reports_and_pastes_are_never_keys`, `mouse_and_focus_reports_never_complete_or_clear_a_pending_prefix`, `a_paste_discards_a_pending_prefix_and_leaves_none` (`../climon2-monitor-tui/src/router.rs`) |
-| INP-03 (pure input-router supplement): pasted bytes exact, binary and broken end markers included, however reads split; each read's part, holding back only what may begin the end marker | `pasted_bytes_are_exact_however_reads_split`, `each_read_brings_its_part_of_a_paste` (`../climon2-monitor-tui/src/router.rs`) |
-| INP-04 (pure supplement): a target change discards a pending prefix; a gesture whose owner stops taking input is discarded through its release; a bracketed paste cut short owes its end marker once under the current authority of the same control period, never after it (owner decision on #111) | `a_target_change_discards_a_pending_prefix` (`../climon2-monitor-tui/src/router.rs`), `a_gesture_whose_owner_stops_taking_input_is_discarded_through_its_release` (`../climon2-monitor-tui/src/mouse.rs`), `a_cut_paste_owes_its_end_marker_under_the_current_authority` (`src/terminal.rs`), `a_closing_part_ends_a_cut_paste_under_the_current_authority` (`../climon2-embed/src/stream.rs`) |
+| INP-01 (pure input-router supplement): the global actions with default and custom prefixes; a doubled prefix; unknown suffixes; a lone prefix waits | `the_prefix_and_a_prefix_commands_key_run_the_command`, `a_doubled_prefix_is_one_literal_prefix`, `an_unknown_suffix_is_the_prefix_and_that_key`, `a_lone_prefix_waits_indefinitely` (`../climon2-monitor-tui/src/router/mod.rs`) |
+| INP-02 (pure input-router supplement): every split routes identically, and sends an application the same bytes even with a released Escape; a split cursor key is never an Escape; Escape and a key; a lone Escape waits for the next byte, and one bound for an application is released at once, once, never as or after a prefix; Ctrl+[ as the prefix; broken and overlong (64 and 65 bytes) sequences; cursor and keypad encodings | `every_split_of_the_reads_routes_identically`, `a_split_cursor_key_is_never_an_escape`, `escape_and_a_key_in_one_read_are_escape_then_that_key`, `a_lone_escape_waits_for_the_next_byte` (`../climon2-monitor-tui/src/router/scan.rs`), `a_lone_escape_for_an_application_is_released_at_once` (`../climon2-monitor-tui/src/router/mod.rs`), `an_application_receives_the_same_bytes_for_every_split` (`../climon2-monitor-tui/src/router/encode.rs`), `with_escape_as_the_prefix_bare_escape_waits_and_alt_keys_are_actions` (`../climon2-monitor-tui/src/router/mod.rs`), `a_broken_sequence_is_its_bytes`, `an_overlong_sequence_is_discarded` (`../climon2-monitor-tui/src/router/scan.rs`), `cursor_keys_follow_the_application_cursor_mode`, `keypad_keys_follow_the_application_keypad_mode` (`../climon2-monitor-tui/src/router/encode.rs`); `the_host_keypad_mode_is_written_when_it_changes` (`../climon2-monitor-tui/src/screen/mod.rs`) |
+| TRM-02, INP-03, INP-05, FOC-01 (pure input-router supplement): replies, mouse and focus reports and pastes are never keys and never complete a pending prefix; a paste discards one, as a prefix it begins after | `replies_reports_and_pastes_are_never_keys`, `mouse_and_focus_reports_never_complete_or_clear_a_pending_prefix`, `a_paste_discards_a_pending_prefix_and_leaves_none` (`../climon2-monitor-tui/src/router/scan.rs`) |
+| INP-03 (pure input-router supplement): pasted bytes exact, binary and broken end markers included, however reads split; each read's part, holding back only what may begin the end marker | `pasted_bytes_are_exact_however_reads_split`, `each_read_brings_its_part_of_a_paste` (`../climon2-monitor-tui/src/router/scan.rs`) |
+| INP-04 (pure supplement): a target change discards a pending prefix; a gesture whose owner stops taking input is discarded through its release; a bracketed paste cut short owes its end marker once under the current authority of the same control period, never after it (owner decision on #111) | `a_target_change_discards_a_pending_prefix` (`../climon2-monitor-tui/src/router/mod.rs`), `a_gesture_whose_owner_stops_taking_input_is_discarded_through_its_release` (`../climon2-monitor-tui/src/mouse.rs`), `a_cut_paste_owes_its_end_marker_under_the_current_authority` (`src/terminal.rs`), `a_closing_part_ends_a_cut_paste_under_the_current_authority` (`../climon2-embed/src/stream.rs`) |
 | INP-05 (pure supplement): SGR reports parsed, malformed ones not; clicks translated below the top row at the edges and one past; gesture ownership; the events each reporting mode asks for; SGR, UTF-8 and single-byte encodings at their limits and one past | `sgr_reports_parse_and_malformed_ones_do_not`, `a_click_inside_the_application_is_translated_below_the_top_row`, `each_gesture_keeps_the_target_its_press_found`, `an_application_receives_only_the_events_its_mode_asks_for`, `each_encoding_is_written_as_the_application_set_it` (`../climon2-monitor-tui/src/mouse.rs`) |
 | INP-03, COM-03, COM-04 (pure supplement; owner decision on #111): input in chunks with every unsent byte carried; a paste exact between markers only when bracketed; a truncated paste reported once, its rest discarded, its application owed exactly the rest of the start marker and the end marker, paid when the library has room and before later input | `input_goes_in_chunks_and_a_refusal_carries_every_unsent_byte`, `a_paste_is_exact_between_the_markers_only_when_bracketed`, `a_truncated_bracketed_paste_owes_its_end_marker_and_discards_the_rest`, `a_truncated_paste_owes_only_what_its_application_lacks`, `a_paste_truncated_after_one_byte_of_its_start_marker_owes_the_rest`, `a_new_paste_waits_behind_what_an_earlier_one_owes` (`../climon2-embed/src/stream.rs`); `a_refused_paste_shows_that_it_was_truncated` (`src/terminal.rs`) |
 | FOC-01, FOC-02 (pure supplement): Focus once per desire under ready authority, a newly ready restoration's current desire once, none without `focus-v1`, control or a running command; `focus-v1` lasts until the client ends; Open says whether `focus-v1` was selected; Focus and paste parts as their native requests | `focus_follows_each_new_desire_under_ready_authority_once`, `focus_support_lasts_until_the_client_ends` (`src/terminal.rs`), `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`), `focus_and_paste_parts_become_their_native_requests` (`../climon2-embed/src/instance.rs`) |
-| COM-04, EXT-03 (pure input-router supplement): typed bytes reach an application exactly | `typed_bytes_reach_the_application_exactly` (`../climon2-monitor-tui/src/router.rs`) |
+| COM-04, EXT-03 (pure input-router supplement): typed bytes reach an application exactly | `typed_bytes_reach_the_application_exactly` (`../climon2-monitor-tui/src/router/encode.rs`) |
 | COM-03, COM-04 (pure supplement): chunks of at most `chunk_bytes`; the first refusal carries every unsent byte and consumes no request ID; a refusal is shown | `input_is_submitted_in_chunks_and_a_refusal_carries_every_unsent_byte` (`src/supervisor.rs`), `refused_input_shows_what_was_not_sent` (`src/terminal.rs`) |
 | REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full history; `Reconnecting...` while scheduled and while running; the placeholder after the reconnect), COM-03 and COM-05 (Monitor: indeterminate work never replayed, a fresh attempt sent nothing old), DSC-05 (Monitor, Fault: loss keeps the selection), Enter on disconnected and unconnected Starting rows (derived) (#116) | `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` (e2e, Fault peers) |
 | REC-02 (Monitor: full history, no history), REC-01 (Monitor: a gone daemon and a known outcome stop retry), HDL-01 (Monitor case: `c2 kill` from another terminal), COM-06 (Monitor), DSC-05 (Monitor: every row final or gone, discovery continues), Enter on final rows (derived), global actions from the read-only screens (#116) | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` (e2e) |
@@ -1968,44 +2203,84 @@ library through its own interface.
 | REC-01 (Monitor, Fault: contained panic), LIB-05 (Monitor: the panicking instance stays on its row) (#116) | `a_contained_panic_is_retried_on_its_own_row` (e2e, hooked only) |
 | REC-01, COM-05 (pure supplement over the fake library): a failure is retried in the next generation only after the old instance is destroyed and its owner joined, with backoff doubling to the cap, from the start again after an open; permanent rejections, invalid configuration, known outcomes and unconfirmed cleanup retry nothing, scarce resources are retried, also a client the monitor stopped itself, and an Open refusal is Unavailable with the refusal; a missing library is loaded again when due, a wrong release never; a session proven gone is never retried, a retry already scheduled dropped; each loader refusal, create refusal and terminal evidence's retry class (#116) | `a_failed_client_is_retried_after_its_cleanup_in_a_fresh_generation`, `rejections_known_outcomes_and_unconfirmed_cleanup_retry_nothing`, `a_missing_library_is_loaded_again_when_its_retry_is_due`, `a_session_proven_gone_is_never_retried`, `a_scheduled_retry_is_dropped_once_its_session_is_gone`, `only_a_refusal_a_later_load_may_not_repeat_is_retried` (`src/supervisor.rs`), `a_retry_class_tells_the_row_whether_it_is_retried_or_rejected` (`src/supervisor/client.rs`), `create_refusals_and_terminal_evidence_say_whether_to_retry` (`../climon2-embed/src/instance.rs`), `only_a_refusal_a_later_load_may_not_repeat_is_retried` (`../climon2-embed/src/load.rs`) |
 | REC-01 (pure supplement): the delay doubles from `retry.initial_ms` to `retry.cap_ms` (at the cap and one doubling past it), saturating; jitter over the whole spread at its ends and one past, within the cap; fresh random values (#116) | `the_delay_doubles_from_its_start_to_its_cap`, `jitter_spreads_each_delay_either_way_within_the_cap`, `each_random_value_is_fresh` (`src/supervisor/backoff.rs`) |
-| REC-02 (pure supplement): rows keep recovery through a retry's Starting, never a first start; a reconnect clears recovery and the old stale status (#107's review); rejection replaces retrying; a gone session stops recovery for good, not for connected or final rows; the last applied content is retained read-only across generations, none before one; only rows neither connected nor final show it; the placeholder, history or no content under the overlay; the overlays (one wider than the canvas clipped) and diagnostic; the wheel scrolls read-only history on its normal screen only; a gone session says so in its error slot over its terminal's own error, such as a request its lost connection cancelled (#116) | `recovery_follows_a_lost_client_until_it_reconnects_or_its_session_is_gone` (`src/registry.rs`), `the_last_applied_content_is_retained_read_only` (`src/terminal.rs`), `a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content`, `only_a_row_neither_connected_nor_final_shows_its_retained_history`, `a_gone_session_says_so_in_its_error_slot_over_a_cancelled_request` (`src/session.rs`), `the_wheel_scrolls_read_only_history_only_on_its_normal_screen` (`../climon2-monitor-tui/src/lib.rs`), `a_lost_session_shows_its_history_read_only_under_its_overlay` (`../climon2-monitor-tui/src/screen.rs`) |
-| NOT-03 (Monitor and Fault), INP-01 (Monitor: prefix+j from the empty, selector, help, placeholder and live screens), STA-08 (Monitor, jump case): the newest connected attention chosen at the keypress, overlays closed, control taken only when not held, acknowledged once ready; acknowledged and disconnected rows never chosen; with none, `No sessions need attention` in the body for 3 seconds, or the top row's error slot with the selection kept | `prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_ready` (e2e) |
-| STA-08 (Monitor: acknowledgement timing), SEL-03 (Monitor, acknowledgement case), FOC-01 (Monitor, viewing cases), NOT-03 (deferred acknowledgement cancelled), INP-01 (prefix+j from history and too-small screens): visibility, closing help and host focus-in never acknowledge; cancelling the selector while the host is unfocused or the view scrolled back acknowledges only once focus returns or the view is live; a modal opening cancels a deferred acknowledgement; prefix+j on a too-small host acknowledges once there is room, from history once live | `acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowledges` (e2e) |
-| SEL-03 and STA-08 (Monitor, cancel case): cancelling the selector back to a covered session that needs attention acknowledges it once ready | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
+| REC-02 (pure supplement): rows keep recovery through a retry's Starting, never a first start; a reconnect clears recovery and the old stale status (#107's review); rejection replaces retrying; a gone session stops recovery for good, not for connected or final rows; the last applied content is retained read-only across generations, none before one; only rows neither connected nor final show it; the placeholder, history or no content under the overlay; the overlays (one wider than the canvas clipped) and diagnostic; the wheel scrolls read-only history on its normal screen only; a gone session says so in its error slot over its terminal's own error, such as a request its lost connection cancelled (#116) | `recovery_follows_a_lost_client_until_it_reconnects_or_its_session_is_gone` (`src/registry.rs`), `the_last_applied_content_is_retained_read_only` (`src/terminal.rs`), `a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content`, `only_a_row_neither_connected_nor_final_shows_its_retained_history`, `a_gone_session_says_so_in_its_error_slot_over_a_cancelled_request` (`src/session.rs`), `the_wheel_scrolls_read_only_history_only_on_its_normal_screen` (`../climon2-monitor-tui/src/interface/input.rs`), `a_lost_session_shows_its_history_read_only_under_its_overlay` (`../climon2-monitor-tui/src/screen/frame.rs`) |
+| NOT-03 (Monitor and Fault), DRW-10 (Monitor: the jump from the large sessions drawer, #858), INP-01 (Monitor: prefix+j from the empty, large sessions drawer, help, placeholder and live screens), STA-08 (Monitor, jump case): the newest connected attention chosen at the keypress, overlays closed, control taken only when not held, acknowledged once ready; acknowledged and disconnected rows never chosen; with none, `No sessions need attention` in the body for 3 seconds, or the top row's error slot with the selection kept | `prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_ready` (e2e) |
+| STA-08 (Monitor: acknowledgement timing), DRW-03 (Monitor, acknowledgement case), FOC-01 (Monitor, viewing cases), NOT-03 (deferred acknowledgement cancelled), INP-01 (prefix+j from history and too-small screens): visibility, closing help and host focus-in never acknowledge; closing the large sessions drawer while the host is unfocused or the view scrolled back acknowledges only once focus returns or the view is live; a modal opening cancels a deferred acknowledgement; prefix+j on a too-small host acknowledges once there is room, from history once live | `acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowledges` (e2e) |
+| DRW-03 and STA-08 (Monitor, close case): closing the large sessions drawer back to a covered session that needs attention acknowledges it once ready | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
 | NOT-04 (Contract and Monitor): exact root OSC 7501 bytes, the initial state and each aggregate change only, disconnected rows not counted, no session report or bell forwarded, the root clear on exit; every released scenario checks the host heard only those | `the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit` (e2e); `assert_host_reports` in every `assert_released` |
 | STA-01, STA-03, STA-04, STA-05 (Monitor: representative sequences through a real daemon), INP-01 (Monitor: uppercase J and a pasted prefix+j are input): root `working`, `idle`, `blocked`, `done`, `error` and `clear`, OSC 133 boundaries and accepted input show the right row states | `representative_status_sequences_show_the_right_row_states` (e2e) |
 | NOT-03, NOT-04 (pure supplement): the jump target by newest change then full session ID, excluding acknowledged, final, disconnected and not-connected rows | `the_attention_target_is_the_newest_connected_row_needing_attention` (`src/registry.rs`) |
 | NOT-03, NOT-04, STA-08 (pure supplement): host reports' exact bytes, initial state and changes only; the notice up to 3 seconds and not at them; a deferred acknowledgement submitted once viewed, kept across restorations of its period, cancelled on a context change | `the_host_hears_the_initial_attention_state_and_changes_only`, `the_notice_shows_for_three_seconds`, `a_deferred_acknowledgement_submits_once_its_target_is_viewed`, `a_deferred_acknowledgement_is_cancelled_when_its_target_context_changes` (`src/attention.rs`) |
 | FOC-01, STA-08 (pure supplement): Set viewing on each change within a control period under the current authority, only with `status-v1`; a superseded Acknowledge owed again; Set viewing and Acknowledge as their native requests; Open says `status-v1` was selected | `viewing_is_reported_on_each_change_within_a_control_period`, `an_acknowledge_a_newer_restoration_superseded_is_owed_again` (`src/terminal.rs`), `viewing_and_acknowledge_become_their_native_requests` (`../climon2-embed/src/instance.rs`), `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |
 | FOC-01, STA-08 (pure supplement; owner decision on #114, 2026-11-17): Focus and Set viewing coalesce per session: none of a kind while one is unanswered, then the latest desire once if it differs from the last sent, each kind waiting only for its own answer; a revocation keeps waiting for the answer, the end of the client does not; an Acknowledge follows only Set viewing true sent in the held control period | `focus_and_viewing_wait_for_their_answers_and_then_send_the_latest_desire`, `only_the_end_of_the_client_forgets_unanswered_focus_and_viewing`, `an_acknowledge_follows_only_viewing_true_submitted_in_the_period` (`src/terminal.rs`) |
-| NOT-03 (pure supplement): the notice in the top row's error slot before the session's own error, or in the body before the startup progress | `a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own`, `the_body_says_the_startup_progress_or_the_state_and_any_incompleteness` (`../climon2-monitor-tui/src/screen.rs`) |
+| NOT-03 (pure supplement): the notice in the top row's error slot before the session's own error, or in the body before the startup progress | `a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own` (`../climon2-monitor-tui/src/screen/top.rs`), `the_body_says_the_startup_progress_or_the_state_and_any_incompleteness` (`../climon2-monitor-tui/src/screen/frame.rs`) |
 | NOT-01 (Monitor), NOT-02 (Monitor: the queue), INP-05 (Monitor: toast clicks), with fake daemons: a final known at the first connection never toasts; attention pending at startup toasts once with the hint, its title held and its bell rung only once written however late the host reads the startup output; six episodes in a burst show three toasts and then `More events occurred. Check sessions list`; a final learned while running toasts once without a hint; clicks only dismiss; menus toast nothing again; one bell per toast | `toasts_announce_each_episode_and_final_once_and_queue_three_then_more` (e2e) |
 | STA-06 (Monitor), CTL-03 (Monitor: notifications), NOT-01 (Monitor: a final learned while viewed), NOT-02 (Monitor: shape, ellipsis, bell), TRM-03 (Monitor: toast resize): progress and incomplete OSC 99 toast nothing; OSC 9 toasts once, yellow, bottom-right, with the hint; resized to 80x25 it is 32 cells with `…`, no second bell; OSC 777 and OSC 99 within the pending episode toast nothing; a final learned while viewed never toasts, even once a menu opens; a new episode toasts again; prefix+x exits while one draws | `notifications_toast_once_per_episode_and_progress_never_does` (e2e) |
-| FOC-01 (Monitor: toast cases), NOT-01 (Monitor: menu opening), INP-05 (Monitor: toast cases): attention seen while viewed toasts once the selector opens; a covering toast defers the cancel's acknowledgement until no toast covers the session; keys reach the session under a toast; a drag begun before a toast keeps its target over it; a click on the toast only dismisses it | `a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session` (e2e) |
-| CFG-01 (Monitor: hints and bell): with both off, no hint in the empty state, top row, selector, placeholder or toast and no key introduction or bell, while every binding works and toasts and host reports go on | `without_key_hints_or_bell_no_hint_shows_and_no_bell_rings` (e2e) |
-| CLP-01 (pure supplement, #476): one OSC 52 write ending in BEL per send, none with nothing held; one held copy per session, replaced by a newer one, kept past too large, forgotten on removal; the toast wording by placement, with and without key hints, never the text; sizes in bytes and KiB | `a_held_copy_is_sent_exactly_each_time`, `each_session_holds_its_last_copy_until_it_is_removed`, `toasts_name_the_session_and_size_never_the_text`, `sizes_are_bytes_then_kib` (`src/clipboard.rs`); `a_copy_is_one_clipboard_write_ended_by_bel` (`../climon2-monitor-tui/src/clipboard.rs`) |
-| NOT-01, NOT-02, FOC-01, INP-05 (pure supplement, #115): once-per-run deduplication and viewed suppression; the three-toast queue and its overflow toast; the timings at each boundary; the hold and bell starting when the full title has been written; no title, so no bell, for a toast dismissed before it; early dismissal; placement and width at 40%; drawing, colour, dimming and erasing; clockwise border order; covering, hits, clicks and dismissal over a covered canvas; wide characters at the left edge; gestures under way | `each_episode_and_final_outcome_toasts_once_unless_viewed`, `the_queue_holds_three_toasts_and_one_more_stands_for_the_rest`, `the_hold_starts_when_the_title_has_been_written`, `a_toast_dismissed_before_its_title_never_titles`, `a_dismissed_toast_ends_early_and_the_next_begins` (`src/toast.rs`), `a_toast_draws_holds_fades_and_erases_on_time`, `an_early_dismissal_erases_only_what_was_drawn`, `a_toast_sits_bottom_right_at_most_forty_percent_wide`, `a_toast_waits_until_it_fits`, `a_toast_draws_its_border_label_and_hint_in_yellow`, `the_border_runs_clockwise_from_the_top_left_corner`, `the_shown_toast_covers_and_takes_only_its_own_cells`, `the_toast_takes_reports_outside_gestures_and_a_click_dismisses_it`, `a_toast_is_dismissed_over_a_canvas_it_covers`, `a_wide_character_cut_by_the_toast_is_blanked` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`); `each_gesture_keeps_the_target_its_press_found` (`../climon2-monitor-tui/src/mouse.rs`) |
-| DSC-02 (Monitor), LIM-06 (Monitor, start case): stalled newer starts with one start slot and a burst of one start newest first with the oldest's turn after each newer start; every session started; the selector lists them and prefix+x exits meanwhile (#120) | `stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_responds` (e2e) |
+| FOC-01 (Monitor: toast cases), NOT-01 (Monitor: menu opening), INP-05 (Monitor: toast cases): attention seen while viewed toasts once the large sessions drawer opens; a covering toast defers the cancel's acknowledgement until no toast covers the session; keys reach the session under a toast; a drag begun before a toast keeps its target over it; a click on the toast only dismisses it | `a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session` (e2e) |
+| CFG-01 (Monitor: hints and bell): with both off, no hint in the empty state, top row, large sessions drawer, placeholder or toast and no key introduction or bell, while every binding works and toasts and host reports go on | `without_key_hints_or_bell_no_hint_shows_and_no_bell_rings` (e2e) |
+| KEY-13 (Library, pure): every key that works everywhere runs a registered command, and every command is listed once with an ID and a name | `key_13_every_key_that_works_everywhere_runs_a_registered_command` (`tests/keys.rs`) |
+| KEY-11 (Contract): every default Ctrl key is browser-safe, the others use Alt with an arrow or the prefix; the default keys are the keyboard design's | `key_11_every_default_key_is_browser_safe`, `the_default_keys_are_the_keyboard_designs` (`tests/keys.rs`) |
+| KEY-01 (Library and pure input-router supplement, #851): each mode follows the routing table; a custom prefix awaits and a default equal to it is dropped; Ctrl and Alt keys follow the mode through the router | `key_01_each_mode_follows_the_routing_table`, `key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped` (`tests/keys.rs`); `key_01_ctrl_and_alt_keys_follow_the_key_mode` (`../climon2-monitor-tui/src/router/mod.rs`) |
+| KEY-02 (pure supplement): a letter names its key and Shift is another binding; a setting takes its key from a default; an element's own keys act only inside it | `key_02_a_letter_names_its_key_and_shift_is_another_binding`, `a_setting_takes_its_key_from_a_default`, `an_elements_own_keys_act_only_inside_it` (`tests/keys.rs`) |
+| KEY-04, KEY-05 (Library, pure): under a modal element only exit, the jump and its own commands act; a session command acts on the highlighted row with the drawer focused, else the selected session, and with none says `No session selected`; next and previous select the neighbouring row | `key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it`, `key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session`, `an_elements_commands_need_it_open_and_take_control_the_placeholder` (`src/command.rs`); `key_05_with_no_session_a_session_command_is_unavailable`, `next_and_previous_session_select_the_neighbouring_row` (`tests/keys.rs`) |
+| KEY-06 (pure supplement), KEY-12: keys spelled for the mode, the prefix `Ctrl+]` as `Ctrl+5`; the key introduction lists them | `keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit` (`tests/keys.rs`); `help_lists_the_commands_keys_for_the_mode_then_the_take_control_key` (`../climon2-monitor-tui/src/introduction.rs`) |
+| KEY-08, SET-08 (Library, #853, #959): saved entries replace the settings and defaults; a single key string is a one-key list; bad entries, a broken file and shared keys fall back with one notice; a saved prefix key is dropped; captures, deletes and resets are saved, keep comments and unknown entries, and survive a restart; a replaced key leaves the command that had it; keys that may not work everywhere are marked; commands are grouped | `saved_entries_replace_the_settings_and_the_defaults`, `set08_bad_entries_fall_back_with_one_notice`, `set08_a_broken_file_counts_as_missing`, `key_08_changes_are_saved_and_survive_a_restart`, `key_09_a_replaced_key_leaves_the_command_that_had_it`, `key_08_keys_that_may_not_work_everywhere_are_marked`, `key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog` (`tests/bindings.rs`) |
+| KEY-09, SET-03 (Library, pure, #853): a captured key is refused with its reason (the prefix, a kept key, `Ctrl+Alt`, `Alt+Shift+O`, take control, outside the vocabulary), an Alt key and a legacy host's Ctrl key are noted, and `Shift` with a letter is a prefix command; a decoded key is checked as its name would be | `key_09_captured_keys_are_refused_with_their_reasons_or_noted` (`tests/bindings.rs`); `a_decoded_key_is_checked_as_its_name_would_be` (`../climon2-core/src/keys/key.rs`) |
+| KEY-08, KEY-09 (Monitor, pure, #853): the screen's header, columns, groups, markers, sources and reason line; navigation, delete, reset one and all with a confirmation; capture with refusals, a paste ignored, Escape cancelling and replacement asking with Cancel focused; a saved file's problem and a failed save shown; the router hands every key on while capturing; a captured key acts at once | `key_08_the_screen_lists_every_command_by_group`, `key_08_the_highlighted_row_shows_its_keys_and_reasons_in_full`, `key_08_delete_and_reset_one_and_all_are_saved`, `key_09_capture_refuses_with_reasons_and_asks_before_replacing`, `set08_problems_and_failed_saves_show_on_the_screen` (`../climon2-monitor-tui/src/bindings.rs`); `while_capturing_every_key_goes_on_as_sent` (`../climon2-monitor-tui/src/router/mod.rs`); `a_key_captured_on_the_key_bindings_screen_acts_at_once` (`../climon2-monitor-tui/src/interface/input.rs`) |
+| KEY-08, SET-08 (Monitor, #853): prefix+? opens the key bindings screen with the saved file's problem; a key captured for exit acts at once, is saved, and survives a restart | `key_08_a_rebinding_survives_a_restart` (e2e, `tests/keys.rs`) |
+| KEY-08, KEY-09 (Monitor, #854): the key bindings screen says Legacy keys on a host that answers no `CSI ? u` and Enhanced keys on a kitty host; on a kitty host a capture gets the key the host names (Ctrl+Shift+S, Alt+X, Escape cancelling) | `key_08_the_key_bindings_screen_says_whether_keys_are_enhanced` (e2e, `tests/host_queries.rs`); `key_09_a_capture_on_a_kitty_host_gets_the_key_the_host_names` (`../climon2-monitor-tui/src/router/kitty.rs`); `key_09_a_kitty_host_captures_the_key_it_names` (`../climon2-monitor-tui/src/bindings.rs`) |
+| KEY-06 (Monitor), KEY-01 (Monitor, Ctrl+G): prefix+2 and prefix+1 switch the mode at once, shown in the top row, saved across a restart; Ctrl+G opens the session list or reaches the session by mode | `key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart` (e2e, `tests/keys.rs`) |
+| KEY-07 (Library): ordered-subsequence matching ignoring case with the letters it used, a closer match scoring higher; with a query, score order with table-order ties; with none, recent commands first, then table order | `key_07_the_matcher_finds_the_query_in_order_ignoring_case`, `key_07_a_closer_match_scores_higher`, `key_07_matches_sort_by_score_with_ties_in_table_order`, `key_07_an_empty_query_lists_recent_commands_first` (`tests/palette.rs`) |
+| KEY-07 (pure supplement, #852): the titled box 60% wide below the top row with 12 entries scrolling, keys right-aligned, matched letters in `palette.match`, unavailable entries italic with their reason; editing and pasting the query; Enter and a click run only what can run, on what the palette was opened over, and it comes first next time; Send next key passes one key through, on a kitty host as its legacy bytes | `key_07_the_palette_is_a_titled_box_of_twelve_entries_below_the_top_row`, `key_07_the_query_matches_names_in_order_and_marks_the_letters`, `key_07_enter_runs_what_can_run_and_it_comes_first_next_time`, `key_07_twelve_entries_show_and_the_list_scrolls_to_the_highlight`, `key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing` (`../climon2-monitor-tui/src/command_palette.rs`); `send_next_key_passes_one_key_through_unchanged` (`../climon2-monitor-tui/src/router/mod.rs`); `key_07_the_palette_keys_and_send_next_key_work_on_a_kitty_host` (`../climon2-monitor-tui/src/router/kitty.rs`); `the_palette_runs_a_command_as_its_key_does` (`../climon2-monitor-tui/src/interface/input.rs`) |
+| KEY-07 (Monitor): Ctrl+P and prefix P open the palette; typed, edited and pasted queries; Enter on an unavailable command does nothing; a run command acts as its key; recent commands first for an empty query; a click outside does nothing and on an entry runs it; Send next key sends a command's key to the session | `key_07_the_palette_finds_and_runs_commands` (e2e, `tests/keys.rs`) |
+| CLP-01 (Monitor, amended by #851): `Ctrl+Y` copies the target session's copy, nothing over a modal element | `the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key` (e2e, `tests/clipboard.rs`) |
+| CLP-01 (pure supplement, #476): one OSC 52 write ending in BEL per send, none with nothing held; one held copy per session, replaced by a newer one, kept past too large, forgotten on removal; the toast wording, never a key, never the text; sizes in bytes and KiB | `a_held_copy_is_sent_exactly_each_time`, `each_session_holds_its_last_copy_until_it_is_removed`, `toasts_name_the_session_and_size_never_the_text`, `sizes_are_bytes_then_kib` (`src/clipboard.rs`); `a_copy_is_one_clipboard_write_ended_by_bel` (`../climon2-monitor-tui/src/clipboard.rs`) |
+| NOT-01, NOT-02, FOC-01, INP-05 (pure supplement, #115): once-per-run deduplication and viewed suppression; the three-toast queue and its overflow toast; the timings at each boundary; the hold and bell starting when the full title has been written; no title, so no bell, for a toast dismissed before it; early dismissal; drawing, colour and erasing; clockwise border order; covering, hits, clicks and dismissal over a covered canvas; wide characters at the left edge; gestures under way | `each_episode_and_final_outcome_toasts_once_unless_viewed`, `the_queue_holds_three_toasts_and_one_more_stands_for_the_rest`, `the_hold_starts_when_the_title_has_been_written`, `a_toast_dismissed_before_its_title_never_titles`, `a_dismissed_toast_ends_early_and_the_next_begins` (`src/toast.rs`), `a_toast_draws_holds_fades_and_erases_on_time`, `an_early_dismissal_erases_only_what_was_drawn`, `a_toast_draws_its_border_and_label_in_its_colour`, `the_border_runs_clockwise_from_the_top_left_corner`, `the_toast_takes_reports_outside_gestures_and_a_click_dismisses_it`, `a_wide_character_cut_by_the_toast_is_blanked` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`); `each_gesture_keeps_the_target_its_press_found` (`../climon2-monitor-tui/src/mouse.rs`) |
+| DSC-02 (Monitor), LIM-06 (Monitor, start case): stalled newer starts with one start slot and a burst of one start newest first with the oldest's turn after each newer start; every session started; the large sessions drawer lists them and prefix+x exits meanwhile (#120) | `stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_responds` (e2e) |
 | DSC-02, LIM-06 (pure supplement): newest first with ascending ID ties; the oldest's turn after exactly the burst, not before; continuous newer arrivals never starve the oldest; retries in arrival order alternate with first starts; ineligible sessions (stalled release, admission interval) keep their place and block no other (#120) | `first_starts_run_newest_first_with_ascending_id_ties`, `the_oldest_gets_a_turn_after_each_burst_of_newer_starts`, `continuous_newer_arrivals_never_starve_the_oldest`, `retries_and_first_starts_take_turns`, `ineligible_sessions_keep_their_place_and_block_no_other` (`src/supervisor/queue.rs`) |
-| DSC-02 (Fault: one release stalled), Linux amendment, `deadlines.load_ms` owner decision: a FIFO-stalled load shows `library loading slowly`, never aborted; the loaded release's running client still reports, the selector and exit respond; once the open returns the release is refused and a session created meanwhile starts (#120) | `a_stalled_release_load_is_reported_and_never_holds_up_the_monitor` (e2e); `a_slow_load_is_reported_and_never_blocks_a_loaded_release` (`src/supervisor.rs`) |
+| DSC-02 (Fault: one release stalled), Linux amendment, `deadlines.load_ms` owner decision: a FIFO-stalled load shows `library loading slowly`, never aborted; the loaded release's running client still reports, the large sessions drawer and exit respond; once the open returns the release is refused and a session created meanwhile starts (#120) | `a_stalled_release_load_is_reported_and_never_holds_up_the_monitor` (e2e); `a_slow_load_is_reported_and_never_blocks_a_loaded_release` (`src/supervisor.rs`) |
 | LIM-04 (Monitor, Fault: memory), relaxed qualification (raised reservation), Awaiting resources rows (not-connected order, Enter read-only with condition and diagnostic, never acquired, placeholder once admitted until the take-control key acquires) (#120) | `a_resource_blocked_session_awaits_resources_until_capacity_is_freed` (e2e) |
 | LIM-04 (Monitor, Fault: operating-system limits): the soft descriptor limit less the headroom bounds admission; raising it admits the blocked session (#120, Linux) | `the_operating_system_descriptor_limit_bounds_admission_until_it_rises` (e2e); `the_descriptor_headroom_below_the_os_limit_bounds_admission` (`src/supervisor.rs`) |
 | LIM-04 (pure supplement): reservations at capacity and one past, for memory and descriptors; one reservation per holder (shared release counted once, raised in place, kept when a raise fails); release and load thread together or neither; freeing; configured, loader, qualified (greater) and per-instance amounts; partially started instances held until joined; a blocked session admitted once capacity is freed; the release reserved before load and raised before create at the boundary, its handle loaded once (#120) | `a_reservation_is_admitted_at_its_capacity_and_refused_one_past_it`, `each_holder_counts_once_until_freed`, `holdings_reserved_together_are_admitted_whole_or_not_at_all`, `a_release_reserves_its_configured_amount_then_the_greater_qualified_one`, `an_instance_reserves_its_share_stacks_and_descriptors` (`../climon2-embed/src/admission.rs`), `a_session_admission_cannot_reserve_is_resource_blocked_until_capacity_is_freed`, `a_release_is_raised_to_its_qualified_reservation_before_any_create` (`src/supervisor.rs`) |
 | LIM-01 (Monitor), relaxed qualification: qualified workers above `resources.max_workers_per_client` and a library share too small for the qualified instance allocation rejected explicitly, at the limit and one past, before any create (#120) | `too_many_qualified_workers_is_an_explicit_rejection_before_any_create` (e2e); `too_many_qualified_workers_is_an_explicit_rejection` (`src/supervisor.rs`), `unsupported_release_requirements_are_rejected_explicitly` (`../climon2-embed/src/admission.rs`) |
 | Awaiting resources rows (pure supplement): label, not-connected order by entry time kept across reasons, diagnostic, settled for the startup wait, never eligible or the attention target; loading slowly keeps Starting and awaited (#120) | `awaiting_resources_rows_are_settled_and_never_chosen` (`src/registry.rs`), `a_resource_blocked_row_is_settled_for_the_startup_wait` (`src/initial.rs`) |
 | DEL-01 (Monitor: default Cancel, nothing sent on cancel, no input leaking out of the dialog, identity), DEL-02 (Monitor: removal only after definitive termination, a gone session's Remove, dismissal against rediscovery of stale metadata over two passes, a non-acquiring fallback, logs kept) (#117; Remove for a gone session, owner decision on #116) | `delete_terminates_or_removes_only_the_confirmed_session` (e2e) |
-| INP-01 and NOT-03 (Monitor, Delete-dialog cases: prefix+s and prefix+? inert, prefix+j cancels and jumps, prefix+x exits), cancelling Delete never acknowledges (confirmed scenario) (#117) | `inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits` (e2e) |
+| INP-01 and NOT-03 (Monitor, Delete-dialog cases: prefix+g and prefix+? inert, prefix+j cancels and jumps, prefix+x exits), cancelling Delete never acknowledges (confirmed scenario) (#117) | `inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits` (e2e) |
 | DEL-01 (Fault: repeated Delete deduplicated, other sessions usable), DEL-02 (Fault: a rejected Kill keeps its row and error) (#117) | `a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why` (e2e, Fault peers) |
 | DEL-02 (Fault: a lost Kill never replayed, the passive client learns the outcome, cleanup and join before dismissal, dismissal against rediscovery of a still-answering daemon, a fallback never sent Acquire) (#117) | `a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup` (e2e, Fault peers) |
 | DEL-01 (Monitor and Fault: finishing while asked switches to Remove for the same session through a reorder), DEL-02 (Fault: an already-final row's cleanup before dismissal, no Kill) (#117) | `a_session_ending_while_asked_is_only_removed_after_its_cleanup` (e2e, Fault peers) |
 | DEL-01 (Fault: the dialog closes with its dropped row, retargeting nothing) (#117); EXT-02 (Monitor, Fault: a client still in its Open at exit fail-stops, naming its session) (#118) | `a_dialog_whose_row_is_dropped_closes_without_retargeting` (e2e, Fault peers) |
 | DEL-01, DEL-02 (pure supplement over the fake library): one Kill through an open client or a Kill-only instance (no Open, request 2, its release loaded first), removed only after cleanup and join; a refused Kill (the client's, a Kill-only instance's or its release's) ends the Delete and restarts a held retry; a lost one never resent, learned by a passive retry; a final or gone session removed without a Kill; unconfirmed cleanup and an unanswered Kill reported (#117) | `a_confirmed_kill_removes_its_session_only_after_cleanup`, `a_refused_kill_ends_its_delete_and_a_lost_one_is_never_sent_again`, `a_final_or_gone_session_is_removed_without_a_kill_after_its_cleanup` (`src/supervisor.rs`) |
 | DEL-01, DEL-02, LIM-04, LIM-05 (pure supplement over the fake library; #117 with #119 and #120): a Kill-only instance is reserved by admission and takes a start slot like any start, ahead of the queue; one admission refuses is reconsidered once per `retry.admission_ms`; a Kill takes the client's last request ID and is refused unsent after it; a Kill-only instance with no generation left refuses its Kill and frees its reservation | `a_kill_only_instance_waits_for_admission_like_any_instance`, `a_blocked_kill_only_instance_waits_out_its_admission_interval`, `a_kill_only_instance_waits_for_a_start_slot`, `a_kill_after_the_last_request_id_is_refused_unsent`, `a_kill_only_instance_without_a_generation_refuses_its_kill` (`src/supervisor.rs`) |
-| DEL-01, DEL-02 (pure supplement): offers, confirmation, Terminating and Removing, refused and unconfirmed Kills, run-local dismissal; answers' verdicts and a Kill's carried result; Kill requires no family; the dialog's keys, rendering and Delete key; fallback selection and highlight (#117) | `delete_offers_remove_once_final_or_gone_and_dismissal_is_run_local` (`src/registry.rs`), `answers_say_how_they_ended_and_carry_a_kills_command_result` (`src/supervisor/client.rs`), `a_kill_requires_no_family` (`../climon2-embed/src/instance.rs`), `only_forward_delete_asks_for_a_confirmation`, `cancel_has_the_focus_until_tab_or_the_arrows_move_it`, `the_confirmation_shows_the_label_status_and_offer_with_cancel_focused` (`../climon2-monitor-tui/src/delete.rs`), `a_removed_row_falls_back_to_its_place_then_the_row_before` (`src/delete.rs`), `a_dismissed_highlighted_row_falls_back_among_the_matching_rows`, `help_lists_every_selector_key_with_the_actual_prefix` (`../climon2-monitor-tui/src/selector.rs`) |
+| DEL-01, DEL-02 (pure supplement): offers, confirmation, Terminating and Removing, refused and unconfirmed Kills, run-local dismissal; answers' verdicts and a Kill's carried result; Kill requires no family; the dialog's keys, rendering and Delete key; fallback selection and highlight (#117) | `delete_offers_remove_once_final_or_gone_and_dismissal_is_run_local` (`src/registry.rs`), `answers_say_how_they_ended_and_carry_a_kills_command_result` (`src/supervisor/client.rs`), `a_kill_requires_no_family` (`../climon2-embed/src/instance.rs`), `cancel_has_the_focus_until_tab_or_the_arrows_move_it`, `the_confirmation_shows_the_label_status_and_offer_with_cancel_focused` (`../climon2-monitor-tui/src/delete.rs`), `a_removed_row_falls_back_to_its_place_then_the_row_before` (`src/delete.rs`), `the_list_follows_the_highlight_and_a_delete_moves_it` (`../climon2-monitor-tui/src/drawer.rs`) |
 | #74 risk proof: plain and hooked sibling binaries without nested builds | `cargo_builds_the_plain_or_hooked_monitor_binary_for_its_tests` (`tests/build.rs`, plain and hooked runs); fixtures `workspace_binaries_contain_test_hooks`; xtask `release_check_builds_unhooked_binaries_in_a_private_target` |
 | #74 release checks: version, architecture and test-hook marker | xtask `version_check_rejects_a_missing_or_wrong_version_monitor`; Linux `linux_packaging_rejects_a_non_x86_64_or_hooked_monitor`; macOS `binary_check_rejects_a_single_architecture_monitor`, `binary_check_rejects_a_hooked_monitor` |
+| STA-09 (Monitor: the large sessions drawer's list, the top row and the Delete confirmation, #848): each label's cells, and only they, take its state's colour and style: a live status inverted, Succeeded green, Failed red, Disconnected bright black, none dim; the confirmation's inverted label has a space each side | `sta_09_each_label_is_drawn_in_its_states_colour_and_style` (e2e, `tests/colours.rs`) |
+| CHR-09 (Monitor, the state labels, #848, #854): a host answering bright black below 4.5:1 on the background has the bright black label drawn in the default foreground; a readable answer, none, and an unreadable one after the wait leave bright black; nothing is dim | `chr_09_an_unreadable_bright_black_label_takes_the_default_foreground` (e2e, `tests/colours.rs`) |
+| CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a colour while a live status stays inverted; set and empty, colours are drawn | `chr_10_no_color_draws_no_colour_unless_it_is_empty` (e2e, `tests/colours.rs`) |
+| STA-09 (Library supplement, #848): every row's status is a label the state table gives its state value; ST-15 apart from ST-11; the links dialog's states, Pair again and Relay full included, and none while Linked | the row helper `shown` of `tests/common/mod.rs`, `sel_05_and_sel_06_each_reason_is_labelled_and_explained`, `sel_07_a_down_row_shows_its_history_under_its_relays_state` (`tests/link_state.rs`), `dlg_01_each_relay_is_listed_with_its_state_release_and_offers` (`tests/dialog.rs`), `each_states_text_is_its_label`, `each_state_has_its_id` (`src/state.rs`), `each_standing_shows_its_state` (`src/relays.rs`) |
+| STA-09, CHR-09 and CHR-10 (pure supplement, #848): each state's colour and style; padding of an inverted label; the large sessions drawer's, top row's, Delete confirmation's and links dialog's label cells; OSC 4, 10 and 11 replies read at any time (and used only during the wait, #854); WCAG's ratio; monochrome; a toast's fade never dim | `sta_09_each_state_has_its_colour_and_style`, `chr_09_unreadable_bright_black_labels_take_the_default_foreground`, `chr_10_no_color_draws_no_colour` (`../climon2-monitor-tui/src/theme.rs`), `each_colour_reply_gives_its_colour`, `bright_black_is_unreadable_below_the_wcag_ratio`, `the_contrast_ratio_is_wcags` (`../climon2-monitor-tui/src/palette.rs`), `colour_replies_give_their_colour` (`../climon2-monitor-tui/src/router/scan.rs`), `the_large_layout_draws_search_rows_and_strip` (`../climon2-monitor-tui/src/drawer/large.rs`), `the_status_bar_is_tinted_or_reversed` (`../climon2-monitor-tui/src/screen/status.rs`), `sta_09_the_state_column_takes_each_states_style` (`../climon2-monitor-tui/src/links/mod.rs`), `a_toast_draws_its_border_label_and_hint_in_yellow` (`../climon2-monitor-tui/src/toast.rs`) |
+| ANN-01, ANN-02, ANN-03, ANN-04, ANN-05 (Monitor, #861): prefix+r opens the status drawer grown downward, titled ` annotations: <label> `, the status row on top, no palette hint, the session covered and never resized; Tab saves only the name, which the label then shows as `name • title`; the picker moves both ways and Enter saves the colour the border previews; a two-line note is saved by Escape, which closes the editor and brings the hint back; a second monitor shows all three | `ann_01_each_field_is_saved_and_shown` (e2e, `tests/annotations_editor.rs`) |
+| ANN-07 (Monitor, #861): another monitor's rename keeps the focused draft with `Changed on another monitor`; Ctrl+R restores the new name; a colour changed elsewhere shows in place | `ann_07_a_change_elsewhere_keeps_the_draft` (e2e, `tests/annotations_editor.rs`) |
+| ANN-01, ANN-09 (Monitor, #861): prefix+r does nothing on a 4-row host; on 5 rows the editor opens below the status bar; shrinking to 4 rows saves the draft, closes the editor and raises `Host too small` | `ann_09_a_host_too_small_closes_the_editor` (e2e, `tests/annotations_editor.rs`) |
+| ANN-01, ANN-03, ANN-04, ANN-08 (Monitor, #861): a click on the label opens the editor; a click on the note saves the name and focuses the note; a click on a swatch chooses it; a click outside does nothing; exit saves the focused field first | `ann_04_clicks_focus_and_choose_and_exit_saves_first` (e2e, `tests/annotations_editor.rs`) |
+| ANN-08 (Monitor, #861): an ended session's editor is read-only and says `The session has ended` | `ann_08_an_ended_session_is_read_only` (e2e, `tests/annotations_editor.rs`) |
+| STR-08 (Pair, #862): the hub monitor reads and saves a relay's session's name, colour and note, which a monitor on the relay's machine shows; cleared fields are unset there | `str_08_a_remote_sessions_annotations_are_read_and_saved` (e2e, `tests/annotations_link.rs`) |
+| STR-09 (Pair, #862): while the hub monitor edits a relay's session's note, another monitor's save keeps the draft with `Changed on another monitor` and its rename shows in place; the hub monitor's later save wins | `str_09_two_monitors_editing_one_remote_session_last_save_wins` (e2e, `tests/annotations_link.rs`) |
+| STR-10 (Monitor, Pair, Fault, #943): behind a packaged relay, a session of the second-release fixture, whose daemon withholds `annotations-v1`, is read-only in the hub monitor's editor with `This session's daemon cannot store a name, colour or note.`, no reason of the relay's own and no value it was never sent; typing changes nothing | `str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only` (e2e, `tests/annotations_link.rs`) |
+| LOSS-10 (Pair, Fault, #862): a lost link keeps the last values read-only, `Not connected: changes not saved` for a draft and `Not connected` afresh; a change made in the gap arrives with the new stream's first Annotations record | `loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns` (e2e, `tests/annotations_link.rs`) |
+| LIM-14 (Monitor, #862): `payload.wire_frame_bytes` or `queues.event_bytes` below 16,384 is refused at start, naming the setting; at 16,384 the hub monitor links and the largest annotations record crosses both ways | `lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start` (`src/startup.rs`); `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`); `lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings` (e2e, `tests/annotations_link.rs`) |
+| HOS-06 (Library, #862): an Annotations record breaking a limit, before Initial metadata, or on a stream whose Open did not select `annotations-v1` ends only its stream, reported once, and is never read; one at the limits is read | the `hos_06_` tests of `src/relayed/checked.rs` |
+| HOS-06 (Monitor, Fault, #862): a hostile relay's bad Annotations records end only their streams, logged as `relay broke the rules of a session stream`; the link and the at-limits session carry on, its name inert text | `hos_06_bad_annotations_end_only_their_own_stream` (e2e, `tests/hostile.rs`) |
+| STR-02 (Contract, #862): the hub monitor's Open asks for `annotations-v1`, and a save crosses as Set annotations | `str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families` (`tests/streams.rs`); `set_annotations_crosses_as_its_record` (`src/relayed/record/requests.rs`) |
+| ANN-01, ANN-03 to ANN-08, ANN-10 (pure supplement, #861): host keys and pastes as the editor takes them; name and note editing, Enter, Tab and Shift+Tab saving only a changed field, cleared as unset, never trimmed; the picker's fifteen choices wrapping and previewing; limits and paste normalisation; Revert field; clicks on fields and swatches; a failed save's draft, focus and message and the two Escapes; Escape, exit and the jump saving first; read-only editing nothing; a change elsewhere; the layout inside the drawer, below the bar, on 5-row and 4-row hosts; colours drawn and named | `ann_04_the_hosts_keys_are_the_editors`, `ann_04_the_name_is_edited_and_enter_saves_it`, `ann_03_the_picker_cycles_and_wraps`, `ann_04_the_note_takes_lines`, `ann_05_limits_and_paste_normalisation`, `ann_04_revert_and_clicks`, `ann_06_a_failed_save_keeps_the_draft_and_escape_warns_first`, `ann_08_escape_saves_then_closes_and_read_only_edits_nothing`, `ann_07_a_change_elsewhere_keeps_the_draft` (`../climon2-monitor-tui/src/annotations/mod.rs`), `ann_04_typing_backspace_delete_and_moving_by_character`, `ann_04_home_end_up_and_down_move_by_line` (`../climon2-monitor-tui/src/annotations/text.rs`), `ann_02_inside_the_drawer_the_note_grows_to_half_the_host`, `ann_02_below_the_bar_and_on_small_hosts`, `ann_10_a_four_row_host_shows_the_field_being_edited`, `ann_04_a_click_finds_its_field_and_swatch`, `ann_03_colours_are_drawn_and_named` (`../climon2-monitor-tui/src/annotations/draw.rs`) |
+| ANN-01, ANN-06 to ANN-08 (Library and Contract, #861): the editor's commands need 5 rows; a change becomes Set annotations; an annotations record is the whole value; a save's own record raises nothing and another monitor's names its fields; the read-only reasons' texts | `ann_01_the_editors_commands_need_five_rows` (`src/command.rs`), `a_change_of_annotations_becomes_set_annotations` (`../climon2-embed/src/instance.rs`), `an_annotations_record_is_the_whole_value` (`src/supervisor/client.rs`), `ann_07_a_change_no_save_brought_is_another_monitors`, `ann_07_a_saves_own_values_are_not_another_monitors`, `ann_08_each_read_only_reason_says_why` (`src/annotations.rs`) |
+| DRW-02, DRW-06, TST-05 (pure supplement, #861): a named row adds its name line in its colour to the small drawer, its marker and the drawer's border take its colour; the large drawer's annotations pane shows the name and the wrapped note; the search string has the name; a toast names a named session `name • title` | `drw_02_a_named_row_adds_its_name_in_its_colour` (`../climon2-monitor-tui/src/drawer/heights.rs`), `the_annotations_pane_shows_the_name_and_the_wrapped_note` (`../climon2-monitor-tui/src/drawer/large.rs`), `drw_06_a_named_sessions_search_string_has_its_name` (`src/search.rs`), `tst_05_a_remote_sessions_toast_names_its_machine` (`../climon2-monitor-tui/src/toast.rs`) |
 
-Not yet claimed: NOT-01's reconnect case (the
+Not yet claimed: STA-09's sessions drawer, CHR-09's
+`drawer.separator` and set colours, and CHR-10's `tui.color` and
+`tui.theme` settings, which the redesign's drawers and settings tickets
+build. NOT-01's reconnect case (the
 toast ledger lasts the run, but no scenario yet reconnects a session after its toast), a toast beside a canvas narrower or shorter than the
 host, which leaves the session viewed (pure supplement only, `a_toast_is_dismissed_over_a_canvas_it_covers`), FOC-02's host-native
 copy (a host manual check), INP-04's disconnect case in the middle of a

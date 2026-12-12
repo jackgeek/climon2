@@ -5,7 +5,7 @@
 //! client's console rules for raw mode, resize and close.
 //!
 //! The terminal-facing scenarios (rendering, input routing, resize, the
-//! selector, toasts, the bell and attention reports) run under both host
+//! sessions drawer, toasts, the bell and attention reports) run under both host
 //! models, the rest under the Windows Terminal model. Each session runs
 //! [`WATCHED`] in the controlled `pwsh`.
 //!
@@ -59,8 +59,13 @@ const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+/// The preference file a release writes once Don't show again is checked,
+/// with chrome off, so the top row is the status bar (#855).
+const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
+
+/// The status bar's control slot while the monitor controls the session,
+/// three spaces after the status slot (#855).
+const CONTROLLING: &str = "   Controlling";
 
 /// A session program: it reports `working`, titles itself `$Name`, says
 /// `$Name READY`, shows its window size on row 2, reports whatever
@@ -100,13 +105,13 @@ fn hosted(model: HostModel) -> HostSettings {
     }
 }
 
-/// A product, a home without the key introduction, and the controlled
+/// A product, a home without the first-run toast, and the controlled
 /// `pwsh`; `None` where `pwsh` is missing locally.
 fn setup() -> Option<(Package, Home, PathBuf)> {
     let pwsh = controlled_pwsh()?;
     let (package, home) = (Package::new(), Home::new());
     fs::create_dir_all(home.home()).unwrap();
-    fs::write(home.home().join("monitor-preferences.json"), SUPPRESSED).unwrap();
+    fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::create_dir_all(work(&home)).unwrap();
     fs::write(work(&home).join("watched.ps1"), WATCHED).unwrap();
     Some((package, home, pwsh))
@@ -205,11 +210,7 @@ fn outer(package: &Package, home: &Home, pwsh: &Path, model: HostModel, command:
         &format!("'BEFORE-' + 'MONITOR'; {command}; \"OUTER-STATUS=$LASTEXITCODE\""),
     );
     // Keys typed before the monitor owns the console would reach the shell.
-    let opened = terminal.wait_for_screen(TIMEOUT, |screen| {
-        screen.lines().next().is_some_and(|row| {
-            row.starts_with("No session selected") || row.trim_end().ends_with("s: sessions")
-        })
-    });
+    let opened = terminal.wait_for_screen(TIMEOUT, support::hub::owns_the_console);
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
@@ -229,14 +230,15 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
     }
 }
 
-/// Selects the session titled `name` by searching the selector for it.
+/// Selects the session titled `name` by searching the large sessions
+/// drawer for it.
 ///
 /// It waits until every listed session runs: Enter on a session still
 /// starting selects it without taking control (spec #73, "Enter"), and a
 /// starting row's label is its whole command line, which the search may
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -248,24 +250,34 @@ fn select(terminal: &mut Terminal, home: &Home, name: &str) {
         screen
             .lines()
             .next()
-            .is_some_and(|row| row.contains("| Controlling"))
+            .is_some_and(|row| row.contains(CONTROLLING))
     });
     if let Err(error) = controlling {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
 }
 
-/// Whether the open selector on `screen` lists only running sessions, the
-/// one titled `name` among them.
+/// Whether the large sessions drawer on `screen` lists only running
+/// sessions, the one titled `name` among them.
 fn choosable(screen: &str, name: &str) -> bool {
-    let rows: Vec<&str> = screen
-        .lines()
-        .filter_map(|line| line.trim_end().strip_prefix(" ║")?.strip_suffix('║'))
-        .map(str::trim_end)
-        .filter(|row| !row.is_empty() && !row.starts_with("Enter: select"))
-        .collect();
+    let Some(large) = support::drawer::large(screen) else {
+        return false;
+    };
+    let rows: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
     let running = rows.iter().all(|row| row.starts_with("Running "));
-    running && rows.contains(&format!("Running {name}").as_str())
+    running && rows.contains(&format!("Running {name}"))
+}
+
+/// `text` with each run of spaces one space: a drawer row pads its status
+/// column.
+fn squeezed(text: &str) -> String {
+    let mut squeezed = String::new();
+    for character in text.trim().chars() {
+        if character != ' ' || !squeezed.ends_with(' ') {
+            squeezed.push(character);
+        }
+    }
+    squeezed
 }
 
 /// Exits the monitor with prefix+x and waits until the outer shell says its
@@ -417,7 +429,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     terminal.send("ab").unwrap();
     got_exactly(&home, "Flood", "97 98 ");
     let top = terminal.screen().lines().next().unwrap().to_owned();
-    assert!(top.contains("| Controlling"), "{top}");
+    assert!(top.contains(CONTROLLING), "{top}");
     let logs = home.logs();
     assert!(!logs.contains("client failed"), "{logs}");
     exit_monitor(&mut terminal, &home);
@@ -433,7 +445,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again_under_windows_terminal
 
 /// WINM-16's resize (Monitor, terminal-facing): resizing the host redraws
 /// the monitor at the new size, and the selected session is resized to the
-/// rows below the top row.
+/// rows below the status bar, which keeps the palette hint on its right.
 fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
@@ -446,10 +458,9 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     wait(&mut terminal, &home, "SIZE 23 100");
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
-            screen
-                .lines()
-                .next()
-                .is_some_and(|row| row.starts_with("Alpha") && row.trim_end().ends_with("sessions"))
+            screen.lines().next().is_some_and(|row| {
+                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
+            })
         })
         .unwrap();
     assert!(
@@ -689,15 +700,22 @@ impl Drop for Oplock {
     }
 }
 
-/// Opens the selector, waits until it lists `label`, and closes it with
-/// Enter on the highlight it opened with, the selected session. A lone
-/// Escape would wait for the byte after it, and ConPTY turns a focus
-/// report into a focus record, which the console reader drops.
+/// Opens the large sessions drawer, waits until it lists `label`, and
+/// closes it with Enter on the highlight it opened with, the selected
+/// session. A lone Escape would wait for the byte after it, and ConPTY
+/// turns a focus report into a focus record, which the console reader
+/// drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
-    terminal.send("\x1ds").unwrap();
-    wait(terminal, home, label);
+    terminal.send("\x1dg").unwrap();
+    let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
+        support::drawer::large(screen)
+            .is_some_and(|large| large.texts().iter().any(|row| row.contains(label)))
+    });
+    if let Err(error) = listed {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
     terminal.send("\r").unwrap();
-    let closed = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains('║'));
+    let closed = terminal.wait_for_screen(TIMEOUT, |screen| !support::drawer::any(screen));
     if let Err(error) = closed {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
@@ -718,7 +736,7 @@ fn top_row_contains(terminal: &mut Terminal, home: &Home, text: &str) {
 /// library is held by an oplock, so the loader's open of it does not
 /// return: the session stays Starting, the monitor logs the release as
 /// loading slowly after `deadlines.load_ms`, and the monitor stays
-/// responsive, its selector opening, listing and closing. Once the open
+/// responsive, its sessions drawer opening, listing and closing. Once the open
 /// returns the load completes and the session, selected read-only while
 /// Starting, connects and runs.
 ///
@@ -732,8 +750,8 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let limits = r#"{"monitor": {"limits": {"deadlines": {"load_ms": 1000}}}}"#;
-    fs::write(home.home().join("config.jsonc"), limits).unwrap();
+    let limits = "monitor.limits.deadlines.load_ms = 1000\n";
+    fs::write(home.home().join("config.toml"), limits).unwrap();
     let oplock = Oplock::on(&package.version().join("climon2_client.dll"));
     let mut terminal = outer(
         &package,
@@ -745,9 +763,10 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
-        screen.lines().any(|line| line.starts_with(" ║Starting"))
+        support::drawer::large(screen)
+            .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))
     });
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -758,7 +777,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     glance(&mut terminal, &home, "Starting");
     drop(oplock);
     top_row_contains(&mut terminal, &home, "Alpha");
-    top_row_contains(&mut terminal, &home, "| Running");
+    top_row_contains(&mut terminal, &home, " Running ");
     exit_monitor(&mut terminal, &home);
     finish(&home);
 }

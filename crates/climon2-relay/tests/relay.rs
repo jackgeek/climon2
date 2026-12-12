@@ -492,7 +492,7 @@ fn adv_03_the_relay_refuses_to_start_in_a_nested_session() {
 }
 
 fn configure(home: &Isolation, text: &str) {
-    fs::write(home.climon2_home().join("config.jsonc"), text).unwrap();
+    fs::write(home.climon2_home().join("config.toml"), text).unwrap();
 }
 
 /// RLY-03 (CM3): with no flag, a relay listens where the last relay in its
@@ -622,12 +622,12 @@ fn an_ipv6_literal_is_listened_on() {
 #[test]
 fn bad_configuration_is_a_start_failure() {
     let home = Isolation::new();
-    configure(&home, r#"{"relay": []}"#);
+    configure(&home, "relay = []");
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     assert!(
-        screen.contains("climon2: error: config.jsonc is invalid: "),
+        screen.contains("climon2: error: config.toml is invalid: "),
         "{}",
         terminal.screen()
     );
@@ -705,19 +705,16 @@ fn lim_08_relay_limits_are_read_once_at_the_start_and_logged() {
     let home = Isolation::new();
     configure(
         &home,
-        r#"{"relay": {"limits": {
-            "memory": {"total_bytes": 300000000, "client_bytes": 0},
-            "deadlines": {"leave_ms": 1234},
-            "history": {"max_rows": 1},
-            "ui": {"fps": 0}
-        }}}"#,
+        "[relay.limits]
+memory = { total_bytes = 300000000, client_bytes = 0 }
+deadlines.leave_ms = 1234
+history.max_rows = 1
+ui.fps = 0
+",
     );
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     listening(&mut terminal);
-    configure(
-        &home,
-        r#"{"relay": {"limits": {"memory": {"total_bytes": 0}}}}"#,
-    );
+    configure(&home, "relay.limits.memory.total_bytes = 0");
     terminal.send("p").unwrap();
     terminal.wait_for_text(" PIN ", TIMEOUT).unwrap();
     terminal.send("s").unwrap();
@@ -760,28 +757,28 @@ fn refusal(home: &Isolation) -> String {
 fn lim_08_invalid_relay_limits_are_a_start_failure() {
     for (limits, reason) in [
         (
-            r#"{"queues": {"event_records": 0}}"#,
+            "queues.event_records = 0",
             "relay.limits.queues.event_records must be an integer from 1 to 4294967295",
         ),
         (
-            r#"{"memory": {"total_bytes": 1000}, "resources": {"stack_bytes": 1001}}"#,
+            "memory.total_bytes = 1000\nresources.stack_bytes = 1001",
             "relay.limits.memory.queue_bytes_total (67108864) may not exceed \
              relay.limits.memory.total_bytes (1000)",
         ),
         (
-            r#"{"deadlines": {"leave_ms": "soon"}}"#,
-            "invalid type: string \"soon\", expected u32",
+            r#"deadlines.leave_ms = "soon""#,
+            "relay.limits.deadlines.leave_ms: invalid type: string \"soon\", expected u32",
         ),
         (
-            r#"{"payload": {"wire_frame_bytes": 4095}}"#,
-            "relay.limits.payload.wire_frame_bytes (4095) must be at least 4096",
+            "payload.wire_frame_bytes = 16383",
+            "relay.limits.payload.wire_frame_bytes (16383) must be at least 16384",
         ),
     ] {
         let home = Isolation::new();
-        configure(&home, &format!(r#"{{"relay": {{"limits": {limits}}}}}"#));
+        configure(&home, &format!("[relay.limits]\n{limits}\n"));
         let refused = refusal(&home);
         assert!(
-            refused.starts_with("climon2: error: config.jsonc is invalid: "),
+            refused.starts_with("climon2: error: config.toml is invalid: "),
             "{refused}"
         );
         assert!(refused.contains(reason), "{reason}: {refused}");

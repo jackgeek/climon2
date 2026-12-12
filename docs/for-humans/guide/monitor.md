@@ -22,11 +22,10 @@ No session selected
                      Press Ctrl+] then x to exit.
 ```
 
-Before it touches your terminal, it reads `config.jsonc` once: your
+Before it touches your terminal, it reads `config.toml` once: your
 `client.escape_prefix` and `client.take_control_key` settings (or their
 defaults) and the `monitor` section. See [configuration](configuration.md).
-Every monitor action starts with the escape prefix, so the monitor refuses a
-`null` prefix. A bad setting is reported, with status 125, before your
+A bad setting is reported, with status 125, before your
 terminal changes. Editing the file while the monitor runs has no effect.
 
 ## Keys
@@ -92,8 +91,8 @@ another terminal may control it even though the placeholder does not say so.
 In both cases, the second line names your `client.take_control_key`.
 Pressing that key takes control, and the session's screen shows. The monitor
 never takes control by itself, and nothing else you type reaches the session
-until it does. With a `null` take-control key, or with
-`monitor.show_key_hints` false, only the first line shows. Picking the
+until it does. With `tui.show_key_hints` false, only the first line
+shows. Picking the
 session again in the selector also takes control.
 
 ## The session list
@@ -161,9 +160,9 @@ The line holds three toasts, counting the one on screen. If more arrive, one
 toast says `More events occurred. Check sessions list` after them. Click a toast to
 dismiss it.
 
-`monitor.bell` false turns off the bell, but not the toasts or the reports to
-your terminal. `monitor.show_key_hints` false removes the key hints from
-toasts and the rest of the screen.
+`bell = false` in the preferences file below turns off the bell, but not the
+toasts or the reports to your terminal. `tui.show_key_hints` false removes
+the key hints from toasts and the rest of the screen.
 
 ## Copies
 
@@ -242,7 +241,7 @@ escape prefix and your take-control key (the line is left out when that key is
 - Enter closes it.
 - Space ticks **Don't show again**, or unticks it, and saves your choice at
   once. While it is ticked, the monitor starts without the dialog. It also
-  starts without it while `monitor.show_key_hints` is false.
+  starts without it while `tui.show_key_hints` is false.
 - The escape prefix then `?` always opens it again, as help. If you open help
   over the session list, closing it takes you back to your search.
 - The dialog ignores every other key and any paste. The escape prefix then `x`
@@ -252,13 +251,14 @@ escape prefix and your take-control key (the line is left out when that key is
 - A bare Escape closes it, unless `Ctrl+[` is your prefix. Then Escape is the
   prefix, so it cannot.
 
-Your choice is saved in `<climon2 home>/monitor-preferences.json`, apart from
-`config.jsonc`: `{"version":1,"suppress_key_introduction":true}`. Every
-release can read it. The monitor writes it only when you change the box: it
-writes a new file that only you can read, then renames it over the old one.
-If the file cannot be read or is broken, the dialog opens and says why. If
-saving fails, the dialog says so under the box. With key hints off, the empty
-screen shows these messages instead.
+Your choice is saved in `<climon2 home>/monitor-preferences.toml`, apart from
+`config.toml`, as `first_run_hint_shown = true`. The monitor writes it only
+when you change the box: it writes a new file that only you can read, then
+renames it over the old one, keeping your comments and anything it does not
+know. If the file cannot be read or is broken, the monitor uses the defaults
+and the dialog opens and says why. If saving fails, the dialog says so under
+the box, and your choice still holds until you exit. With key hints off, the
+empty screen shows these messages instead.
 
 ## When things go wrong
 

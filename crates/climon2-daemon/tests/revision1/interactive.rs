@@ -9,11 +9,11 @@ use crate::Session;
 use climon2_core::{
     hello::Lifecycle,
     wire::{
-        self, Acknowledge, Acquire, ActualGeometry, AuthorityIds, AuthorityResult, Break,
-        CommandResult, ControlRecord, ControlRevoked, Counter, Display, Focus, FocusBytes, Frame,
-        Geometry, GrantReason, Input, Kill, Leave, Mode, Outcome, Ready, Resize, Response,
-        RestorationBegin, RestorationComplete, RevocationReason, ServerMessage, SetViewing,
-        Success,
+        self, Acknowledge, Acquire, ActualGeometry, Annotations, AnnotationsChanged, AuthorityIds,
+        AuthorityResult, Break, CommandResult, ControlRecord, ControlRevoked, Counter, Display,
+        Focus, FocusBytes, Frame, Geometry, GrantReason, Input, Kill, Leave, Mode, Outcome, Ready,
+        Resize, Response, RestorationBegin, RestorationComplete, RevocationReason, ServerMessage,
+        SetViewing, Success,
     },
 };
 use std::{fs, io::Write, num::NonZeroU32, os::unix::net::UnixStream, time::Duration};
@@ -34,6 +34,9 @@ pub(super) struct Attached {
     pub(super) selected: Vec<String>,
     /// The command result its Initial metadata reported, if any.
     pub(super) initial_result: Option<CommandResult>,
+    /// The annotations that followed its Initial metadata, when its Open
+    /// selected `annotations-v1` (#607).
+    pub(super) initial_annotations: Option<Annotations>,
     pub(super) period: u64,
     pub(super) restoration: u64,
     /// From its Control granted until its Control revoked.
@@ -81,6 +84,7 @@ impl Attached {
             stream,
             selected: Vec::new(),
             initial_result: None,
+            initial_annotations: None,
             period: 0,
             restoration: 0,
             controlling: false,
@@ -111,10 +115,21 @@ impl Attached {
         let ServerMessage::InitialMetadata(metadata) = message(&mut stream) else {
             panic!("no Initial metadata after the Open response");
         };
+        let initial_annotations =
+            selected
+                .iter()
+                .any(|token| token == "annotations-v1")
+                .then(|| match message(&mut stream) {
+                    ServerMessage::AnnotationsChanged(AnnotationsChanged(annotations)) => {
+                        annotations
+                    }
+                    other => panic!("no Annotations changed after Initial metadata: {other:?}"),
+                });
         let mut attached = Self {
             stream,
             selected,
             initial_result: metadata.command_result().cloned(),
+            initial_annotations,
             period: 0,
             restoration: 0,
             controlling: false,

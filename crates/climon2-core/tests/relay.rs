@@ -220,10 +220,10 @@ fn remembered_addresses_are_read_back_and_anything_else_is_none() {
 #[test]
 fn relay_listen_is_no_longer_a_setting() {
     for text in [
-        "{}",
-        r#"{"relay": {}}"#,
-        r#"{"relay": {"listen": "192.168.1.20:7300"}}"#,
-        r#"{"relay": {"listen": "localhost"}}"#,
+        "",
+        "[relay]",
+        "relay.listen = \"192.168.1.20:7300\"",
+        "relay.listen = \"localhost\"",
     ] {
         assert_eq!(
             RelayConfig::parse(text.as_bytes()).unwrap(),
@@ -231,7 +231,7 @@ fn relay_listen_is_no_longer_a_setting() {
             "{text}"
         );
     }
-    for text in [r#"{"relay": []}"#, r#"{"relay": "127.0.0.1:7222"}"#] {
+    for text in ["relay = []", r#"relay = "127.0.0.1:7222""#] {
         assert!(
             matches!(
                 RelayConfig::parse(text.as_bytes()),
@@ -240,17 +240,24 @@ fn relay_listen_is_no_longer_a_setting() {
             "{text}"
         );
     }
+    assert!(matches!(
+        RelayConfig::parse(br#"relay.listen = "127.0.0.1:1"#),
+        Err(ConfigError::Malformed(_))
+    ));
 }
 
 /// The relay reads only its own section: a `monitor` or `client` section it
 /// would refuse elsewhere does not stop it.
 #[test]
 fn the_relay_validates_only_its_own_section() {
-    let text = br#"{"client": {"escape_prefix": 7}, "monitor": [], "relay": {}}"#;
+    let text = br#"monitor = []
+client.escape_prefix = 7
+[relay]
+"#;
     assert_eq!(RelayConfig::parse(text).unwrap(), RelayConfig::default());
 }
 
-/// The relay's section comes from the home's `config.jsonc`, and a missing
+/// The relay's section comes from the home's `config.toml`, and a missing
 /// file sets nothing.
 #[test]
 fn the_relay_section_is_read_from_the_home_configuration_file() {
@@ -259,7 +266,7 @@ fn the_relay_section_is_read_from_the_home_configuration_file() {
     let layout = HomeLayout::at(&home).unwrap();
     let missing = ConfigSource::read(&layout).unwrap().relay().unwrap();
     assert_eq!(missing, RelayConfig::default());
-    std::fs::write(layout.config(), br#"{"relay": []}"#).unwrap();
+    std::fs::write(layout.config(), b"relay = []").unwrap();
     let read = ConfigSource::read(&layout).unwrap().relay();
     std::fs::remove_dir_all(&home).unwrap();
     assert!(matches!(read, Err(ConfigError::Invalid(_))), "{read:?}");

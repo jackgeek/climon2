@@ -105,8 +105,59 @@ pub enum Played {
     /// As `Titled`, and delivers every [`copies`] record after its Open,
     /// and an empty and an unknown copy with each Viewing request.
     Copying(&'static [u8]),
+    /// As `Titled`, and sends the Annotations record of [`annotated`]'s
+    /// case after Initial metadata, or before it, selecting
+    /// `annotations-v1` or not, as that case says (#862).
+    Annotated(&'static [u8], usize),
     /// Refuses its stream with [`REFUSAL`].
     Refused,
+}
+
+/// One case of an Annotations record a hostile relay sends: whether Open
+/// selects `annotations-v1`, whether the record comes before Initial
+/// metadata, and the record.
+pub struct Annotating {
+    pub selects: bool,
+    pub early: bool,
+    pub annotations: client::Annotations,
+}
+
+/// The name of [`annotated`]'s valid case, 64 scalar values: it must reach
+/// the drawer as inert text.
+pub const ANNOTATED_NAME: &str = "ÉvilName-at-its-limit-of-sixty-four-scalar-values-0123456789abcd";
+
+/// Every Annotations record of HOS-06, by case: the first keeps every
+/// rule, a name and a note at their limits; each other breaks one.
+pub fn annotated() -> Vec<Annotating> {
+    let text = |present, value: &[u8]| client::AnnotationText {
+        present,
+        value: value.to_vec(),
+    };
+    let absent = || text(0, b"");
+    let case = |color, name, note| Annotating {
+        selects: true,
+        early: false,
+        annotations: client::Annotations { color, name, note },
+    };
+    let note = [b"line\n\t".repeat(2), vec![b'n'; 4_096 - 12]].concat();
+    vec![
+        case(14, text(1, ANNOTATED_NAME.as_bytes()), text(1, &note)),
+        case(1, text(1, "n".repeat(65).as_bytes()), absent()),
+        case(1, absent(), text(1, &[b'n'; 4_097])),
+        case(1, text(1, b"\x1b]2;PWNED-NAME\x07"), absent()),
+        case(1, absent(), text(1, b"note\x1b[2J\rPWNED")),
+        case(15, absent(), absent()),
+        case(1, text(1, b""), absent()),
+        case(1, text(1, b"bad \xff\xfe"), absent()),
+        Annotating {
+            early: true,
+            ..case(1, text(1, b"early"), absent())
+        },
+        Annotating {
+            selects: false,
+            ..case(1, text(1, b"unselected"), absent())
+        },
+    ]
 }
 
 /// What a hijacking client restores.
@@ -124,7 +175,8 @@ pub fn answering(played: BTreeMap<[u8; 16], Played>) -> crate::hostile::Answer {
                 Played::Titled(_)
                 | Played::Hijacking(_)
                 | Played::Withholding(_)
-                | Played::Copying(_) => {
+                | Played::Copying(_)
+                | Played::Annotated(..) => {
                     vec![RelayStream::Opened(StreamOpened {
                         capabilities: vec!["status-v1".into()],
                         controlled: false,
@@ -177,6 +229,7 @@ pub fn played_request(how: Played, request: &client::Request) -> Vec<Data> {
         Played::Titled(title) => (title, false),
         Played::Hijacking(title) => (title, true),
         Played::Withholding(title) | Played::Copying(title) => (title, false),
+        Played::Annotated(title, case) => return annotating(title, case, request),
         Played::Refused => return Vec::new(),
     };
     let mut delivered = answered(title, request);
@@ -190,6 +243,33 @@ pub fn played_request(how: Played, request: &client::Request) -> Vec<Data> {
     if hijacking && matches!(request.arguments, Arguments::Open(_)) {
         delivered.extend(hijack());
     }
+    delivered
+}
+
+/// What a client of a session titled `title` answers to `request`, with
+/// [`annotated`]'s `case`: its Open selects `annotations-v1` if the case
+/// does, and its Annotations record goes after Initial metadata, or right
+/// before it.
+fn annotating(title: &[u8], case: usize, request: &client::Request) -> Vec<Data> {
+    let mut delivered = answered(title, request);
+    if !matches!(request.arguments, Arguments::Open(_)) {
+        return delivered;
+    }
+    let Annotating {
+        selects,
+        early,
+        annotations,
+    } = annotated().swap_remove(case);
+    if let Data::Response(client::Response {
+        answer: Answer::Opened(opened),
+        ..
+    }) = &mut delivered[0]
+        && selects
+    {
+        opened.selected.push("annotations-v1".into());
+    }
+    let at = if early { 1 } else { 2 };
+    delivered.insert(at, Data::Annotations(annotations));
     delivered
 }
 
@@ -317,6 +397,7 @@ pub fn answered(title: &[u8], request: &client::Request) -> Vec<Data> {
             };
             vec![accepted(request, answer)]
         }
+        Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(0))],
         _ => vec![accepted(request, Answer::None)],
     }
 }

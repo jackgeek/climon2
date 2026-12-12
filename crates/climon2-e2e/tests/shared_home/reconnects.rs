@@ -11,15 +11,15 @@ use super::{
 use crate::support::{
     TIMEOUT,
     library::archive,
-    pair::{RelayHome, hub_monitor_in, leave, links_file, says},
+    pair::{RelayHome, framed_monitor_in, leave, links_file, says},
 };
 use climon2_test_term::Terminal;
 use serde_json::json;
 
 /// What the links dialog offers for a relay whose link is down.
-const DOWN: &str = "p Pair  d Disconnect  r Reconnect";
+const DOWN: &str = "P Pair  D Disconnect  R Reconnect";
 /// What it offers for a linked relay.
-const UP: &str = "p Pair  d Disconnect";
+const UP: &str = "P Pair  D Disconnect";
 
 /// The reconnects counter of the one relay `hub` remembers.
 fn reconnects(hub: &crate::support::Package) -> u64 {
@@ -29,14 +29,14 @@ fn reconnects(hub: &crate::support::Package) -> u64 {
 
 /// Presses Reconnect in `monitor`'s links dialog, once it offers it.
 fn press_reconnect(monitor: &mut Terminal) {
-    monitor.send("\x1dl").unwrap();
-    let offered = |screen: &str| screen.contains("┌ Links ") && screen.contains(DOWN);
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    let offered = |screen: &str| screen.contains("╭─ links ") && screen.contains(DOWN);
     if monitor.wait_for_screen(TIMEOUT, offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
     }
     monitor.send("r").unwrap();
     monitor.send(ESCAPE).unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
@@ -105,7 +105,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         &hub,
         &["monitor", "edit", "yak", "--address", &silent_address],
     );
-    let mut monitor = hub_monitor_in(&hub, json!({}), &still.hook());
+    let mut monitor = framed_monitor_in(&hub, json!({}), &still.hook());
 
     let dial = silent.dialled();
     let address = relay.listen().to_string();
@@ -120,7 +120,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         &hub,
         &["monitor", "edit", "yak", "--address", &silent_address],
     );
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
     if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
         panic!("the edit was never followed:\n{}", monitor.screen());

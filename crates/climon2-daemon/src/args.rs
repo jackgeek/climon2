@@ -335,7 +335,8 @@ mod tests {
         assert_eq!(parsed, Assembly::new(32, 65_536, 5_000).unwrap());
         let edges = [
             ("--assembly-records", "4294967295"),
-            ("--assembly-bytes", "18446744073709551615"),
+            // Byte limits stop at the largest TOML integer (#644).
+            ("--assembly-bytes", "9223372036854775807"),
             ("--assembly-ms", "3600000"),
         ];
         for (key, value) in edges {
@@ -350,6 +351,8 @@ mod tests {
             }
         }
         assert!(Options::parse(replaced("--assembly-ms", Some("3600001"))).is_err());
+        let past = Some("9223372036854775808");
+        assert!(Options::parse(replaced("--assembly-bytes", past)).is_err());
     }
 
     /// #476 (owner decision, 2026-11-30: pass-through is removed): a

@@ -238,6 +238,7 @@ fn plain(heard: &HubStream, generation: u64) -> Option<RelayStream> {
         Arguments::Acknowledge(_) => Answer::Acknowledgement(0),
         Arguments::Leave(_) => Answer::Left(0),
         Arguments::Break(_) => Answer::BreakSent,
+        Arguments::SetAnnotations(_) => Answer::Annotations(0),
         Arguments::Kill(_) => Answer::Termination(Termination {
             command: OptionalCommand {
                 present: 0,

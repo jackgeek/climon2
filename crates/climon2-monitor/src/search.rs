@@ -1,12 +1,12 @@
-//! The selector's search (selector document, "Selector"; #113): one line of
-//! text, always focused, that typing, Backspace and Left, Right, Home and
-//! End edit, and that a bracketed paste fills as one line. It holds at most
+//! The sessions drawer's search (sessions-drawer.md, "Search"; #113, #858):
+//! one line of text that typing, Backspace and Left, Right, Home and End
+//! edit, and that a bracketed paste fills as one line. It holds at most
 //! `ui.search_bytes` UTF-8 bytes: an edit that would exceed them is refused
 //! whole. A row matches when every search character occurs, in order and
-//! ignoring case, in its displayed status, a space, its machine and a
-//! space when there is a machine column, and its label, as
-//! `fuzzy-matcher`'s `SkimMatcherV2` finds them; scores are never used.
-use crate::registry::{View, clip};
+//! ignoring case, in its search [`text`] (`status machine: title`, without
+//! the machine for a local session), as `fuzzy-matcher`'s `SkimMatcherV2`
+//! finds them; scores never reorder the rows.
+use crate::registry::{LOCAL, View, clip};
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 use unicode_width::UnicodeWidthChar;
 
@@ -29,7 +29,6 @@ pub struct Search {
     typed: Utf8,
     /// The bracketed paste under way, if any.
     pasting: Option<Pasting>,
-    matcher: SkimMatcherV2,
 }
 
 impl Search {
@@ -40,7 +39,6 @@ impl Search {
             limit,
             typed: Utf8::default(),
             pasting: None,
-            matcher: SkimMatcherV2::default(),
         }
     }
 
@@ -131,14 +129,14 @@ impl Search {
     }
 
     /// Whether `row` matches: every search character in order, ignoring
-    /// case, in its displayed status, a space, its machine and a space when
-    /// there is a machine column (#199, item 1), then its label.
+    /// case, in its search [`text`].
     pub fn matches(&self, row: &View) -> bool {
-        let machine = row.machine.as_ref().map(|machine| format!("{machine} "));
-        let machine = machine.unwrap_or_default();
-        let choice = format!("{} {machine}{}", row.status, row.label).to_lowercase();
-        let pattern = self.text.to_lowercase();
-        self.matcher.fuzzy_match(&choice, &pattern).is_some()
+        matched(&self.text, &text(row)).is_some()
+    }
+
+    /// The text typed so far.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// The part of the text shown in `cells` display cells, and the
@@ -158,6 +156,49 @@ impl Search {
         }
         (clip(&self.text[start..], cells), used)
     }
+}
+
+/// The string the sessions drawer's search matches `row` against (the
+/// library's seam "Matching and the drawer search string", #838): its
+/// displayed status, a space, then for a remote session its machine and
+/// `: `, as its label in the status drawer has it, then its name and
+/// ` • ` when it has one (#861), then its label. A local session's string
+/// names no machine.
+pub fn text(row: &View) -> String {
+    let machine = row.machine.as_deref().filter(|machine| *machine != LOCAL);
+    let machine = machine.map(|machine| format!("{machine}: "));
+    let name = row.annotations.name.as_ref();
+    let name = name.map(|name| format!("{} \u{2022} ", name.as_str()));
+    format!(
+        "{} {}{}{}",
+        row.status,
+        machine.unwrap_or_default(),
+        name.unwrap_or_default(),
+        row.label
+    )
+}
+
+/// Where a query matched a text: how well, and the characters it used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Matched {
+    /// Higher is closer: consecutive letters and a word's start count
+    /// most.
+    pub score: i64,
+    /// The indices, in characters, of the text's characters the query's
+    /// letters matched, in order.
+    pub letters: Vec<usize>,
+}
+
+/// Whether `query`'s characters all occur in `text` in order, ignoring
+/// case (both lowercased, so case is ignored beyond ASCII), as
+/// `fuzzy-matcher`'s `SkimMatcherV2` finds them, and how well: the
+/// ordered-subsequence matcher that the session search and the command
+/// palette share (the library's seam "Matching and the drawer search
+/// string"). Spaces count; an empty query matches everything.
+pub fn matched(query: &str, text: &str) -> Option<Matched> {
+    let (score, letters) =
+        SkimMatcherV2::default().fuzzy_indices(&text.to_lowercase(), &query.to_lowercase())?;
+    Some(Matched { score, letters })
 }
 
 /// Bytes decoded as UTF-8, one character at a time.
@@ -234,9 +275,11 @@ mod tests {
         View {
             id: SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap()),
             status: status.to_owned(),
+            state: crate::SessionState::Running,
             machine: None,
             label: label.to_owned(),
             since: SystemTime::UNIX_EPOCH,
+            annotations: crate::annotations::Annotations::default(),
         }
     }
 
@@ -316,24 +359,27 @@ mod tests {
         }
     }
 
-    /// SEL-04 (pure supplement; #199, item 1): with a machine column, the
-    /// search covers status, a space, the machine, a space, then the
-    /// label, in that order; without one, the machine is not there to
-    /// match.
+    /// SEL-04 and DRW-06 (pure supplement, #838, #858): a row's search
+    /// string is its status, a space, then for a remote session its
+    /// machine and `: `, then its label; a local session's string names
+    /// no machine, so `local` finds nothing, while a relay's name finds
+    /// its sessions.
     #[test]
-    fn sel_04_search_covers_status_machine_and_title() {
+    fn drw_06_the_search_string_is_status_machine_and_title() {
         let on = |machine: &str| View {
             machine: Some(machine.to_owned()),
             ..row("Running", "vim notes")
         };
+        assert_eq!(text(&on("buildbox")), "Running buildbox: vim notes");
+        assert_eq!(text(&on("local")), "Running vim notes");
+        assert_eq!(text(&row("Running", "vim notes")), "Running vim notes");
         let cases = [
             ("buildbox", "buildbox", true),
-            ("local", "local", true),
-            ("local", "buildbox", false),
+            ("box: vim", "buildbox", true),
+            ("local", "local", false),
             ("run build vim", "buildbox", true),
-            ("running local vim", "local", true),
+            ("running vim", "local", true),
             ("vim build", "buildbox", false),
-            ("box vim", "buildbox", true),
         ];
         for (query, machine, expected) in cases {
             assert_eq!(
@@ -343,6 +389,20 @@ mod tests {
             );
         }
         assert!(!searching("local").matches(&row("Running", "vim notes")));
+    }
+
+    /// SEL-04 and DRW-06 (pure supplement, #861): a named session's search
+    /// string has its name and ` • ` before its title, after any machine,
+    /// so its name finds it.
+    #[test]
+    fn drw_06_a_named_sessions_search_string_has_its_name() {
+        let mut named = row("Running", "vim notes");
+        named.annotations.name = crate::annotations::Name::new("api".to_owned());
+        assert_eq!(text(&named), "Running api \u{2022} vim notes");
+        named.machine = Some("buildbox".to_owned());
+        assert_eq!(text(&named), "Running buildbox: api \u{2022} vim notes");
+        assert!(searching("api vim").matches(&named));
+        assert!(!searching("api vim").matches(&row("Running", "vim notes")));
     }
 
     /// SEL-02 (pure supplement, editing): typed characters insert at the

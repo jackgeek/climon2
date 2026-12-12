@@ -4,7 +4,7 @@
 //! session's held copy, and the notice says it was sent.
 use super::{Event, Monitor};
 use crate::{
-    clipboard::{self, Copy, Offered, Placement},
+    clipboard::{self, Copy, Offered},
     consumer::Consumer,
     machine::SessionAt,
 };
@@ -12,25 +12,12 @@ use std::time::Instant;
 
 impl Monitor {
     /// A clipboard copy `id` reported: held, and a toast says so.
-    pub(super) fn copied(&mut self, id: &SessionAt, copy: Copy, consumer: &dyn Consumer) {
+    pub(super) fn copied(&mut self, id: &SessionAt, copy: Copy) {
         let label = self.registry.label(id).unwrap_or_default();
         let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
         let label = clipboard::named(&label, machine.as_deref());
-        let placement = self.placement(id, consumer);
-        let Offered { label, hint } = self.clipboard.offer(id, copy, &label, placement);
-        self.toasts.copied(label, hint);
-    }
-
-    /// Where `id` is: on screen when selected with the session list
-    /// closed, highlighted while the list is open, or elsewhere.
-    fn placement(&self, id: &SessionAt, consumer: &dyn Consumer) -> Placement {
-        let listing = consumer.highlighted(&self.registry.rows());
-        let active = self.active(listing.clone());
-        match (active.as_ref() == Some(id), listing.is_some()) {
-            (false, _) => Placement::Elsewhere,
-            (true, false) => Placement::OnScreen,
-            (true, true) => Placement::Highlighted,
-        }
+        let Offered { label, hint } = self.clipboard.offer(id, copy, &label);
+        self.toasts.copied(id, label, hint);
     }
 
     /// The session prefix+c copies from: the session list's highlighted

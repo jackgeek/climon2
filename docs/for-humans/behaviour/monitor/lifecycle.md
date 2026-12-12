@@ -17,7 +17,7 @@ Read the [domain glossary](../../../../GLOSSARY.md), [status mechanics](../sessi
 [monitor](../../../../GLOSSARY.md#sessions) of [#74](https://github.com/jackgeek/climon2/issues/74),
 and kept-session creation and lifetime of [#78](https://github.com/jackgeek/climon2/issues/78),
 specified [below](#kept-session-creation-and-existing-cli-kill), and
-[selector Delete](#selector-delete-terminate-and-remove) of
+[selector Delete](#sessions-drawer-delete-terminate-and-remove) of
 [#117](https://github.com/jackgeek/climon2/issues/117). The
 [monitor and selection lifetime](#monitor-and-selection-lifetime) is
 implemented with discovery and passive clients
@@ -199,10 +199,10 @@ control back. The owner accepted this on 2026-11-28. A stream that ended
 because it fell behind is reopened by the ordinary passive retry, not by a
 reconnect, so control is not taken back then either.
 
-## Selector Delete: terminate and remove
+## Sessions drawer Delete: terminate and remove
 
 **Implemented ([#117](https://github.com/jackgeek/climon2/issues/117))** as
-the [monitor README](../../../../crates/climon2-monitor/README.md#delete-in-the-selector-117)
+the [monitor README](../../../../crates/climon2-monitor/README.md#delete-in-the-sessions-drawer-117)
 details. A session whose daemon discovery proved gone is offered Remove alone
 (owner decision on [#116](https://github.com/jackgeek/climon2/issues/116)); the
 monitor's own enclosing session is not listed, so it is never deleted (owner
