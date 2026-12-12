@@ -56,6 +56,9 @@ pub(crate) struct Look<'a> {
     pub(crate) keys: &'a dyn Fn(Command) -> Vec<String>,
     /// Whether the bell is on, which "Toggle bell" names (TST-07).
     pub(crate) bell: bool,
+    /// The selected session's colour, which the border takes; bright
+    /// black without one (#861).
+    pub(crate) border: Option<ratatui::style::Color>,
 }
 
 pub(crate) struct CommandPalette {
@@ -207,7 +210,15 @@ impl CommandPalette {
         let entries = self.entries(opened);
         let layout = layout(area, entries.len());
         Clear.render(layout.outer, buffer);
-        Block::bordered().title(TITLE).render(layout.outer, buffer);
+        let border = look.border.unwrap_or(ratatui::style::Color::DarkGray);
+        let line = ratatui::style::Style::new().fg(look.theme.colour(border));
+        Block::bordered()
+            .border_style(line)
+            .title(ratatui::text::Span::styled(
+                TITLE,
+                ratatui::style::Style::reset(),
+            ))
+            .render(layout.outer, buffer);
         let first = opened.first(entries.len(), layout.list.height);
         let shown = entries.iter().enumerate().skip(first);
         for (row, (index, entry)) in layout.list.rows().zip(shown) {
@@ -552,6 +563,7 @@ mod tests {
             available: &available,
             keys: &keys,
             bell: true,
+            border: None,
         };
         let cursor = palette.render(&look, AREA, &mut buffer);
         (buffer, cursor)

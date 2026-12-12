@@ -2,6 +2,7 @@
 //! the client library's records. Client embedding takes each delivery and
 //! releases it at once; this is its reader.
 use crate::{
+    annotations::{Annotating, Annotations, Color, Name, Note},
     registry::{Answer, ClientEvent, Final, Outcome, Recovery, Report, State, Status, Verdict},
     terminal::{Authority, Presentation, Revocation},
 };
@@ -17,6 +18,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const STATUS: &str = "status-v1";
 const FOCUS: &str = "focus-v1";
+const ANNOTATIONS: &str = "annotations-v1";
 
 /// Reads one record kind; the tag names the active member.
 type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
@@ -24,7 +26,7 @@ type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
 /// What the supervisor reads from each record kind; every other kind is
 /// ignored until a later ticket needs it.
 // SAFETY (every reader): the tag names the active member.
-const READERS: [(u32, Reader); 13] = [
+const READERS: [(u32, Reader); 14] = [
     (native::RESPONSE, |_, record| {
         response(unsafe { &record.data.response })
     }),
@@ -79,6 +81,10 @@ const READERS: [(u32, Reader); 13] = [
             .map(ClientEvent::Copy)
             .into_iter()
             .collect()
+    }),
+    (native::ANNOTATIONS, |_, record| {
+        let values = annotations(unsafe { &record.data.annotations });
+        vec![ClientEvent::Annotations(Annotating::Values(values))]
     }),
 ];
 
@@ -226,7 +232,8 @@ fn carried(response: &native::Response) -> Option<Outcome> {
 
 /// Open's success says whether `status-v1` was selected, after telling the
 /// session's terminal that `focus-v1` and `status-v1` were, so it knows
-/// before the monitor can show the session opened without them.
+/// before the monitor can show the session opened without them; then that
+/// `annotations-v1` was, when it was (#861).
 fn opened(response: &native::Response) -> Vec<ClientEvent> {
     if (response.outcome, response.result_tag) != (native::OK, native::OPENED) {
         return vec![ClientEvent::Unavailable(text(response.error.message))];
@@ -244,10 +251,23 @@ fn opened(response: &native::Response) -> Vec<ClientEvent> {
     let status = selects(STATUS);
     let viewable = status.then_some(Presentation::Viewable);
     let presented = focusable.into_iter().chain(viewable);
+    let annotating = selects(ANNOTATIONS).then_some(Annotating::Selected(true));
     presented
         .map(ClientEvent::Presentation)
         .chain([ClientEvent::Opened { status }])
+        .chain(annotating.map(ClientEvent::Annotations))
         .collect()
+}
+
+/// A session's whole annotations, as the library checked them against the
+/// wire's bounds: a value it could not hold is unset.
+fn annotations(annotations: &native::Annotations) -> Annotations {
+    let present = |text: native::OptionalText| (text.present != 0).then(|| self::text(text.value));
+    Annotations {
+        name: present(annotations.name).and_then(Name::new),
+        color: Color::from_number(annotations.color),
+        note: present(annotations.note).and_then(Note::new),
+    }
 }
 
 fn title(title: native::Title) -> ClientEvent {
@@ -652,6 +672,59 @@ mod tests {
         assert_eq!(open_response(&[focus]), [focusable, opened(false)]);
         assert_eq!(open_response(&[title, status]), [viewable, opened(true)]);
         assert_eq!(open_response(&[]), [opened(false)]);
+        let annotating = ClientEvent::Annotations(Annotating::Selected(true));
+        let annotations = bytes(b"annotations-v1");
+        assert_eq!(open_response(&[annotations]), [opened(false), annotating]);
+    }
+
+    /// ANN-07 (Library supplement, the header's `CM1_ANNOTATIONS`; #861): an
+    /// Annotations record is the session's whole value, a colour's number
+    /// as its colour and `CM1_COLOR_NONE` as none, each text present only
+    /// when set; a value no name or note can hold is unset.
+    #[test]
+    fn an_annotations_record_is_the_whole_value() {
+        let text = |text: Option<&'static [u8]>| native::OptionalText {
+            present: u32::from(text.is_some()),
+            reserved: 0,
+            value: text.map_or(
+                Bytes {
+                    data: ptr::null(),
+                    length: 0,
+                },
+                bytes,
+            ),
+        };
+        let annotations = |color, name, note| {
+            let annotations = native::Annotations {
+                color,
+                reserved: 0,
+                name: text(name),
+                note: text(note),
+            };
+            read_one(&record(
+                native::ANNOTATIONS,
+                native::RecordData { annotations },
+            ))
+        };
+        let values =
+            |values: Annotations| vec![ClientEvent::Annotations(Annotating::Values(values))];
+        let set = Annotations {
+            name: Name::new("api".to_owned()),
+            color: Some(Color::Cyan),
+            note: Note::new("a\nb".to_owned()),
+        };
+        assert_eq!(
+            annotations(native::COLOR_CYAN, Some(b"api"), Some(b"a\nb")),
+            values(set)
+        );
+        assert_eq!(
+            annotations(native::COLOR_NONE, None, None),
+            values(Annotations::default())
+        );
+        assert_eq!(
+            annotations(99, Some(b""), Some(b"\x1b")),
+            values(Annotations::default())
+        );
     }
 
     /// REC-01 (pure supplement): the row learns that a passive retry is

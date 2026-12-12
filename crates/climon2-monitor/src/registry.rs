@@ -68,6 +68,9 @@ pub(crate) enum ClientEvent {
     Removed,
     /// A clipboard copy the session reported (#476): never row state.
     Copy(crate::clipboard::Copy),
+    /// What the session reported of its annotations (#861): never row
+    /// state.
+    Annotations(crate::annotations::Annotating),
 }
 
 /// A request's answer, as the library reported it.
@@ -652,6 +655,9 @@ pub struct View {
     pub label: String,
     /// When the monitor recorded the row's current connection status.
     pub since: SystemTime,
+    /// Its name, colour and note as last reported (#861): unset for a
+    /// session whose daemon never reported them.
+    pub annotations: crate::annotations::Annotations,
 }
 
 /// The machine column's name for this machine's sessions.
@@ -849,6 +855,13 @@ impl Registry {
         self.rows.get(id).map(Row::kind)
     }
 
+    /// Whether `id`'s client is connected now.
+    pub(crate) fn connected(&self, id: &SessionAt) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|row| matches!(row.connection, Connection::Connected { .. }))
+    }
+
     /// Whether `id`'s final outcome is known.
     pub(crate) fn finished(&self, id: &SessionAt) -> bool {
         self.rows.get(id).is_some_and(|row| row.ended.is_some())
@@ -958,6 +971,7 @@ impl Registry {
                     // A not-connected row's status holds since it sorts by:
                     // its relay's link going down, when that names it.
                     since: [row.since, at][usize::from(group == Group::Disconnected)],
+                    annotations: crate::annotations::Annotations::default(),
                 };
                 ((group, Reverse(at)), view)
             })

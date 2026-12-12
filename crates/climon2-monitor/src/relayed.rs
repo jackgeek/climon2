@@ -42,6 +42,8 @@ const LOST: &str = "the link to the relay ended";
 const UNANSWERED: &str = "the relay did not end the session's stream";
 /// Why a stream cannot open.
 const UNLINKED: &str = "the relay is not linked";
+/// Why Set annotations is refused for a relay session (#862).
+const UNCARRIED: &str = "links do not carry annotations yet";
 
 /// What a remote client's owner, its relay's link, tells the supervisor:
 /// as a local instance's owner thread does.
@@ -590,7 +592,12 @@ impl Instance for Remote {
         });
     }
 
+    /// Links do not carry Set annotations yet (#862): a relay session's
+    /// annotations are read-only, and one asked for is refused.
     fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
+        if matches!(request, Request::Annotate(_)) {
+            return Err(UNCARRIED.to_owned());
+        }
         self.send(record::request(request_id, request, self.generation))
     }
 
@@ -1271,6 +1278,10 @@ mod tests {
         let remote = answered(&told);
         relayed.outgoing();
         remote.submit(5, &Request::Acquire).unwrap();
+        // Links do not carry Set annotations yet (#862): nothing is sent.
+        let change = climon2_core::wire::Change::new(None, Some(None), None).unwrap();
+        let uncarried = Err(UNCARRIED.to_owned());
+        assert_eq!(remote.submit(9, &Request::Annotate(change)), uncarried);
         remote.kill(6).unwrap();
         let take = client::Request {
             id: 5,

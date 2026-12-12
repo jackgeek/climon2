@@ -55,6 +55,9 @@ pub(crate) struct Look<'a> {
     pub(crate) chrome: bool,
     /// The drawers' background with chrome off, if it can be made.
     pub(crate) tint: Option<Color>,
+    /// The selected session's colour, which the border takes; bright
+    /// black without one (#861).
+    pub(crate) border: Option<Color>,
 }
 
 /// What a drawn dialog tells the frame: where the forget confirmation is,
@@ -386,7 +389,7 @@ impl Frame {
         };
         Clear.render(area, buffer);
         if self.chrome {
-            let line = Style::new().fg(look.theme.colour(Color::DarkGray));
+            let line = Style::new().fg(look.theme.colour(look.border.unwrap_or(Color::DarkGray)));
             Block::bordered()
                 .border_set(ROUNDED)
                 .border_style(line)

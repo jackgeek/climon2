@@ -16,14 +16,18 @@ use climon2_monitor::{SessionAt, View};
 use ratatui::layout::{Position, Rect};
 
 mod draw;
+mod heights;
 mod large;
 
 pub(crate) use draw::Look;
-use draw::{BRIGHT_BLACK, frame, marker};
+use draw::{BRIGHT_BLACK, coloured, frame, marker};
+use heights::{fitting_back, lines};
 use large::{Large, Said};
 
-/// Each row's lines: its status, its title and a separator.
+/// Each row's lines: its status, its title and a separator, and a named
+/// session's name between its status and its title (#861).
 const LINES: u16 = 3;
+
 /// The least width of the drawer, in cells.
 const LEAST: u16 = 8;
 /// The host columns the session always keeps beside the drawer.
@@ -80,11 +84,6 @@ impl Place {
             width: area.width.saturating_sub(1),
             ..area
         }
-    }
-
-    /// How many rows the list shows, at least one.
-    fn visible(self) -> usize {
-        usize::from(self.list().height / LINES).max(1)
     }
 }
 
@@ -304,7 +303,9 @@ impl SessionsDrawer {
     /// Up, Down, Page Up and Page Down move the highlight `pages` pages,
     /// or `by` rows, without wrapping.
     fn moved(&mut self, pressed: Pressed, by: isize, pages: isize) -> Asked {
-        let page = isize::try_from(pressed.place.visible()).unwrap_or(isize::MAX);
+        let first = self.first(pressed.rows, pressed.place);
+        let shown = pressed.place.visible(pressed.rows, first);
+        let page = isize::try_from(shown).unwrap_or(isize::MAX);
         let moved = Move::By(by.saturating_add(pages.saturating_mul(page)));
         self.navigate(moved, pressed.rows, pressed.place);
         Asked::Nothing
@@ -386,15 +387,15 @@ impl SessionsDrawer {
             return large.reveal(rows, place);
         }
         if let Some(index) = self.index(rows) {
-            let visible = place.visible();
+            let visible = fitting_back(rows, index, place.list().height);
             self.top = self.top.min(index).max((index + 1).saturating_sub(visible));
         }
     }
 
     /// The first row in view: never so far down that rows could show and
     /// do not.
-    fn first(&self, count: usize, place: Place) -> usize {
-        self.top.min(count.saturating_sub(place.visible()))
+    fn first(&self, rows: &[View], place: Place) -> usize {
+        self.top.min(place.last_top(rows))
     }
 
     /// After rows changed: a highlighted row that is gone loses the
@@ -471,8 +472,13 @@ impl SessionsDrawer {
         if !list.contains(Position::new(column, line)) {
             return Asked::Nothing;
         }
-        let index = self.first(rows.len(), place) + usize::from((line - list.y) / LINES);
-        let Some(row) = rows.get(index) else {
+        let first = self.first(rows, place);
+        let mut top = list.y;
+        let found = rows.iter().skip(first).find(|row| {
+            top += lines(row);
+            line < top
+        });
+        let Some(row) = found else {
             return Asked::Nothing;
         };
         self.highlight = Some(row.id.clone());
@@ -483,11 +489,8 @@ impl SessionsDrawer {
     /// Scrolls the list a row `by`, as far as it goes, leaving the
     /// highlight where it is.
     fn scroll(&mut self, rows: &[View], place: Place, by: isize) -> Asked {
-        let most = rows.len().saturating_sub(place.visible());
-        self.top = self
-            .first(rows.len(), place)
-            .saturating_add_signed(by)
-            .min(most);
+        let most = place.last_top(rows);
+        self.top = self.first(rows, place).saturating_add_signed(by).min(most);
         Asked::Nothing
     }
 }
@@ -566,7 +569,7 @@ pub(crate) fn clamped(width: Width, cols: u16) -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::theme::Theme;
     use climon2_monitor::SessionState;
@@ -574,7 +577,7 @@ mod tests {
     use std::time::SystemTime;
     use unicode_width::UnicodeWidthStr;
 
-    fn id(index: usize) -> SessionAt {
+    pub(super) fn id(index: usize) -> SessionAt {
         SessionAt::local(
             format!("00000000-0000-4000-8000-0000000000{index:02x}")
                 .parse()
@@ -593,12 +596,13 @@ mod tests {
                 machine: machine.map(str::to_owned),
                 label: (*label).to_owned(),
                 since: SystemTime::UNIX_EPOCH,
+                annotations: Default::default(),
             })
             .collect()
     }
 
     /// `count` running rows titled a, b, c and so on.
-    fn letters(count: u8) -> Vec<View> {
+    pub(super) fn letters(count: u8) -> Vec<View> {
         let titles: Vec<String> = (b'a'..b'a' + count)
             .map(|letter| char::from(letter).to_string())
             .collect();
@@ -610,7 +614,7 @@ mod tests {
     }
 
     /// A bordered drawer 20 wide showing two rows (8 lines inside).
-    const PLACE: Place = Place {
+    pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 8),
         bordered: true,
     };
@@ -804,7 +808,7 @@ mod tests {
         }
     }
 
-    fn click(column: u16, row: u16) -> Mouse {
+    pub(super) fn click(column: u16, row: u16) -> Mouse {
         report(0, column, row, false)
     }
 
@@ -889,7 +893,7 @@ mod tests {
     }
 
     /// The text of `buffer`'s lines, a wide character once.
-    fn lines(buffer: &Buffer) -> Vec<String> {
+    pub(super) fn lines(buffer: &Buffer) -> Vec<String> {
         let area = buffer.area;
         (area.y..area.bottom())
             .map(|y| {
@@ -909,7 +913,7 @@ mod tests {
             .collect()
     }
 
-    fn drawn(
+    pub(super) fn drawn(
         drawer: &SessionsDrawer,
         rows: &[View],
         place: Place,

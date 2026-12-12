@@ -31,13 +31,12 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Edit
         | ConsumerCommand::Disconnect
         | ConsumerCommand::Reconnect
-        | ConsumerCommand::Forget => true,
-        // The annotations drawer (#861).
-        ConsumerCommand::Annotations
+        | ConsumerCommand::Forget
+        | ConsumerCommand::Annotations
         | ConsumerCommand::Rename
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
-        | ConsumerCommand::RevertField => false,
+        | ConsumerCommand::RevertField => true,
     }
 }
 

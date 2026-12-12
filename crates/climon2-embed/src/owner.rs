@@ -33,6 +33,18 @@ pub const OPTIONAL: [&str; 6] = [
     "focus-v1",
     "clipboard-v1",
 ];
+/// What a monitor's own Open of a local session asks for as optional:
+/// [`OPTIONAL`] and `annotations-v1` (#861). A hub monitor's Open across a
+/// link leaves it out until links carry it (#862).
+pub const LOCAL_OPTIONAL: [&str; 7] = [
+    "title-v1",
+    "status-v1",
+    "notification-v1",
+    "progress-v1",
+    "focus-v1",
+    "clipboard-v1",
+    "annotations-v1",
+];
 
 /// What an instance is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -174,14 +186,15 @@ fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`
-/// required, the title, status, notification, progress, focus and
-/// clipboard families optional. Submit copies everything before it returns.
+/// required, the title, status, notification, progress, focus, clipboard
+/// and annotations families optional. Submit copies everything before it
+/// returns.
 fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
     let tokens = |names: &[&str]| -> Vec<Bytes> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()
     };
     let required = tokens(&REQUIRED);
-    let optional = tokens(&OPTIONAL);
+    let optional = tokens(&LOCAL_OPTIONAL);
     let request = Request {
         tag: native::OPEN,
         reserved: 0,

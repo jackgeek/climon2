@@ -1,6 +1,7 @@
 //! Host input for the terminal interface: keys, pastes and mouse reports,
 //! the commands they run and the modal elements they reach.
 use super::*;
+use crate::annotations::Part;
 use screen::Spot;
 
 impl Interface {
@@ -306,6 +307,7 @@ impl Interface {
     /// jump closes every modal element first (KEY-04).
     fn library_command(&mut self, command: LibraryCommand, context: &Context) {
         if command == LibraryCommand::Jump {
+            self.finish_editor();
             self.device.close_modals();
         }
         if let Some(action) = self.monitor.command(command, context) {
@@ -424,7 +426,9 @@ impl Interface {
 
     /// Input for what is open below the key bindings screen, if anything.
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
-        if self.device.links.is_open() {
+        if self.device.editor.is_some() {
+            self.editor_input(input);
+        } else if self.device.links.is_open() {
             return self.links_input(input);
         } else if self.device.drawer.is_large() {
             self.large_input(input);
@@ -542,8 +546,11 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 19] = [
-    (ConsumerCommand::Exit, |_, _| Some(Ending::Exit)),
+const HANDLERS: [(ConsumerCommand, Handler); 24] = [
+    (ConsumerCommand::Exit, |interface, _| {
+        interface.finish_editor();
+        Some(Ending::Exit)
+    }),
     (ConsumerCommand::Palette, |interface, _| {
         let over = interface.now();
         interface.device.palette.open(over);
@@ -615,6 +622,26 @@ const HANDLERS: [(ConsumerCommand, Handler); 19] = [
     }),
     (ConsumerCommand::Forget, |interface, context| {
         interface.relay(ConsumerCommand::Forget, context);
+        None
+    }),
+    (ConsumerCommand::Annotations, |interface, context| {
+        interface.annotate(Part::Name, context);
+        None
+    }),
+    (ConsumerCommand::Rename, |interface, context| {
+        interface.annotate(Part::Name, context);
+        None
+    }),
+    (ConsumerCommand::Colour, |interface, context| {
+        interface.annotate(Part::Colour, context);
+        None
+    }),
+    (ConsumerCommand::Note, |interface, context| {
+        interface.annotate(Part::Note, context);
+        None
+    }),
+    (ConsumerCommand::RevertField, |interface, _| {
+        interface.revert_field();
         None
     }),
 ];

@@ -534,6 +534,7 @@ mod tests {
             theme: Theme::new(None),
             chrome: true,
             tint: None,
+            border: None,
         };
         let drawn = dialog.render(look, area, &mut buffer);
         (buffer, drawn)
@@ -737,6 +738,7 @@ mod tests {
             theme: Theme::new(None),
             chrome: false,
             tint: Some(tint),
+            border: None,
         };
         dialog.render(look, area, &mut buffer);
         let (lines, _) = drawn(&buffer);

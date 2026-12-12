@@ -3,17 +3,23 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{machine::SessionAt, toast::Kind};
+use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
-/// selected session, what the user looks at, a relay's link, or the toasts.
+/// selected session, what the user looks at, a relay's link, the toasts,
+/// or a session's annotations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
     Choose(Choice),
     Drive(Drive),
     Look(Look),
     Link(Linking),
+    /// Saves the fields the change names of this session's annotations
+    /// (#861): any monitor may, controlling it or not. An
+    /// [`Event::Annotations`](crate::Event::Annotations) says what it came
+    /// to, at once when they cannot be set now.
+    Annotate(SessionAt, Annotation),
 }
 
 /// What its consumer asks of the toast queue (#859).

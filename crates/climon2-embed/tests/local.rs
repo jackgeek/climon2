@@ -564,7 +564,7 @@ fn start(index: u8, role: Role, script: Script) -> Running {
 
 const OPEN: &str = "submit tag 1 id 1 reserved 0: mode 1 geometry 0x0 \
     required [\"daemon-wire-v1\", \"monitor-v1\"] \
-    optional [\"title-v1\", \"status-v1\", \"notification-v1\", \"progress-v1\", \"focus-v1\", \"clipboard-v1\"]";
+    optional [\"title-v1\", \"status-v1\", \"notification-v1\", \"progress-v1\", \"focus-v1\", \"clipboard-v1\", \"annotations-v1\"]";
 
 /// LIB-06 and COM-05 (over the fake library): the owner thread creates the
 /// instance with its session's startup, submits monitor Open as request 1

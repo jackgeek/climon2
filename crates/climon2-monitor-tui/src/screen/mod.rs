@@ -23,18 +23,20 @@ use std::{io, num::NonZeroU16, time::Instant};
 use unicode_width::UnicodeWidthStr;
 
 mod canvas;
+mod editing;
 mod frame;
 mod slide;
 mod status;
 mod top;
 
 use canvas::*;
+pub(crate) use editing::Editing;
 use frame::*;
 use slide::shifted;
 use status::Status;
 pub(crate) use status::{Spot, links};
-pub(crate) use top::error;
 use top::*;
+pub(crate) use top::{error, labelled, named};
 
 /// The status drawer's height: a top border, one inside row and a bottom
 /// border.
@@ -171,6 +173,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) links_slot: Option<String>,
     /// The drawers' background with chrome off, if it can be made.
     pub(crate) tint: Option<Color>,
+    /// The annotations editor, while it is open (#861).
+    pub(crate) editing: Option<Editing<'a>>,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the large sessions
@@ -188,7 +192,7 @@ pub(crate) fn covered(
 impl Scene<'_> {
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), self.links, self.bindings);
-        self.palette.is_open() || covered(covering)
+        self.palette.is_open() || self.editing.is_some() || covered(covering)
     }
 }
 
@@ -251,6 +255,8 @@ pub(crate) struct Screen {
     drawer_slide: slide::Extent,
     /// How long a drawer takes to slide: none with animations off.
     slide_time: std::time::Duration,
+    /// Where the last frame drew the annotations editor, while it is open.
+    edited: Option<crate::annotations::Layout>,
 }
 
 /// A session's canvas as painted from a coherent view, at one host size.
@@ -299,6 +305,7 @@ impl Screen {
             status_slide: slide::Extent::rest(0),
             drawer_slide: slide::Extent::rest(0),
             slide_time: std::time::Duration::ZERO,
+            edited: None,
         };
         screen.retarget(None);
         screen.rehint(keymap);

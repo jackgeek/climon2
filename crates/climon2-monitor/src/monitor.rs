@@ -8,6 +8,7 @@
 use crate::{
     Greeting,
     action::{Action, Choice, Drive, Look, Paste as Part, Toasting},
+    annotations::{self, Annotated},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
     clipboard::Clipboard,
@@ -124,6 +125,9 @@ pub enum Event {
     /// Bytes for the user's clipboard, exactly as a session copied them
     /// (#476): sent by prefix+c, and by nothing else.
     Clipboard(Box<[u8]>),
+    /// What a save of this session's annotations came to, or that another
+    /// monitor changed them (#861).
+    Annotations(SessionAt, Annotated),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -154,6 +158,7 @@ pub const TICK: Duration = Duration::from_millis(20);
 /// moves its end. The grace costs time only while the report is late.
 const HANDOVER: Duration = Duration::from_millis(200);
 
+mod annotating;
 mod attending;
 mod commands;
 mod copying;
@@ -197,6 +202,8 @@ pub struct Monitor {
     toasts: Toasts,
     /// Each session's held clipboard copy and what copies do (#476).
     clipboard: Clipboard,
+    /// Each session's annotations (#861).
+    annotations: annotations::Store,
     /// Client reports waiting to be applied, in fair turns within the work
     /// quanta (#119).
     work: cadence::Work<SessionAt, ClientEvent>,
@@ -284,6 +291,7 @@ impl Monitor {
             host_report: HostReport::default(),
             toasts: Toasts::new(toasts),
             clipboard: Clipboard::default(),
+            annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
             inspected: BTreeMap::new(),
@@ -311,9 +319,18 @@ impl Monitor {
             Action::Choose(choice) => self.choose_row(choice, now, consumer),
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
-            Action::Link(linking) => self.link(linking),
+            changing => self.alter(changing),
         }
         self.events()
+    }
+
+    /// Changes a link, or a session's annotations.
+    fn alter(&mut self, action: Action) {
+        match action {
+            Action::Link(linking) => self.link(linking),
+            Action::Annotate(id, change) => self.annotate(id, change),
+            _ => {}
+        }
     }
 
     /// Selects a row, jumps to attention, or deletes a row.
@@ -657,9 +674,14 @@ impl Monitor {
         self.terminals.keys().map(cache).collect()
     }
 
-    /// The rows, in the order a selector lists them.
+    /// The rows, in the order a selector lists them, each with its
+    /// annotations.
     pub fn rows(&self) -> Vec<View> {
-        self.registry.rows()
+        let mut rows = self.registry.rows();
+        for row in &mut rows {
+            row.annotations = self.annotations.values(&row.id);
+        }
+        rows
     }
 
     /// The selected session.

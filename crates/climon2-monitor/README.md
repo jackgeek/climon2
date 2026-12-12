@@ -331,7 +331,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   ending in `…` without splitting a wide character when it does not fit
   (owner decision on #112); the highlighted row is reversed across the
   list. With 60 cells inside, the highlighted row's annotations show right
-  of a `│` (`Unnamed` and `No note` until #861 builds them). A hub
+  of a `│`: its name in its colour and bold, or `Unnamed`, then its note
+  wrapped and cut with `…`, or `No note` (#861). A hub
   monitor's status strip, or a refused search, takes its last line. It
   opens with an empty search on the selected session, scrolled into view,
   or else on the first row; `Ctrl+G` while open does nothing. Closing it
@@ -1150,6 +1151,10 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Body, incomplete discovery pass | `Discovery incomplete: the pass deadline passed`, `Discovery incomplete: cannot list sessions: <error>` | `lib.rs`, `screen.rs` |
 | Body, or the top row's error slot with a row selected: initial collection ended with sessions still starting (#266) | `Discovery incomplete: some sessions are still starting` | `screen.rs` |
 | Host too small | `Terminal too small` | `screen.rs` |
+| Annotations editor, a command opening it on a host under 5 rows (#861) | `Host too small`, as the palette's reason and as the notice toast when the host shrinks under it | `command.rs`, `../climon2-monitor-tui/src/interface/annotations.rs` |
+| Annotations editor messages (#861) | `Names are at most 64 characters`, `Notes are at most 4096 bytes`, `Changed on another monitor`, `Not saved. Esc again discards it`, `<Name, Colour or Note> not saved: <why>`, `Not connected: changes not saved` | `../climon2-monitor-tui/src/annotations/mod.rs` |
+| Annotations editor read-only reasons (#861) | `This session's daemon cannot store a name, colour or note.`, `The session has ended`, `Not connected` | `annotations.rs` |
+| Large sessions drawer annotations pane (#861) | `Unnamed`, `No note` | `../climon2-monitor-tui/src/drawer/large/draw.rs` |
 | Placeholder | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400), then `Press <key> to take control` (`Press T to take control` by default) | `screen.rs` |
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Large sessions drawer machine column, while the monitor remembers a relay (#502; #199, item 1) | `local`, otherwise the relay's name as the monitor remembers it | `registry.rs` |
@@ -1946,8 +1951,7 @@ the terminal interface and the planned web monitor use.
 
 Status: the matcher is built (#852) as `search::matched`, which the
 session search and the command palette's `command::ranked` use; the drawer
-search string is built (#858) as `search::text`, without the name until
-annotations are built (#861).
+search string is built (#858) as `search::text`, with the name since #861.
 
 `Search::matches` (a yes or no over `status machine label`) becomes a scored,
 ordered-subsequence matcher over any string, ignoring case, that both the
@@ -1959,15 +1963,34 @@ them.
 
 ### Annotations
 
-Status: decided, not yet built.
+Status: built for local sessions (#861); remote sessions over links are
+[#862](https://github.com/jackgeek/climon2/issues/862).
 
 [Annotations](../../GLOSSARY.md#annotations), a session's name, colour and
-note, are on `View` and `Session`. One action sets some or all of them (a
-partial set). Events report the result of a save and a change made on
-another monitor. When annotations cannot be set, the library gives the
-read-only reason: the session's daemon lacks `annotations-v1`, the session
-has ended, or it is not connected. How a relay carries them for a remote
-session is [#616](https://github.com/jackgeek/climon2/issues/616).
+note, are on `View` and `Session`. `Action::Annotate` sets some or all of
+them (a partial set): `annotations::Store` (`src/annotations.rs`) keeps each
+session's values from its `annotations-v1` records and the saves under way,
+and `monitor/annotating.rs` sends a save as `Request::Annotate` or refuses it
+at once. `Event::Annotations` reports the result of a save
+(`Annotated::Saved`) and a change made on another monitor
+(`Annotated::Elsewhere`, naming the fields): a record that matches a save
+under way is the monitor's own and raises nothing. When annotations cannot
+be set, `Monitor::annotatable` gives the read-only reason
+(`annotations::ReadOnly`): the session's daemon lacks `annotations-v1`, the
+session has ended, or it is not connected. A local client asks for
+`annotations-v1` when it opens (`owner::LOCAL_OPTIONAL`); a relay does not
+yet carry it, so a remote session is read-only as its daemon's would be
+until [#862](https://github.com/jackgeek/climon2/issues/862).
+
+The terminal interface's editor (`../climon2-monitor-tui/src/annotations/`)
+keeps one draft, of the focused field, and its value at focus time for
+Revert field; it sends only that field, only when it differs from the value
+stored, when the focus leaves it or the editor closes. A failed save brings
+the focus back to its field with its draft; Escape then warns once before it
+discards. `screen/editing.rs` grows the status drawer, or opens below the
+status bar, for the host's size and chrome, and
+`interface/annotations.rs` runs its commands, keys, clicks and saves, and
+closes it when the host shrinks under 5 rows.
 
 ### What stays out of the library
 
@@ -2222,6 +2245,14 @@ library through its own interface.
 | CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a colour while a live status stays inverted; set and empty, colours are drawn | `chr_10_no_color_draws_no_colour_unless_it_is_empty` (e2e, `tests/colours.rs`) |
 | STA-09 (Library supplement, #848): every row's status is a label the state table gives its state value; ST-15 apart from ST-11; the links dialog's states, Pair again and Relay full included, and none while Linked | the row helper `shown` of `tests/common/mod.rs`, `sel_05_and_sel_06_each_reason_is_labelled_and_explained`, `sel_07_a_down_row_shows_its_history_under_its_relays_state` (`tests/link_state.rs`), `dlg_01_each_relay_is_listed_with_its_state_release_and_offers` (`tests/dialog.rs`), `each_states_text_is_its_label`, `each_state_has_its_id` (`src/state.rs`), `each_standing_shows_its_state` (`src/relays.rs`) |
 | STA-09, CHR-09 and CHR-10 (pure supplement, #848): each state's colour and style; padding of an inverted label; the large sessions drawer's, top row's, Delete confirmation's and links dialog's label cells; OSC 4, 10 and 11 replies read at any time (and used only during the wait, #854); WCAG's ratio; monochrome; a toast's fade never dim | `sta_09_each_state_has_its_colour_and_style`, `chr_09_unreadable_bright_black_labels_take_the_default_foreground`, `chr_10_no_color_draws_no_colour` (`../climon2-monitor-tui/src/theme.rs`), `each_colour_reply_gives_its_colour`, `bright_black_is_unreadable_below_the_wcag_ratio`, `the_contrast_ratio_is_wcags` (`../climon2-monitor-tui/src/palette.rs`), `colour_replies_give_their_colour` (`../climon2-monitor-tui/src/router/scan.rs`), `the_large_layout_draws_search_rows_and_strip` (`../climon2-monitor-tui/src/drawer/large.rs`), `the_status_bar_is_tinted_or_reversed` (`../climon2-monitor-tui/src/screen/status.rs`), `sta_09_the_state_column_takes_each_states_style` (`../climon2-monitor-tui/src/links/mod.rs`), `a_toast_draws_its_border_label_and_hint_in_yellow` (`../climon2-monitor-tui/src/toast.rs`) |
+| ANN-01, ANN-02, ANN-03, ANN-04, ANN-05 (Monitor, #861): prefix+r opens the status drawer grown downward, titled ` annotations: <label> `, the status row on top, no palette hint, the session covered and never resized; Tab saves only the name, which the label then shows as `name • title`; the picker moves both ways and Enter saves the colour the border previews; a two-line note is saved by Escape, which closes the editor and brings the hint back; a second monitor shows all three | `ann_01_each_field_is_saved_and_shown` (e2e, `tests/annotations_editor.rs`) |
+| ANN-07 (Monitor, #861): another monitor's rename keeps the focused draft with `Changed on another monitor`; Ctrl+R restores the new name; a colour changed elsewhere shows in place | `ann_07_a_change_elsewhere_keeps_the_draft` (e2e, `tests/annotations_editor.rs`) |
+| ANN-01, ANN-09 (Monitor, #861): prefix+r does nothing on a 4-row host; on 5 rows the editor opens below the status bar; shrinking to 4 rows saves the draft, closes the editor and raises `Host too small` | `ann_09_a_host_too_small_closes_the_editor` (e2e, `tests/annotations_editor.rs`) |
+| ANN-01, ANN-03, ANN-04, ANN-08 (Monitor, #861): a click on the label opens the editor; a click on the note saves the name and focuses the note; a click on a swatch chooses it; a click outside does nothing; exit saves the focused field first | `ann_04_clicks_focus_and_choose_and_exit_saves_first` (e2e, `tests/annotations_editor.rs`) |
+| ANN-08 (Monitor, #861): an ended session's editor is read-only and says `The session has ended` | `ann_08_an_ended_session_is_read_only` (e2e, `tests/annotations_editor.rs`) |
+| ANN-01, ANN-03 to ANN-08, ANN-10 (pure supplement, #861): host keys and pastes as the editor takes them; name and note editing, Enter, Tab and Shift+Tab saving only a changed field, cleared as unset, never trimmed; the picker's fifteen choices wrapping and previewing; limits and paste normalisation; Revert field; clicks on fields and swatches; a failed save's draft, focus and message and the two Escapes; Escape, exit and the jump saving first; read-only editing nothing; a change elsewhere; the layout inside the drawer, below the bar, on 5-row and 4-row hosts; colours drawn and named | `ann_04_the_hosts_keys_are_the_editors`, `ann_04_the_name_is_edited_and_enter_saves_it`, `ann_03_the_picker_cycles_and_wraps`, `ann_04_the_note_takes_lines`, `ann_05_limits_and_paste_normalisation`, `ann_04_revert_and_clicks`, `ann_06_a_failed_save_keeps_the_draft_and_escape_warns_first`, `ann_08_escape_saves_then_closes_and_read_only_edits_nothing`, `ann_07_a_change_elsewhere_keeps_the_draft` (`../climon2-monitor-tui/src/annotations/mod.rs`), `ann_04_typing_backspace_delete_and_moving_by_character`, `ann_04_home_end_up_and_down_move_by_line` (`../climon2-monitor-tui/src/annotations/text.rs`), `ann_02_inside_the_drawer_the_note_grows_to_half_the_host`, `ann_02_below_the_bar_and_on_small_hosts`, `ann_10_a_four_row_host_shows_the_field_being_edited`, `ann_04_a_click_finds_its_field_and_swatch`, `ann_03_colours_are_drawn_and_named` (`../climon2-monitor-tui/src/annotations/draw.rs`) |
+| ANN-01, ANN-06 to ANN-08 (Library and Contract, #861): the editor's commands need 5 rows; a change becomes Set annotations; an annotations record is the whole value; a save's own record raises nothing and another monitor's names its fields; the read-only reasons' texts | `ann_01_the_editors_commands_need_five_rows` (`src/command.rs`), `a_change_of_annotations_becomes_set_annotations` (`../climon2-embed/src/instance.rs`), `an_annotations_record_is_the_whole_value` (`src/supervisor/client.rs`), `ann_07_a_change_no_save_brought_is_another_monitors`, `ann_07_a_saves_own_values_are_not_another_monitors`, `ann_08_each_read_only_reason_says_why` (`src/annotations.rs`) |
+| DRW-02, DRW-06, TST-05 (pure supplement, #861): a named row adds its name line in its colour to the small drawer, its marker and the drawer's border take its colour; the large drawer's annotations pane shows the name and the wrapped note; the search string has the name; a toast names a named session `name • title` | `drw_02_a_named_row_adds_its_name_in_its_colour` (`../climon2-monitor-tui/src/drawer/heights.rs`), `the_annotations_pane_shows_the_name_and_the_wrapped_note` (`../climon2-monitor-tui/src/drawer/large.rs`), `drw_06_a_named_sessions_search_string_has_its_name` (`src/search.rs`), `tst_05_a_remote_sessions_toast_names_its_machine` (`../climon2-monitor-tui/src/toast.rs`) |
 
 Not yet claimed: STA-09's sessions drawer, CHR-09's
 `drawer.separator` and set colours, and CHR-10's `tui.color` and
