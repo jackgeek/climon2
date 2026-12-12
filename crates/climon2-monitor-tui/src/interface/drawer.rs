@@ -66,8 +66,9 @@ impl Interface {
     /// Input for the open large sessions drawer: the Delete confirmation
     /// takes it while open. Enter or a click switches, and Escape closes,
     /// the drawer back in the state it came from: back to hidden the
-    /// session gets its columns again, once, and with the focus back in
-    /// the session its attention is acknowledged once viewed.
+    /// session gets its columns again, once, before a switch or after the
+    /// read's keys, and with the focus back in the session its attention
+    /// is acknowledged once viewed.
     pub(super) fn large_input(&mut self, input: &Routed) {
         if self.device.deleting.is_some() {
             return self.confirmation_input(input);
@@ -76,9 +77,25 @@ impl Interface {
             return;
         };
         let rows = self.monitor.rows();
-        let mut asked = Asked::Nothing;
-        self.resized_by(|device| asked = device.drawer.large_input(input, &rows, place));
+        let before = self.device.drawer.committed();
+        let asked = self.device.drawer.large_input(input, &rows, place);
+        if self.device.drawer.committed() != before {
+            self.device.resessioned();
+            self.widen = true;
+        }
+        if matches!(asked, Asked::Enter(_)) {
+            self.widened();
+        }
         self.drawer_asked(asked);
+    }
+
+    /// The session gets the columns the closed large drawer gave back,
+    /// once: before Enter selects another, or once the read's keys are
+    /// submitted.
+    pub(super) fn widened(&mut self) {
+        if std::mem::take(&mut self.widen) {
+            self.ask(library::Action::Drive(Drive::Resize));
+        }
     }
 
     /// Where the sessions drawer is drawn now, small or large, while it
@@ -152,6 +169,7 @@ impl Interface {
     fn drawer_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Switch(id) => self.switched(id),
+            Asked::Enter(id) => self.ask(library::Action::Choose(Choice::Select(id))),
             Asked::Returned => self.ask(library::Action::Look(Look::Acknowledge)),
             Asked::Width(cells) => self.rewidened(cells),
             other => self.drawer_opened(other),

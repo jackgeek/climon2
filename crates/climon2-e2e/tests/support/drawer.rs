@@ -14,7 +14,7 @@ pub struct Large {
     /// The search text.
     pub search: String,
     /// Each listed row: its host row and its text after the marker's
-    /// column, trimmed at the end.
+    /// column, trimmed: an inverted status label's padding is not text.
     pub rows: Vec<(usize, String)>,
     /// The annotations pane's lines, trimmed, while there is one.
     pub pane: Vec<String>,
@@ -80,7 +80,7 @@ pub fn large(screen: &str) -> Option<Large> {
         }
         if !listed.is_empty() {
             large.marked.push(line.get(left) == Some(&'▌'));
-            large.rows.push((row, listed));
+            large.rows.push((row, listed.trim_start().to_owned()));
         }
     }
     (!bordered).then_some(large)

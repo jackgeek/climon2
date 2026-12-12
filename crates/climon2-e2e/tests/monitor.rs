@@ -1623,6 +1623,14 @@ fn drawer_row(screen: &str, wanted: impl Fn(&str) -> bool) -> bool {
         .any(|row| wanted(&squeezed(row)))
 }
 
+/// Waits until a whole frame shows the large sessions drawer listing
+/// `count` rows.
+fn lists_count(terminal: &Terminal, count: usize) {
+    whole_frame_shows(terminal, &format!("{count} rows"), |screen| {
+        support::drawer::large(screen).is_some_and(|large| large.rows.len() == count)
+    });
+}
+
 /// Waits until a whole frame shows the large sessions drawer searching
 /// `search`.
 fn searching(terminal: &Terminal, search: &str) {
@@ -1636,9 +1644,34 @@ fn searching(terminal: &Terminal, search: &str) {
 fn listed_row(screen: &str, text: &str) -> bool {
     let text = squeezed(text);
     let rows = support::drawer::large(screen).map(|large| large.texts());
-    rows.unwrap_or_default()
-        .iter()
-        .any(|row| format!("{} ", squeezed(row)).starts_with(&text))
+    rows.unwrap_or_default().iter().any(|row| {
+        let row = squeezed(row);
+        format!("{row} ").starts_with(&text) || cut_from(&row, &text)
+    })
+}
+
+/// Whether the drawer row `shown` is `wanted` (both [`squeezed`]), whole
+/// or cut with `…` at the list's edge: the list, left of the annotations
+/// pane, is narrower than many titles (#858).
+fn shown_as(shown: &str, wanted: &str) -> bool {
+    shown.trim_end() == wanted.trim_end() || cut_from(shown, wanted)
+}
+
+/// Whether the drawer rows `shown` are `wanted`, one by one, each by
+/// [`shown_as`].
+fn rows_as(shown: &[String], wanted: &[String]) -> bool {
+    shown.len() == wanted.len()
+        && shown
+            .iter()
+            .zip(wanted)
+            .all(|(shown, wanted)| shown_as(shown, wanted))
+}
+
+/// Whether `shown` is `wanted` cut with `…`.
+fn cut_from(shown: &str, wanted: &str) -> bool {
+    shown
+        .strip_suffix('…')
+        .is_some_and(|cut| !cut.is_empty() && wanted.starts_with(cut.trim_end()))
 }
 
 /// `text` with each run of spaces one space, and none at its start.
@@ -2673,7 +2706,7 @@ fn drawer_shows(
         let texts: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
         let lit = support::drawer::highlighted(terminal, &large);
         large.search == search.trim_end()
-            && texts == wanted
+            && rows_as(&texts, &wanted)
             && lit == highlighted
             && large.strip.as_deref() == strip
     });
@@ -3097,18 +3130,22 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     let searched =
         |terminal: &Terminal| drawer_shows(terminal, ("al", None), &[(RUNNING, "Alpha")], &[FIRST]);
     searched(&terminal);
+    let beta = package.isolation.home().join("Beta.sizes");
+    narrowed(&beta, 1);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    top_row_is(&mut terminal, &controlled("Beta", RUNNING));
+    widened(&mut terminal, &beta, ("Beta", 1));
     terminal.send("z").unwrap();
     received_by(&package, "Beta", b"z");
     terminal.send("\x1dgal").unwrap();
     searched(&terminal);
+    narrowed(&beta, 2);
     click(&mut terminal, 29, 110);
     terminal.send("\x1b[A").unwrap();
     searched(&terminal);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &beta, ("Beta", 2));
     terminal.send("y").unwrap();
     received_by(&package, "Beta", b"zy");
     let detached =
@@ -3233,8 +3270,11 @@ fn search_text_past_its_byte_limit_is_refused_visibly() {
     terminal.paste("x\ty").unwrap();
     searched(&terminal, "abcx y", None);
     cursor_at(&terminal, 1, 7);
+    let beta = package.isolation.home().join("Beta.sizes");
+    narrowed(&beta, 1);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &beta, ("Beta", 1));
     terminal.send("q").unwrap();
     received_by(&package, "Beta", b"q");
     terminal.send("\x1dx").unwrap();
@@ -3361,6 +3401,23 @@ fn sizes(package: &Package, title: &str) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// Waits until session `title` was last sized `last`, and gives every
+/// size it has had.
+fn settled_until(package: &Package, title: &str, last: &str) -> Vec<String> {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let sizes = sizes(package, title);
+        if sizes.last().is_some_and(|size| size == last) {
+            return sizes;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{title} sizes {sizes:?}, never {last}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Waits until session `title` has had exactly the sizes `expected`.
@@ -3569,7 +3626,8 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
 
 /// CTL-05 (Monitor) and TRM-03 (real host resizes): Resize goes only to the
 /// selected controller. Selecting a session, initially or explicitly, sizes
-/// it to the host less the top row; after another is selected, host resizes
+/// it to the host less the top row, and the large sessions drawer narrows
+/// and widens only the selected one (DRW-01); after another is selected, host resizes
 /// reach only that one, although the first stays controlled in the
 /// background; selecting the first again sizes it to the host as it is then.
 #[test]
@@ -3594,14 +3652,25 @@ fn host_resizes_reach_only_the_selected_controller() {
     sized_to(&package, "Second", &["24 80", "29 120", "39 100", "34 90"]);
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "First");
-    sized_to(&package, "First", &["24 80", "29 120", "34 90"]);
+    // The large drawer opened from hidden narrows the selected session to
+    // the small drawer's width, and closing it widens it again before
+    // Enter selects another, unless the narrowing's restoration was not
+    // ready yet: the session left behind is sized again once selected
+    // (#858).
+    let first = settled_until(&package, "First", "34 90");
+    assert!(first.contains(&"29 96".to_owned()), "{first:?}");
+    let second = sizes(&package, "Second");
+    assert!(
+        second.starts_with(&["24 80", "29 120", "39 100", "34 90", "34 72"].map(String::from)),
+        "{second:?}"
+    );
     for session in package.list() {
         assert_eq!(session["state"]["controlled"], true, "{session}");
     }
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
-    assert_eq!(sizes(&package, "First"), ["24 80", "29 120", "34 90"]);
+    assert_eq!(sizes(&package, "First"), first);
     package.assert_clean();
 }
 
@@ -3797,14 +3866,92 @@ fn echoing_recorder(title: &str) -> String {
     recording(title, "echo")
 }
 
-/// The [`recorder`] script, with stty's `echo` setting `echo`.
+/// The [`recorder`] script, with stty's `echo` setting `echo`; it appends
+/// each new size of its terminal to `$HOME/sizes`, and while
+/// `$HOME/show-sizes` exists writes it after `SIZE ` and its number in the
+/// file at the right end of a line of its own, where the large drawer
+/// leaves it in view.
 fn recording(title: &str, echo: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw {echo}; cat </dev/tty >\"$HOME/got\" & printf RAW; \
          until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
          if [ -e \"$HOME/modes\" ] && [ -z \"$m\" ]; then printf '\\033[?1h\\033='; m=1; fi; \
+         s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/sizes\"; p=$s; \
+         n=$((n+1)); if [ -e \"$HOME/show-sizes\" ]; then printf '\\r\\n%*s' \"${{s#* }}\" \"SIZE $n $s\"; fi; fi; \
          sleep 0.05; done; kill $!"
     ))
+}
+
+/// Waits until the session whose sizes `sizes` lists (a [`recorder`]'s
+/// `$HOME/sizes`, a [`watched`] or [`sized`] session's
+/// `$HOME/<title>.sizes`) has been narrowed to `29 96` by the large
+/// drawer opened from hidden `times` times in all (#858). Closing the
+/// drawer only once the narrowing is applied keeps the resizes in order.
+fn narrowed(sizes: &Path, times: usize) {
+    resized(sizes, |lines| narrowings(lines) == times);
+}
+
+/// Waits until the [`watched`] session `title`, [`narrowed`] `times` times,
+/// is back at `29 120` with input open. The resize brings a replacement
+/// restoration, and keys typed before its Ready is accepted reach no
+/// session (CTL-05); until it arrives the top row still says Controlling
+/// for the replaced one, so only the `SIZE` line it shows proves it.
+fn widened(terminal: &mut Terminal, sizes: &Path, (title, times): (&str, usize)) {
+    back_to_full_width(sizes, times);
+    ready_at(terminal, title, RUNNING, "29 120");
+}
+
+/// [`widened`] for a [`recorder`] showing its sizes, whose sizes file is
+/// `sizes`: the replacement restoration shows that it was narrowed `times`
+/// times and is back at `29 120`, under the top row `top`.
+fn recorder_widened(terminal: &mut Terminal, sizes: &Path, times: usize, top: &str) {
+    recorder_at(terminal, sizes, top, (times, "29 120"));
+}
+
+/// Waits until the sizes file `sizes` of a [`recorder`] showing its sizes
+/// says it was [`narrowed`] `times` times and last sized `size`, and a
+/// whole frame shows the top row `top` over its canvas showing that
+/// latest size, numbered. The size shows only through the restoration
+/// its resize brought, or a later one, and while that restoration's Ready
+/// is not yet accepted the top row says Restoring: with `top` saying
+/// Controlling, keys typed now reach the session.
+fn recorder_at(terminal: &Terminal, sizes: &Path, top: &str, (times, size): (usize, &str)) {
+    let count = resized(sizes, |lines| {
+        narrowings(lines) == times && lines.last() == Some(&size)
+    });
+    let line = format!("SIZE {count} {size}");
+    whole_frame_shows(terminal, &line, |screen| {
+        let mut rows = screen.lines();
+        rows.next() == Some(top) && rows.any(|row| row.trim_end().ends_with(&line))
+    });
+}
+
+/// Waits until the sizes file `sizes` says its session was [`narrowed`]
+/// `times` times and is back at `29 120`.
+fn back_to_full_width(sizes: &Path, times: usize) {
+    resized(sizes, |lines| {
+        narrowings(lines) == times && lines.last() == Some(&"29 120")
+    });
+}
+
+/// How many of `lines` are the large drawer's narrowing, `29 96`.
+fn narrowings(lines: &[&str]) -> usize {
+    lines.iter().filter(|size| **size == "29 96").count()
+}
+
+/// Waits until the sizes file `sizes` holds lines that `done` accepts,
+/// and gives how many it holds.
+fn resized(sizes: &Path, done: impl Fn(&[&str]) -> bool) -> usize {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let read = fs::read_to_string(sizes).unwrap_or_default();
+        let lines: Vec<&str> = read.lines().collect();
+        if done(&lines) {
+            return lines.len();
+        }
+        assert!(Instant::now() < deadline, "sizes {read:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Waits until the [`recorder`] session has received exactly `expected`.
@@ -3935,15 +4082,16 @@ fn typed_bytes_reach_the_selected_session_exactly_however_reads_split() {
 }
 
 /// INP-01 (Monitor: live and too-small screens) and spec #73 Routing: from a
-/// live session, prefix+? opens the key bindings screen and prefix+s the
+/// live session, prefix+? opens the key bindings screen and prefix+g the
 /// large drawer, and keys typed while either is open reach neither the session
 /// nor anything later. On a host too small for any session, typed input is
-/// discarded, never kept for later, while prefix+s still opens the large drawer,
+/// discarded, never kept for later, while prefix+g still opens the large drawer,
 /// shown once the host has room again, and prefix+x still exits.
 #[test]
 fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered() {
     let package = Package::new();
     without_first_run_toast(&package);
+    fs::write(package.isolation.home().join("show-sizes"), b"").unwrap();
     kept(&package, &recorder("Keys"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     record(&mut terminal, "Keys", COLS);
@@ -3956,9 +4104,17 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     });
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Keys"));
+    let sizes = package.isolation.home().join("sizes");
+    narrowed(&sizes, 1);
     terminal.send("b").unwrap();
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    let top = session_top_row(
+        usize::from(COLS),
+        "Keys",
+        &[RUNNING, CONTROLLING, SESSIONS_HINT],
+    );
+    recorder_widened(&mut terminal, &sizes, 1, &top);
     terminal.send("c").unwrap();
     received(&package, b"c");
     terminal.resize(3, COLS).unwrap();
@@ -3967,8 +4123,10 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     read_alone(&mut terminal, monitor, b"lost\x1dg");
     terminal.resize(ROWS, COLS).unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Keys"));
+    narrowed(&sizes, 2);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    recorder_widened(&mut terminal, &sizes, 2, &top);
     terminal.send("d").unwrap();
     received(&package, b"cd");
     terminal.resize(3, COLS).unwrap();
@@ -4000,6 +4158,7 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
 fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     let package = Package::new();
     without_first_run_toast(&package);
+    fs::write(package.isolation.home().join("show-sizes"), b"").unwrap();
     // After an empty start Keys, the first to appear, is the initial
     // selection; Other comes after it.
     let mut terminal = outer(&package, "c2 monitor");
@@ -4008,16 +4167,32 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     record(&mut terminal, "Keys", COLS);
     kept(&package, &working(&titled_hold("Other")), "finish");
     let monitor = monitor_process(&package).0;
+    // The large drawer opened from hidden narrows Keys, and closing it
+    // widens Keys again (#858): each resize brings a restoration, and keys
+    // typed before its Ready is accepted reach no session (CTL-05), so
+    // each is awaited before keys that must reach Keys.
+    let top = session_top_row(
+        usize::from(COLS),
+        "Keys",
+        &[RUNNING, CONTROLLING, SESSIONS_HINT],
+    );
+    let sizes = package.isolation.home().join("sizes");
     // Once Other's row has its status, reopen the large drawer on the settled
     // list: Other, the newer, then Keys, the selected row it opens on (#113).
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
+    recorder_at(&terminal, &sizes, &top, (1, "29 96"));
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    recorder_at(&terminal, &sizes, &top, (1, "29 120"));
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
-    assert_eq!(highlighted_rows(&terminal), [6]);
-    for (reads, row) in [([&b"\x1b"[..], b"[A"], 5), ([b"\x1b[", b"B"], 6)] {
+    recorder_at(&terminal, &sizes, &top, (2, "29 96"));
+    assert_eq!(highlighted_rows(&terminal), [FIRST + 1]);
+    for (reads, row) in [
+        ([&b"\x1b"[..], b"[A"], FIRST),
+        ([b"\x1b[", b"B"], FIRST + 1),
+    ] {
         for read in reads {
             read_alone(&mut terminal, monitor, read);
         }
@@ -4031,21 +4206,25 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     whole_frame_shows(&terminal, "the key introduction alone", |screen| {
         support::drawer::large(screen).is_none() && screen.contains("Exit the monitor")
     });
+    back_to_full_width(&sizes, 2);
     for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x1dg"] {
         read_alone(&mut terminal, monitor, read);
     }
     whole_frame_shows(&terminal, "the drawer alone", |screen| {
         support::drawer::large(screen).is_some() && !screen.contains("Exit the monitor")
     });
+    recorder_at(&terminal, &sizes, &top, (3, "29 96"));
     read_alone(&mut terminal, monitor, b"\x1bq");
     received(&package, b"q");
     drawer_closed(&terminal);
+    recorder_at(&terminal, &sizes, &top, (3, "29 120"));
     terminal.send("\x1d?").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     read_alone(&mut terminal, monitor, b"\x1bz");
     received(&package, b"qz");
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
+    recorder_at(&terminal, &sizes, &top, (4, "29 96"));
     read_alone(&mut terminal, monitor, b"\x1b");
     read_alone(&mut terminal, monitor, b"y");
     received(&package, b"qzy");
@@ -4063,23 +4242,67 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
 
 /// In the open large drawer, once a whole frame lists a row containing `text`,
 /// moves the highlight from where it is to that row and presses Enter. The
-/// rows must not reorder meanwhile.
+/// rows must not reorder meanwhile. A row whose title is cut before `text`
+/// is found by searching for `text` instead ([`highlight_on`]).
 fn enter_on(terminal: &mut Terminal, text: &str) {
     highlight_on(terminal, text);
     terminal.send("\r").unwrap();
 }
 
+/// The host row of the open large drawer's one row on `screen` showing
+/// `text`.
+fn row_showing(screen: &str, text: &str) -> Option<usize> {
+    let large = support::drawer::large(screen)?;
+    let mut found = large.rows.iter().filter(|(_, row)| shows_text(row, text));
+    let (row, _) = found.next()?;
+    // Rows cut alike could each be the one.
+    found.next().is_none().then_some(*row)
+}
+
+/// Whether the drawer row `row` shows `text`, whole or from its start up
+/// to the `…` that cuts the row.
+fn shows_text(row: &str, text: &str) -> bool {
+    let cut = |row: &str| {
+        let cut = row.strip_suffix('…')?;
+        let start: String = text.chars().take(8).collect();
+        let at = cut.find(&start)?;
+        Some(text.starts_with(&cut[at..]))
+    };
+    row.contains(text) || cut(row) == Some(true)
+}
+
+/// Whether the open large drawer on `screen` lists a row cut with `…`.
+fn cut_row(screen: &str) -> bool {
+    let large = support::drawer::large(screen);
+    large.is_some_and(|large| large.texts().iter().any(|row| row.ends_with('…')))
+}
+
 /// In the open large drawer, once a whole frame lists a row containing `text`,
 /// moves the highlight from where it is to that row, and waits until it is
-/// there. The rows must not reorder meanwhile.
+/// there. The rows must not reorder meanwhile. While no row shows `text`
+/// but one is cut, `text` is typed as the search instead, which then
+/// highlights its first match, and stays: `text` must match one row.
 fn highlight_on(terminal: &mut Terminal, text: &str) {
-    let row_of = |screen: &str| {
-        let large = support::drawer::large(screen)?;
-        let found = large.rows.iter().find(|(_, row)| row.contains(text));
-        found.map(|(row, _)| *row)
+    whole_frame_shows(terminal, text, |screen| {
+        row_showing(screen, text).is_some() || cut_row(screen)
+    });
+    let Some(target) = row_showing(&terminal.screen(), text) else {
+        terminal.send(text).unwrap();
+        return whole_frame_shows(terminal, text, |screen| {
+            let large = support::drawer::large(screen);
+            large.is_some_and(|large| {
+                large.search == text
+                    && large.rows.len() == 1
+                    && support::drawer::highlighted(terminal, &large).len() == 1
+            })
+        });
     };
-    whole_frame_shows(terminal, text, |screen| row_of(screen).is_some());
-    let target = row_of(&terminal.screen()).unwrap();
+    highlight_row(terminal, target);
+}
+
+/// Moves the open large drawer's highlight to host row `target` with Up
+/// or Down, and waits until it is there.
+fn highlight_row(terminal: &mut Terminal, target: usize) {
     let from = highlighted_rows(terminal)[0];
     let keys = if target < from {
         "\x1b[A".repeat(from - target)
@@ -4498,13 +4721,17 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
         &mut terminal,
         &placeholder_screen("Alpha background", RUNNING),
     );
-    // Alpha was sized for the monitor, then for the attached client; Beta
-    // only for the monitor.
+    // Alpha was sized for the monitor, narrowed and widened by the large
+    // drawer opened over it (#858), then sized for the attached client;
+    // Beta only for the monitor and the large drawer opened over it.
     assert_eq!(
         settled_sizes(&package, "Alpha"),
-        ["24 80", "29 120", "30 120"]
+        ["24 80", "29 120", "29 96", "29 120", "30 120"]
     );
-    assert_eq!(settled_sizes(&package, "Beta"), ["24 80", "29 120"]);
+    assert_eq!(
+        settled_sizes(&package, "Beta"),
+        ["24 80", "29 120", "29 96", "29 120"]
+    );
 
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha background"));
@@ -4833,10 +5060,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     let mut terminal = outer(&package, "c2 monitor");
     terminal.send("\x1dg").unwrap();
     // A stopped daemon never answers the probe's hello: no client.
+    terminal.send("Paused").unwrap();
     whole_frame_shows(&terminal, "Paused unavailable", |screen| {
-        drawer_row(screen, |row| {
-            row.starts_with("Unavailable /bin/bash") && row.contains("Paused")
-        })
+        drawer_row(screen, |row| row.starts_with("Unavailable /bin/bash"))
     });
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -4860,18 +5086,25 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     drawer_closed(&terminal);
     kept(&package, &watched("Slow"), "finish");
     terminal.send("\x1dg").unwrap();
+    terminal.send("Slow").unwrap();
     whole_frame_shows(&terminal, "Slow starting", |screen| {
-        drawer_row(screen, |row| {
-            row.starts_with("Starting /bin/bash") && row.contains("Slow")
-        })
+        drawer_row(screen, |row| row.starts_with("Starting /bin/bash"))
     });
+    terminal.send("\x7f".repeat(4)).unwrap();
+    searching(&terminal, "");
     // Rows: Alpha, then the not-connected rows by entry, newest first:
-    // Slow, the held fake, Paused.
-    enter_on(&mut terminal, "Paused");
+    // Slow, the held fake, Paused. The list cuts the command lines that
+    // label Slow and Paused before their names, and any search for those
+    // names matches both, so the highlight moves to them by position.
+    lists_count(&terminal, 4);
+    highlight_row(&mut terminal, FIRST + 3);
+    terminal.send("\r").unwrap();
     read_only_shows(&terminal, "Unavailable", "", &[NO_CONTENT, "Unavailable"]);
     terminal.send("k").unwrap();
     terminal.send("\x1dg").unwrap();
-    enter_on(&mut terminal, "Slow");
+    lists_count(&terminal, 4);
+    highlight_row(&mut terminal, FIRST + 1);
+    terminal.send("\r").unwrap();
     read_only_shows(&terminal, "Starting", "", &[NO_CONTENT, "Starting"]);
     terminal.send("kt").unwrap();
 
@@ -5184,7 +5417,9 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
         settled_sizes(&package, "Held"),
         ["24 80", "29 120", "30 120"]
     );
-    assert_eq!(settled_sizes(&package, "Alpha"), ["24 80", "29 120"]);
+    // The large drawer opened over Alpha narrowed and widened it (#858).
+    let alpha = ["24 80", "29 120", "29 96", "29 120"];
+    assert_eq!(settled_sizes(&package, "Alpha"), alpha);
 
     fs::remove_file(&gate).unwrap();
     ready_on(&mut terminal, 100, ("Held", RUNNING), "39 100");
@@ -5193,8 +5428,8 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Held"));
     enter_on(&mut terminal, "Alpha");
-    // Alpha, background throughout, is sized only now that it is selected.
-    sized_to(&package, "Alpha", &["24 80", "29 120", "39 100"]);
+    // Alpha, background since, is sized only now that it is selected.
+    sized_to(&package, "Alpha", &[&alpha[..], &["39 100"]].concat());
     ready_on(&mut terminal, 100, ("Alpha", RUNNING), "39 100");
     terminal.send("y").unwrap();
     received_by(&package, "Alpha", b"ay");
@@ -5242,7 +5477,7 @@ fn lists(terminal: &Terminal, beneath: &str, rows: &[(&str, &str)]) {
         screen.lines().next() == top
             && large.is_some_and(|large| {
                 let texts: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
-                large.search.is_empty() && texts == wanted
+                large.search.is_empty() && rows_as(&texts, &wanted)
             })
     });
 }
@@ -6285,7 +6520,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     // The final row is listed first; the large drawer opens on Lost, selected,
     // the row below it, and the read-only history shows beside its box.
     shows_row(&mut terminal, "║Failed (signal 1) Ended");
-    highlight_at(&terminal, 6);
+    highlight_at(&terminal, FIRST + 1);
     terminal.send("\x1b[A\r").unwrap();
     whole_frame_shows(&terminal, "Ended read-only", |screen| {
         let lines: Vec<_> = screen.lines().collect();
@@ -6364,11 +6599,12 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
     fs::rename(&library, &moved).unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     terminal.send("\x1dg").unwrap();
+    terminal.send("Fixed").unwrap();
     whole_frame_shows(&terminal, "Fixed unavailable", |screen| {
-        drawer_row(screen, |row| {
-            row.starts_with("Unavailable /bin/bash") && row.contains("Fixed")
-        })
+        drawer_row(screen, |row| row.starts_with("Unavailable /bin/bash"))
     });
+    terminal.send("\x7f".repeat(5)).unwrap();
+    searching(&terminal, "");
     let ear = Ear::default();
     let rejecting = FakeDaemon::start(
         &package,
@@ -6396,7 +6632,8 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
             .iter()
             .filter(|(_, line)| line.contains("Unavailable"))
             .collect();
-        matches!(listed[..], [(row, line)] if line.contains(REJECTING)
+        // The search matches the whole title, which the list cuts.
+        matches!(listed[..], [(row, line)] if line.contains("fake 0d5c")
             && support::drawer::highlighted(&terminal, &large) == [*row])
     });
     terminal.send("\r").unwrap();
@@ -7867,8 +8104,11 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
 /// the key introduction opens before focus returns, so closing it
 /// acknowledges nothing (NOT-03 and STA-08: a context change cancels a
 /// deferred acknowledgement). Once Alpha reports `blocked`, its view
-/// scrolled back into history is not viewed: cancelling the large drawer there
-/// acknowledges nothing until a wheel notch returns the view live. Once
+/// scrolled back into history is not viewed: the key bindings screen opened
+/// and closed there acknowledges nothing, nor does a wheel notch that
+/// returns the view live (the large drawer, opened from hidden, would
+/// narrow Alpha, and the restoration that brings returns the view live,
+/// #858). Once
 /// Alpha reports `idle`, prefix+j on a host too small to show it (INP-01's
 /// too-small case) acknowledges it once the host has room again, at a new
 /// size; once it reports `done`, prefix+j from its history (INP-01's
@@ -7965,8 +8205,11 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
         )
     };
     frame_rows(&terminal, &scrolled("Alpha"), &[(29, "line39")]);
-    terminal.send("\x1dg").unwrap();
-    shows_row(&mut terminal, &format!("║{ATTENTION} Alpha"));
+    // The key bindings screen covers the session without resizing it: the
+    // large drawer would narrow it, and the restoration a resize brings
+    // returns the view live (#858).
+    terminal.send("\x1d?").unwrap();
+    shows_row(&mut terminal, "Exit the monitor");
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
     terminal.send(ESCAPE).unwrap();
@@ -7975,8 +8218,8 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     retitle(&package, "Alpha", "Alpha scrolled");
     frame_rows(&terminal, &scrolled("Alpha scrolled"), &[(29, "line39")]);
     terminal.send(WHEEL_DOWN).unwrap();
-    let acknowledged = controlled("Alpha scrolled", ACKNOWLEDGED);
-    frame_rows(&terminal, &acknowledged, &[(29, "line40")]);
+    let live = controlled("Alpha scrolled", ATTENTION);
+    frame_rows(&terminal, &live, &[(29, "line40")]);
 
     report_state(&package, "Alpha", "idle");
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ATTENTION));
@@ -8743,8 +8986,17 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     let mut terminal = outer(&package, "c2 monitor");
     until_served(&ear, 1);
     terminal.send("\x1dg").unwrap();
+    // The list cuts each fake's ID: count their rows.
     whole_frame_shows(&terminal, "every session listed", |screen| {
-        ids.iter().all(|id| screen.contains(&format!(" fake {id}")))
+        let large = support::drawer::large(screen);
+        large.is_some_and(|large| {
+            let fakes = large
+                .texts()
+                .iter()
+                .filter(|row| row.contains(" fake 0d5c"))
+                .count();
+            fakes == ids.len()
+        })
     });
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -8753,7 +9005,18 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     // Exit once the last start has failed: no connection is left whose
     // departure shutdown could not confirm (#118), so exit is clean.
     terminal.send("\x1dg").unwrap();
-    listed_with(&terminal, "Unavailable", &format!("fake {}", ids[1]));
+    // The list cuts each fake's ID: every fake's row says Unavailable.
+    whole_frame_shows(&terminal, "every start failed", |screen| {
+        let large = support::drawer::large(screen);
+        large.is_some_and(|large| {
+            let failed = large
+                .texts()
+                .iter()
+                .filter(|row| row.starts_with("Unavailable fake"))
+                .count();
+            failed == ids.len()
+        })
+    });
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     drop(fakes);
@@ -9615,10 +9878,11 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
         REMOVE_FOCUSED,
     );
     whole_frame_shows(&terminal, "Ending first", |screen| {
-        screen
+        let first = screen
             .lines()
-            .nth(5)
-            .is_some_and(|line| line.contains("Succeeded   Ending"))
+            .nth(FIRST)
+            .map(|line| line.chars().skip(1).collect::<String>());
+        first.is_some_and(|line| squeezed(&line).starts_with("Succeeded Ending"))
     });
     terminal.send("\r").unwrap();
     listed_with(&terminal, "Removing", "Ending");

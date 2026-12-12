@@ -46,6 +46,9 @@ pub(crate) enum Asked {
     Nothing,
     /// Switch to this row; the focus is back in the session.
     Switch(SessionAt),
+    /// Enter on this row in the large drawer: the library acts on its
+    /// condition, acquiring a connected row even when it is selected.
+    Enter(SessionAt),
     /// The focus is back in the session.
     Returned,
     /// The small width is now this many cells: save it and resize the
@@ -183,7 +186,7 @@ impl SessionsDrawer {
             Said::Delete => Asked::Delete,
             Said::Switch(id) => {
                 self.close_large();
-                Asked::Switch(id)
+                Asked::Enter(id)
             }
             Said::Closed => {
                 self.large = None;

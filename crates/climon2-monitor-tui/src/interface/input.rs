@@ -32,6 +32,7 @@ impl Interface {
             }
         }
         self.submit(&mut typed);
+        self.widened();
         Ok(ending)
     }
 

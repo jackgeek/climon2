@@ -115,11 +115,18 @@ fn monitor(package: &Package, environment: &str) -> Terminal {
 /// The open large sessions drawer's row titled `title`: its host row, and
 /// the column and text of its status label.
 fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
-    let large = support::drawer::large(&terminal.screen())?;
+    let screen = terminal.screen();
+    let large = support::drawer::large(&screen)?;
     large.rows.iter().find_map(|(row, text)| {
         let (status, _) = text.split_once(&format!(" {title}"))?;
-        let lead = status.len() - status.trim_start().len();
-        Some((*row, large.columns.0 + lead, status.trim().to_owned()))
+        let status = status.trim();
+        // An inverted label's padding cell comes before it.
+        let line: Vec<char> = screen.lines().nth(*row)?.chars().collect();
+        let first = status.chars().next()?;
+        let lead = line[large.columns.0..]
+            .iter()
+            .position(|cell| *cell == first)?;
+        Some((*row, large.columns.0 + lead, status.to_owned()))
     })
 }
 
