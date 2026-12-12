@@ -186,14 +186,16 @@ fn lim_12_a_hub_monitors_link_breach_closes_the_link() {
 }
 
 /// A hub monitor linked with the stand-in, which opened stream 1 with
-/// `credit` bytes of first credit and, when `answered`, was answered with
-/// Stream opened.
+/// `credit` bytes of first credit, or the least an Open stream gives when
+/// `credit` is less, and, when `answered`, was answered with Stream opened
+/// and then spent the least credit down to `credit` bytes on one Display
+/// event, which the hub monitor has taken.
 fn hub_opened(credit: u32, answered: bool) -> (HubEnd, StandIn) {
     let (mut hub, mut stand_in) = samples::linked_hub();
     let open = OpenStream {
         session: samples::SESSION_ID,
         generation: 3,
-        credit,
+        credit: credit.max(samples::LEAST_CREDIT),
     };
     hub.send(&from_hub(1, HubStream::Open(open))).expect("Open");
     let output = step(&mut hub, LATER, Input::Tick);
@@ -202,6 +204,15 @@ fn hub_opened(credit: u32, answered: bool) -> (HubEnd, StandIn) {
         let unit = stand_in.unit(1, 0, &samples::stream_opened_record());
         step(&mut hub, LATER, Input::Bytes(&unit));
         assert_eq!(hub.records().len(), 1, "Stream opened");
+    }
+    if answered && credit < samples::LEAST_CREDIT {
+        let spent = (samples::LEAST_CREDIT - credit) as usize;
+        let spending = RelayStream::Event(samples::display(spent - 29, 0x68));
+        let (_, spending) = from_relay(1, spending).plaintext();
+        let unit = stand_in.fragmented(1, &spending);
+        step(&mut hub, LATER, Input::Bytes(&unit));
+        assert_eq!(hub.records().len(), 1, "the spending event");
+        assert!(hub.violations().is_empty());
     }
     (hub, stand_in)
 }
@@ -412,4 +423,36 @@ fn lim_12_an_oversized_unit_record_or_flood_closes_the_link() {
         units.collect::<Vec<_>>().concat()
     };
     assert!(hub_closes_on(flood));
+}
+
+/// HOS-06 (Link): the hub monitor's own check of what an Event carries
+/// (an Annotations record outside the annotations limits) ends only that
+/// stream, as a broken stream rule does. The hub monitor sends Close
+/// stream once, reports the stream once, discards what the relay sends
+/// there but the Stream ended that ends it, and the link carries on. A
+/// stream that is not live is left as it is.
+#[test]
+fn hos_06_the_hub_monitor_may_end_a_stream_whose_content_breaks_a_rule() {
+    let (mut hub, mut stand_in) = hub_opened(samples::LEAST_CREDIT, true);
+    hub.violate(1);
+    hub.violate(1);
+    let output = step(&mut hub, LATER, Input::Tick);
+    assert_eq!(stand_in.open(&output.bytes), [on(1, &close())]);
+    assert!(!output.close);
+    assert_eq!(hub.violations(), [1]);
+    let more = units_on(&mut stand_in, 1, &[event(), ended()]);
+    let output = step(&mut hub, LATER, Input::Bytes(&more));
+    assert!(output.bytes.is_empty() && !output.close);
+    assert!(hub.violations().is_empty(), "told once");
+    assert_eq!(hub.records(), [stream_violation()], "only the ending");
+
+    hub.violate(1);
+    hub.violate(7);
+    let output = step(&mut hub, LATER, Input::Tick);
+    assert!(output.bytes.is_empty() && !output.close);
+    assert!(
+        hub.violations().is_empty(),
+        "an ended stream and one never begun"
+    );
+    assert!(matches!(hub.link(), Link::Established(_)));
 }

@@ -7,6 +7,7 @@
 //!
 //! Extend a direction by adding its record type, a `ControlRecord` impl and
 //! one decoder-table entry; binary records implement `to_frame` themselves.
+mod annotations;
 mod binary;
 mod catalogue;
 mod families;
@@ -20,6 +21,10 @@ mod types;
 
 /// Shares the session ID's GUID syntax and validator.
 pub use crate::identity::Guid;
+pub use annotations::{
+    Annotations, AnnotationsChanged, Change, Color, Invalid, NAME_SCALARS, NOTE_BYTES, Name, Note,
+    SetAnnotations,
+};
 pub use binary::{Clipboard, Copied, Display, Input};
 pub use catalogue::{Error, ErrorCode, FatalCode, OperationalCode};
 pub use families::{Advertisement, Families, Family, FrameLimits, Requested};

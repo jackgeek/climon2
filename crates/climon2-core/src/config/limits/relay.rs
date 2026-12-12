@@ -3,7 +3,7 @@
 use super::{
     Admission, Deadlines, Discovery, DiscoveryLimits, Memory, Named, POSITIVE_64, Payload, Queues,
     RELAY, Resources, Retry, Scheduling, Shared, Transfer, at_most, first_broken,
-    library_share_name, object, out_of_range,
+    library_share_name, out_of_range, table,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,21 +31,21 @@ impl Default for RelayMemory {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct RelayGroups {
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     memory: RelayMemory,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     resources: Resources,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     queues: Queues,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     transfer: Transfer,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     payload: Payload,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     scheduling: Scheduling,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     discovery: Discovery,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     deadlines: Deadlines,
 }
 

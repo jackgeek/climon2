@@ -79,6 +79,19 @@ layout! {
     }
 }
 
+layout! {
+    /// `cm1_set_annotations` (#862): the fields it changes, then the
+    /// colour, name and note. The name and note travel as `bytes` and are
+    /// carried as given: the client library and the session daemon check
+    /// the values.
+    pub struct SetAnnotations {
+        pub fields: u32,
+        pub color: u32,
+        pub name: Vec<u8>,
+        pub note: Vec<u8>,
+    }
+}
+
 tagged! {
     /// The arguments of `cm1_request`, each variant tagged with its `CM1_`
     /// number.
@@ -105,6 +118,8 @@ tagged! {
         Focus(Flag) = 10,
         /// `CM1_BREAK`.
         Break(Authority) = 11,
+        /// `CM1_SET_ANNOTATIONS` (#862).
+        SetAnnotations(SetAnnotations) = 12,
     }
 }
 
@@ -296,6 +311,28 @@ layout! {
 }
 
 layout! {
+    /// An annotations value as `cm1_optional_text` lays it out: present,
+    /// then the value. The value is kept as bytes, so a value that is not
+    /// UTF-8 keeps its layout and the hub monitor, which checks every
+    /// value against the annotations limits, ends only its stream (#862).
+    pub struct AnnotationText {
+        pub present: u32,
+        pub value: Vec<u8>,
+    }
+}
+
+layout! {
+    /// `cm1_annotations` (#862): a session's whole current colour, name
+    /// and note. The link code checks the layout; the hub monitor checks
+    /// the values.
+    pub struct Annotations {
+        pub color: u32,
+        pub name: AnnotationText,
+        pub note: AnnotationText,
+    }
+}
+
+layout! {
     /// `cm1_opened`.
     pub struct Opened {
         pub connection_id: [u8; 16],
@@ -359,6 +396,8 @@ tagged! {
         KnownFinal(CommandResult) = 11,
         /// `CM1_BREAK_SENT`.
         BreakSent = 12,
+        /// `CM1_ANNOTATIONS_RESULT` (#862): whether it changed.
+        Annotations(u8) = 13,
     }
 }
 
@@ -436,6 +475,8 @@ tagged! {
         Diagnostic(Error) = 14,
         /// `CM1_CLIPBOARD`: a clipboard copy (#517).
         Clipboard(Clipboard) = 15,
+        /// `CM1_ANNOTATIONS`: a session's annotations (#862).
+        Annotations(Annotations) = 16,
     }
 }
 

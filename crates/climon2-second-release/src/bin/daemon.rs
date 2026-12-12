@@ -1,7 +1,7 @@
 //! Test-only fixture, never shipped (#97): the session daemon of the
 //! [second-release fixture](../../../../GLOSSARY.md#testing). It runs the
 //! `climon2-daemon` library unchanged behind this thin main, which differs
-//! from the shipped one in two deliberate ways:
+//! from the shipped one in three deliberate ways:
 //!
 //! - its release identity is compiled in: it serves only this package's
 //!   version, and refuses an invocation naming any other, so no other
@@ -10,7 +10,9 @@
 //! - its private behaviour differs: it gives its session's command
 //!   `CLIMON2_SECOND_RELEASE_DAEMON` set to its release, which a test's
 //!   command can turn into its title, so a client library relays, over
-//!   revision 1's `title-v1`, which release's daemon it is connected to.
+//!   revision 1's `title-v1`, which release's daemon it is connected to;
+//! - it withholds `annotations-v1`, as a release from before that family
+//!   would, so that no Open of its sessions selects it (#943, STR-10).
 //!
 //! Its hello reply and session metadata carry the release it serves, as
 //! every daemon's do; neither the frozen hello nor revision 1 changes.
@@ -36,6 +38,7 @@ fn main() -> ExitCode {
     }
     // SAFETY: the process is still single-threaded.
     unsafe { std::env::set_var(RELEASE_VARIABLE, RELEASE) };
+    climon2_daemon::withhold(climon2_core::wire::Family::AnnotationsV1);
     ExitCode::from(climon2_daemon::run(arguments))
 }
 

@@ -1,5 +1,5 @@
 //! The requests a consumer submits through a session's client instance.
-use climon2_core::protocol::TerminalSize;
+use climon2_core::{protocol::TerminalSize, wire::Change};
 
 /// A control period's authority: the connection generation, period and
 /// restoration ID the daemon judges each request by.
@@ -42,6 +42,9 @@ pub enum Request {
     /// Acknowledges pending attention, after an explicit action, once the
     /// session is viewed (`status-v1`; #114).
     Acknowledge(Authority),
+    /// Sets the fields `Change` names of the session's annotations
+    /// (`annotations-v1`; #861): any monitor may, controlling or not.
+    Annotate(Change),
 }
 
 /// Part of a paste, as the application receives it.

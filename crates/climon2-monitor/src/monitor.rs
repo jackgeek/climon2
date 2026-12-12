@@ -7,7 +7,8 @@
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
     Greeting,
-    action::{Action, Choice, Drive, Look, Paste as Part},
+    action::{Action, Choice, Drive, Look, Paste as Part, Toasting},
+    annotations::{self, Annotated},
     attention::{self, Deferred, HostReport, Next, Notice},
     cadence,
     clipboard::Clipboard,
@@ -28,7 +29,7 @@ use crate::{
     subject::Subject,
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Paste, Presentation, Request, Terminal},
-    toast::Toasts,
+    toast::{Timings, Toasts},
 };
 use climon2_core::{
     SessionId,
@@ -95,6 +96,9 @@ pub struct Inputs {
     /// second (#788). A consumer gives the system's clock; a test can give
     /// one it moves itself, to hold that second on it.
     pub look_clock: Arc<dyn Clock + Send + Sync>,
+    /// How long each toast's border draws and erases, holds and fades: the
+    /// terminal interface gives its `tui.animation_ms` values (#859).
+    pub toasts: Timings,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -121,6 +125,9 @@ pub enum Event {
     /// Bytes for the user's clipboard, exactly as a session copied them
     /// (#476): sent by prefix+c, and by nothing else.
     Clipboard(Box<[u8]>),
+    /// What a save of this session's annotations came to, or that another
+    /// monitor changed them (#861).
+    Annotations(SessionAt, Annotated),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -151,7 +158,9 @@ pub const TICK: Duration = Duration::from_millis(20);
 /// moves its end. The grace costs time only while the report is late.
 const HANDOVER: Duration = Duration::from_millis(200);
 
+mod annotating;
 mod attending;
+mod commands;
 mod copying;
 mod heard;
 mod input;
@@ -193,8 +202,8 @@ pub struct Monitor {
     toasts: Toasts,
     /// Each session's held clipboard copy and what copies do (#476).
     clipboard: Clipboard,
-    /// Whether a toast rings the bell as it begins (`monitor.bell`).
-    bell: bool,
+    /// Each session's annotations (#861).
+    annotations: annotations::Store,
     /// Client reports waiting to be applied, in fair turns within the work
     /// quanta (#119).
     work: cadence::Work<SessionAt, ClientEvent>,
@@ -250,10 +259,8 @@ impl Monitor {
             dispatch,
             link_clock,
             look_clock,
+            toasts,
         } = inputs;
-        let prefix = config.escape_prefix();
-        let hints = config.settings().show_key_hints;
-        let jump = hints.then(|| format!("{prefix} then j: jump to attention"));
         let limits = &config.settings().limits;
         let links = Links::new(admission::link(&limits.library()));
         let clocks = (link_clock, look_clock);
@@ -282,9 +289,9 @@ impl Monitor {
             acknowledging: None,
             notice: Notice::default(),
             host_report: HostReport::default(),
-            toasts: Toasts::new(jump),
-            clipboard: Clipboard::new(&prefix.to_string(), hints),
-            bell: config.settings().bell,
+            toasts: Toasts::new(toasts),
+            clipboard: Clipboard::default(),
+            annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
             inspected: BTreeMap::new(),
@@ -312,9 +319,18 @@ impl Monitor {
             Action::Choose(choice) => self.choose_row(choice, now, consumer),
             Action::Drive(drive) => self.drive(drive, consumer),
             Action::Look(look) => self.look(look, now),
-            Action::Link(linking) => self.link(linking),
+            changing => self.alter(changing),
         }
         self.events()
+    }
+
+    /// Changes a link, or a session's annotations.
+    fn alter(&mut self, action: Action) {
+        match action {
+            Action::Link(linking) => self.link(linking),
+            Action::Annotate(id, change) => self.annotate(id, change),
+            _ => {}
+        }
     }
 
     /// Selects a row, jumps to attention, or deletes a row.
@@ -338,13 +354,23 @@ impl Monitor {
         }
     }
 
-    /// Scrolls the selected session's history, dismisses the shown toast at
+    /// Scrolls the selected session's history, asks the toast queue at
     /// `now`, or defers the selected session's acknowledgement.
     fn look(&mut self, look: Look, now: Instant) {
         match look {
             Look::Scroll(rows) => self.scroll(rows),
-            Look::Dismiss => self.toasts.dismiss(now),
+            Look::Toast(toasting) => self.toast(toasting, now),
             Look::Acknowledge => self.defer_acknowledgement(),
+        }
+    }
+
+    /// Dismisses the shown toast, queues a notice, or hands the shown toast
+    /// back to the queue, at `now` (#859).
+    fn toast(&mut self, toasting: Toasting, now: Instant) {
+        match toasting {
+            Toasting::Dismiss => self.toasts.dismiss(now),
+            Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
+            Toasting::Requeue => self.toasts.requeue(now),
         }
     }
 
@@ -402,12 +428,13 @@ impl Monitor {
         self.toasts.titling(now, placed)
     }
 
-    /// While a menu is open, every pending attention episode that was
-    /// never toasted is eligible (spec #73, "Toast eligibility"): one first
-    /// seen while viewed toasts as a menu opens, and the toasts' ledger
-    /// keeps any from toasting twice.
+    /// While a menu is open, or anything else takes the user's focus from
+    /// the canvas (`Presence::attended`), every pending attention episode
+    /// that was never toasted is eligible (spec #73, "Toast eligibility"):
+    /// one first seen while viewed toasts as a menu opens, and the toasts'
+    /// ledger keeps any from toasting twice.
     fn menus(&mut self, consumer: &dyn Consumer) {
-        if consumer.covered() {
+        if !consumer.presence().attended() {
             for (id, news) in self.registry.pending() {
                 self.announce(&id, news, false);
             }
@@ -423,11 +450,12 @@ impl Monitor {
 
     /// Once a frame showing the full title of the toast that began at
     /// `toast` has been written to its consumer's device, at `now`, the
-    /// toast's hold starts and, while `monitor.bell` is on, its one bell
-    /// rings, unless it was dismissed first (owner decision on #115,
-    /// 2026-11-17; docs/for-humans/protocol/monitor-host/bell.md).
+    /// toast's hold starts and, for an attention or final outcome toast, its
+    /// one bell is reported, unless it was dismissed first (owner decision on #115, 2026-11-17;
+    /// docs/for-humans/protocol/monitor-host/bell.md). Whether it rings is
+    /// the consumer's saved choice (#618).
     pub fn titled(&mut self, toast: Instant, now: Instant) -> Vec<Event> {
-        if self.toasts.titled(toast, now) && self.bell {
+        if self.toasts.titled(toast, now) {
             self.events.push(Event::Bell);
         }
         self.events()
@@ -460,12 +488,13 @@ impl Monitor {
     /// What each terminal owes its application before the frame: the end
     /// marker of a paste cut short ([`Terminal::paste_end`]), then
     /// application focus (spec #73, "Application focus"). The selected
-    /// session is focused while no modal covers it and its consumer's
-    /// window has focus; every other is not. Each ready controller with
+    /// session is focused while it has the user's focus in its consumer
+    /// (`Presence::attended`) and its consumer's window has focus; every
+    /// other is not. Each ready controller with
     /// `focus-v1` is told of each change once, a newly ready one of the
     /// current desire.
     fn synchronise(&mut self, consumer: &dyn Consumer) {
-        let focused = consumer.focused() && !consumer.covered();
+        let focused = consumer.focused() && consumer.presence().attended();
         for (id, terminal) in &mut self.terminals {
             let desired = focused && self.selected.as_ref() == Some(id);
             let owed = terminal.paste_end();
@@ -483,10 +512,10 @@ impl Monitor {
         }
     }
 
-    /// The selected session while its consumer shows its canvas: nothing
-    /// covers it and the consumer has room for it.
+    /// The selected session while its consumer shows its canvas: it paints
+    /// it (`Presence::painted`) and has room for it.
     fn shown(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        let shows = !consumer.covered() && consumer.size().is_some();
+        let shows = consumer.presence().painted() && consumer.size().is_some();
         self.selected.as_ref().filter(|_| shows)
     }
 
@@ -645,9 +674,14 @@ impl Monitor {
         self.terminals.keys().map(cache).collect()
     }
 
-    /// The rows, in the order a selector lists them.
+    /// The rows, in the order a selector lists them, each with its
+    /// annotations.
     pub fn rows(&self) -> Vec<View> {
-        self.registry.rows()
+        let mut rows = self.registry.rows();
+        for row in &mut rows {
+            row.annotations = self.annotations.values(&row.id);
+        }
+        rows
     }
 
     /// The selected session.
@@ -674,10 +708,11 @@ impl Monitor {
         Some(selected(row, shown, self.terminals.get(&row.id)))
     }
 
-    /// The selected session's read-only history, while no modal of its
-    /// consumer covers it (#116).
+    /// The selected session's read-only history, while its consumer paints
+    /// it (`Presence::painted`, #116).
     pub fn history(&self, consumer: &dyn Consumer) -> Option<vt::View<'_>> {
-        let id = self.selected.as_ref().filter(|_| !consumer.covered())?;
+        let painted = consumer.presence().painted();
+        let id = self.selected.as_ref().filter(|_| painted)?;
         let shown = shown(&self.registry, id)?;
         retained(shown.kind, shown.finished, self.terminals.get(id))
     }
@@ -787,7 +822,7 @@ fn context(
         home: home.clone(),
         runtime: runtime.path().to_owned(),
         escape: config.escape_prefix(),
-        take_control: config.take_control_key(),
+        take_control: Some(config.take_control_key()),
         limits: limits.library(),
         filter,
         lanes,

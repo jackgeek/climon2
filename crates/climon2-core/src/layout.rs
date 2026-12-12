@@ -8,6 +8,12 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// The monitor's preferences file's name in a climon2 home (#849).
+pub const MONITOR_PREFERENCES: &str = "monitor-preferences.toml";
+
+/// The saved key bindings file's name in a climon2 home (#853).
+pub const KEYBINDINGS: &str = "keybindings.toml";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invocation {
     pub program: PathBuf,
@@ -41,12 +47,17 @@ impl HomeLayout {
     }
 
     pub fn config(&self) -> PathBuf {
-        self.0.join("config.jsonc")
+        self.0.join("config.toml")
     }
 
     /// The monitor's preferences, kept apart from the configuration.
     pub fn monitor_preferences(&self) -> PathBuf {
-        self.0.join(crate::preferences::FILE_NAME)
+        self.0.join(MONITOR_PREFERENCES)
+    }
+
+    /// The key bindings the monitor's key bindings screen saves.
+    pub fn keybindings(&self) -> PathBuf {
+        self.0.join(KEYBINDINGS)
     }
 
     pub fn sessions(&self) -> PathBuf {

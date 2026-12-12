@@ -3,7 +3,7 @@
 //! Additively frozen: never change the meaning of a field or operation.
 use crate::{
     json::{self, Field, Object},
-    keys::{ClientSettings, ControlKey},
+    keys::{ClientSettings, ControlKey, TakeControlKey},
 };
 use serde::Deserialize;
 use std::fmt;
@@ -49,16 +49,16 @@ impl StartupEnvelope {
         match self {
             Self::Attach(settings) => format!(
                 r#"{{"schema":1,"operation":"attach","settings":{{"escape_prefix":{},"take_control_key":{}}}}}"#,
-                byte(settings.escape_prefix()),
-                byte(settings.take_control_key())
+                byte(settings.escape_prefix().map(ControlKey::byte)),
+                byte(settings.take_control_key().map(TakeControlKey::byte))
             ),
             Self::Kill => r#"{"schema":1,"operation":"kill"}"#.to_owned(),
         }
     }
 }
 
-fn byte(key: Option<ControlKey>) -> String {
-    key.map_or_else(|| "null".to_owned(), |key| key.byte().to_string())
+fn byte(byte: Option<u8>) -> String {
+    byte.map_or_else(|| "null".to_owned(), |byte| byte.to_string())
 }
 
 #[derive(Deserialize)]
@@ -100,18 +100,31 @@ struct RawSettings {
 impl RawSettings {
     /// Revalidates everything config validated; never fills from defaults.
     fn settings(self) -> Result<ClientSettings, EnvelopeError> {
-        let escape_prefix = required(self.escape_prefix, "escape_prefix")?;
-        let take_control_key = required(self.take_control_key, "take_control_key")?;
+        let escape_prefix = required(
+            self.escape_prefix,
+            "escape_prefix is not a control key",
+            ControlKey::from_byte,
+        )?;
+        let take_control_key = required(
+            self.take_control_key,
+            "take_control_key is not a one-byte key",
+            TakeControlKey::from_byte,
+        )?;
         ClientSettings::new(escape_prefix, take_control_key).map_err(error)
     }
 }
 
-fn required(field: Field<u8>, name: &str) -> Result<Option<ControlKey>, EnvelopeError> {
+/// The key `field` holds, by its byte, as `key` reads one.
+/// `refusal` names the field first.
+fn required<K>(
+    field: Field<u8>,
+    refusal: &str,
+    key: fn(u8) -> Option<K>,
+) -> Result<Option<K>, EnvelopeError> {
+    let name = refusal.split(' ').next().unwrap_or(refusal);
     match field {
         Field::Missing => Err(error(format!("settings is missing {name}"))),
         Field::Null => Ok(None),
-        Field::Value(byte) => ControlKey::from_byte(byte)
-            .map(Some)
-            .ok_or_else(|| error(format!("{name} is not a control key"))),
+        Field::Value(byte) => key(byte).map(Some).ok_or_else(|| error(refusal)),
     }
 }

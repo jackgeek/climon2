@@ -195,6 +195,14 @@ impl Arena {
         }
     }
 
+    fn annotation_text(&mut self, value: &Value) -> native::OptionalText {
+        native::OptionalText {
+            present: number(&value["present"]),
+            reserved: 0,
+            value: self.hex(&value["value"]),
+        }
+    }
+
     fn title(&mut self, value: &Value) -> native::Title {
         native::Title {
             state: number(&value["state"]),
@@ -347,6 +355,17 @@ impl Arena {
                     },
                 }
             }
+            native::ANNOTATIONS => {
+                let value = &event["annotations"];
+                native::RecordData {
+                    annotations: native::Annotations {
+                        color: number(&value["color"]),
+                        reserved: 0,
+                        name: self.annotation_text(&value["name"]),
+                        note: self.annotation_text(&value["note"]),
+                    },
+                }
+            }
             tag => panic!("no record kind has tag {tag}"),
         }
     }
@@ -383,7 +402,7 @@ impl Arena {
             native::VIEWING_RESULT | native::FOCUS_RESULT => {
                 native::ResponseResult { flag: flag(value) }
             }
-            native::ACKNOWLEDGEMENT => native::ResponseResult {
+            native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => native::ResponseResult {
                 changed: number(&value["changed"]),
             },
             native::LEFT => native::ResponseResult {

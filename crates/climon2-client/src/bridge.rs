@@ -4,7 +4,7 @@ use crate::{
 };
 use climon2_core::{
     SessionId,
-    keys::{ClientSettings, ControlKey},
+    keys::{ClientSettings, TakeControlKey},
     protocol::TerminalSize,
 };
 use climon2_platform::{
@@ -223,7 +223,7 @@ impl InputFilter {
 }
 
 /// What a non-controlling client shows (section 1.5).
-fn placeholder_lines(takeover: Option<ControlKey>) -> Vec<u8> {
+fn placeholder_lines(takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut lines = b"This session is being viewed elsewhere.".to_vec();
     if let Some(key) = takeover {
         lines.extend(format!("\r\nPress {key} to take control").bytes());
@@ -232,7 +232,7 @@ fn placeholder_lines(takeover: Option<ControlKey>) -> Vec<u8> {
 }
 
 /// Line feeds from the bottom row scroll visible content into history.
-fn placeholder_start(rows: u16, takeover: Option<ControlKey>) -> Vec<u8> {
+fn placeholder_start(rows: u16, takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut bytes = format!("\x1b[{rows};1H").into_bytes();
     bytes.resize(bytes.len() + usize::from(rows), b'\n');
     bytes.extend(b"\x1b[H");
@@ -240,7 +240,7 @@ fn placeholder_start(rows: u16, takeover: Option<ControlKey>) -> Vec<u8> {
     bytes
 }
 
-fn placeholder_redraw(takeover: Option<ControlKey>) -> Vec<u8> {
+fn placeholder_redraw(takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut bytes = b"\x1b[H\x1b[2J".to_vec();
     bytes.extend(placeholder_lines(takeover));
     bytes
@@ -274,7 +274,7 @@ struct Bridge {
     terminal: Bridged,
     signals: Signals,
     filter: InputFilter,
-    takeover: Option<ControlKey>,
+    takeover: Option<TakeControlKey>,
     /// The terminal's size, which the placeholder fills.
     size: TerminalSize,
     /// The size the session last heard of.
@@ -906,17 +906,17 @@ mod tests {
     #[test]
     fn an_observer_takes_control_after_the_escape_prefix_too() {
         let mut filter = InputFilter::new(ClientSettings::default());
-        assert_eq!(actions(filter.feed(b"\x1d\x14", false)), ["take-control"]);
-        assert_eq!(actions(filter.feed(b"\x1d\x14", true)), ["input:[29, 20]"]);
+        assert_eq!(actions(filter.feed(b"\x1dt", false)), ["take-control"]);
+        assert_eq!(actions(filter.feed(b"\x1dt", true)), ["input:[29, 116]"]);
     }
 
     #[test]
     fn an_observer_takes_control_but_sends_no_keys_and_detach_drops_the_rest() {
         let mut filter = InputFilter::new(ClientSettings::default());
-        assert_eq!(actions(filter.feed(b"a\x14b", false)), ["take-control"]);
+        assert_eq!(actions(filter.feed(b"atb", false)), ["take-control"]);
         assert_eq!(
-            actions(filter.feed(b"\x14a\x1dd\x14", true)),
-            ["input:[20, 97]", "detach"]
+            actions(filter.feed(b"ta\x1ddt", true)),
+            ["input:[116, 97]", "detach"]
         );
     }
 
@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn the_placeholder_names_the_configured_takeover_key_or_omits_the_line() {
         assert_eq!(
-            placeholder_lines(ControlKey::from_byte(0x0B)),
+            placeholder_lines(ControlKey::from_byte(0x0B).map(Into::into)),
             b"This session is being viewed elsewhere.\r\nPress Ctrl+K to take control"
         );
         assert_eq!(
@@ -956,7 +956,7 @@ mod tests {
 
     #[test]
     fn the_placeholder_scrolls_visible_content_away_redraws_in_place_and_ends_below() {
-        let key = ControlKey::from_byte(0x14);
+        let key = ControlKey::from_byte(0x14).map(Into::into);
         let lines = placeholder_lines(key);
         let mut start = b"\x1b[3;1H\n\n\n\x1b[H".to_vec();
         start.extend(&lines);

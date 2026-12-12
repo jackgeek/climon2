@@ -172,7 +172,7 @@ fn revision_1() -> Vec<Scenario> {
             "A link connection with climon2's frozen vector's keys and ephemeral\n\
              keys: the opening exchange, the pinned-key handshake and both Hellos,\n\
              the hub monitor's `2.4.0`, `atlas`, 1,048,576 and monitor instance\n\
-             `8f3a...c2d1`, and the relay's `2.5.1`, `forge`, 4,096 and a monitor\n\
+             `8f3a...c2d1`, and the relay's `2.5.1`, `forge`, 16,384 and a monitor\n\
              instance of 16 zero bytes.",
             || paired().1,
             Vec::new(),

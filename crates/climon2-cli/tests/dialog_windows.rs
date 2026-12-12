@@ -14,7 +14,8 @@ mod support;
 use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
 use climon2_test_term::{HostModel, Terminal, shown};
 use support::{
-    hub::{Hub, escape, in_box},
+    drawer,
+    hub::{Hub, LINKS, escape, in_box},
     pair::{RelayHome, fingerprint, host_name, links_file, outside},
 };
 
@@ -48,9 +49,11 @@ fn shows(monitor: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<String> {
     in_box(monitor, title, wanted)
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them.
+/// The table row whose cells are `cells`, padded as the dialog pads them
+/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
+/// ADDRESS column what the others leave.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 16, 28, 11];
+    let widths = [20, 12, 14, 171, 11];
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
@@ -61,7 +64,17 @@ fn table_row(cells: &[&str]) -> String {
 
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
-    shows(monitor, " Links ", &[&table_row(cells)]);
+    shows(monitor, LINKS, &[&table_row(cells)]);
+}
+
+/// Closes the large sessions drawer the monitor starts with, which the
+/// links dialog does not open over (KEY-04, #851), then opens the dialog
+/// with prefix+l.
+fn open(monitor: &mut Terminal) {
+    escape(monitor);
+    drawer::wait_closed(monitor);
+    monitor.send("\x1dl").unwrap();
+    shows(monitor, LINKS, &["P Pair"]);
 }
 
 /// The key fingerprint of the relay `hub` remembers at `index`.
@@ -106,9 +119,8 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let unreachable = nothing.local_addr().unwrap().to_string();
         drop(nothing);
-        let mut monitor = hub.monitor(MODEL);
-        monitor.send("\x1dl").unwrap();
-        shows(&mut monitor, " Links ", &["p Pair"]);
+        let mut monitor = hub.framed(MODEL);
+        open(&mut monitor);
         let failures = [
             (
                 unreachable.as_str(),
@@ -121,11 +133,15 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         ];
         for (typed, said) in &failures {
             monitor.send("p").unwrap();
-            shows(&mut monitor, " Pair with a relay ", &["Address", "PIN"]);
+            shows(
+                &mut monitor,
+                LINKS,
+                &["Pair with a relay", "Address", "PIN"],
+            );
             monitor.send(format!("{typed}\t12345678\r")).unwrap();
-            shows(&mut monitor, " Pair with a relay ", &[said]);
+            shows(&mut monitor, LINKS, &["Pair with a relay", said]);
             escape(&mut monitor);
-            shows(&mut monitor, " Links ", &["p Pair"]);
+            shows(&mut monitor, LINKS, &["P Pair"]);
         }
         let pin = relay.mint();
         let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
@@ -134,24 +150,29 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         monitor.send(format!("{address}\t{wrong}\r")).unwrap();
         let failed =
             format!("pairing with the relay at {address} failed: wrong PIN or interference");
-        shows(&mut monitor, " Pair with a relay ", &[&failed]);
+        shows(&mut monitor, LINKS, &["Pair with a relay", &failed]);
         // Tried again from the same form.
         monitor.send("\x7f".repeat(8)).unwrap();
         monitor
             .send(format!("{} {}\r", &digits[..4], &digits[4..]))
             .unwrap();
         let suggests = format!("Paired. The relay suggests the name {host}.");
-        let named = shows(&mut monitor, " Name the relay ", &[&suggests]);
+        shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
         let print = relay_print(&hub, 1);
-        assert!(
-            named.contains(&format!("Its key fingerprint is {print}:")),
-            "{named:?}"
+        let print_line = format!("Its key fingerprint is {print}:");
+        let name_row = format!("Name    {host}");
+        // Waits for the whole form: its message can be painted before its field.
+        let named = shows(
+            &mut monitor,
+            LINKS,
+            &["Name the relay", &suggests, &print_line, &name_row],
         );
-        assert!(named.contains(&format!("Name  {host}")), "{named:?}");
+        assert!(named.contains(&print_line), "{named:?}");
+        assert!(named.contains(&name_row), "{named:?}");
         assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
         monitor.send("\r").unwrap();
         let refused = format!("another relay is already named {host}");
-        shows(&mut monitor, " Name the relay ", &[&refused]);
+        shows(&mut monitor, LINKS, &["Name the relay", &refused]);
         monitor.send("\x7f".repeat(host.chars().count())).unwrap();
         monitor.send("yak\r").unwrap();
         row(&mut monitor, &["yak", "Linked", RELEASE, &address]);
@@ -164,20 +185,20 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         relay.forget(&own[..9]);
         row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
         monitor.send("\x1b[B").unwrap();
-        shows(&mut monitor, " Links ", &["p Pair again  e Edit"]);
+        shows(&mut monitor, LINKS, &["P Pair again  E Edit"]);
         monitor.send("p").unwrap();
         let again = format!("Pair again with yak at {address}");
         shows(
             &mut monitor,
-            " Pair again ",
-            &[&again, "PIN", "Enter Pair  Esc Cancel"],
+            LINKS,
+            &["Pair again", &again, "PIN", "Enter Pair  Esc Cancel"],
         );
         let pin = relay.mint();
         monitor.send(format!("{pin}\r")).unwrap();
         let print = relay_print(&hub, 1);
         shows(
             &mut monitor,
-            " Links ",
+            LINKS,
             &[&format!("paired with yak (key fingerprint {print})")],
         );
         row(&mut monitor, &["yak", "Linked", RELEASE, &address]);

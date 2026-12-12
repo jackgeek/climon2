@@ -11,8 +11,9 @@ pub(crate) const HELLO: u8 = 0x01;
 pub(crate) const CLOSE: u8 = 0x02;
 /// The longest Hello record, tag included.
 pub(crate) const HELLO_MOST: usize = 4_096;
-/// The smallest "largest record" an end may state.
-const CEILING_LEAST: u32 = 4_096;
+/// The smallest "largest record" an end may state: room for the largest
+/// annotations record, 8,494 bytes, with its framing (#862).
+pub(crate) const CEILING_LEAST: u32 = 16_384;
 /// The longest release version, name or capability token, in bytes.
 const TEXT_MOST: usize = 64;
 /// The most capability tokens one Hello lists.
@@ -63,7 +64,7 @@ pub struct Hello {
 impl Hello {
     /// A relay's Hello, or nothing when it breaks a limit: `release` is 1
     /// to 64 bytes, `name` at most 64 bytes and `largest_record` at least
-    /// 4,096. A hub monitor's Hello is this [`Hello::from_monitor`].
+    /// 16,384. A hub monitor's Hello is this [`Hello::from_monitor`].
     pub fn new(release: &str, name: &str, largest_record: u32) -> Option<Self> {
         let valid = !release.is_empty()
             && release.len() <= TEXT_MOST

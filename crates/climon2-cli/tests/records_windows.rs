@@ -21,7 +21,7 @@ use std::{
 };
 use support::{
     Home, TIMEOUT,
-    hub::{Hub, escape, lists},
+    hub::{Hub, escape, lists, names},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says},
     remote::{enter, watched},
 };
@@ -317,12 +317,12 @@ fn started(hub: &Hub, known: &mut Vec<String>) -> (Terminal, String) {
     let mut monitor = hub.monitor(MODEL);
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
     top(&mut monitor, "nothing chosen", |top| {
-        top.contains("| Controlling")
+        top.contains("   Controlling")
     });
     escape(&mut monitor);
     enter(&mut monitor, "Alpha");
     top(&mut monitor, "Alpha not controlled", |top| {
-        top.starts_with("Alpha") && top.contains("| Controlling")
+        names(top, "Alpha") && top.contains("   Controlling")
     });
     says(&hub.home, "monitor", INSTANCE, known.len() + 1);
     let log = logged(&hub.home, "monitor");

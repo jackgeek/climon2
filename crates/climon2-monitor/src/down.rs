@@ -4,7 +4,10 @@
 //! footer. While a row whose link is down is highlighted the strip names
 //! its relay, why the link is down and what happens next; otherwise it
 //! gives one state mark per relay. Pure: the time is the links' clock's.
-use crate::redial::{self, Ending, Pace};
+use crate::{
+    redial::{self, Ending, Pace},
+    state::SessionState,
+};
 use climon2_link::Revisions;
 use std::time::{Duration, Instant};
 
@@ -31,22 +34,25 @@ pub(crate) enum Label {
     Dialling,
 }
 
-/// What each label but Upgrade says.
-const TEXTS: [(Label, &str); 5] = [
-    (Label::LinkLost, "Link lost"),
-    (Label::OnHold, "On hold"),
-    (Label::RelayFull, "Relay full"),
-    (Label::Disconnected, "Disconnected"),
-    (Label::Dialling, "Dialling"),
-];
-
 impl Label {
-    pub(crate) fn text(self) -> &'static str {
-        if let Self::Upgrade(_) = self {
-            return "Upgrade";
+    /// The state it shows: a relay not dialled is ST-15, not the local
+    /// `Disconnected` it reads as.
+    pub(crate) fn state(self) -> SessionState {
+        match self {
+            Self::Upgrade(_) => SessionState::Upgrade,
+            Self::Disconnected => SessionState::LinkDisconnected,
+            retried => retried.retrying(),
         }
-        let said = TEXTS.iter().find(|(label, _)| *label == self);
-        said.expect("every label but Upgrade has its text").1
+    }
+
+    /// The state of a link that is retried, or being dialled.
+    fn retrying(self) -> SessionState {
+        match self {
+            Self::LinkLost => SessionState::LinkLost,
+            Self::OnHold => SessionState::OnHold,
+            Self::RelayFull => SessionState::RelayFull,
+            _ => SessionState::Dialling,
+        }
     }
 }
 
@@ -192,7 +198,7 @@ mod tests {
             Label::Disconnected,
         ];
         assert_eq!(
-            labels.map(Label::text),
+            labels.map(|label| label.state().text()),
             [
                 "Link lost",
                 "On hold",
@@ -200,6 +206,17 @@ mod tests {
                 "Upgrade",
                 "Upgrade",
                 "Disconnected"
+            ]
+        );
+        assert_eq!(
+            labels.map(Label::state),
+            [
+                SessionState::LinkLost,
+                SessionState::OnHold,
+                SessionState::RelayFull,
+                SessionState::Upgrade,
+                SessionState::Upgrade,
+                SessionState::LinkDisconnected
             ]
         );
     }
@@ -210,7 +227,8 @@ mod tests {
     /// says `Dialling` in the rows, and the strip over them names it.
     #[test]
     fn a_relay_being_dialled_says_so_in_its_rows_and_strip() {
-        assert_eq!(Label::Dialling.text(), "Dialling");
+        assert_eq!(Label::Dialling.state(), SessionState::Dialling);
+        assert_eq!(Label::Dialling.state().text(), "Dialling");
         assert_eq!(dialling("buildbox"), "○ buildbox: dialling");
     }
 

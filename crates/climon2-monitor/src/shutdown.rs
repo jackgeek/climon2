@@ -4,17 +4,19 @@
 //! final client outcome, worker cleanup, handle release, destroy and the
 //! owner thread's join. None stands in for another.
 
-use crate::machine::SessionAt;
+use crate::{machine::SessionAt, relayed};
 
 pub(crate) use climon2_embed::instance::{Leave, Terminal};
 
-/// What is wrong with `leave`, if anything.
-fn problem(leave: Leave) -> Option<&'static str> {
-    match leave {
+/// What is wrong with `terminal`'s Leave, if anything. A relay session
+/// whose link the relay ended on purpose needs no confirmation of its
+/// Leave, for the monitor knows why it is over (owner decision on #947).
+fn problem(terminal: &Terminal) -> Option<&'static str> {
+    match terminal.leave {
         Leave::NotRequired | Leave::Confirmed => None,
         Leave::Rejected => Some("Leave rejected"),
         Leave::Failed => Some("Leave failed"),
-        Leave::Indeterminate => Some("Leave unconfirmed"),
+        Leave::Indeterminate => (!relayed::ended_by_relay(terminal)).then_some("Leave unconfirmed"),
     }
 }
 
@@ -66,7 +68,7 @@ impl Evidence {
         };
         let failed = terminal.failed.as_ref();
         [
-            problem(terminal.leave).map(str::to_owned),
+            problem(terminal).map(str::to_owned),
             failed.map(|why| format!("client failed: {why}")),
             (!terminal.closed).then(|| "connection closure unconfirmed".to_owned()),
         ]
@@ -145,6 +147,7 @@ impl Report {
                 detached = ?terminal.map(|terminal| terminal.detached),
                 closed = ?terminal.map(|terminal| terminal.closed),
                 failed = ?terminal.map(|terminal| terminal.failed.is_some()),
+                ended_by_relay = ?terminal.map(relayed::ended_by_relay),
                 workers = ?evidence.workers.as_ref().map(Result::is_ok),
                 released = evidence.released,
                 destroyed = ?evidence.destroyed.as_ref().map(Result::is_ok),
@@ -271,6 +274,101 @@ mod tests {
                 "monitor shutdown unconfirmed: session {}: connection closure unconfirmed",
                 id(1)
             )),
+        );
+    }
+
+    /// EXT-01 and EXT-02 (pure supplement; owner decision on #947): a
+    /// relay session whose link the relay ended on purpose needs no
+    /// confirmation of its unknown Leave. Nothing else is excused: a
+    /// rejected or failed Leave, a failed client, an unconfirmed closure
+    /// and unconfirmed cleanup are still judged, and an unknown Leave
+    /// without the mark is still unconfirmed.
+    #[test]
+    fn a_link_the_relay_ended_excuses_only_its_unknown_leave() {
+        let ended = |leave: Leave| {
+            let mut evidence = left(leave, None);
+            let error = &mut evidence.terminal.as_mut().unwrap().error;
+            error.origin = climon2_core::native::ORIGIN_TRANSPORT;
+            error.code = relayed::ENDED_BY_RELAY.to_owned();
+            evidence
+        };
+        let at = id(1);
+        let failed = |why: &str| {
+            Verdict::Failed(format!("monitor shutdown unconfirmed: session {at}: {why}"))
+        };
+        assert_eq!(
+            report(vec![ended(Leave::Indeterminate)], &[]).verdict(),
+            Verdict::Clean
+        );
+        assert_eq!(
+            report(vec![ended(Leave::Rejected)], &[]).verdict(),
+            failed("Leave rejected")
+        );
+        assert_eq!(
+            report(vec![ended(Leave::Failed)], &[]).verdict(),
+            failed("Leave failed")
+        );
+        let mut open = ended(Leave::Indeterminate);
+        let terminal = open.terminal.as_mut().unwrap();
+        terminal.closed = false;
+        terminal.failed = Some("io_error: reset".to_owned());
+        assert_eq!(
+            report(vec![open], &[]).verdict(),
+            failed("client failed: io_error: reset, connection closure unconfirmed")
+        );
+        let mut other_origin = ended(Leave::Indeterminate);
+        other_origin.terminal.as_mut().unwrap().error.origin = climon2_core::native::ORIGIN_LIBRARY;
+        assert_eq!(
+            report(vec![other_origin], &[]).verdict(),
+            failed("Leave unconfirmed")
+        );
+        let stalled = Evidence {
+            joined: false,
+            ..ended(Leave::Indeterminate)
+        };
+        assert_eq!(
+            report(vec![stalled], &[]).verdict(),
+            Verdict::FailStop(format!(
+                "monitor shutdown unconfirmed: session {at}: thread not joined"
+            ))
+        );
+    }
+
+    /// EXT-01 (#118; #947): each instance's evidence is logged, content
+    /// free, each kind on its own, saying whether the relay ended its link
+    /// on purpose; an instance with no terminal evidence logs none of it,
+    /// and unfinished work is logged as an error.
+    #[test]
+    fn the_evidence_log_says_each_kind_alone_and_whether_the_relay_ended_the_link() {
+        let mut ended = left(Leave::Indeterminate, None);
+        let error = &mut ended.terminal.as_mut().unwrap().error;
+        error.origin = climon2_core::native::ORIGIN_TRANSPORT;
+        error.code = relayed::ENDED_BY_RELAY.to_owned();
+        let bare = Evidence {
+            terminal: None,
+            ..left(Leave::Confirmed, None)
+        };
+        let shown = report(
+            vec![ended, left(Leave::Confirmed, None), bare],
+            &["discovery pass"],
+        );
+        let log = crate::tests::logged(|| shown.log());
+        for (index, said) in [
+            "leave=Some(Indeterminate) detached=Some(false) closed=Some(true) failed=Some(false) \
+             ended_by_relay=Some(true) workers=Some(true)",
+            "leave=Some(Confirmed) detached=Some(false) closed=Some(true) failed=Some(false) \
+             ended_by_relay=Some(false)",
+            "leave=None detached=None closed=None failed=None ended_by_relay=None",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = format!("session={} {said}", id(index as u8 + 1));
+            assert!(log.contains(&line), "{line}\n{log}");
+        }
+        assert!(
+            log.contains("shutdown work unfinished work=discovery pass"),
+            "{log}"
         );
     }
 
