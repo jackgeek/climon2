@@ -738,3 +738,21 @@ fn short_reads_of_trickling_bytes_expire_or_give_bytes_and_lose_nothing() {
     drop(writing.join().unwrap());
     assert!(received == pattern, "bytes out of order");
 }
+
+/// A relay listens on several addresses at once (an IPv4 and an IPv6
+/// loopback, say): a connection to any of its listeners is accepted, from
+/// the listener it was made to, and with none made the wait expires.
+#[test]
+fn a_connection_to_any_of_several_listeners_is_accepted() {
+    let (first, first_address) = listener();
+    let (second, second_address) = listener();
+    let listeners = [first, second];
+    expires(|| LinkListener::accept_any(&listeners, SHORT));
+    for (address, said) in [(second_address, b"second"), (first_address, b"first!")] {
+        let mut dialled = link_socket::dial(address, GENEROUS).expect("the dial connects");
+        dialled.write_all(said).expect("the dialler sends");
+        let mut accepted =
+            LinkListener::accept_any(&listeners, GENEROUS).expect("the connection is accepted");
+        assert_eq!(read_exactly(&mut accepted, said.len()), said);
+    }
+}

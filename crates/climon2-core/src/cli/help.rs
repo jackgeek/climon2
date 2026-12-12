@@ -186,7 +186,7 @@ fn entries(text: &mut String, syntaxes: &[&Syntax]) {
 fn options(text: &mut String, flags: &[Flag]) {
     let width = column(flags.iter().map(Flag::both));
     for flag in flags {
-        writeln!(text, "  {:width$}  {}", flag.both(), flag.help).unwrap();
+        writeln!(text, "  {:width$}  {}", flag.both(), flag.description()).unwrap();
     }
 }
 

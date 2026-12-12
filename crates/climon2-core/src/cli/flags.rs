@@ -12,6 +12,9 @@ pub struct Flag {
     pub short: char,
     /// The value's placeholder, such as `<ip>:<port>`, when it takes one.
     pub value: Option<&'static str>,
+    /// Whether a command takes it more than once, each time with its own
+    /// value: the command's parser keeps every one.
+    pub repeatable: bool,
     pub help: &'static str,
 }
 
@@ -19,60 +22,70 @@ pub const FORCE: Flag = Flag {
     long: "--force",
     short: 'f',
     value: None,
+    repeatable: false,
     help: "Use the climon2 home even if another host owns it",
 };
 pub const KEEP: Flag = Flag {
     long: "--keep",
     short: 'k',
     value: None,
+    repeatable: false,
     help: "Keep the session after its command ends",
 };
 pub const DETACHED: Flag = Flag {
     long: "--detached",
     short: 'd',
     value: None,
+    repeatable: false,
     help: "Start the session without attaching (implies --keep)",
 };
 pub const NESTED: Flag = Flag {
     long: "--nested",
     short: 'n',
     value: None,
+    repeatable: false,
     help: "Start a nested session without a warning",
 };
 pub const JSON: Flag = Flag {
     long: "--json",
     short: 'j',
     value: None,
+    repeatable: false,
     help: "Print JSON instead of a table",
 };
 pub const NAME: Flag = Flag {
     long: "--name",
     short: 'n',
     value: Some("<name>"),
+    repeatable: false,
     help: "The name to remember the relay by",
 };
 pub const ADDRESS: Flag = Flag {
     long: "--address",
     short: 'a',
     value: Some("<host:port>"),
+    repeatable: false,
     help: "The relay's new address",
 };
 pub const LISTEN: Flag = Flag {
     long: "--listen",
     short: 'l',
     value: Some("<ip>:<port>"),
-    help: "The address to listen on (default 127.0.0.1:7222)",
+    repeatable: true,
+    help: "An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222",
 };
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',
     value: None,
+    repeatable: false,
     help: "Show help",
 };
 pub const VERSION: Flag = Flag {
     long: "--version",
     short: 'v',
     value: None,
+    repeatable: false,
     help: "Show the version",
 };
 
@@ -82,9 +95,18 @@ impl Flag {
         format!("-{}, {}", self.short, self.long) + &self.placeholder()
     }
 
-    /// `[-s <value>]`, as a synopsis shows it.
+    /// `[-s <value>]`, as a synopsis shows it, then `...` when it can be
+    /// repeated.
     pub fn synopsis(&self) -> String {
-        format!("[-{}{}]", self.short, self.placeholder())
+        let more = ["", "..."][usize::from(self.repeatable)];
+        format!("[-{}{}]{more}", self.short, self.placeholder())
+    }
+
+    /// What it does, as help and the commands guide say it: its help, and
+    /// that it can be repeated when it can.
+    pub fn description(&self) -> String {
+        let more = ["", " (can be repeated)"][usize::from(self.repeatable)];
+        format!("{}{more}", self.help)
     }
 
     /// What a usage error says when this flag is given without its value.

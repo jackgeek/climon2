@@ -40,11 +40,11 @@ fn a_usage_error_names_the_problem_and_the_command_usage() {
     for (args, expected) in [
         (
             &["relay", "-z"][..],
-            "climon2: error: unknown option '-z' for 'relay'\nusage: c2 relay [-f] [-l <ip>:<port>]\nRun 'c2 relay --help' for more.\n",
+            "climon2: error: unknown option '-z' for 'relay'\nusage: c2 relay [-f] [-l <ip>:<port>]...\nRun 'c2 relay --help' for more.\n",
         ),
         (
             &["r", "--listen"],
-            "climon2: error: option '--listen' needs a value <ip>:<port>\nusage: c2 relay [-f] [-l <ip>:<port>]\nRun 'c2 relay --help' for more.\n",
+            "climon2: error: option '--listen' needs a value <ip>:<port>\nusage: c2 relay [-f] [-l <ip>:<port>]...\nRun 'c2 relay --help' for more.\n",
         ),
         (
             &["list", "extra"],

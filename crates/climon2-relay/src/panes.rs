@@ -163,7 +163,7 @@ mod tests {
 
     fn view(state: State, remembered: Vec<HubMonitor>, events: &[&str]) -> View {
         View {
-            address: (Ipv4Addr::LOCALHOST, 7222).into(),
+            addresses: vec![(Ipv4Addr::LOCALHOST, 7222).into()],
             invitation: None,
             links: Shown {
                 state,

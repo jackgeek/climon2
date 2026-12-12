@@ -125,7 +125,7 @@ fn a_relay_usage_error_starts_nothing_and_touches_no_home() {
         assert!(stderr.starts_with("climon2: error: "), "{stderr}");
         assert!(
             stderr.ends_with(
-                "\nusage: c2 relay [-f] [-l <ip>:<port>]\nRun 'c2 relay --help' for more.\n"
+                "\nusage: c2 relay [-f] [-l <ip>:<port>]...\nRun 'c2 relay --help' for more.\n"
             ),
             "{stderr}"
         );

@@ -39,7 +39,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 
@@ -51,7 +51,8 @@ such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
 is `-k -d`. An option that takes a value, such as `-l <ip>:<port>`, may end a
 group, and its value is the next argument. The same letter can mean different
 things to different commands: `-n` is `--nested` for `exec` and `--name` for
-`monitor pair`.
+`monitor pair`. An option marked "can be repeated", such as `-l`, may be
+given more than once, each time with its own value.
 
 | Command | Option | What it does |
 | --- | --- | --- |
@@ -69,7 +70,7 @@ things to different commands: `-n` is `--nested` for `exec` and `--name` for
 | `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
-| `relay` | `-l, --listen <ip>:<port>` | The address to listen on (default 127.0.0.1:7222) |
+| `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 
 ```sh
@@ -78,6 +79,7 @@ c2 e -d make test
 c2 a 3f2a9c1e
 c2 l -j
 c2 r -l 0.0.0.0:7222
+c2 r -l 0.0.0.0:7222 -l [::]:7222
 c2 m
 ```
 
@@ -91,7 +93,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]
+usage: c2 relay [-f] [-l <ip>:<port>]...
 Run 'c2 relay --help' for more.
 ```
 

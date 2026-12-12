@@ -178,10 +178,28 @@ impl LinkListener {
     /// The next connection made to this listener, in the order they were
     /// made, or `TimedOut` when none arrives within `deadline`.
     pub fn accept(&self, deadline: Duration) -> io::Result<LinkStream> {
-        let mut watches = [native::watch(&self.0, Interest::Read)];
+        Self::accept_any(std::slice::from_ref(self), deadline)
+    }
+
+    /// The next connection made to any of `listeners`, each listener's in
+    /// the order they were made, or `TimedOut` when none arrives within
+    /// `deadline`: one wait for every address a relay listens on.
+    pub fn accept_any(listeners: &[Self], deadline: Duration) -> io::Result<LinkStream> {
+        let mut watches: Vec<_> = listeners
+            .iter()
+            .map(|listener| native::watch(&listener.0, Interest::Read))
+            .collect();
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
+        let ready = watches.iter().position(|watch| watch.ready());
+        drop(watches);
+        let ready = ready.ok_or_else(|| expired(io::ErrorKind::TimedOut.into()))?;
+        listeners[ready].accepted()
+    }
+
+    /// The connection waiting on this listener.
+    fn accepted(&self) -> io::Result<LinkStream> {
         let (stream, _) = self.0.accept().map_err(expired)?;
         // Some systems hand an accepted socket its listener's non-blocking
         // mode; a stream waits for its deadlines.
