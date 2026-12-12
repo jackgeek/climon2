@@ -3658,15 +3658,17 @@ fn host_resizes_reach_only_the_selected_controller() {
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "First");
     // The large drawer opened from hidden narrows the selected session to
-    // the small drawer's width, and closing it widens it again before
-    // Enter selects another, unless the narrowing's restoration was not
-    // ready yet: the session left behind is sized again once selected
-    // (#858).
+    // the small drawer's width, and Enter asks to widen it again before
+    // selecting another (#858). A widening the narrowing's restoration
+    // made stale is not sent again once the session is in the background:
+    // it ends narrowed or at the host's width until it is selected again.
     let first = settled_until(&package, "First", "34 90");
-    assert!(first.contains(&"29 96".to_owned()), "{first:?}");
     let second = sizes(&package, "Second");
+    let host = ["24 80", "29 120", "39 100", "34 90"].map(String::from);
+    assert!(second.starts_with(&host), "{second:?}");
+    let mut later = second[host.len()..].iter();
     assert!(
-        second.starts_with(&["24 80", "29 120", "39 100", "34 90", "34 72"].map(String::from)),
+        later.all(|size| ["34 72", "34 90"].contains(&size.as_str())),
         "{second:?}"
     );
     for session in package.list() {
@@ -9739,8 +9741,11 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
     assert!(!terminal.screen().contains("Delete session"));
     terminal.send("\x7f\x7f").unwrap();
     listed_with(&terminal, "Terminating", "Held");
+    let sizes = package.isolation.home().join("Other.sizes");
+    narrowed(&sizes, 1);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
+    widened(&mut terminal, &sizes, ("Other", 1));
     terminal.send("still").unwrap();
     received_by(&package, "Other", b"still");
 

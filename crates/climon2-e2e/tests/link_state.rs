@@ -345,14 +345,17 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
     // The key bindings screen opens only with no modal element open
     // (KEY-04, #851), and lists the command that opens the links dialog,
     // which is not the sessions drawer (#512, #853).
+    // The screen replaces the large drawer: its title can show before its
+    // lines do, so wait for the line.
     monitor.send("\x1b\x1b[I\x1d?").unwrap();
     shows(&mut monitor, " key bindings ");
-    let screen = monitor.screen();
-    let links = screen.lines().find(|line| line.contains("Monitor links"));
-    assert!(
-        links.is_some_and(|line| line.contains("Ctrl+5 then L")),
-        "{screen}"
-    );
+    let listed = |screen: &str| {
+        let links = screen.lines().find(|line| line.contains("Monitor links"));
+        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+    };
+    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+        panic!("{}", monitor.screen());
+    }
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
     support::drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();

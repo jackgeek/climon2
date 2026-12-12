@@ -84,10 +84,20 @@ impl Interface {
             self.device.resessioned_at_once();
             self.widen = true;
         }
-        if matches!(asked, Asked::Enter(_)) {
-            self.widened();
+        self.large_asked(asked);
+    }
+
+    /// What the large drawer asked: Enter on a row widens the session it
+    /// leaves first, then the library acts on the row's condition,
+    /// acquiring a connected row even when it is selected.
+    fn large_asked(&mut self, asked: Asked) {
+        match asked {
+            Asked::Enter(id) => {
+                self.widened();
+                self.ask(library::Action::Choose(Choice::Select(id)));
+            }
+            other => self.drawer_asked(other),
         }
-        self.drawer_asked(asked);
     }
 
     /// The session gets the columns the closed large drawer gave back,
@@ -170,7 +180,6 @@ impl Interface {
     fn drawer_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Switch(id) => self.switched(id),
-            Asked::Enter(id) => self.ask(library::Action::Choose(Choice::Select(id))),
             Asked::Returned => self.ask(library::Action::Look(Look::Acknowledge)),
             Asked::Width(cells) => self.rewidened(cells),
             other => self.drawer_opened(other),
@@ -225,6 +234,29 @@ mod tests {
 
     fn saved(interface: &Interface) -> Choices {
         interface.device.preferences.choices()
+    }
+
+    /// DRW-01 and DRW-11 (Monitor supplement, #858): with animations on,
+    /// the large drawer opened from hidden narrows the session at once,
+    /// covering it with its highlight offered to session commands, and
+    /// Escape widens it again at once: its moves are not animated yet.
+    #[test]
+    fn with_animations_on_the_large_drawer_resizes_the_session_at_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        let highlighted = |interface: &Interface| {
+            let rows = interface.monitor.rows();
+            library::Consumer::highlighted(&interface.device, &rows)
+        };
+        interface.input(b"\x1dg").unwrap();
+        assert_eq!(state(interface), (Some(48), Presence::Covered, true));
+        assert_eq!(highlighted(interface), Some(None));
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
+        assert_eq!(highlighted(interface), None);
     }
 
     /// DRW-11 (Monitor supplement, #860): with animations on, `Ctrl+S`

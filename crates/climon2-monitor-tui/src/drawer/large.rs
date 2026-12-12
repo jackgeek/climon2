@@ -259,12 +259,10 @@ impl Large {
         if !place.area.contains(at) {
             return Said::Nothing;
         }
-        match mouse.gesture() {
-            Gesture::Click => self.click(at, rows, place),
-            Gesture::WheelUp => self.scroll(rows, place, -1),
-            Gesture::WheelDown => self.scroll(rows, place, 1),
-            Gesture::Other => Said::Nothing,
+        if mouse.gesture() == Gesture::Click {
+            return self.click(at, rows, place);
         }
+        notch(mouse.gesture()).map_or(Said::Nothing, |by| self.scroll(rows, place, by))
     }
 
     /// A click on a listed row switches to it.
@@ -387,6 +385,16 @@ fn found<K: PartialEq>(table: &[(K, Action)], key: &K) -> Option<Action> {
         .iter()
         .find(|(listed, _)| listed == key)
         .map(|&(_, action)| action)
+}
+
+/// The rows a wheel notch scrolls: up one, down one, or none for any
+/// other gesture.
+fn notch(gesture: Gesture) -> Option<isize> {
+    match gesture {
+        Gesture::WheelUp => Some(-1),
+        Gesture::WheelDown => Some(1),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -534,6 +542,8 @@ mod tests {
             large.input(&bytes(b"\r"), &rows, PLACE),
             Said::Switch(id(3))
         );
+        let focus = Routed::Focus(true);
+        assert_eq!(large.input(&focus, &rows, PLACE), Said::Nothing);
         let escape = Routed::Key(Key::Escape);
         assert_eq!(large.input(&escape, &rows, PLACE), Said::Closed);
     }

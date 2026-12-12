@@ -900,11 +900,16 @@ mod tests {
         let id = climon2_monitor::SessionAt::local(
             "00000000-0000-4000-8000-0000000000d1".parse().unwrap(),
         );
-        interface.device.deleting = Some(super::Confirmation::new(id));
+        interface.device.deleting = Some(super::Confirmation::new(id.clone()));
         let links = Command::Consumer(ConsumerCommand::Links);
         assert_eq!(interface.command(links), None);
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
+        // A removed row moves only the sessions drawer's highlight.
+        interface.input(b"\x1dg").unwrap();
+        let (before, after) = (Vec::new(), Vec::new());
+        interface.deliver(vec![Event::Removed { id, before, after }]);
+        assert!(interface.device.drawer.is_large());
         interface.collected();
         interface.show().unwrap();
     }

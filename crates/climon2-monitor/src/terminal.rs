@@ -349,6 +349,7 @@ impl Terminal {
     fn answered(&mut self, request: Request, answer: Result<(), String>) {
         let current = self.current(&request);
         self.settled(&request);
+        self.untyped(&request);
         match (answer, current) {
             (Ok(()), _) => self.accepted(&request),
             (Err(error), true) => self.error = Some(refusal(&request, error)),
@@ -363,12 +364,14 @@ impl Terminal {
             Request::Acquire => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
-            Request::Input(..) => {
-                if let Some(held) = self.held.as_mut() {
-                    held.typing = held.typing.saturating_sub(1);
-                }
-            }
             _ => {}
+        }
+    }
+
+    /// Answered typed input is no longer unanswered ([`Terminal::typed`]).
+    fn untyped(&mut self, request: &Request) {
+        if let (Request::Input(..), Some(held)) = (request, self.held.as_mut()) {
+            held.typing = held.typing.saturating_sub(1);
         }
     }
 

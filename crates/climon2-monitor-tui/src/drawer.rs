@@ -188,14 +188,18 @@ impl SessionsDrawer {
                 self.close_large();
                 Asked::Enter(id)
             }
-            Said::Closed => {
-                self.large = None;
-                if self.focused {
-                    Asked::Nothing
-                } else {
-                    Asked::Returned
-                }
-            }
+            Said::Closed => self.closed_large(),
+        }
+    }
+
+    /// The large drawer closed back to the state it came from: back in the
+    /// session, unless that is the focused small drawer.
+    fn closed_large(&mut self) -> Asked {
+        self.large = None;
+        if self.focused {
+            Asked::Nothing
+        } else {
+            Asked::Returned
         }
     }
 
@@ -618,6 +622,42 @@ mod tests {
 
     fn highlighted(drawer: &SessionsDrawer) -> Option<SessionAt> {
         drawer.highlight().cloned()
+    }
+
+    /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large
+    /// drawer's input asks nothing while it is closed; open, a move asks
+    /// nothing, Delete asks for the confirmation, Enter closes it and asks
+    /// to enter the highlighted row, and Escape closes it back to the
+    /// session, or to the small drawer's focus when it came from there.
+    #[test]
+    fn the_large_drawer_asks_for_delete_enter_and_its_return() {
+        let rows = letters(3);
+        let large = |bytes: &[u8]| Routed::Key(Key::Bytes(bytes.to_vec()));
+        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
+        let input =
+            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, PLACE);
+        assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Nothing);
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Cursor(b'B'))),
+            Asked::Nothing
+        );
+        assert_eq!(input(&mut drawer, &large(b"\x1b[3~")), Asked::Delete);
+        assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Enter(id(2)));
+        assert!(!drawer.is_large());
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Escape)),
+            Asked::Returned
+        );
+        assert!(!drawer.is_large());
+        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
+        drawer.enlarge(&rows, Some(&id(1)));
+        assert_eq!(
+            input(&mut drawer, &Routed::Key(Key::Escape)),
+            Asked::Nothing
+        );
+        assert!(drawer.is_focused());
     }
 
     /// DRW-01 (pure supplement): `Ctrl+S` opens the hidden drawer with the
