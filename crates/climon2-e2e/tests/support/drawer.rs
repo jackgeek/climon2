@@ -98,12 +98,14 @@ pub fn large(screen: &str) -> Option<Large> {
 /// the tint, a cell of another kind; never the small drawer's `│` edge.
 /// Whether `screen` shows any of a large drawer, drawn whole or still
 /// sliding in or out (#911): its separator line, or a sliver of it ending
-/// at the drawer's `┤` edge.
+/// at the drawer's `┤` edge, down to the edge alone in the host's first
+/// column.
 pub fn any(screen: &str) -> bool {
     screen.lines().any(|line| {
         let line: Vec<char> = line.chars().collect();
+        let edge = line.first() == Some(&'┤');
         let sliver = matches!(line.first(), Some('─' | '├')) && line.get(run(&line)) == Some(&'┤');
-        separates(&line) || sliver
+        separates(&line) || sliver || edge
     })
 }
 
