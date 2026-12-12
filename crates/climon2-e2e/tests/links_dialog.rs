@@ -12,7 +12,10 @@
 mod support;
 
 use climon2_link::{Advertisement, Session};
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    Terminal,
+    dialog::{LINKS, boxed},
+};
 use serde_json::Value;
 use std::fs;
 use support::{
@@ -63,37 +66,6 @@ fn changed(hub: &Package, index: usize, change: impl FnOnce(&mut Value)) {
     let mut file = links_file(hub, "relays.json").unwrap();
     change(&mut file["relays"][index]);
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
-}
-
-/// The links dialog's title, set into its rounded top border.
-const LINKS: &str = " links ";
-
-/// The lines inside the box on `screen` whose top border starts with
-/// `title`, without its borders or the spaces that pad them; none while it
-/// is not drawn whole. The links dialog's border is rounded, the forget
-/// confirmation's square.
-fn boxed(screen: &str, title: &str) -> Option<Vec<String>> {
-    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
-    let rounded = title == LINKS;
-    let top = format!("{}{title}", ["┌", "╭─"][usize::from(rounded)]);
-    let [corner, bottom] = [['┐', '└'], ['╮', '╰']][usize::from(rounded)];
-    let (row, left) = screen.lines().enumerate().find_map(|(row, line)| {
-        let at = line.find(&top)?;
-        Some((row, line[..at].chars().count()))
-    })?;
-    let right = (left + 1..lines[row].len()).find(|column| lines[row][*column] == corner)?;
-    let mut inside = Vec::new();
-    for line in &lines[row + 1..] {
-        match line.get(left) {
-            Some(each) if *each == bottom => return Some(inside),
-            Some('│') if line.get(right) == Some(&'│') => {
-                let text: String = line[left + 1..right].iter().collect();
-                inside.push(text.trim().to_owned());
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// The links dialog's lines on `screen`.

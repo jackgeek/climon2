@@ -13,7 +13,10 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    Terminal,
+    dialog::{LINKS, boxed},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -100,37 +103,6 @@ fn listed_as(hub: &Package, state: Value) -> Value {
 /// `<name> linked from ...`.
 fn links(relay: &RelayHome) -> usize {
     times(&relay.package, "relay", "relay link up")
-}
-
-/// The links dialog's title, set into its rounded top border; its forms
-/// sit inside it, and the forget confirmation is a square box over it.
-const LINKS: &str = " links ";
-
-/// The lines inside the box on `screen` whose top border starts with
-/// `title`, without its borders or the spaces that pad them; none while it
-/// is not drawn whole.
-fn boxed(screen: &str, title: &str) -> Option<Vec<String>> {
-    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
-    let rounded = title == LINKS;
-    let top = format!("{}{title}", ["┌", "╭─"][usize::from(rounded)]);
-    let [corner, bottom] = [['┐', '└'], ['╮', '╰']][usize::from(rounded)];
-    let (row, left) = screen.lines().enumerate().find_map(|(row, line)| {
-        let at = line.find(&top)?;
-        Some((row, line[..at].chars().count()))
-    })?;
-    let right = (left + 1..lines[row].len()).find(|column| lines[row][*column] == corner)?;
-    let mut inside = Vec::new();
-    for line in &lines[row + 1..] {
-        match line.get(left) {
-            Some(each) if *each == bottom => return Some(inside),
-            Some('│') if line.get(right) == Some(&'│') => {
-                let text: String = line[left + 1..right].iter().collect();
-                inside.push(text.trim().to_owned());
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// Waits until `monitor`'s box titled `title` holds a line starting with
