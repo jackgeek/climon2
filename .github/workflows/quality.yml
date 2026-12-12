@@ -139,6 +139,11 @@ jobs:
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
         run: rm -rf target/mutation-workers
+      # Tests killed at their timeout, and gates cancelled mid-run, leave their
+      # folders in /tmp, a tmpfs on this machine, where they use its memory
+      # (#978). The runner's account runs nothing else, so all of them go.
+      - name: Clear stale test directories
+        run: cargo xtask clear-test-tmp
       - name: Set up pinned quality tools
         run: cargo xtask setup-quality
       - name: Qualify changed host source
@@ -148,6 +153,9 @@ jobs:
           cargo xtask mutate || status=$?
           echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Clear the gate's test directories
+        if: always()
+        run: cargo xtask clear-test-tmp
 
   windows:
     name: Windows-only CRAP and mutation / own hardware

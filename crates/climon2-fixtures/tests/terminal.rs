@@ -510,8 +510,10 @@ fn runtime_oracle(isolation: &Isolation) -> std::path::PathBuf {
     let digest = digest.wait_with_output().unwrap();
     assert!(digest.status.success());
     let digest = String::from_utf8(digest.stdout).unwrap();
-    std::path::PathBuf::from(format!(
-        "/tmp/climon2-{}-{}",
+    // `/tmp`, or the test run's own directory where the harness names one.
+    let root = std::env::var_os("CLIMON2_TEST_TMP").unwrap_or_else(|| "/tmp".into());
+    std::path::Path::new(&root).join(format!(
+        "climon2-{}-{}",
         nix::unistd::getuid(),
         &digest[..8]
     ))
@@ -526,6 +528,19 @@ fn dropping_an_isolation_removes_its_runtime_directory() {
     fs::create_dir(&runtime).unwrap();
     fs::write(runtime.join("left behind"), "").unwrap();
     isolation.assert_clean();
+    drop(isolation);
+    assert!(!runtime.exists(), "{} survived", runtime.display());
+}
+
+/// A product program that never saw the test run's directory names its
+/// runtime directory in `/tmp`: dropping the isolation removes that one too.
+#[test]
+fn dropping_an_isolation_removes_its_runtime_directory_in_tmp_too() {
+    let isolation = Isolation::new();
+    let named = runtime_oracle(&isolation);
+    let runtime = std::path::Path::new("/tmp").join(named.file_name().unwrap());
+    fs::create_dir(&runtime).unwrap();
+    fs::write(runtime.join("left behind"), "").unwrap();
     drop(isolation);
     assert!(!runtime.exists(), "{} survived", runtime.display());
 }

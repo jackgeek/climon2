@@ -461,6 +461,15 @@ That folder also keeps the files Git ignores or does not track from whichever
 branch ran last, so each gate first removes any `crates/` subfolder with no
 `Cargo.toml`: a leftover one would stop Cargo loading the workspace.
 
+Tests also leave folders in `/tmp` when the gate kills them at their
+timeout, because a killed test cannot remove its own. On the PC `/tmp` keeps
+its files in memory, so these folders used up its memory. So each `cargo
+xtask` run gives its tests one folder of their own in `/tmp`, and removes it
+when the run ends, however its tests ended. A gate that is cancelled cannot
+remove its folder, so the Linux gate runs `cargo xtask clear-test-tmp` before
+and after each run. That command removes every test folder the runner
+account has in `/tmp`, so run it only as an account that runs nothing else.
+
 ### Omarchy PC
 
 Install the test prerequisites the Linux CI job uses:

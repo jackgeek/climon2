@@ -195,6 +195,11 @@ jobs:
         name: Remove leftover mutation workers
         continue-on-error: true
         run: rm -rf target/mutation-workers
+      # As quality.yml's Linux gate: what killed tests and cancelled passes
+      # left in /tmp, a tmpfs on this machine, goes (#978).
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - id: tools
         name: Set up pinned quality tools
         continue-on-error: true
@@ -219,6 +224,10 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- Linux slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Clear the pass's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - name: Upload the pass's log
         if: ${{ !cancelled() }}
         continue-on-error: true

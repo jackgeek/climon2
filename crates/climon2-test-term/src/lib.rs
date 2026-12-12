@@ -51,7 +51,7 @@ pub use output::output_within;
 pub use shell::controlled_bash;
 pub use signals::HostSignal;
 #[cfg(unix)]
-pub use temp_home::{TempHome, runtime_directory};
+pub use temp_home::{TempHome, runtime_directory, temp_root};
 #[cfg(unix)]
 pub use terminal::InputTerminal;
 #[cfg(unix)]

@@ -548,7 +548,7 @@ fn installed_client(home: &Path) -> PathBuf {
 fn setup() -> (tempfile::TempDir, PathBuf, UnixListener) {
     let home = tempfile::Builder::new()
         .prefix("client-")
-        .tempdir_in("/tmp")
+        .tempdir_in(climon2_test_term::temp_root())
         .unwrap();
     let client = installed_client(home.path());
     let folder = client.parent().unwrap();

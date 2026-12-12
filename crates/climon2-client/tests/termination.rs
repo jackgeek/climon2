@@ -40,7 +40,7 @@ impl Peer {
     fn new() -> Self {
         let home = tempfile::Builder::new()
             .prefix("kill-")
-            .tempdir_in("/tmp")
+            .tempdir_in(climon2_test_term::temp_root())
             .unwrap();
         let socket = home.path().join("peer.sock");
         let listener = UnixListener::bind(&socket).unwrap();
